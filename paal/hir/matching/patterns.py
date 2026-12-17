@@ -13,6 +13,7 @@ from ...utils.abstract import Abstract
 from ..ir.ops import Dup
 from ..ir.ops import Op
 from ..ir.reps import Rep
+from ..ir.traits import OpTraits
 from ..ir.values import Value
 
 
@@ -207,6 +208,51 @@ class AttrIn:
 
 
 @dc.dataclass(frozen=True, slots=True)
+class AttrNotEq:
+    """Annotation marker constraining `getattr(x, attr) != value`."""
+
+    attr: str
+    value: ta.Any
+
+
+@dc.dataclass(frozen=True, slots=True)
+class AttrIsNot:
+    """Annotation marker constraining `getattr(x, attr) is not value`."""
+
+    attr: str
+    value: ta.Any
+
+
+@dc.dataclass(frozen=True, slots=True)
+class AttrNotIn:
+    """Annotation marker constraining `getattr(x, attr) not in values`."""
+
+    attr: str
+    values: tuple[ta.Any, ...]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class HasTrait:
+    """Annotation marker constraining an IR `Op` to have all bits of `OpTraits` `trait`."""
+
+    trait: OpTraits
+
+
+@dc.dataclass(frozen=True, slots=True)
+class IsNoneMarker:
+    """Annotation marker constraining a value to be `None` (`x is None`)."""
+
+
+@dc.dataclass(frozen=True, slots=True)
+class IsNotNoneMarker:
+    """Annotation marker constraining a value to be non-`None` (`x is not None`)."""
+
+
+IS_NONE = IsNoneMarker()
+IS_NOT_NONE = IsNotNoneMarker()
+
+
+@dc.dataclass(frozen=True, slots=True)
 class Pred:
     """Annotation marker applying a boolean predicate `fn(x)`."""
 
@@ -226,6 +272,11 @@ class Pat(Abstract):
         left = self.alts if isinstance(self, OrPat) else (self,)
         right = other.alts if isinstance(other, OrPat) else (other,)
         return OrPat(alts=(*left, *right))
+
+    def __and__(self, other: Pat) -> AndPat:
+        left = self.pats if isinstance(self, AndPat) else (self,)
+        right = other.pats if isinstance(other, AndPat) else (other,)
+        return AndPat(pats=(*left, *right))
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -267,11 +318,11 @@ class InPat(Pat):
 @dc.dataclass(frozen=True, slots=True)
 class OpPat(Pat):
     """
-    Matches an IR node (or arbitrary slotted object) of class in `types`, with optional attribute sub-patterns,
-    positional `.args` sub-patterns, commutativity, predicate, and root capture.
+    Matches an IR node (or arbitrary slotted object) of class in `types` (if non-empty), with optional attribute
+    sub-patterns, positional `.args` sub-patterns, commutativity, predicate, and root capture.
     """
 
-    types: tuple[type, ...]
+    types: tuple[type, ...] = ()
     args: tuple[Pat, ...] | None = None
     attrs: tuple[tuple[str, Pat], ...] = ()
     exact_args: bool = True
@@ -281,9 +332,51 @@ class OpPat(Pat):
     pred: ta.Callable[[ta.Any], bool] | None = None
 
     def __post_init__(self) -> None:
-        check.arg(len(self.types) > 0, 'OpPat requires at least one type')
         if self.commutative:
             check.arg(self.args is not None and len(self.args) == 2, 'commutative OpPat requires exactly 2 args')
+
+
+@dc.dataclass(frozen=True, slots=True)
+class AttrPat(Pat):
+    """Matches an arbitrary object whose attribute `attr` matches `inner`."""
+
+    attr: str
+    inner: Pat
+    bind: Var[ta.Any] | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class AndPat(Pat):
+    """Conjunction of patterns that must all match the same subject."""
+
+    pats: tuple[Pat, ...]
+    bind: Var[ta.Any] | None = None
+
+    def __post_init__(self) -> None:
+        check.arg(len(self.pats) > 0)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class NotPat(Pat):
+    """Negation of a single-test atomic pattern (e.g. `!=`, `is not`, `not in`, `type(x) is not T`)."""
+
+    inner: Pat
+    bind: Var[ta.Any] | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class NotNonePat(Pat):
+    """Matches any non-`None` value (`x is not None`)."""
+
+    bind: Var[ta.Any] | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class TraitPat(Pat):
+    """Matches an IR `Op` whose `OpTraits` bitmask contains all bits of `trait`."""
+
+    trait: OpTraits
+    bind: Var[ta.Any] | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -387,6 +480,30 @@ def or_pat(*alts: ta.Any, bind: Var[ta.Any] | None = None) -> OrPat:
     return OrPat(alts=tuple(to_pat(a) for a in alts), bind=bind)
 
 
+def and_pat(*pats: ta.Any, bind: Var[ta.Any] | None = None) -> AndPat:
+    return AndPat(pats=tuple(to_pat(p) for p in pats), bind=bind)
+
+
+def attr_pat(attr: str, inner: ta.Any, *, bind: Var[ta.Any] | None = None) -> AttrPat:
+    return AttrPat(attr=attr, inner=to_pat(inner), bind=bind)
+
+
+def not_pat(inner: ta.Any, *, bind: Var[ta.Any] | None = None) -> NotPat:
+    return NotPat(inner=to_pat(inner), bind=bind)
+
+
+def not_none_pat(*, bind: Var[ta.Any] | None = None) -> NotNonePat:
+    return NotNonePat(bind=bind)
+
+
+def is_none_pat(*, bind: Var[ta.Any] | None = None) -> ConstPat:
+    return ConstPat(value=None, by_identity=True, bind=bind)
+
+
+def has_trait_pat(trait: OpTraits, *, bind: Var[ta.Any] | None = None) -> TraitPat:
+    return TraitPat(trait=trait, bind=bind)
+
+
 def pred_pat(
         fn: ta.Callable[[ta.Any], bool],
         inner: ta.Any = None,
@@ -420,22 +537,24 @@ def op_pat(
         bind: Var[ta.Any] | None = None,
         commutative: bool = False,
         exact_args: bool = True,
+        exact_type: bool | None = None,
         pred: ta.Callable[[ta.Any], bool] | None = None,
 ) -> OpPat:
     types = cls if isinstance(cls, tuple) else (cls,)
+    check.arg(len(types) > 0, 'op_pat requires at least one type')
     pat_args = tuple(to_pat(a) for a in args) if args else None
     pat_attrs = (
         tuple((k, _coerce_attr_pat(v)) for k, v in sorted(attrs.items()))
         if attrs else ()
     )
-    exact_type = all(_is_leaf_type(t) for t in types)
+    eff_exact = all(_is_leaf_type(t) for t in types) if exact_type is None else exact_type
     return OpPat(
         types=types,
         args=pat_args,
         attrs=pat_attrs,
         exact_args=exact_args,
         commutative=commutative,
-        exact_type=exact_type,
+        exact_type=eff_exact,
         bind=bind,
         pred=pred,
     )
@@ -444,13 +563,7 @@ def op_pat(
 def collect_pat_vars(pat: Pat) -> set[Var[ta.Any]]:
     """Collect all `Var` tokens bound on every alternative of `pat` (intersection across `OrPat`)."""
 
-    if isinstance(pat, AnyPat):
-        return {pat.bind} if pat.bind is not None else set()
-    if isinstance(pat, TypePat):
-        return {pat.bind} if pat.bind is not None else set()
-    if isinstance(pat, ConstPat):
-        return {pat.bind} if pat.bind is not None else set()
-    if isinstance(pat, InPat):
+    if isinstance(pat, (AnyPat, TypePat, ConstPat, InPat, NotNonePat, TraitPat)):
         return {pat.bind} if pat.bind is not None else set()
     if isinstance(pat, OpPat):
         out: set[Var[ta.Any]] = {pat.bind} if pat.bind is not None else set()
@@ -460,6 +573,18 @@ def collect_pat_vars(pat: Pat) -> set[Var[ta.Any]]:
             for ap in pat.args:
                 out |= collect_pat_vars(ap)
         return out
+    if isinstance(pat, AttrPat):
+        out = collect_pat_vars(pat.inner)
+        if pat.bind is not None:
+            out.add(pat.bind)
+        return out
+    if isinstance(pat, AndPat):
+        out = {pat.bind} if pat.bind is not None else set()
+        for sub in pat.pats:
+            out |= collect_pat_vars(sub)
+        return out
+    if isinstance(pat, NotPat):
+        return {pat.bind} if pat.bind is not None else set()
     if isinstance(pat, ExtractPat):
         out = collect_pat_vars(pat.inner)
         if pat.bind_raw is not None:
@@ -491,7 +616,7 @@ def collect_all_pat_vars(pat: Pat) -> list[Var[ta.Any]]:
             out.append(v)
 
     def _walk(p: Pat) -> None:
-        if isinstance(p, (AnyPat, TypePat, ConstPat, InPat)):
+        if isinstance(p, (AnyPat, TypePat, ConstPat, InPat, NotNonePat, TraitPat)):
             _add(p.bind)
         elif isinstance(p, OpPat):
             _add(p.bind)
@@ -500,6 +625,16 @@ def collect_all_pat_vars(pat: Pat) -> list[Var[ta.Any]]:
             if p.args is not None:
                 for ap in p.args:
                     _walk(ap)
+        elif isinstance(p, AttrPat):
+            _add(p.bind)
+            _walk(p.inner)
+        elif isinstance(p, AndPat):
+            _add(p.bind)
+            for sub in p.pats:
+                _walk(sub)
+        elif isinstance(p, NotPat):
+            _add(p.bind)
+            _walk(p.inner)
         elif isinstance(p, ExtractPat):
             _add(p.bind_raw)
             _walk(p.inner)

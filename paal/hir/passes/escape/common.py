@@ -4,16 +4,10 @@ import typing as ta
 
 from .... import _rt
 from ....bytecode.decoding import DecodedCode
+from ...ir.graphs import NON_CLOBBERING_TERM_SET
+from ...ir.graphs import STATE_TERM_TYPES
 from ...ir.graphs import Block
-from ...ir.graphs import Branch
-from ...ir.graphs import ForIter
 from ...ir.graphs import Graph
-from ...ir.graphs import Jump
-from ...ir.graphs import Leave
-from ...ir.graphs import Raise
-from ...ir.graphs import Return
-from ...ir.graphs import Send
-from ...ir.graphs import Yield
 from ...ir.ops import AllocInstance
 from ...ir.ops import BoxBool
 from ...ir.ops import BoxFloat
@@ -624,10 +618,10 @@ def local_stores_nofin(order: ta.Iterable[Block], local_idx: int) -> bool:
 
 
 def is_term_cold_only(term: ta.Any) -> bool:
-    return term is None or isinstance(term, (Jump, Branch, Return, Leave))
+    return term is None or type(term) in NON_CLOBBERING_TERM_SET
 
 
 def term_state_of(term: ta.Any) -> FrameState | None:
-    if isinstance(term, (Leave, Raise, ForIter, Yield, Send)):
+    if isinstance(term, STATE_TERM_TYPES):
         return term.state
     return None

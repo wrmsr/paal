@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'analyze_int_ranges' (fingerprint=466d51c995de4db5)."""
+"""Prebuilt compiled matcher for 'analyze_int_ranges' (fingerprint=da6572f79ecf0363)."""
 import typing as ta
 
 from ..ir.ops import ArrayAppendInt as _T_ArrayAppendInt
@@ -69,8 +69,9 @@ _E_Rep_INT = _Q_Rep.INT
 
 
 MATCHER_NAME: str = 'analyze_int_ranges'
-IMPLEMENTATION_KEY: str = '255e1d6b09a55fa192e70bc26667d044e0edbe29263043e33962f52b10673d23'
-FINGERPRINT: str = '466d51c995de4db5d2c3e4d0b09d2fc30d32cb647cd9ef30701aeeef61608847'
+IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
+FINGERPRINT: str = 'da6572f79ecf0363b26548510ca3ef0a8ab17b5df2c6e8a2574924e5b2af7bb5'
+DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_range_const_int',
     '_range_bool_to_int',
@@ -121,18 +122,16 @@ def _match_StructUnpackBytes(ctx, op):
 def _match_UnboxInt(ctx, op):
     _args0 = op.args
     if len(_args0) == 1:
-        _a1 = _args0[0]
-        _tp2 = type(_a1)
-        if _tp2 is _T_BoxInt:
-            _f3 = op.maybe_null
-            if _f3 == False:
-                _r = _h__range_unbox_int_box(ctx, op, _a1)
+        _f1 = op.maybe_null
+        if _f1 == False:
+            _a2 = _args0[0]
+            _tp3 = type(_a2)
+            if _tp3 is _T_BoxInt:
+                _r = _h__range_unbox_int_box(ctx, op, _a2)
                 if _r is not None:
                     return _r
-        elif _tp2 is _T_MaterializeLocal:
-            _f4 = op.maybe_null
-            if _f4 == False:
-                _r = _h__range_unbox_int_mat(ctx, op, _a1)
+            elif _tp3 is _T_MaterializeLocal:
+                _r = _h__range_unbox_int_mat(ctx, op, _a2)
                 if _r is not None:
                     return _r
     return None
@@ -142,7 +141,7 @@ def _match_StoreMember(ctx, op):
     _f0 = op.checked
     if _f0 == True:
         _f1 = op.kind
-        if _f1 in ('i16', 'i32', 'i8', 'u16', 'u32', 'u64', 'u8'):
+        if _f1 in {'i16', 'i32', 'i8', 'u16', 'u32', 'u64', 'u8'}:
             _r = _h__range_store_member(ctx, op)
             if _r is not None:
                 return _r

@@ -4,8 +4,9 @@ import typing as ta
 
 from ....cpy.layout import array_layout
 from ....utils import check
+from ...ir.graphs import NON_CLOBBERING_TERM_SET
+from ...ir.graphs import STATE_TERM_TYPES
 from ...ir.graphs import Block
-from ...ir.graphs import Branch
 from ...ir.graphs import ForIter
 from ...ir.graphs import Graph
 from ...ir.graphs import Jump
@@ -41,8 +42,6 @@ from ...ir.ops import GuardTupleLen
 from ...ir.ops import GuardType
 from ...ir.ops import Leaf
 from ...ir.ops import ListAppend
-from ...ir.ops import ListExtend
-from ...ir.ops import ListReversePrefix
 from ...ir.ops import ListSlice
 from ...ir.ops import LoadField
 from ...ir.ops import LoadLocal
@@ -53,8 +52,6 @@ from ...ir.ops import RangeIdx
 from ...ir.ops import Release
 from ...ir.ops import Resumed
 from ...ir.ops import StoreField
-from ...ir.ops import StoreListInt
-from ...ir.ops import StoreListSlice
 from ...ir.ops import StoreLocal
 from ...ir.ops import SwapLocal
 from ...ir.ops import TupleItem
@@ -71,6 +68,8 @@ from ...ir.ops import VirtualSeqIter
 from ...ir.ops import VirtualSetIter
 from ...ir.ops import VirtualTuple
 from ...ir.ops import VirtualTupleIter
+from ...ir.optraits import LIST_MUT_OPS
+from ...ir.optraits import VIRTUAL_LOOP_ITER_SET
 from ...ir.reps import Rep
 from ...ir.values import Phi
 from ...ir.values import Value
@@ -361,7 +360,6 @@ def _virtualize_list_slice_iters(graph: Graph, order: list[Block]) -> bool:
     exact pre-mutation slice on cold exits).
     """
 
-    list_mut_ops = (ListAppend, ListExtend, StoreListInt, StoreListSlice, ListReversePrefix, CallC)
     cands: list[tuple[Block, VirtualSeqIter]] = [
         (b, op)
         for b in order
@@ -467,7 +465,7 @@ def _virtualize_list_slice_iters(graph: Graph, order: list[Block]) -> bool:
                 continue
 
         if any(
-            mid is not gt_sl and (not is_non_clobbering(mid) or (not is_immut_sl and isinstance(mid, list_mut_ops)))
+            mid is not gt_sl and (not is_non_clobbering(mid) or (not is_immut_sl and type(mid) in LIST_MUT_OPS))
             for mid in def_block.ops[i_sl + 1:i_vsi]
         ):
             continue
@@ -619,14 +617,14 @@ def _virtualize_list_slice_iters(graph: Graph, order: list[Block]) -> bool:
 
                         quiet_rels.append(op)
 
-                elif not is_non_clobbering(op) or (not is_immut_sl and isinstance(op, list_mut_ops)):
+                elif not is_non_clobbering(op) or (not is_immut_sl and type(op) in LIST_MUT_OPS):
                     loop_ok = False
                     break
 
             if not loop_ok:
                 break
             term = b.term
-            if isinstance(term, (Jump, Branch, Return, Leave)):
+            if type(term) in NON_CLOBBERING_TERM_SET:
                 pass
 
             elif isinstance(term, ForIter):
@@ -634,17 +632,7 @@ def _virtualize_list_slice_iters(graph: Graph, order: list[Block]) -> bool:
                     it_ok = (
                         term.state.callee is None and
                         len(term.state.stack) >= 2 and
-                        isinstance(
-                            term.state.stack[-2].value,
-                            (
-                                VirtualSeqIter,
-                                VirtualRangeIter,
-                                VirtualTupleIter,
-                                VirtualEnumIter,
-                                VirtualDictIter,
-                                VirtualSetIter,
-                            ),
-                        )
+                        type(term.state.stack[-2].value) in VIRTUAL_LOOP_ITER_SET
                     )
                     if not it_ok:
                         loop_ok = False
@@ -670,7 +658,7 @@ def _virtualize_list_slice_iters(graph: Graph, order: list[Block]) -> bool:
                         (
                             any(v is vsi for v in op.args) or
                             not is_non_clobbering(op) or
-                            (not is_immut_sl and isinstance(op, list_mut_ops))
+                            (not is_immut_sl and type(op) in LIST_MUT_OPS)
                         )
                         for op in b.ops[i_vsi + 1:]
                     ) or
@@ -826,7 +814,7 @@ def _simplify_dup_loop_phis(graph: Graph, order: list[Block]) -> bool:
         if isinstance(term, Return) and term.owned:
             owned_vals.add(term.value)
 
-        elif isinstance(term, (ForIter, Leave, Raise, Yield, Send)) and term.state is not None:
+        elif isinstance(term, STATE_TERM_TYPES) and term.state is not None:
             for e in term.state.stack:
                 if e.owned and not e.dup:
                     owned_vals.add(e.value)

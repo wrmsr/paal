@@ -26,6 +26,7 @@ import weakref
 from ...cpy.layout import lru_cache_layout
 from ...cpy.layout import object_layout
 from ...utils import dataclasses as dc
+from ..matching import CompiledMatcher
 from .keys import code_digest
 
 
@@ -465,242 +466,46 @@ def _unwrap_descriptor(val: object, unwrap: str) -> object:
     raise ResolveError(f'unknown unwrap kind: {unwrap!r}')
 
 
-def resolve_ref(ref: ObjRef, ctx: ResolveContext) -> object:
+_REF_MATCHER: CompiledMatcher[ResolveContext, object] | None = None
+
+
+def _get_ref_matcher() -> CompiledMatcher[ResolveContext, object]:
+    global _REF_MATCHER
+    m = _REF_MATCHER
+    if m is None:
+        from .refrules import default_ref_resolver_matcher  # noqa: PLC0415
+
+        m = default_ref_resolver_matcher()
+        _REF_MATCHER = m
+    return m
+
+
+def resolve_ref(
+        ref: ObjRef,
+        ctx: ResolveContext,
+        *,
+        matcher: CompiledMatcher[ResolveContext, object] | None = None,
+) -> object:
     """Resolve `ref` to a live Python object without executing any Python code."""
 
     if ref in ctx.cache:
         return ctx.cache[ref]
-    res = _resolve_uncached(ref, ctx)
+    res = _resolve_uncached(ref, ctx, matcher=matcher)
     ctx.cache[ref] = res
     return res
 
 
-def _resolve_uncached(ref: ObjRef, ctx: ResolveContext) -> object:  # noqa: C901, PLR0911, PLR0912
-    if isinstance(ref, CodeSelfRef):
-        return ctx.code
-
-    if isinstance(ref, CodeConstRef):
-        cur: object = ctx.code.co_consts
-        for idx in ref.path:
-            if type(cur) is not tuple or not (0 <= idx < len(cur)):
-                raise ResolveError(f'invalid co_consts path {ref.path}')
-            cur = cur[idx]
-
-        return cur
-
-    if isinstance(ref, CodeNameRef):
-        names = ctx.code.co_names
-        if not (0 <= ref.index < len(names)):
-            raise ResolveError(f'invalid co_names index {ref.index}')
-        return names[ref.index]
-
-    if isinstance(ref, SingletonRef):
-        if ref.name not in SINGLETON_BY_NAME:
-            raise ResolveError(f'unknown singleton {ref.name!r}')
-        return SINGLETON_BY_NAME[ref.name]
-
-    if isinstance(ref, OwnGlobalsDictRef):
-        if ctx.own_globals is None or type(ctx.own_globals) is not dict:
-            raise ResolveError('own_globals not available')
-        return ctx.own_globals
-
-    if isinstance(ref, OwnBuiltinsDictRef):
-        if ctx.own_builtins is None or type(ctx.own_builtins) is not dict:
-            raise ResolveError('own_builtins not available')
-        return ctx.own_builtins
-
-    if isinstance(ref, OwnGlobalAttrRef):
-        d = ctx.own_builtins if ref.from_builtins else ctx.own_globals
-        if d is None or type(d) is not dict or ref.name not in d:
-            raise ResolveError(f'own global {ref.name!r} missing')
-        val = d[ref.name]
-        if type(val) is types.LazyImportType:
-            raise ResolveError(f'own global {ref.name!r} is a lazy import')
-        return val
-
-    if isinstance(ref, ModuleRef):
-        mod = sys.modules.get(ref.module)
-        if type(mod) is not types.ModuleType:
-            raise ResolveError(f'module {ref.module!r} not loaded')
-        return mod
-
-    if isinstance(ref, ModuleDictRef):
-        mod = sys.modules.get(ref.module)
-        if type(mod) is not types.ModuleType:
-            raise ResolveError(f'module {ref.module!r} not loaded')
-        md = mod.__dict__
-        if type(md) is not dict:
-            raise ResolveError(f'module {ref.module!r} __dict__ is not dict')
-        return md
-
-    if isinstance(ref, ModuleAttrRef):
-        mod = sys.modules.get(ref.module)
-        if type(mod) is not types.ModuleType:
-            raise ResolveError(f'module {ref.module!r} not loaded')
-        md = mod.__dict__
-        if type(md) is not dict or ref.name not in md:
-            raise ResolveError(f'module attr {ref.module}.{ref.name} missing')
-        val = md[ref.name]
-        if type(val) is types.LazyImportType:
-            raise ResolveError(f'module attr {ref.module}.{ref.name} is a lazy import')
-        return val
-
-    if isinstance(ref, QualnameRef):
-        mod = sys.modules.get(ref.module)
-        if type(mod) is not types.ModuleType:
-            raise ResolveError(f'module {ref.module!r} not loaded')
-        parts = ref.qualname.split('.')
-        md = mod.__dict__
-        if type(md) is not dict or parts[0] not in md:
-            raise ResolveError(f'qualname root {ref.module}.{parts[0]} missing')
-        cur = md[parts[0]]
-        if type(cur) is types.LazyImportType:
-            raise ResolveError(f'qualname root {ref.module}.{parts[0]} is a lazy import')
-        for part in parts[1:]:
-            if issubclass(type(cur), type):
-                td = _safe_type_dict(ta.cast(type, cur))
-                if part not in td:
-                    raise ResolveError(f'qualname part {part!r} missing on {ref.module}.{ref.qualname}')
-                cur = td[part]
-                if type(cur) is types.LazyImportType:
-                    raise ResolveError(f'qualname part {part!r} on {ref.module}.{ref.qualname} is a lazy import')
-            else:
-                raise ResolveError(f'non-type intermediate in {ref.module}.{ref.qualname}')
-
-        return _unwrap_descriptor(cur, ref.unwrap)
-
-    if isinstance(ref, TypeAttrRef):
-        owner = resolve_ref(ref.owner, ctx)
-        if not issubclass(type(owner), type):
-            raise ResolveError(f'TypeAttrRef owner is not a type: {type(owner)}')
-        td = _safe_type_dict(ta.cast(type, owner))
-        if ref.attr not in td:
-            raise ResolveError(f'attr {ref.attr!r} missing in type dict')
-        val = td[ref.attr]
-        if type(val) is types.LazyImportType:
-            raise ResolveError(f'attr {ref.attr!r} in type dict is a lazy import')
-        return _unwrap_descriptor(val, ref.unwrap)
-
-    if isinstance(ref, ObjTypeRef):
-        return type(resolve_ref(ref.inner, ctx))
-
-    if isinstance(ref, FuncCodeRef):
-        fn = resolve_ref(ref.func, ctx)
-        if type(fn) is not types.FunctionType:
-            raise ResolveError(f'FuncCodeRef target is not function: {type(fn)}')
-        code = fn.__code__
-        if ref.expected_digest and code_digest(code) != ref.expected_digest:
-            raise ResolveError(f'function code digest mismatch for {fn.__qualname__}')
-        return code
-
-    if isinstance(ref, FuncDefaultsRef):
-        fn = resolve_ref(ref.func, ctx)
-        if type(fn) is not types.FunctionType:
-            raise ResolveError(f'FuncDefaultsRef target is not function: {type(fn)}')
-        defs = fn.__defaults__
-        if defs is None:
-            raise ResolveError('function __defaults__ is None')
-        return defs
-
-    if isinstance(ref, FuncKwDefaultsRef):
-        fn = resolve_ref(ref.func, ctx)
-        if type(fn) is not types.FunctionType:
-            raise ResolveError(f'FuncKwDefaultsRef target is not function: {type(fn)}')
-        kw = fn.__kwdefaults__
-        if type(kw) is not dict:
-            raise ResolveError('function __kwdefaults__ is not dict')
-        return kw
-
-    if isinstance(ref, FuncClosureCellRef):
-        fn = resolve_ref(ref.func, ctx)
-        if type(fn) is not types.FunctionType:
-            raise ResolveError(f'FuncClosureCellRef target is not function: {type(fn)}')
-        cl = fn.__closure__
-        if cl is None or not (0 <= ref.index < len(cl)):
-            raise ResolveError(f'closure index {ref.index} out of range')
-        return cl[ref.index]
-
-    if isinstance(ref, CellContentsRef):
-        cell = resolve_ref(ref.cell, ctx)
-        if type(cell) is not _CELL_TYPE:
-            raise ResolveError(f'CellContentsRef target is not cell: {type(cell)}')
-
-        try:
-            return ta.cast(ta.Any, cell).cell_contents
-        except ValueError:
-            raise ResolveError('empty closure cell') from None
-
-    if isinstance(ref, TupleItemRef):
-        tup = resolve_ref(ref.owner, ctx)
-        if type(tup) is not tuple or not (0 <= ref.index < len(tup)):
-            raise ResolveError(f'tuple index {ref.index} out of range')
-        return tup[ref.index]
-
-    if isinstance(ref, DictItemRef):
-        dobj = resolve_ref(ref.owner, ctx)
-        if type(dobj) is not dict or ref.key not in dobj:
-            raise ResolveError(f'dict key {ref.key!r} missing')
-        return dobj[ref.key]
-
-    if isinstance(ref, InstanceSlotAttrRef):
-        owner = resolve_ref(ref.owner, ctx)
-        tp = type(owner)
-        # Only permit raw dict / safe CPython internal descriptors (e.g. typing._SpecialGenericAlias.__origin__).
-        if _SGA_TYPE is not None and tp is _SGA_TYPE and ref.attr == '__origin__':
-            return object.__getattribute__(owner, '__origin__')
-
-        if tp is types.MethodType:
-            if ref.attr == '__func__':
-                return ta.cast(types.MethodType, owner).__func__
-            if ref.attr == '__self__':
-                return ta.cast(types.MethodType, owner).__self__
-
-        if tp is types.BuiltinFunctionType and ref.attr == '__self__':
-            return ta.cast(ta.Any, owner).__self__
-        if tp is types.CodeType and ref.attr == 'co_consts':
-            return ta.cast(types.CodeType, owner).co_consts
-        if tp is types.CodeType and ref.attr == 'co_names':
-            return ta.cast(types.CodeType, owner).co_names
-        if tp is types.FunctionType and ref.attr == '__globals__':
-            return ta.cast(types.FunctionType, owner).__globals__
-
-        if tp is types.FunctionType and ref.attr == '__builtins__':
-            fb: object = object.__getattribute__(owner, '__builtins__')
-            if type(fb) is dict:
-                return fb
-            if type(fb) is types.ModuleType and type(fb.__dict__) is dict:
-                return fb.__dict__
-            raise ResolveError(f'unsupported function __builtins__ type {type(fb)}')
-
-        # Safe instance __dict__ read without triggering __getattribute__ or descriptors:
-        try:
-            od = object.__getattribute__(owner, '__dict__')
-        except AttributeError:
-            raise ResolveError(f'cannot safely read {ref.attr!r} on {tp}') from None
-
-        if type(od) is not dict or ref.attr not in od:
-            raise ResolveError(f'instance dict attr {ref.attr!r} missing')
-        return od[ref.attr]
-
-    if isinstance(ref, PrimitiveRef):
-        k = ref.kind
-        if k == 'int':
-            return int(ref.data)
-        if k == 'float':
-            return struct.unpack('<d', ref.data)[0]
-        if k == 'str':
-            return sys.intern(ref.data)
-        if k == 'bytes':
-            return bytes(ref.data)
-        if k == 'tuple':
-            return tuple(resolve_ref(item, ctx) for item in ref.data)
-        if k == 'frozenset':
-            return frozenset(resolve_ref(item, ctx) for item in ref.data)
-        if k == 'frozendict':
-            return frozendict((resolve_ref(kr, ctx), resolve_ref(vr, ctx)) for kr, vr in ref.data)
-        raise ResolveError(f'unknown primitive kind {k!r}')
-
-    raise ResolveError(f'unsupported ObjRef: {ref!r}')
+def _resolve_uncached(
+        ref: ObjRef,
+        ctx: ResolveContext,
+        *,
+        matcher: CompiledMatcher[ResolveContext, object] | None = None,
+) -> object:
+    m = matcher if matcher is not None else _get_ref_matcher()
+    fn = m.table.get(type(ref))
+    if fn is None:
+        raise ResolveError(f'unsupported ObjRef: {ref!r}')
+    return fn(ctx, ref)
 
 
 ##

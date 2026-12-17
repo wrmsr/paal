@@ -20,6 +20,7 @@ from ...bytecode.codeattrs import code_bytes
 from ...bytecode.codeattrs import has_cellvars
 from ...bytecode.codeattrs import has_freevars
 from ...bytecode.decoding import DecodedInstr
+from ...utils import check
 from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import BoolOf
@@ -593,6 +594,273 @@ class BuiltinRules:
 
         return self._exactly(v, cls, state)
 
+    def _is_pure_frozenset_val(self, v: Value) -> bool:
+        if isinstance(v, Const) and type(v.obj) is frozenset:
+            return all(type(elem) in _PURE_KEYS for elem in v.obj)
+        if isinstance(v, Phi) and 2 <= len(v.incoming) <= 4:
+            return all(
+                isinstance(inc, Const) and
+                type(inc.obj) is frozenset and
+                all(type(elem) in _PURE_KEYS for elem in inc.obj)
+                for inc in v.incoming
+            )
+        return False
+
+    def _subscript_dict(
+            self,
+            instr: DecodedInstr,
+            container: Entry,
+            index: Entry,
+            kind: type,
+            seen: ta.Sequence[type | None],
+    ) -> bool:
+        lf = self._l
+        st = lf.state
+        reraise_only = (
+            lf.inline is None and
+            instr.handler is not None and
+            lf.speculates and
+            lf.is_reraise_only_handler(instr)
+        )
+        cold_handler = (
+            instr.handler is not None and
+            seen[0] is not None and
+            lf.is_cold_exc_handler(instr)
+        )
+        seen_raw = lf.profile.read(OperandTypes, instr.offset)
+        key_impure_tuple = bool(seen_raw is not None and len(seen_raw) >= 2 and seen_raw[1].impure_tuple)
+        if (
+            not key_impure_tuple and
+            isinstance(index.value, VirtualTuple) and
+            len(index.value.args) == 2 and
+            (instr.handler is None or reraise_only or cold_handler) and
+            all(
+                a.rep is Rep.REF and not isinstance(a, (VirtualTuple, VirtualEmptyDict))
+                for a in index.value.args
+            )
+        ):
+            k0_v, k1_v = index.value.args
+            k0_cls = lf.known_type(k0_v)
+            k1_cls = lf.known_type(k1_v)
+            if (k0_cls is None or is_pure_key_cls(k0_cls)) and (k1_cls is None or is_pure_key_cls(k1_cls)):
+                state = lf.frame_state(instr)
+                if self._exactly(container.value, kind, state):
+                    item = lf.emit(lf.arena.alloc(
+                        DictLookupTuple2,
+                        mode='item',
+                        frozen=kind is frozendict,
+                        k0_cls=k0_cls,
+                        k1_cls=k1_cls,
+                        args=[container.value, k0_v, k1_v],
+                        state=state,
+                    ))
+                    del st.stack[-2:]
+                    st.stack.append(Entry(item, owned=True))
+                    lf.release(instr, [container.value] if container.owned else [])
+                    return True
+
+        if isinstance(index.value, (VirtualTuple, VirtualEmptyDict)):
+            index = st.stack[-1] = lf.as_object(index)
+        use_int_key = index.value.rep is Rep.INT
+        if not use_int_key and (index.value.rep is not Rep.REF or index.local is not None):
+            return False
+        key_cls = int if use_int_key else lf.taken_for(index, seen[1])
+        if key_impure_tuple and not use_int_key:
+            return False
+        if key_cls is not None and not is_pure_or_tuple_key_cls(key_cls):
+            return False
+        if key_cls is None:
+            if (
+                not lf.speculates or
+                (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
+                (seen_raw is not None and len(seen_raw) >= 2 and seen_raw[1].types == 0)
+            ):
+                return False
+
+        state = lf.frame_state(instr)
+        landing = None
+        if lf.inline is None and instr.handler is not None:
+            landing = lf.landing(instr, state, 'KeyError')
+            if landing is None and not reraise_only and not cold_handler:
+                return False
+        elif lf.inline is not None and instr.handler is not None:
+            if not cold_handler:
+                return False
+        elif lf.inline is not None and lf.inline.parent_frame is None and instr.handler is None:
+            landing = lf.landing(instr, state, 'KeyError')
+
+        if not self._exactly(container.value, kind, state):
+            return False
+        if not use_int_key and key_cls is not None and not self._guard_pure_key(index.value, key_cls, state):
+            return False
+        item = lf.emit(lf.arena.alloc(
+            DictItem,
+            args=[container.value, index.value],
+            frozen=kind is frozendict,
+            landing=landing,
+            state=state,
+        ))
+        del st.stack[-2:]
+        st.stack.append(Entry(item, owned=True))
+        lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
+        return True
+
+    def _subscript_bytes_or_ba(
+            self,
+            instr: DecodedInstr,
+            container: Entry,
+            index: Entry,
+            kind: type,
+    ) -> bool:
+        lf = self._l
+        st = lf.state
+        state = lf.frame_state(instr)
+        if not self._exactly(container.value, kind, state):
+            return False
+        op_cls = BytesItem if kind is bytes else ByteArrayItem
+        val = lf.emit(lf.arena.alloc(op_cls, args=[container.value, lf.int_of(index, state)], state=state))
+        del st.stack[-2:]
+        st.stack.append(Entry(val))
+        lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
+        return True
+
+    def _subscript_array(
+            self,
+            instr: DecodedInstr,
+            container: Entry,
+            index: Entry,
+    ) -> bool:
+        lf = self._l
+        st = lf.state
+        elem_cls = lf.array_elem_kind(instr, container.value)
+        if elem_cls is None:
+            return False
+        state = lf.frame_state(instr)
+        if not self._exactly(container.value, _ARRAY_TYPE, state):
+            return False
+        idx_v = lf.int_of(index, state)
+        if elem_cls is int:
+            tc = lf.profile.operand_array_tc(instr.offset, 0)
+            fmt = tc if tc in ('i', 'I', 'q', 'B') else ''
+            item_v: Value = lf.emit(lf.arena.alloc(ArrayIntItem, fmt=fmt, args=[container.value, idx_v], state=state))
+        else:
+            item_v = lf.emit(lf.arena.alloc(ArrayDoubleItem, args=[container.value, idx_v], state=state))
+        del st.stack[-2:]
+        st.stack.append(Entry(item_v))
+        lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
+        return True
+
+    def _subscript_const_slice(
+            self,
+            instr: DecodedInstr,
+            container: Entry,
+            index: Entry,
+            kind: type,
+    ) -> bool:
+        lf = self._l
+        st = lf.state
+        sl = check.isinstance(index.value, Const).obj
+        s_lo, s_hi = sl.start, sl.stop
+        if not (
+            (s_lo is None or (type(s_lo) is int and -(1 << 30) < s_lo < (1 << 30))) and
+            (s_hi is None or (type(s_hi) is int and -(1 << 30) < s_hi < (1 << 30)))
+        ):
+            return False
+
+        state = lf.frame_state(instr)
+        if not self._exactly(container.value, kind, state):
+            return False
+
+        start_v = lf.emit(lf.arena.alloc(ConstInt, value=0 if s_lo is None else s_lo))
+        if kind is str:
+            stop_v = (
+                lf.emit(lf.arena.alloc(Length, kind=str, args=[container.value], state=state))
+                if s_hi is None else lf.emit(lf.arena.alloc(ConstInt, value=s_hi))
+            )
+            res_s: Value = lf.emit(lf.arena.alloc(StrSlice, args=[container.value, start_v, stop_v]))
+        else:
+            stop_v = lf.emit(lf.arena.alloc(ConstInt, value=0 if s_hi is None else s_hi))
+            none_mask = (1 if s_lo is None else 0) | (2 if s_hi is None else 0)
+            if kind is bytes:
+                res_s = lf.emit(lf.arena.alloc(
+                    BytesSlice, args=[container.value, start_v, stop_v], none_mask=none_mask, state=state,
+                ))
+            elif kind is bytearray:
+                res_s = lf.emit(lf.arena.alloc(
+                    ByteArraySlice, args=[container.value, start_v, stop_v], none_mask=none_mask, state=state,
+                ))
+            elif kind is tuple:
+                res_s = lf.emit(lf.arena.alloc(
+                    TupleSlice, args=[container.value, start_v, stop_v], none_mask=none_mask, state=state,
+                ))
+            else:
+                res_s = lf.emit(lf.arena.alloc(
+                    ListSlice, args=[container.value, start_v, stop_v], none_mask=none_mask,
+                ))
+
+        del st.stack[-2:]
+        st.stack.append(Entry(res_s, owned=True))
+        lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
+        return True
+
+    def _subscript_seq_item(
+            self,
+            instr: DecodedInstr,
+            container: Entry,
+            index: Entry,
+            kind: type,
+            item_kind: type,
+            seen: ta.Sequence[type | None],
+    ) -> bool:
+        lf = self._l
+        st = lf.state
+        idx_cls = lf.taken_for(index, seen[1])
+        idx_val: Value
+        state = lf.frame_state(instr)
+        if idx_cls is int:
+            if not self._exactly(container.value, kind, state):
+                return False
+            idx_val = lf.int_of(index, state)
+        elif (
+            idx_cls is not None and
+            issubclass(idx_cls, int) and
+            getattr(idx_cls, '__index__', None) is int.__index__ and
+            index.value.rep is Rep.REF and
+            index.local is None and
+            not isinstance(index.value, (VirtualTuple, VirtualEmptyDict))
+        ):
+            if not self._exactly(container.value, kind, state) or not self._exactly(index.value, idx_cls, state):
+                return False
+            idx_val = lf.emit(lf.arena.alloc(UnboxIntIndex, cls=idx_cls, args=[index.value], state=state))
+        elif (
+            item_kind in (list, tuple) and
+            idx_cls is None and
+            index.value.rep is Rep.REF and
+            index.local is None and
+            not isinstance(index.value, (VirtualTuple, VirtualEmptyDict)) and
+            (ot_raw := lf.profile.read(OperandTypes, instr.offset)) is not None and
+            len(ot_raw) >= 2 and
+            ot_raw[1].types == 2 and
+            not ot_raw[1].number
+        ):
+            if not self._exactly(container.value, kind, state):
+                return False
+            idx_val = lf.emit(lf.arena.alloc(UnboxIntIndex, cls=None, args=[index.value], state=state))
+        else:
+            return False
+
+        item = lf.emit(lf.arena.alloc(
+            Item,
+            kind=item_kind,
+            args=[container.value, idx_val],
+            type=str if item_kind is str else None,
+            state=state,
+        ))
+        del st.stack[-2:]
+        st.stack.append(Entry(item, owned=True))
+        lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
+        return True
+
     def subscript(self, instr: DecodedInstr) -> bool:
         """BINARY_OP `[]` of a tuple, a list or a str by an int, or a dict by a pure built-in key."""
 
@@ -607,178 +875,43 @@ class BuiltinRules:
             k: int | None = None
             if isinstance(iv, ConstInt):
                 k = iv.value
-
             elif isinstance(iv, Const) and type(iv.obj) is int:
                 k = iv.obj
-
             if k is not None and -len(container.value.args) <= k < len(container.value.args):
                 elem = container.value.args[k]
                 del st.stack[-2:]
                 st.stack.append(Entry(elem, owned=False))
                 return True
-
             container = st.stack[-2] = lf.as_object(container)
-
         elif isinstance(container.value, VirtualEmptyDict):
             container = st.stack[-2] = lf.as_object(container)
 
         seen = lf.profile.operand_types(instr.offset) or (None, None)
         kind = lf.taken_for(container, seen[0])
         if kind in (dict, frozendict):
-            reraise_only = (
-                lf.inline is None and instr.handler is not None and
-                lf.speculates and lf.is_reraise_only_handler(instr)
-            )
-            cold_handler = (
-                instr.handler is not None and
-                seen[0] is not None and
-                lf.is_cold_exc_handler(instr)
-            )
-            seen_raw = lf.profile.read(OperandTypes, instr.offset)
-            key_impure_tuple = bool(seen_raw is not None and len(seen_raw) >= 2 and seen_raw[1].impure_tuple)
-            if (
-                not key_impure_tuple and
-                isinstance(index.value, VirtualTuple) and
-                len(index.value.args) == 2 and
-                (instr.handler is None or reraise_only or cold_handler) and
-                all(
-                    a.rep is Rep.REF and not isinstance(a, (VirtualTuple, VirtualEmptyDict))
-                    for a in index.value.args
-                )
-            ):
-                k0_v, k1_v = index.value.args
-                k0_cls = lf.known_type(k0_v)
-                k1_cls = lf.known_type(k1_v)
-                if (k0_cls is None or is_pure_key_cls(k0_cls)) and (k1_cls is None or is_pure_key_cls(k1_cls)):
-                    state = lf.frame_state(instr)
-                    if self._exactly(container.value, kind, state):
-                        item = lf.emit(self._l.arena.alloc(
-                            DictLookupTuple2,
-                            mode='item',
-                            frozen=kind is frozendict,
-                            k0_cls=k0_cls,
-                            k1_cls=k1_cls,
-                            args=[container.value, k0_v, k1_v],
-                            state=state,
-                        ))
-                        del st.stack[-2:]
-                        st.stack.append(Entry(item, owned=True))
-                        lf.release(instr, [container.value] if container.owned else [])
-                        return True
+            return self._subscript_dict(instr, container, index, kind, seen)
 
-            if isinstance(index.value, (VirtualTuple, VirtualEmptyDict)):
-                index = st.stack[-1] = lf.as_object(index)
-            use_int_key = index.value.rep is Rep.INT
-            if not use_int_key and (index.value.rep is not Rep.REF or index.local is not None):
-                return False
-            key_cls = int if use_int_key else lf.taken_for(index, seen[1])
-            if key_impure_tuple and not use_int_key:
-                return False
-            if key_cls is not None and not is_pure_or_tuple_key_cls(key_cls):
-                return False
-            if key_cls is None:
-                if (
-                    not lf.speculates or
-                    (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
-                    (seen_raw is not None and len(seen_raw) >= 2 and seen_raw[1].types == 0)
-                ):
-                    return False
-            state = lf.frame_state(instr)
-            landing = None
-            if lf.inline is None and instr.handler is not None:
-                # Inside `try: d[k] except KeyError:`, elide the exception into a Landing where the handler cannot
-                # observe the exception. Inside a pure `try: ... finally:` (reraise-only handler), or when first-tier
-                # profiling proved the `except` handler had zero executions (cold cache-miss path such as
-                # `logging.Logger.isEnabledFor`), speculative `DictItem(landing=None)` is safe. Otherwise stay generic
-                # so hot missing keys do not cause deopt storms.
-                landing = lf.landing(instr, state, 'KeyError')
-                if landing is None and not reraise_only and not cold_handler:
-                    return False
-
-            elif lf.inline is not None and instr.handler is not None:
-                # Inside a spliced callee's own try/except handler (e.g. `try: return d[k] except KeyError:`), a
-                # top-level Landing cannot catch the callee's internal handler; only specialize when first-tier
-                # profiling proved the handler had zero executions (cold cache-miss path).
-                if not cold_handler:
-                    return False
-
-            elif lf.inline is not None and lf.inline.parent_frame is None and instr.handler is None:
-                landing = lf.landing(instr, state, 'KeyError')
-
-            if not self._exactly(container.value, kind, state):
-                return False
-            if not use_int_key and key_cls is not None and not self._guard_pure_key(index.value, key_cls, state):
-                return False
-            item = lf.emit(self._l.arena.alloc(
-                DictItem,
-                args=[container.value, index.value],
-                frozen=kind is frozendict,
-                landing=landing,
-                state=state,
-            ))
-            del st.stack[-2:]
-            st.stack.append(Entry(item, owned=True))
-            lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
-            return True
-
-        if kind is bytes and lf.taken_for(index, seen[1]) is int:
-            state = lf.frame_state(instr)
-            if not self._exactly(container.value, bytes, state):
-                return False
-            byte_val = lf.emit(self._l.arena.alloc(
-                BytesItem, args=[container.value, lf.int_of(index, state)], state=state,
-            ))
-            del st.stack[-2:]
-            st.stack.append(Entry(byte_val))
-            lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
-            return True
-
-        if kind is bytearray and lf.taken_for(index, seen[1]) is int:
-            state = lf.frame_state(instr)
-            if not self._exactly(container.value, bytearray, state):
-                return False
-            ba_val = lf.emit(self._l.arena.alloc(
-                ByteArrayItem, args=[container.value, lf.int_of(index, state)], state=state,
-            ))
-            del st.stack[-2:]
-            st.stack.append(Entry(ba_val))
-            lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
-            return True
+        if kind in (bytes, bytearray) and lf.taken_for(index, seen[1]) is int:
+            return self._subscript_bytes_or_ba(instr, container, index, kind)
 
         if kind is _ARRAY_TYPE and lf.taken_for(index, seen[1]) is int:
-            elem_cls = lf.array_elem_kind(instr, container.value)
-            if elem_cls is None:
-                return False
-            state = lf.frame_state(instr)
-            if not self._exactly(container.value, _ARRAY_TYPE, state):
-                return False
-            idx_v = lf.int_of(index, state)
-            if elem_cls is int:
-                tc = lf.profile.operand_array_tc(instr.offset, 0)
-                fmt = tc if tc in ('i', 'I', 'q', 'B') else ''
-                item_v: Value = lf.emit(
-                    self._l.arena.alloc(ArrayIntItem, fmt=fmt, args=[container.value, idx_v], state=state),
-                )
-            else:
-                item_v = lf.emit(self._l.arena.alloc(ArrayDoubleItem, args=[container.value, idx_v], state=state))
-            del st.stack[-2:]
-            st.stack.append(Entry(item_v))
-            lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
-            return True
+            return self._subscript_array(instr, container, index)
 
         if (
-                kind is not None and
-                kind not in (dict, frozendict, bytes, bytearray, _ARRAY_TYPE) and
-                kind not in ITEMS and
-                lf.can_call_out(instr)
+            kind is not None and
+            kind not in (dict, frozendict, bytes, bytearray, _ARRAY_TYPE) and
+            kind not in ITEMS and
+            lf.can_call_out(instr)
         ):
             dunder = plan_dunder_method(kind, '__getitem__')
             idx_cls = lf.taken_for(index, seen[1])
             guard_other = (
                 (idx_cls, iver)
-                if idx_cls is not None and index.value.rep is Rep.REF and
+                if idx_cls is not None and
+                index.value.rep is Rep.REF and
                 not isinstance(index.value, (VirtualTuple, VirtualEmptyDict)) and
-                lf.known_type(index.value) is None and (iver := _rt.type_version(idx_cls))
+                lf.known_type(index.value) is None and
+                (iver := _rt.type_version(idx_cls))
                 else None
             )
             if dunder is not None and lf.splice(
@@ -793,118 +926,171 @@ class BuiltinRules:
                 return True
 
         if (
-                kind in (list, str, bytes, bytearray, tuple) and
-                not lf.observed and
-                isinstance(index.value, Const) and
-                type(index.value.obj) is slice and
-                index.value.obj.step is None
+            kind in (list, str, bytes, bytearray, tuple) and
+            not lf.observed and
+            isinstance(index.value, Const) and
+            type(index.value.obj) is slice and
+            index.value.obj.step is None and
+            self._subscript_const_slice(instr, container, index, kind)
         ):
-            sl = index.value.obj
-            s_lo, s_hi = sl.start, sl.stop
-            if (
-                    (s_lo is None or (type(s_lo) is int and -(1 << 30) < s_lo < (1 << 30))) and
-                    (s_hi is None or (type(s_hi) is int and -(1 << 30) < s_hi < (1 << 30)))
-            ):
-                state = lf.frame_state(instr)
-                if not self._exactly(container.value, kind, state):
-                    return False
-
-                start_v = lf.emit(self._l.arena.alloc(ConstInt, value=0 if s_lo is None else s_lo))
-                if kind is str:
-                    stop_v = (
-                        lf.emit(self._l.arena.alloc(Length, kind=str, args=[container.value], state=state))
-                        if s_hi is None else lf.emit(self._l.arena.alloc(ConstInt, value=s_hi))
-                    )
-                    res_s: Value = lf.emit(self._l.arena.alloc(StrSlice, args=[container.value, start_v, stop_v]))
-
-                elif kind is bytes:
-                    stop_v = lf.emit(self._l.arena.alloc(ConstInt, value=0 if s_hi is None else s_hi))
-                    none_mask = (1 if s_lo is None else 0) | (2 if s_hi is None else 0)
-                    res_s = lf.emit(
-                        self._l.arena.alloc(
-                            BytesSlice, args=[container.value, start_v, stop_v], none_mask=none_mask, state=state,
-                        ))
-
-                elif kind is bytearray:
-                    stop_v = lf.emit(self._l.arena.alloc(ConstInt, value=0 if s_hi is None else s_hi))
-                    none_mask = (1 if s_lo is None else 0) | (2 if s_hi is None else 0)
-                    res_s = lf.emit(
-                        self._l.arena.alloc(
-                            ByteArraySlice, args=[container.value, start_v, stop_v], none_mask=none_mask, state=state,
-                        ))
-
-                elif kind is tuple:
-                    stop_v = lf.emit(self._l.arena.alloc(ConstInt, value=0 if s_hi is None else s_hi))
-                    none_mask = (1 if s_lo is None else 0) | (2 if s_hi is None else 0)
-                    res_s = lf.emit(
-                        self._l.arena.alloc(
-                            TupleSlice, args=[container.value, start_v, stop_v], none_mask=none_mask, state=state,
-                        ))
-
-                else:
-                    stop_v = lf.emit(self._l.arena.alloc(ConstInt, value=0 if s_hi is None else s_hi))
-                    none_mask = (1 if s_lo is None else 0) | (2 if s_hi is None else 0)
-                    res_s = lf.emit(self._l.arena.alloc(
-                        ListSlice, args=[container.value, start_v, stop_v], none_mask=none_mask,
-                    ))
-
-                del st.stack[-2:]
-                st.stack.append(Entry(res_s, owned=True))
-                lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
-                return True
+            return True
 
         item_kind: type | None = kind if kind in ITEMS else _seq_subclass_base(kind, '__getitem__')
         if kind is None or item_kind is None:
             return False
-        idx_cls = lf.taken_for(index, seen[1])
-        idx_val: Value
-        state = lf.frame_state(instr)
-        if idx_cls is int:
-            if not self._exactly(container.value, kind, state):
-                return False
-            idx_val = lf.int_of(index, state)
+        return self._subscript_seq_item(instr, container, index, kind, item_kind, seen)
 
-        elif (
-                idx_cls is not None and
-                issubclass(idx_cls, int) and
-                getattr(idx_cls, '__index__', None) is int.__index__ and
-                index.value.rep is Rep.REF and
-                index.local is None and
-                not isinstance(index.value, (VirtualTuple, VirtualEmptyDict))
+    def _contains_unboxed_int(
+            self,
+            instr: DecodedInstr,
+            needle: Entry,
+            haystack: Entry,
+            nt: type | None,
+            ht: type | None,
+            known_h: type | None,
+            state: FrameState,
+    ) -> bool:
+        lf = self._l
+        st = lf.state
+        negate = bool(instr.oparg & 1)
+
+        if nt is int and (known_h is list or (lf.inline is None and ht is list)):
+            if known_h is list or self._exactly(haystack.value, list, state):
+                nv = lf.int_of(needle, state)
+                flag = lf.emit(lf.arena.alloc(ContainsListInt, negate=negate, args=[nv, haystack.value], state=state))
+                del st.stack[-2:]
+                st.stack.append(Entry(flag))
+                lf.release(instr, [e.value for e in (needle, haystack) if e.owned and e.value.rep is Rep.REF])
+                return True
+
+        is_s59_const = (
+            isinstance(needle.value, Const) and
+            type(needle.value.obj) is int and
+            -(1 << 59) <= needle.value.obj < (1 << 59)
+        )
+        if nt is int and (needle.value.rep is Rep.INT or is_s59_const):
+            set_cls: type | None = None
+            if known_h in (set, frozenset):
+                set_cls = known_h
+            elif self._is_pure_frozenset_val(haystack.value):
+                set_cls = frozenset
+            elif lf.inline is None and ht in (set, frozenset) and self._exactly(haystack.value, ht, state):
+                set_cls = ht
+
+            if set_cls is not None:
+                nv = lf.int_of(needle, state)
+                flag = lf.emit(lf.arena.alloc(
+                    ContainsSetInt,
+                    negate=negate,
+                    frozen=set_cls is frozenset,
+                    args=[nv, haystack.value],
+                    state=state,
+                ))
+                del st.stack[-2:]
+                st.stack.append(Entry(flag))
+                lf.release(instr, [e.value for e in (needle, haystack) if e.owned and e.value.rep is Rep.REF])
+                return True
+
+        if needle.value.rep is Rep.INT or (needle.local is None and is_s59_const):
+            dict_cls: type | None = None
+            if known_h in (dict, frozendict):
+                dict_cls = known_h
+            elif lf.inline is None and ht in (dict, frozendict) and self._exactly(haystack.value, ht, state):
+                dict_cls = ht
+
+            if dict_cls is not None:
+                nv = lf.int_of(needle, state)
+                flag = lf.emit(lf.arena.alloc(
+                    ContainsDictInt,
+                    negate=negate,
+                    frozen=dict_cls is frozendict,
+                    args=[nv, haystack.value],
+                    state=state,
+                ))
+                del st.stack[-2:]
+                st.stack.append(Entry(flag))
+                lf.release(instr, [e.value for e in (needle, haystack) if e.owned and e.value.rep is Rep.REF])
+                return True
+
+        return False
+
+    def _resolve_contains_kind(
+            self,
+            needle: Entry,
+            haystack: Entry,
+            known_n: type | None,
+            known_h: type | None,
+            nt: type | None,
+            ht: type | None,
+            state: FrameState,
+    ) -> tuple[bool, type | None]:
+        lf = self._l
+
+        if known_h is str and nt is str:
+            return (True, str) if self._exactly(needle.value, str, state) else (False, None)
+        if lf.inline is None and ht is str and nt is str:
+            ok = self._exactly(haystack.value, str, state) and self._exactly(needle.value, str, state)
+            return (True, str) if ok else (False, None)
+
+        if known_h in (dict, frozendict) and is_pure_or_tuple_key_cls(nt):
+            ok = nt is None or self._guard_pure_key(needle.value, nt, state)
+            return (True, known_h) if ok else (False, None)
+        if lf.inline is None and ht in (dict, frozendict) and is_pure_or_tuple_key_cls(nt):
+            ok = (
+                self._exactly(haystack.value, ht, state) and
+                self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
+            )
+            return (True, ht) if ok else (False, None)
+
+        if self._is_pure_frozenset_val(haystack.value) and is_pure_key_cls(nt):
+            ok = self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
+            return (True, frozenset) if ok else (False, None)
+
+        if ht in (set, frozenset) and is_pure_or_tuple_key_cls(nt):
+            if lf.inline is not None:
+                return True, None
+            ok = (
+                self._exactly(haystack.value, ht, state) and
+                self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
+            )
+            return (True, ht) if ok else (False, None)
+
+        if ht is tuple and is_pure_eq_cls(nt):
+            if (
+                isinstance(haystack.value, Const) and
+                type(haystack.value.obj) is tuple and
+                all(is_pure_eq_cls(type(elem)) for elem in haystack.value.obj)
+            ):
+                ok = self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
+                return (True, None) if ok else (False, None)
+            if (
+                lf.inline is None and
+                self._exactly(haystack.value, tuple, state) and
+                self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
+            ):
+                return True, None
+            return False, None
+
+        if ht is list and is_pure_eq_cls(nt):
+            if known_h is list:
+                ok = self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
+                return (True, list) if ok else (False, None)
+            if (
+                lf.inline is None and
+                self._exactly(haystack.value, list, state) and
+                self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
+            ):
+                return True, list
+            return False, None
+
+        if (
+            lf.inline is not None and
+            (known_n is None or is_pure_eq_cls(known_n)) and
+            (known_h is None or known_h in (str, dict, frozendict, set, frozenset, tuple, list))
         ):
-            if not self._exactly(container.value, kind, state) or not self._exactly(index.value, idx_cls, state):
-                return False
-            idx_val = lf.emit(self._l.arena.alloc(UnboxIntIndex, cls=idx_cls, args=[index.value], state=state))
+            return True, None
 
-        elif (
-                item_kind in (list, tuple) and
-                idx_cls is None and
-                index.value.rep is Rep.REF and
-                index.local is None and
-                not isinstance(index.value, (VirtualTuple, VirtualEmptyDict)) and
-                (ot_raw := lf.profile.read(OperandTypes, instr.offset)) is not None and
-                len(ot_raw) >= 2 and
-                ot_raw[1].types == 2 and
-                not ot_raw[1].number
-        ):
-            if not self._exactly(container.value, kind, state):
-                return False
-            idx_val = lf.emit(self._l.arena.alloc(UnboxIntIndex, cls=None, args=[index.value], state=state))
-
-        else:
-            return False
-
-        item = lf.emit(self._l.arena.alloc(
-            Item,
-            kind=item_kind,
-            args=[container.value, idx_val],
-            type=str if item_kind is str else None,
-            state=state,
-        ))
-        del st.stack[-2:]
-        st.stack.append(Entry(item, owned=True))
-        lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
-        return True
+        return False, None
 
     def contains(self, instr: DecodedInstr) -> bool:
         """CONTAINS_OP for pure built-in cases (`str in str`, pure key in exact `dict`/`set`/`frozenset`, or poly)."""
@@ -916,103 +1102,15 @@ class BuiltinRules:
             return False
         if isinstance(haystack.value, (VirtualTuple, VirtualEmptyDict)):
             haystack = st.stack[-1] = lf.as_object(haystack)
+
         seen = lf.profile.operand_types(instr.offset) or (None, None)
         known_n = lf.known_type(needle.value)
         known_h = lf.known_type(haystack.value)
         nt, ht = lf.taken_for(needle, seen[0]), lf.taken_for(haystack, seen[1])
         state = lf.frame_state(instr)
 
-        # Fast unboxed-int containment in exact `list` (e.g. `if v in cell:` with loop var `v: int`).
-        if nt is int and (known_h is list or (lf.inline is None and ht is list)):
-            if known_h is list or self._exactly(haystack.value, list, state):
-                nv = lf.int_of(needle, state)
-                flag = lf.emit(self._l.arena.alloc(
-                    ContainsListInt,
-                    negate=bool(instr.oparg & 1), args=[nv, haystack.value], state=state))
-                del st.stack[-2:]
-                st.stack.append(Entry(flag))
-                lf.release(instr, [e.value for e in (needle, haystack) if e.owned and e.value.rep is Rep.REF])
-                return True
-
-        # Fast unboxed-int containment in exact `set`/`frozenset` (zero BoxInt; e.g. `if v in outs:`).
-        if (
-            nt is int and
-            (
-                needle.value.rep is Rep.INT or (
-                    isinstance(needle.value, Const) and type(needle.value.obj) is int and
-                    -(1 << 59) <= needle.value.obj < (1 << 59)
-                )
-            )
-        ):
-            set_cls: type | None = None
-            if known_h in (set, frozenset):
-                set_cls = known_h
-            elif (
-                isinstance(haystack.value, Const) and
-                type(haystack.value.obj) is frozenset and
-                all(type(elem) in _PURE_KEYS for elem in haystack.value.obj)
-            ):
-                set_cls = frozenset
-            elif (
-                isinstance(haystack.value, Phi) and
-                2 <= len(haystack.value.incoming) <= 4 and
-                all(
-                    isinstance(inc, Const) and
-                    type(inc.obj) is frozenset and
-                    all(type(elem) in _PURE_KEYS for elem in inc.obj)
-                    for inc in haystack.value.incoming
-                )
-            ):
-                set_cls = frozenset
-            elif (
-                lf.inline is None and
-                ht in (set, frozenset) and
-                self._exactly(haystack.value, ht, state)
-            ):
-                set_cls = ht
-
-            if set_cls is not None:
-                nv = lf.int_of(needle, state)
-                flag = lf.emit(self._l.arena.alloc(
-                    ContainsSetInt,
-                    negate=bool(instr.oparg & 1),
-                    frozen=set_cls is frozenset,
-                    args=[nv, haystack.value],
-                    state=state,
-                ))
-                del st.stack[-2:]
-                st.stack.append(Entry(flag))
-                lf.release(instr, [e.value for e in (needle, haystack) if e.owned and e.value.rep is Rep.REF])
-                return True
-
-        if (
-            needle.value.rep is Rep.INT or
-            (
-                needle.local is None and
-                isinstance(needle.value, Const) and
-                type(needle.value.obj) is int and
-                -(1 << 59) <= needle.value.obj < (1 << 59)
-            )
-        ):
-            dict_cls: type | None = None
-            if known_h in (dict, frozendict):
-                dict_cls = known_h
-            elif lf.inline is None and ht in (dict, frozendict) and self._exactly(haystack.value, ht, state):
-                dict_cls = ht
-
-            if dict_cls is not None:
-                nv = lf.int_of(needle, state)
-                flag = lf.emit(self._l.arena.alloc(
-                    ContainsDictInt,
-                    negate=bool(instr.oparg & 1),
-                    frozen=dict_cls is frozendict,
-                    args=[nv, haystack.value],
-                    state=state,
-                ))
-                del st.stack[-2:]
-                st.stack.append(Entry(flag))
-                lf.release(instr, [e.value for e in (needle, haystack) if e.owned and e.value.rep is Rep.REF])
-                return True
+        if self._contains_unboxed_int(instr, needle, haystack, nt, ht, known_h, state):
+            return True
 
         if needle.value.rep is not Rep.REF or needle.local is not None:
             return False
@@ -1022,100 +1120,11 @@ class BuiltinRules:
         if seen_c_raw is not None and len(seen_c_raw) >= 1 and seen_c_raw[0].impure_tuple:
             return False
 
-        kind: type | None = None
-        matched = False
-
-        if known_h is str and nt is str:
-            if self._exactly(needle.value, str, state):
-                kind, matched = str, True
-
-        elif lf.inline is None and ht is str and nt is str:
-            if self._exactly(haystack.value, str, state) and self._exactly(needle.value, str, state):
-                kind, matched = str, True
-
-        elif known_h in (dict, frozendict) and is_pure_or_tuple_key_cls(nt):
-            if nt is None or self._guard_pure_key(needle.value, nt, state):
-                kind, matched = known_h, True
-
-        elif lf.inline is None and ht in (dict, frozendict) and is_pure_or_tuple_key_cls(nt):
-            if self._exactly(haystack.value, ht, state) and \
-                    self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
-                kind, matched = ht, True
-
-        elif (
-            isinstance(haystack.value, Const) and
-            type(haystack.value.obj) is frozenset and
-            is_pure_key_cls(nt) and
-            all(type(elem) in _PURE_KEYS for elem in haystack.value.obj)
-        ):
-            if self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
-                kind, matched = frozenset, True
-
-        elif (
-            isinstance(haystack.value, Phi) and
-            2 <= len(haystack.value.incoming) <= 4 and
-            is_pure_key_cls(nt) and
-            all(
-                isinstance(inc, Const) and
-                type(inc.obj) is frozenset and
-                all(type(elem) in _PURE_KEYS for elem in inc.obj)
-                for inc in haystack.value.incoming
-            )
-        ):
-            if self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
-                kind, matched = frozenset, True
-
-        elif ht in (set, frozenset) and is_pure_or_tuple_key_cls(nt):
-            if lf.inline is not None:
-                # Inside a spliced body (e.g. Checks.not_in), prefer polymorphic pure C containment with no
-                # receiver guard so a shared callee profile never forces false deopts across callers.
-                kind, matched = None, True
-
-            elif (
-                self._exactly(haystack.value, ht, state) and
-                self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
-            ):
-                kind, matched = ht, True
-
-        elif ht is tuple and is_pure_eq_cls(nt):
-            if (
-                isinstance(haystack.value, Const) and
-                type(haystack.value.obj) is tuple and
-                all(is_pure_eq_cls(type(elem)) for elem in haystack.value.obj)
-            ):
-                if self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
-                    kind, matched = None, True
-
-            elif (
-                lf.inline is None and
-                self._exactly(haystack.value, tuple, state) and
-                self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
-            ):
-                kind, matched = None, True
-
-        elif ht is list and is_pure_eq_cls(nt):
-            if known_h is list:
-                if self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
-                    kind, matched = list, True
-
-            elif (
-                    lf.inline is None and
-                    self._exactly(haystack.value, list, state) and
-                    self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
-            ):
-                kind, matched = list, True
-
-        elif (
-            lf.inline is not None and
-            (known_n is None or is_pure_eq_cls(known_n)) and
-            (known_h is None or known_h in (str, dict, frozendict, set, frozenset, tuple, list))
-        ):
-            # Polymorphic pure C containment inside spliced bodies (str/dict/frozendict/set/frozenset/tuple/list).
-            kind, matched = None, True
-
+        matched, kind = self._resolve_contains_kind(needle, haystack, known_n, known_h, nt, ht, state)
         if not matched:
             return False
-        flag = lf.emit(self._l.arena.alloc(
+
+        flag = lf.emit(lf.arena.alloc(
             Contains,
             kind=kind,
             negate=bool(instr.oparg & 1),
@@ -1289,6 +1298,180 @@ class BuiltinRules:
             lf.release(instr, [seq_entry.value])
         return True
 
+    def _store_subscript_dict(
+            self,
+            instr: DecodedInstr,
+            value: Entry,
+            container: Entry,
+            index: Entry,
+            seen: ta.Sequence[type | None],
+    ) -> bool:
+        lf = self._l
+        st = lf.state
+        use_int_key = index.value.rep is Rep.INT
+        if not use_int_key and lf.inline is not None and index.local is not None:
+            return False
+        key_cls = int if use_int_key else lf.taken_for(index, seen[2])
+        seen_raw = lf.profile.read(OperandTypes, instr.offset)
+        if not use_int_key and seen_raw is not None and len(seen_raw) >= 3 and seen_raw[2].impure_tuple:
+            return False
+        if key_cls is not None and not is_pure_or_tuple_key_cls(key_cls):
+            return False
+        if key_cls is None:
+            if (
+                not lf.speculates or
+                (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
+                (seen_raw is not None and len(seen_raw) >= 3 and seen_raw[2].types == 0)
+            ):
+                return False
+
+        if (
+            value.local is not None or
+            value.value.rep is not Rep.REF or
+            isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
+        ):
+            st.stack[-3] = value = lf.as_object(value)
+
+        if (
+            not use_int_key and
+            (
+                index.local is not None or
+                index.value.rep is not Rep.REF or
+                isinstance(index.value, (VirtualTuple, VirtualEmptyDict))
+            )
+        ):
+            st.stack[-1] = index = lf.as_object(index)
+
+        state = lf.frame_state(instr)
+        if not self._exactly(container.value, dict, state):
+            return False
+        if not use_int_key and key_cls is not None and not self._guard_pure_key(index.value, key_cls, state):
+            return False
+        steal = value.owned and value.value is not container.value and value.value is not index.value
+        was = lf.emit(lf.arena.alloc(
+            StoreDictItem, args=[container.value, index.value, value.value], owned=steal, state=state,
+        ))
+        del st.stack[-3:]
+        if lf.inline is not None:
+            lf.inline.done = True
+        to_release: list[Value | None] = [was]
+        if value.owned and not steal:
+            to_release.append(value.value)
+        to_release.extend(e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF)
+        lf.release(instr, to_release)
+        return True
+
+    def _store_subscript_array(
+            self,
+            instr: DecodedInstr,
+            value: Entry,
+            container: Entry,
+            index: Entry,
+            seen: ta.Sequence[type | None],
+    ) -> bool:
+        lf = self._l
+        st = lf.state
+        val_t = lf.taken_for(value, seen[0])
+        nums = lf.profile.operand_numbers(instr.offset)
+        val_num = bool(nums and len(nums) >= 1 and nums[0])
+        if not (
+            val_t in (float, int) or
+            (
+                val_num and
+                value.local is None and
+                not isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
+            )
+        ):
+            return False
+        state = lf.frame_state(instr)
+        if not self._exactly(container.value, _ARRAY_TYPE, state):
+            return False
+        idx = lf.int_of(index, state)
+        if val_t is int and not val_num:
+            ival = lf.int_of(value, state)
+            tc_s = lf.profile.operand_array_tc(instr.offset, 1)
+            fmt_s = tc_s if tc_s in ('i', 'I', 'q', 'B') else ''
+            lf.emit(lf.arena.alloc(StoreArrayInt, fmt=fmt_s, args=[container.value, idx, ival], state=state))
+        else:
+            fval = (
+                lf.float_of(value, val_t, state) if val_t in (float, int) else
+                lf.number_val(value, val_t, state)
+            )
+            lf.emit(lf.arena.alloc(StoreArrayDouble, args=[container.value, idx, fval], state=state))
+
+        del st.stack[-3:]
+        if lf.inline is not None:
+            lf.inline.done = True
+        lf.release(instr, [e.value for e in (value, container, index) if e.owned and e.value.rep is Rep.REF])
+        return True
+
+    def _store_subscript_bytearray(
+            self,
+            instr: DecodedInstr,
+            value: Entry,
+            container: Entry,
+            index: Entry,
+            seen: ta.Sequence[type | None],
+    ) -> bool:
+        lf = self._l
+        st = lf.state
+        ba_val_t = lf.taken_for(value, seen[0])
+        if ba_val_t not in (int, bool):
+            return False
+        state = lf.frame_state(instr)
+        if not self._exactly(container.value, bytearray, state):
+            return False
+        idx = lf.int_of(index, state)
+        if ba_val_t is bool:
+            bv = (
+                value.value
+                if value.value.rep is Rep.BOOL
+                else lf.emit(lf.arena.alloc(BoolOf, args=[value.value], state=state))
+            )
+            ba_ival: Value = lf.emit(lf.arena.alloc(BoolToInt, args=[bv]))
+        else:
+            ba_ival = lf.int_of(value, state)
+        lf.emit(lf.arena.alloc(StoreByteArrayItem, args=[container.value, idx, ba_ival], state=state))
+        del st.stack[-3:]
+        if lf.inline is not None:
+            lf.inline.done = True
+        lf.release(instr, [e.value for e in (value, container, index) if e.owned and e.value.rep is Rep.REF])
+        return True
+
+    def _store_subscript_list(
+            self,
+            instr: DecodedInstr,
+            value: Entry,
+            container: Entry,
+            index: Entry,
+    ) -> bool:
+        lf = self._l
+        st = lf.state
+        if (
+            value.local is not None or
+            value.value.rep is not Rep.REF or
+            isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
+        ):
+            st.stack[-3] = value = lf.as_object(value)
+
+        state = lf.frame_state(instr)
+        if not self._exactly(container.value, list, state):
+            return False
+        idx = lf.int_of(index, state)
+        steal = value.owned and value.value is not container.value and value.value is not index.value
+        was = lf.emit(lf.arena.alloc(
+            StoreListInt, args=[container.value, idx, value.value], owned=steal, state=state,
+        ))
+        del st.stack[-3:]
+        if lf.inline is not None:
+            lf.inline.done = True
+        to_release: list[Value | None] = [was]
+        if value.owned and not steal:
+            to_release.append(value.value)
+        to_release.extend(e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF)
+        lf.release(instr, to_release)
+        return True
+
     def store_subscript(self, instr: DecodedInstr) -> bool:
         """
         STORE_SUBSCR into an exact `list` by an `int` index or an exact `dict` by a pure key (releases old outside).
@@ -1310,123 +1493,24 @@ class BuiltinRules:
         seen = lf.profile.operand_types(instr.offset) or (None, None, None)
         kind = lf.taken_for(container, seen[1])
         if kind is dict:
-            use_int_key = index.value.rep is Rep.INT
-            if not use_int_key and lf.inline is not None and index.local is not None:
-                return False
-            key_cls = int if use_int_key else lf.taken_for(index, seen[2])
-            seen_raw = lf.profile.read(OperandTypes, instr.offset)
-            if not use_int_key and seen_raw is not None and len(seen_raw) >= 3 and seen_raw[2].impure_tuple:
-                return False
-            if key_cls is not None and not is_pure_or_tuple_key_cls(key_cls):
-                return False
-            if key_cls is None:
-                if (
-                    not lf.speculates or
-                    (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
-                    (seen_raw is not None and len(seen_raw) >= 3 and seen_raw[2].types == 0)
-                ):
-                    return False
-
-            if value.local is not None or value.value.rep is not Rep.REF or isinstance(
-                    value.value, (VirtualTuple, VirtualEmptyDict)):
-                st.stack[-3] = value = lf.as_object(value)
-
-            if (
-                not use_int_key and
-                (
-                    index.local is not None or
-                    index.value.rep is not Rep.REF or
-                    isinstance(index.value, (VirtualTuple, VirtualEmptyDict))
-                )
-            ):
-                st.stack[-1] = index = lf.as_object(index)
-
-            state = lf.frame_state(instr)
-            if not self._exactly(container.value, dict, state):
-                return False
-            if not use_int_key and key_cls is not None and not self._guard_pure_key(index.value, key_cls, state):
-                return False
-            steal = value.owned and value.value is not container.value and value.value is not index.value
-            was = lf.emit(self._l.arena.alloc(
-                StoreDictItem, args=[container.value, index.value, value.value], owned=steal, state=state,
-            ))
-            del st.stack[-3:]
-            if lf.inline is not None:
-                lf.inline.done = True
-            to_release: list[Value | None] = [was]
-            if value.owned and not steal:
-                to_release.append(value.value)
-            to_release.extend(e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF)
-            lf.release(instr, to_release)
-            return True
+            return self._store_subscript_dict(instr, value, container, index, seen)
 
         if kind is _ARRAY_TYPE and lf.taken_for(index, seen[2]) is int:
-            val_t = lf.taken_for(value, seen[0])
-            nums = lf.profile.operand_numbers(instr.offset)
-            val_num = bool(nums and len(nums) >= 1 and nums[0])
-            if (
-                val_t in (float, int) or
-                (
-                    val_num and
-                    value.local is None and
-                    not isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
-                )
-            ):
-                state = lf.frame_state(instr)
-                if not self._exactly(container.value, _ARRAY_TYPE, state):
-                    return False
-                idx = lf.int_of(index, state)
-                if val_t is int and not val_num:
-                    ival = lf.int_of(value, state)
-                    tc_s = lf.profile.operand_array_tc(instr.offset, 1)
-                    fmt_s = tc_s if tc_s in ('i', 'I', 'q', 'B') else ''
-                    lf.emit(self._l.arena.alloc(
-                        StoreArrayInt, fmt=fmt_s, args=[container.value, idx, ival], state=state,
-                    ))
-                else:
-                    fval = (
-                        lf.float_of(value, val_t, state) if val_t in (float, int) else
-                        lf.number_val(value, val_t, state)
-                    )
-                    lf.emit(self._l.arena.alloc(StoreArrayDouble, args=[container.value, idx, fval], state=state))
-
-                del st.stack[-3:]
-                if lf.inline is not None:
-                    lf.inline.done = True
-                lf.release(instr, [e.value for e in (value, container, index) if e.owned and e.value.rep is Rep.REF])
-                return True
+            return self._store_subscript_array(instr, value, container, index, seen)
 
         if kind is bytearray and lf.taken_for(index, seen[2]) is int:
-            ba_val_t = lf.taken_for(value, seen[0])
-            if ba_val_t in (int, bool):
-                state = lf.frame_state(instr)
-                if not self._exactly(container.value, bytearray, state):
-                    return False
-                idx = lf.int_of(index, state)
-                if ba_val_t is bool:
-                    bv = (
-                        value.value
-                        if value.value.rep is Rep.BOOL
-                        else lf.emit(self._l.arena.alloc(BoolOf, args=[value.value], state=state))
-                    )
-                    ba_ival: Value = lf.emit(self._l.arena.alloc(BoolToInt, args=[bv]))
-                else:
-                    ba_ival = lf.int_of(value, state)
-                lf.emit(self._l.arena.alloc(StoreByteArrayItem, args=[container.value, idx, ba_ival], state=state))
-                del st.stack[-3:]
-                if lf.inline is not None:
-                    lf.inline.done = True
-                lf.release(instr, [e.value for e in (value, container, index) if e.owned and e.value.rep is Rep.REF])
-                return True
+            return self._store_subscript_bytearray(instr, value, container, index, seen)
 
         if kind is not None and kind not in (dict, list, bytearray, _ARRAY_TYPE) and lf.can_call_out(instr):
             dunder = plan_dunder_method(kind, '__setitem__')
             idx_cls = lf.taken_for(index, seen[2])
             guard_other = (
                 (idx_cls, iver)
-                if idx_cls is not None and index.value.rep is Rep.REF and
+                if idx_cls is not None and
+                index.value.rep is Rep.REF and
                 not isinstance(index.value, (VirtualTuple, VirtualEmptyDict)) and
-                lf.known_type(index.value) is None and (iver := _rt.type_version(idx_cls))
+                lf.known_type(index.value) is None and
+                (iver := _rt.type_version(idx_cls))
                 else None
             )
             if (
@@ -1447,28 +1531,4 @@ class BuiltinRules:
 
         if kind is not list or lf.taken_for(index, seen[2]) is not int:
             return False
-
-        if (
-            value.local is not None or
-            value.value.rep is not Rep.REF or
-            isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
-        ):
-            st.stack[-3] = value = lf.as_object(value)
-
-        state = lf.frame_state(instr)
-        if not self._exactly(container.value, list, state):
-            return False
-        idx = lf.int_of(index, state)
-        steal = value.owned and value.value is not container.value and value.value is not index.value
-        was = lf.emit(self._l.arena.alloc(
-            StoreListInt, args=[container.value, idx, value.value], owned=steal, state=state,
-        ))
-        del st.stack[-3:]
-        if lf.inline is not None:
-            lf.inline.done = True
-        to_release = [was]
-        if value.owned and not steal:
-            to_release.append(value.value)
-        to_release.extend(e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF)
-        lf.release(instr, to_release)
-        return True
+        return self._store_subscript_list(instr, value, container, index)

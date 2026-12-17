@@ -38,6 +38,14 @@ class OpTraits(enum.IntFlag):
     # Virtualization properties
     VIRTUAL = 1 << 17
     VIRTUAL_LOOP_ITER = 1 << 18
+    VIRTUAL_VALUE = 1 << 20
+    VIRTUAL_COMPOSITE = 1 << 21
+    VIRTUAL_REF_ITER = 1 << 22
+
+    # Structural / category properties
+    ARRAY_ITEM = 1 << 23
+    CALL = 1 << 24
+    NEEDS_STATE = 1 << 25
 
 
 _OP_ID_COUNTER = itertools.count(0)

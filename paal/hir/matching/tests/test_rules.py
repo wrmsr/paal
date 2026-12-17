@@ -32,20 +32,27 @@ from ...ir.ops import StoreDictItem
 from ...ir.ops import UnboxInt
 from ...ir.ops import VirtualDict
 from ...ir.ops import VirtualList
+from ...ir.optraits import ARRAY_ITEM_OPS
 from ...ir.optraits import BORROW_ONLY_OPS
 from ...ir.optraits import BORROWING_ARGS_OPS
 from ...ir.optraits import BOX_UNBOX_BARRIER_OPS
+from ...ir.optraits import CALL_OPS
 from ...ir.optraits import CAN_LEAVE_OPS
 from ...ir.optraits import DEAD_PURE_OPS
 from ...ir.optraits import DEFINITELY_NON_NULL_OPS
 from ...ir.optraits import FRESH_OWNED_OPS
 from ...ir.optraits import FRESH_UNIQUE_ALLOC_OPS
 from ...ir.optraits import INIT_PURE_OPS
+from ...ir.optraits import NEEDS_STATE_OPS
 from ...ir.optraits import NEVER_NONE_OPS
 from ...ir.optraits import NON_NULL_DEF_OPS
 from ...ir.optraits import OP_TRAITS_MAP
 from ...ir.optraits import PROVES_NON_NULL_ARG0_OPS
+from ...ir.optraits import VIRTUAL_COMPOSITE_OPS
+from ...ir.optraits import VIRTUAL_LOOP_ITER_SET
 from ...ir.optraits import VIRTUAL_OP_SET
+from ...ir.optraits import VIRTUAL_REF_ITER_OPS
+from ...ir.optraits import VIRTUAL_VALUE_OPS
 from ...ir.optraits import op_traits
 from ...ir.reps import Rep
 from ...ir.traits import OpTraits
@@ -340,6 +347,12 @@ def test_op_traits_and_op_ids_complete() -> None:
     assert CallKnown in FRESH_OWNED_OPS and CallKnown in NON_NULL_DEF_OPS
     assert len(BORROW_ONLY_OPS) > 50 and len(BORROWING_ARGS_OPS) > 100
     assert len(PROVES_NON_NULL_ARG0_OPS) > 30 and len(INIT_PURE_OPS) > 30
+    assert VIRTUAL_VALUE_OPS | VIRTUAL_LOOP_ITER_SET == VIRTUAL_OP_SET
+    assert VIRTUAL_COMPOSITE_OPS < VIRTUAL_VALUE_OPS
+    assert VIRTUAL_REF_ITER_OPS < VIRTUAL_LOOP_ITER_SET
+    assert len(ARRAY_ITEM_OPS) == 4
+    assert Call in CALL_OPS and CallKnown in CALL_OPS and CallBuiltin in CALL_OPS
+    assert len(NEEDS_STATE_OPS) == 15
     for cls, mask in OP_TRAITS_MAP.items():
         if mask & OpTraits.NEVER_NONE:
             assert cls in NEVER_NONE_OPS
@@ -467,3 +480,22 @@ def test_scratch_thread_compilation_does_not_pin_globals() -> None:
         assert not any('scratch_ephemeral_test' in k for k in set(sys.modules) - before_mods)
     finally:
         runner.retire()
+
+
+def test_dispatch_exact_root_non_leaf_concrete_op() -> None:
+    """`RuleBuilder.dispatch` on a concrete non-leaf base class (`Call`) must not shadow subclasses or emit fallback."""
+
+    rb = RuleBuilder[None, str](name='non_leaf_dispatch_test', pass_ctx=False)
+    rb.dispatch(Call, lambda _op: 'plain_call')
+    rb.dispatch(CallKnown, lambda _op: 'known_call')
+    rb.dispatch(CallBuiltin, lambda _op: 'builtin_call')
+    m = compile_matcher(rb.build())
+
+    assert Call in m.table
+    assert CallKnown in m.table
+    assert CallBuiltin in m.table
+    assert m.fallback is None
+    assert m.match_stateless(Call(instr=_DUMMY_INSTR)) == 'plain_call'
+    assert m.match_stateless(CallKnown(instr=_DUMMY_INSTR, code_addr=1, state_addr=2, exact=True)) == 'known_call'
+    assert m.match_stateless(CallBuiltin(instr=_DUMMY_INSTR, kind='len', func_addr=3)) == 'builtin_call'
+    assert m.match_stateless(ConstInt(value=1)) is None

@@ -52,13 +52,10 @@ from ...targets import get_native_target
 from ...utils import check
 from ...utils import dataclasses as dc
 from ..ir.graphs import Block
-from ..ir.graphs import Branch
 from ..ir.graphs import Dispatch
 from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
-from ..ir.graphs import Jump
 from ..ir.graphs import Leave
-from ..ir.graphs import Raise
 from ..ir.graphs import Return
 from ..ir.graphs import Send
 from ..ir.graphs import Yield
@@ -109,6 +106,13 @@ from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.optraits import CAN_LEAVE_OPS
+from ..ir.optraits import NO_RELEASE_STATIC_OPS
+from ..ir.optraits import VIRTUAL_LOOP_ITER_SET
+from ..ir.optraits import VIRTUAL_STATIC_VALUE_OPS
+from ..ir.optraits import VIRTUAL_VALUE_OPS
+from ..ir.optraits import is_virtual_composite
+from ..ir.optraits import is_virtual_ref_iter
+from ..ir.optraits import is_virtual_value
 from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.states import StackEntry
@@ -131,28 +135,19 @@ from .deoptvm import DEOPT_TABLE_PLACEHOLDER
 from .deoptvm import DeoptTableBuilder
 from .deps import DepSet
 from .deps import new_depset
-from .ends import raise_varargs
-from .ends import reraise
-from .ends import send
-from .ends import yield_value
 from .frameless import FRAMELESS_THROW_LEAF
 from .frameless import FramelessHelper
 from .frameless import frameless_params
 from .frameless import is_reachable_const_none
 from .frameless import reachable_from
-from .loops import Step
-from .loops import for_iter
-from .loops import for_iter_virtual
-from .loops import for_iter_virtual_dict
-from .loops import for_iter_virtual_range
-from .loops import for_iter_virtual_set
-from .loops import for_iter_virtual_tuple
 from .resuming import ActiveCallee
 from .resuming import CalleeResumer
 from .rules import SKIP_OUT
 from .rules import Emitter
 from .rules import LowerResult
 from .sitewords import SiteWords
+from .termrules import TermLowerCtx
+from .termrules import default_term_matcher
 
 
 _EMPTY_DEPS: DepSet = DepSet()
@@ -311,6 +306,7 @@ class Lowerer(Emitter):
             unboxed_sig_cache: dict[int, int] | None = None,
             rules: RuleSet[Lowerer, LowerResult] | None = None,
             matcher: CompiledMatcher[Lowerer, LowerResult] | None = None,
+            term_matcher: CompiledMatcher[TermLowerCtx, None] | None = None,
     ) -> None:
         super().__init__()
 
@@ -334,6 +330,11 @@ class Lowerer(Emitter):
         else:
             self._lower_table = _get_default_lower_table()
             self._lower_fallback = None
+        self._term_matcher: CompiledMatcher[TermLowerCtx, None] = (
+            term_matcher if term_matcher is not None else default_term_matcher()
+        )
+        self._term_table = self._term_matcher.table
+        self._term_fallback = self._term_matcher.fallback
 
         # For tests (docs/74): the `force_leave`-th instruction that can leave to the interpreter always does. The
         # code after it is what a compile with no such thing has; nothing reaches it. And the `force_side`-th
@@ -572,17 +573,7 @@ class Lowerer(Emitter):
                 return True
 
             if isinstance(t, ForIter):
-                if len(t.state.stack) >= 2 and isinstance(
-                        t.state.stack[-2].value,
-                        (
-                            VirtualSeqIter,
-                            VirtualTupleIter,
-                            VirtualEnumIter,
-                            VirtualDictIter,
-                            VirtualSetIter,
-                            VirtualRangeIter,
-                        ),
-                ):
+                if len(t.state.stack) >= 2 and type(t.state.stack[-2].value) in VIRTUAL_LOOP_ITER_SET:
                     return False
 
                 if t.kind not in ('list', 'tuple', 'range'):
@@ -676,17 +667,7 @@ class Lowerer(Emitter):
                 isinstance(b.term, ForIter) and
                 not (
                     len(b.term.state.stack) >= 2 and
-                    isinstance(
-                        b.term.state.stack[-2].value,
-                        (
-                            VirtualSeqIter,
-                            VirtualTupleIter,
-                            VirtualEnumIter,
-                            VirtualDictIter,
-                            VirtualSetIter,
-                            VirtualRangeIter,
-                        ),
-                    )
+                    type(b.term.state.stack[-2].value) in VIRTUAL_LOOP_ITER_SET
                 )
             ):
                 cold_for_iter.add(b)
@@ -985,8 +966,11 @@ class Lowerer(Emitter):
                     for k, a in enumerate(v.args[1:]):
                         if v.owned_mask & (1 << k):
                             b.sr_xclose(self._val(a))
-                elif entry.owned and not entry.dup and v.rep is Rep.REF and not isinstance(
-                        v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualRecord),
+                elif (
+                    entry.owned and
+                    not entry.dup and
+                    v.rep is Rep.REF and
+                    type(v) not in NO_RELEASE_STATIC_OPS
                 ):
                     b.sr_xclose(self._val(v))
         if not drops_closed:
@@ -1176,7 +1160,7 @@ class Lowerer(Emitter):
                 b.store(form, self._slot(slot), ty=Ty.L)
                 if (
                     entry.dup or
-                    isinstance(entry.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)) or
+                    type(entry.value) in VIRTUAL_STATIC_VALUE_OPS or
                     (entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT))
                 ):
                     made.append(form)
@@ -1872,7 +1856,7 @@ class Lowerer(Emitter):
                                 ptr = self._box(self._val(a), a.rep)
                             elif a.rep is Rep.BOOL:
                                 ptr = b.sr_as_obj_steal(self._bool_ref(self._val(a)))
-                            elif isinstance(a, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
+                            elif is_virtual_composite(a):
                                 ptr = b.sr_as_obj_steal(self._materialize_virtual(a))
                             elif isinstance(a, (Const, BoxBool)):
                                 ptr = b.sr_as_obj_steal(self._val(a))
@@ -1911,7 +1895,7 @@ class Lowerer(Emitter):
                     elif a.rep is Rep.BOOL:
                         vr_sr = self._bool_ref(self._val(a))
 
-                    elif isinstance(a, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
+                    elif is_virtual_composite(a):
                         vr_sr = self._materialize_virtual(a)
                         boxed_temps.append(vr_sr)
 
@@ -1987,7 +1971,7 @@ class Lowerer(Emitter):
                         el_sr = b.sr_steal(self._box(self._val(a), a.rep))
                     elif a.rep is Rep.BOOL:
                         el_sr = self._bool_ref(self._val(a))
-                    elif isinstance(a, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
+                    elif is_virtual_composite(a):
                         el_sr = self._materialize_virtual(a)
                     elif isinstance(a, (Const, Null, BoxBool)):
                         el_sr = self._val(a)
@@ -2058,7 +2042,7 @@ class Lowerer(Emitter):
                         vd_temps.append(d_sr)
                     elif a.rep is Rep.BOOL:
                         d_sr = self._bool_ref(self._val(a))
-                    elif isinstance(a, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
+                    elif is_virtual_composite(a):
                         d_sr = self._materialize_virtual(a)
                         vd_temps.append(d_sr)
                     elif isinstance(a, (Const, Null, BoxBool)):
@@ -2143,7 +2127,7 @@ class Lowerer(Emitter):
             elif a.rep is Rep.BOOL:
                 sr = self._bool_ref(self._val(a))
 
-            elif isinstance(a, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
+            elif is_virtual_composite(a):
                 sr = self._materialize_virtual(a)
 
             elif isinstance(a, (Const, Null, BoxBool)):
@@ -2178,9 +2162,9 @@ class Lowerer(Emitter):
         v = entry.value
         if entry.local is not None:
             return self._b.sr_borrow(check.not_none(objects)[entry.local])
-        if isinstance(v, (VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
+        if is_virtual_value(v):
             return self._materialize_virtual(v)
-        if isinstance(v, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter)):
+        if is_virtual_ref_iter(v):
             return self._val(v.args[0])
         if isinstance(v, (VirtualRangeIter, VirtualTupleIter)):
             return self._pinned(None)
@@ -2457,7 +2441,7 @@ class Lowerer(Emitter):
         out: dict[int, MirValue] = {}
         for index, v in state.pending:
             need = index in borrowed
-            if isinstance(v, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
+            if is_virtual_composite(v):
                 ref = self._materialize_vr(
                     index,
                     v,
@@ -3222,15 +3206,9 @@ class Lowerer(Emitter):
                 form = self._frame_form(entry, objects)
                 b.store(form, self._slot(slot), ty=Ty.L)
                 if (
-                        entry.dup or
-                        isinstance(
-                            entry.value,
-                            (
-                                VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict,
-                                VirtualBoundMethod, VirtualRecord,
-                            ),
-                        ) or
-                        (entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT))
+                    entry.dup or
+                    type(entry.value) in VIRTUAL_VALUE_OPS or
+                    (entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT))
                 ):
                     made.append(form)
         finally:
@@ -3479,10 +3457,7 @@ class Lowerer(Emitter):
                 not state.pending and
                 not any(
                     e.dup or
-                    isinstance(
-                        e.value,
-                        (VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord),
-                    ) or
+                    type(e.value) in VIRTUAL_VALUE_OPS or
                     (e.local is None and e.value.rep in (Rep.INT, Rep.FLOAT))
                     for e in state.stack
                 )
@@ -3588,15 +3563,9 @@ class Lowerer(Emitter):
                 form = self._frame_form(entry, objects)
                 b.store(form, self._slot(slot), ty=Ty.L)
                 if (
-                        entry.dup or
-                        isinstance(
-                            entry.value,
-                            (
-                                VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict,
-                                VirtualBoundMethod, VirtualRecord,
-                            ),
-                        ) or
-                        (entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT))
+                    entry.dup or
+                    type(entry.value) in VIRTUAL_VALUE_OPS or
+                    (entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT))
                 ):
                     made.append(form)
         finally:
@@ -3718,6 +3687,33 @@ class Lowerer(Emitter):
             self._fl.emit_epilogue_cleanup()
         b.ret(ret_v)
 
+    def _try_batch_array_unlocks(self, ops: list[Op], i: int, bail_op: Op | None) -> int | None:
+        n_ops = len(ops)
+        if not (
+                self.can_resolve_helper('ll_unlock_array_slots') and
+                i + 1 < n_ops and
+                isinstance(ops[i + 1], ArrayUnlock)
+        ):
+            return None
+        j = i + 1
+        while j < n_ops and isinstance(ops[j], ArrayUnlock) and ops[j] is not bail_op:
+            j += 1
+        if j - i < 2:
+            return None
+        run_slots = [ta.cast(ArrayUnlock, ops[k]).slot for k in range(i, j)]
+        if not all(0 <= s < self._array_lock_count for s in run_slots):
+            return None
+        lo_s = min(run_slots)
+        hi_s = max(run_slots)
+        if hi_s - lo_s + 1 != len(run_slots) or len(set(run_slots)) != len(run_slots):
+            return None
+        self._b.call(
+            self.helper('ll_unlock_array_slots'),
+            [(Ty.L, self.array_lock_slot(lo_s)), (Ty.L, MirConst(hi_s - lo_s + 1))],
+            ty=None,
+        )
+        return j
+
     def _block(self, block: Block) -> None:
         b = self._b
         b.in_loop = block.loop
@@ -3747,28 +3743,11 @@ class Lowerer(Emitter):
                 self._fl.emit_resume_exit(check.not_none(op.state))
                 return
 
-            if (
-                    isinstance(op, ArrayUnlock) and
-                    self.can_resolve_helper('ll_unlock_array_slots') and
-                    i + 1 < n_ops and
-                    isinstance(ops[i + 1], ArrayUnlock)
-            ):
-                j = i + 1
-                while j < n_ops and isinstance(ops[j], ArrayUnlock) and ops[j] is not bail_op:
-                    j += 1
-                if j - i >= 2:
-                    run_slots = [ta.cast(ArrayUnlock, ops[k]).slot for k in range(i, j)]
-                    if all(0 <= s < self._array_lock_count for s in run_slots):
-                        lo_s = min(run_slots)
-                        hi_s = max(run_slots)
-                        if hi_s - lo_s + 1 == len(run_slots) and len(set(run_slots)) == len(run_slots):
-                            b.call(
-                                self.helper('ll_unlock_array_slots'),
-                                [(Ty.L, self.array_lock_slot(lo_s)), (Ty.L, MirConst(hi_s - lo_s + 1))],
-                                ty=None,
-                            )
-                            i = j
-                            continue
+            if isinstance(op, ArrayUnlock):
+                nxt_i = self._try_batch_array_unlocks(ops, i, bail_op)
+                if nxt_i is not None:
+                    i = nxt_i
+                    continue
 
             self._cur_cold_deps = op in self._cold_deps_ops
             self._op(op)
@@ -3777,173 +3756,12 @@ class Lowerer(Emitter):
         self._cur_cold_deps = block in self._cold_deps_for_iter
         term = block.term
         b.heading(f'hir {type(term).__name__}')
-        if isinstance(term, Jump):
-            self._jump(block, term.target)
-
-        elif isinstance(term, Branch):
-            b.jnz(self._val(term.cond), self._label(term.then), self._label(term.orelse))
-
-        elif isinstance(term, Return):
-            self._return(term)
-
-        elif isinstance(term, Leave):
-            b.jmp(self._leave(term.state))
-
-        elif isinstance(term, Dispatch):
-            # (docs/61: a generator's code is entered once for each resumption)
-            if not term.resumes:
-                b.jmp(self._label(term.start))  # (no generator's: the handlers are entered from their pads)
-            else:
-                ip = b.load(b.add(b.frame, _OBJ.frame_instr_ptr_offset), ty=Ty.L)
-                at = b.sub(ip, b.bytecode)
-                ways = [*((r.offset, r.block) for r in term.resumes), (term.start_offset, term.start)]
-                if term.start_offset > 0:
-                    ways.append((0, term.start))
-                for offset, target in ways:
-                    other = self._cont()
-                    b.jnz(b.cmp('ceql', at, offset, ty=Ty.W), self._label(target), other)
-                    b.block(other)
-
-                b.ret(DEOPT_SENTINEL)  # not a place this code knows: the frame is the interpreter's, untouched
-
-        elif isinstance(term, Raise):
-            if self._fl is not None:
-                self._fl.emit_resume_exit(term.state, offset=term.instr.offset)
-            else:
-                self._sync(term.state)
-                self._note(term.instr)
-                if term.instr.opinfo.control == 'reraise':
-                    reraise(self, term.instr, term.state)
-                else:
-                    raise_varargs(self, term.instr, term.state)
-
-        elif isinstance(term, Yield):
-            self._sync(term.state)
-            self._note(term.instr)
-            yield_value(self, term.instr, term.state)
-
-        elif isinstance(term, Send):
-            self._sync(term.state)
-            self._note(term.instr)
-            send(self, term.instr, term.state, self._label(term.finished), self._label(term.yielded))
-
-        elif isinstance(term, ForIter):
-            if term.state.callee is not None:
-                self._resuming.for_iter_callee(term)
-
-            elif (
-                    len(term.state.stack) >= 2 and
-                    isinstance(term.state.stack[-2].value, (VirtualSeqIter, VirtualEnumIter))
-            ):
-                vsi = term.state.stack[-2].value
-                self._note(term.instr)
-                is_arr_int = isinstance(vsi, VirtualSeqIter) and vsi.unboxed_int
-                for_iter_virtual(
-                    self,
-                    vsi.kind,
-                    self._obj(vsi.args[0]),
-                    self._viter_idx[vsi],
-                    self.stack_slot(term.instr.stack_depth),
-                    self._label(term.body),
-                    self._label(term.exhausted),
-                    enum_idx_home=self._enum_idx_home if isinstance(vsi, VirtualEnumIter) else None,
-                    reverse=isinstance(vsi, VirtualSeqIter) and vsi.reverse,
-                    end_home=self._viter_end.get(vsi) if isinstance(vsi, VirtualSeqIter) else None,
-                    range_idx_home=self._range_idx_home if is_arr_int else None,
-                    leave_lbl=self._leave(term.state) if is_arr_int else None,
-                )
-
-            elif len(term.state.stack) >= 2 and isinstance(term.state.stack[-2].value, VirtualTupleIter):
-                vti = term.state.stack[-2].value
-                self._note(term.instr)
-                for_iter_virtual_tuple(
-                    self,
-                    [self._val(a) for a in vti.args],
-                    self._viter_idx[vti],
-                    self.stack_slot(term.instr.stack_depth),
-                    self._label(term.body),
-                    self._label(term.exhausted),
-                    reverse=vti.reverse,
-                )
-
-            elif len(term.state.stack) >= 2 and isinstance(term.state.stack[-2].value, VirtualRangeIter):
-                vri = term.state.stack[-2].value
-                self._note(term.instr)
-                step_val: MirValue = (
-                    MirConst(vri.args[2].value)
-                    if isinstance(vri.args[2], ConstInt)
-                    else b.load(self._vrange_step[vri], ty=Ty.L)
-                )
-                for_iter_virtual_range(
-                    self,
-                    self._vrange_cur[vri],
-                    self._vrange_rem[vri],
-                    step_val,
-                    check.not_none(self._range_idx_home),
-                    self._label(term.body),
-                    self._label(term.exhausted),
-                )
-
-            elif len(term.state.stack) >= 2 and isinstance(term.state.stack[-2].value, VirtualDictIter):
-                vdi = term.state.stack[-2].value
-                self._note(term.instr)
-                for_iter_virtual_dict(
-                    self,
-                    vdi.mode,
-                    self._obj(vdi.args[0]),
-                    self._vdict_pos[vdi],
-                    self._vdict_used[vdi],
-                    self._vdict_rem[vdi],
-                    self.stack_slot(term.instr.stack_depth),
-                    self._dict_val_home if vdi.mode == 2 else None,
-                    self._label(term.body),
-                    self._label(term.exhausted),
-                    self._leave(term.state),
-                    frozen=vdi.frozen,
-                )
-
-            elif len(term.state.stack) >= 2 and isinstance(term.state.stack[-2].value, VirtualSetIter):
-                vsi_s = term.state.stack[-2].value
-                self._note(term.instr)
-                for_iter_virtual_set(
-                    self,
-                    self._obj(vsi_s.args[0]),
-                    self._vset_pos[vsi_s],
-                    self._vset_used[vsi_s],
-                    self._vset_rem[vsi_s],
-                    self.stack_slot(term.instr.stack_depth),
-                    self._label(term.body),
-                    self._label(term.exhausted),
-                    self._leave(term.state),
-                    frozen=vsi_s.frozen,
-                )
-
-            else:
-                self._sync(term.state)
-                self._note(term.instr)
-                exhausted, body = self._label(term.exhausted), self._label(term.body)
-                state = term.state
-
-                def flush() -> None:
-                    self._flush(state)
-
-                for_iter(self, Step(
-                    instr=term.instr,
-                    depth=term.instr.stack_depth,
-                    exhausted=exhausted,
-                    body=body,
-                    exhausted_at=term.exhausted_at,
-                    body_at=term.body_at,
-                    kind=term.kind,
-                    raised=self.raised(term.instr, state),
-                    # (locals pending are written back on the path that may run Python, and the frame asked after
-                    # when it returns; an observed graph has none pending and reads the frame again each way out)
-                    flush=None if self._graph.observed else flush,
-                    state=state,
-                ))
-
-        else:
-            raise TypeError(term)
+        tctx = TermLowerCtx(self, block)
+        tfn = self._term_table.get(type(term))
+        if tfn is not None:
+            tfn(tctx, term)
+        elif (tfb := self._term_fallback) is not None:
+            tfb(tctx, term)
 
     def _handler(self, target: int) -> None:
         # A handler's block (docs/74): a landing pad has unwound the frame's stack to the handler's level and pushed

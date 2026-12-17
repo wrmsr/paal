@@ -169,6 +169,67 @@ _VIRTUAL_LOOP_ITER_SET: frozenset[type[Op]] = frozenset((
     _ops.VirtualSetIter,
 ))
 
+_VIRTUAL_VALUE_SET: frozenset[type[Op]] = frozenset((
+    _ops.VirtualTuple,
+    _ops.VirtualList,
+    _ops.VirtualDict,
+    _ops.VirtualEmptyDict,
+    _ops.VirtualBoundMethod,
+    _ops.VirtualRecord,
+))
+
+_VIRTUAL_COMPOSITE_SET: frozenset[type[Op]] = frozenset((
+    _ops.VirtualRecord,
+    _ops.VirtualTuple,
+    _ops.VirtualList,
+    _ops.VirtualDict,
+))
+
+_VIRTUAL_REF_ITER_SET: frozenset[type[Op]] = frozenset((
+    _ops.VirtualSeqIter,
+    _ops.VirtualEnumIter,
+    _ops.VirtualDictIter,
+    _ops.VirtualSetIter,
+))
+
+_ARRAY_ITEM_SET: frozenset[type[Op]] = frozenset((
+    _ops.ArrayIntItem,
+    _ops.StoreArrayInt,
+    _ops.ArrayDoubleItem,
+    _ops.StoreArrayDouble,
+))
+
+_CALL_SET: frozenset[type[Op]] = frozenset((
+    _ops.Call,
+    _ops.CallKnown,
+    _ops.CallBound,
+    _ops.CallEx,
+    _ops.CallC,
+    _ops.CallLruCache,
+    _ops.CallBuiltin,
+    _ops.CallRecord,
+    _ops.CallGetter,
+    _ops.CallMapCtor,
+))
+
+_NEEDS_STATE_SET: frozenset[type[Op]] = frozenset((
+    _ops.AllocInstance,
+    _ops.WeakrefNew,
+    _ops.UnboxInt,
+    _ops.UnboxFloat,
+    _ops.Generic,
+    _ops.GuardNoFrameObject,
+    _ops.Release,
+    _ops.GuardType,
+    _ops.GuardUnshadowed,
+    _ops.GuardVersionSet,
+    _ops.LoadField,
+    _ops.GuardFunction,
+    _ops.BoolOf,
+    _ops.GuardIs,
+    _ops.GuardGlobal,
+))
+
 _DEFINITELY_NON_NULL_SET: frozenset[type[Op]] = frozenset((
     _ops.Const,
     _ops.BoxInt,
@@ -699,6 +760,18 @@ def _build_traits_map() -> ta.Mapping[type[Op], int]:
             flags |= int(OpTraits.VIRTUAL)
         if cls in _VIRTUAL_LOOP_ITER_SET:
             flags |= int(OpTraits.VIRTUAL_LOOP_ITER)
+        if cls in _VIRTUAL_VALUE_SET:
+            flags |= int(OpTraits.VIRTUAL_VALUE)
+        if cls in _VIRTUAL_COMPOSITE_SET:
+            flags |= int(OpTraits.VIRTUAL_COMPOSITE)
+        if cls in _VIRTUAL_REF_ITER_SET:
+            flags |= int(OpTraits.VIRTUAL_REF_ITER)
+        if cls in _ARRAY_ITEM_SET:
+            flags |= int(OpTraits.ARRAY_ITEM)
+        if cls in _CALL_SET:
+            flags |= int(OpTraits.CALL)
+        if cls in _NEEDS_STATE_SET:
+            flags |= int(OpTraits.NEEDS_STATE)
         if cls in _DEFINITELY_NON_NULL_SET:
             flags |= int(OpTraits.DEFINITELY_NON_NULL)
         if cls in _NON_ESCAPING_USE_SET:
@@ -745,6 +818,33 @@ DEAD_PURE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.DEAD_PURE)
 CAN_LEAVE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.CAN_LEAVE)
 VIRTUAL_OP_SET: frozenset[type[Op]] = ops_with_trait(OpTraits.VIRTUAL)
 VIRTUAL_LOOP_ITER_SET: frozenset[type[Op]] = ops_with_trait(OpTraits.VIRTUAL_LOOP_ITER)
+VIRTUAL_VALUE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.VIRTUAL_VALUE)
+VIRTUAL_COMPOSITE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.VIRTUAL_COMPOSITE)
+VIRTUAL_REF_ITER_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.VIRTUAL_REF_ITER)
+VIRTUAL_NON_RANGE_ITER_OPS: frozenset[type[Op]] = VIRTUAL_LOOP_ITER_SET - frozenset((_ops.VirtualRangeIter,))
+VIRTUAL_STATIC_VALUE_OPS: frozenset[type[Op]] = frozenset((
+    _ops.VirtualTuple,
+    _ops.VirtualEmptyDict,
+    _ops.VirtualBoundMethod,
+    _ops.VirtualRecord,
+))
+ARRAY_ITEM_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.ARRAY_ITEM)
+CALL_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.CALL)
+NEEDS_STATE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.NEEDS_STATE)
+NO_RELEASE_REF_OPS: frozenset[type[Op]] = (
+    frozenset((_ops.Const, _ops.Null, _ops.BoxBool)) |
+    (VIRTUAL_VALUE_OPS - frozenset((_ops.VirtualBoundMethod,)))
+)
+NO_RELEASE_REF_OR_RANGE_OPS: frozenset[type[Op]] = NO_RELEASE_REF_OPS | frozenset((_ops.VirtualRangeIter,))
+NO_RELEASE_VALUE_OPS: frozenset[type[Op]] = frozenset((_ops.Const, _ops.Null, _ops.BoxBool)) | VIRTUAL_VALUE_OPS
+NO_RELEASE_STATIC_OPS: frozenset[type[Op]] = frozenset((
+    _ops.Const,
+    _ops.Null,
+    _ops.BoxBool,
+    _ops.VirtualTuple,
+    _ops.VirtualEmptyDict,
+    _ops.VirtualRecord,
+))
 DEFINITELY_NON_NULL_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.DEFINITELY_NON_NULL)
 NON_ESCAPING_USE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.NON_ESCAPING_USE)
 LIST_MUT_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.LIST_MUT)
@@ -760,14 +860,65 @@ BORROWING_ARGS_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.BORROWING_ARGS
 INIT_PURE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.INIT_PURE)
 
 
-def op_traits(cls: type[Op]) -> int:
-    """Return the bitmask of `OpTraits` for `cls` (falling back to `cls.TRAITS` for external `Op` subclasses)."""
+def op_traits(cls: type) -> int:
+    """Return the bitmask of `OpTraits` for `cls` (falling back to `cls.TRAITS`, or 0 for non-`Op` values)."""
 
     flags = OP_TRAITS_MAP.get(cls)
     if flags is not None:
         return flags
-    return int(cls.TRAITS)
+    return int(getattr(cls, 'TRAITS', 0))
 
 
 def has_op_trait(op: Op, trait: OpTraits) -> bool:
     return (op_traits(type(op)) & int(trait)) == int(trait)
+
+
+VirtualValue: ta.TypeAlias = (
+    _ops.VirtualTuple |
+    _ops.VirtualList |
+    _ops.VirtualDict |
+    _ops.VirtualEmptyDict |
+    _ops.VirtualBoundMethod |
+    _ops.VirtualRecord
+)
+
+VirtualComposite: ta.TypeAlias = (
+    _ops.VirtualRecord |
+    _ops.VirtualTuple |
+    _ops.VirtualList |
+    _ops.VirtualDict
+)
+
+VirtualRefIter: ta.TypeAlias = (
+    _ops.VirtualSeqIter |
+    _ops.VirtualEnumIter |
+    _ops.VirtualDictIter |
+    _ops.VirtualSetIter
+)
+
+ArrayItemOp: ta.TypeAlias = (
+    _ops.ArrayIntItem |
+    _ops.StoreArrayInt |
+    _ops.ArrayDoubleItem |
+    _ops.StoreArrayDouble
+)
+
+
+def is_virtual_value(v: object) -> ta.TypeIs[VirtualValue]:
+    return type(v) in VIRTUAL_VALUE_OPS
+
+
+def is_virtual_static_value(v: object) -> ta.TypeIs[VirtualValue]:
+    return type(v) in VIRTUAL_STATIC_VALUE_OPS
+
+
+def is_virtual_composite(v: object) -> ta.TypeIs[VirtualComposite]:
+    return type(v) in VIRTUAL_COMPOSITE_OPS
+
+
+def is_virtual_ref_iter(v: object) -> ta.TypeIs[VirtualRefIter]:
+    return type(v) in VIRTUAL_REF_ITER_OPS
+
+
+def is_array_item_op(v: object) -> ta.TypeIs[ArrayItemOp]:
+    return type(v) in ARRAY_ITEM_OPS

@@ -10,7 +10,8 @@ from ...ir.ops import AllocInstance
 from ...ir.ops import BuildList
 from ...ir.values import Value
 from ..base import Pass
-from ..refcounts import OptimizeRefcounts
+from ..refcounts import demote_and_elide_immortal
+from ..refcounts import mark_quiet_releases
 from .fusions import elide_dead_box_locals
 from .fusions import fuse_tuple_compare_pairs
 from .fusions import rewrite_tuple2_dict_lookups
@@ -43,9 +44,9 @@ class EscapeAnalysis(Pass):
         # Pre-mark quiet releases on graphs with AllocInstance so PEA sees exact quiet flags.
         if any(isinstance(op, AllocInstance) and not op.args for b in order for op in b.ops):
             scalar_nf: set[Value] = set()
-            if OptimizeRefcounts._demote_and_elide_immortal(graph, order, scalar_nf):  # noqa: SLF001
+            if demote_and_elide_immortal(graph, order, scalar_nf):
                 changed = True
-            if OptimizeRefcounts._mark_quiet_releases(graph, order, scalar_nf):  # noqa: SLF001
+            if mark_quiet_releases(graph, order, scalar_nf):
                 changed = True
 
         # 2. Run bounded PEA rounds (up to 3 rounds so chained temporary objects and unlocked constructs converge).
@@ -75,9 +76,9 @@ class EscapeAnalysis(Pass):
                 changed = True
                 if any(isinstance(op, AllocInstance) and not op.args for b in order for op in b.ops):
                     scalar_nf2: set[Value] = set()
-                    if OptimizeRefcounts._demote_and_elide_immortal(graph, order, scalar_nf2):  # noqa: SLF001
+                    if demote_and_elide_immortal(graph, order, scalar_nf2):
                         changed = True
-                    if OptimizeRefcounts._mark_quiet_releases(graph, order, scalar_nf2):  # noqa: SLF001
+                    if mark_quiet_releases(graph, order, scalar_nf2):
                         changed = True
                 for _ in range(2):
                     if run_partial_escape_analysis(graph):

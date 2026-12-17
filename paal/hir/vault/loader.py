@@ -50,43 +50,24 @@ from ..lowering.entries import SEND_STUB
 from ..lowering.entries import layout as entry_layout
 from ..lowering.entries import stubs as entry_stubs
 from ..lowering.sitewords import SiteWords
+from ..matching import CompiledMatcher
 from ..profiling.store import ProfileStore
-from .artifact import BodyCellSlot
 from .artifact import BodyCellSpec
 from .artifact import CachedArtifact
-from .artifact import CodeStateSlot
-from .artifact import CStrSlot
-from .artifact import CTargetSlot
-from .artifact import DeoptTableSlot
 from .artifact import DeoptTableSpec
 from .artifact import DepFuncSpec
 from .artifact import DepGlobalSpec
-from .artifact import DepSetSlot
 from .artifact import DepTypeSpec
-from .artifact import FloatBitsSlot
-from .artifact import FuncVersionSlot
-from .artifact import GetSetSlot
-from .artifact import HelperSlot
-from .artifact import ImmutableVectorcallSlot
-from .artifact import KeysVersionSlot
-from .artifact import ObjAddrSlot
 from .artifact import PatchSlot
-from .artifact import RawU64Slot
-from .artifact import RecordFieldSlot
 from .artifact import RuntimeAddrSlot
-from .artifact import SiteWordsSlot
 from .artifact import SiteWordsSpec
-from .artifact import SubtypeTableSlot
 from .artifact import SubtypeTableSpec
-from .artifact import TypeVersionSlot
 from .epoch import current_epoch
 from .keys import code_digest
 from .refs import ResolveContext
 from .refs import ResolveError
 from .refs import resolve_ref
 from .validation import ValidationError
-from .validation import extract_c_target
-from .validation import get_unshadowed_keys_version
 from .validation import replan_single_record_ctor
 from .validation import validate_all
 
@@ -487,22 +468,18 @@ def materialize_artifact(
         deopt_table_bytes = deopt_rw.nwords * 8 if deopt_rw is not None else 0
         deopt_addr = deopt_rw.addr if deopt_rw is not None else 0
 
-        n_slots = len(artifact.patch_slots)
-        pt_buf = bytearray(8 * n_slots)
-        for idx, slot in enumerate(artifact.patch_slots):
-            val = _resolve_patch_slot(
-                slot,
-                ctx=ctx,
-                helpers=helpers,
-                site_word_addrs=site_word_addrs,
-                subtype_table_addrs=subtype_table_addrs,
-                body_cells=body_cells,
-                deps=deps,
-                live_records=live_records,
-                extra_pins=extra_pins,
-                deopt_table_addr=deopt_addr,
-            )
-            struct.pack_into('<Q', pt_buf, 8 * idx, val & 0xFFFF_FFFF_FFFF_FFFF)
+        pt_buf = _pack_patch_table(
+            artifact.patch_slots,
+            ctx=ctx,
+            helpers=helpers,
+            site_word_addrs=site_word_addrs,
+            subtype_table_addrs=subtype_table_addrs,
+            body_cells=body_cells,
+            deps=deps,
+            live_records=live_records,
+            extra_pins=extra_pins,
+            deopt_table_addr=deopt_addr,
+        )
 
         # 6b. Optional secondary frameless entry (`fast_frameless_entry`).
         fl_part = artifact.frameless
@@ -537,21 +514,18 @@ def materialize_artifact(
                 deopt_table_bytes += fl_deopt_rw.nwords * 8
             fl_deopt_addr = fl_deopt_rw.addr if fl_deopt_rw is not None else 0
 
-            fl_pt_buf = bytearray(8 * len(fl_part.patch_slots))
-            for idx, slot in enumerate(fl_part.patch_slots):
-                val = _resolve_patch_slot(
-                    slot,
-                    ctx=ctx,
-                    helpers=helpers,
-                    site_word_addrs=fl_sw_addrs,
-                    subtype_table_addrs=fl_st_addrs,
-                    body_cells=fl_body_cells,
-                    deps=fl_deps,
-                    live_records=live_records,
-                    extra_pins=extra_pins,
-                    deopt_table_addr=fl_deopt_addr,
-                )
-                struct.pack_into('<Q', fl_pt_buf, 8 * idx, val & 0xFFFF_FFFF_FFFF_FFFF)
+            fl_pt_buf = _pack_patch_table(
+                fl_part.patch_slots,
+                ctx=ctx,
+                helpers=helpers,
+                site_word_addrs=fl_sw_addrs,
+                subtype_table_addrs=fl_st_addrs,
+                body_cells=fl_body_cells,
+                deps=fl_deps,
+                live_records=live_records,
+                extra_pins=extra_pins,
+                deopt_table_addr=fl_deopt_addr,
+            )
 
             fl_off = -(-normal_total // 16) * 16
             fl_total = fl_part.pt_offset + len(fl_pt_buf)
@@ -592,21 +566,18 @@ def materialize_artifact(
                 deopt_table_bytes += ub_deopt_rw.nwords * 8
             ub_deopt_addr = ub_deopt_rw.addr if ub_deopt_rw is not None else 0
 
-            ub_pt_buf = bytearray(8 * len(ub_part.patch_slots))
-            for idx, slot in enumerate(ub_part.patch_slots):
-                val = _resolve_patch_slot(
-                    slot,
-                    ctx=ctx,
-                    helpers=helpers,
-                    site_word_addrs=ub_sw_addrs,
-                    subtype_table_addrs=ub_st_addrs,
-                    body_cells=ub_body_cells,
-                    deps=ub_deps,
-                    live_records=live_records,
-                    extra_pins=extra_pins,
-                    deopt_table_addr=ub_deopt_addr,
-                )
-                struct.pack_into('<Q', ub_pt_buf, 8 * idx, val & 0xFFFF_FFFF_FFFF_FFFF)
+            ub_pt_buf = _pack_patch_table(
+                ub_part.patch_slots,
+                ctx=ctx,
+                helpers=helpers,
+                site_word_addrs=ub_sw_addrs,
+                subtype_table_addrs=ub_st_addrs,
+                body_cells=ub_body_cells,
+                deps=ub_deps,
+                live_records=live_records,
+                extra_pins=extra_pins,
+                deopt_table_addr=ub_deopt_addr,
+            )
 
             ub_off = -(-total_size // 16) * 16
             ub_total = ub_part.pt_offset + len(ub_pt_buf)
@@ -749,6 +720,58 @@ def materialize_artifact(
         raise LoadError(f'unexpected load failure: {type(e).__name__}: {e}') from e
 
 
+_SLOT_MATCHER: CompiledMatcher[ta.Any, int] | None = None
+
+
+def _get_slot_matcher() -> CompiledMatcher[ta.Any, int]:
+    global _SLOT_MATCHER
+    m = _SLOT_MATCHER
+    if m is None:
+        from .slotrules import default_patch_slot_matcher  # noqa: PLC0415
+
+        m = default_patch_slot_matcher()
+        _SLOT_MATCHER = m
+    return m
+
+
+def _pack_patch_table(
+        patch_slots: ta.Sequence[PatchSlot],
+        *,
+        ctx: ResolveContext,
+        helpers: ta.Mapping[str, int],
+        site_word_addrs: ta.Sequence[int],
+        subtype_table_addrs: ta.Sequence[int],
+        body_cells: GlobalCacheCells | None,
+        deps: DepSet | None,
+        live_records: ta.Sequence[tuple[RecordCtor, GlobalCacheCells | None]],
+        extra_pins: list[object],
+        deopt_table_addr: int = 0,
+        matcher: CompiledMatcher[ta.Any, int] | None = None,
+) -> bytearray:
+    from .slotrules import SlotResolveCtx  # noqa: PLC0415
+
+    sctx = SlotResolveCtx(
+        ctx=ctx,
+        helpers=helpers,
+        site_word_addrs=site_word_addrs,
+        subtype_table_addrs=subtype_table_addrs,
+        body_cells=body_cells,
+        deps=deps,
+        live_records=live_records,
+        extra_pins=extra_pins,
+        deopt_table_addr=deopt_table_addr,
+    )
+    dispatch = (matcher if matcher is not None else _get_slot_matcher()).table
+    pt_buf = bytearray(8 * len(patch_slots))
+    for idx, slot in enumerate(patch_slots):
+        fn = dispatch.get(type(slot))
+        if fn is None:
+            raise LoadError(f'unsupported PatchSlot: {type(slot).__name__}')
+        val = ta.cast(int, fn(sctx, slot))
+        struct.pack_into('<Q', pt_buf, 8 * idx, val & 0xFFFF_FFFF_FFFF_FFFF)
+    return pt_buf
+
+
 def _materialize_deopt_table(
         spec: DeoptTableSpec | None,
         *,
@@ -760,24 +783,30 @@ def _materialize_deopt_table(
         deps: DepSet | None,
         live_records: ta.Sequence[tuple[RecordCtor, GlobalCacheCells | None]],
         extra_pins: list[object],
+        matcher: CompiledMatcher[ta.Any, int] | None = None,
 ) -> _rt.RawWords | None:
     if spec is None:
         return None
-    const_vals = [
-        _resolve_patch_slot(
-            cslot,
-            ctx=ctx,
-            helpers=helpers,
-            site_word_addrs=site_word_addrs,
-            subtype_table_addrs=subtype_table_addrs,
-            body_cells=body_cells,
-            deps=deps,
-            live_records=live_records,
-            extra_pins=extra_pins,
-            deopt_table_addr=0,
-        )
-        for cslot in spec.const_slots
-    ]
+    from .slotrules import SlotResolveCtx  # noqa: PLC0415
+
+    sctx = SlotResolveCtx(
+        ctx=ctx,
+        helpers=helpers,
+        site_word_addrs=site_word_addrs,
+        subtype_table_addrs=subtype_table_addrs,
+        body_cells=body_cells,
+        deps=deps,
+        live_records=live_records,
+        extra_pins=extra_pins,
+        deopt_table_addr=0,
+    )
+    dispatch = (matcher if matcher is not None else _get_slot_matcher()).table
+    const_vals: list[int] = []
+    for cslot in spec.const_slots:
+        fn = dispatch.get(type(cslot))
+        if fn is None:
+            raise LoadError(f'unsupported PatchSlot: {type(cslot).__name__}')
+        const_vals.append(ta.cast(int, fn(sctx, cslot)))
     return DeoptTableBuilder.materialize_raw_words(
         const_vals,
         spec.n_sites,
@@ -800,182 +829,23 @@ def _resolve_patch_slot(
         live_records: ta.Sequence[tuple[RecordCtor, GlobalCacheCells | None]],
         extra_pins: list[object],
         deopt_table_addr: int = 0,
-) -> int:  # noqa: C901, PLR0911, PLR0912
-    if isinstance(slot, RawU64Slot):
-        return slot.value
+        matcher: CompiledMatcher[ta.Any, int] | None = None,
+) -> int:
+    from .slotrules import SlotResolveCtx  # noqa: PLC0415
 
-    if isinstance(slot, DeoptTableSlot):
-        if not deopt_table_addr:
-            raise LoadError('DeoptTableSlot without materialized deopt_table')
-        return deopt_table_addr
-
-    if isinstance(slot, HelperSlot):
-        try:
-            addr = helpers[slot.name]
-        except KeyError as e:
-            raise LoadError(f'missing helper {slot.name!r}') from e
-
-        return addr + slot.addend
-
-    if isinstance(slot, RuntimeAddrSlot):
-        return _resolve_runtime_addr(slot)
-
-    if isinstance(slot, ObjAddrSlot):
-        obj = resolve_ref(slot.ref, ctx)
-        extra_pins.append(obj)
-        return (id(obj) + slot.addend) | slot.tag_or
-
-    if isinstance(slot, FloatBitsSlot):
-        fobj = struct.unpack('<d', (slot.bits & 0xFFFF_FFFF_FFFF_FFFF).to_bytes(8, 'little'))[0]
-        extra_pins.append(fobj)
-        return id(fobj) + _FLOAT['fval_offset']
-
-    if isinstance(slot, CStrSlot):
-        from ...llpy.compiler import _pin_cstr  # noqa: PLC0415
-
-        return _pin_cstr(slot.text)
-
-    if isinstance(slot, CodeStateSlot):
-        cobj = resolve_ref(slot.code_ref, ctx)
-        if type(cobj) is not types.CodeType:
-            raise LoadError(f'CodeStateSlot target is not CodeType: {type(cobj)}')
-        extra_pins.append(cobj)
-        addr = _rt.code_state_addr(cobj)
-        if not addr:
-            raise LoadError(f'code_state_addr returned 0 for {cobj.co_qualname}')
-        return addr
-
-    if isinstance(slot, TypeVersionSlot):
-        cls = resolve_ref(slot.cls_ref, ctx)
-        if not issubclass(type(cls), type):
-            raise LoadError(f'TypeVersionSlot target is not type: {type(cls)}')
-        extra_pins.append(cls)
-        ver = _rt.type_version(ta.cast(type, cls))
-        if not ver:
-            raise LoadError(f'type_version is 0 for {cls}')
-        return ver
-
-    if isinstance(slot, KeysVersionSlot):
-        cls = resolve_ref(slot.cls_ref, ctx)
-        if not issubclass(type(cls), type):
-            raise LoadError(f'KeysVersionSlot target is not type: {type(cls)}')
-        extra_pins.append(cls)
-        got = get_unshadowed_keys_version(ta.cast(type, cls), slot.attr)
-        if got is None or not got[0]:
-            raise LoadError(f'KeysVersionSlot failed for {cls}.{slot.attr}')
-        return got[0]
-
-    if isinstance(slot, FuncVersionSlot):
-        fn = resolve_ref(slot.func_ref, ctx)
-        if type(fn) is not types.FunctionType:
-            raise LoadError(f'FuncVersionSlot target is not FunctionType: {type(fn)}')
-        extra_pins.append(fn)
-        fver = ct.c_uint32.from_address(id(fn) + _OBJ.function_version_offset).value
-        if not fver:
-            raise LoadError(f'func_version is 0 for {fn.__qualname__}')
-        return fver
-
-    if isinstance(slot, CTargetSlot):
-        obj = resolve_ref(slot.callable_ref, ctx)
-        extra_pins.append(obj)
-        if slot.field == 'ml':
-            if slot.is_method:
-                if type(obj) is not types.MethodDescriptorType:
-                    raise LoadError(f'CTargetSlot ml target is not MethodDescriptorType: {type(obj)}')
-                val = ct.c_void_p.from_address(id(obj) + _OBJ.method_descr_method_offset).value or 0
-            else:
-                if type(obj) is not types.BuiltinFunctionType:
-                    raise LoadError(f'CTargetSlot ml target is not BuiltinFunctionType: {type(obj)}')
-                val = ct.c_void_p.from_address(id(obj) + _OBJ.cfunction_ml_offset).value or 0
-            if not val:
-                raise LoadError('CTargetSlot ml is 0')
-            return val
-
-        if slot.field == 'cself':
-            if type(obj) is not types.BuiltinFunctionType:
-                raise LoadError(f'CTargetSlot cself target is not BuiltinFunctionType: {type(obj)}')
-            val = ct.c_void_p.from_address(id(obj) + _OBJ.cfunction_self_offset).value or 0
-            if not val:
-                raise LoadError('CTargetSlot cself is 0')
-            return val
-
-        extracted = extract_c_target(obj, is_method=slot.is_method)
-        if extracted is None:
-            raise LoadError(f'CTargetSlot extract failed for {type(obj)}')
-        meth, _, self_addr, cls_addr = extracted
-        if slot.field == 'meth':
-            return meth
-
-        if slot.field == 'self':
-            if self_addr is None:
-                raise LoadError('CTargetSlot self is None')
-            return self_addr
-
-        if slot.field == 'cls':
-            if not cls_addr:
-                raise LoadError('CTargetSlot cls is 0')
-            return cls_addr
-
-        raise LoadError(f'unknown CTargetSlot field {slot.field!r}')
-
-    if isinstance(slot, GetSetSlot):
-        cls = resolve_ref(slot.cls_ref, ctx)
-        if not issubclass(type(cls), type):
-            raise LoadError('GetSetSlot cls is not type')
-        pg = _rt.plan_getset_attr(ta.cast(type, cls), sys.intern(slot.attr))
-        if pg is None:
-            raise LoadError(f'GetSetSlot plan failed for {cls}.{slot.attr}')
-        if slot.field == 'getter':
-            return pg[1]
-        if slot.field == 'closure':
-            return pg[2]
-        raise LoadError(f'unknown GetSetSlot field {slot.field!r}')
-
-    if isinstance(slot, ImmutableVectorcallSlot):
-        obj = resolve_ref(slot.callable_ref, ctx)
-        extra_pins.append(obj)
-        vc = _rt.immutable_vectorcall(obj)
-        if not vc:
-            raise LoadError(f'immutable_vectorcall returned 0 for {type(obj)}')
-        return vc
-
-    if isinstance(slot, SiteWordsSlot):
-        return site_word_addrs[slot.alloc_index] + slot.addend
-
-    if isinstance(slot, SubtypeTableSlot):
-        return subtype_table_addrs[slot.table_index]
-
-    if isinstance(slot, BodyCellSlot):
-        if body_cells is None:
-            raise LoadError('BodyCellSlot without body_cells')
-        return body_cells.addr(slot.cell_index) + slot.addend
-
-    if isinstance(slot, DepSetSlot):
-        if deps is None or not deps.has_deps:
-            raise LoadError('DepSetSlot without deps')
-        return deps.addr + slot.addend
-
-    if isinstance(slot, RecordFieldSlot):
-        ctor, tcells = live_records[slot.record_index]
-        f = slot.field
-        if f == 'stores':
-            return ctor.stores_addr
-        if f == 'cell':
-            return ctor.cell_addr
-
-        if f == 'tuple_cell':
-            if tcells is None:
-                raise LoadError('RecordFieldSlot tuple_cell missing')
-            return tcells.addr(0)
-
-        if f == 'new_fn':
-            return ctor.new_fn_addr
-        if f == 'new_code':
-            return ctor.new_code_addr
-        if f == 'version':
-            return ctor.version
-        if f == 'meta_version':
-            return ctor.meta_version
-        raise LoadError(f'unknown RecordFieldSlot field {f!r}')
-
-    raise LoadError(f'unsupported PatchSlot: {type(slot).__name__}')
+    sctx = SlotResolveCtx(
+        ctx=ctx,
+        helpers=helpers,
+        site_word_addrs=site_word_addrs,
+        subtype_table_addrs=subtype_table_addrs,
+        body_cells=body_cells,
+        deps=deps,
+        live_records=live_records,
+        extra_pins=extra_pins,
+        deopt_table_addr=deopt_table_addr,
+    )
+    m = matcher if matcher is not None else _get_slot_matcher()
+    fn = m.table.get(type(slot))
+    if fn is None:
+        raise LoadError(f'unsupported PatchSlot: {type(slot).__name__}')
+    return ta.cast(int, fn(sctx, slot))

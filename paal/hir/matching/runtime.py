@@ -23,6 +23,7 @@ from .codegen import CompiledSource
 from .codegen import generate_source
 from .keys import matcher_implementation_key
 from .keys import ruleset_key
+from .rules import DispatchBy
 from .rules import RuleSet
 from .tree import compile_ruleset
 
@@ -193,11 +194,12 @@ class CompiledMatcher(ta.Generic[CtxT, ResT]):
 
     name: str
     fingerprint: str
-    table: ta.Mapping[type, ta.Callable[..., ResT | None]]
+    table: ta.Mapping[ta.Any, ta.Callable[..., ResT | None]]
     fallback: ta.Callable[..., ResT | None] | None
     module: types.ModuleType
     stats: MatcherStats | None = None
     prebuilt: bool = False
+    dispatch_by: DispatchBy = 'type'
     _source: CompiledSource | None = None
     _ruleset: RuleSet[CtxT, ResT] | None = None
 
@@ -211,8 +213,31 @@ class CompiledMatcher(ta.Generic[CtxT, ResT]):
         object.__setattr__(self, '_source', src)
         return src
 
+    def _extract_key(self, node: ta.Any) -> ta.Any:
+        db = self.dispatch_by
+        if db == 'type':
+            return type(node)
+        if db == 'value':
+            return node
+        if len(db) == 1:
+            return getattr(node, db[0])
+        v = node
+        for attr in db:
+            v = getattr(v, attr)
+        return v
+
     def match(self, ctx: CtxT, node: ta.Any) -> ResT | None:
-        fn = self.table.get(type(node))
+        key = type(node) if self.dispatch_by == 'type' else self._extract_key(node)
+        fn = self.table.get(key)
+        if fn is not None:
+            return fn(ctx, node)
+        fb = self.fallback
+        if fb is not None:
+            return fb(ctx, node)
+        return None
+
+    def match_key(self, ctx: CtxT, key: ta.Any, node: ta.Any) -> ResT | None:
+        fn = self.table.get(key)
         if fn is not None:
             return fn(ctx, node)
         fb = self.fallback
@@ -221,7 +246,8 @@ class CompiledMatcher(ta.Generic[CtxT, ResT]):
         return None
 
     def match_stateless(self, node: ta.Any) -> ResT | None:
-        fn = self.table.get(type(node))
+        key = type(node) if self.dispatch_by == 'type' else self._extract_key(node)
+        fn = self.table.get(key)
         if fn is not None:
             return fn(node)
         fb = self.fallback
@@ -229,8 +255,17 @@ class CompiledMatcher(ta.Generic[CtxT, ResT]):
             return fb(node)
         return None
 
-    def dispatch_for(self, cls: type) -> ta.Callable[..., ResT | None] | None:
-        return self.table.get(cls)
+    def match_key_stateless(self, key: ta.Any, node: ta.Any) -> ResT | None:
+        fn = self.table.get(key)
+        if fn is not None:
+            return fn(node)
+        fb = self.fallback
+        if fb is not None:
+            return fb(node)
+        return None
+
+    def dispatch_for(self, key: ta.Any) -> ta.Callable[..., ResT | None] | None:
+        return self.table.get(key)
 
     def render_aot_module(self, *, target_module: str | None = None) -> str:
         return self.source.render_aot_module(target_module=target_module)
@@ -268,16 +303,17 @@ def _build_module(
     )
     ns = mod.__dict__
 
-    table_d: dict[type, ta.Callable[..., ta.Any]] = {}
+    table_d: dict[ta.Any, ta.Callable[..., ta.Any]] = {}
     for spec in source.root_specs:
         if spec.direct_sym is not None:
-            table_d[spec.root_cls] = ns[spec.direct_sym]
+            table_d[spec.root_key] = ns[spec.direct_sym]
         else:
-            table_d[spec.root_cls] = ns[spec.fn_name]
+            table_d[spec.root_key] = ns[spec.fn_name]
 
     ns['MATCHER_NAME'] = source.name
     ns['IMPLEMENTATION_KEY'] = matcher_implementation_key()
     ns['FINGERPRINT'] = source.fingerprint
+    ns['DISPATCH_BY'] = source.dispatch_by
     ns['DISPATCH'] = frozendict(table_d)
     ns['FALLBACK'] = ns[source.fallback_fn_name] if source.fallback_fn_name is not None else None
     return mod
@@ -345,7 +381,8 @@ def compile_matcher(
         if loaded is not None:
             impl = getattr(loaded, 'IMPLEMENTATION_KEY', None)
             impl_ok = impl is None or impl == matcher_implementation_key()
-            if impl_ok and getattr(loaded, 'FINGERPRINT', None) == pre_key:
+            db_ok = getattr(loaded, 'DISPATCH_BY', 'type') == ruleset.dispatch_by
+            if impl_ok and db_ok and getattr(loaded, 'FINGERPRINT', None) == pre_key:
                 return CompiledMatcher(
                     name=ruleset.name,
                     fingerprint=pre_key,
@@ -354,6 +391,7 @@ def compile_matcher(
                     module=loaded,
                     stats=None,
                     prebuilt=True,
+                    dispatch_by=ruleset.dispatch_by,
                     _source=None,
                     _ruleset=ruleset,
                 )
@@ -379,6 +417,7 @@ def compile_matcher(
         module=mod,
         stats=stats,
         prebuilt=False,
+        dispatch_by=ruleset.dispatch_by,
         _source=source,
         _ruleset=ruleset,
     )

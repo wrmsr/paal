@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'fold_constants' (fingerprint=afd389e715501ca4)."""
+"""Prebuilt compiled matcher for 'fold_constants' (fingerprint=5a5bdda9776f4bb5)."""
 import typing as ta
 from builtins import bool as _T_bool
 from builtins import bytes as _T_bytes
@@ -136,8 +136,9 @@ from .foldrules import _track_unbox_int as _h__track_unbox_int
 
 
 MATCHER_NAME: str = 'fold_constants'
-IMPLEMENTATION_KEY: str = '255e1d6b09a55fa192e70bc26667d044e0edbe29263043e33962f52b10673d23'
-FINGERPRINT: str = 'afd389e715501ca482c60df7e399d8c7d69913722646f67d26f417be5f20c90c'
+IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
+FINGERPRINT: str = '5a5bdda9776f4bb50fa4b99c49761d115b0a77a2917c580d6deb18486ae6ae17'
+DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_fold_is_same_self',
     '_fold_int_binary_const',
@@ -363,31 +364,25 @@ def _match_IntCompare(ctx, op):
 def _match_UnboxInt(ctx, op):
     _args0 = op.args
     if len(_args0) == 1:
-        _a1 = _args0[0]
-        _tp2 = type(_a1)
-        if _tp2 is _T_BoxInt:
-            _f3 = op.maybe_null
-            if _f3 is False:
-                _r = _h__fold_unbox_int_box(ctx, op, _a1)
+        _f1 = op.maybe_null
+        if _f1 is False:
+            _a2 = _args0[0]
+            _tp3 = type(_a2)
+            if _tp3 is _T_BoxInt:
+                _r = _h__fold_unbox_int_box(ctx, op, _a2)
                 if _r is not None:
                     return _r
-        elif _tp2 is _T_MaterializeLocal:
-            _f4 = op.maybe_null
-            if _f4 is False:
-                _r = _h__fold_unbox_int_mat(ctx, op, _a1)
+            elif _tp3 is _T_MaterializeLocal:
+                _r = _h__fold_unbox_int_mat(ctx, op, _a2)
                 if _r is not None:
                     return _r
-        elif _tp2 is _T_Const:
-            _f5 = op.maybe_null
-            if _f5 is False:
-                _f6 = _a1.obj
-                if type(_f6) is _T_int:
-                    _r = _h__fold_unbox_int_const(ctx, op, _a1)
+            elif _tp3 is _T_Const:
+                _f4 = _a2.obj
+                if type(_f4) is _T_int:
+                    _r = _h__fold_unbox_int_const(ctx, op, _a2)
                     if _r is not None:
                         return _r
-        _f7 = op.maybe_null
-        if _f7 is False:
-            _r = _h__track_unbox_int(ctx, op, _a1)
+            _r = _h__track_unbox_int(ctx, op, _a2)
             if _r is not None:
                 return _r
     return None
@@ -396,23 +391,19 @@ def _match_UnboxInt(ctx, op):
 def _match_UnboxFloat(ctx, op):
     _args0 = op.args
     if len(_args0) == 1:
-        _a1 = _args0[0]
-        _tp2 = type(_a1)
-        if _tp2 is _T_BoxFloat:
-            _f3 = op.maybe_null
-            if _f3 is False:
-                _r = _h__fold_unbox_float_box(ctx, op, _a1)
+        _f1 = op.maybe_null
+        if _f1 is False:
+            _a2 = _args0[0]
+            _tp3 = type(_a2)
+            if _tp3 is _T_BoxFloat:
+                _r = _h__fold_unbox_float_box(ctx, op, _a2)
                 if _r is not None:
                     return _r
-        elif _tp2 is _T_MaterializeLocal:
-            _f4 = op.maybe_null
-            if _f4 is False:
-                _r = _h__fold_unbox_float_mat(ctx, op, _a1)
+            elif _tp3 is _T_MaterializeLocal:
+                _r = _h__fold_unbox_float_mat(ctx, op, _a2)
                 if _r is not None:
                     return _r
-        _f5 = op.maybe_null
-        if _f5 is False:
-            _r = _h__track_unbox_float(ctx, op, _a1)
+            _r = _h__track_unbox_float(ctx, op, _a2)
             if _r is not None:
                 return _r
     return None

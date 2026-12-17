@@ -11,6 +11,7 @@ import dataclasses as dc
 import enum
 import math
 import sys
+import types
 import typing as ta
 
 from ..abstract import Abstract
@@ -40,19 +41,73 @@ def inline_literal(val: ta.Any) -> str | None:
 
 
 def import_info(obj: ta.Any) -> tuple[str | None, str | None]:
-    """Return `(module, qualname)` for top-level importable objects (including Enum members), else `(None, None)`."""
+    """
+    Return `(module, qualname)` for top-level importable objects (including Enum members, bound classmethods,
+    C method/wrapper descriptors, and bound class/type builtins), else `(None, None)`.
+    """
 
     if isinstance(obj, enum.Enum):
         cls = type(obj)
         mod = getattr(cls, '__module__', None)
         qn = getattr(cls, '__qualname__', None)
-        if mod and qn and '<locals>' not in qn:
+        if (
+            mod and
+            qn and
+            '<locals>' not in qn and
+            obj.name and
+            obj.name.isidentifier()
+        ):
             return mod, f'{qn}.{obj.name}'
         return None, None
+
+    if isinstance(obj, types.MethodType) and isinstance(obj.__self__, type):
+        cls = obj.__self__
+        name = getattr(obj, '__name__', None)
+        cmod = getattr(cls, '__module__', None)
+        cqn = getattr(cls, '__qualname__', None)
+        if (
+            isinstance(name, str) and
+            name and
+            cmod and
+            cqn and
+            '<locals>' not in cqn and
+            getattr(cls, name, None) == obj
+        ):
+            return cmod, f'{cqn}.{name}'
+        return None, None
+
     mod = getattr(obj, '__module__', None)
     qn = getattr(obj, '__qualname__', None)
     if mod and qn and '<locals>' not in qn:
         return mod, qn
+
+    # C method/wrapper/getset/member descriptors (e.g. `list.append`, `object.__init__`, `io.BytesIO.read`).
+    objcls = getattr(obj, '__objclass__', None)
+    name = getattr(obj, '__name__', None)
+    if isinstance(objcls, type) and isinstance(name, str) and name:
+        cmod = getattr(objcls, '__module__', None)
+        cqn = getattr(objcls, '__qualname__', None)
+        if (
+            cmod and
+            cqn and
+            '<locals>' not in cqn and
+            getattr(objcls, name, None) == obj
+        ):
+            return cmod, f'{cqn}.{name}'
+
+    # Built-in class methods bound to a concrete type (e.g. `object.__new__`, `int.from_bytes`, `dict.fromkeys`).
+    self_obj = getattr(obj, '__self__', None)
+    if isinstance(self_obj, type) and isinstance(name, str) and name:
+        smod = getattr(self_obj, '__module__', None)
+        sqn = getattr(self_obj, '__qualname__', None)
+        if (
+            smod and
+            sqn and
+            '<locals>' not in sqn and
+            getattr(self_obj, name, None) == obj
+        ):
+            return smod, f'{sqn}.{name}'
+
     return None, None
 
 
@@ -72,12 +127,13 @@ class GlobalRef(ta.NamedTuple):
 
 @dc.dataclass(frozen=True, slots=True)
 class ImportBinding:
-    """An external runtime object referenced by a generated Python module."""
+    """An external runtime object (or derived module-level constant expression) referenced by generated Python."""
 
     sym: str
     value: ta.Any
     import_module: str | None = None
     import_qualname: str | None = None
+    expr: str | None = None
 
 
 class BindingTable:
@@ -88,6 +144,8 @@ class BindingTable:
 
         self._sym_prefix = sym_prefix
         self._by_id: dict[tuple[str, int], str] = {}
+        self._by_ref: dict[tuple[str, str, str], tuple[str, ta.Any]] = {}
+        self._const_sets: dict[tuple[str, ...], str] = {}
         self._entries: list[ImportBinding] = []
         self._used_syms: set[str] = set()
 
@@ -106,10 +164,18 @@ class BindingTable:
         existing = self._by_id.get(key)
         if existing is not None:
             return existing
-        sym = self._alloc_sym(prefix, hint)
         mod, qn = import_info(value)
+        if mod is not None and qn is not None:
+            ref_key = (prefix, mod, qn)
+            ref_hit = self._by_ref.get(ref_key)
+            if ref_hit is not None and type(ref_hit[1]) is type(value) and ref_hit[1] == value:
+                self._by_id[key] = ref_hit[0]
+                return ref_hit[0]
+        sym = self._alloc_sym(prefix, hint)
         self._entries.append(ImportBinding(sym=sym, value=value, import_module=mod, import_qualname=qn))
         self._by_id[key] = sym
+        if mod is not None and qn is not None:
+            self._by_ref.setdefault((prefix, mod, qn), (sym, value))
         return sym
 
     def bind_type(self, cls: type) -> str:
@@ -122,7 +188,8 @@ class BindingTable:
         if isinstance(val, type):
             return self.bind_type(val)
         if isinstance(val, enum.Enum):
-            return self.bind('E', f'{type(val).__name__}_{val.name}', val)
+            if val.name and val.name.isidentifier():
+                return self.bind('E', f'{type(val).__name__}_{val.name}', val)
         return self.bind('C', hint, val)
 
     def bind_in_tuple(self, vals: tuple[ta.Any, ...]) -> str:
@@ -130,6 +197,37 @@ class BindingTable:
         if len(parts) == 1:
             return f'({parts[0]},)'
         return '(' + ', '.join(parts) + ')'
+
+    def bind_in(self, vals: tuple[ta.Any, ...], *, set_threshold: int = 4) -> str:
+        """
+        Render a membership container for `x in <rhs>`.
+
+        Uses a tuple for small sets (`len <= set_threshold`), an inline `{...}` literal (folded to `LOAD_CONST
+        frozenset` by CPython) when all elements are literals, or a hoisted module-level `frozenset(...)` binding
+        when non-literal symbols exceed `set_threshold`.
+        """
+
+        if len(vals) <= set_threshold:
+            return self.bind_in_tuple(vals)
+        try:
+            fs = frozenset(vals)
+        except TypeError:
+            return self.bind_in_tuple(vals)
+
+        lits = [inline_literal(v) for v in vals]
+        if all(lit is not None for lit in lits):
+            return '{' + ', '.join(ta.cast(list[str], lits)) + '}'
+
+        parts = tuple(self.bind_value(v) for v in vals)
+        existing = self._const_sets.get(parts)
+        if existing is not None:
+            return existing
+
+        sym = self._alloc_sym('S', str(len(self._const_sets)))
+        inner = f'({parts[0]},)' if len(parts) == 1 else '(' + ', '.join(parts) + ')'
+        self._entries.append(ImportBinding(sym=sym, value=fs, expr=f'frozenset({inner})'))
+        self._const_sets[parts] = sym
+        return sym
 
     def entries(self) -> tuple[ImportBinding, ...]:
         return tuple(self._entries)
@@ -229,6 +327,9 @@ def render_binding_imports(
             external_imports.add(f'from {mod_name} import {top_name} as {as_sym}')
 
     for b in bindings:
+        if b.expr is not None:
+            alias_lines.append(f'{b.sym} = {b.expr}')
+            continue
         if b.import_module is None or b.import_qualname is None or '<locals>' in b.import_qualname:
             ctx = f' for {context_name!r}' if context_name else ''
             raise ValueError(

@@ -24,7 +24,6 @@ frameless-miss:
   frame and invokes `paal_hir_frameless_finish`, which materializes real `_PyInterpreterFrame`s in
   outermost-to-innermost order and finishes execution in `_PyEval_EvalFrameDefault`.
 """
-import array
 import itertools
 import opcode
 import types
@@ -59,43 +58,31 @@ from ..ir.ops import ArrayCacheLoad
 from ..ir.ops import ArrayCacheSuspend
 from ..ir.ops import ArrayPopInt
 from ..ir.ops import ArrayUnlock
-from ..ir.ops import BoxBool
 from ..ir.ops import BoxInt
 from ..ir.ops import ByteArrayExtend
 from ..ir.ops import Call
 from ..ir.ops import CallBound
 from ..ir.ops import CallBuiltin
 from ..ir.ops import CallC
-from ..ir.ops import CallEx
-from ..ir.ops import CallGetter
 from ..ir.ops import CallKnown
 from ..ir.ops import CallLruCache
-from ..ir.ops import CallMapCtor
 from ..ir.ops import CallRecord
-from ..ir.ops import Compare
 from ..ir.ops import Const
 from ..ir.ops import ConstInt
 from ..ir.ops import CopyFreeVars
-from ..ir.ops import DeleteField
 from ..ir.ops import DictPop
 from ..ir.ops import Generic
 from ..ir.ops import GuardNonNull
 from ..ir.ops import GuardType
 from ..ir.ops import IntAbs
 from ..ir.ops import IntBinary
-from ..ir.ops import IsInstance
-from ..ir.ops import IsInstanceKnown
-from ..ir.ops import IsSubclass
 from ..ir.ops import Leaf
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
 from ..ir.ops import ListReversePrefix
-from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadMember
 from ..ir.ops import LoadStack
-from ..ir.ops import MakeContainer
-from ..ir.ops import MakeGen1
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
@@ -119,27 +106,33 @@ from ..ir.ops import SwapLocal
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxIntIndex
 from ..ir.ops import VirtualBoundMethod
-from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualDictIter
-from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
-from ..ir.ops import VirtualList
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
-from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import WeakrefNew
 from ..ir.ops import is_s59_int
 from ..ir.ops import pack_unboxed_sig
 from ..ir.ops import unpack_unboxed_sig
+from ..ir.optraits import NO_RELEASE_REF_OPS
+from ..ir.optraits import NO_RELEASE_REF_OR_RANGE_OPS
+from ..ir.optraits import VIRTUAL_LOOP_ITER_SET
+from ..ir.optraits import VIRTUAL_NON_RANGE_ITER_OPS
+from ..ir.optraits import is_virtual_ref_iter
+from ..ir.optraits import is_virtual_value
 from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
 from ..ir.values import Phi
 from ..ir.values import Value
+from ..matching import CompiledMatcher
 from .entries import layout as entry_layout
+from .framelessrules import FRAMELESS_MAX_ARGS
+from .framelessrules import FramelessAllowCtx
+from .framelessrules import default_frameless_allow_matcher
 
 
 if ta.TYPE_CHECKING:
@@ -157,7 +150,6 @@ FRAMELESS_THROW_LEAF: int = -2
 _DISCARD_RESULT: int = 1 << 29
 _PUSH_NULL: int = 1 << 30
 
-FRAMELESS_MAX_ARGS: int = 7
 FRAMELESS_MAX_LOCALS: int = 48
 FRAMELESS_MAX_BLOCKS: int = 128
 FRAMELESS_MAX_MACHINE_BYTES: int = 65536
@@ -207,39 +199,6 @@ _IMPURE_CORO_OPS: tuple[type[Op], ...] = (
     CallBound,
 )
 
-_DISALLOWED_OPS: tuple[type[Op], ...] = (
-    Generic,
-    CallEx,
-    CallGetter,
-    CallMapCtor,
-    DeleteField,
-    Leaf,
-    MakeContainer,
-    MakeGen1,
-)
-
-_FRAMELESS_BUILTINS: frozenset[str] = frozenset({
-    'object_init',
-    'weakref_call',
-    'len',
-    'list_clear',
-})
-_FRAMELESS_BOOL_TYPES: tuple[type, ...] = (
-    bool,
-    int,
-    float,
-    str,
-    bytes,
-    bytearray,
-    array.array,
-    list,
-    tuple,
-    dict,
-    frozendict,
-    set,
-    frozenset,
-    type(None),
-)
 # Ops whose frameless cold exits pass `offset` / `pending_drop` / `pop_stack` or throw (cannot take the
 # `not state.callee.done` fast-abort branch in `emit_resume_exit`, so `ctor_inst`/`push_null`/`discard_result`
 # on `state.callee` remain disallowed on them).
@@ -337,7 +296,7 @@ def _can_bail_frameless_op(
     if isinstance(op, (Generic, Leaf)) and op.instr.opinfo.name in _COLD_BAIL_UNPROFILED_OPS:
         return True
     return (
-        isinstance(op, (Call, CallKnown, CallBound, CallC, CallEx, CallBuiltin, CallRecord)) and
+        isinstance(op, Call) and
         op.instr.offset in graph.never_called
     )
 
@@ -406,95 +365,21 @@ def _op_never_leaves(op: Op) -> bool:
     )
 
 
-def _is_viter_load_stack(blk: Block | None, op: LoadStack) -> bool:
-    """True if `op` loads the loop item immediately in a virtual `ForIter` body block."""
-
-    if blk is None or len(blk.preds) != 1:
-        return False
-    term = blk.preds[0].term
-    return (
-        isinstance(term, ForIter) and
-        term.body is blk and
-        term.state.callee is None and
-        len(term.state.stack) >= 2 and
-        isinstance(
-            term.state.stack[-2].value,
-            (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter),
-        ) and
-        op.depth == term.instr.stack_depth
-    )
-
-
 def is_frameless_op_allowed(
         op: Op,
         *,
         self_code_addr: int = 0,
         self_state_addr: int = 0,
         block: Block | None = None,
+        matcher: CompiledMatcher | None = None,
 ) -> bool:
     """Whether `op` can be lowered directly inside a frameless entry (outside a cold `Raise` exit tail)."""
 
-    if type(op) is Call or isinstance(op, _DISALLOWED_OPS):
-        return False
-    if isinstance(op, LoadStack):
-        return _is_viter_load_stack(block, op)
-
-    if isinstance(op, Compare):
-        return (
-            op.identity_side in (0, 1) and op.as_bool and op.op in (2, 3) and
-            op.rep is Rep.BOOL and not op.observed and
-            op.state is not None and op.state.callee is None
-        )
-
-    if isinstance(op, CallBuiltin):
-        if not (op.sure and not op.observed):
-            return False
-        if op.kind in _FRAMELESS_BUILTINS:
-            return True
-        if op.kind in ('any', 'all') and len(op.args) >= 3 and op.args[2].type in (bytes, bytearray):
-            return True
-        if op.kind == 'bool1' and len(op.args) >= 3 and op.args[2].type in _FRAMELESS_BOOL_TYPES:
-            return True
-        if op.kind in ('tuple1', 'list1') and len(op.args) >= 3 and op.args[2].type in (tuple, list):
-            return True
-        return False
-    if isinstance(op, IsSubclass):
-        return False
-    if isinstance(op, (IsInstance, IsInstanceKnown)) and op.abc_cached:
-        # Frameless cannot invoke `paal_isinstance` to populate paal's process-wide `ABC_YES`/`ABC_NO` cache, so a
-        # cold ABC cache (vault reload, fresh type, or `ABC.register()`) would otherwise deopt 100% of calls forever.
-        return False
-    if isinstance(op, CallC) and not op.pure:
-        return False
-    if isinstance(op, CallRecord) and not (op.pure and len(op.args) - 2 <= op.SCRATCH):
-        return False
-    if isinstance(op, StoreField) and not (op.fresh or op.keeps):
-        return False
-    if isinstance(op, LoadField) and op.cold_attr:
-        return False
-
-    if isinstance(op, CallKnown):
-        total = op.instr.oparg + (1 if op.has_self else 0)
-        if op.await_coro:
-            if not (op.exact and op.self_known and 0 <= total <= FRAMELESS_MAX_ARGS):
-                return False
-            if self_code_addr and op.code_addr != self_code_addr and _rt.state_frameless_status(op.state_addr) != 1:
-                return False
-            return True
-
-        if not (op.exact and not op.is_generator and op.self_known and 0 <= total <= FRAMELESS_MAX_ARGS):
-            return False
-        if self_code_addr and op.code_addr != self_code_addr and _rt.state_frameless_status(op.state_addr) != 1:
-            return False
-
-    if isinstance(op, CallBound):
-        nparams = len(op.args) - 1
-        if op.ctor or not (0 <= nparams <= FRAMELESS_MAX_ARGS):
-            return False
-        if self_state_addr and op.state_addr != self_state_addr and _rt.state_frameless_status(op.state_addr) != 1:
-            return False
-
-    return True
+    dispatch = (matcher or default_frameless_allow_matcher()).table
+    fn = dispatch.get(type(op))
+    if fn is None:
+        return True
+    return bool(fn(FramelessAllowCtx(self_code_addr, self_state_addr, block), op))
 
 
 def _check_frameless(graph: Graph, code: types.CodeType) -> tuple[bool, tuple[int, ...]]:
@@ -548,17 +433,7 @@ def _check_frameless(graph: Graph, code: types.CodeType) -> tuple[bool, tuple[in
                 if (
                         term.state.callee is not None or
                         len(term.state.stack) < 2 or
-                        not isinstance(
-                            term.state.stack[-2].value,
-                            (
-                                VirtualSeqIter,
-                                VirtualTupleIter,
-                                VirtualEnumIter,
-                                VirtualDictIter,
-                                VirtualSetIter,
-                                VirtualRangeIter,
-                            ),
-                        )
+                        type(term.state.stack[-2].value) not in VIRTUAL_LOOP_ITER_SET
                 ):
                     return False, ()
 
@@ -1029,9 +904,11 @@ class FramelessHelper:
                             max_slots = max(max_slots, len(cf.locals) + len(cf.stack))
 
             term = blk.term
-            if isinstance(term, ForIter) and term.state.callee is None and len(term.state.stack) >= 2 and isinstance(
-                    term.state.stack[-2].value,
-                    (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter),
+            if (
+                isinstance(term, ForIter) and
+                term.state.callee is None and
+                len(term.state.stack) >= 2 and
+                type(term.state.stack[-2].value) in VIRTUAL_NON_RANGE_ITER_OPS
             ):
                 stack_depths.add(lo.nlp + term.instr.stack_depth)
 
@@ -1158,7 +1035,7 @@ class FramelessHelper:
         lo = self._lo
         b = lo.b
 
-        if isinstance(v, (VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
+        if is_virtual_value(v):
             ref = lo.materialize_virtual(v)
             temps.append(ref)
             return ref
@@ -1457,14 +1334,11 @@ class FramelessHelper:
                             b.sr_xclose(lo.val(a))
 
                 elif (
-                        entry.owned and not entry.dup and entry.local is None and v.rep is Rep.REF and
-                        not isinstance(
-                            v,
-                            (
-                                Const, Null, BoxBool,
-                                VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualRecord,
-                            ),
-                        )
+                    entry.owned and
+                    not entry.dup and
+                    entry.local is None and
+                    v.rep is Rep.REF and
+                    type(v) not in NO_RELEASE_REF_OPS
                 ):
                     b.sr_xclose(lo.val(v))
 
@@ -1608,7 +1482,7 @@ class FramelessHelper:
             elif (
                     entry.owned and
                     not entry.dup and
-                    isinstance(v, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter)) and
+                    is_virtual_ref_iter(v) and
                     id(v) not in seen_viter
             ):
                 seen_viter.add(id(v))
@@ -1622,26 +1496,13 @@ class FramelessHelper:
                         b.sr_xclose(lo.val(a))
 
             elif (
-                    entry.owned and
-                    not entry.dup and
-                    entry.local is None and
-                    v.rep is Rep.REF and
-                    id(v) not in drop_ids and
-                    not (isinstance(v, LoadLocal) and v.index in self.unboxed_arg_set) and
-                    not isinstance(
-                        v,
-                        (
-                            Const,
-                            Null,
-                            BoxBool,
-                            VirtualTuple,
-                            VirtualList,
-                            VirtualDict,
-                            VirtualEmptyDict,
-                            VirtualRecord,
-                            VirtualRangeIter,
-                        ),
-                    )
+                entry.owned and
+                not entry.dup and
+                entry.local is None and
+                v.rep is Rep.REF and
+                id(v) not in drop_ids and
+                not (isinstance(v, LoadLocal) and v.index in self.unboxed_arg_set) and
+                type(v) not in NO_RELEASE_REF_OR_RANGE_OPS
             ):
                 b.sr_xclose(lo.val(v))
 

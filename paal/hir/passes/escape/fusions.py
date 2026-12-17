@@ -3,16 +3,14 @@ import typing as ta
 
 from ....utils import check
 from ....utils.cached import locked_cached_nullary
+from ...ir.graphs import NON_CLOBBERING_TERM_SET
+from ...ir.graphs import STATE_TERM_TYPES
 from ...ir.graphs import Block
 from ...ir.graphs import Branch
 from ...ir.graphs import ForIter
 from ...ir.graphs import Graph
 from ...ir.graphs import Jump
 from ...ir.graphs import Leave
-from ...ir.graphs import Raise
-from ...ir.graphs import Return
-from ...ir.graphs import Send
-from ...ir.graphs import Yield
 from ...ir.graphs import dominators
 from ...ir.ops import BackEdge
 from ...ir.ops import BoolNot
@@ -300,7 +298,7 @@ def _elide_dead_box_locals(graph: Graph, order: list[Block]) -> bool:
 
                 term = b.term
                 if term is not None:
-                    if isinstance(term, (Leave, Raise, ForIter, Yield, Send)) and term.state is not None:
+                    if isinstance(term, STATE_TERM_TYPES) and term.state is not None:
                         if (
                             any(e.local == idx for e in term.state.stack) or
                             any(pi == idx for pi, _ in term.state.pending) or
@@ -346,7 +344,7 @@ def _elide_dead_box_locals(graph: Graph, order: list[Block]) -> bool:
                     if pop.state is not None and not is_cold_state_op(pop):
                         return False
 
-                return blk.term is None or isinstance(blk.term, (Jump, Branch, Return, Leave))
+                return blk.term is None or type(blk.term) in NON_CLOBBERING_TERM_SET
 
             if not _post_region_ok(b_sw, i_sw + 1) or not all(_post_region_ok(pb, 0) for pb in post_blocks):
                 i_sw += 1
@@ -1308,49 +1306,52 @@ def _try_fuse_map_ctor(graph: Graph, b: Block, i_map: int, map_op: Call) -> bool
     return True
 
 
+_SAFE_SPLICE_INNER_OPS: frozenset[type[Op]] = frozenset((
+    Const,
+    ConstInt,
+    ConstBool,
+    ConstFloat,
+    Null,
+    LoadLocal,
+    TupleItem,
+    LoadTupleItem,
+    Item,
+    Length,
+    GuardType,
+    GuardIs,
+    GuardFieldIs,
+    GuardNonNull,
+    GuardClassVersion,
+    GuardTupleLen,
+    GuardListOrTuple,
+    GuardNoFrameObject,
+    GuardNoDict,
+    UnboxInt,
+    UnboxFloat,
+    UnboxNumber,
+    BoxInt,
+    BoxFloat,
+    BoxBool,
+    BoolOf,
+    BoolToInt,
+    BoolNot,
+    IntBinary,
+    IntUnary,
+    IntCompare,
+    FloatBinary,
+    FloatCompare,
+    IsNone,
+    IsSame,
+    Dup,
+    TupleSlice,
+    TupleSplice,
+))
+
+
 def _is_safe_splice_inner_op(op: Op) -> bool:
     if isinstance(op, LoadField):
         return op.landing is None and not op.cold_attr
-    return isinstance(op, (
-        Const,
-        ConstInt,
-        ConstBool,
-        ConstFloat,
-        Null,
-        LoadLocal,
-        TupleItem,
-        LoadTupleItem,
-        Item,
-        Length,
-        GuardType,
-        GuardIs,
-        GuardFieldIs,
-        GuardNonNull,
-        GuardClassVersion,
-        GuardTupleLen,
-        GuardListOrTuple,
-        GuardNoFrameObject,
-        GuardNoDict,
-        UnboxInt,
-        UnboxFloat,
-        UnboxNumber,
-        BoxInt,
-        BoxFloat,
-        BoxBool,
-        BoolOf,
-        BoolToInt,
-        BoolNot,
-        IntBinary,
-        IntUnary,
-        IntCompare,
-        FloatBinary,
-        FloatCompare,
-        IsNone,
-        IsSame,
-        Dup,
-        TupleSlice,
-        TupleSplice,
-    ))
+    return type(op) in _SAFE_SPLICE_INNER_OPS
 
 
 def _rewound_state(base: FrameState, extra_drops: ta.Sequence[Value]) -> FrameState:

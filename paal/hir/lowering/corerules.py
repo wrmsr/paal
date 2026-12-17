@@ -72,6 +72,7 @@ from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
+from ..ir.optraits import is_virtual_composite
 from ..ir.reps import Rep
 from ..ir.states import StackEntry
 from ..lifting.tracking import IMMUTABLE_TYPES
@@ -141,7 +142,7 @@ def _lower_swap_local(lo: Lowerer, op: SwapLocal) -> LowerResult:
 
 @_locals.on(group='locals')
 def _lower_materialize_local(lo: Lowerer, op: MaterializeLocal) -> LowerResult | None:
-    if isinstance(op.args[0], (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
+    if is_virtual_composite(op.args[0]):
         return lo._materialize_vr(  # noqa: SLF001
             op.index,
             op.args[0],

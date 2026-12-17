@@ -1,6 +1,9 @@
+import array
 import ast
+import collections
 import dataclasses as dc
 import enum
+import io
 import os
 import os.path
 import reprlib
@@ -22,6 +25,7 @@ from .. import clone_attr_code
 from .. import clone_code
 from .. import exec_module
 from .. import implementation_key
+from .. import import_info
 from .. import literal_key
 from .. import relative_import_spec
 from .. import render_binding_imports
@@ -47,6 +51,10 @@ class _SampleKey:
     name: str
     count: int
     color: _Color
+
+    @classmethod
+    def make_default(cls) -> _SampleKey:
+        return cls('default', 0, _Color.RED)
 
 
 ##
@@ -178,6 +186,46 @@ def test_binding_table_and_paths():
     path = (Item('items'), 0, 'name', Call('upper'))
     assert resolve_path(obj, path) == 'A'
     assert render_path('root', path) == "root['items'][0].name.upper()"
+
+
+def test_descriptor_and_frozenset_bindings():
+    assert import_info(list.append) == ('builtins', 'list.append')
+    assert import_info(object.__init__) == ('builtins', 'object.__init__')
+    assert import_info(object.__new__) == ('builtins', 'object.__new__')
+    assert import_info(int.from_bytes) == ('builtins', 'int.from_bytes')
+    assert import_info(dict.fromkeys) == ('builtins', 'dict.fromkeys')
+    assert import_info(io.BytesIO.read) == ('_io', 'BytesIO.read')
+    assert import_info(array.array.append) == ('array', 'array.append')
+    assert import_info(collections.deque.popleft) == ('collections', 'deque.popleft')
+    assert import_info(_SampleKey.make_default) == (__name__, '_SampleKey.make_default')
+
+    bt = BindingTable()
+    s_app = bt.bind('C', 'list_append', list.append)
+    s_new = bt.bind('C', 'object_new', object.__new__)
+    s_fb1 = bt.bind('C', 'int_from_bytes', int.from_bytes)
+    s_fb2 = bt.bind('C', 'int_from_bytes', int.from_bytes)
+    s_bio = bt.bind('C', 'bytesio_read', io.BytesIO.read)
+    s_cm = bt.bind('C', 'make_default', _SampleKey.make_default)
+    assert s_fb1 == s_fb2  # deduplicated even though `int.from_bytes is not int.from_bytes`
+
+    # bind_in: tuple for <= 4, inline set literal for > 4 literals, hoisted frozenset for > 4 symbols.
+    assert bt.bind_in(('a', 'b', 'c', 'd')) == "('a', 'b', 'c', 'd')"
+    assert bt.bind_in(('a', 'b', 'c', 'd', 'e')) == "{'a', 'b', 'c', 'd', 'e'}"
+    sym_set = bt.bind_in((int, str, bytes, float, list))
+    assert sym_set.startswith('_S_')
+    assert bt.bind_in((int, str, bytes, float, list)) == sym_set
+
+    w = PyWriter()
+    bt.render_imports(w, context_name='descriptors')
+    src = w.render()
+    ns: dict = {}
+    exec(src, ns)
+    assert ns[s_app] is list.append
+    assert ns[s_new] is object.__new__
+    assert ns[s_fb1] == int.from_bytes
+    assert ns[s_bio] is io.BytesIO.read
+    assert ns[s_cm] == _SampleKey.make_default
+    assert ns[sym_set] == frozenset((int, str, bytes, float, list))
 
 
 def test_relative_import_spec_and_grouped_rendering():

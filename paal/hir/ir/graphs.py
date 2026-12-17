@@ -245,6 +245,13 @@ class Dispatch(Term):
         self.landings = [ResumePoint(r.offset, new if r.block is old else r.block) for r in self.landings]
 
 
+STATE_TERM_TYPES: tuple[type[Leave | ForIter | Raise | Yield | Send], ...] = (Leave, ForIter, Raise, Yield, Send)
+STATE_TERM_SET: frozenset[type[Term]] = frozenset(STATE_TERM_TYPES)
+
+NON_CLOBBERING_TERM_TYPES: tuple[type[Jump | Branch | Return | Leave], ...] = (Jump, Branch, Return, Leave)
+NON_CLOBBERING_TERM_SET: frozenset[type[Term]] = frozenset(NON_CLOBBERING_TERM_TYPES)
+
+
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True, arena=True, unboxed='auto')
 class Block:
@@ -349,7 +356,7 @@ class Graph:
                     op.replace_operands(closed)
             if b.term is not None:
                 term = b.term
-                if isinstance(term, (Leave, ForIter, Raise, Yield, Send)):
+                if isinstance(term, STATE_TERM_TYPES):
                     term.state = term.state.replaced(closed, arena)
                 else:
                     term.replace_operands(closed)

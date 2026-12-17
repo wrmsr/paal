@@ -10,17 +10,24 @@ import typing as ta
 from ...utils import check
 from ...utils import dataclasses as dc
 from ...utils.abstract import Abstract
+from ..ir.traits import OpTraits
+from .patterns import AndPat
 from .patterns import AnyPat
+from .patterns import AttrPat
 from .patterns import ConstPat
 from .patterns import Extractor
 from .patterns import ExtractPat
 from .patterns import InPat
+from .patterns import NotNonePat
+from .patterns import NotPat
 from .patterns import OpPat
 from .patterns import OrPat
 from .patterns import Pat
 from .patterns import PredPat
+from .patterns import TraitPat
 from .patterns import TypePat
 from .patterns import Var
+from .rules import DispatchBy
 from .rules import Rule
 from .rules import RuleSet
 
@@ -98,6 +105,18 @@ class PredTest(Test):
     name: str
 
 
+@dc.dataclass(frozen=True, slots=True)
+class TraitTest(Test):
+    path: Path
+    trait: OpTraits
+
+
+@dc.dataclass(frozen=True, slots=True)
+class NotTest(Test):
+    path: Path
+    inner: Test
+
+
 # Decision-tree nodes (fallthrough semantics: return immediately on non-None, else fall through)
 
 
@@ -146,8 +165,9 @@ class SwitchNode(DecisionNode):
 class CompiledRuleTree:
     name: str
     rules: tuple[Rule[ta.Any, ta.Any], ...]
-    root_trees: tuple[tuple[type, DecisionNode], ...]
+    root_trees: tuple[tuple[ta.Any, DecisionNode], ...]
     fallback_tree: DecisionNode | None
+    dispatch_by: DispatchBy = 'type'
 
 
 # Pattern expansion into flat conjunctive rows
@@ -209,6 +229,50 @@ def _expand_pat(
         _bind_var(b2, t2, pat.bind, path)
         return [(t2, b2)]
 
+    if isinstance(pat, NotNonePat):
+        t2 = [*tests, NotNoneTest(path=path)]
+        b2 = dict(binds)
+        _bind_var(b2, t2, pat.bind, path)
+        return [(t2, b2)]
+
+    if isinstance(pat, TraitPat):
+        t2 = [*tests, TraitTest(path=path, trait=pat.trait)]
+        b2 = dict(binds)
+        _bind_var(b2, t2, pat.bind, path)
+        return [(t2, b2)]
+
+    if isinstance(pat, AttrPat):
+        t2 = list(tests)
+        b2 = dict(binds)
+        _bind_var(b2, t2, pat.bind, path)
+        attr_p: Path = (*path, AttrStep(pat.attr))
+        return _expand_pat(pat.inner, attr_p, t2, b2)
+
+    if isinstance(pat, AndPat):
+        t2 = list(tests)
+        b2 = dict(binds)
+        _bind_var(b2, t2, pat.bind, path)
+        cur_and: list[tuple[list[Test], dict[Var[ta.Any], Path]]] = [(t2, b2)]
+        for sub_p in pat.pats:
+            nxt_and: list[tuple[list[Test], dict[Var[ta.Any], Path]]] = []
+            for ct, cb in cur_and:
+                nxt_and.extend(_expand_pat(sub_p, path, ct, cb))
+            cur_and = nxt_and
+        return cur_and
+
+    if isinstance(pat, NotPat):
+        inner_arms = _expand_pat(pat.inner, path, [], {})
+        if len(inner_arms) != 1 or len(inner_arms[0][0]) != 1:
+            raise ValueError(
+                f'NotPat requires a single-test atomic inner pattern, got {pat.inner!r} '
+                f'({len(inner_arms)} arm(s))',
+            )
+        inner_t = inner_arms[0][0][0]
+        t2 = [*tests, NotTest(path=inner_t.path, inner=inner_t)]
+        b2 = dict(binds)
+        _bind_var(b2, t2, pat.bind, path)
+        return [(t2, b2)]
+
     if isinstance(pat, ExtractPat):
         t2 = list(tests)
         b2 = dict(binds)
@@ -236,7 +300,7 @@ def _expand_pat(
         return out_o
 
     if isinstance(pat, OpPat):
-        t2 = [*tests, TypeTest(path=path, types=pat.types, exact=pat.exact_type)]
+        t2 = [*tests, TypeTest(path=path, types=pat.types, exact=pat.exact_type)] if pat.types else list(tests)
         b2 = dict(binds)
         _bind_var(b2, t2, pat.bind, path)
 
@@ -311,7 +375,8 @@ def _test_is_ready(t: Test, pending: tuple[Test, ...]) -> bool:
     A test `t` is ready when no earlier prerequisite test in `pending` guards its path (or `t.other` for `SameTest`).
     """
 
-    paths_to_check = (t.path, t.other) if isinstance(t, SameTest) else (t.path,)
+    inner = t.inner if isinstance(t, NotTest) else t
+    paths_to_check = (inner.path, inner.other) if isinstance(inner, SameTest) else (t.path,)
     for p in paths_to_check:
         for other in pending:
             if other is t:
@@ -321,11 +386,15 @@ def _test_is_ready(t: Test, pending: tuple[Test, ...]) -> bool:
                 if isinstance(other, (TypeTest, LenTest, NotNoneTest)):
                     return False
             elif other.path == p:
-                # On the same path: TypeTest/NotNoneTest must run before ValTest/LenTest/SameTest/PredTest;
+                # On the same path: TypeTest/NotNoneTest must run before ValTest/LenTest/SameTest/PredTest/TraitTest;
                 # PredTest always runs after structural tests on the same path.
-                if isinstance(other, (TypeTest, NotNoneTest)) and not isinstance(t, (TypeTest, NotNoneTest)):
+                if (
+                    isinstance(other, (TypeTest, NotNoneTest)) and
+                    not isinstance(t, (TypeTest, NotNoneTest)) and
+                    not (isinstance(t, NotTest) and isinstance(t.inner, (TypeTest, NotNoneTest)))
+                ):
                     return False
-                if isinstance(t, PredTest) and not isinstance(other, PredTest):
+                if isinstance(inner, PredTest) and not isinstance(other, PredTest):
                     return False
     return True
 
@@ -337,13 +406,19 @@ def _test_cost(t: Test) -> int:
         return 1 if t.op in ('is', 'eq') else 4
     if isinstance(t, TypeTest):
         return 2 if (t.exact and len(t.types) == 1) else 3
-    if isinstance(t, NotNoneTest):
+    if isinstance(t, (NotNoneTest, TraitTest)):
         return 2
     if isinstance(t, SameTest):
         return 3
+    if isinstance(t, NotTest):
+        return _test_cost(t.inner)
     if isinstance(t, PredTest):
         return 5
     return 6
+
+
+def _path_is_pure(path: Path) -> bool:
+    return all(not isinstance(s, ExtractStep) or s.extractor.pure for s in path)
 
 
 def _switch_discriminator(t: Test) -> tuple[Path, SwitchKind, ta.Any] | None:
@@ -392,6 +467,26 @@ def _compile_rows(rows: ta.Sequence[_Row]) -> DecisionNode:
     if not ready:
         # Defensive fallback: pick first remaining test if any cyclic edge occurs.
         ready = [first.tests[0]]
+
+    # First hoist any cheap unanimous ready guard shared across ALL rows (avoids repeating e.g. `op.maybe_null is False`
+    # inside every branch of a downstream SwitchNode).
+    if len(rows) >= 2:
+        best_unanimous: tuple[int, Test] | None = None
+        for t in ready:
+            cost = _test_cost(t)
+            if cost > 3 or not _path_is_pure(t.path):
+                continue
+            if all(t in r.tests and _test_is_ready(t, r.tests) for r in rows):
+                if best_unanimous is None or cost < best_unanimous[0]:
+                    best_unanimous = (cost, t)
+        if best_unanimous is not None:
+            chosen_u = best_unanimous[1]
+            body_rows = [_strip_test(r, chosen_u) for r in rows]
+            return GuardNode(
+                test=chosen_u,
+                body=_compile_rows(body_rows),
+                fallthrough=FailNode(),
+            )
 
     # Score candidate ready tests: prefer switchable discriminators partitioning multiple rows, then shared prefixes.
     best_switch: tuple[int, int, Path, SwitchKind, int] | None = None  # (-distinct, cost, path, kind, prefix_len)
@@ -477,10 +572,93 @@ def _compile_rows(rows: ta.Sequence[_Row]) -> DecisionNode:
 # Top-level RuleSet -> CompiledRuleTree compiler
 
 
+def _compile_keyed_ruleset(
+        ruleset: RuleSet[ta.Any, ta.Any],
+        ordered: tuple[Rule[ta.Any, ta.Any], ...],
+) -> CompiledRuleTree:
+    dispatch_by = ruleset.dispatch_by
+    dispatch_path: Path = ROOT_PATH if dispatch_by == 'value' else tuple(AttrStep(a) for a in dispatch_by)
+
+    # Expand every rule into rows tagged with their extracted dispatch key(s) (or `None` for wildcard rows).
+    keyed_rows: list[tuple[_Row, tuple[ta.Any, ...] | None, Test | None]] = []
+    root_keys_order: list[ta.Any] = []
+    root_keys_seen: dict[ta.Any, type] = {}
+
+    def _register_key(k: ta.Any) -> None:
+        if k in root_keys_seen:
+            prev_tp = root_keys_seen[k]
+            if (prev_tp is bool) != (type(k) is bool):
+                raise ValueError(
+                    f'RuleSet {ruleset.name!r} mixes colliding bool and int dispatch keys ({k!r})',
+                )
+            return
+        root_keys_seen[k] = type(k)
+        root_keys_order.append(k)
+
+    for ridx, rule in enumerate(ordered):
+        arms = _expand_pat(rule.pattern, ROOT_PATH, [], {})
+        for raw_tests, binds in arms:
+            tests = _dedup_tests(raw_tests)
+            arg_paths = tuple(binds[v] for v in rule.param_vars)
+
+            key_test: ValTest | None = None
+            row_keys: tuple[ta.Any, ...] | None = None
+            for t in tests:
+                if isinstance(t, ValTest) and t.path == dispatch_path and t.op in ('eq', 'is', 'in'):
+                    key_test = t
+                    row_keys = tuple(t.value) if t.op == 'in' else (t.value,)
+                    break
+
+            row = _Row(
+                tests=tests,
+                arg_paths=arg_paths,
+                rule_index=ridx,
+                infallible=rule.infallible,
+                root_types=None,
+                root_exact=False,
+            )
+            keyed_rows.append((row, row_keys, key_test))
+            if row_keys is not None:
+                for k in row_keys:
+                    _register_key(k)
+
+    root_trees: list[tuple[ta.Any, DecisionNode]] = []
+    for k in root_keys_order:
+        bucket: list[_Row] = []
+        for row, rkeys, ktest in keyed_rows:
+            if rkeys is None:
+                bucket.append(row)
+            elif any(rk == k and (type(rk) is bool) == (type(k) is bool) for rk in rkeys):
+                stripped = tuple(t for t in row.tests if t != ktest)
+                bucket.append(_Row(
+                    tests=stripped,
+                    arg_paths=row.arg_paths,
+                    rule_index=row.rule_index,
+                    infallible=row.infallible,
+                    root_types=None,
+                    root_exact=False,
+                ))
+        if bucket:
+            root_trees.append((k, _compile_rows(bucket)))
+
+    fallback_rows = [row for row, rkeys, _ in keyed_rows if rkeys is None]
+    fallback_tree = _compile_rows(fallback_rows) if fallback_rows else None
+
+    return CompiledRuleTree(
+        name=ruleset.name,
+        rules=ordered,
+        root_trees=tuple(root_trees),
+        fallback_tree=fallback_tree,
+        dispatch_by=dispatch_by,
+    )
+
+
 def compile_ruleset(ruleset: RuleSet[ta.Any, ta.Any]) -> CompiledRuleTree:
     """Compile a `RuleSet` into per-root factored decision trees (preserving strict priority order)."""
 
     ordered = ruleset.ordered_rules()
+    if ruleset.dispatch_by != 'type':
+        return _compile_keyed_ruleset(ruleset, ordered)
     all_rows: list[_Row] = []
 
     for ridx, rule in enumerate(ordered):

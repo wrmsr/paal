@@ -61,6 +61,7 @@ from .reloc import UncacheableError
 from .reloc import compile_relocatable
 from .store import DiskCacheStore
 from .stubs_cache import ensure_cached_entry_stubs
+from .warmup import warm_vault
 
 
 ##
@@ -244,6 +245,7 @@ class CachingHirEngine(HirEngine):
             ),
         )
 
+        warm_vault(run_clean=runtime.run_clean if runtime is not None else None)
         last_err = ''
         for art in ordered:
             if art.variant.arch != tgt.arch or art.variant.entry_mode != live_mode:
@@ -456,6 +458,7 @@ class CachingHirEngine(HirEngine):
 
         t0 = time.perf_counter()
         warm_compiler(direct_entries=False, run_clean=runtime.run_clean)
+        warm_vault(run_clean=runtime.run_clean)
         runtime.run_clean(lambda: warm_code_attrs(code))
         if self.direct_entries:
             ensure_cached_entry_stubs(
@@ -821,6 +824,7 @@ class CachingHirEngine(HirEngine):
     ) -> None:
         if md.get('counted_sites') or md.get('reprofile_sites'):
             return
+        warm_vault(run_clean=runtime.run_clean)
         t0 = time.perf_counter()
         epoch_override = self.config.epoch
 

@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'pea_stepping' (fingerprint=0330f9735c10682d)."""
+"""Prebuilt compiled matcher for 'pea_stepping' (fingerprint=ca54cc18298b99ce)."""
 import typing as ta
 
 from ....ir.ops import AllocInstance as _T_AllocInstance
@@ -109,8 +109,9 @@ from .steprules import _step_unpack_list as _h__step_unpack_list
 
 
 MATCHER_NAME: str = 'pea_stepping'
-IMPLEMENTATION_KEY: str = '255e1d6b09a55fa192e70bc26667d044e0edbe29263043e33962f52b10673d23'
-FINGERPRINT: str = '0330f9735c10682dd1a9328426521a0ee6488750dcc0004a21e3f7e48d86e2d1'
+IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
+FINGERPRINT: str = 'ca54cc18298b99ce414bbc05090fb9bb85940e35fa235ee0809b65afbd4d0294'
+DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_step_alloc_instance',
     '_step_alloc_record',

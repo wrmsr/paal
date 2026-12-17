@@ -19,10 +19,8 @@ from ...utils import dataclasses as dc
 from ..ir.graphs import Block
 from ..ir.graphs import ForIter
 from ..ir.graphs import Leave
-from ..ir.ops import BoxBool
 from ..ir.ops import Call
 from ..ir.ops import CallGetter
-from ..ir.ops import Const
 from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import Release
@@ -32,6 +30,12 @@ from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualList
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualTuple
+from ..ir.optraits import NO_RELEASE_STATIC_OPS
+from ..ir.optraits import NO_RELEASE_VALUE_OPS
+from ..ir.optraits import VIRTUAL_STATIC_VALUE_OPS
+from ..ir.optraits import VIRTUAL_VALUE_OPS
+from ..ir.optraits import is_virtual_composite
+from ..ir.optraits import is_virtual_value
 from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
@@ -110,7 +114,7 @@ class CalleeResumer:
             v = stack.pop()
             if v is target:
                 return True
-            if isinstance(v, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
+            if is_virtual_composite(v):
                 vid = id(v)
                 if vid not in seen_virt:
                     seen_virt.add(vid)
@@ -228,20 +232,7 @@ class CalleeResumer:
             and entry.value.rep is Rep.REF
             and (
                 (isinstance(entry.value, VirtualRecord) and bool(entry.value.owned_mask)) or
-                not isinstance(
-                    entry.value,
-                    (
-                        Const,
-                        Null,
-                        BoxBool,
-                        VirtualTuple,
-                        VirtualList,
-                        VirtualDict,
-                        VirtualEmptyDict,
-                        VirtualBoundMethod,
-                        VirtualRecord,
-                    ),
-                )
+                type(entry.value) not in NO_RELEASE_VALUE_OPS
             )
         )
         owned_below = (
@@ -365,23 +356,10 @@ class CalleeResumer:
                                 closed_vals.add(id(a))
 
                 elif (
-                        entry.owned and
-                        not entry.dup and
-                        v.rep is Rep.REF and
-                        not isinstance(
-                            v,
-                            (
-                                Const,
-                                Null,
-                                BoxBool,
-                                VirtualTuple,
-                                VirtualList,
-                                VirtualDict,
-                                VirtualEmptyDict,
-                                VirtualBoundMethod,
-                                VirtualRecord,
-                            ),
-                        )
+                    entry.owned and
+                    not entry.dup and
+                    v.rep is Rep.REF and
+                    type(v) not in NO_RELEASE_VALUE_OPS
                 ):
                     b.sr_xclose(lo.val(v))
                     closed_vals.add(id(v))
@@ -396,7 +374,7 @@ class CalleeResumer:
         """A reference to what `v` is, for a frame to own: a new one to an object, a machine number's own object."""
 
         lo = self._lo
-        if isinstance(v, (VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
+        if is_virtual_value(v):
             return lo.materialize_virtual(v)
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:
             return lo.b.sr_steal(lo.box(lo.val(v), v.rep))
@@ -422,13 +400,7 @@ class CalleeResumer:
                 1 <= len(v.args) <= 2 and
                 all(
                     a.rep is Rep.REF and
-                    not isinstance(
-                        a,
-                        (
-                            VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict,
-                            VirtualBoundMethod, VirtualRecord,
-                        ),
-                    )
+                    type(a) not in VIRTUAL_VALUE_OPS
                     for a in v.args
                 )
             ):
@@ -652,18 +624,8 @@ class CalleeResumer:
                 entry.owned and
                 not entry.dup and
                 v.rep is Rep.REF and
-                not isinstance(
-                    v,
-                    (
-                        Const,
-                        Null,
-                        BoxBool,
-                        VirtualTuple,
-                        VirtualEmptyDict,
-                        VirtualBoundMethod,
-                        VirtualRecord,
-                    ),
-                )
+                type(v) not in NO_RELEASE_STATIC_OPS and
+                not isinstance(v, VirtualBoundMethod)
             ):
                 b.sr_xclose(lo.val(v))
                 closed_vals_r.add(id(v))
@@ -733,15 +695,7 @@ class CalleeResumer:
                             entry.local is None and
                             (
                                 entry.value.rep in (Rep.INT, Rep.FLOAT) or
-                                isinstance(
-                                    entry.value,
-                                    (
-                                        VirtualTuple,
-                                        VirtualEmptyDict,
-                                        VirtualBoundMethod,
-                                        VirtualRecord,
-                                    ),
-                                )
+                                type(entry.value) in VIRTUAL_STATIC_VALUE_OPS
                             )
                         )
                     ):
@@ -974,15 +928,7 @@ class CalleeResumer:
                             entry.local is None and
                             (
                                 entry.value.rep in (Rep.INT, Rep.FLOAT) or
-                                isinstance(
-                                    entry.value,
-                                    (
-                                        VirtualTuple,
-                                        VirtualEmptyDict,
-                                        VirtualBoundMethod,
-                                        VirtualRecord,
-                                    ),
-                                )
+                                type(entry.value) in VIRTUAL_STATIC_VALUE_OPS
                             )
                         )
                     ):

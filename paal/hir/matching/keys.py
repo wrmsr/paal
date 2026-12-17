@@ -14,15 +14,20 @@ from ...utils.pygen import import_info
 from ...utils.pygen import literal_key
 from ...utils.pygen import schema_stamp
 from ...utils.pygen import sha256_key
+from .patterns import AndPat
 from .patterns import AnyPat
+from .patterns import AttrPat
 from .patterns import ConstPat
 from .patterns import Extractor
 from .patterns import ExtractPat
 from .patterns import InPat
+from .patterns import NotNonePat
+from .patterns import NotPat
 from .patterns import OpPat
 from .patterns import OrPat
 from .patterns import Pat
 from .patterns import PredPat
+from .patterns import TraitPat
 from .patterns import TypePat
 from .patterns import Var
 from .rules import Rule
@@ -32,7 +37,7 @@ from .rules import RuleSet
 ##
 
 
-MATCHER_FORMAT_VERSION = 1
+MATCHER_FORMAT_VERSION = 2
 
 
 @cached_nullary
@@ -51,6 +56,11 @@ def matcher_implementation_key() -> str:
         schema_stamp(ConstPat),
         schema_stamp(InPat),
         schema_stamp(OpPat),
+        schema_stamp(AttrPat),
+        schema_stamp(AndPat),
+        schema_stamp(NotPat),
+        schema_stamp(NotNonePat),
+        schema_stamp(TraitPat),
         schema_stamp(ExtractPat),
         schema_stamp(OrPat),
         schema_stamp(PredPat),
@@ -67,7 +77,11 @@ def _key_ref(obj: ta.Any) -> tuple[str, ...]:
 def _key_value(val: ta.Any) -> ta.Any:
     if val is None or isinstance(val, (bool, int, str, bytes, float)):
         return ('lit', type(val).__name__, literal_key(val))
-    if isinstance(val, (type, enum.Enum)):
+    if isinstance(val, enum.Enum):
+        if val.name and val.name.isidentifier():
+            return _key_ref(val)
+        return ('flag', _key_ref(type(val)), literal_key(val.value))
+    if isinstance(val, type):
         return _key_ref(val)
     if isinstance(val, tuple):
         return ('tuple', tuple(_key_value(v) for v in val))
@@ -116,6 +130,16 @@ def _key_pat(pat: Pat, var_ids: dict[int, int]) -> tuple[ta.Any, ...]:
         return ('Const', _key_value(pat.value), pat.by_identity, _key_var(pat.bind, var_ids))
     if isinstance(pat, InPat):
         return ('In', tuple(_key_value(v) for v in pat.values), _key_var(pat.bind, var_ids))
+    if isinstance(pat, NotNonePat):
+        return ('NotNone', _key_var(pat.bind, var_ids))
+    if isinstance(pat, TraitPat):
+        return ('Trait', _key_value(pat.trait), _key_var(pat.bind, var_ids))
+    if isinstance(pat, AttrPat):
+        return ('Attr', pat.attr, _key_pat(pat.inner, var_ids), _key_var(pat.bind, var_ids))
+    if isinstance(pat, AndPat):
+        return ('And', tuple(_key_pat(p, var_ids) for p in pat.pats), _key_var(pat.bind, var_ids))
+    if isinstance(pat, NotPat):
+        return ('Not', _key_pat(pat.inner, var_ids), _key_var(pat.bind, var_ids))
     if isinstance(pat, OpPat):
         return (
             'Op',
@@ -181,6 +205,7 @@ def ruleset_key(
     payload = (
         matcher_implementation_key(),
         ruleset.name,
+        ruleset.dispatch_by,
         trace,
         tuple(_key_rule(r) for r in ruleset.rules),
     )

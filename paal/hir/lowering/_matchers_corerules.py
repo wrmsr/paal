@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'lower_core' (fingerprint=9693ac42110f85c1)."""
+"""Prebuilt compiled matcher for 'lower_core' (fingerprint=8f9b2d5caa40699d)."""
 import typing as ta
 
 from ..ir.ops import BoolNot as _T_BoolNot
@@ -124,8 +124,9 @@ from .corerules import _lower_virtual_tuple_iter as _h__lower_virtual_tuple_iter
 
 
 MATCHER_NAME: str = 'lower_core'
-IMPLEMENTATION_KEY: str = '255e1d6b09a55fa192e70bc26667d044e0edbe29263043e33962f52b10673d23'
-FINGERPRINT: str = '9693ac42110f85c100cf3188b71ffa61aabbe7930768d4295f46b81017cb88fe'
+IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
+FINGERPRINT: str = '8f9b2d5caa40699d82e0b8642a2f51fee27123091941986467b4031db9edc3fa'
+DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_lower_load_local',
     '_lower_load_stack',

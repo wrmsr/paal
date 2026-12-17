@@ -26,11 +26,7 @@ from ...sites.records import _dataclass_init
 from ...sites.records import _dict_store_init
 from ...sites.records import _namedtuple_new
 from ...utils import dataclasses as dc
-from ..lifting.plans import plan_delete
-from ..lifting.plans import plan_delete_via_object
-from ..lifting.plans import plan_method_behind_dict
-from ..lowering.entries import layout as entry_layout
-from .keys import code_digest
+from ..matching import CompiledMatcher
 from .refs import ObjRef
 from .refs import PrimitiveRef
 from .refs import ResolveContext
@@ -477,316 +473,45 @@ def ensure_runtime_setup(kind: str) -> bool:
 # Validator engine
 
 
-def validate_record(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa: C901, PLR0912
+_VALIDATION_MATCHER: CompiledMatcher[ResolveContext, None] | None = None
+
+
+def _get_validation_matcher() -> CompiledMatcher[ResolveContext, None]:
+    global _VALIDATION_MATCHER
+    m = _VALIDATION_MATCHER
+    if m is None:
+        from .validrules import default_validation_matcher  # noqa: PLC0415
+
+        m = default_validation_matcher()
+        _VALIDATION_MATCHER = m
+    return m
+
+
+def validate_record(
+        rec: ValidationRecord,
+        ctx: ResolveContext,
+        *,
+        matcher: CompiledMatcher[ResolveContext, None] | None = None,
+) -> None:
     """Validate one `ValidationRecord` against live Process 2 state; raise `ValidationError` on any mismatch."""
 
     try:
-        _validate_inner(rec, ctx)
+        _validate_inner(rec, ctx, matcher=matcher)
     except ResolveError as e:
         raise ValidationError(f'resolve failed for {type(rec).__name__}: {e}') from e
 
 
-def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa: C901, PLR0912
-    if isinstance(rec, RuntimeSetupCheck):
-        if not ensure_runtime_setup(rec.kind):
-            raise ValidationError(f'runtime setup {rec.kind!r} unavailable')
-        return
-
-    if isinstance(rec, TypeCheck):
-        cls = resolve_ref(rec.cls, ctx)
-        if not issubclass(type(cls), type):
-            raise ValidationError(f'expected type, got {type(cls)}')
-        tcls = ta.cast(type, cls)
-        if _rt.type_version(tcls) == 0:
-            raise ValidationError(f'type_version is 0 for {tcls}')
-        if rec.require_immutable and not (tcls.__flags__ & _IMMUTABLETYPE):
-            raise ValidationError(f'type {tcls} is no longer immutable')
-        if rec.require_ctor_alloc and not (_rt.plan_ctor_alloc(tcls) or _rt.plan_list_subclass_alloc(tcls)):
-            raise ValidationError(f'type {tcls} is no longer ctor-allocatable')
-        if rec.require_arena_basicsize:
-            if not _rt.is_arena_struct_type(tcls) or tcls.__basicsize__ != rec.require_arena_basicsize:
-                raise ValidationError(
-                    f'type {tcls} arena layout mismatch: basicsize={tcls.__basicsize__} '
-                    f'expected={rec.require_arena_basicsize}',
-                )
-        return
-
-    if isinstance(rec, InlineKeysPreseed):
-        cls = resolve_ref(rec.cls, ctx)
-        if issubclass(type(cls), type):
-            _maybe_preseed_inline_keys(ta.cast(type, cls), rec.keys)
-        return
-
-    if isinstance(rec, FieldPlanCheck):
-        if rec.plan_kind in ('method_field', 'cell_field'):
-            # Build-constant MethodType / CellType C struct offsets (verified by epoch).
-            return
-
-        if rec.plan_kind == 'sga_origin':
-            sga_lay = _rt.sga_origin_layout()
-            if sga_lay is None:
-                raise ValidationError('sga_origin_layout unavailable')
-            _, val_off, valid_off = sga_lay
-            if val_off != rec.offset or valid_off != rec.valid_offset:
-                raise ValidationError(
-                    f'sga_origin offset mismatch: {(val_off, valid_off)} != {(rec.offset, rec.valid_offset)}',
-                )
-
-            return
-
-        cls = resolve_ref(rec.cls, ctx)
-        if not issubclass(type(cls), type):
-            raise ValidationError(f'FieldPlanCheck cls is not type: {type(cls)}')
-        tcls = ta.cast(type, cls)
-        iname = sys.intern(rec.attr)
-        if rec.plan_kind == 'instance':
-            planned = _rt.plan_instance_attr(tcls, iname)
-            if planned is None:
-                raise ValidationError(f'plan_instance_attr({tcls}, {iname!r}) returned None')
-
-            if len(planned) == 3:
-                _, off, voff = planned
-                if rec.has_default:
-                    raise ValidationError(f'expected default for {tcls}.{iname}')
-            else:
-                _, off, voff, def_obj, _def_ver, fallback = planned
-                if rec.has_default:
-                    if not fallback or rec.default is None:
-                        raise ValidationError(f'fallback mismatch for {tcls}.{iname}')
-                    if resolve_ref(rec.default, ctx) is not def_obj:
-                        raise ValidationError(f'default object mismatch for {tcls}.{iname}')
-
-            if off != rec.offset or voff != rec.valid_offset:
-                raise ValidationError(
-                    f'instance field offset mismatch for {tcls}.{iname}: '
-                    f'{(off, voff)} != {(rec.offset, rec.valid_offset)}',
-                )
-
-            return
-
-        if rec.plan_kind == 'slot':
-            ps_slot = _rt.plan_slot_attr(tcls, iname)
-            if ps_slot is None or ps_slot[1] != rec.offset or rec.valid_offset != 0:
-                raise ValidationError(f'slot offset mismatch for {tcls}.{iname}: {ps_slot} != {rec.offset}')
-            return
-
-        if rec.plan_kind == 'member':
-            pm_attr = _rt.plan_member_attr(tcls, iname)
-            if pm_attr is None or pm_attr[1] != rec.offset or pm_attr[2] != rec.member_kind or rec.valid_offset != 0:
-                raise ValidationError(
-                    f'member layout mismatch for {tcls}.{iname}: {pm_attr} != {(rec.offset, rec.member_kind)}',
-                )
-            return
-
-        if rec.plan_kind == 'own_value':
-            po = _rt.plan_own_value(tcls, iname)
-            if po is None or po[1] != rec.offset or po[2] != rec.valid_offset:
-                raise ValidationError(f'own_value offset mismatch for {tcls}.{iname}: {po}')
-            return
-
-        if rec.plan_kind == 'tuple_field':
-            pt = _rt.plan_tuple_field(tcls, iname)
-            if pt is None or pt[1] != rec.tuple_index:
-                raise ValidationError(f'tuple_field mismatch for {tcls}.{iname}: {pt} != {rec.tuple_index}')
-            return
-
-        raise ValidationError(f'unknown FieldPlanCheck kind {rec.plan_kind!r}')
-
-    if isinstance(rec, StorePlanCheck):
-        cls = resolve_ref(rec.cls, ctx)
-        if not issubclass(type(cls), type):
-            raise ValidationError(f'StorePlanCheck cls is not type: {type(cls)}')
-        tcls = ta.cast(type, cls)
-        iname = sys.intern(rec.attr)
-        if rec.member_kind:
-            pm_store = _rt.plan_member_store(tcls, iname, rec.via_object_setattr)
-            if pm_store is None or pm_store[1] != rec.offset or pm_store[2] != rec.member_kind:
-                raise ValidationError(
-                    f'member store plan mismatch for {tcls}.{iname}: {pm_store} != {(rec.offset, rec.member_kind)}',
-                )
-            return
-
-        if rec.via_object_setattr:
-            ps_store = _rt.plan_field_store(tcls, iname, True)
-        else:
-            ps_store = _rt.plan_store_attr(tcls, iname)
-
-        if ps_store is None:
-            raise ValidationError(f'store plan returned None for {tcls}.{iname}')
-        kind, _, off = ps_store
-        if (kind == 'slot') != rec.slot or off != rec.offset:
-            raise ValidationError(f'store plan mismatch for {tcls}.{iname}: {(kind, off)} != {(rec.slot, rec.offset)}')
-        return
-
-    if isinstance(rec, DeletePlanCheck):
-        cls = resolve_ref(rec.cls, ctx)
-        if not issubclass(type(cls), type):
-            raise ValidationError(f'DeletePlanCheck cls is not type: {type(cls)}')
-        tcls = ta.cast(type, cls)
-        iname = sys.intern(rec.attr)
-        pd = plan_delete_via_object(tcls, iname) if rec.via_object_delattr else plan_delete(tcls, iname)
-        if pd is None or pd.offset != rec.offset or pd.valid_offset != rec.valid_offset:
-            raise ValidationError(f'delete plan mismatch for {tcls}.{iname}')
-        return
-
-    if isinstance(rec, UnshadowedCheck):
-        cls = resolve_ref(rec.cls, ctx)
-        if not issubclass(type(cls), type):
-            raise ValidationError(f'UnshadowedCheck cls is not type: {type(cls)}')
-        got = get_unshadowed_keys_version(ta.cast(type, cls), rec.attr)
-        if got is None or got[1] != rec.valid_offset:
-            raise ValidationError(f'unshadowed check failed for {cls}.{rec.attr}')
-        return
-
-    if isinstance(rec, NoDictCheck):
-        cls = resolve_ref(rec.cls, ctx)
-        if not issubclass(type(cls), type):
-            raise ValidationError(f'NoDictCheck cls is not type: {type(cls)}')
-        pm = plan_method_behind_dict(ta.cast(type, cls), sys.intern(rec.attr))
-        if pm is None or pm.dict_offset != rec.dict_offset:
-            raise ValidationError(f'no-dict check failed for {cls}.{rec.attr}')
-        return
-
-    if isinstance(rec, GetSetCheck):
-        cls = resolve_ref(rec.cls, ctx)
-        if not issubclass(type(cls), type):
-            raise ValidationError(f'GetSetCheck cls is not type: {type(cls)}')
-        pg = _rt.plan_getset_attr(ta.cast(type, cls), sys.intern(rec.attr))
-        if pg is None:
-            raise ValidationError(f'plan_getset_attr failed for {cls}.{rec.attr}')
-        return
-
-    if isinstance(rec, FuncCheck):
-        fn = resolve_ref(rec.func, ctx)
-        if type(fn) is not types.FunctionType:
-            raise ValidationError(f'FuncCheck target is not function: {type(fn)}')
-        if code_digest(fn.__code__) != rec.expected_digest:
-            raise ValidationError(f'FuncCheck code digest mismatch for {fn.__qualname__}')
-
-        if rec.has_defaults:
-            if rec.defaults is None or fn.__defaults__ is not resolve_ref(rec.defaults, ctx):
-                raise ValidationError(f'FuncCheck defaults mismatch for {fn.__qualname__}')
-
-        elif fn.__defaults__ is not None:
-            raise ValidationError(f'FuncCheck expected None defaults for {fn.__qualname__}')
-
-        if rec.has_kwdefaults:
-            if rec.kwdefaults is None or fn.__kwdefaults__ is not resolve_ref(rec.kwdefaults, ctx):
-                raise ValidationError(f'FuncCheck kwdefaults mismatch for {fn.__qualname__}')
-
-        elif fn.__kwdefaults__ is not None:
-            raise ValidationError(f'FuncCheck expected None kwdefaults for {fn.__qualname__}')
-
-        elay = entry_layout()
-        vc = _read_word(id(fn) + elay.function_vectorcall_offset)
-        if rec.own:
-            if vc not in (elay.function_default_vectorcall_addr, elay.function_paal_vectorcall_addr):
-                raise ValidationError(f'FuncCheck unexpected vectorcall for {fn.__qualname__}')
-        else:
-            if vc != elay.function_default_vectorcall_addr:
-                raise ValidationError(f'FuncCheck non-default vectorcall for {fn.__qualname__}')
-
-        if rec.require_version:
-            fver = ct.c_uint32.from_address(id(fn) + _OBJ.function_version_offset).value
-            cver = _rt.code_version(fn.__code__)
-            if not fver or not cver or fver != cver:
-                raise ValidationError(f'FuncCheck version mismatch ({fver} vs {cver}) for {fn.__qualname__}')
-
-        return
-
-    if isinstance(rec, GlobalValueCheck):
-        g = resolve_ref(rec.globals_dict, ctx)
-        b = resolve_ref(rec.builtins_dict, ctx)
-        exp = resolve_ref(rec.expected, ctx)
-        if type(g) is not dict or type(b) is not dict:
-            raise ValidationError('GlobalValueCheck dict is not dict')
-
-        if rec.name in g:
-            found = g[rec.name]
-
-        elif rec.name in b:
-            found = b[rec.name]
-
-        else:
-            raise ValidationError(f'global {rec.name!r} missing')
-
-        if type(found) is types.LazyImportType:
-            raise ValidationError(f'global {rec.name!r} is a lazy import')
-        if found is not exp:
-            raise ValidationError(f'global {rec.name!r} identity mismatch')
-        return
-
-    if isinstance(rec, CellValueCheck):
-        cell = resolve_ref(rec.cell, ctx)
-        exp = resolve_ref(rec.expected, ctx)
-        try:
-            got = ta.cast(ta.Any, cell).cell_contents
-        except (AttributeError, ValueError) as e:
-            raise ValidationError(f'cell empty or invalid: {e}') from e
-
-        if got is not exp:
-            raise ValidationError('cell contents mismatch')
-        return
-
-    if isinstance(rec, CTargetCheck):
-        obj = resolve_ref(rec.callable_ref, ctx)
-        extracted = extract_c_target(obj, is_method=rec.is_method)
-        if extracted is None:
-            raise ValidationError(f'extract_c_target failed for {type(obj)}')
-        _, flags, _, cls_addr = extracted
-        if flags != rec.flags or (cls_addr != 0) != rec.has_cls:
-            raise ValidationError(f'CTarget flags/cls mismatch: {flags} != {rec.flags}')
-        return
-
-    if isinstance(rec, LruCacheCheck):
-        from ...cpy.layout import lru_cache_layout as _lru_layout  # noqa: PLC0415
-
-        lay = _lru_layout()
-        wobj = resolve_ref(rec.wrapper_ref, ctx)
-        if not lay.valid or type(wobj) is not lay.wrapper_type:
-            raise ValidationError(f'LruCacheCheck failed for {type(wobj)}')
-        w_any: ta.Any = wobj
-        if w_any.cache_info().maxsize is not None or w_any.cache_parameters().get('typed'):
-            raise ValidationError(f'LruCacheCheck failed for {type(wobj)}')
-        return
-
-    if isinstance(rec, RecordCtorCheck):
-        cls = resolve_ref(rec.cls, ctx)
-        if not issubclass(type(cls), type):
-            raise ValidationError(f'RecordCtorCheck cls is not type: {type(cls)}')
-        ctor_planned = replan_single_record_ctor(ta.cast(type, cls), rec.nfields, rec.kind)
-        if ctor_planned is None:
-            raise ValidationError(f'replan_single_record_ctor failed for {cls}')
-        ctor, _, _ = ctor_planned
-        if (
-                ctor.kind != rec.kind or ctor.nfields != rec.nfields or
-                bool(ctor.meta_addr) != rec.has_meta or
-                bool(ctor.cell_addr) != rec.has_cell or
-                bool(ctor.cell_addr & 1) != rec.cell_is_setattr
-        ):
-            raise ValidationError(f'RecordCtorCheck shape mismatch for {cls}')
-
-        return
-
-    if isinstance(rec, ImmortalCheck):
-        obj = resolve_ref(rec.obj, ctx)
-        if not _is_immortal(obj):
-            raise ValidationError(f'object {type(obj).__name__} is not immortal in target process')
-        return
-
-    if isinstance(rec, ImmutableVectorcallCheck):
-        obj = resolve_ref(rec.callable_ref, ctx)
-        if not _rt.immutable_vectorcall(obj):
-            raise ValidationError(f'immutable_vectorcall returned 0 for {type(obj).__name__}')
-        return
-
-    if isinstance(rec, ValueEqualCheck):
-        val_got = resolve_ref(rec.target, ctx)
-        if not _value_matches(val_got, rec.expected, ctx):
-            raise ValidationError(f'ValueEqualCheck mismatch for {rec.target!r}')
-        return
-
-    raise ValidationError(f'unknown validation record: {type(rec).__name__}')
+def _validate_inner(
+        rec: ValidationRecord,
+        ctx: ResolveContext,
+        *,
+        matcher: CompiledMatcher[ResolveContext, None] | None = None,
+) -> None:
+    m = matcher if matcher is not None else _get_validation_matcher()
+    fn = m.table.get(type(rec))
+    if fn is None:
+        raise ValidationError(f'unknown validation record: {type(rec).__name__}')
+    fn(ctx, rec)
 
 
 _PURE_KEY_TYPES: frozenset[type] = frozenset({
@@ -903,13 +628,19 @@ def _value_matches(got: object, expected: ObjRef, ctx: ResolveContext) -> bool: 
     return False
 
 
-def validate_all(records: ta.Sequence[ValidationRecord], ctx: ResolveContext) -> None:
+def validate_all(
+        records: ta.Sequence[ValidationRecord],
+        ctx: ResolveContext,
+        *,
+        matcher: CompiledMatcher[ResolveContext, None] | None = None,
+) -> None:
     """Validate every record in order (runtime setups first); raises `ValidationError` on first failure."""
 
+    m = matcher if matcher is not None else _get_validation_matcher()
     for rec in records:
         if isinstance(rec, RuntimeSetupCheck):
-            validate_record(rec, ctx)
+            validate_record(rec, ctx, matcher=m)
 
     for rec in records:
         if not isinstance(rec, RuntimeSetupCheck):
-            validate_record(rec, ctx)
+            validate_record(rec, ctx, matcher=m)

@@ -755,16 +755,39 @@ def warm_compiler(
                     from ...mir.backend import _ensure_backend_loaded  # noqa: PLC0415
                     from ...mir.tsan import tsan_addrs as _tsan_addrs  # noqa: PLC0415
                     from ...symbols import _get_resolve_stub  # noqa: PLC0415
+                    from ..ir.verifyrules import default_verify_op_matcher as _default_verify_op_matcher  # noqa: E501, PLC0415
                     from ..lifting.calls import _ensure_abc_setup  # noqa: PLC0415
+                    from ..lifting.calls import default_builtin_method_matcher as _default_builtin_method_matcher  # noqa: E501, PLC0415
+                    from ..lifting.calls import default_builtin_plain_matcher as _default_builtin_plain_matcher  # noqa: E501, PLC0415
+                    from ..lifting.lifter import default_control_matcher as _default_control_matcher  # noqa: PLC0415
+                    from ..lifting.lifter import default_instr_matcher as _default_instr_matcher  # noqa: PLC0415
                     from ..lowering import deoptemit as _deoptemit  # noqa: F401, PLC0415
                     from ..lowering import deoptvm as _deoptvm  # noqa: F401, PLC0415
+                    from ..lowering.builtinlower import (
+                        default_framed_builtin_matcher as _default_framed_builtin_matcher,  # noqa: E501, PLC0415
+                    )
+                    from ..lowering.builtinlower import (
+                        default_frameless_builtin_matcher as _default_frameless_builtin_matcher,  # noqa: E501, PLC0415
+                    )
                     from ..lowering.calls import _ensure_partial_setup  # noqa: PLC0415
                     from ..lowering.corerules import default_lower_table as _default_lower_table  # noqa: PLC0415
+                    from ..lowering.framelessrules import (
+                        default_frameless_allow_matcher as _default_frameless_allow_matcher,  # noqa: E501, PLC0415
+                    )
+                    from ..lowering.termrules import default_term_matcher as _default_term_matcher  # noqa: PLC0415
+                    from ..lowering.termrules import default_viter_lower_matcher as _default_viter_lower_matcher  # noqa: E501, PLC0415
                     from ..passes.escape.fusions import default_set_fusions as _default_set_fusions  # noqa: PLC0415
+                    from ..passes.escape.pea.foldoprules import default_fold_op_matcher as _default_fold_op_matcher  # noqa: E501, PLC0415
                     from ..passes.escape.pea.steprules import default_pea_step_matcher as _default_pea_step_matcher  # noqa: E501, PLC0415
                     from ..passes.foldrules import default_fold_fusions as _default_fold_fusions  # noqa: PLC0415
                     from ..passes.foldrules import default_fold_matcher as _default_fold_matcher  # noqa: PLC0415
+                    from ..passes.guardrules import default_imm_guard_matcher as _default_imm_guard_matcher  # noqa: E501, PLC0415
+                    from ..passes.hoisting import default_entry_fact_matcher as _default_entry_fact_matcher  # noqa: E501, PLC0415
+                    from ..passes.hoisting import default_hoist_op_matcher as _default_hoist_op_matcher  # noqa: E501, PLC0415
+                    from ..passes.loadrules import default_mut_effect_matcher as _default_mut_effect_matcher  # noqa: E501, PLC0415
+                    from ..passes.loadrules import default_mut_read_matcher as _default_mut_read_matcher  # noqa: E501, PLC0415
                     from ..passes.rangerules import default_range_matcher as _default_range_matcher  # noqa: PLC0415
+                    from ..passes.refcounts import default_quiet_effect_matcher as _default_quiet_effect_matcher  # noqa: E501, PLC0415
 
                     arch = get_native_target().arch
                     if arch in ('amd64', 'arm64'):
@@ -776,14 +799,31 @@ def warm_compiler(
                     _get_resolve_stub()
                     _asan_addrs()
                     _tsan_addrs()
+                    _default_verify_op_matcher()
                     _ensure_abc_setup()
+                    _default_builtin_method_matcher()
+                    _default_builtin_plain_matcher()
+                    _default_instr_matcher()
+                    _default_control_matcher()
                     _ensure_partial_setup()
                     _ensure_ll_loaded()
                     _default_lower_table()
+                    _default_framed_builtin_matcher()
+                    _default_frameless_builtin_matcher()
+                    _default_frameless_allow_matcher()
+                    _default_term_matcher()
+                    _default_viter_lower_matcher()
                     _default_fold_matcher()
                     _default_fold_fusions()
+                    _default_imm_guard_matcher()
+                    _default_entry_fact_matcher()
+                    _default_hoist_op_matcher()
+                    _default_mut_read_matcher()
+                    _default_mut_effect_matcher()
+                    _default_quiet_effect_matcher()
                     _default_range_matcher()
                     _default_set_fusions()
+                    _default_fold_op_matcher()
                     _default_pea_step_matcher()
                     codecs.lookup('ascii')
                     codecs.lookup('utf-8')

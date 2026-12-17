@@ -1,0 +1,653 @@
+"""
+Loop-invariant checks, unboxes, pure/non-clobbering loads, self-store elimination, and loop-carried scalar field
+caching hoisted to loop preheaders (docs/76, Wave 2).
+"""
+import array
+import typing as ta
+
+from ...ir.graphs import Block
+from ...ir.graphs import Branch
+from ...ir.graphs import ForIter
+from ...ir.graphs import Graph
+from ...ir.graphs import Jump
+from ...ir.graphs import Leave
+from ...ir.graphs import Return
+from ...ir.graphs import Send
+from ...ir.graphs import dominators
+from ...ir.ops import MEMBER_BYTE_SIZES
+from ...ir.ops import ArrayBuf
+from ...ir.ops import ArrayDoubleItem
+from ...ir.ops import ArrayIntItem
+from ...ir.ops import ArrayLen
+from ...ir.ops import ByteArrayExtend
+from ...ir.ops import CallC
+from ...ir.ops import Close
+from ...ir.ops import ConstBool
+from ...ir.ops import DeleteField
+from ...ir.ops import Generic
+from ...ir.ops import GuardType
+from ...ir.ops import Item
+from ...ir.ops import Length
+from ...ir.ops import LoadField
+from ...ir.ops import LoadLocal
+from ...ir.ops import LoadMember
+from ...ir.ops import MaterializeLocal
+from ...ir.ops import Op
+from ...ir.ops import Resumed
+from ...ir.ops import StoreArrayDouble
+from ...ir.ops import StoreArrayInt
+from ...ir.ops import StoreField
+from ...ir.ops import StoreLocal
+from ...ir.ops import StoreMember
+from ...ir.ops import StructPackInto
+from ...ir.ops import StructUnpackByteArray
+from ...ir.ops import SwapLocal
+from ...ir.optraits import ARRAY_MUT_OPS
+from ...ir.optraits import DICT_MUT_OPS
+from ...ir.optraits import LIST_MUT_OPS
+from ...ir.optraits import SET_MUT_OPS
+from ...ir.states import FrameState
+from ...ir.values import Value
+from ...matching import CompiledMatcher
+from ..base import Pass
+from ..guards import is_non_clobbering
+from .acache import hoist_clobber_array_caches
+from .arraylocks import attach_array_locks
+from .boxelision import detach_loop_resumed_blocks
+from .boxelision import elide_dead_materialize_locals
+from .boxelision import elide_loop_scalar_local_boxes
+from .boxelision import elide_range_idx_boxes
+from .common import ARR
+from .common import BA
+from .common import COND_GUARD_CONFLICT_OPS
+from .common import bound_locals_at
+from .common import dominates
+from .common import entry_state
+from .common import is_frame_safe_loop
+from .common import is_local_nonescaping_array
+from .common import is_loop_leave_exit
+from .common import is_non_clobbering_loop
+from .common import natural_loops
+from .common import rewrite_state_hoisted_ref
+from .common import split_edge
+from .common import strip_dup
+from .factrules import default_entry_fact_matcher
+from .factrules import entry_facts
+from .hoistrules import HoistLoopCtx
+from .hoistrules import default_hoist_op_matcher
+from .scalarfields import cache_loop_scalar_fields
+from .scalarfields import eliminate_self_stores
+
+
+##
+# Per-loop pre-pass and post-pass helpers
+
+
+def _hoist_invariant_load_locals(
+        graph: Graph,
+        body: set[Block],
+        pre: Block,
+        idom: dict[Block, Block | None],
+        index: dict[Block, int],
+        deleted_locals: set[int],
+        non_null: set[Value],
+        where: dict[Value, Block],
+        made: dict[tuple[ta.Any, ...], Op],
+) -> tuple[dict[Value, Value], bool]:
+    """
+    Hoist loop-invariant `LoadLocal` for bound non-written locals BEFORE validating `entry` so `while`-loop headers
+    whose first guard uses a header `LoadLocal` expose a valid preheader `entry` state.
+    """
+
+    written_locals = {
+        op.index
+        for b in body
+        for op in b.ops
+        if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal))
+    }
+    bound_at_pre = bound_locals_at(graph, idom, pre, deleted_locals, non_null)
+    for pop in pre.ops:
+        if isinstance(pop, LoadLocal) and pop.index not in written_locals and pop.index in bound_at_pre:
+            made[(LoadLocal, pop.index)] = pop
+        elif isinstance(pop, (StoreLocal, SwapLocal, MaterializeLocal)):
+            made.pop((LoadLocal, pop.index), None)
+        elif not is_non_clobbering(pop):
+            made.clear()
+
+    ll_repl: dict[Value, Value] = {}
+    hoisted_any = False
+    for b in sorted(body, key=lambda blk: index[blk]):
+        kept_ll: list[Op] = []
+        for op in b.ops:
+            if isinstance(op, LoadLocal) and op.index not in written_locals and op.index in bound_at_pre:
+                lkey: tuple[ta.Any, ...] = (LoadLocal, op.index)
+                first_ll = made.get(lkey)
+                if first_ll is None:
+                    made[lkey] = op
+                    pre.ops.append(op)
+                    where[op] = pre
+                    non_null.add(op)
+                else:
+                    ll_repl[op] = first_ll
+
+                hoisted_any = True
+                continue
+
+            kept_ll.append(op)
+
+        b.ops = kept_ll
+
+    if ll_repl:
+        graph.replace(ll_repl)
+
+    return ll_repl, hoisted_any
+
+
+def _drop_dead_live_pending(graph: Graph, entry: FrameState) -> FrameState:
+    dead_live = {li for li, lv in entry.live if isinstance(lv, ConstBool) and not lv.value}
+    if not dead_live:
+        return entry
+    return graph.arena.alloc(
+        FrameState,
+        entry.instr,
+        entry.stack,
+        tuple((pi, pv) for pi, pv in entry.pending if pi not in dead_live),
+        tuple((li, lv) for li, lv in entry.live if li not in dead_live),
+        entry.drops,
+        entry.callee,
+    )
+
+
+def _scan_cond_guard_type_cands(
+        body: set[Block],
+        where: dict[Value, Block],
+        non_null: set[Value],
+        guarded_types: dict[Value, tuple[type, int]],
+        has_delete_field: bool,
+        stored_offsets: set[int],
+) -> dict[Value, tuple[type, int]]:
+    gt_by_arg: dict[Value, tuple[type, int] | None] = {}
+    gt_conflict: set[Value] = set()
+    gt_has_load: set[Value] = set()
+    for cb in body:
+        for cop in cb.ops:
+            if isinstance(cop, GuardType):
+                ca = cop.args[0]
+                if ca in where and where[ca] not in body and ca in non_null and ca not in guarded_types:
+                    pair_gt = (cop.cls, cop.version)
+                    if ca not in gt_by_arg:
+                        gt_by_arg[ca] = pair_gt
+                    elif gt_by_arg[ca] != pair_gt:
+                        gt_by_arg[ca] = None
+            elif isinstance(cop, COND_GUARD_CONFLICT_OPS):
+                for ca in cop.args:
+                    gt_conflict.add(ca)
+            elif (
+                    isinstance(cop, LoadField) and
+                    cop.landing is None and
+                    not cop.cold_attr and
+                    not cop.keys_version and
+                    cop.valid_offset == 0 and
+                    not cop.has_default and
+                    not has_delete_field and
+                    cop.offset not in stored_offsets
+            ):
+                gt_has_load.add(cop.args[0])
+            elif isinstance(cop, (LoadMember, Item)):
+                gt_has_load.add(cop.args[0])
+    return {
+        ca: gt_val
+        for ca, gt_val in gt_by_arg.items()
+        if gt_val is not None and ca not in gt_conflict and ca in gt_has_load
+    }
+
+
+def _collect_pre_field_lens(pre: Block) -> dict[tuple[Value, int, type | None], Op]:
+    pre_lf_src: dict[Value, tuple[Value, int]] = {}
+    pre_field_lens: dict[tuple[Value, int, type | None], Op] = {}
+    for pop in pre.ops:
+        if (
+                isinstance(pop, LoadField) and
+                pop.landing is None and
+                not pop.cold_attr and
+                not pop.keys_version and
+                pop.valid_offset == 0 and
+                not pop.has_default
+        ):
+            pre_lf_src[pop] = (strip_dup(pop.args[0]), pop.offset)
+        elif isinstance(pop, Length) and (lsrc := pre_lf_src.get(strip_dup(pop.args[0]))) is not None:
+            pre_field_lens[(lsrc[0], lsrc[1], pop.kind)] = pop
+        elif isinstance(pop, StoreField):
+            for pk in [k for k in pre_field_lens if k[1] == pop.offset]:
+                del pre_field_lens[pk]
+        elif isinstance(pop, DeleteField) or not is_non_clobbering(pop):
+            pre_field_lens.clear()
+        else:
+            pop_tp = type(pop)
+            if pop_tp in LIST_MUT_OPS:
+                for pk in [k for k in pre_field_lens if k[2] is list]:
+                    del pre_field_lens[pk]
+            if pop_tp in DICT_MUT_OPS:
+                for pk in [k for k in pre_field_lens if k[2] is dict]:
+                    del pre_field_lens[pk]
+            if pop_tp in SET_MUT_OPS:
+                for pk in [k for k in pre_field_lens if k[2] is set]:
+                    del pre_field_lens[pk]
+            if pop_tp in ARRAY_MUT_OPS:
+                for pk in [k for k in pre_field_lens if k[2] is array.array]:
+                    del pre_field_lens[pk]
+            if isinstance(pop, (CallC, ByteArrayExtend)):
+                for pk in [k for k in pre_field_lens if k[2] is bytearray]:
+                    del pre_field_lens[pk]
+    return pre_field_lens
+
+
+def _finalize_hoisted_ref_fields(
+        graph: Graph,
+        body: set[Block],
+        order: list[Block],
+        index: dict[Block, int],
+        where: dict[Value, Block],
+        hoisted_ref_fields: list[tuple[Op, dict[Value, Value]]],
+) -> None:
+    exit_edges = [(eb, s) for eb in body for s in eb.successors() if s not in body]
+    exit_targets: list[Block] = []
+    leave_exits: list[Block] = []
+    seen_leave_exits: set[Block] = set()
+    for src_b, dst_b in exit_edges:
+        if dst_b.ops and isinstance(dst_b.ops[0], Resumed) and isinstance(dst_b.term, Leave):
+            continue
+
+        if is_loop_leave_exit(dst_b, body):
+            if dst_b not in seen_leave_exits:
+                seen_leave_exits.add(dst_b)
+                leave_exits.append(dst_b)
+            continue
+
+        if len(dst_b.preds) == 1:
+            exit_targets.append(dst_b)
+        else:
+            edge = split_edge(graph, src_b, dst_b, 'hoist_close')
+            if edge is not None:
+                order.append(edge)
+                index[edge] = len(order) - 1
+                exit_targets.append(edge)
+
+    for h_op, h_map in hoisted_ref_fields:
+        for b in body:
+            for op in b.ops:
+                if op.state is not None:
+                    op.state = rewrite_state_hoisted_ref(op.state, h_map, h_op)
+
+            if b.term is not None:
+                term_st: FrameState | None = getattr(b.term, 'state', None)
+                if term_st is not None:
+                    setattr(b.term, 'state', rewrite_state_hoisted_ref(term_st, h_map, h_op))
+                if isinstance(b.term, Return) and b.term.value is not h_op:
+                    cl_r = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[h_op])))
+                    b.ops.append(cl_r)
+                    where[cl_r] = b
+
+        for r_exit in leave_exits:
+            if not isinstance(r_exit.term, Leave):
+                continue
+            for rop in r_exit.ops:
+                if rop.state is not None:
+                    rop.state = rewrite_state_hoisted_ref(rop.state, h_map, h_op)
+            r_exit.term.state = rewrite_state_hoisted_ref(r_exit.term.state, h_map, h_op)
+
+        for tgt in exit_targets:
+            cl_e = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[h_op])))
+            tgt.ops.insert(0, cl_e)
+            where[cl_e] = tgt
+
+
+def _hoist_array_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> None:
+    arr_int_fmts: dict[Value, set[str]] = {}
+    for b in hctx.body:
+        for op in b.ops:
+            if (
+                    (
+                        (isinstance(op, ArrayIntItem) and len(op.args) == 2) or
+                        (isinstance(op, StoreArrayInt) and len(op.args) == 3)
+                    ) and
+                    op.fmt
+            ):
+                arr_int_fmts.setdefault(op.args[0], set()).add(op.fmt)
+    unified_fmt: dict[Value, str] = {a: next(iter(fs)) for a, fs in arr_int_fmts.items() if len(fs) == 1}
+
+    arr_views: dict[tuple[Value, str, str], tuple[Op, Op]] = {}
+    pre_bufs: dict[Op, tuple[Value, str, str]] = {}
+    for pop in hctx.pre.ops:
+        if isinstance(pop, ArrayBuf):
+            pre_bufs[pop] = (pop.args[0], pop.typecode, pop.fmt)
+        elif isinstance(pop, ArrayLen) and isinstance(pop.args[1], ArrayBuf) and pop.args[1] in pre_bufs:
+            arr_views.setdefault(pre_bufs[pop.args[1]], (pop.args[1], pop))
+
+    local_arr_ok: dict[Value, bool] = {}
+    for b in sorted(hctx.body, key=lambda blk: index[blk]):
+        for op in b.ops:
+            tc = ''
+            op_fmt = ''
+            if isinstance(op, ArrayDoubleItem) and len(op.args) == 2:
+                tc = 'd'
+            elif isinstance(op, StoreArrayDouble) and len(op.args) == 3:
+                tc = 'd'
+            elif isinstance(op, ArrayIntItem) and len(op.args) == 2 and ARR.sizeof_c_int == 4:
+                tc = 'i'
+                op_fmt = op.fmt or unified_fmt.get(op.args[0], '')
+            elif isinstance(op, StoreArrayInt) and len(op.args) == 3 and ARR.sizeof_c_int == 4:
+                tc = 'i'
+                op_fmt = op.fmt or unified_fmt.get(op.args[0], '')
+
+            if not tc:
+                continue
+
+            arr = op.args[0]
+            gt = hctx.guarded_types.get(arr)
+            exact_arr = (gt is not None and gt[0] is array.array) or arr.type is array.array
+            is_arr = exact_arr or arr in hctx.cond_array_refs
+            if not hctx.is_invariant(arr) or not is_arr or arr in hctx.skipped_guard_types:
+                continue
+
+            if not hctx.nc_ok:
+                ok_arr = local_arr_ok.get(arr)
+                if ok_arr is None:
+                    ok_arr = is_local_nonescaping_array(arr, hctx.order, hctx.body, hctx.graph.argcount)
+                    local_arr_ok[arr] = ok_arr
+                if not ok_arr:
+                    continue
+
+            if isinstance(op, (ArrayIntItem, StoreArrayInt)) and op.fmt != op_fmt:
+                op.fmt = op_fmt
+
+            vkey = (arr, tc, op_fmt)
+            pair = arr_views.get(vkey)
+            if pair is None:
+                abuf = ta.cast(
+                    Op,
+                    hctx.graph.add(hctx.graph.arena.alloc(
+                        ArrayBuf,
+                        typecode=tc,
+                        fmt=op_fmt,
+                        check_type=not exact_arr,
+                        args=[arr],
+                    )),
+                )
+                alen = ta.cast(Op, hctx.graph.add(hctx.graph.arena.alloc(ArrayLen, args=[arr, abuf])))
+                hctx.pre.ops.extend((abuf, alen))
+                hctx.where[abuf] = hctx.pre
+                hctx.where[alen] = hctx.pre
+                pair = (abuf, alen)
+                arr_views[vkey] = pair
+
+            op.args.extend(pair)
+            hctx.used_nc_hoist = True
+            hctx.changed = True
+
+
+def _hoist_bytearray_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> None:
+    ba_views: dict[Value, tuple[Op, Op]] = {}
+    pre_ba_bufs: dict[Op, Value] = {}
+    for pop in hctx.pre.ops:
+        if isinstance(pop, ArrayBuf) and pop.typecode == 'ba':
+            pre_ba_bufs[pop] = pop.args[0]
+        elif isinstance(pop, ArrayLen) and isinstance(pop.args[1], ArrayBuf) and pop.args[1] in pre_ba_bufs:
+            ba_views.setdefault(pre_ba_bufs[pop.args[1]], (pop.args[1], pop))
+
+    for b in sorted(hctx.body, key=lambda blk: index[blk]):
+        for op in b.ops:
+            if not (
+                    (isinstance(op, StructUnpackByteArray) and len(op.args) == 2) or
+                    (isinstance(op, StructPackInto) and len(op.args) == 2 + len(op.plan.fields))
+            ):
+                continue
+
+            ba = op.args[0]
+            gt_ba = hctx.guarded_types.get(ba)
+            exact_ba = (gt_ba is not None and gt_ba[0] is bytearray) or ba.type is bytearray
+            if not hctx.is_invariant(ba) or not exact_ba or ba in hctx.skipped_guard_types:
+                continue
+
+            ba_pair = ba_views.get(ba)
+            if ba_pair is None:
+                bbuf = ta.cast(
+                    Op,
+                    hctx.graph.add(hctx.graph.arena.alloc(
+                        ArrayBuf,
+                        typecode='ba',
+                        fmt='',
+                        check_type=False,
+                        args=[ba],
+                    )),
+                )
+                blen = ta.cast(Op, hctx.graph.add(hctx.graph.arena.alloc(ArrayLen, args=[ba, bbuf])))
+                hctx.pre.ops.extend((bbuf, blen))
+                hctx.where[bbuf] = hctx.pre
+                hctx.where[blen] = hctx.pre
+                ba_pair = (bbuf, blen)
+                ba_views[ba] = ba_pair
+
+            op.args.extend(ba_pair)
+            hctx.used_nc_hoist = True
+            hctx.changed = True
+
+
+##
+
+
+class HoistInvariants(Pass):
+    def __init__(
+            self,
+            *,
+            fact_matcher: CompiledMatcher | None = None,
+            hoist_matcher: CompiledMatcher | None = None,
+    ) -> None:
+        self._fact_matcher = fact_matcher
+        self._hoist_matcher = hoist_matcher
+
+    @property
+    def name(self) -> str:
+        return 'hoist-invariants'
+
+    def run(self, graph: Graph) -> bool:
+        changed = eliminate_self_stores(graph)
+        if detach_loop_resumed_blocks(graph):
+            changed = True
+        if elide_range_idx_boxes(graph):
+            changed = True
+
+        for _scl_pass in range(16):
+            if elide_loop_scalar_local_boxes(graph):
+                changed = True
+            else:
+                break
+
+        # Run up to 2 passes so invariants hoisted from an inner loop (e.g. `self.data`, `GuardType`, `ArrayBuf`)
+        # can lift cleanly out of enclosing outer loops too.
+        for _pass_idx in range(2):
+            if self._hoist_once(graph):
+                changed = True
+            else:
+                break
+
+        if cache_loop_scalar_fields(graph, fact_matcher=self._fact_matcher):
+            changed = True
+        if attach_array_locks(graph):
+            changed = True
+        if hoist_clobber_array_caches(graph):
+            changed = True
+        if elide_dead_materialize_locals(graph):
+            changed = True
+        return changed
+
+    def _hoist_once(self, graph: Graph) -> bool:
+        changed = False
+        order = graph.reachable()
+        idom = dominators(order)
+        index = {b: i for i, b in enumerate(order)}
+        loops = natural_loops(order, idom)
+        deleted_locals = {
+            op.instr.oparg
+            for b in order
+            for op in b.ops
+            if isinstance(op, Generic) and op.instr.opinfo.name == 'DELETE_FAST'
+        }
+
+        where: dict[Value, Block] = {}
+        for b in order:
+            for phi in b.phis:
+                where[phi] = b
+            for op in b.ops:
+                where[op] = b
+
+        fact_matcher = self._fact_matcher or default_entry_fact_matcher()
+        hoist_dispatch = (self._hoist_matcher or default_hoist_op_matcher()).table
+
+        # Outermost first: an invariant goes as far out as it can in one step.
+        for header, body in sorted(loops.items(), key=lambda kv: -len(kv[1])):
+            outside = [p for p in header.preds if p in index and p not in body]
+            if len(outside) != 1:
+                continue
+            pre = outside[0]
+            if not isinstance(pre.term, Jump) or not all(dominates(idom, header, b) for b in body):
+                continue
+            entry = entry_state(graph, header)
+            if entry is None or entry.instr.offset in graph.despecialized:
+                continue
+
+            non_null, imm_types, tuple_lens, guarded_types, guarded_vsets = entry_facts(
+                graph, idom, pre, deleted_locals, matcher=fact_matcher,
+            )
+            back_edge_blks = [b for b in body if header in b.successors()]
+            nc_ok, back_edges = (False, []) if graph.observed else is_non_clobbering_loop(body)
+            frame_safe_ok = nc_ok
+            if not nc_ok and not graph.observed:
+                frame_safe_ok, back_edges = is_frame_safe_loop(body)
+
+            made: dict[tuple[ta.Any, ...], Op] = {}
+            ll_repl: dict[Value, Value] = {}
+            used_nc_hoist = False
+            if frame_safe_ok:
+                ll_repl, ll_hoisted = _hoist_invariant_load_locals(
+                    graph, body, pre, idom, index, deleted_locals, non_null, where, made,
+                )
+                if ll_hoisted:
+                    used_nc_hoist = True
+                    changed = True
+
+            way = header.preds.index(pre)
+            entry = entry.replaced({phi: phi.incoming[way] for phi in header.phis}, graph.arena)
+            if ll_repl:
+                entry = entry.replaced(ll_repl, graph.arena)
+            entry = _drop_dead_live_pending(graph, entry)
+            if any(where.get(v) in body or v not in where for v in entry.values()):
+                if used_nc_hoist:
+                    for be in back_edges:
+                        be.deopt_on_pending = True
+                continue
+
+            has_delete_field = any(isinstance(op, DeleteField) for b in body for op in b.ops)
+            stored_offsets = {op.offset for b in body for op in b.ops if isinstance(op, StoreField)}
+            stored_member_ranges = [
+                (op.offset, op.offset + MEMBER_BYTE_SIZES[op.kind])
+                for b in body
+                for op in b.ops
+                if isinstance(op, StoreMember)
+            ]
+            has_dict_mut = any(type(op) in DICT_MUT_OPS for b in body for op in b.ops)
+            has_list_mut = any(type(op) in LIST_MUT_OPS for b in body for op in b.ops)
+            has_set_mut = any(type(op) in SET_MUT_OPS for b in body for op in b.ops)
+            has_array_mut = any(type(op) in ARRAY_MUT_OPS for b in body for op in b.ops)
+            has_call_c = any(isinstance(op, (CallC, ByteArrayExtend)) for b in body for op in b.ops)
+            exits_ok = all(
+                b.successors().count(s) == 1 and isinstance(b.term, (Jump, Branch, ForIter, Send))
+                for b in body
+                for s in b.successors()
+                if s not in body
+            )
+
+            cond_gt_cands = (
+                _scan_cond_guard_type_cands(body, where, non_null, guarded_types, has_delete_field, stored_offsets)
+                if nc_ok else
+                {}
+            )
+            pre_field_lens = _collect_pre_field_lens(pre)
+
+            hctx = HoistLoopCtx(
+                graph=graph,
+                order=order,
+                idom=idom,
+                where=where,
+                body=body,
+                pre=pre,
+                entry=entry,
+                back_edge_blks=back_edge_blks,
+                nc_ok=nc_ok,
+                frame_safe_ok=frame_safe_ok,
+                is_for_iter_loop=isinstance(header.term, ForIter),
+                exits_ok=exits_ok,
+                non_null=non_null,
+                imm_types=imm_types,
+                tuple_lens=tuple_lens,
+                guarded_types=guarded_types,
+                guarded_vsets=guarded_vsets,
+                has_delete_field=has_delete_field,
+                stored_offsets=stored_offsets,
+                stored_member_ranges=stored_member_ranges,
+                has_dict_mut=has_dict_mut,
+                has_list_mut=has_list_mut,
+                has_set_mut=has_set_mut,
+                has_array_mut=has_array_mut,
+                has_call_c=has_call_c,
+                cond_gt_cands=cond_gt_cands,
+                pre_field_lens=pre_field_lens,
+                made=made,
+                used_nc_hoist=used_nc_hoist,
+                changed=changed,
+            )
+
+            for b in sorted(body, key=lambda blk: index[blk]):
+                hctx.begin_block(b, bool(back_edge_blks) and all(dominates(idom, b, beb) for beb in back_edge_blks))
+                kept: list[Op] = []
+                for j, op in enumerate(b.ops):
+                    if op in hctx.skip_ops:
+                        continue
+
+                    if hctx.repl:
+                        for ai, a in enumerate(op.args):
+                            if a in hctx.repl:
+                                op.args[ai] = hctx.repl[a]
+
+                    fn = hoist_dispatch.get(type(op))
+                    if fn is not None:
+                        hctx.cur_idx = j
+                        if fn(hctx, op):
+                            continue
+
+                    kept.append(op)
+
+                b.ops = kept
+
+            if hctx.hoisted_ref_fields:
+                _finalize_hoisted_ref_fields(graph, body, order, index, where, hctx.hoisted_ref_fields)
+
+            if hctx.repl:
+                graph.replace(hctx.repl)
+
+            if frame_safe_ok and ARR.valid and not has_array_mut:
+                _hoist_array_views(hctx, index)
+
+            if nc_ok and BA.valid and not has_call_c:
+                _hoist_bytearray_views(hctx, index)
+
+            if hctx.used_nc_hoist:
+                for be in back_edges:
+                    be.deopt_on_pending = True
+
+            changed = hctx.changed
+
+        return changed
+
+
+HoistUnboxes = HoistInvariants

@@ -5,6 +5,7 @@ Generates small, flat, JIT-friendly per-root-Op Python functions (`def _match_<O
 `type(x) is _T_Cls` checks, hoisted path locals, `SwitchNode` `if`/`elif` chains, direct positional calls for Layer 2C
 rules, and zero-dict `Match` construction for Layer 2B rules.
 """
+import enum
 import hashlib
 import typing as ta
 
@@ -16,8 +17,11 @@ from ...utils.pygen import ImportBinding
 from ...utils.pygen import PyWriter
 from ...utils.pygen import render_binding_imports
 from ...utils.pygen import sanitize_ident
+from ..ir.optraits import op_traits
+from ..ir.traits import OpTraits
 from .keys import matcher_implementation_key
 from .patterns import Match
+from .rules import DispatchBy
 from .rules import Rule
 from .tree import ROOT_PATH
 from .tree import ArgStep
@@ -29,11 +33,13 @@ from .tree import FailNode
 from .tree import GuardNode
 from .tree import LenTest
 from .tree import NotNoneTest
+from .tree import NotTest
 from .tree import Path
 from .tree import PredTest
 from .tree import SameTest
 from .tree import SwitchNode
 from .tree import Test
+from .tree import TraitTest
 from .tree import TryActionNode
 from .tree import TypeTest
 from .tree import ValTest
@@ -47,12 +53,17 @@ BindingEntry: ta.TypeAlias = ImportBinding
 
 @dc.dataclass(frozen=True, slots=True)
 class RootFunctionSpec:
-    """Dispatch specification for one exact root class."""
+    """Dispatch specification for one exact root key (class, value, or attribute value)."""
 
-    root_cls: type
+    root_key: ta.Any
+    key_expr: str
     fn_name: str
     source: str | None  # None when dispatching directly to a bound rule handler symbol
     direct_sym: str | None = None
+
+    @property
+    def root_cls(self) -> type:
+        return self.root_key
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -73,6 +84,7 @@ class CompiledSource:
     fallback_fn_name: str | None
     fallback_source: str | None
     module_source: str
+    dispatch_by: DispatchBy = 'type'
 
     def render_aot_module(self, *, target_module: str | None = None) -> str:
         """
@@ -100,6 +112,7 @@ class CompiledSource:
         w.line(f'MATCHER_NAME: str = {self.name!r}')
         w.line(f'IMPLEMENTATION_KEY: str = {matcher_implementation_key()!r}')
         w.line(f'FINGERPRINT: str = {self.fingerprint!r}')
+        w.line(f'DISPATCH_BY: ta.Any = {self.dispatch_by!r}')
         if self.rule_names:
             with w.parens('RULE_NAMES: tuple[str, ...] = (', ')'):
                 for rn in self.rule_names:
@@ -110,11 +123,11 @@ class CompiledSource:
             w.blanks(2)
             w.embed(self.module_source.splitlines())
         w.blanks(2)
-        with w.parens('DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({', '})'):
+        key_tp = 'type' if self.dispatch_by == 'type' else 'ta.Any'
+        with w.parens(f'DISPATCH: ta.Mapping[{key_tp}, ta.Callable[..., ta.Any]] = frozendict({{', '})'):
             for spec in self.root_specs:
-                cls_sym = next(b.sym for b in self.bindings if b.value is spec.root_cls)
                 target = spec.direct_sym if spec.direct_sym is not None else spec.fn_name
-                w.line(f'{cls_sym}: {target},')
+                w.line(f'{spec.key_expr}: {target},')
         w.line(f'FALLBACK = {self.fallback_fn_name or "None"}')
         return w.render() + '\n'
 
@@ -202,6 +215,15 @@ class _FnEmitter:
             return var_name
         raise TypeError(step)
 
+    def _render_trait_mask(self, trait: OpTraits) -> str:
+        bits = list(trait)
+        if not bits:
+            return '0'
+        syms = [self._bindings.bind_value(b) for b in bits]
+        if len(syms) == 1:
+            return syms[0]
+        return '(' + ' | '.join(syms) + ')'
+
     def _render_test(
             self,
             t: Test,
@@ -219,8 +241,8 @@ class _FnEmitter:
                 if len(t.types) == 1:
                     tsym = self._bindings.bind_type(t.types[0])
                     return f'type({v}) is {tsym}'
-                tsyms = ', '.join(self._bindings.bind_type(c) for c in t.types)
-                return f'type({v}) in ({tsyms})'
+                rhs = self._bindings.bind_in(t.types)
+                return f'type({v}) in {rhs}'
             if len(t.types) == 1:
                 tsym = self._bindings.bind_type(t.types[0])
                 return f'isinstance({v}, {tsym})'
@@ -236,7 +258,7 @@ class _FnEmitter:
                 rhs = self._bindings.bind_value(t.value)
                 return f'{v} == {rhs}'
             if t.op == 'in':
-                rhs = self._bindings.bind_in_tuple(t.value)
+                rhs = self._bindings.bind_in(t.value)
                 return f'{v} in {rhs}'
             raise ValueError(t.op)
 
@@ -248,6 +270,46 @@ class _FnEmitter:
         if isinstance(t, NotNoneTest):
             v = self._ensure_path(t.path, env, args_env)
             return f'{v} is not None'
+
+        if isinstance(t, TraitTest):
+            v = self._ensure_path(t.path, env, args_env)
+            fn_sym = self._bindings.bind('fn', 'op_traits', op_traits)
+            bits = list(t.trait)
+            if not bits:
+                return 'True'
+            mask_expr = self._render_trait_mask(t.trait)
+            if len(bits) == 1:
+                return f'({fn_sym}(type({v})) & {mask_expr}) != 0'
+            return f'({fn_sym}(type({v})) & {mask_expr}) == {mask_expr}'
+
+        if isinstance(t, NotTest):
+            inner = t.inner
+            if isinstance(inner, ValTest):
+                v = self._ensure_path(inner.path, env, args_env)
+                if inner.op == 'is':
+                    rhs = self._bindings.bind_value(inner.value)
+                    return f'{v} is not {rhs}'
+                if inner.op == 'eq':
+                    rhs = self._bindings.bind_value(inner.value)
+                    return f'{v} != {rhs}'
+                if inner.op == 'in':
+                    rhs = self._bindings.bind_in(inner.value)
+                    return f'{v} not in {rhs}'
+            if isinstance(inner, TypeTest) and inner.exact:
+                v = self._ensure_path(inner.path, env, args_env)
+                if len(inner.types) == 1:
+                    tsym = self._bindings.bind_type(inner.types[0])
+                    return f'type({v}) is not {tsym}'
+                rhs = self._bindings.bind_in(inner.types)
+                return f'type({v}) not in {rhs}'
+            if isinstance(inner, NotNoneTest):
+                v = self._ensure_path(inner.path, env, args_env)
+                return f'{v} is None'
+            if isinstance(inner, SameTest):
+                va = self._ensure_path(inner.path, env, args_env)
+                vb = self._ensure_path(inner.other, env, args_env)
+                return f'{va} is not {vb}'
+            return f'not ({self._render_test(inner, env, args_env)})'
 
         if isinstance(t, PredTest):
             v = self._ensure_path(t.path, env, args_env)
@@ -374,8 +436,25 @@ def _is_direct_passthrough(
     return rule
 
 
+def _key_hint(key: ta.Any) -> str:
+    if isinstance(key, type):
+        return key.__name__
+    if isinstance(key, str):
+        return key or 'empty'
+    if isinstance(key, enum.Enum):
+        return f'{type(key).__name__}_{key.name}'
+    qn = getattr(key, '__qualname__', None)
+    if isinstance(qn, str) and qn:
+        return qn.replace('.', '_')
+    name = getattr(key, '__name__', None)
+    if isinstance(name, str) and name:
+        return name
+    return repr(key)
+
+
 def _compute_fallback_fingerprint(
         name: str,
+        dispatch_by: DispatchBy,
         trace: bool,
         rule_names: tuple[str, ...],
         module_source: str,
@@ -384,15 +463,17 @@ def _compute_fallback_fingerprint(
     h = hashlib.sha256()
     h.update(matcher_implementation_key().encode('utf-8'))
     h.update(b'\x00' + name.encode('utf-8'))
+    h.update(b'\x00db=' + repr(dispatch_by).encode('utf-8'))
     h.update(b'\x00trace=' + (b'1' if trace else b'0'))
     for rn in rule_names:
         h.update(b'\x00r:' + rn.encode('utf-8'))
     for b in bindings:
-        ident = (
-            f'{b.import_module}:{b.import_qualname}'
-            if (b.import_module and b.import_qualname)
-            else f'id:{id(b.value):#x}'
-        )
+        if b.expr is not None:
+            ident = f'expr:{b.expr}'
+        elif b.import_module and b.import_qualname:
+            ident = f'{b.import_module}:{b.import_qualname}'
+        else:
+            ident = f'id:{id(b.value):#x}'
         h.update(b'\x00b:' + b.sym.encode('utf-8') + b'=' + ident.encode('utf-8'))
     h.update(b'\x00src\x00' + module_source.encode('utf-8'))
     return h.hexdigest()
@@ -414,25 +495,47 @@ def generate_source(
 
     root_specs: list[RootFunctionSpec] = []
     fn_sources: list[str] = []
+    used_fn_names: set[str] = set()
 
-    for cls, node in tree.root_trees:
-        # Always bind root class so AOT module rendering has the class symbol available.
-        bindings.bind_type(cls)
+    def _alloc_fn_name(hint: str) -> str:
+        base = f'_match_{sanitize_ident(hint)}'
+        cand = base
+        idx = 1
+        while cand in used_fn_names:
+            cand = f'{base}_{idx}'
+            idx += 1
+        used_fn_names.add(cand)
+        return cand
+
+    for key, node in tree.root_trees:
+        if tree.dispatch_by == 'type':
+            key_expr = bindings.bind_type(key)
+            hint = key.__name__
+        else:
+            hint = _key_hint(key)
+            key_expr = bindings.bind_value(key, hint=hint)
+
         direct_rule = _is_direct_passthrough(node, tree.rules, trace=trace)
         if direct_rule is not None:
             hsym = bindings.bind('h', direct_rule.name, direct_rule.handler)
             root_specs.append(RootFunctionSpec(
-                root_cls=cls,
+                root_key=key,
+                key_expr=key_expr,
                 fn_name=hsym,
                 source=None,
                 direct_sym=hsym,
             ))
             continue
 
-        fn_name = f'_match_{sanitize_ident(cls.__name__)}'
+        fn_name = _alloc_fn_name(hint)
         emitter = _FnEmitter(fn_name, tree.rules, bindings, pass_ctx=pass_ctx, trace=trace)
         src = emitter.emit(node)
-        root_specs.append(RootFunctionSpec(root_cls=cls, fn_name=fn_name, source=src))
+        root_specs.append(RootFunctionSpec(
+            root_key=key,
+            key_expr=key_expr,
+            fn_name=fn_name,
+            source=src,
+        ))
         fn_sources.append(src)
 
     fb_name: str | None = None
@@ -449,7 +552,14 @@ def generate_source(
     fp = (
         fingerprint
         if fingerprint is not None
-        else _compute_fallback_fingerprint(tree.name, trace, rule_names, module_source, bound_entries)
+        else _compute_fallback_fingerprint(
+            tree.name,
+            tree.dispatch_by,
+            trace,
+            rule_names,
+            module_source,
+            bound_entries,
+        )
     )
 
     return CompiledSource(
@@ -462,4 +572,5 @@ def generate_source(
         fallback_fn_name=fb_name,
         fallback_source=fb_src,
         module_source=module_source,
+        dispatch_by=tree.dispatch_by,
     )

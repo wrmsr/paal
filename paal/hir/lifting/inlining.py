@@ -75,6 +75,7 @@ from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualTuple
+from ..ir.optraits import VIRTUAL_STATIC_VALUE_OPS
 from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.values import Phi
@@ -1292,11 +1293,11 @@ class Inliner:
                                     len(a.args) == 1 and
                                     a.args[0].rep is Rep.INT
                                 ) or
-                                (a.rep is Rep.REF and not isinstance(
-                                    a,
-                                    (Null, VirtualTuple, VirtualEmptyDict,
-                                     VirtualBoundMethod, _ops.VirtualRecord),
-                                ))
+                                (
+                                    a.rep is Rep.REF and
+                                    not isinstance(a, Null) and
+                                    type(a) not in VIRTUAL_STATIC_VALUE_OPS
+                                )
                             ):
                                 ub_ok = False
                                 break

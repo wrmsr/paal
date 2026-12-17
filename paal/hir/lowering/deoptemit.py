@@ -32,8 +32,13 @@ from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
-from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
+from ..ir.optraits import NO_RELEASE_REF_OPS
+from ..ir.optraits import NO_RELEASE_REF_OR_RANGE_OPS
+from ..ir.optraits import VirtualValue
+from ..ir.optraits import is_virtual_composite
+from ..ir.optraits import is_virtual_ref_iter
+from ..ir.optraits import is_virtual_value
 from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
@@ -204,7 +209,7 @@ class DeoptEmitter:
             return t
         if a.rep is Rep.BOOL:
             return prog.box_bool(self._hir_val(prog, a), as_sr=True)
-        if isinstance(a, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualBoundMethod)):
+        if is_virtual_value(a):
             t = self._emit_materialize_virtual(prog, a, virt_cache)
             elem_temps.append(t)
             return t
@@ -215,7 +220,7 @@ class DeoptEmitter:
     def _emit_materialize_virtual(
             self,
             prog: SiteProgram,
-            v: VirtualTuple | VirtualList | VirtualDict | VirtualEmptyDict | VirtualBoundMethod | VirtualRecord,
+            v: VirtualValue,
             virt_cache: dict[Value, int] | None,
     ) -> int:
         lo = self._lo
@@ -338,7 +343,7 @@ class DeoptEmitter:
     ) -> None:
         live = dict(state.live)
         for index, v in state.pending:
-            if isinstance(v, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
+            if is_virtual_composite(v):
                 if index in live:
                     j_skip = prog.jump_if_zero_placeholder(self._hir_val(prog, live[index]))
                     v_ref = self._emit_materialize_virtual(prog, v, None)
@@ -367,9 +372,9 @@ class DeoptEmitter:
         if entry.local is not None:
             return vref_local_borrow(entry.local), STORE_MODE_RAW, False
         v = entry.value
-        if isinstance(v, (VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
+        if is_virtual_value(v):
             return self._emit_materialize_virtual(prog, v, virt_cache), STORE_MODE_RAW, True
-        if isinstance(v, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter)):
+        if is_virtual_ref_iter(v):
             return self._hir_val(prog, v.args[0]), STORE_MODE_RAW, False
         if isinstance(v, (VirtualRangeIter, VirtualTupleIter)):
             return V_NONE_SR, STORE_MODE_RAW, False
@@ -795,7 +800,7 @@ class DeoptEmitter:
             v: Value,
             virt_cache: dict[Value, int] | None,
     ) -> int:
-        if isinstance(v, (VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
+        if is_virtual_value(v):
             return self._emit_materialize_virtual(prog, v, virt_cache)
         if v.rep is Rep.INT:
             return prog.box_int(self._hir_val(prog, v), as_sr=True)
@@ -814,7 +819,7 @@ class DeoptEmitter:
             virt_cache: dict[Value, int] | None,
             callee_temps: list[int],
     ) -> int:
-        if isinstance(v, (VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
+        if is_virtual_value(v):
             t = self._emit_materialize_virtual(prog, v, virt_cache)
             callee_temps.append(t)
             return t
@@ -1107,14 +1112,10 @@ class DeoptEmitter:
                         if ev.owned_mask & (1 << k):
                             fo_closes.append(self._hir_val(prog, a))
                 elif (
-                        entry.owned and not entry.dup and ev.rep is Rep.REF and
-                        not isinstance(
-                            ev,
-                            (
-                                Const, Null, BoxBool,
-                                VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualRecord,
-                            ),
-                        )
+                    entry.owned and
+                    not entry.dup and
+                    ev.rep is Rep.REF and
+                    type(ev) not in NO_RELEASE_REF_OPS
                 ):
                     fo_closes.append(self._hir_val(prog, ev))
 
@@ -1155,7 +1156,7 @@ class DeoptEmitter:
         lo = self._lo
         fl = check.not_none(lo.frameless)
 
-        if isinstance(v, (VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
+        if is_virtual_value(v):
             t = self._emit_materialize_virtual(prog, v, virt_cache)
             pack_temps.append(t)
             return t
@@ -1353,7 +1354,7 @@ class DeoptEmitter:
                     own_t = prog.alloc_tmp()
                     prog.mov(own_t, V_SR_NULL)
                     j_not_live = prog.jump_if_zero_placeholder(self._hir_val(prog, live_map[idx]))
-                    if isinstance(pv, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
+                    if is_virtual_composite(pv):
                         v_mat = self._emit_materialize_virtual(prog, pv, None)
                     elif pv.rep is Rep.INT:
                         v_mat = prog.box_int(self._hir_val(prog, pv), as_sr=True)
@@ -1377,7 +1378,7 @@ class DeoptEmitter:
                     pack_temps.append(vref_temp(own_t))
                     local_vrefs.append(vref_temp(out_t))
                 else:
-                    if isinstance(pv, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
+                    if is_virtual_composite(pv):
                         v_mat = self._emit_materialize_virtual(prog, pv, virt_cache)
                     elif pv.rep is Rep.INT:
                         v_mat = prog.box_int(self._hir_val(prog, pv), as_sr=True)
@@ -1466,14 +1467,11 @@ class DeoptEmitter:
                         if v.owned_mask & (1 << k):
                             closes.append(self._hir_val(prog, a))
                 elif (
-                        entry.owned and not entry.dup and entry.local is None and v.rep is Rep.REF and
-                        not isinstance(
-                            v,
-                            (
-                                Const, Null, BoxBool,
-                                VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualRecord,
-                            ),
-                        )
+                    entry.owned and
+                    not entry.dup and
+                    entry.local is None and
+                    v.rep is Rep.REF and
+                    type(v) not in NO_RELEASE_REF_OPS
                 ):
                     closes.append(self._hir_val(prog, v))
             for _, v in state.pending:
@@ -1619,8 +1617,9 @@ class DeoptEmitter:
                     if (v.owned_mask & (1 << k)) and id(a) not in drop_ids:
                         fl_closes.append(self._hir_val(prog, a))
             elif (
-                    entry.owned and not entry.dup and
-                    isinstance(v, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter)) and
+                    entry.owned and
+                    not entry.dup and
+                    is_virtual_ref_iter(v) and
                     id(v) not in seen_viter
             ):
                 seen_viter.add(id(v))
@@ -1632,16 +1631,13 @@ class DeoptEmitter:
                     if id(a) not in drop_ids:
                         fl_closes.append(self._hir_val(prog, a))
             elif (
-                    entry.owned and not entry.dup and entry.local is None and v.rep is Rep.REF and
-                    id(v) not in drop_ids and
-                    not (isinstance(v, LoadLocal) and v.index in fl.unboxed_arg_set) and
-                    not isinstance(
-                        v,
-                        (
-                            Const, Null, BoxBool,
-                            VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualRecord, VirtualRangeIter,
-                        ),
-                    )
+                entry.owned and
+                not entry.dup and
+                entry.local is None and
+                v.rep is Rep.REF and
+                id(v) not in drop_ids and
+                not (isinstance(v, LoadLocal) and v.index in fl.unboxed_arg_set) and
+                type(v) not in NO_RELEASE_REF_OR_RANGE_OPS
             ):
                 fl_closes.append(self._hir_val(prog, v))
 
