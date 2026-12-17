@@ -1,6 +1,6 @@
+import concurrent.futures as cf
 import os.path
 import sys
-import concurrent.futures as cf
 import sysconfig
 
 import setuptools as st
