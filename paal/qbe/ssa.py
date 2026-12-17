@@ -54,6 +54,7 @@ from .types import Tmp
 from .types import ref_type
 from .types import ref_val
 from .types import req
+from .types import rsval
 from .types import rtype
 from .util import Context
 from .util import clsmerge
@@ -172,10 +173,11 @@ def _count_use_phi(b: Blk, tmp: list[Tmp]) -> None:
         p = p.link
 
 
-def _count_use_ins_all(start: Blk | None, tmp: list[Tmp]) -> bool:
+def _count_use_ins_all(start: Blk | None, tmp: list[Tmp], cold_sites: list | None = None) -> bool:
     widths = _WIDTHS_FLAT
     nop = NOP
     kw = KW
+    ocoldmap = int(O.coldmap)
     has_phi = False
     b = start
     while b is not None:
@@ -199,6 +201,14 @@ def _count_use_ins_all(start: Blk | None, tmp: list[Tmp]) -> bool:
                 tm.bid = bid
                 tm.ndef += 1
                 tm.cls = icls
+
+            if i.op == ocoldmap and cold_sites:
+                for vr in cold_sites[rsval(i.arg0)].vals:
+                    if ref_type(vr) == RTMP:
+                        vt = ref_val(vr)
+                        if vt >= TMP0:
+                            tmp[vt].nuse += 1
+                continue
 
             a = i.arg0
             if ref_type(a) == RTMP:
@@ -248,7 +258,9 @@ def _scatter_use_ins_all(
         tmp: list[Tmp],
         use_tag: array.array[int],
         use_obj: list[Ins | Phi | None],
+        cold_sites: list | None = None,
 ) -> None:
+    ocoldmap = int(O.coldmap)
     b = start
     while b is not None:
         bid = b.id
@@ -256,6 +268,19 @@ def _scatter_use_ins_all(
         tag_ins = UINS_TAG | bid
         for idx in range(len(ins)):
             i = ins[idx]
+            if i.op == ocoldmap and cold_sites:
+                for vr in cold_sites[rsval(i.arg0)].vals:
+                    if ref_type(vr) == RTMP:
+                        t = ref_val(vr)
+                        if t >= TMP0:
+                            tm = tmp[t]
+                            c = tm.nuse
+                            tm.nuse = c + 1
+                            pos = tm.use_off + c
+                            use_tag[pos] = tag_ins
+                            use_obj[pos] = i
+                continue
+
             a = i.arg0
             if ref_type(a) == RTMP:
                 t = ref_val(a)
@@ -308,7 +333,7 @@ def fill_use(fn: Fn) -> None:
         tm.width = WFULL
 
     start = fn.start
-    has_phi = _count_use_ins_all(start, tmp)
+    has_phi = _count_use_ins_all(start, tmp, fn.cold_sites or None)
     if has_phi:
         b = start
         while b is not None:
@@ -341,7 +366,7 @@ def fill_use(fn: Fn) -> None:
                 if b.phi is not None:
                     _scatter_use_phi(b, tmp, use_tag, use_obj)
                 b = b.link
-        _scatter_use_ins_all(start, tmp, use_tag, use_obj)
+        _scatter_use_ins_all(start, tmp, use_tag, use_obj, fn.cold_sites or None)
 
 
 def _refindex(ctx: Context, t: int, fn: Fn) -> Ref:
@@ -517,6 +542,17 @@ def _renblk1(ctx: Context, b: Blk, stk: list[_Name | None], fn: Fn) -> None:
         p = p.link
 
     for i in b.ins:
+        if i.op == O.coldmap:
+            site = fn.cold_sites[rsval(i.arg0)]
+            svals = site.vals
+            for vi in range(len(svals)):
+                vr = svals[vi]
+                vt = ref_val(vr)
+                if rtype(vr) == RTMP and fn.tmp[vt].visit:
+                    svals[vi] = _getstk(vt, b, stk)
+            i.to = _rendef(ctx, i.to, b, stk, fn)
+            continue
+
         a0 = i.arg0
         t = ref_val(a0)
         if rtype(a0) == RTMP and fn.tmp[t].visit:

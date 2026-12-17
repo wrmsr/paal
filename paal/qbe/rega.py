@@ -21,6 +21,9 @@ from .ops import NOP
 from .ops import J
 from .ops import O
 from .ops import optab
+from .types import KL
+from .types import RCALL
+from .types import RCON
 from .types import RMEM
 from .types import RSLOT
 from .types import RTMP
@@ -39,6 +42,7 @@ from .types import kbase
 from .types import ref_type
 from .types import ref_val
 from .types import req
+from .types import rsval
 from .types import rtype
 from .util import Context
 from .util import emit
@@ -155,6 +159,7 @@ class _Rega:
     _fpr_lo: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
     _fpr_hi: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
     _two_addr: bool = dc.field(default=False) | dc.field_struct_options(unboxed='bool')
+    _fn: Fn | None = None
 
     @classmethod
     def create(cls, ctx: Context) -> _Rega:
@@ -559,7 +564,10 @@ class _Rega:
                 break
 
         check(m0_n <= m.n)
-        if i != 0 and b.ins[i - 1].op == O.call:
+        if i != 0 and (
+                b.ins[i - 1].op == O.call or
+                (b.ins[i - 1].op == O.coldmap and ref_type(b.ins[i - 1].arg1) == RCALL)
+        ):
             def_ = nn(t_.retregs)(b.ins[i - 1].arg1, None) | t_.rglob
             for rs in t_.rsave:
                 if not (bit(rs) & def_):
@@ -670,6 +678,7 @@ class _Rega:
         self._stblk = 0
         self._regu_lo = 0
         self._regu_hi = 0
+        self._fn = fn
         self._tmp = fn.tmp
         self._mem = fn.mem
         nblk = fn.nblk
@@ -793,7 +802,8 @@ class _Rega:
             for ii in range(n_rl):
                 self._ralloctry(cur, rl[ii], False)
             end[n] = self._save(cur)
-            self._doblk(b, cur)
+            pred_end = end[b.pred[0].id] if (b.npred == 1 and done[b.pred[0].id]) else None
+            self._doblk(b, cur, pred_end)
             b.in_.r = cur.rmask_lo | (cur.rmask_hi << 32)
             bs = b.in_.s
             bs.clear()
@@ -810,8 +820,9 @@ class _Rega:
             beg[n] = self._save(cur)
             done[n] = True
 
-        # 3. emit copies shared by multiple edges to the same block
-        self._emit_shared_edge_copies(fn, beg, end, is_cold)
+        # 3. emit copies (and unanimous cold reloads / sunk cold spills) shared by multiple edges to the same block
+        mut_cold_spills: dict[tuple[int, int], list[int]] | None = dict(cold_spills) if cold_spills else None
+        self._emit_shared_edge_copies(fn, beg, end, is_cold, mut_cold_spills)
 
         if self._ctx.debug['R']:
             sys.stderr.write('\n> Register mappings:\n')
@@ -824,8 +835,8 @@ class _Rega:
 
             sys.stderr.write('\n')
 
-        # 4. emit remaining copies in new blocks
-        self._emit_edge_blocks(fn, beg, end, is_cold, cold_spills)
+        # 4. emit remaining copies in new blocks (inlining single-predecessor `.cold` edge blocks into their target)
+        self._emit_edge_blocks(fn, beg, end, is_cold, mut_cold_spills)
 
         b_clr = fn.start
         while b_clr is not None:
@@ -839,6 +850,7 @@ class _Rega:
             sys.stderr.write(f'\tnew blocks: {self._stblk}\n')
             sys.stderr.write('\n> After register allocation:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)
+        self._fn = None
 
     def _seed_visit_from_preds(
             self,
@@ -911,10 +923,12 @@ class _Rega:
             beg: list[_SavedMap | None],
             end: list[_SavedMap | None],
             is_cold: bytearray,
+            cold_spills: dict[tuple[int, int], list[int]] | None = None,
     ) -> None:
         sts = self._snap_ts
         srs = self._snap_rs
         rl2 = array.array('i', bytes(TMP0 * 4))
+        ar = fn.arena
         s_blk = fn.start
         while s_blk is not None:
             s = s_blk
@@ -924,8 +938,9 @@ class _Rega:
             m = nn(beg[s.id])
             moff = m.off
             mend = moff + m.n
+            cold_s = bool(is_cold[s.id])
             ignore_cold = False
-            if not is_cold[s.id]:
+            if not cold_s:
                 for pb_c in s.pred:
                     if not is_cold[pb_c.id]:
                         ignore_cold = True
@@ -993,11 +1008,112 @@ class _Rega:
 
             self._ctx.curi = 0
             self._pmgen(m.rmask_lo | (m.rmask_hi << 32))
-            j = -self._ctx.curi
-            if j == 0:
+            reg_copies: list[Ins] = [x2.copy() for x2 in self._ctx.get_ins()] if self._ctx.curi != 0 else []
+
+            hoisted_reloads: list[Ins] = []
+            hoisted_spills: list[Ins] = []
+            if cold_s:
+                # Hoist unanimous RSLOT reloads into multi-predecessor `.cold` blocks: when every predecessor has `t`
+                # spilled (and not pending a cold-sunk spill store), load `SLOT(t) -> r` once at the entry of `s`
+                # instead of repeating the reload on every incoming edge block.
+                for k in range(moff, mend):
+                    t = sts[k]
+                    if t < TMP0 or not s.in_.has(t):
+                        continue
+                    slot = self._tmp[t].slot
+                    if slot == -1:
+                        continue
+                    all_spilled = True
+                    for pb in s.pred:
+                        epb = nn(end[pb.id])
+                        if _sfind(sts, srs, epb.off, epb.n, t) != -1:
+                            all_spilled = False
+                            break
+                        if cold_spills and (ex_pb := cold_spills.get((pb.id, s.id))) and t in ex_pb:
+                            all_spilled = False
+                            break
+                    if not all_spilled:
+                        continue
+                    r = srs[k]
+                    hoisted_reloads.append(ar.alloc(Ins, O.copy, self._tmp[t].cls, TMP(r), SLOT(slot), R))
+                    s.in_.clr(t)
+
+                # Hoist unanimous cold-sunk spill stores into multi-predecessor `.cold` blocks: when every predecessor
+                # holds `tid` in the exact same register `r_sp` and needs the same sunk spill store, emit the store
+                # once at the very start of `s` (before `reg_copies` and `hoisted_reloads`) provided no incoming edge
+                # overwrites `r_sp` for another live-in temp or phi destination.
+                if cold_spills:
+                    first_ex = cold_spills.get((s.pred[0].id, s.id))
+                    if first_ex:
+                        pred_extras: list[list[int]] = []
+                        all_have_ex = True
+                        for pb in s.pred:
+                            ex_pb = cold_spills.get((pb.id, s.id))
+                            if not ex_pb:
+                                all_have_ex = False
+                                break
+                            pred_extras.append(ex_pb)
+
+                        if all_have_ex:
+                            # Registers written by incoming edges (for non-`tid` live-ins or any phi dst).
+                            phi_dst_regs: set[int] = set()
+                            p_chk = s.phi
+                            while p_chk is not None:
+                                if rtype(p_chk.to) == RTMP:
+                                    rp = _sfind(sts, srs, moff, m.n, ref_val(p_chk.to))
+                                    if rp != -1:
+                                        phi_dst_regs.add(rp)
+                                p_chk = p_chk.link
+
+                            live_in_reg_owner: dict[int, int] = {}
+                            for t_in in s.in_.tmps():
+                                r_in = _sfind(sts, srs, moff, m.n, t_in)
+                                if r_in != -1:
+                                    live_in_reg_owner[r_in] = t_in
+
+                            hoisted_tids: set[int] = set()
+                            for tid in first_ex:
+                                if not all(tid in ex_pb for ex_pb in pred_extras[1:]):
+                                    continue
+                                ep0 = nn(end[s.pred[0].id])
+                                r_sp = _sfind(sts, srs, ep0.off, ep0.n, tid)
+                                if r_sp == -1 or r_sp in phi_dst_regs:
+                                    continue
+                                owner = live_in_reg_owner.get(r_sp)
+                                if owner is not None and owner != tid:
+                                    continue
+                                same_reg = True
+                                for pb in s.pred[1:]:
+                                    epb = nn(end[pb.id])
+                                    if _sfind(sts, srs, epb.off, epb.n, tid) != r_sp:
+                                        same_reg = False
+                                        break
+                                if not same_reg:
+                                    continue
+                                t_obj = self._tmp[tid]
+                                hoisted_spills.append(
+                                    ar.alloc(Ins, O.storew + t_obj.cls, 0, R, TMP(r_sp), SLOT(t_obj.slot)),
+                                )
+                                hoisted_tids.add(tid)
+
+                            if hoisted_tids:
+                                seen_pids: set[int] = set()
+                                for pb in s.pred:
+                                    pid = pb.id
+                                    if pid in seen_pids:
+                                        continue
+                                    seen_pids.add(pid)
+                                    key = (pid, s.id)
+                                    rem = [tid for tid in cold_spills[key] if tid not in hoisted_tids]
+                                    if rem:
+                                        cold_spills[key] = rem
+                                    else:
+                                        del cold_spills[key]
+
+            if not hoisted_spills and not reg_copies and not hoisted_reloads:
                 continue
-            self._stmov += j
-            s.ins = [x2.copy() for x2 in self._ctx.get_ins()] + s.ins
+            self._stmov += len(hoisted_spills) + len(reg_copies) + len(hoisted_reloads)
+            s.ins = hoisted_spills + reg_copies + hoisted_reloads + s.ins
 
     def _emit_edge_blocks(
             self,
@@ -1066,6 +1182,11 @@ class _Rega:
 
                 if self._ctx.curi != 0:
                     edge_ins.extend(self._ctx.get_ins())
+                if is_cold[s.id] and s.npred == 1 and s is not fn.start and b.s1 is not b.s2:
+                    self._stmov += len(edge_ins)
+                    s.ins = [ins.copy() for ins in edge_ins] + s.ins
+                    continue
+
                 b1 = new_blk(fn)
                 # C int arithmetic: the sum wraps and the division truncates toward zero
                 lsum = wrap32(b.loop + s.loop)
@@ -1092,13 +1213,116 @@ class _Rega:
 
             b = b.link
 
-    def _doblk(self, b: Blk, cur: _RMap) -> None:
+    def _resolve_coldmap(
+            self,
+            cur: _RMap,
+            site_idx: int,
+            pred_end: _SavedMap | None,
+            has_earlier: bool,
+    ) -> None:
+        """
+        Resolve every observed value in `fn.cold_sites[site_idx].vals` to its physical location (`TMP(r)`,
+        `SLOT(s)`, or `RCON`) without forcing spilled values to reload or adding edge copies when already live
+        in `pred_end`.
+        """
+
+        fn = nn(self._fn)
+        site = fn.cold_sites[site_idx]
+        svals = site.vals
+        nvals = len(svals)
+        site.val_cls = [KL] * nvals
+        sts = self._snap_ts
+        srs = self._snap_rs
+        cur_reg = cur.reg
+        tmp = self._tmp
+        rglob = self._ctx.T.rglob
+        live_regs = 0
+        pinned_tids: set[int] = set()
+
+        def _ensure_free_reg(cls: int) -> None:
+            if kbase(cls) == 0:
+                clo, chi = self._gpr_lo, self._gpr_hi
+            else:
+                clo, chi = self._fpr_lo, self._fpr_hi
+            if (clo & ~cur.rmask_lo) != 0 or (chi & ~cur.rmask_hi) != 0:
+                return
+            # Evict a spilled live-through temp of the same class, reloading it immediately after `O.coldmap`.
+            for k_ev in range(cur.n):
+                t_ev = cur.ts[k_ev]
+                if t_ev >= TMP0 and t_ev not in pinned_tids and kbase(tmp[t_ev].cls) == kbase(cls):
+                    s_ev = tmp[t_ev].slot
+                    if s_ev != -1:
+                        r_ev = self._rfree(cur, t_ev)
+                        ctx = self._ctx
+                        ctx.curi -= 1
+                        if -ctx.curi > len(ctx.insb):
+                            ctx.grow_insb(-ctx.curi)
+                        ctx.insb[ctx.curi] = ctx.insb[ctx.curi + 1]
+                        ctx.insb[ctx.curi + 1] = fn.arena.alloc(
+                            Ins, O.copy, tmp[t_ev].cls, TMP(r_ev), SLOT(s_ev), R,
+                        )
+                        return
+
+        for vi in range(nvals):
+            vr = svals[vi]
+            rt = ref_type(vr)
+            if rt in (RCON, RSLOT):
+                continue
+            if rt == RTMP:
+                vt = ref_val(vr)
+                if vt == 0:
+                    continue
+                if vt < TMP0:
+                    live_regs |= 1 << vt
+                    continue
+                t_obj = tmp[vt]
+                site.val_cls[vi] = t_obj.cls
+                r = cur_reg[vt]
+                if r != -1:
+                    svals[vi] = TMP(r)
+                    live_regs |= 1 << r
+                    pinned_tids.add(vt)
+                    continue
+
+                if has_earlier and t_obj.slot != -1:
+                    svals[vi] = SLOT(t_obj.slot)
+                    continue
+
+                r_p = _sfind(sts, srs, pred_end.off, pred_end.n, vt) if pred_end is not None else -1
+                if r_p != -1 and not ((rglob >> r_p) & 1):
+                    busy = ((cur.rmask_lo >> r_p) & 1) if r_p < 32 else ((cur.rmask_hi >> (r_p - 32)) & 1)
+                    if not busy:
+                        self._radd(cur, vt, r_p)
+                        svals[vi] = TMP(r_p)
+                        live_regs |= 1 << r_p
+                        pinned_tids.add(vt)
+                    elif not site.is_ret and t_obj.slot != -1:
+                        svals[vi] = SLOT(t_obj.slot)
+                    else:
+                        _ensure_free_reg(t_obj.cls)
+                        r_new = ref_val(self._ralloctry(cur, vt, False))
+                        svals[vi] = TMP(r_new)
+                        live_regs |= 1 << r_new
+                        pinned_tids.add(vt)
+                elif t_obj.slot != -1:
+                    svals[vi] = SLOT(t_obj.slot)
+                else:
+                    _ensure_free_reg(t_obj.cls)
+                    r_new = ref_val(self._ralloctry(cur, vt, False))
+                    svals[vi] = TMP(r_new)
+                    live_regs |= 1 << r_new
+                    pinned_tids.add(vt)
+
+        site.live_regs = live_regs
+
+    def _doblk(self, b: Blk, cur: _RMap, pred_end: _SavedMap | None = None) -> None:
         ctx = self._ctx
         t_ = ctx.T
         rglob = t_.rglob
         insb = ctx.insb
         cur_reg = cur.reg
         call = O.call
+        coldmap = O.coldmap
         copy = O.copy
         casb = O.casb
         xcasb = O.xcasb
@@ -1126,6 +1350,14 @@ class _Rega:
                 for rsv in t_.rsave:
                     if not ((rs >> rsv) & 1):
                         self._rfree(cur, rsv)
+
+            elif op == coldmap:
+                if ref_type(a1) == RCALL:
+                    for rsv in t_.rsave:
+                        if not ((rglob >> rsv) & 1):
+                            self._rfree(cur, rsv)
+                self._resolve_coldmap(cur, rsval(a0), pred_end, idx > 0 or b.phi is not None)
+                continue
 
             elif op == copy and t0 == RTMP and 0 < v0 < TMP0:  # _regcpy(i)
                 ctx.curi += 1

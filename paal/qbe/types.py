@@ -731,6 +731,51 @@ class Lnk:
 
 
 ##
+# Stackmap location kinds (for generic `O.coldmap` sites).
+
+
+LOC_REG = 0
+LOC_SLOT = 1
+LOC_CONST = 2
+LOC_UNDEF = 3
+LOC_SLOT_ADDR = 4
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_struct_options(no_gc=True)
+class StackMapLoc:
+    """Resolved physical location of one observed value at an `O.coldmap` site."""
+
+    kind: int  # LOC_REG | LOC_SLOT | LOC_CONST | LOC_UNDEF | LOC_SLOT_ADDR
+    val: int  # phys reg index (LOC_REG), signed fp byte offset (LOC_SLOT / LOC_SLOT_ADDR), or 64-bit bits (LOC_CONST)
+    cls: int  # KW | KL | KS | KD
+
+
+@dc.dataclass(slots=True)
+@dc.class_struct_options(no_gc=True)
+class ColdSite:
+    """
+    Generic cold stackmap site attached to `Fn.cold_sites` (referenced by `Ins(O.coldmap, ..., arg0=INT(idx))`).
+
+    `vals` are observed with zero register demand: QBE keeps them live through `live`/`spill`/`stack.reuse_slots`
+    without reloading spilled values or forcing hot-path spills, and records each value's resolved physical location
+    in `locs` during emission.
+    """
+
+    site_id: int
+    handler: Ref  # RCON (direct address/symbol, or memory address when `handler_indirect=True`)
+    ctx: Ref  # RCON (direct immediate/symbol, or memory address when `ctx_indirect=True`)
+    handler_indirect: bool = False
+    ctx_indirect: bool = False
+    is_ret: bool = True
+    vals: list[Ref] = dc.field(default_factory=list)
+    val_cls: list[int] = dc.field(default_factory=list)
+    val_is_addr: list[bool] = dc.field(default_factory=list)
+    locs: list[StackMapLoc] = dc.field(default_factory=list)
+    live_regs: int = 0
+
+
+##
 # Function (qbe struct Fn).
 
 
@@ -757,6 +802,7 @@ class Fn:
     leaf: bool = False
     name: str = ''
     lnk: Lnk = dc.field(default_factory=Lnk)
+    cold_sites: list[ColdSite] = dc.field(default_factory=list)
 
     # All allocated blocks and phis, including ones later pruned or detached from the CFG. The Driver owns the function
     # and unlinks their cycles after emission; walking start/rpo alone would miss dead loops, old dominator links, and
@@ -808,6 +854,7 @@ class Fn:
         self.con_index.clear()
         self.con_bits.clear()
         arena_clear_list(self.mem)
+        self.cold_sites.clear()
         self.nblk = 0
         if close_arena:
             self.arena.close()

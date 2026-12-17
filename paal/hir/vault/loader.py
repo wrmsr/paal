@@ -38,6 +38,7 @@ from ..lifting.subtypes import collect_subtype_versions
 from ..lifting.subtypes import populate_version_table
 from ..lifting.subtypes import versions_fit_mask
 from ..lowering import mirlowering as _mirlowering
+from ..lowering.deoptvm import DeoptTableBuilder
 from ..lowering.deps import DepSet
 from ..lowering.entries import CALL_BOUND
 from ..lowering.entries import CALL_FOUND
@@ -55,6 +56,8 @@ from .artifact import CachedArtifact
 from .artifact import CodeStateSlot
 from .artifact import CStrSlot
 from .artifact import CTargetSlot
+from .artifact import DeoptTableSlot
+from .artifact import DeoptTableSpec
 from .artifact import DepFuncSpec
 from .artifact import DepGlobalSpec
 from .artifact import DepSetSlot
@@ -67,6 +70,7 @@ from .artifact import ImmutableVectorcallSlot
 from .artifact import KeysVersionSlot
 from .artifact import ObjAddrSlot
 from .artifact import PatchSlot
+from .artifact import RawU64Slot
 from .artifact import RecordFieldSlot
 from .artifact import RuntimeAddrSlot
 from .artifact import SiteWordsSlot
@@ -450,7 +454,21 @@ def materialize_artifact(
                 record_tuple_cells.append(tcells)
             live_records.append((ctor, tcells))
 
-        # 6. Resolve every `PatchSlot` into its 64-bit word!
+        # 6. Materialize normal deopt mini-VM table (if present) and resolve every `PatchSlot` into its 64-bit word!
+        deopt_rw = _materialize_deopt_table(
+            artifact.deopt_table,
+            ctx=ctx,
+            helpers=helpers,
+            site_word_addrs=site_word_addrs,
+            subtype_table_addrs=subtype_table_addrs,
+            body_cells=body_cells,
+            deps=deps,
+            live_records=live_records,
+            extra_pins=extra_pins,
+        )
+        deopt_table_bytes = deopt_rw.nwords * 8 if deopt_rw is not None else 0
+        deopt_addr = deopt_rw.addr if deopt_rw is not None else 0
+
         n_slots = len(artifact.patch_slots)
         pt_buf = bytearray(8 * n_slots)
         for idx, slot in enumerate(artifact.patch_slots):
@@ -464,6 +482,7 @@ def materialize_artifact(
                 deps=deps,
                 live_records=live_records,
                 extra_pins=extra_pins,
+                deopt_table_addr=deopt_addr,
             )
             struct.pack_into('<Q', pt_buf, 8 * idx, val & 0xFFFF_FFFF_FFFF_FFFF)
 
@@ -485,6 +504,21 @@ def materialize_artifact(
                 helpers=helpers,
                 extra_pins=extra_pins,
             )
+            fl_deopt_rw = _materialize_deopt_table(
+                fl_part.deopt_table,
+                ctx=ctx,
+                helpers=helpers,
+                site_word_addrs=fl_sw_addrs,
+                subtype_table_addrs=fl_st_addrs,
+                body_cells=fl_body_cells,
+                deps=fl_deps,
+                live_records=live_records,
+                extra_pins=extra_pins,
+            )
+            if fl_deopt_rw is not None:
+                deopt_table_bytes += fl_deopt_rw.nwords * 8
+            fl_deopt_addr = fl_deopt_rw.addr if fl_deopt_rw is not None else 0
+
             fl_pt_buf = bytearray(8 * len(fl_part.patch_slots))
             for idx, slot in enumerate(fl_part.patch_slots):
                 val = _resolve_patch_slot(
@@ -497,13 +531,14 @@ def materialize_artifact(
                     deps=fl_deps,
                     live_records=live_records,
                     extra_pins=extra_pins,
+                    deopt_table_addr=fl_deopt_addr,
                 )
                 struct.pack_into('<Q', fl_pt_buf, 8 * idx, val & 0xFFFF_FFFF_FFFF_FFFF)
 
             fl_off = -(-normal_total // 16) * 16
             fl_total = fl_part.pt_offset + len(fl_pt_buf)
             total_size = fl_off + fl_total
-            fl_keep = (fl_body_cells, fl_site_words, fl_deps)
+            fl_keep = tuple(x for x in (fl_body_cells, fl_site_words, fl_deps, fl_deopt_rw) if x is not None)
         else:
             total_size = normal_total
 
@@ -524,6 +559,21 @@ def materialize_artifact(
                 helpers=helpers,
                 extra_pins=extra_pins,
             )
+            ub_deopt_rw = _materialize_deopt_table(
+                ub_part.deopt_table,
+                ctx=ctx,
+                helpers=helpers,
+                site_word_addrs=ub_sw_addrs,
+                subtype_table_addrs=ub_st_addrs,
+                body_cells=ub_body_cells,
+                deps=ub_deps,
+                live_records=live_records,
+                extra_pins=extra_pins,
+            )
+            if ub_deopt_rw is not None:
+                deopt_table_bytes += ub_deopt_rw.nwords * 8
+            ub_deopt_addr = ub_deopt_rw.addr if ub_deopt_rw is not None else 0
+
             ub_pt_buf = bytearray(8 * len(ub_part.patch_slots))
             for idx, slot in enumerate(ub_part.patch_slots):
                 val = _resolve_patch_slot(
@@ -536,13 +586,14 @@ def materialize_artifact(
                     deps=ub_deps,
                     live_records=live_records,
                     extra_pins=extra_pins,
+                    deopt_table_addr=ub_deopt_addr,
                 )
                 struct.pack_into('<Q', ub_pt_buf, 8 * idx, val & 0xFFFF_FFFF_FFFF_FFFF)
 
             ub_off = -(-total_size // 16) * 16
             ub_total = ub_part.pt_offset + len(ub_pt_buf)
             total_size = ub_off + ub_total
-            ub_keep = (ub_body_cells, ub_site_words, ub_deps)
+            ub_keep = tuple(x for x in (ub_body_cells, ub_site_words, ub_deps, ub_deopt_rw) if x is not None)
 
         # 7. Resolve explicit pins (ensuring every object referenced by address stays alive with the code!).
         pins_list: list[object] = []
@@ -610,7 +661,8 @@ def materialize_artifact(
             'tier': hm.tier,
             'records_into': None,
             'qualname': code.co_qualname,
-            'code_bytes': normal_total,
+            'code_bytes': total_size,
+            'deopt_table_bytes': deopt_table_bytes,
             'typed': hm.typed,
             'generic': hm.generic,
             'leaves': hm.leaves,
@@ -648,6 +700,7 @@ def materialize_artifact(
             'reprofilable_sites': hm.reprofilable_sites,
             'body_cells': body_cells,
             'site_words': site_words,
+            'deopt_table': deopt_rw,
             'deps': deps,
             'pins': tuple(pins_list),
             'frameless_offset': fl_off,
@@ -678,6 +731,45 @@ def materialize_artifact(
         raise LoadError(f'unexpected load failure: {type(e).__name__}: {e}') from e
 
 
+def _materialize_deopt_table(
+        spec: DeoptTableSpec | None,
+        *,
+        ctx: ResolveContext,
+        helpers: ta.Mapping[str, int],
+        site_word_addrs: ta.Sequence[int],
+        subtype_table_addrs: ta.Sequence[int],
+        body_cells: GlobalCacheCells | None,
+        deps: DepSet | None,
+        live_records: ta.Sequence[tuple[RecordCtor, GlobalCacheCells | None]],
+        extra_pins: list[object],
+) -> _rt.RawWords | None:
+    if spec is None:
+        return None
+    const_vals = [
+        _resolve_patch_slot(
+            cslot,
+            ctx=ctx,
+            helpers=helpers,
+            site_word_addrs=site_word_addrs,
+            subtype_table_addrs=subtype_table_addrs,
+            body_cells=body_cells,
+            deps=deps,
+            live_records=live_records,
+            extra_pins=extra_pins,
+            deopt_table_addr=0,
+        )
+        for cslot in spec.const_slots
+    ]
+    return DeoptTableBuilder.materialize_raw_words(
+        const_vals,
+        spec.n_sites,
+        spec.n_locs,
+        spec.sites_bytes,
+        spec.locs_bytes,
+        spec.code_bytes,
+    )
+
+
 def _resolve_patch_slot(
         slot: PatchSlot,
         *,
@@ -689,7 +781,16 @@ def _resolve_patch_slot(
         deps: DepSet | None,
         live_records: ta.Sequence[tuple[RecordCtor, GlobalCacheCells | None]],
         extra_pins: list[object],
+        deopt_table_addr: int = 0,
 ) -> int:  # noqa: C901, PLR0911, PLR0912
+    if isinstance(slot, RawU64Slot):
+        return slot.value
+
+    if isinstance(slot, DeoptTableSlot):
+        if not deopt_table_addr:
+            raise LoadError('DeoptTableSlot without materialized deopt_table')
+        return deopt_table_addr
+
     if isinstance(slot, HelperSlot):
         try:
             addr = helpers[slot.name]

@@ -162,6 +162,25 @@ def print_fn(ctx: Context, fn: Fn, f: ta.TextIO) -> None:
                 print_ref(ctx, i.to, fn, f)
                 f.write(f' ={_KTOC[i.cls]} ')
 
+            if i.op == O.coldmap:
+                site = fn.cold_sites[rsval(i.arg0)]
+                f.write('coldexit' if site.is_ret else 'coldmap')
+                f.write(f' {site.site_id}, ')
+                if site.handler_indirect:
+                    f.write('loadl ')
+                print_ref(ctx, site.handler, fn, f)
+                f.write(', ')
+                if site.ctx_indirect:
+                    f.write('loadl ')
+                print_ref(ctx, site.ctx, fn, f)
+                f.write(' (')
+                for vi, vr in enumerate(site.vals):
+                    if vi:
+                        f.write(', ')
+                    print_ref(ctx, vr, fn, f)
+                f.write(')\n')
+                continue
+
             check(bool(optab[i.op].name))
             f.write(optab[i.op].name)
             if req(i.to, R) and i.op in _CLS_SUFFIX_OPS:

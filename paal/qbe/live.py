@@ -22,6 +22,7 @@ from .types import TMP0
 from .types import Addr
 from .types import Blk
 from .types import BSet
+from .types import ColdSite
 from .types import Fn
 from .types import Phi
 from .types import Ref
@@ -29,6 +30,7 @@ from .types import Tmp
 from .types import kbase
 from .types import ref_type
 from .types import ref_val
+from .types import rsval
 from .types import rtype
 from .util import Context
 from .util import dumpts
@@ -161,6 +163,7 @@ def _count_words_f(out_w: array.array, f_w: array.array, base: int, nw: int) -> 
 class _SparseLive:
     tmp: list[Tmp]
     mem: list[Addr]
+    cold_sites: list[ColdSite]
     retregs: ta.Callable[[Ref, list[int] | None], int]
     argregs: ta.Callable[[Ref, list[int] | None], int]
     use_r: list[int]
@@ -257,6 +260,8 @@ class _SparseLive:
                 gr |= 1 << v
 
         call = O.call
+        coldmap = O.coldmap
+        cold_sites = self.cold_sites
         retregs = self.retregs
         argregs = self.argregs
         kill_s = self.kill_s
@@ -272,6 +277,22 @@ class _SparseLive:
             i = ins[idx]
             a0 = i.arg0
             a1 = i.arg1
+            if i.op == coldmap:
+                if ref_type(a1) == RCALL:
+                    m = retregs(a1, None)
+                    ur &= ~m
+                    kr |= m
+                    ur |= argregs(a1, None)
+                for vr in cold_sites[rsval(a0)].vals:
+                    if ref_type(vr) == RTMP:
+                        v = ref_val(vr)
+                        if v >= TMP0:
+                            us.add(v - TMP0)
+                        elif v != 0:
+                            ur |= 1 << v
+                            gr |= 1 << v
+                continue
+
             if i.op == call and ref_type(a1) == RCALL:
                 m = retregs(a1, None)
                 ur &= ~m
@@ -480,6 +501,8 @@ class _SparseLive:
         nl0 = c0
         nl1 = c1
         call = O.call
+        coldmap = O.coldmap
+        cold_sites = self.cold_sites
         retregs = self.retregs
         argregs = self.argregs
         m2 = self.m2
@@ -496,6 +519,42 @@ class _SparseLive:
             i = ins[idx]
             a0 = i.arg0
             a1 = i.arg1
+            if i.op == coldmap:
+                if ref_type(a1) == RCALL:
+                    lr &= ~retregs(a1, m2)
+                    c0 += nrsave0 - m2[0]
+                    c1 += nrsave1 - m2[1]
+                    if c0 > nl0:
+                        nl0 = c0
+                    if c1 > nl1:
+                        nl1 = c1
+                    lr |= argregs(a1, m2)
+                    c0 += m2[0] - nrsave0
+                    c1 += m2[1] - nrsave1
+                for vr in cold_sites[rsval(a0)].vals:
+                    if ref_type(vr) == RTMP:
+                        v = ref_val(vr)
+                        if v >= TMP0:
+                            live = (over_state[v] != 0) if over_stamp[v] == cur_st else outs.has(v - TMP0)
+                            if not live:
+                                if kbase(tmp[v].cls):
+                                    c1 += 1
+                                else:
+                                    c0 += 1
+                                over_stamp[v] = cur_st
+                                over_state[v] = 1
+                        elif v != 0 and not ((lr >> v) & 1):
+                            if kbase(tmp[v].cls):
+                                c1 += 1
+                            else:
+                                c0 += 1
+                            lr |= 1 << v
+                if c0 > nl0:
+                    nl0 = c0
+                if c1 > nl1:
+                    nl1 = c1
+                continue
+
             if i.op == call and ref_type(a1) == RCALL:
                 lr &= ~retregs(a1, m2)
                 c0 += nrsave0 - m2[0]
@@ -679,6 +738,7 @@ def _fill_live_sparse(ctx: Context, f: Fn) -> None:
     st = _SparseLive(
         tmp=tmp,
         mem=f.mem,
+        cold_sites=f.cold_sites,
         retregs=nn(t_.retregs),
         argregs=nn(t_.argregs),
         use_r=[0] * nblk,
@@ -741,6 +801,7 @@ def _fill_live_sparse(ctx: Context, f: Fn) -> None:
 class _DenseLive:
     tmp: list[Tmp]
     mem: list[Addr]
+    cold_sites: list[ColdSite]
     retregs: ta.Callable[[Ref, list[int] | None], int]
     argregs: ta.Callable[[Ref, list[int] | None], int]
     use_r: list[int]
@@ -846,6 +907,8 @@ class _DenseLive:
                 gr |= 1 << v
 
         call = O.call
+        coldmap = O.coldmap
+        cold_sites = self.cold_sites
         retregs = self.retregs
         argregs = self.argregs
         ins = b.ins
@@ -862,6 +925,23 @@ class _DenseLive:
             i = ins[idx]
             a0 = i.arg0
             a1 = i.arg1
+            if i.op == coldmap:
+                if ref_type(a1) == RCALL:
+                    m = retregs(a1, None)
+                    ur &= ~m
+                    kr |= m
+                    ur |= argregs(a1, None)
+                for vr in cold_sites[rsval(a0)].vals:
+                    if ref_type(vr) == RTMP:
+                        v = ref_val(vr)
+                        if v >= TMP0:
+                            iv = v - TMP0
+                            use_w[base + (iv >> 5)] |= 1 << (iv & 31)
+                        elif v != 0:
+                            ur |= 1 << v
+                            gr |= 1 << v
+                continue
+
             if i.op == call and ref_type(a1) == RCALL:
                 m = retregs(a1, None)
                 ur &= ~m
@@ -1091,6 +1171,8 @@ class _DenseLive:
         nl0 = c0
         nl1 = c1
         call = O.call
+        coldmap = O.coldmap
+        cold_sites = self.cold_sites
         retregs = self.retregs
         argregs = self.argregs
         m2 = self.m2
@@ -1108,6 +1190,46 @@ class _DenseLive:
             i = ins[idx]
             a0 = i.arg0
             a1 = i.arg1
+
+            if i.op == coldmap:
+                if ref_type(a1) == RCALL:
+                    lr &= ~retregs(a1, m2)
+                    c0 += nrsave0 - m2[0]
+                    c1 += nrsave1 - m2[1]
+                    if c0 > nl0:
+                        nl0 = c0
+                    if c1 > nl1:
+                        nl1 = c1
+                    lr |= argregs(a1, m2)
+                    c0 += m2[0] - nrsave0
+                    c1 += m2[1] - nrsave1
+                for vr in cold_sites[rsval(a0)].vals:
+                    if ref_type(vr) == RTMP:
+                        v = ref_val(vr)
+                        if v >= TMP0:
+                            if over_stamp[v] == cur_st:
+                                live = over_state[v] != 0
+                            else:
+                                iv = v - TMP0
+                                live = ((out_w[base + (iv >> 5)] >> (iv & 31)) & 1) != 0
+                            if not live:
+                                if kbase(tmp[v].cls):
+                                    c1 += 1
+                                else:
+                                    c0 += 1
+                                over_stamp[v] = cur_st
+                                over_state[v] = 1
+                        elif v != 0 and not ((lr >> v) & 1):
+                            if kbase(tmp[v].cls):
+                                c1 += 1
+                            else:
+                                c0 += 1
+                            lr |= 1 << v
+                if c0 > nl0:
+                    nl0 = c0
+                if c1 > nl1:
+                    nl1 = c1
+                continue
 
             if i.op == call and ref_type(a1) == RCALL:
                 lr &= ~retregs(a1, m2)
@@ -1375,6 +1497,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
     st = _DenseLive(
         tmp=tmp,
         mem=f.mem,
+        cold_sites=f.cold_sites,
         retregs=nn(t_.retregs),
         argregs=nn(t_.argregs),
         use_r=[0] * nblk,

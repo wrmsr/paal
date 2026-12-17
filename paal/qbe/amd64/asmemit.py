@@ -38,6 +38,8 @@ from ..asmemit import symbol_name
 from ..bits import bit
 from ..check import check
 from ..check import die
+from ..emit import ColdTramp
+from ..emit import plan_coldmaps
 from ..emit import stashbits
 from ..ops import JJF
 from ..ops import OXSEL
@@ -72,6 +74,7 @@ from ..types import kwide
 from ..types import ref_type
 from ..types import ref_val
 from ..types import req
+from ..types import rsval
 from ..types import rtype
 from ..util import Context
 from ..util import add_con
@@ -639,6 +642,96 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         except Exception:  # noqa: BLE001
             return None
 
+    def _emit_epilogue_asm(self, e: _E) -> None:
+        fn = e.fn
+        rbp = _reg(RBP, _SLONG)
+        rsp = _reg(RSP, _SLONG)
+        if fn.dynalloc:
+            self._emit('movq', rbp, rsp)
+            self._emit('subq', e.fsz + e.nclob * 8, rsp)
+
+        for r in reversed(AMD64_SYSV_RCLOB):
+            if fn.reg & bit(r):
+                itmp = Ins(0, 0, R, TMP(r), R)
+                self._emitf('popq %L0', itmp, e)
+
+        if e.fp == RBP:
+            self._emit('leave')
+
+        elif e.fsz:
+            self._emit('addq', e.fsz, rsp)
+
+        self._emit('ret')
+
+    def _emit_cold_tramp_asm(self, tr: ColdTramp, lbl: Label, e: _E) -> None:
+        fn = e.fn
+        check(e.fp == RBP)
+        rbp = _reg(RBP, _SLONG)
+        rsp = _reg(RSP, _SLONG)
+        rdi = Amd64Registers.RDI
+        edi = Amd64Registers.EDI
+        rsi = Amd64Registers.RSI
+        rdx = Amd64Registers.RDX
+        ecx = Amd64Registers.ECX
+        rax = Amd64Registers.RAX
+        eax = Amd64Registers.EAX
+        save_sz = (272 if tr.uses_fpr else 144) if tr.is_ret else (280 if tr.uses_fpr else 152)
+
+        self._asm.buffer.bind(lbl)
+        self._emit('subq', save_sz, rsp)
+        for r in range(1, 16):
+            self._emit('movq', _reg(r, _SLONG), Amd64Memory(rsp, None, 1, 8 * r))
+        if tr.uses_fpr:
+            for x in range(15):
+                self._emit('movsd', _FP_REGISTERS[x], Amd64Memory(rsp, None, 1, 8 * (XMM0 + x)))
+
+        c_ctx = fn.con[ref_val(tr.ctx)]
+        if tr.ctx_indirect:
+            check(c_ctx.type == CADDR)
+            self._emit('movq', Amd64Memory(RIP, None, 1, self._con(c_ctx)), rdi)
+        elif c_ctx.type == CADDR:
+            if c_ctx.sym.type == SEXT:
+                check(not c_ctx.bits)
+                got = SymbolRef(symbol_name(self._ctx, str_(self._ctx, c_ctx.sym.id)), 0, SymbolRefModifier.GOTPCREL)
+                self._emit('movq', Amd64Memory(RIP, None, 1, got), rdi)
+            else:
+                self._emit('leaq', Amd64Memory(RIP, None, 1, self._con(c_ctx)), rdi)
+        else:
+            check(c_ctx.type == CBITS)
+            if 0 <= c_ctx.bits <= 0xFFFFFFFF:
+                self._emit('movl', c_ctx.bits, edi)
+            else:
+                self._emit('movq', c_ctx.bits, rdi)
+
+        self._emit('movq', rbp, rsi)
+        self._emit('movq', rsp, rdx)
+        self._emit('movl', Amd64Memory(rsp, None, 1, save_sz - 8), ecx)
+
+        c_h = fn.con[ref_val(tr.handler)]
+        if tr.handler_indirect:
+            check(c_h.type == CADDR)
+            self._emit('callq', Amd64Memory(RIP, None, 1, self._con(c_h)))
+        elif c_h.type == CADDR:
+            v = self._con(c_h)
+            check(isinstance(v, SymbolRef))
+            v_sym = ta.cast(SymbolRef, v)
+            self._emit('callq', SymbolRef(v_sym.name, v_sym.addend, SymbolRefModifier.PLT))
+        else:
+            check(c_h.type == CBITS)
+            if 0 <= c_h.bits <= 0xFFFFFFFF:
+                self._emit('movl', c_h.bits, eax)
+            else:
+                self._emit('movq', c_h.bits, rax)
+            self._emit('callq', rax)
+
+        if tr.is_ret:
+            if not fn.dynalloc:
+                self._emit('addq', save_sz, rsp)
+            self._emit_epilogue_asm(e)
+        else:
+            self._emit('addq', save_sz, rsp)
+            self._emit('ret')
+
     def amd64_sysv_asmemitfn(self, fn: Fn) -> None:  # noqa: C901
         asm = self._asm
         e = _E(ta.cast(ta.TextIO, None), fn)
@@ -673,6 +766,19 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                 self._emitf('pushq %L0', itmp, e)
                 e.nclob += 1
 
+        tramp_of_site: dict[int, int] = {}
+        tramps: list[ColdTramp] = []
+        cm_labels: list[Label] = []
+        if fn.cold_sites:
+            tramp_of_site, tramps = plan_coldmaps(
+                self._ctx, fn, lambda ref: self._slot(ref, e), self._FPR_MASK,
+            )
+            cm_labels = [Label() for _ in tramps]
+            self._out.record_stackmaps(
+                fn.name,
+                {fn.cold_sites[sidx].site_id: tuple(fn.cold_sites[sidx].locs) for sidx in tramp_of_site},
+            )
+
         # The memo of what an Ins assembles to (asmemit.py). The key is the Ins - its op, its class, its refs: a
         # temporary's number, and of any other ref what `_ref_key` says - and that, the frame pointer and the textonly
         # option (the memo's flavor) are all `_emitins` reads to write its instructions. The one thing it writes that
@@ -688,10 +794,31 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
             buf.bind(self._label(b))
             run_data: bytearray | None = None
             for i in b.ins:
+                op_i = i.op
+                if op_i == O.coldmap:
+                    sidx = rsval(i.arg0)
+                    site = fn.cold_sites[sidx]
+                    tlbl = cm_labels[tramp_of_site[sidx]]
+                    if site.is_ret:
+                        self._emit('movl', site.site_id, Amd64Memory(rsp, None, 1, -8))
+                        asm.emit('jmp', tlbl)
+                    else:
+                        self._emit('movl', site.site_id, Amd64Memory(rsp, None, 1, -16))
+
+                        def _patch_call(
+                                pc: int,
+                                resolve: ta.Callable[[Label], int],
+                                _l: Label = tlbl,
+                        ) -> bytes:
+                            return encode_amd64('callq', (resolve(_l) - (pc + 5),))[0]
+
+                        buf.put_patch(5, _patch_call)
+                    run_data = None
+                    continue
+
                 to = i.to
                 a0 = i.arg0
                 a1 = i.arg1
-                op_i = i.op
                 cls_i = i.cls
                 if ((to | a0 | a1) >> 6) == 0:
                     key: ta.Hashable = (op_i << 21) | ((cls_i & 7) << 18) | (to << 12) | (a0 << 6) | a1
@@ -734,27 +861,15 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                 run_data = None
 
             lbl = True
+            if b.ins and b.ins[-1].op == O.coldmap and fn.cold_sites[rsval(b.ins[-1].arg0)].is_ret:
+                b = b.link
+                continue
             jt = b.jmp.type
             if jt == J.hlt:
                 self._emit('ud2')
 
             elif jt == J.ret0:
-                if fn.dynalloc:
-                    self._emit('movq', rbp, rsp)
-                    self._emit('subq', e.fsz + e.nclob * 8, rsp)
-
-                for r in reversed(AMD64_SYSV_RCLOB):
-                    if fn.reg & bit(r):
-                        itmp = Ins(0, 0, R, TMP(r), R)
-                        self._emitf('popq %L0', itmp, e)
-
-                if e.fp == RBP:
-                    self._emit('leave')
-
-                elif e.fsz:
-                    self._emit('addq', e.fsz, rsp)
-
-                self._emit('ret')
+                self._emit_epilogue_asm(e)
 
             elif jt == J.jmp:
                 if b.s1 is not b.link:
@@ -780,6 +895,9 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                     die(f'unhandled jump {jt}')
 
             b = b.link
+
+        for tr, tlbl in zip(tramps, cm_labels):
+            self._emit_cold_tramp_asm(tr, tlbl, e)
 
         self._ctx[self._sysv_id0] += fn.nblk
         self._out.end_function()

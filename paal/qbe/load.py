@@ -147,6 +147,7 @@ _MEMKIND: ta.Sequence[int] = tuple(
     _MBLIT1 if op == O.blit1 else
     _MBARRIER if op in (
         O.call,
+        O.coldmap,
         O.ldarl,
         O.stlrl,
         O.stlrb,

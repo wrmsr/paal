@@ -208,6 +208,18 @@ class RecordFieldSlot(PatchSlot):
     field: str
 
 
+@dc.dataclass(frozen=True, slots=True)
+class DeoptTableSlot(PatchSlot):
+    """Address of the part's freshly materialized `_rt.RawWords` HIR deopt mini-VM table."""
+
+
+@dc.dataclass(frozen=True, slots=True)
+class RawU64Slot(PatchSlot):
+    """Process-independent 64-bit immediate word stored in a `DeoptTableSpec.const_slots` entry."""
+
+    value: int
+
+
 ##
 # Per-artifact runtime allocation specs & reloc metadata
 
@@ -273,6 +285,18 @@ class Arm64RelocSpec:
 
 
 @dc.dataclass(frozen=True, slots=True)
+class DeoptTableSpec:
+    """Relocatable HIR deopt mini-VM table (`consts[]` resolved via `PatchSlot`, `sites`/`locs`/`code` verbatim)."""
+
+    const_slots: tuple[PatchSlot, ...]
+    n_sites: int
+    n_locs: int
+    sites_bytes: bytes
+    locs_bytes: bytes
+    code_bytes: bytes
+
+
+@dc.dataclass(frozen=True, slots=True)
 class HirMetadataSpec:
     """`HirEngine` metadata fields restored verbatim onto the attached code state."""
 
@@ -316,6 +340,7 @@ class FramelessPart:
     dep_types: tuple[DepTypeSpec, ...]
     dep_funcs: tuple[DepFuncSpec, ...]
     subtype_tables: tuple[SubtypeTableSpec, ...] = ()
+    deopt_table: DeoptTableSpec | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -343,6 +368,7 @@ class CachedArtifact:
     subtype_tables: tuple[SubtypeTableSpec, ...] = ()
     unboxed: FramelessPart | None = None
     unboxed_sig: int = 0
+    deopt_table: DeoptTableSpec | None = None
 
 
 ##
@@ -369,6 +395,7 @@ _DC_CLASSES: tuple[type, ...] = (
     DepFuncSpec,
     RecordSpec,
     Arm64RelocSpec,
+    DeoptTableSpec,
     HirMetadataSpec,
     FramelessPart,
     CachedArtifact,
@@ -413,6 +440,8 @@ _DC_CLASSES: tuple[type, ...] = (
     BodyCellSlot,
     DepSetSlot,
     RecordFieldSlot,
+    DeoptTableSlot,
+    RawU64Slot,
     # ValidationRecord subclasses
     RuntimeSetupCheck,
     TypeCheck,

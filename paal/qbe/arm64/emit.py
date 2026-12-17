@@ -12,9 +12,11 @@ from ..bits import MASK64
 from ..bits import bit
 from ..check import check
 from ..check import die
+from ..emit import ColdTramp
 from ..emit import elf_emitfnfin
 from ..emit import emitdbgloc
 from ..emit import emitfnlnk
+from ..emit import plan_coldmaps
 from ..load import loadsz
 from ..load import storesz
 from ..ops import JJF
@@ -87,6 +89,7 @@ from .isel import arm64_logimm
 from .pair import XZR_REG
 from .pair import MemPair
 from .pair import pair_block
+from .types import IP0
 from .types import IP1
 from .types import LR
 from .types import R0
@@ -548,6 +551,11 @@ class _Arm64Emitfn:
     class _cas0(ContextKey[int]):  # noqa
         _default = 0
 
+    class _cm0(ContextKey[int]):  # noqa
+        _default = 0
+
+    _FPR_MASK = (1 << (V30 + 1)) - (1 << V0)
+
     def _can_use_pool(self, fn: Fn) -> bool:
         """
         Enable per-function PC-relative 64-bit literal pools in `.text` for self-contained JIT code (`textonly`),
@@ -562,7 +570,7 @@ class _Arm64Emitfn:
             nins += len(b.ins)
             b = b.link
 
-        return nins * 16 + fn.nblk * 40 + len(fn.con) * 8 < 900_000
+        return nins * 16 + fn.nblk * 40 + len(fn.con) * 8 + len(fn.cold_sites) * 200 < 900_000
 
     def _loadcon(self, c: Con, r: int, k: int, e: _E) -> None:
         w = kwide(k)
@@ -916,6 +924,97 @@ class _Arm64Emitfn:
         dist = max(abs(b_start - t_start), abs(b_end - t_start))
         return dist < 28000
 
+    def _emit_epilogue(self, e: _E, omit_fp: bool, rclob_plan: list[tuple[str, int, int, int]]) -> None:
+        if not omit_fp:
+            for kind, a, b_arg, off in rclob_plan:
+                if kind == 'pair':
+                    rk = KD if a >= V0 else KL
+                    e.f.write(f'\tldp\t{_rname(a, rk)}, {_rname(b_arg, rk)}, [x29, #{off}]\n')
+                else:
+                    i = Ins(O.load, KD if a >= V0 else KL, TMP(a), SLOT(b_arg), R)
+                    self._emitins(i, e)
+
+            if e.fn.dynalloc:
+                e.f.write('\tmov sp, x29\n')
+            o = e.frame + 16
+            if e.fn.vararg and not self._ctx.T.apple:
+                o += 192
+
+            if o <= 504:
+                e.f.write(f'\tldp\tx29, x30, [sp], {o}\n')
+
+            elif o - 16 <= 4095:
+                e.f.write(f'\tldp\tx29, x30, [sp], 16\n\tadd\tsp, sp, #{o - 16}\n')
+
+            elif o - 16 <= 65535:
+                e.f.write(f'\tldp\tx29, x30, [sp], 16\n\tmov\tx16, #{o - 16}\n\tadd\tsp, sp, x16\n')
+
+            else:
+                e.f.write(
+                    f'\tldp\tx29, x30, [sp], 16\n'
+                    f'\tmov\tx16, #{(o - 16) & 0xFFFF}\n'
+                    f'\tmovk\tx16, #{(o - 16) >> 16}, lsl #16\n'
+                    f'\tadd\tsp, sp, x16\n',
+                )
+
+        e.f.write('\tret\n')
+
+    def _emit_cold_tramp(
+            self,
+            tr: ColdTramp,
+            cm_lbl: str,
+            e: _E,
+            omit_fp: bool,
+            rclob_plan: list[tuple[str, int, int, int]],
+    ) -> None:
+        fn = e.fn
+        check(not omit_fp)
+        save_sz = 512 if tr.uses_fpr else 256
+        e.f.write(f'{cm_lbl}:\n')
+        e.f.write(f'\tsub\tsp, sp, #{save_sz}\n')
+        for k in range(15):
+            e.f.write(f'\tstp\tx{2 * k}, x{2 * k + 1}, [sp, #{8 * (1 + 2 * k)}]\n')
+        e.f.write('\tstr\tx30, [sp, #248]\n')
+        if tr.uses_fpr:
+            for k in range(15):
+                e.f.write(f'\tstp\td{2 * k}, d{2 * k + 1}, [sp, #{8 * (V0 + 2 * k)}]\n')
+            e.f.write('\tstr\td30, [sp, #504]\n')
+
+        e.f.write('\tmov\tx1, x29\n')
+        e.f.write('\tadd\tx2, sp, #0\n')
+        e.f.write('\tmov\tw3, w17\n')
+
+        c_ctx = fn.con[ref_val(tr.ctx)]
+        if tr.ctx_indirect:
+            check(c_ctx.type == CADDR)
+            self._loadaddr(c_ctx, 'x0', e)
+            e.f.write('\tldr\tx0, [x0]\n')
+        else:
+            self._loadcon(c_ctx, R0, KL, e)
+
+        c_h = fn.con[ref_val(tr.handler)]
+        if tr.handler_indirect:
+            check(c_h.type == CADDR)
+            self._loadaddr(c_h, 'x16', e)
+            e.f.write('\tldr\tx16, [x16]\n\tblr\tx16\n')
+        elif c_h.type == CADDR:
+            if (c_h.sym.type & STHR) or c_h.bits:
+                die('invalid coldmap handler')
+            l = str_(self._ctx, c_h.sym.id)
+            p = '' if l.startswith('"') else self._ctx.T.assym
+            e.f.write(f'\tbl\t{p}{l}\n')
+        else:
+            check(c_h.type == CBITS)
+            self._loadcon(c_h, IP0, KL, e)
+            e.f.write('\tblr\tx16\n')
+
+        if tr.is_ret:
+            if not fn.dynalloc:
+                e.f.write(f'\tadd\tsp, sp, #{save_sz}\n')
+            self._emit_epilogue(e, omit_fp, rclob_plan)
+        else:
+            e.f.write(f'\tldr\tx30, [sp, #248]\n\tadd\tsp, sp, #{save_sz}\n\tret\n')
+
     def arm64_emitfn(self, fn: Fn, out: ta.TextIO) -> None:  # noqa: C901
         e = _E(out, fn)
         e.use_pool = self._can_use_pool(fn)
@@ -961,6 +1060,14 @@ class _Arm64Emitfn:
                     i = Ins(O.stored if a >= V0 else O.storel, 0, R, TMP(a), SLOT(b_arg))
                     self._emitins(i, e)
 
+        tramp_of_site: dict[int, int] = {}
+        tramps: list[ColdTramp] = []
+        cm0 = self._ctx[self._cm0]
+        if fn.cold_sites:
+            tramp_of_site, tramps = plan_coldmaps(
+                self._ctx, fn, lambda ref: self._slot(ref, e), self._FPR_MASK,
+            )
+
         lbl = False
         b: Blk | None = e.fn.start
         while b is not None:
@@ -978,48 +1085,29 @@ class _Arm64Emitfn:
                     bname = _rname(item.base, KL)
                     mem = f'[{bname}]' if item.off == 0 else f'[{bname}, #{item.off}]'
                     e.f.write(f'\t{mnem}\t{rn1}, {rn2}, {mem}\n')
+                elif item.op == O.coldmap:
+                    sidx = rsval(item.arg0)
+                    site = fn.cold_sites[sidx]
+                    sid = site.site_id & 0xFFFFFFFF
+                    if sid <= 0xFFFF:
+                        e.f.write(f'\tmov\tw17, #{sid}\n')
+                    else:
+                        e.f.write(f'\tmovz\tw17, #{sid & 0xFFFF}\n\tmovk\tw17, #{hex(sid >> 16)}, lsl #16\n')
+                    cm_lbl = f'{self._ctx.T.asloc}cm{cm0 + tramp_of_site[sidx]}'
+                    e.f.write(f'\t{"b" if site.is_ret else "bl"}\t{cm_lbl}\n')
                 else:
                     self._emitins(item.copy(), e)
 
             lbl = True
+            if b.ins and b.ins[-1].op == O.coldmap and fn.cold_sites[rsval(b.ins[-1].arg0)].is_ret:
+                b = b.link
+                continue
             jt = b.jmp.type
             if jt == J.hlt:
                 e.f.write('\tbrk\t#1000\n')
 
             elif jt == J.ret0:
-                if not omit_fp:
-                    for kind, a, b_arg, off in rclob_plan:
-                        if kind == 'pair':
-                            rk = KD if a >= V0 else KL
-                            e.f.write(f'\tldp\t{_rname(a, rk)}, {_rname(b_arg, rk)}, [x29, #{off}]\n')
-                        else:
-                            i = Ins(O.load, KD if a >= V0 else KL, TMP(a), SLOT(b_arg), R)
-                            self._emitins(i, e)
-
-                    if e.fn.dynalloc:
-                        e.f.write('\tmov sp, x29\n')
-                    o = e.frame + 16
-                    if e.fn.vararg and not self._ctx.T.apple:
-                        o += 192
-
-                    if o <= 504:
-                        e.f.write(f'\tldp\tx29, x30, [sp], {o}\n')
-
-                    elif o - 16 <= 4095:
-                        e.f.write(f'\tldp\tx29, x30, [sp], 16\n\tadd\tsp, sp, #{o - 16}\n')
-
-                    elif o - 16 <= 65535:
-                        e.f.write(f'\tldp\tx29, x30, [sp], 16\n\tmov\tx16, #{o - 16}\n\tadd\tsp, sp, x16\n')
-
-                    else:
-                        e.f.write(
-                            f'\tldp\tx29, x30, [sp], 16\n'
-                            f'\tmov\tx16, #{(o - 16) & 0xFFFF}\n'
-                            f'\tmovk\tx16, #{(o - 16) >> 16}, lsl #16\n'
-                            f'\tadd\tsp, sp, x16\n',
-                        )
-
-                e.f.write('\tret\n')
+                self._emit_epilogue(e, omit_fp, rclob_plan)
 
             elif jt == J.jmp:
                 if b.s1 is not b.link:
@@ -1083,6 +1171,11 @@ class _Arm64Emitfn:
                     lbl = False
 
             b = b.link
+
+        if tramps:
+            for tr in tramps:
+                self._emit_cold_tramp(tr, f'{self._ctx.T.asloc}cm{cm0 + tr.tid}', e, omit_fp, rclob_plan)
+            self._ctx[self._cm0] = cm0 + len(tramps)
 
         self._ctx[self._id0] += e.fn.nblk
         if e.pool_order:

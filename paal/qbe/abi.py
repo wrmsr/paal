@@ -21,8 +21,10 @@ ACALL = 1
 AVASTART = 2
 AVAARG = 3
 AARG = 4  # an argument: lowered with the call it belongs to
+ACOLDMAP = 5  # generic cold stackmap exit / call
 ABI_KIND: ta.Sequence[int] = tuple(
     ACALL if op == O.call else
+    ACOLDMAP if op == O.coldmap else
     AVASTART if op == O.vastart else
     AVAARG if op == O.vaarg else
     AARG if is_arg(op) else

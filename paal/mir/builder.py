@@ -13,6 +13,8 @@ from .nodes import Block
 from .nodes import Call
 from .nodes import CasB
 from .nodes import Cmp
+from .nodes import ColdCall
+from .nodes import ColdExit
 from .nodes import Comment
 from .nodes import Const
 from .nodes import Conv
@@ -35,6 +37,7 @@ from .nodes import Shr
 from .nodes import Store
 from .nodes import Sub
 from .nodes import Temp
+from .nodes import Term
 from .nodes import Ty
 from .nodes import Udiv
 from .nodes import Urem
@@ -341,10 +344,70 @@ class FunctionBuilder:
         ))
         return d
 
+    def cold_call(
+            self,
+            site_id: int,
+            handler: int,
+            ctx: int,
+            vals: ta.Sequence[Value | int],
+            *,
+            has_result: bool = True,
+            handler_sym: str | None = None,
+            handler_off: int = 0,
+            handler_indirect: bool = False,
+            ctx_sym: str | None = None,
+            ctx_off: int = 0,
+            ctx_indirect: bool = False,
+    ) -> Temp | None:
+        d = self.tmp() if has_result else None
+        self._emit(self._arena.alloc(
+            ColdCall,
+            d,
+            site_id,
+            handler,
+            ctx,
+            tuple(self._as_value(v) for v in vals),
+            handler_sym,
+            handler_off,
+            handler_indirect,
+            ctx_sym,
+            ctx_off,
+            ctx_indirect,
+        ))
+        return d
+
     # terminators
 
     def ret(self, val: Value | int | None = None) -> None:
         self._term(self._arena.alloc(Ret, self._as_value(val) if val is not None else None))
+
+    def cold_exit(
+            self,
+            site_id: int,
+            handler: int,
+            ctx: int,
+            vals: ta.Sequence[Value | int],
+            *,
+            handler_sym: str | None = None,
+            handler_off: int = 0,
+            handler_indirect: bool = False,
+            ctx_sym: str | None = None,
+            ctx_off: int = 0,
+            ctx_indirect: bool = False,
+    ) -> None:
+        self._term(self._arena.alloc(
+            ColdExit,
+            site_id,
+            handler,
+            ctx,
+            tuple(self._as_value(v) for v in vals),
+            handler_sym,
+            handler_off,
+            handler_indirect,
+            ctx_sym,
+            ctx_off,
+            ctx_indirect,
+        ))
 
     def jmp(self, target: str) -> None:
         self._term(self._arena.alloc(Jmp, target))
@@ -357,7 +420,7 @@ class FunctionBuilder:
         # 32 bits happen to be zero (a 4 GiB-aligned object) would read as NULL. Pointers get a full 64-bit compare.
         self.jnz(self.cmp('cnel', ptr, 0, ty=Ty.W), if_nonnull, if_null)
 
-    def _term(self, term: Ret | Jmp | Jnz) -> None:
+    def _term(self, term: Term) -> None:
         if self._cur is None:
             raise RuntimeError('no current block')
         if self._cur.term is not None:

@@ -56,6 +56,7 @@ from .types import kwide
 from .types import ref_type
 from .types import ref_val
 from .types import req
+from .types import rsval
 from .types import rtype
 from .util import Context
 from .util import argcls
@@ -250,6 +251,14 @@ class _Gvn:
 
         elif utype == UINS:
             i = ta.cast(Ins, nn(uobj))
+            if i.op == O.coldmap:
+                svals = fn.cold_sites[rsval(i.arg0)].vals
+                for vi in range(len(svals)):
+                    if svals[vi] == r1:
+                        svals[vi] = r2
+                if t2 is not None:
+                    add_use(fn, t2, UINS, b, ins=i)
+                return
             if i.arg0 == r1:
                 i.arg0 = r2
             if i.arg1 == r1:

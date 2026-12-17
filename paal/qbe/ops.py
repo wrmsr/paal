@@ -194,6 +194,7 @@ class O(enum.IntEnum):
     sqrtd = enum.auto()
     retaddr = enum.auto()
     xcasb = enum.auto()  # post-isel lowered form (amd64 lock cmpxchgb / arm64 nonzero-desired LL/SC)
+    coldmap = enum.auto()  # generic cold stackmap exit / call (arg0 = INT(cold_site_idx), arg1 = R | RCALL)
 
 
 NOP = len(O)  # qbe NOp
@@ -446,6 +447,7 @@ PAAL_OPS: tuple[OpRow, ...] = (
     ('sqrtd', 'eeedxxxx', '0000000000', (0, 0, 1), 0),
     ('retaddr', 'exeeexee', '0000000001', (0, 0, 1), 0),
     ('xcasb', 'meeeweee', '0000000001', (0, 1, 0), 0),
+    ('coldmap', 'eeeeeeee', '0000000001', (0, 0, 0), 0),
 )
 
 ALL_OPS: tuple[OpRow, ...] = OPS + PAAL_OPS

@@ -41,6 +41,7 @@ if ta.TYPE_CHECKING:
 class TextStageResult(ta.NamedTuple):
     data: bytes          # the .text bytes, no relocations
     asm: str | None      # the assembly text, when asked for (diagnostics)
+    stackmaps: dict[int, tuple[tuple[int, int, int], ...]] | None = None
 
 
 def module_code(module: Module) -> bytes:
@@ -81,9 +82,14 @@ def run_text_stage_in_process(
     from .backend import qbe_to_asm  # noqa: PLC0415
     from .backend import qbe_to_code  # noqa: PLC0415
 
+    smaps: dict[int, ta.Any] = {}
     if want_asm:
-        return assemble_asm(qbe_to_asm(il, arch, comments=comments, fast=fast), arch, want_asm=True)
-    return TextStageResult(qbe_to_code(il, arch, fast=fast), None)
+        res = assemble_asm(qbe_to_asm(il, arch, comments=comments, fast=fast, stackmaps_out=smaps), arch, want_asm=True)
+        packed = {sid: tuple((l.kind, l.val, l.cls) for l in locs) for sid, locs in smaps.items()} if smaps else None
+        return TextStageResult(res.data, res.asm, packed)
+    data = qbe_to_code(il, arch, fast=fast, stackmaps_out=smaps)
+    packed = {sid: tuple((l.kind, l.val, l.cls) for l in locs) for sid, locs in smaps.items()} if smaps else None
+    return TextStageResult(data, None, packed)
 
 
 class TextStage(ta.Protocol):
@@ -181,7 +187,7 @@ class WorkerTextStage:
             # the stage itself refused this IL (the same error the in-process stage would raise): raise it here, in the
             # compile thread, as the in-process stage would - the worker lives on
             raise RuntimeError(f'text stage (worker): {reply[1]}')
-        return TextStageResult(reply[1], reply[2])
+        return TextStageResult(reply[1], reply[2], reply[3] if len(reply) > 3 else None)
 
     def close(self) -> None:
         proc, self._proc = self._proc, None
@@ -236,7 +242,7 @@ def worker_main(inp: ta.BinaryIO, out: ta.BinaryIO) -> None:
             fast = False
         try:
             res = run_text_stage_in_process(il, arch, comments=comments, want_asm=want_asm, fast=fast)
-            reply: tuple = ('ok', res.data, res.asm)
+            reply: tuple = ('ok', res.data, res.asm, res.stackmaps) if res.stackmaps else ('ok', res.data, res.asm)
         except Exception as e:  # noqa: BLE001
             buf = io.StringIO()
             buf.write(f'{type(e).__name__}: {e}')

@@ -92,6 +92,8 @@ TRBRACE = NOP + 49
 TNL = NOP + 50
 TDOTS = NOP + 51
 TEOF = NOP + 52
+TCOLDMAP = NOP + 53
+TCOLDEXIT = NOP + 54
 
 
 def _build_kwmap() -> dict[str, int]:
@@ -110,6 +112,8 @@ def _build_kwmap() -> dict[str, int]:
         'jnz': TJNZ,
         'ret': TRET,
         'hlt': THLT,
+        'coldmap': TCOLDMAP,
+        'coldexit': TCOLDEXIT,
         'export': TEXPORT,
         'thread': TTHREAD,
         'extern': TEXTERN,
@@ -532,6 +536,47 @@ class Parser:
         self.expect(TRPAREN)
         return args
 
+    def _cold_target(self) -> il.ColdTarget:
+        t = self._peek()
+        indirect = False
+        if t == TLOADL:
+            self._next()
+            indirect = True
+            t = self._peek()
+        if t == TGLO:
+            self._next()
+            name = self._str
+            off = 0
+            if self._peek() == TPLUS:
+                self._next()
+                self.expect(TINT)
+                off = self._num
+            return il.ColdTarget(il.SymRef(name, off), indirect=indirect)
+        if not indirect and t == TINT:
+            self._next()
+            return il.ColdTarget(il.Int(self._num), indirect=False)
+        return self.err('invalid coldmap target specifier')
+
+    def _cold_map(self, *, is_ret: bool, dst: il.Def | None, loc: int) -> il.ColdMap:
+        self.expect(TINT)
+        site_id = self._num
+        self.expect(TCOMMA)
+        handler = self._cold_target()
+        self.expect(TCOMMA)
+        ctx = self._cold_target()
+        self.expect(TLPAREN)
+        vals: list[il.Operand] = []
+        if self._peek() != TRPAREN:
+            while True:
+                if (r := self._ref()) is None:
+                    self.err('invalid coldmap value operand')
+                vals.append(r)
+                if self._peek() == TRPAREN:
+                    break
+                self.expect(TCOMMA)
+        self.expect(TRPAREN)
+        return il.ColdMap(site_id, handler, ctx, tuple(vals), is_ret=is_ret, dst=dst, loc=loc)
+
     def _line(self) -> bool:
         """One statement of a function body to the sink (parse.c's parseline); True at the closing brace."""
 
@@ -588,6 +633,16 @@ class Parser:
             self.expect(TNL)
             return False
 
+        elif t == TCOLDEXIT:
+            sink(self._cold_map(is_ret=True, dst=None, loc=loc))
+            self.expect(TNL)
+            return False
+
+        elif t == TCOLDMAP:
+            sink(self._cold_map(is_ret=False, dst=None, loc=loc))
+            self.expect(TNL)
+            return False
+
         elif t == O.dbgloc:
             self.expect(TINT)
             line = self._num
@@ -611,6 +666,11 @@ class Parser:
             if (fn := self._ref()) is None:
                 self.err('invalid call target')
             sink(il.Call(fn, tuple(self._args()), dst, loc=loc))
+            self.expect(TNL)
+            return False
+
+        if op == TCOLDMAP:
+            sink(self._cold_map(is_ret=False, dst=dst, loc=loc))
             self.expect(TNL)
             return False
 

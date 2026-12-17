@@ -154,7 +154,7 @@ class Context:
         #     function per temp - linear instead of quadratic on SSA-form input. The output is equivalent but not
         #     byte-identical to upstream's (upstream renames those temps, which shifts register allocation tie-breaks),
         #     which is why it is opt-in.
-        self.options: dict[str, bool] = {
+        self.options: dict[str, ta.Any] = {
             'ssa_input': False,
             # an extension for diagnostics: keep the IL's `#` comments, each on the block it appears in, and write them
             # after that block's label in the asm. They never enter the IR - no pass sees them - so the code is the same

@@ -12,6 +12,10 @@ from .bits import MASK64
 from .check import check
 from .check import die
 from .check import err
+from .ops import O
+from .types import CADDR
+from .types import CBITS
+from .types import CUNDEF
 from .types import DB
 from .types import DEND
 from .types import DH
@@ -19,10 +23,26 @@ from .types import DL
 from .types import DSTART
 from .types import DW
 from .types import DZ
+from .types import KL
+from .types import LOC_CONST
+from .types import LOC_REG
+from .types import LOC_SLOT
+from .types import LOC_SLOT_ADDR
+from .types import LOC_UNDEF
+from .types import RCON
+from .types import RSLOT
+from .types import RTMP
 from .types import Dat
+from .types import Fn
 from .types import Lnk
+from .types import Ref
+from .types import StackMapLoc
 from .types import bits_to_f32
 from .types import bits_to_f64
+from .types import is_reg
+from .types import ref_type
+from .types import ref_val
+from .types import rsval
 from .util import Context
 from .util import ContextKey
 from .util import intern
@@ -247,3 +267,111 @@ def emitdbgloc(ctx: Context, line: int, col: int, f: ta.TextIO) -> None:
         f.write(f'\t.loc {ctx[_curfile]} {line} {col}\n')
     else:
         f.write(f'\t.loc {ctx[_curfile]} {line}\n')
+
+
+##
+# Generic `O.coldmap` stackmap finalization & trampoline grouping (not in C).
+
+
+@dc.dataclass(slots=True)
+class ColdTramp:
+    tid: int
+    is_ret: bool
+    handler: Ref
+    handler_indirect: bool
+    ctx: Ref
+    ctx_indirect: bool
+    uses_fpr: bool = False
+
+
+def _cold_con_key(fn: Fn, ref: Ref) -> tuple[int, int, int, int]:
+    c = fn.con[ref_val(ref)]
+    if c.type == CADDR:
+        return (c.type, c.sym.id, c.sym.type, c.bits)
+    return (c.type, 0, 0, c.bits)
+
+
+def plan_coldmaps(
+        ctx: Context,
+        fn: Fn,
+        slot_fn: ta.Callable[[Ref], int],
+        fpr_mask: int,
+) -> tuple[dict[int, int], list[ColdTramp]]:
+    """
+    Finalize physical `StackMapLoc`s for every reachable `O.coldmap` in `fn`, report them to any
+    `ctx.options['stackmap_sink']`, and group sites into shared per-target trampolines.
+    """
+
+    sink = ctx.options.get('stackmap_sink')
+    tramp_of_site: dict[int, int] = {}
+    key_to_tid: dict[tuple[ta.Any, ...], int] = {}
+    tramps: list[ColdTramp] = []
+
+    b = fn.start
+    while b is not None:
+        for i in b.ins:
+            if i.op != O.coldmap:
+                continue
+            sidx = rsval(i.arg0)
+            site = fn.cold_sites[sidx]
+            if sidx not in tramp_of_site:
+                nvals = len(site.vals)
+                vcls = site.val_cls if len(site.val_cls) == nvals else [KL] * nvals
+                locs: list[StackMapLoc] = []
+                for vi in range(nvals):
+                    vr = site.vals[vi]
+                    cls = vcls[vi]
+                    rt = ref_type(vr)
+                    if rt == RTMP:
+                        rv = ref_val(vr)
+                        if rv == 0:
+                            locs.append(StackMapLoc(LOC_UNDEF, 0, cls))
+                        else:
+                            check(is_reg(vr))
+                            locs.append(StackMapLoc(LOC_REG, rv, cls))
+                    elif rt == RSLOT:
+                        kind = (
+                            LOC_SLOT_ADDR
+                            if (vi < len(site.val_is_addr) and site.val_is_addr[vi])
+                            else LOC_SLOT
+                        )
+                        locs.append(StackMapLoc(kind, slot_fn(vr), cls))
+                    elif rt == RCON:
+                        c = fn.con[ref_val(vr)]
+                        if c.type == CBITS:
+                            locs.append(StackMapLoc(LOC_CONST, c.bits & MASK64, cls))
+                        elif c.type == CUNDEF:
+                            locs.append(StackMapLoc(LOC_UNDEF, 0, cls))
+                        else:
+                            err(ctx, 'coldmap observed value cannot be a symbol address')
+                    else:
+                        die('unexpected coldmap value ref')
+                site.locs = locs
+                if sink is not None:
+                    sink(fn.name, site.site_id, tuple(locs))
+
+                tkey = (
+                    site.is_ret,
+                    _cold_con_key(fn, site.handler),
+                    site.handler_indirect,
+                    _cold_con_key(fn, site.ctx),
+                    site.ctx_indirect,
+                )
+                tid = key_to_tid.get(tkey)
+                if tid is None:
+                    tid = len(tramps)
+                    key_to_tid[tkey] = tid
+                    tramps.append(ColdTramp(
+                        tid=tid,
+                        is_ret=site.is_ret,
+                        handler=site.handler,
+                        handler_indirect=site.handler_indirect,
+                        ctx=site.ctx,
+                        ctx_indirect=site.ctx_indirect,
+                    ))
+                if site.live_regs & fpr_mask:
+                    tramps[tid].uses_fpr = True
+                tramp_of_site[sidx] = tid
+        b = b.link
+
+    return tramp_of_site, tramps

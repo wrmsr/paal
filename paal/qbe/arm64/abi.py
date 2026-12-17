@@ -10,6 +10,7 @@ import sys
 from .. import dump
 from ..abi import ABI_KIND
 from ..abi import ACALL
+from ..abi import ACOLDMAP
 from ..abi import AVAARG
 from ..abi import AVASTART
 from ..abi import AXXX
@@ -53,6 +54,7 @@ from ..types import kbase
 from ..types import kwide
 from ..types import ref_val
 from ..types import req
+from ..types import rsval
 from ..types import rtype
 from ..util import Context
 from ..util import emit
@@ -801,6 +803,14 @@ class _Arm64Abi:
                         i0 -= 1
                     self._selcall(fn, bins, i0, idx, il)
                     idx = i0
+
+                elif kind == ACOLDMAP:
+                    site = fn.cold_sites[rsval(i.arg0)]
+                    if site.is_ret:
+                        emit(ctx, O.coldmap, KL, R, i.arg0, R)
+                    else:
+                        emit(ctx, O.copy, KL, i.to, TMP(R0), R)
+                        emit(ctx, O.coldmap, KL, R, i.arg0, CALL(1))
 
                 elif kind == AVASTART:
                     if ctx.T.apple:

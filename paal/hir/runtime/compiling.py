@@ -155,6 +155,9 @@ class Generated:
     unboxed_keepalive: ta.Any = ()
     # callee state addresses whose unboxed-int readiness was unsettled at compile time
     ub_wait_states: tuple[int, ...] = ()
+    # read-only flat deopt mini-VM table (`_rt.RawWords`) + total deopt table bytes across normal/fl/ub
+    deopt_table: ta.Any = None
+    deopt_table_bytes: int = 0
 
 
 def plan_calls(
@@ -538,10 +541,17 @@ def generate(
             generic = sum(1 for op in ops if isinstance(op, Generic))
             if abort_cb is not None:
                 abort_cb()
-            normal_machine = assemble(mir, tgt.arch, fast=not tier.speculates, check_abort=abort_cb)
+            normal_smaps: dict[int, ta.Any] = {}
+            normal_machine = assemble(
+                mir, tgt.arch, fast=not tier.speculates, check_abort=abort_cb, stackmaps_out=normal_smaps,
+            )
+            if lowerer.deopt_table.has_sites:
+                lowerer.deopt_table.patch_locs(normal_smaps)
         finally:
             mir.dispose()
             ir.dispose()
+        deopt_table_rw = lowerer.deopt_table.keepalive
+        deopt_table_bytes = lowerer.deopt_table.table_bytes
         fl_machine: bytes | None = None
         fl_keep: ta.Any = ()
         coro_start = None
@@ -607,15 +617,20 @@ def generate(
 
                 if fl_ir is not None:
                     fl_mir = legalize(fl_ir, helpers, inline_refcounts=inline_rc)
+                    fl_smaps: dict[int, ta.Any] = {}
                     try:
-                        fl_machine = assemble(fl_mir, tgt.arch, check_abort=abort_cb)
+                        fl_machine = assemble(fl_mir, tgt.arch, check_abort=abort_cb, stackmaps_out=fl_smaps)
                     except QbeDieError:
                         fl_machine = None
                     finally:
                         fl_mir.dispose()
                         fl_ir.dispose()
                     if fl_machine is not None:
-                        fl_parts = [x for x in (fl_cells, fl_words, fl_deps) if x is not None]
+                        if fl_lowerer.deopt_table.has_sites:
+                            fl_lowerer.deopt_table.patch_locs(fl_smaps)
+                            deopt_table_bytes += fl_lowerer.deopt_table.table_bytes
+                        fl_deopt_rw = fl_lowerer.deopt_table.keepalive
+                        fl_parts = [x for x in (fl_cells, fl_words, fl_deps, fl_deopt_rw) if x is not None]
                         fl_keep = tuple(fl_parts) if len(fl_parts) > 1 else (fl_parts[0] if fl_parts else ())
                         if fl_deferred_tuples:
                             lowerer.deferred_tuples.extend(fl_deferred_tuples)
@@ -659,8 +674,9 @@ def generate(
 
                         if ub_ir is not None:
                             ub_mir = legalize(ub_ir, helpers, inline_refcounts=inline_rc)
+                            ub_smaps: dict[int, ta.Any] = {}
                             try:
-                                ub_machine = assemble(ub_mir, tgt.arch, check_abort=abort_cb)
+                                ub_machine = assemble(ub_mir, tgt.arch, check_abort=abort_cb, stackmaps_out=ub_smaps)
                             except QbeDieError:
                                 ub_machine = None
                             finally:
@@ -668,7 +684,11 @@ def generate(
                                 ub_ir.dispose()
                             if ub_machine is not None:
                                 ub_sig = cand_ub_sig
-                                ub_parts = [x for x in (ub_cells, ub_words, ub_deps) if x is not None]
+                                if ub_lowerer.deopt_table.has_sites:
+                                    ub_lowerer.deopt_table.patch_locs(ub_smaps)
+                                    deopt_table_bytes += ub_lowerer.deopt_table.table_bytes
+                                ub_deopt_rw = ub_lowerer.deopt_table.keepalive
+                                ub_parts = [x for x in (ub_cells, ub_words, ub_deps, ub_deopt_rw) if x is not None]
                                 ub_keep = tuple(ub_parts) if len(ub_parts) > 1 else (ub_parts[0] if ub_parts else ())
                                 if ub_deferred_tuples:
                                     lowerer.deferred_tuples.extend(ub_deferred_tuples)
@@ -681,7 +701,8 @@ def generate(
             fl_machine, fl_keep,
             tuple(lowerer.deferred_tuples) if lowerer.deferred_tuples else (),
             fl_wait_states,
-            ub_machine, ub_sig, ub_keep, ub_wait_states)
+            ub_machine, ub_sig, ub_keep, ub_wait_states,
+            deopt_table_rw, deopt_table_bytes)
     except BaseException:
         _dispose_graph(graph)
         raise
@@ -735,6 +756,8 @@ def warm_compiler(
                     from ...mir.tsan import tsan_addrs as _tsan_addrs  # noqa: PLC0415
                     from ...symbols import _get_resolve_stub  # noqa: PLC0415
                     from ..lifting.calls import _ensure_abc_setup  # noqa: PLC0415
+                    from ..lowering import deoptemit as _deoptemit  # noqa: F401, PLC0415
+                    from ..lowering import deoptvm as _deoptvm  # noqa: F401, PLC0415
                     from ..lowering.calls import _ensure_partial_setup  # noqa: PLC0415
                     from ..lowering.corerules import default_lower_table as _default_lower_table  # noqa: PLC0415
                     from ..passes.escape.fusions import default_set_fusions as _default_set_fusions  # noqa: PLC0415
@@ -929,7 +952,9 @@ def compile_code(
         mem.write(ub_off, gen.unboxed_machine)
 
     mem.make_executable()
-    code_bytes = len(gen.machine)
+    code_bytes = total_sz
+    fl_code_bytes = len(gen.frameless_machine) if gen.frameless_machine is not None else 0
+    ub_code_bytes = len(gen.unboxed_machine) if gen.unboxed_machine is not None else 0
     typed_n = gen.typed
     generic_n = gen.generic
     leaves_n = gen.leaves
@@ -940,6 +965,8 @@ def compile_code(
     fl_keep = gen.frameless_keepalive
     ub_sig = gen.unboxed_sig
     ub_keep = gen.unboxed_keepalive
+    deopt_table = gen.deopt_table
+    deopt_table_bytes = gen.deopt_table_bytes
     held_back = gen.graph.held_back
     has_loop = any(b.loop for b in gen.graph.blocks)
     observed = gen.graph.observed
@@ -1054,6 +1081,9 @@ def compile_code(
     md['records_into'] = made.recording.store if made.recording is not None else None
     md['qualname'] = code.co_qualname
     md['code_bytes'] = code_bytes
+    md['fl_code_bytes'] = fl_code_bytes
+    md['ub_code_bytes'] = ub_code_bytes
+    md['deopt_table_bytes'] = deopt_table_bytes
     md['typed'] = typed_n
     md['generic'] = generic_n
     md['leaves'] = leaves_n
@@ -1080,6 +1110,8 @@ def compile_code(
     md['body_cells'] = body_cells
     md['site_words'] = site_words
     md['deps'] = deps
+    if deopt_table is not None:
+        md['deopt_table'] = deopt_table
     # (kept with the code: the plans, for a compile of the same made again; and what they bake by address)
     if site_plans is None:
         md['site_plans'] = None

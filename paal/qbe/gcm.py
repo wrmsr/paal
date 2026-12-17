@@ -39,6 +39,7 @@ from .types import kbase
 from .types import ref_type
 from .types import ref_val
 from .types import req
+from .types import rsval
 from .types import rtype
 from .util import GROUPED
 from .util import ISCMP
@@ -170,6 +171,11 @@ class _Gcm:
             p = p.link
 
         for i in b.ins:
+            if i.op == O.coldmap:
+                for vr in fn.cold_sites[rsval(i.arg0)].vals:
+                    if ref_type(vr) == RTMP and ref_val(vr) != 0 and tmp[ref_val(vr)].gcmbid == NOBID:
+                        early(fn, vr)
+                continue
             pin = PIN[i.op]
             if pin == 1 or (pin == 2 and i.cls >> 1 == 0):
                 # (_schedearly has nothing to do for most: no temporary, or one it has placed)
@@ -264,14 +270,18 @@ class _Gcm:
                     ins = ta.cast(Ins, nn(use_obj[uidx]))
                     if not 0 <= ins.iid < len(b.ins):
                         check(False)
-                    if ins.arg0 != r and ins.arg1 != r:
-                        check(False)
-                    ins_lb = self._schedlate(fn, ins.to)
-                    pin = PIN[ins.op]
-                    if pin == 1 or (pin == 2 and ins.cls >> 1 == 0):
-                        uselatebid = NOBID if (ins_lb == NOBID and _canelim(ins)) else b.id
+                    if ins.op == O.coldmap:
+                        self._schedlate(fn, ins.to)
+                        uselatebid = b.id
                     else:
-                        uselatebid = ins_lb
+                        if ins.arg0 != r and ins.arg1 != r:
+                            check(False)
+                        ins_lb = self._schedlate(fn, ins.to)
+                        pin = PIN[ins.op]
+                        if pin == 1 or (pin == 2 and ins.cls >> 1 == 0):
+                            uselatebid = NOBID if (ins_lb == NOBID and _canelim(ins)) else b.id
+                        else:
+                            uselatebid = ins_lb
 
                 elif ut == UPHI:
                     p = ta.cast(Phi, nn(use_obj[uidx]))
@@ -373,7 +383,7 @@ class _Gcm:
             self._addgcmins(fn, vins)
         return changed
 
-    def _schedins(self, tmp: list[Tmp], b: Blk, done: bytearray, n: int, vins: list[Ins]) -> int:
+    def _schedins(self, fn: Fn, tmp: list[Tmp], b: Blk, done: bytearray, n: int, vins: list[Ins]) -> int:
         """
         Dfs ordering; returns the index past the scheduled group. An instruction that igroup groups with its neighbours
         (GROUPED) is scheduled as qbe does it - a copy goes to vins and the instruction is made a nop, which is how
@@ -387,18 +397,29 @@ class _Gcm:
             if done[n]:
                 return n + 1
             bid = b.id
+            if i.op == O.coldmap:
+                for vr in fn.cold_sites[rsval(i.arg0)].vals:
+                    if ref_type(vr) == RTMP and ref_val(vr) != 0:
+                        t = tmp[ref_val(vr)]
+                        d = t.def_
+                        if t.bid == bid and d is not None and not done[d.iid]:
+                            self._schedins(fn, tmp, b, done, d.iid, vins)
+                done[n] = 1
+                vins.append(i)
+                return n + 1
+
             r, r1 = i.arg0, i.arg1
             if ref_type(r) == RTMP and ref_val(r) != 0:
                 t = tmp[ref_val(r)]
                 d = t.def_
                 if t.bid == bid and d is not None and not done[d.iid]:
-                    self._schedins(tmp, b, done, d.iid, vins)
+                    self._schedins(fn, tmp, b, done, d.iid, vins)
 
             if ref_type(r1) == RTMP and ref_val(r1) != 0:
                 t = tmp[ref_val(r1)]
                 d = t.def_
                 if t.bid == bid and d is not None and not done[d.iid]:
-                    self._schedins(tmp, b, done, d.iid, vins)
+                    self._schedins(fn, tmp, b, done, d.iid, vins)
 
             done[n] = 1
             if i.op != _ONOP:
@@ -417,13 +438,13 @@ class _Gcm:
                 t = tmp[ref_val(r)]
                 d = t.def_
                 if t.bid == bid and d is not None and not done[d.iid]:
-                    self._schedins(tmp, b, done, d.iid, vins)
+                    self._schedins(fn, tmp, b, done, d.iid, vins)
             r = ii.arg1
             if ref_type(r) == RTMP and ref_val(r) != 0:
                 t = tmp[ref_val(r)]
                 d = t.def_
                 if t.bid == bid and d is not None and not done[d.iid]:
-                    self._schedins(tmp, b, done, d.iid, vins)
+                    self._schedins(fn, tmp, b, done, d.iid, vins)
 
         for idx in range(i0, i1):
             if done[idx]:
@@ -450,7 +471,7 @@ class _Gcm:
             done = bytearray(nins)
             n = 0
             while n < nins:
-                n = self._schedins(tmp, b, done, n, vins)
+                n = self._schedins(fn, tmp, b, done, n, vins)
             for idx, i in enumerate(vins):
                 i.iid = idx
             b.ins = vins

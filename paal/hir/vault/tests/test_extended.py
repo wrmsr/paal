@@ -557,6 +557,7 @@ def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
                 assert a_wk.text_bytes == a_in.text_bytes
                 assert a_wk.pt_offset == a_in.pt_offset
                 assert a_wk.arm64_relocs == a_in.arm64_relocs
+                assert a_wk.deopt_table == a_in.deopt_table
         cli = pool.get()
         assert cli.calls == 6
         assert cli.starts == 1

@@ -1045,7 +1045,8 @@ class FramelessHelper:
 
         self.written_locals = tuple(sorted(written))
         self.here = b.alloc8(8)
-        self.deopt_buf = b.alloc8(8 * max(1, max_slots))
+        if not lo._use_deopt_vm:  # noqa: SLF001
+            self.deopt_buf = b.alloc8(8 * max(1, max_slots))
         for idx in self.written_locals:
             self.local_slots[idx] = b.alloc8(8)
         for sidx in sorted(stack_depths):
@@ -1411,6 +1412,7 @@ class FramelessHelper:
             is_leaf: bool = True,
             extra_drops: ta.Sequence[MirValue] = (),
             close_popped: bool = False,
+            miss_targets: ta.Sequence[tuple[str, int, MirValue, int | None, bool]] = (),
     ) -> None:
         """
         Push this frameless function's live state (and any spliced callee chain) onto `paal_tls_frameless_deopt`,
@@ -1418,6 +1420,19 @@ class FramelessHelper:
         """
 
         lo = self._lo
+        if lo._use_deopt_vm:  # noqa: SLF001
+            lo._deopt_emit.emit_frameless_resume_exit(  # noqa: SLF001
+                state,
+                offset=offset,
+                next_offset=next_offset,
+                pending_drop=pending_drop,
+                pop_stack=pop_stack,
+                is_leaf=is_leaf,
+                extra_drops=extra_drops,
+                close_popped=close_popped,
+                miss_targets=miss_targets,
+            )
+            return
         b = lo.b
         lo.emit_unlock_all_array_locks()
         if self.coro_sync:

@@ -10,6 +10,7 @@ from .types import RSLOT
 from .types import SLOT
 from .types import Addr
 from .types import Blk
+from .types import ColdSite
 from .types import Fn
 from .types import Ref
 from .types import kwide
@@ -127,6 +128,7 @@ class _WideState:
     ew: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
     tail_mask1: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
     tail_mask2: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
+    cold_sites: list[ColdSite] = dc.field(default_factory=list)
     mem: list[Addr] = dc.field(default_factory=list)
     idx_arr: array.array = dc.field(default_factory=lambda: array.array('i'))
     widths_arr: array.array = dc.field(default_factory=lambda: array.array('i'))
@@ -163,6 +165,28 @@ class _WideState:
         all_ops = self.all_ops
 
         for i in b.ins:
+            if i.op == O.coldmap:
+                for vr in self.cold_sites[rsval(i.arg0)].vals:
+                    if ref_type(vr) == RSLOT:
+                        s = rsval(vr)
+                        if s >= first_slot:
+                            n = idx_arr[s - first_slot] if s < fn_slot else -1
+                            if n == -1:
+                                return False
+                            used_arr[n] = 1
+                            all_ops.append(n)
+                            all_ops.append(-1)
+                            all_ops.append(-1)
+                            all_ops.append(-1)
+                            all_ops.append(-1)
+                            all_ops.append(-1)
+                            w_arr[n] += w_blk
+                            wi = slot_wi[n]
+                            bit = slot_bit[n]
+                            if not (kill_w[base + wi] & bit):
+                                use_w[base + wi] |= bit
+                continue
+
             to = i.to
             a0 = i.arg0
             a1 = i.arg1
@@ -444,6 +468,18 @@ class _WideState:
         fn_slot = self.fn_slot
         loc_arr = self.loc_arr
         for i in b.ins:
+            if i.op == O.coldmap:
+                svals = self.cold_sites[rsval(i.arg0)].vals
+                for vi in range(len(svals)):
+                    vr = svals[vi]
+                    if ref_type(vr) == RSLOT:
+                        s = rsval(vr)
+                        if first_slot <= s < fn_slot:
+                            ns = loc_arr[s - first_slot]
+                            if ns != -1:
+                                svals[vi] = SLOT(ns)
+                continue
+
             to = i.to
             if ref_type(to) == RSLOT:
                 s = rsval(to)
@@ -535,6 +571,7 @@ def _reuse_slots_wide(
         ew=ew,
         tail_mask1=tail_mask1,
         tail_mask2=tail_mask2,
+        cold_sites=fn.cold_sites,
         mem=fn.mem,
         idx_arr=idx_arr,
         widths_arr=widths_arr,
@@ -769,6 +806,22 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
         u = k = 0
         ops_list = blk_ins_ops[bid]
         for i in b.ins:
+            if i.op == O.coldmap:
+                reads = 0
+                for vr in fn.cold_sites[rsval(i.arg0)].vals:
+                    if ref_type(vr) == RSLOT:
+                        rd, _, _ = access(vr, 1, False)
+                        reads |= rd
+                if reads:
+                    ops_list.append((reads, 0, 0))
+                    m = reads
+                    while m:
+                        bit = m & -m
+                        w_arr[bit.bit_length() - 1] += w_blk
+                        m ^= bit
+                    u |= reads & ~k
+                continue
+
             to = i.to
             a0 = i.arg0
             a1 = i.arg1
@@ -924,6 +977,16 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
 
     for b in blocks:
         for i in b.ins:
+            if i.op == O.coldmap:
+                svals = fn.cold_sites[rsval(i.arg0)].vals
+                for vi in range(len(svals)):
+                    vr = svals[vi]
+                    if ref_type(vr) == RSLOT:
+                        ns = locations.get(rsval(vr))
+                        if ns is not None:
+                            svals[vi] = SLOT(ns)
+                continue
+
             to = i.to
             if ref_type(to) == RSLOT:
                 ns = locations.get(rsval(to))

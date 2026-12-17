@@ -27,6 +27,7 @@ from .nodes import Arg
 from .nodes import Block
 from .nodes import Call
 from .nodes import CasB
+from .nodes import ColdExit
 from .nodes import Comment
 from .nodes import Const
 from .nodes import Function
@@ -177,7 +178,7 @@ def instrument_asan(
         if not setup_done:
             emit_stack_setup()
 
-        if stack_base is not None and isinstance(blk.term, Ret):
+        if stack_base is not None and isinstance(blk.term, (Ret, ColdExit)):
             out.append(Call(None, None, unpoison_fn, (Arg(Ty.L, stack_base), Arg(Ty.L, Const(total_alloc)))))
 
         new_blocks.append(Block(blk.label, out, blk.term, cold=blk.cold, loop=blk.loop))

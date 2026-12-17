@@ -31,6 +31,7 @@ from ...qbe import driver as _qbe_driver
 from ...qbe import il as _qbe_il
 from ...qbe import util as _qbe_util
 from ...qbe.asmemit import AsmOut
+from ...qbe.types import StackMapLoc
 from .artifact import Arm64RelocSpec
 
 
@@ -78,12 +79,22 @@ def _read_msg(f: ta.BinaryIO) -> object:
     return pickle.loads(payload)  # noqa: S301  (our own subprocess, our own private pipe)
 
 
+_SmapTuple = tuple[tuple[int, tuple[tuple[int, int, int], ...]], ...]
+
+
+def _pack_stackmaps(smaps: ta.Mapping[int, tuple[StackMapLoc, ...]] | None) -> _SmapTuple:
+    if not smaps:
+        return ()
+    return tuple((sid, tuple((loc.kind, loc.val, loc.cls) for loc in locs)) for sid, locs in smaps.items())
+
+
 def _finish_reloc_module(
         mod: Module,
         fn_name: str,
         n_slots: int,
         arch: str,
-) -> tuple[bytes, int, tuple[tuple[int, int, int], ...]]:
+        stackmaps: ta.Mapping[int, tuple[StackMapLoc, ...]] | None = None,
+) -> tuple[bytes, int, tuple[tuple[int, int, int], ...], _SmapTuple]:
     sections = {s.kind: s for s in mod.sections}
     text_sec = sections.get(SectionKind.TEXT)
     if text_sec is None:
@@ -92,17 +103,19 @@ def _finish_reloc_module(
     if fn_sym is None or fn_sym.defn is None or getattr(fn_sym.defn, 'offset', -1) != 0:
         raise ValueError(f'nonzero_entry_offset:fn={fn_name}')
 
+    smap_t = _pack_stackmaps(stackmaps)
+
     if n_slots == 0:
         if text_sec.relocations:
             raise ValueError(f'unexpected_relocations:count={len(text_sec.relocations)}')
-        return bytes(text_sec.data), len(text_sec.data), ()
+        return bytes(text_sec.data), len(text_sec.data), (), smap_t
 
     if arch == 'amd64':
         linked = link_module(Amd64Linker(), mod, base=0)
         pt_off = linked.symbols[_PT_SYM]
         if linked.symbols[fn_name] != 0:
             raise ValueError('amd64_nonzero_entry_offset')
-        return linked.data[:pt_off], pt_off, ()
+        return linked.data[:pt_off], pt_off, (), smap_t
 
     if arch == 'arm64':
         pt_off = align_up(len(text_sec.data), 8)
@@ -113,7 +126,7 @@ def _finish_reloc_module(
             relocs.append((r.offset, r.kind.value, r.addend))
 
         pad = bytes(pt_off - len(text_sec.data))
-        return bytes(text_sec.data) + pad, pt_off, tuple(relocs)
+        return bytes(text_sec.data) + pad, pt_off, tuple(relocs), smap_t
 
     raise ValueError(f'unsupported_arch:{arch}')
 
@@ -123,10 +136,10 @@ def assemble_records_relocatable(
         fn_name: str,
         n_slots: int,
         arch: str,
-) -> tuple[bytes, int, tuple[tuple[int, int, int], ...]]:
+) -> tuple[bytes, int, tuple[tuple[int, int, int], ...], _SmapTuple]:
     """
     Build QBE IR directly from binary IL records + `.rodata` `$__pt`, compile through QBE+ASM, and return
-    `(text_bytes, pt_offset, arm64_reloc_tuples)` without text rendering or reparsing.
+    `(text_bytes, pt_offset, arm64_reloc_tuples, stackmap_tuples)` without text rendering or reparsing.
     """
 
     ctx = _qbe_util.Context()
@@ -137,7 +150,8 @@ def assemble_records_relocatable(
     ctx.options['trusted_ir'] = True
     out = AsmOut(_ASM_ARCHES[arch])
     _qbe_driver.Driver(ctx, None, asm=out).build(records, '<paal-cache>')
-    return _finish_reloc_module(out.finish(ctx), fn_name, n_slots, arch)
+    mod = out.finish(ctx)
+    return _finish_reloc_module(mod, fn_name, n_slots, arch, out.stackmaps.get(fn_name))
 
 
 def assemble_il_text_relocatable(
@@ -145,10 +159,10 @@ def assemble_il_text_relocatable(
         fn_name: str,
         n_slots: int,
         arch: str,
-) -> tuple[bytes, int, tuple[tuple[int, int, int], ...]]:
+) -> tuple[bytes, int, tuple[tuple[int, int, int], ...], _SmapTuple]:
     """
     Parse QBE IL text + `.rodata` `$__pt`, compile through QBE+ASM, and return
-    `(text_bytes, pt_offset, arm64_reloc_tuples)`.
+    `(text_bytes, pt_offset, arm64_reloc_tuples, stackmap_tuples)`.
     """
 
     ctx = _qbe_util.Context()
@@ -159,7 +173,8 @@ def assemble_il_text_relocatable(
     ctx.options['trusted_ir'] = True
     out = AsmOut(_ASM_ARCHES[arch])
     _qbe_driver.Driver(ctx, None, asm=out).parse(io.StringIO(il_text), '<paal-cache>')
-    return _finish_reloc_module(out.finish(ctx), fn_name, n_slots, arch)
+    mod = out.finish(ctx)
+    return _finish_reloc_module(mod, fn_name, n_slots, arch, out.stackmaps.get(fn_name))
 
 
 class RelocWorkerClient:
@@ -191,7 +206,12 @@ class RelocWorkerClient:
             env=env,
         )
 
-    def _exchange(self, msg: object) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
+    def _exchange(
+            self,
+            msg: object,
+            *,
+            stackmaps_out: dict[int, tuple[StackMapLoc, ...]] | None = None,
+    ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
         try:
             if self._proc is None or self._proc.poll() is not None:
                 self._proc = self._start()
@@ -212,6 +232,9 @@ class RelocWorkerClient:
             raise RuntimeError(f'reloc worker error: {reply[1]}')
         self.calls += 1
         text_bytes, pt_off, reloc_tuples = reply[1], reply[2], reply[3]
+        if stackmaps_out is not None and len(reply) >= 5:
+            for sid, locs in reply[4]:
+                stackmaps_out[sid] = tuple(StackMapLoc(k, v, c) for k, v, c in locs)
         return text_bytes, pt_off, tuple(Arm64RelocSpec(o, k, a) for o, k, a in reloc_tuples)
 
     def run(
@@ -220,13 +243,15 @@ class RelocWorkerClient:
             fn_name: str,
             n_slots: int,
             arch: str,
+            *,
+            stackmaps_out: dict[int, tuple[StackMapLoc, ...]] | None = None,
     ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
         """
         Send `(il_text, fn_name, n_slots, arch)` to the worker subprocess.
         Returns `None` if the worker pipe failed (caller should fall back in-process).
         """
 
-        return self._exchange((il_text, fn_name, n_slots, arch))
+        return self._exchange((il_text, fn_name, n_slots, arch), stackmaps_out=stackmaps_out)
 
     def run_records(
             self,
@@ -234,13 +259,15 @@ class RelocWorkerClient:
             fn_name: str,
             n_slots: int,
             arch: str,
+            *,
+            stackmaps_out: dict[int, tuple[StackMapLoc, ...]] | None = None,
     ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
         """
         Send binary QBE IL `records` directly to the worker subprocess (skipping text render/reparse).
         Returns `None` if the worker pipe failed (caller should fall back in-process).
         """
 
-        return self._exchange(('records', records, fn_name, n_slots, arch))
+        return self._exchange(('records', records, fn_name, n_slots, arch), stackmaps_out=stackmaps_out)
 
     def close(self) -> None:
         proc, self._proc = self._proc, None
@@ -383,11 +410,11 @@ def worker_main(stdin: ta.BinaryIO, stdout: ta.BinaryIO, *, preload_cache_dir: s
                     _, records, fn_name, n_slots, arch = ta.cast(
                         'tuple[str, ta.Sequence[_qbe_il.Record], str, int, str]', req,
                     )
-                    text_bytes, pt_off, relocs = assemble_records_relocatable(records, fn_name, n_slots, arch)
+                    text_bytes, pt_off, relocs, smaps = assemble_records_relocatable(records, fn_name, n_slots, arch)
                 else:
                     il_text, fn_name, n_slots, arch = ta.cast('tuple[str, str, int, str]', req)
-                    text_bytes, pt_off, relocs = assemble_il_text_relocatable(il_text, fn_name, n_slots, arch)
-                _write_msg(stdout, ('ok', text_bytes, pt_off, relocs))
+                    text_bytes, pt_off, relocs, smaps = assemble_il_text_relocatable(il_text, fn_name, n_slots, arch)
+                _write_msg(stdout, ('ok', text_bytes, pt_off, relocs, smaps))
             except Exception as e:  # noqa: BLE001
                 _write_msg(stdout, ('error', f'{type(e).__name__}: {e}'))
     finally:

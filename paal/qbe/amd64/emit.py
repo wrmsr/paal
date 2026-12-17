@@ -10,9 +10,11 @@ import typing as ta
 from ..bits import bit
 from ..check import check
 from ..check import die
+from ..emit import ColdTramp
 from ..emit import elf_emitfnfin
 from ..emit import emitdbgloc
 from ..emit import emitfnlnk
+from ..emit import plan_coldmaps
 from ..emit import stashbits
 from ..ops import JJF
 from ..ops import NOP
@@ -701,6 +703,11 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
     class _sysv_id0(ContextKey[int]):  # noqa
         _default = 0
 
+    class _cm0(ContextKey[int]):  # noqa
+        _default = 0
+
+    _FPR_MASK = (1 << XMM15) - (1 << XMM0)
+
     def _sysv_framesz(self, e: _E) -> None:
         # specific to NAlign == 3
         o = 0
@@ -714,6 +721,92 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
         if f > 0 and e.fp == RSP and e.fn.salign == 4:
             f += 2
         e.fsz = 4 * f + 8 * o + 176 * int(e.fn.vararg)
+
+    def _emit_epilogue(self, e: _E) -> None:
+        f = e.f
+        fn = e.fn
+        if fn.dynalloc:
+            f.write(f'\tmovq %rbp, %rsp\n\tsubq ${e.fsz + e.nclob * 8}, %rsp\n')
+
+        for r in reversed(AMD64_SYSV_RCLOB):
+            if fn.reg & bit(r):
+                itmp = Ins(0, 0, R, TMP(r), R)
+                self._emitf('popq %L0', itmp, e)
+
+        if e.fp == RBP:
+            f.write('\tleave\n')
+
+        elif e.fsz:
+            f.write(f'\taddq ${e.fsz}, %rsp\n')
+
+        f.write('\tret\n')
+
+    def _emit_cold_tramp(self, tr: ColdTramp, cm_lbl: str, e: _E) -> None:
+        f = e.f
+        fn = e.fn
+        check(e.fp == RBP)
+        save_sz = (272 if tr.uses_fpr else 144) if tr.is_ret else (280 if tr.uses_fpr else 152)
+        f.write(f'{cm_lbl}:\n')
+        f.write(f'\tsubq ${save_sz}, %rsp\n')
+        for r in range(1, 16):
+            f.write(f'\tmovq %{_RNAME[r][0]}, {8 * r}(%rsp)\n')
+        if tr.uses_fpr:
+            for x in range(15):
+                f.write(f'\tmovsd %xmm{x}, {8 * (XMM0 + x)}(%rsp)\n')
+
+        c_ctx = fn.con[ref_val(tr.ctx)]
+        if tr.ctx_indirect:
+            check(c_ctx.type == CADDR)
+            f.write('\tmovq ')
+            self._emitcon(c_ctx, e)
+            f.write('(%rip), %rdi\n')
+        elif c_ctx.type == CADDR:
+            if c_ctx.sym.type == SEXT:
+                check(not c_ctx.bits)
+                sym = str_(self._ctx, c_ctx.sym.id)
+                p = '' if sym.startswith('"') else self._ctx.T.assym
+                f.write(f'\tmovq {p}{sym}@gotpcrel(%rip), %rdi\n')
+            else:
+                f.write('\tleaq ')
+                self._emitcon(c_ctx, e)
+                f.write('(%rip), %rdi\n')
+        else:
+            check(c_ctx.type == CBITS)
+            if 0 <= c_ctx.bits <= 0xFFFFFFFF:
+                f.write(f'\tmovl ${c_ctx.bits}, %edi\n')
+            else:
+                f.write(f'\tmovq ${c_ctx.bits}, %rdi\n')
+
+        f.write('\tmovq %rbp, %rsi\n')
+        f.write('\tmovq %rsp, %rdx\n')
+        f.write(f'\tmovl {save_sz - 8}(%rsp), %ecx\n')
+
+        c_h = fn.con[ref_val(tr.handler)]
+        if tr.handler_indirect:
+            check(c_h.type == CADDR)
+            f.write('\tcallq *')
+            self._emitcon(c_h, e)
+            f.write('(%rip)\n')
+        elif c_h.type == CADDR:
+            f.write('\tcallq ')
+            self._emitcon(c_h, e)
+            if (c_h.sym.type & SEXT) and not self._ctx.T.apple:
+                f.write('@plt')
+            f.write('\n')
+        else:
+            check(c_h.type == CBITS)
+            if 0 <= c_h.bits <= 0xFFFFFFFF:
+                f.write(f'\tmovl ${c_h.bits}, %eax\n')
+            else:
+                f.write(f'\tmovq ${c_h.bits}, %rax\n')
+            f.write('\tcallq *%rax\n')
+
+        if tr.is_ret:
+            if not fn.dynalloc:
+                f.write(f'\taddq ${save_sz}, %rsp\n')
+            self._emit_epilogue(e)
+        else:
+            f.write(f'\taddq ${save_sz}, %rsp\n\tret\n')
 
     def amd64_sysv_emitfn(self, fn: Fn, f: ta.TextIO) -> None:
         e = _E(f, fn)
@@ -745,6 +838,14 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
                 self._emitf('pushq %L0', itmp, e)
                 e.nclob += 1
 
+        tramp_of_site: dict[int, int] = {}
+        tramps: list[ColdTramp] = []
+        cm0 = self._ctx[self._cm0]
+        if fn.cold_sites:
+            tramp_of_site, tramps = plan_coldmaps(
+                self._ctx, fn, lambda ref: self._slot(ref, e), self._FPR_MASK,
+            )
+
         lbl = False
         b: Blk | None = fn.start
         while b is not None:
@@ -757,28 +858,26 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
                 for note in b.comments:
                     f.write(f'\t# {note}\n')
             for i in b.ins:
-                self._emitins(i.copy(), e)
+                if i.op == O.coldmap:
+                    sidx = rsval(i.arg0)
+                    site = fn.cold_sites[sidx]
+                    cm_lbl = f'{self._ctx.T.asloc}cm{cm0 + tramp_of_site[sidx]}'
+                    if site.is_ret:
+                        f.write(f'\tmovl ${site.site_id}, -8(%rsp)\n\tjmp {cm_lbl}\n')
+                    else:
+                        f.write(f'\tmovl ${site.site_id}, -16(%rsp)\n\tcallq {cm_lbl}\n')
+                else:
+                    self._emitins(i.copy(), e)
             lbl = True
+            if b.ins and b.ins[-1].op == O.coldmap and fn.cold_sites[rsval(b.ins[-1].arg0)].is_ret:
+                b = b.link
+                continue
             jt = b.jmp.type
             if jt == J.hlt:
                 f.write('\tud2\n')
 
             elif jt == J.ret0:
-                if fn.dynalloc:
-                    f.write(f'\tmovq %rbp, %rsp\n\tsubq ${e.fsz + e.nclob * 8}, %rsp\n')
-
-                for r in reversed(AMD64_SYSV_RCLOB):
-                    if fn.reg & bit(r):
-                        itmp = Ins(0, 0, R, TMP(r), R)
-                        self._emitf('popq %L0', itmp, e)
-
-                if e.fp == RBP:
-                    f.write('\tleave\n')
-
-                elif e.fsz:
-                    f.write(f'\taddq ${e.fsz}, %rsp\n')
-
-                f.write('\tret\n')
+                self._emit_epilogue(e)
 
             elif jt == J.jmp:
                 if b.s1 is not b.link:
@@ -806,6 +905,11 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
                     die(f'unhandled jump {jt}')
 
             b = b.link
+
+        if tramps:
+            for tr in tramps:
+                self._emit_cold_tramp(tr, f'{self._ctx.T.asloc}cm{cm0 + tr.tid}', e)
+            self._ctx[self._cm0] = cm0 + len(tramps)
 
         self._ctx[self._sysv_id0] += fn.nblk
         if not self._ctx.T.apple:

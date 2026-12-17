@@ -50,6 +50,7 @@ _PAIR_WINDOW = 12
 
 _PURE_STOP_OPS: ta.AbstractSet[int] = frozenset((
     O.call,
+    O.coldmap,
     O.salloc,
     O.swap,
     O.dbgloc,

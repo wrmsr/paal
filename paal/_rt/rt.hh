@@ -306,6 +306,14 @@ paal_hir_frameless_finish(
     PyThreadState *tstate,
     _PyInterpreterFrame *caller);
 
+uint64_t
+paal_hir_deopt_vm(
+    const void *table_ptr,
+    const uint8_t *fp,
+    const uint64_t *reg_save,
+    uint32_t site_id
+);
+
 
 // === Monitoring, bytecode & inline frame-push helpers ===
 

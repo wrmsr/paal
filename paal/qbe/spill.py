@@ -491,7 +491,10 @@ class _Spill:
 
         u.copy(v)
         t_ = self._ctx.T
-        if i != 0 and b.ins[i - 1].op == O.call:
+        if i != 0 and (
+                b.ins[i - 1].op == O.call or
+                (b.ins[i - 1].op == O.coldmap and ref_type(b.ins[i - 1].arg1) == RCALL)
+        ):
             v.r &= ~nn(t_.retregs)(b.ins[i - 1].arg1, None)
             self._call_position = i - 1
             self._limit2(v, t_.nrsave[0], t_.nrsave[1], None)
@@ -771,6 +774,43 @@ class _Spill:
                     idx = self._dopm(b, idx, v)
                     continue
 
+                if i.op == O.coldmap:
+                    # Live-in observed temps that aren't already spilled keep their hot predecessor's registers
+                    # directly up to `lim_gpr`/`lim_fpr`; when earlier instructions/phis exist in `b`, add those
+                    # register-kept temps to `v` so the backward pass over `0..idx-1` budgets their pressure
+                    # accurately without forcing unnecessary hot-path spills.
+                    has_earlier = idx > 0 or b.phi is not None
+                    in_gpr = 0
+                    in_fpr = 0
+                    for t_live in v.tmps():
+                        if kbase(self._tmp[t_live].cls) == 0:
+                            in_gpr += 1
+                        else:
+                            in_fpr += 1
+                    lim_gpr = t_.ngpr - in_gpr
+                    lim_fpr = t_.nfpr - in_fpr
+                    seen_gpr = 0
+                    seen_fpr = 0
+                    for vr in fn.cold_sites[rsval(a0)].vals:
+                        if ref_type(vr) == RTMP and (vt := ref_val(vr)) >= TMP0 and not v.has(vt):
+                            if not b.in_.has(vt):
+                                self._slot(vt)
+                            elif self._tmp[vt].slot == -1:
+                                if kbase(self._tmp[vt].cls) == 0:
+                                    seen_gpr += 1
+                                    if seen_gpr > lim_gpr:
+                                        self._slot(vt)
+                                    elif has_earlier:
+                                        v.set(vt)
+                                else:
+                                    seen_fpr += 1
+                                    if seen_fpr > lim_fpr:
+                                        self._slot(vt)
+                                    elif has_earlier:
+                                        v.set(vt)
+                    emiti(ctx, i, copy=False)
+                    continue
+
                 dead_to = False
                 lvarg0 = False
                 lvarg1 = False
@@ -1005,8 +1045,31 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
         if cold:
             u_set.clear()
             d_set.clear()
-        for ins in b.ins:
+        for ins_idx, ins in enumerate(b.ins):
             op = ins.op
+            if op == O.coldmap:
+                site = fn.cold_sites[rsval(ins.arg0)]
+                can_use_pred_reg = (
+                    cold and
+                    ins_idx == 0 and
+                    b.phi is None and
+                    site.is_ret and
+                    b.npred == 1 and
+                    not is_cold[b.pred[0].id]
+                )
+                for vr in site.vals:
+                    if ref_type(vr) == RTMP and ref_val(vr) >= TMP0:
+                        vt = ref_val(vr)
+                        s = fn.tmp[vt].slot
+                        if s >= first_slot:
+                            if not cold:
+                                blocked.add(s - first_slot)
+                            elif not can_use_pred_reg or not b.pred[0].out.has(vt):
+                                si = s - first_slot
+                                if not d_set.has(si):
+                                    u_set.add(si)
+                continue
+
             is_st_op = is_store(op)
             is_st = is_st_op or (op == O.copy and ref_type(ins.to) == RSLOT)
             r0 = ins.arg0

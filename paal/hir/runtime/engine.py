@@ -117,6 +117,7 @@ def _native_keepalive(md: ta.Mapping[str, ta.Any]) -> tuple[ta.Any, ...]:
         md.get('pins'),
         md.get('site_words'),
         md.get('body_cells'),
+        md.get('deopt_table'),
         md.get('deps'),
         sp_keep,
         md.get('frameless_keepalive'),

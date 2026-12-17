@@ -310,6 +310,27 @@ class Call(Inst):
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.class_struct_options(no_gc=True, arena=True)
+class ColdCall(Inst):
+    """
+    Resuming cold stackmap call lowered to QBE ``coldmap``: observes ``vals`` with zero hot-path register pressure and
+    invokes ``handler(ctx, fp, reg_save, site_id)``, returning its 64-bit result in ``dst`` (when non-None).
+    """
+
+    dst: Temp | None
+    site_id: int
+    handler: int
+    ctx: int
+    vals: tuple[Value, ...]
+    handler_sym: str | None = None
+    handler_off: int = 0
+    handler_indirect: bool = False
+    ctx_sym: str | None = None
+    ctx_off: int = 0
+    ctx_indirect: bool = False
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Phi(Inst):
     """
     An SSA join: ``dst`` takes the value of the incoming edge control arrived by - ``incoming`` is ((pred label, value),
@@ -371,6 +392,26 @@ class Jnz(Term):
 @dc.class_struct_options(no_gc=True, arena=True)
 class Ret(Term):
     value: Value | None
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_struct_options(no_gc=True, arena=True)
+class ColdExit(Term):
+    """
+    Terminating cold stackmap exit lowered to QBE ``coldexit``: observes ``vals`` with zero hot-path register pressure,
+    invokes ``handler(ctx, fp, reg_save, site_id)``, and returns its 64-bit result from the enclosing function.
+    """
+
+    site_id: int
+    handler: int
+    ctx: int
+    vals: tuple[Value, ...]
+    handler_sym: str | None = None
+    handler_off: int = 0
+    handler_indirect: bool = False
+    ctx_sym: str | None = None
+    ctx_off: int = 0
+    ctx_indirect: bool = False
 
 
 ##

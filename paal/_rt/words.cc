@@ -152,6 +152,76 @@ paal_rt_atomic_write_u64(PyObject *Py_UNUSED(module), PyObject *const *args, Py_
 
 
 static PyObject *
+paal_raw_words_write_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
+{
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "write_bytes() takes exactly 2 arguments (offset, data)");
+        return nullptr;
+    }
+    auto *self = reinterpret_cast<PaalRawWords *>(obj);
+    Py_ssize_t offset = PyLong_AsSsize_t(args[0]);
+    if (offset == -1 && PyErr_Occurred()) {
+        return nullptr;
+    }
+    Py_buffer view;
+    if (PyObject_GetBuffer(args[1], &view, PyBUF_SIMPLE) < 0) {
+        return nullptr;
+    }
+    Py_ssize_t total_bytes = self->nwords * static_cast<Py_ssize_t>(sizeof(uint64_t));
+    if (
+        offset < 0 ||
+        view.len < 0 ||
+        offset > total_bytes ||
+        view.len > total_bytes - offset ||
+        (view.len > 0 && self->buf == nullptr)
+    ) {
+        PyBuffer_Release(&view);
+        PyErr_SetString(PyExc_IndexError, "RawWords byte range out of bounds");
+        return nullptr;
+    }
+    if (view.len > 0) {
+        std::memcpy(reinterpret_cast<uint8_t *>(self->buf) + offset, view.buf, static_cast<size_t>(view.len));
+    }
+    PyBuffer_Release(&view);
+    Py_RETURN_NONE;
+}
+
+
+static PyObject *
+paal_raw_words_read_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
+{
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "read_bytes() takes exactly 2 arguments (offset, length)");
+        return nullptr;
+    }
+    auto *self = reinterpret_cast<PaalRawWords *>(obj);
+    Py_ssize_t offset = PyLong_AsSsize_t(args[0]);
+    if (offset == -1 && PyErr_Occurred()) {
+        return nullptr;
+    }
+    Py_ssize_t length = PyLong_AsSsize_t(args[1]);
+    if (length == -1 && PyErr_Occurred()) {
+        return nullptr;
+    }
+    Py_ssize_t total_bytes = self->nwords * static_cast<Py_ssize_t>(sizeof(uint64_t));
+    if (
+        offset < 0 ||
+        length < 0 ||
+        offset > total_bytes ||
+        length > total_bytes - offset ||
+        (length > 0 && self->buf == nullptr)
+    ) {
+        PyErr_SetString(PyExc_IndexError, "RawWords byte range out of bounds");
+        return nullptr;
+    }
+    if (length == 0) {
+        return PyBytes_FromStringAndSize("", 0);
+    }
+    return PyBytes_FromStringAndSize(reinterpret_cast<const char *>(self->buf) + offset, length);
+}
+
+
+static PyObject *
 paal_raw_words_adopt_clean(PyObject *obj, PyObject *Py_UNUSED(ignored))
 {
     auto *self = reinterpret_cast<PaalRawWords *>(obj);
@@ -180,6 +250,18 @@ static PyMethodDef paal_raw_words_methods[] = {
         paal_raw_words_read_u64,
         METH_O,
         PyDoc_STR("Read a 64-bit word at index."),
+    },
+    {
+        "write_bytes",
+        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_raw_words_write_bytes)),
+        METH_FASTCALL,
+        PyDoc_STR("Copy bytes into the backing buffer at byte offset."),
+    },
+    {
+        "read_bytes",
+        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_raw_words_read_bytes)),
+        METH_FASTCALL,
+        PyDoc_STR("Read length bytes from the backing buffer starting at byte offset."),
     },
     {
         "adopt_clean",

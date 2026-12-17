@@ -40,6 +40,8 @@ from ..bits import MASK32
 from ..bits import MASK64
 from ..check import check
 from ..check import die
+from ..emit import ColdTramp
+from ..emit import plan_coldmaps
 from ..load import loadsz
 from ..load import storesz
 from ..ops import JJF
@@ -79,6 +81,7 @@ from ..types import kwide
 from ..types import ref_type
 from ..types import ref_val
 from ..types import req
+from ..types import rsval
 from ..types import rtype
 from ..util import Context
 from ..util import str_
@@ -95,6 +98,7 @@ from .isel import arm64_logimm
 from .pair import XZR_REG
 from .pair import MemPair
 from .pair import pair_block
+from .types import IP0
 from .types import IP1
 from .types import LR
 from .types import R0
@@ -566,6 +570,89 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         except Exception:  # noqa: BLE001
             return None
 
+    def _emit_epilogue_asm(self, e: _E, omit_fp: bool, rclob_plan: list[tuple[str, int, int, int]]) -> None:
+        emit = self._emit
+        if not omit_fp:
+            for kind, a, b_arg, off in rclob_plan:
+                if kind == 'pair':
+                    rk = KD if a >= V0 else KL
+                    emit('ldp', _reg(a, rk), _reg(b_arg, rk), Arm64MemOffset(_X29, off))
+                else:
+                    i = Ins(O.load, KD if a >= V0 else KL, TMP(a), SLOT(b_arg), R)
+                    self._emitins(i, e)
+
+            if e.fn.dynalloc:
+                emit('mov', _SP, _X29)
+            o = e.frame + 16
+            if e.fn.vararg and not self._ctx.T.apple:
+                o += 192
+
+            if o <= 504:
+                emit('ldp', _X29, _X30, Arm64MemPostIndex(_SP, o))
+            else:
+                emit('ldp', _X29, _X30, Arm64MemPostIndex(_SP, 16))
+                self._sp_add('add', o - 16)
+
+        emit('ret')
+
+    def _emit_cold_tramp_asm(
+            self,
+            tr: ColdTramp,
+            lbl: Label,
+            e: _E,
+            omit_fp: bool,
+            rclob_plan: list[tuple[str, int, int, int]],
+    ) -> None:
+        emit = self._emit
+        fn = e.fn
+        check(not omit_fp)
+        save_sz = 512 if tr.uses_fpr else 256
+        self._asm.buffer.bind(lbl)
+        emit('sub', _SP, _SP, save_sz)
+        for k in range(15):
+            emit('stp', _REGISTERS[f'x{2 * k}'], _REGISTERS[f'x{2 * k + 1}'], Arm64MemOffset(_SP, 8 * (1 + 2 * k)))
+        emit('str', _X30, Arm64MemOffset(_SP, 248))
+        if tr.uses_fpr:
+            for k in range(15):
+                emit('stp', _REGISTERS[f'd{2 * k}'], _REGISTERS[f'd{2 * k + 1}'], Arm64MemOffset(_SP, 8 * (V0 + 2 * k)))
+            emit('str', _REGISTERS['d30'], Arm64MemOffset(_SP, 504))
+
+        emit('mov', Arm64Registers.X1, _X29)
+        emit('add', Arm64Registers.X2, _SP, 0)
+        emit('mov', Arm64Registers.W3, Arm64Registers.W17)
+
+        c_ctx = fn.con[ref_val(tr.ctx)]
+        if tr.ctx_indirect:
+            check(c_ctx.type == CADDR)
+            self._loadaddr_asm(c_ctx, Arm64Registers.X0)
+            emit('ldr', Arm64Registers.X0, Arm64MemOffset(Arm64Registers.X0, 0))
+        else:
+            self._loadcon(c_ctx, R0, KL, e)
+
+        c_h = fn.con[ref_val(tr.handler)]
+        if tr.handler_indirect:
+            check(c_h.type == CADDR)
+            self._loadaddr_asm(c_h, _X16)
+            emit('ldr', _X16, Arm64MemOffset(_X16, 0))
+            emit('blr', _X16)
+        elif c_h.type == CADDR:
+            if (c_h.sym.type & STHR) or c_h.bits:
+                die('invalid coldmap handler')
+            emit('bl', SymbolRef(symbol_name(self._ctx, str_(self._ctx, c_h.sym.id))))
+        else:
+            check(c_h.type == CBITS)
+            self._loadcon(c_h, IP0, KL, e)
+            emit('blr', _X16)
+
+        if tr.is_ret:
+            if not fn.dynalloc:
+                emit('add', _SP, _SP, save_sz)
+            self._emit_epilogue_asm(e, omit_fp, rclob_plan)
+        else:
+            emit('ldr', _X30, Arm64MemOffset(_SP, 248))
+            emit('add', _SP, _SP, save_sz)
+            emit('ret')
+
     def arm64_asmemitfn(self, fn: Fn) -> None:  # noqa: C901
         asm = self._asm
         emit = self._emit
@@ -601,6 +688,19 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                     i = Ins(O.stored if a >= V0 else O.storel, 0, R, TMP(a), SLOT(b_arg))
                     self._emitins(i, e)
 
+        tramp_of_site: dict[int, int] = {}
+        tramps: list[ColdTramp] = []
+        cm_labels: list[Label] = []
+        if fn.cold_sites:
+            tramp_of_site, tramps = plan_coldmaps(
+                self._ctx, fn, lambda ref: self._slot(ref, e), self._FPR_MASK,
+            )
+            cm_labels = [Label() for _ in tramps]
+            self._out.record_stackmaps(
+                fn.name,
+                {fn.cold_sites[sidx].site_id: tuple(fn.cold_sites[sidx].locs) for sidx in tramp_of_site},
+            )
+
         tb_off = self._block_max_offsets(e)
 
         # The memo of what an Ins assembles to (asmemit.py). The key is the Ins - its op, its class, its refs: a
@@ -624,6 +724,19 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                     continue
 
                 i = item
+                if i.op == O.coldmap:
+                    sidx = rsval(i.arg0)
+                    site = fn.cold_sites[sidx]
+                    sid = site.site_id & 0xFFFFFFFF
+                    if sid <= 0xFFFF:
+                        emit('mov', Arm64Registers.W17, sid)
+                    else:
+                        emit('movz', Arm64Registers.W17, Arm64ShiftedImmediate(sid & 0xFFFF, 0))
+                        emit('movk', Arm64Registers.W17, Arm64ShiftedImmediate(sid >> 16, 16))
+                    asm.emit('b' if site.is_ret else 'bl', cm_labels[tramp_of_site[sidx]])
+                    run_data = None
+                    continue
+
                 to = i.to
                 a0 = i.arg0
                 a1 = i.arg1
@@ -649,33 +762,15 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 self._rec = None
                 run_data = None
 
+            if b.ins and b.ins[-1].op == O.coldmap and fn.cold_sites[rsval(b.ins[-1].arg0)].is_ret:
+                b = b.link
+                continue
             jt = b.jmp.type
             if jt == J.hlt:
                 emit('brk', 1000)
 
             elif jt == J.ret0:
-                if not omit_fp:
-                    for kind, a, b_arg, off in rclob_plan:
-                        if kind == 'pair':
-                            rk = KD if a >= V0 else KL
-                            emit('ldp', _reg(a, rk), _reg(b_arg, rk), Arm64MemOffset(_X29, off))
-                        else:
-                            i = Ins(O.load, KD if a >= V0 else KL, TMP(a), SLOT(b_arg), R)
-                            self._emitins(i, e)
-
-                    if e.fn.dynalloc:
-                        emit('mov', _SP, _X29)
-                    o = e.frame + 16
-                    if e.fn.vararg and not self._ctx.T.apple:
-                        o += 192
-
-                    if o <= 504:
-                        emit('ldp', _X29, _X30, Arm64MemPostIndex(_SP, o))
-                    else:
-                        emit('ldp', _X29, _X30, Arm64MemPostIndex(_SP, 16))
-                        self._sp_add('add', o - 16)
-
-                emit('ret')
+                self._emit_epilogue_asm(e, omit_fp, rclob_plan)
 
             elif jt == J.jmp:
                 if b.s1 is not b.link:
@@ -730,6 +825,9 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                     asm.emit('b', self._label(b.s1))
 
             b = b.link
+
+        for tr, tlbl in zip(tramps, cm_labels):
+            self._emit_cold_tramp_asm(tr, tlbl, e, omit_fp, rclob_plan)
 
         self._ctx[self._id0] += e.fn.nblk
         if e.pool_order:

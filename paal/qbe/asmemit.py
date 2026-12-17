@@ -44,6 +44,7 @@ from .types import RCON
 from .types import Con
 from .types import Dat
 from .types import Lnk
+from .types import StackMapLoc
 from .util import Context
 from .util import ContextKey
 
@@ -218,6 +219,7 @@ class AsmOut:
         # the data definition being emitted (emit.py's emitdat state: the leading run of zeros, -1 once data started)
         self._zero = 0
         self._dsec: Section | None = None
+        self._stackmaps: dict[str, dict[int, tuple[StackMapLoc, ...]]] = {}
 
     @property
     def arch(self) -> Arch:
@@ -226,6 +228,13 @@ class AsmOut:
     @property
     def assembler(self) -> AssemblerBase:
         return self._asm
+
+    @property
+    def stackmaps(self) -> dict[str, dict[int, tuple[StackMapLoc, ...]]]:
+        return self._stackmaps
+
+    def record_stackmaps(self, fn_name: str, sites: dict[int, tuple[StackMapLoc, ...]]) -> None:
+        self._stackmaps[fn_name] = sites
 
     # functions (emit.py's emitfnlnk / elf_emitfnfin)
 

@@ -10,18 +10,22 @@ from ..qbe import il
 from ..qbe.bits import wrap64
 from ..qbe.ops import J
 from ..qbe.ops import O
+from ..qbe.types import CADDR
 from ..qbe.types import CBITS
 from ..qbe.types import CON
+from ..qbe.types import INT
 from ..qbe.types import KD
 from ..qbe.types import KL
 from ..qbe.types import KS
 from ..qbe.types import KW
 from ..qbe.types import KX
+from ..qbe.types import SGLO
 from ..qbe.types import SYM_ZERO
 from ..qbe.types import TMP
 from ..qbe.types import TMP0
 from ..qbe.types import Blk
 from ..qbe.types import BSet
+from ..qbe.types import ColdSite
 from ..qbe.types import Con
 from ..qbe.types import Fn
 from ..qbe.types import Ins as QbeIns
@@ -30,9 +34,12 @@ from ..qbe.types import Lnk
 from ..qbe.types import Phi as QbePhi
 from ..qbe.types import R
 from ..qbe.types import Ref
+from ..qbe.types import Sym
 from ..qbe.types import Tmp
 from ..qbe.types import ref_val
 from ..qbe.util import Context
+from ..qbe.util import intern
+from ..qbe.util import new_con
 from ..qbe.util import set_inpath
 from ..qbe.util import set_lnum
 from ..utils import check
@@ -45,6 +52,8 @@ from .nodes import Block
 from .nodes import Call
 from .nodes import CasB
 from .nodes import Cmp
+from .nodes import ColdCall
+from .nodes import ColdExit
 from .nodes import Comment
 from .nodes import Const
 from .nodes import Conv
@@ -161,6 +170,11 @@ class _Records:
         # a known address (a helper, a CPython function) annotated with its name when comments are on (docs/47)
         if self._symbols and type(value) is Const and (name := self._symbols.get(value.value)) is not None:
             self._out.append(il.Comment(name.strip()))
+
+    def _cold_target(self, addr: int, sym: str | None, off: int, indirect: bool) -> il.ColdTarget:
+        if sym is not None:
+            return il.ColdTarget(il.SymRef(sym, off), indirect=indirect)
+        return il.ColdTarget(self._int(addr), indirect=False)
 
     def _inst(self, inst: ta.Any) -> None:
         out = self._out
@@ -288,6 +302,14 @@ class _Records:
         elif inst_t is RetAddr:
             out.append(il.Ins(O.retaddr, (), il.Def(inst.dst.name, _CLS_L)))
 
+        elif inst_t is ColdCall:
+            h_t = self._cold_target(inst.handler, inst.handler_sym, inst.handler_off, inst.handler_indirect)
+            c_t = self._cold_target(inst.ctx, inst.ctx_sym, inst.ctx_off, inst.ctx_indirect)
+            dst_cm: il.Def | None = il.Def(inst.dst.name, _CLS_L) if inst.dst is not None else None
+            out.append(il.ColdMap(
+                inst.site_id, h_t, c_t, tuple(self._value(v) for v in inst.vals), is_ret=False, dst=dst_cm,
+            ))
+
         elif isinstance(inst, Bin):
             ty = inst.ty
             cls = _CLS_L if ty is Ty.L else (_CLS_W if ty is Ty.W else (_CLS_D if ty is Ty.D else _CLS_S))
@@ -317,6 +339,13 @@ class _Records:
 
         elif tt is Ret:
             self._out.append(il.Ret(None if term.value is None else self._value(term.value)))
+
+        elif tt is ColdExit:
+            h_t = self._cold_target(term.handler, term.handler_sym, term.handler_off, term.handler_indirect)
+            c_t = self._cold_target(term.ctx, term.ctx_sym, term.ctx_off, term.ctx_indirect)
+            self._out.append(il.ColdMap(
+                term.site_id, h_t, c_t, tuple(self._value(v) for v in term.vals), is_ret=True, dst=None,
+            ))
 
         else:
             raise TypeError(term)
@@ -381,6 +410,7 @@ _ORETADDR = int(O.retaddr)
 _OALLOC8 = int(O.alloc8)
 _OARG = int(O.arg)
 _OCALL = int(O.call)
+_OCOLDMAP = int(O.coldmap)
 _JJMP = int(J.jmp)
 _JJNZ = int(J.jnz)
 _JRET0 = int(J.ret0)
@@ -463,6 +493,22 @@ def _qbe_blk(arena: Arena, blkh: dict[str, Blk], blks: list[Blk], cold: set[str]
     b.name = f'{label}.cold' if label in cold else label
     blkh[label] = b
     return b
+
+
+def _qbe_cold_target(
+        ctx: Context,
+        curf: Fn,
+        arena: Arena,
+        con_refs: dict[int, Ref],
+        con: list[Con],
+        addr: int,
+        sym: str | None,
+        off: int,
+) -> Ref:
+    if sym is not None:
+        c = Con(type=CADDR, sym=Sym(type=SGLO, id=intern(ctx, sym)), bits=wrap64(off))
+        return new_con(c, curf)
+    return _qbe_con(arena, con_refs, con, addr)
 
 
 def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
@@ -681,6 +727,30 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
                 insb.append(arena.alloc(QbeIns, _ORETADDR, KL, r, R, R))
                 _qbe_set_cls(tmps, r, KL)
 
+            elif inst_t is ColdCall:
+                curf.leaf = False
+                h_ref = _qbe_cold_target(
+                    ctx, curf, arena, con_refs, con, inst.handler, inst.handler_sym, inst.handler_off,
+                )
+                c_ref = _qbe_cold_target(ctx, curf, arena, con_refs, con, inst.ctx, inst.ctx_sym, inst.ctx_off)
+                vals_q = [_qbe_val(arena, tmph, tmps, con_refs, con, v) for v in inst.vals]
+                sidx = len(curf.cold_sites)
+                curf.cold_sites.append(ColdSite(
+                    site_id=inst.site_id,
+                    handler=h_ref,
+                    ctx=c_ref,
+                    handler_indirect=inst.handler_indirect,
+                    ctx_indirect=inst.ctx_indirect,
+                    is_ret=False,
+                    vals=vals_q,
+                ))
+                if inst.dst is not None:
+                    r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
+                    insb.append(arena.alloc(QbeIns, _OCOLDMAP, KL, r, INT(sidx), R))
+                    _qbe_set_cls(tmps, r, KL)
+                else:
+                    insb.append(arena.alloc(QbeIns, _OCOLDMAP, KL, R, INT(sidx), R))
+
             elif isinstance(inst, Bin):
                 r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
                 ty = inst.ty
@@ -715,6 +785,24 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
                     raise ValueError('return value in a function that returns nothing')
                 curb.jmp.type = _JRETW + rcls
                 curb.jmp.arg = _qbe_val(arena, tmph, tmps, con_refs, con, term.value)
+
+        elif tt is ColdExit:
+            curf.leaf = False
+            h_ref = _qbe_cold_target(ctx, curf, arena, con_refs, con, term.handler, term.handler_sym, term.handler_off)
+            c_ref = _qbe_cold_target(ctx, curf, arena, con_refs, con, term.ctx, term.ctx_sym, term.ctx_off)
+            vals_q = [_qbe_val(arena, tmph, tmps, con_refs, con, v) for v in term.vals]
+            sidx = len(curf.cold_sites)
+            curf.cold_sites.append(ColdSite(
+                site_id=term.site_id,
+                handler=h_ref,
+                ctx=c_ref,
+                handler_indirect=term.handler_indirect,
+                ctx_indirect=term.ctx_indirect,
+                is_ret=True,
+                vals=vals_q,
+            ))
+            insb.append(arena.alloc(QbeIns, _OCOLDMAP, KL, R, INT(sidx), R))
+            curb.jmp.type = _JRET0
 
         else:
             raise TypeError(term)

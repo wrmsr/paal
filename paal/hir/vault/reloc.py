@@ -58,6 +58,8 @@ from ...mir.nodes import Block as MirBlock
 from ...mir.nodes import Call as MirCall
 from ...mir.nodes import CasB
 from ...mir.nodes import Cmp
+from ...mir.nodes import ColdCall
+from ...mir.nodes import ColdExit
 from ...mir.nodes import Comment
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Conv
@@ -88,6 +90,7 @@ from ...qbe.asmemit import AsmOut
 from ...qbe.bits import wrap64
 from ...qbe.check import QbeDieError
 from ...qbe.ops import O
+from ...qbe.types import StackMapLoc
 from ...symbols import SymbolTable
 from ...targets import Target
 from ...targets import get_native_target
@@ -161,6 +164,8 @@ from ..lifting.plans import plan_method_behind_dict
 from ..lifting.tracking import IMMUTABLE_TYPES
 from ..lowering import mirlowering as _mirlowering
 from ..lowering import resuming as _resuming
+from ..lowering.deoptvm import DEOPT_TABLE_PLACEHOLDER
+from ..lowering.deoptvm import DeoptTableBuilder
 from ..lowering.entries import CALL_BOUND
 from ..lowering.entries import CALL_FOUND
 from ..lowering.entries import CALL_KNOWN
@@ -193,6 +198,8 @@ from .artifact import CachedArtifact
 from .artifact import CodeStateSlot
 from .artifact import CStrSlot
 from .artifact import CTargetSlot
+from .artifact import DeoptTableSlot
+from .artifact import DeoptTableSpec
 from .artifact import DepFuncSpec
 from .artifact import DepGlobalSpec
 from .artifact import DepSetSlot
@@ -207,6 +214,7 @@ from .artifact import ImmutableVectorcallSlot
 from .artifact import KeysVersionSlot
 from .artifact import ObjAddrSlot
 from .artifact import PatchSlot
+from .artifact import RawU64Slot
 from .artifact import RecordFieldSlot
 from .artifact import RecordSpec
 from .artifact import RuntimeAddrSlot
@@ -2615,6 +2623,33 @@ def _rewrite_mir_with_patch_table(
                 new_args = tuple(Arg(a.ty, materialize(a.val)) for a in inst.args)
                 out_insts.append(dc.replace(inst, fn=fn_v, args=new_args))
 
+            elif isinstance(inst, ColdCall):
+                h_slot = addr_map.get(inst.handler)
+                if h_slot is None:
+                    raise UncacheableError('coldmap_unknown_handler', f'{inst.handler:#x}')
+                h_idx = intern_slot(h_slot)
+                if inst.ctx == DEOPT_TABLE_PLACEHOLDER:
+                    c_slot: PatchSlot = DeoptTableSlot()
+                else:
+                    found_c = addr_map.get(inst.ctx)
+                    if found_c is None:
+                        raise UncacheableError('coldmap_unknown_ctx', f'{inst.ctx:#x}')
+                    c_slot = found_c
+                c_idx = intern_slot(c_slot)
+                new_vals = tuple(materialize(v) for v in inst.vals)
+                out_insts.append(dc.replace(
+                    inst,
+                    handler=0,
+                    ctx=0,
+                    vals=new_vals,
+                    handler_sym=_PT_SYM,
+                    handler_off=8 * h_idx,
+                    handler_indirect=True,
+                    ctx_sym=_PT_SYM,
+                    ctx_off=8 * c_idx,
+                    ctx_indirect=True,
+                ))
+
             else:
                 out_insts.append(inst)
 
@@ -2646,6 +2681,33 @@ def _rewrite_mir_with_patch_table(
             cv = materialize(term.cond)
             if cv is not term.cond:
                 term = dc.replace(term, cond=cv)
+
+        elif isinstance(term, ColdExit):
+            h_slot = addr_map.get(term.handler)
+            if h_slot is None:
+                raise UncacheableError('coldmap_unknown_handler', f'{term.handler:#x}')
+            h_idx = intern_slot(h_slot)
+            if term.ctx == DEOPT_TABLE_PLACEHOLDER:
+                c_slot_t: PatchSlot = DeoptTableSlot()
+            else:
+                found_ct = addr_map.get(term.ctx)
+                if found_ct is None:
+                    raise UncacheableError('coldmap_unknown_ctx', f'{term.ctx:#x}')
+                c_slot_t = found_ct
+            c_idx = intern_slot(c_slot_t)
+            new_vals_t = tuple(materialize(v) for v in term.vals)
+            term = dc.replace(
+                term,
+                handler=0,
+                ctx=0,
+                vals=new_vals_t,
+                handler_sym=_PT_SYM,
+                handler_off=8 * h_idx,
+                handler_indirect=True,
+                ctx_sym=_PT_SYM,
+                ctx_off=8 * c_idx,
+                ctx_indirect=True,
+            )
 
         nb = MirBlock(blk.label, insts=out_insts, term=term, cold=blk.cold, loop=blk.loop)
         new_blocks.append(nb)
@@ -2760,12 +2822,28 @@ def _audit_surviving_constants(
                 for _, pv in inst.incoming:
                     check_val(pv, f'{blk.label}:Phi')
 
+            elif isinstance(inst, ColdCall):
+                if not (inst.handler_sym == _PT_SYM and inst.handler_indirect and inst.handler == 0):
+                    check_val(MirConst(inst.handler), f'{blk.label}:ColdCall.handler')
+                if not (inst.ctx_sym == _PT_SYM and inst.ctx_indirect and inst.ctx == 0):
+                    check_val(MirConst(inst.ctx), f'{blk.label}:ColdCall.ctx')
+                for v in inst.vals:
+                    check_val(v, f'{blk.label}:ColdCall.val')
+
         term = blk.term
         if isinstance(term, Ret) and term.value is not None:
             check_val(term.value, f'{blk.label}:Ret')
 
         elif isinstance(term, Jnz):
             check_val(term.cond, f'{blk.label}:Jnz')
+
+        elif isinstance(term, ColdExit):
+            if not (term.handler_sym == _PT_SYM and term.handler_indirect and term.handler == 0):
+                check_val(MirConst(term.handler), f'{blk.label}:ColdExit.handler')
+            if not (term.ctx_sym == _PT_SYM and term.ctx_indirect and term.ctx == 0):
+                check_val(MirConst(term.ctx), f'{blk.label}:ColdExit.ctx')
+            for v in term.vals:
+                check_val(v, f'{blk.label}:ColdExit.val')
 
 
 ##
@@ -2832,6 +2910,11 @@ def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]
     def bname(lbl: str) -> str:
         return block_name(lbl, cold)
 
+    def cold_target(addr: int, sym: str | None, off: int, indirect: bool) -> _qbe_il.ColdTarget:
+        if sym is not None:
+            return _qbe_il.ColdTarget(_qbe_il.SymRef(sym, off), indirect=indirect)
+        return _qbe_il.ColdTarget(get_int(addr), indirect=False)
+
     params = tuple(_qbe_il.Param(_CLS[p.ty], p.temp.name) for p in fn.params)
     out.append(_qbe_il.FuncBegin(fn.name, _CLS[fn.ret] if fn.ret is not None else None, params))
     for blk in mir_layout(fn):
@@ -2890,6 +2973,14 @@ def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]
                 dst = _qbe_il.Def(inst.dst.name, _CLS[check.not_none(inst.ty)]) if inst.dst is not None else None
                 out.append(_qbe_il.Call(get_val(inst.fn), args, dst))
 
+            elif isinstance(inst, ColdCall):
+                h_t = cold_target(inst.handler, inst.handler_sym, inst.handler_off, inst.handler_indirect)
+                c_t = cold_target(inst.ctx, inst.ctx_sym, inst.ctx_off, inst.ctx_indirect)
+                dst_cm = _qbe_il.Def(inst.dst.name, _qbe_il.Cls.L) if inst.dst is not None else None
+                out.append(_qbe_il.ColdMap(
+                    inst.site_id, h_t, c_t, tuple(get_val(v) for v in inst.vals), is_ret=False, dst=dst_cm,
+                ))
+
             else:
                 raise TypeError(inst)
 
@@ -2901,6 +2992,13 @@ def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]
 
         elif isinstance(term, Ret):
             out.append(_qbe_il.Ret(None if term.value is None else get_val(term.value)))
+
+        elif isinstance(term, ColdExit):
+            h_t = cold_target(term.handler, term.handler_sym, term.handler_off, term.handler_indirect)
+            c_t = cold_target(term.ctx, term.ctx_sym, term.ctx_off, term.ctx_indirect)
+            out.append(_qbe_il.ColdMap(
+                term.site_id, h_t, c_t, tuple(get_val(v) for v in term.vals), is_ret=True, dst=None,
+            ))
 
         else:
             raise TypeError(term)
@@ -2925,6 +3023,7 @@ def _assemble_relocatable(
         arch: str,
         *,
         worker: ta.Any = None,
+        stackmaps_out: dict[int, tuple[StackMapLoc, ...]] | None = None,
 ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]]:
     """
     Compile `fn` + `$__pt` through QBE & ASM into `(text_bytes, pt_offset, arm64_relocs)`.
@@ -2939,10 +3038,10 @@ def _assemble_relocatable(
         cm = worker.lease() if hasattr(worker, 'lease') else contextlib.nullcontext(worker)
         with cm as cli:
             if hasattr(cli, 'run_records'):
-                wres = cli.run_records(records, fn.name, n_slots, arch)
+                wres = cli.run_records(records, fn.name, n_slots, arch, stackmaps_out=stackmaps_out)
             else:
                 il_text = _qbe_il.render(records)
-                wres = cli.run(il_text, fn.name, n_slots, arch)
+                wres = cli.run(il_text, fn.name, n_slots, arch, stackmaps_out=stackmaps_out)
         if wres is not None:
             return wres
 
@@ -2955,6 +3054,8 @@ def _assemble_relocatable(
     out = AsmOut(_ASM_ARCHES[arch])
     _qbe_driver.Driver(ctx, None, asm=out).build(records, '<paal-cache>')
     mod = out.finish(ctx)
+    if stackmaps_out is not None:
+        stackmaps_out.update(out.stackmaps.get(fn.name, {}))
 
     sections = {s.kind: s for s in mod.sections}
     text_sec = sections.get(SectionKind.TEXT)
@@ -2989,6 +3090,43 @@ def _assemble_relocatable(
         return bytes(text_sec.data) + pad, pt_off, tuple(relocs)
 
     raise UncacheableError('unsupported_arch', arch)
+
+
+def _build_deopt_table_spec(
+        deopt_table: DeoptTableBuilder,
+        addr_map: ta.Mapping[int, PatchSlot],
+        stackmaps: ta.Mapping[int, tuple[StackMapLoc, ...]],
+) -> DeoptTableSpec | None:
+    """Audit and serialize `deopt_table` into a relocatable `DeoptTableSpec` (fail-closed on any unknown address)."""
+
+    if not deopt_table.has_sites:
+        return None
+    maps = _read_proc_maps()
+    const_slots: list[PatchSlot] = []
+    for ce in deopt_table.const_entries:
+        if isinstance(ce.mir_const, RelocConst):
+            const_slots.append(ce.mir_const.slot)
+        elif ce.is_ptr:
+            slot = addr_map.get(ce.value)
+            if slot is None:
+                raise UncacheableError('deopt_table_unknown_ptr', f'{ce.value:#x}')
+            const_slots.append(slot)
+        elif _in_mapped_memory(ce.value, maps):
+            slot = addr_map.get(ce.value)
+            if slot is None:
+                raise UncacheableError('deopt_table_leaked_ptr', f'{ce.value:#x}')
+            const_slots.append(slot)
+        else:
+            const_slots.append(RawU64Slot(ce.value))
+
+    return DeoptTableSpec(
+        const_slots=tuple(const_slots),
+        n_sites=deopt_table.n_sites,
+        n_locs=deopt_table.n_locs,
+        sites_bytes=deopt_table.pack_sites_bytes(),
+        locs_bytes=deopt_table.pack_locs_bytes(stackmaps),
+        code_bytes=deopt_table.pack_code_bytes(),
+    )
 
 
 ##
@@ -3159,9 +3297,11 @@ def compile_relocatable(
             rewritten_mir, patch_slots = _rewrite_mir_with_patch_table(
                 mir, analysis.addr_map, analysis.op_extra_imms,
             )
+            normal_smaps: dict[int, tuple[StackMapLoc, ...]] = {}
             text_bytes, pt_offset, arm64_relocs = _assemble_relocatable(
-                rewritten_mir, len(patch_slots), arch, worker=reloc_worker,
+                rewritten_mir, len(patch_slots), arch, worker=reloc_worker, stackmaps_out=normal_smaps,
             )
+            deopt_table_spec = _build_deopt_table_spec(lowerer.deopt_table, analysis.addr_map, normal_smaps)
 
         finally:
             if rewritten_mir is not None and rewritten_mir is not mir:
@@ -3291,11 +3431,13 @@ def compile_relocatable(
                         fl_analysis.addr_map,
                         fl_analysis.op_extra_imms,
                     )
+                    fl_smaps: dict[int, tuple[StackMapLoc, ...]] = {}
                     fl_text, fl_pt_off, fl_relocs = _assemble_relocatable(
                         fl_rw,
                         len(fl_slots),
-                        arch, worker=reloc_worker,
+                        arch, worker=reloc_worker, stackmaps_out=fl_smaps,
                     )
+                    fl_deopt_spec = _build_deopt_table_spec(fl_lowerer.deopt_table, fl_analysis.addr_map, fl_smaps)
                     frameless_part = FramelessPart(
                         text_bytes=fl_text,
                         pt_offset=fl_pt_off,
@@ -3307,6 +3449,7 @@ def compile_relocatable(
                         dep_types=fl_dt,
                         dep_funcs=fl_df,
                         subtype_tables=fl_st,
+                        deopt_table=fl_deopt_spec,
                     )
 
                 except (UncacheableError, QbeDieError):
@@ -3436,9 +3579,11 @@ def compile_relocatable(
                         ub_rw, ub_slots = _rewrite_mir_with_patch_table(
                             ub_mir, ub_analysis.addr_map, ub_analysis.op_extra_imms,
                         )
+                        ub_smaps: dict[int, tuple[StackMapLoc, ...]] = {}
                         ub_text, ub_pt_off, ub_relocs = _assemble_relocatable(
-                            ub_rw, len(ub_slots), arch, worker=reloc_worker,
+                            ub_rw, len(ub_slots), arch, worker=reloc_worker, stackmaps_out=ub_smaps,
                         )
+                        ub_deopt_spec = _build_deopt_table_spec(ub_lowerer.deopt_table, ub_analysis.addr_map, ub_smaps)
                         unboxed_part = FramelessPart(
                             text_bytes=ub_text,
                             pt_offset=ub_pt_off,
@@ -3450,6 +3595,7 @@ def compile_relocatable(
                             dep_types=ub_dt,
                             dep_funcs=ub_df,
                             subtype_tables=ub_st,
+                            deopt_table=ub_deopt_spec,
                         )
                         unboxed_sig = cand_ub_sig
 
@@ -3583,6 +3729,7 @@ def compile_relocatable(
             subtype_tables=subtype_table_specs,
             unboxed=unboxed_part,
             unboxed_sig=unboxed_sig,
+            deopt_table=deopt_table_spec,
         )
 
     finally:

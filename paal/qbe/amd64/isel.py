@@ -65,6 +65,7 @@ from ..types import kwide
 from ..types import ref_type
 from ..types import ref_val
 from ..types import req
+from ..types import rsval
 from ..types import rtype
 from ..util import ISCMP
 from ..util import NUM_TMP
@@ -75,6 +76,7 @@ from ..util import argcls
 from ..util import chuse
 from ..util import cmpop
 from ..util import emit
+from ..util import emiti
 from ..util import get_con
 from ..util import intern
 from ..util import is_cmp
@@ -309,6 +311,7 @@ _SHIFTS: ta.AbstractSet[int] = frozenset((O.shl, O.shr, O.sar))
 _MEM_CLOBBER: ta.Sequence[bool] = tuple(
     is_store(op) or op in (
         O.call,
+        O.coldmap,
         O.casb,
         O.xcasb,
         O.ldarl,
@@ -712,6 +715,21 @@ class _Amd64Isel:
                 if ref_type(a1) == RTMP and ref_val(a1) != 0:
                     tmp[ref_val(a1)].nuse -= 1
                 return
+
+        if i.op == O.coldmap:
+            site = fn.cold_sites[rsval(i.arg0)]
+            svals = site.vals
+            for vi in range(len(svals)):
+                vr = svals[vi]
+                if ref_type(vr) == RTMP and (rv := ref_val(vr)) >= TMP0:
+                    sl = fn.tmp[rv].slot
+                    if sl != -1:
+                        if not site.val_is_addr:
+                            site.val_is_addr = [False] * len(svals)
+                        svals[vi] = SLOT(sl)
+                        site.val_is_addr[vi] = True
+            emiti(self._ctx, i)
+            return
 
         kind = _SELKIND[i.op]
         if kind == _SEMIT:
@@ -1207,7 +1225,7 @@ class _Amd64Isel:
                 found = True
                 break
 
-            if ins_j.op == O.call:
+            if ins_j.op in (O.call, O.coldmap):
                 return None
 
         if not found:

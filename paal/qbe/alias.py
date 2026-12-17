@@ -402,6 +402,12 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                     _noresult(i, fn)
                 esc = True
 
+            if op == O.coldmap:
+                for vr in fn.cold_sites[rsval(a0)].vals:
+                    _esc(vr, fn)
+                idx += 1
+                continue
+
             if esc:
                 # (_esc of each, in place: most instructions get here)
                 if _ESC0[op]:

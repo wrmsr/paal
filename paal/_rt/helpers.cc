@@ -1153,6 +1153,7 @@ paal_rt_get_helper_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         H("paal_hir_direct_leave", paal_hir_direct_leave),
         H("paal_hir_gen_ended", paal_hir_gen_ended),
         H("paal_hir_send_ended", paal_hir_send_ended),
+        H("paal_hir_deopt_vm", paal_hir_deopt_vm),
         H("paal_feedback_note_type", paal_feedback_note_type),
 
         // Calls (general fallback shims shared with rt.cc)

@@ -588,6 +588,51 @@ class Ret(Record):
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.class_struct_options(no_gc=True)
+class ColdTarget:
+    """
+    A constant handler or context specifier for `ColdMap`: either a direct `Int` / `SymRef` (`indirect=False`) or an
+    indirect 64-bit load from a `SymRef` (`indirect=True`, rendered ``loadl $sym [+ off]``).
+    """
+
+    ref: Int | SymRef
+    indirect: bool = False
+
+    def render(self) -> str:
+        if self.indirect:
+            if not isinstance(self.ref, SymRef):
+                raise RenderError('indirect ColdTarget requires SymRef')
+            return f'loadl {self.ref.render()}'
+        return self.ref.render()
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_struct_options(no_gc=True)
+class ColdMap(Record):
+    """
+    Generic cold stackmap site:
+    - ``is_ret=True`` (terminator): ``coldexit <site_id>, <handler>, <ctx> (<val0>, ...)``
+    - ``is_ret=False`` (resuming call): ``[%dst =l ]coldmap <site_id>, <handler>, <ctx> (<val0>, ...)``
+    """
+
+    site_id: int
+    handler: ColdTarget
+    ctx: ColdTarget
+    vals: tuple[Operand, ...] = ()
+    is_ret: bool = True
+    dst: Def | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+
+    def render(self) -> str:
+        vs = ', '.join(v.render() for v in self.vals)
+        if self.is_ret:
+            if self.dst is not None:
+                raise RenderError('coldexit cannot have a destination')
+            return f'coldexit {self.site_id}, {self.handler.render()}, {self.ctx.render()} ({vs})'
+        s = f'coldmap {self.site_id}, {self.handler.render()}, {self.ctx.render()} ({vs})'
+        return f'{self.dst.render()} {s}' if self.dst is not None else s
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_struct_options(no_gc=True)
 class Hlt(Record):
     def render(self) -> str:
         return 'hlt'

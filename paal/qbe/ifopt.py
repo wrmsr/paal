@@ -63,7 +63,7 @@ def place_compares(fn: Fn) -> int:
             b = b.link
             continue
         p = i.iid
-        if any(j.op in (O.call, O.casb) for j in b.ins[p + 1:]):
+        if any(j.op in (O.call, O.coldmap, O.casb) for j in b.ins[p + 1:]):
             b = b.link
             continue
         del b.ins[p]

@@ -25,6 +25,7 @@ from .types import Ref
 from .types import is_reg
 from .types import ref_type
 from .types import ref_val
+from .types import rsval
 from .util import ISCMP
 from .util import Context
 from .util import get_con
@@ -122,7 +123,7 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
         rpo = fn.rpo
         for n in range(fn.nblk):
             for ci in rpo[n].ins:
-                if ci.op == O.call:
+                if ci.op in (O.call, O.coldmap):
                     has_call[n] = 1
                     break
         hdr_has_call = bytearray(fn.nblk)
@@ -197,7 +198,7 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
 
             for idx in range(grp_start, p):
                 out.append(ins[idx])
-            if ins[p - 1].op == O.call:
+            if ins[p - 1].op in (O.call, O.coldmap):
                 local.clear()
 
         b.ins = out
@@ -208,6 +209,12 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
     b = fn.start
     while b is not None:
         for i in b.ins:
+            if i.op == O.coldmap:
+                for vr in fn.cold_sites[rsval(i.arg0)].vals:
+                    if ref_type(vr) == RTMP:
+                        remaining[ref_val(vr)] = 1
+                continue
+
             r0 = i.arg0
             rt0 = ref_type(r0)
             if rt0 == RTMP:
@@ -476,7 +483,7 @@ def share_wide_consts(ctx: Context, fn: Fn) -> bool:
                     if len(active) > _WIDE_MAX_BASES:
                         del active[0]
 
-            if ins[p - 1].op == O.call:
+            if ins[p - 1].op in (O.call, O.coldmap):
                 active.clear()
 
         if active:
@@ -610,6 +617,13 @@ def sink_cold_uses(ctx: Context, fn: Fn) -> bool:
                         hot_def_i.append(i)
 
                 op = i.op
+                if op == O.coldmap:
+                    # Observed stackmap values have zero register demand; never sink/delete their hot defs.
+                    for vr in fn.cold_sites[rsval(i.arg0)].vals:
+                        if ref_type(vr) == RTMP and ref_val(vr) >= TMP0:
+                            flags[ref_val(vr)] |= 4
+                    continue
+
                 a0 = i.arg0
                 a0_is_tmp = ref_type(a0) == RTMP and ref_val(a0) >= TMP0
                 if a0_is_tmp:

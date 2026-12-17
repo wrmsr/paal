@@ -1151,14 +1151,30 @@ def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
         b.block(cont)
         return None
 
+    if op.deopt_on_pending:
+        # An array lock is held, so Python cannot run here: advance QSBR / check monitoring directly without
+        # flushing the frame, and leave cleanly via `e.leave(state)` (which unlocks locks & flushes) only if
+        # an event, monitoring, or invalidated dep requires handover.
+        leave_lbl = e.leave(state)
+        went = check.not_none(b.call(
+            e.helper('paal_check_periodic_no_python'),
+            [(Ty.L, e.tstate), (Ty.L, e.frame)],
+            ty=Ty.L,
+        ))
+        go_on = e.cont(cold=True)
+        b.jnz(b.cmp('ceql', went, 2, ty=Ty.W), leave_lbl, go_on)
+        b.block(go_on, cold=True)
+        e.emit_deps_cold_check(leave_lbl)
+        b.jmp(cont)
+        b.block(cont)
+        return None
+
     # a side path: what is pending - a signal's handler, handed this very frame - is Python, which may read the
     # frame's locals or, through a frame object, write them. Pending locals are given their objects before it.
     made = e.call_out_aside(instr, state)
 
-    # 0: the pending work raised; 2: monitoring now wants this frame's events (or deopt_on_pending saw an event)
-    # 1: go on
-    periodic_sym = 'paal_check_periodic_no_python' if op.deopt_on_pending else 'paal_check_periodic'
-    went = check.not_none(b.call(e.helper(periodic_sym), [(Ty.L, e.tstate), (Ty.L, e.frame)], ty=Ty.L))
+    # 0: the pending work raised; 2: monitoring now wants this frame's events; 1: go on
+    went = check.not_none(b.call(e.helper('paal_check_periodic'), [(Ty.L, e.tstate), (Ty.L, e.frame)], ty=Ty.L))
     checked, hand_over, go_on = e.cont(cold=True), e.cont(cold=True), e.cont(cold=True)
     b.jnz_nonnull(went, checked, e.raised(instr, state))
     b.block(checked, cold=True)

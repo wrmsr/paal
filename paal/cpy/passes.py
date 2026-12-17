@@ -23,6 +23,8 @@ import typing as ta
 from ..mir.nodes import Add
 from ..mir.nodes import Block
 from ..mir.nodes import Call
+from ..mir.nodes import ColdCall
+from ..mir.nodes import ColdExit
 from ..mir.nodes import Const
 from ..mir.nodes import Copy
 from ..mir.nodes import Function
@@ -141,7 +143,7 @@ def resolve_known_tags(fn: Function) -> int:
 
 
 def observes_frame(inst: Inst) -> bool:
-    if isinstance(inst, Call):
+    if isinstance(inst, (Call, ColdCall)):
         return True
     if isinstance(inst, Macro):
         return inst.observes_frame
@@ -264,14 +266,14 @@ def _fs_step(
                         out.append(key_r[0](None, st_r[1]))
                     state[key_r] = (False, st_r[1])
 
-    elif isinstance(inst, Macro):
-        if inst.observes_frame:  # (a runtime op not yet expanded: it may do anything a call may)
-            if state:
-                if out is not None:
-                    for key, (held, args) in state.items():
-                        if held:
-                            out.append(key[0](None, args))
-                state.clear()
+    elif isinstance(inst, ColdCall) or (isinstance(inst, Macro) and inst.observes_frame):
+        # (a runtime op not yet expanded, or a resuming coldmap call: it may do anything a call may)
+        if state:
+            if out is not None:
+                for key, (held, args) in state.items():
+                    if held:
+                        out.append(key[0](None, args))
+            state.clear()
 
     if out is not None:
         out.append(inst)
@@ -279,7 +281,7 @@ def _fs_step(
 
 def _fs_leave(blk: Block, state: _FrameState, out: list[Inst] | None) -> None:
     term = blk.term
-    if term is None or isinstance(term, Ret):
+    if term is None or isinstance(term, (Ret, ColdExit)):
         if out is not None and state:
             for key, (held, args) in state.items():
                 if held:
@@ -571,16 +573,15 @@ def _sink_single_frame(  # noqa: C901
                             elif ip_s == 2 and inst.addr in raw_ip:
                                 ip_s = 1
 
-                    elif isinstance(inst, Macro):
-                        if inst.observes_frame:
-                            sp_a = ()
-                            sp_s = 0
-                            ip_b = None
-                            ip_a = ()
-                            ip_s = 0
+                    elif isinstance(inst, ColdCall) or (isinstance(inst, Macro) and inst.observes_frame):
+                        sp_a = ()
+                        sp_s = 0
+                        ip_b = None
+                        ip_a = ()
+                        ip_s = 0
 
                 term = blk.term
-                if term is None or isinstance(term, Ret):
+                if term is None or isinstance(term, (Ret, ColdExit)):
                     sp_a = ()
                     sp_s = 0
                     ip_b = None
@@ -689,22 +690,21 @@ def _sink_single_frame(  # noqa: C901
                         out.append(ar.alloc(SetInstrPtr, None, ip_a))
                         ip_s = 1
 
-            elif isinstance(inst, Macro):
-                if inst.observes_frame:
-                    if sp_s == 2:
-                        out.append(ar.alloc(SetStackTop, None, sp_a))
-                    if ip_s == 2:
-                        out.append(ar.alloc(SetInstrPtr, None, ip_a))
-                    sp_a = ()
-                    sp_s = 0
-                    ip_b = None
-                    ip_a = ()
-                    ip_s = 0
+            elif isinstance(inst, ColdCall) or (isinstance(inst, Macro) and inst.observes_frame):
+                if sp_s == 2:
+                    out.append(ar.alloc(SetStackTop, None, sp_a))
+                if ip_s == 2:
+                    out.append(ar.alloc(SetInstrPtr, None, ip_a))
+                sp_a = ()
+                sp_s = 0
+                ip_b = None
+                ip_a = ()
+                ip_s = 0
 
             out.append(inst)
 
         term = blk.term
-        if term is None or isinstance(term, Ret):
+        if term is None or isinstance(term, (Ret, ColdExit)):
             if sp_s == 2:
                 out.append(ar.alloc(SetStackTop, None, sp_a))
             if ip_s == 2:
@@ -1205,13 +1205,16 @@ def forward_frame_slots(fn: Function) -> int:
                 forwarded += 1
                 continue
 
-            elif isinstance(inst, Call) or (isinstance(inst, Macro) and inst.observes_frame):
-                args = [a.val for a in inst.args] if isinstance(inst, Call) else list(inst.args)
-                if isinstance(inst, Call) and inst.fn not in locals_only and frame_handed_over([*args, inst.fn]):
+            elif isinstance(inst, (Call, ColdCall)) or (isinstance(inst, Macro) and inst.observes_frame):
+                if isinstance(inst, ColdCall):
                     known = {k: v for k, v in known.items() if k[0] != lp}
                 else:
-                    # arbitrary code can rebind a local through f_locals; operand-stack and private slots are safe
-                    known = {k: v for k, v in known.items() if k[0] != lp or k[1] // 8 >= nlocals}
+                    args = [a.val for a in inst.args] if isinstance(inst, Call) else list(inst.args)
+                    if isinstance(inst, Call) and inst.fn not in locals_only and frame_handed_over([*args, inst.fn]):
+                        known = {k: v for k, v in known.items() if k[0] != lp}
+                    else:
+                        # arbitrary code can rebind a local through f_locals; operand-stack and private slots are safe
+                        known = {k: v for k, v in known.items() if k[0] != lp or k[1] // 8 >= nlocals}
 
             out.append(inst)
 

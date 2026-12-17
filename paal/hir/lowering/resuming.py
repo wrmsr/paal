@@ -9,6 +9,7 @@ import typing as ta
 from ... import _rt
 from ...bytecode.codeattrs import code_nlocalsplus
 from ...bytecode.decoding import DecodedInstr
+from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.layout import object_layout
 from ...mir import Ty
 from ...mir.nodes import Const as MirConst
@@ -96,7 +97,7 @@ class CalleeResumer:
         super().__init__()
 
         self._lo = lowerer
-        self._shared_exits: dict[ta.Any, tuple[str, FrameState, CalleeFrame, tuple[Value, ...]]] = {}
+        self._shared_exits: dict[ta.Any, tuple[str, FrameState, CalleeFrame, tuple[Value, ...], bool]] = {}
         self._emitted_exits: set[str] = set()
         self._def_blocks: dict[Value, Block] | None = None
         self._live_at_resumed: dict[tuple[Block, Value], bool] = {}
@@ -207,12 +208,87 @@ class CalleeResumer:
                 callee_d.append(v)
         return tuple(callee_d), tuple(caller_d)
 
+    def _shared_exit_label(
+            self,
+            state: FrameState,
+            outermost: CalleeFrame,
+            caller_drops: tuple[Value, ...],
+            *,
+            vm_fo_handled: bool = False,
+    ) -> str:
+        lo = self._lo
+        call = state.instr
+        window = outermost.window
+        base = len(state.stack) - window
+        owned_win = tuple(
+            entry.value.number
+            for entry in state.stack[base:]
+            if entry.owned
+            and not entry.dup
+            and entry.value.rep is Rep.REF
+            and (
+                (isinstance(entry.value, VirtualRecord) and bool(entry.value.owned_mask)) or
+                not isinstance(
+                    entry.value,
+                    (
+                        Const,
+                        Null,
+                        BoxBool,
+                        VirtualTuple,
+                        VirtualList,
+                        VirtualDict,
+                        VirtualEmptyDict,
+                        VirtualBoundMethod,
+                        VirtualRecord,
+                    ),
+                )
+            )
+        )
+        owned_below = (
+            tuple(
+                v.number
+                for _, v in state.pending
+                if isinstance(v, VirtualRecord) and bool(v.owned_mask)
+            ),
+            tuple(
+                entry.value.number
+                for entry in state.stack[:base]
+                if entry.owned
+                and not entry.dup
+                and isinstance(entry.value, VirtualRecord)
+                and bool(entry.value.owned_mask)
+            ),
+        )
+        vti_below = tuple(
+            entry.value.number
+            for entry in state.stack[:base]
+            if type(entry.value).__name__ == 'VirtualTupleIter'
+        )
+        key = (
+            outermost.resumed.number,
+            call.offset,
+            window,
+            len(state.stack),
+            owned_win,
+            owned_below,
+            vti_below,
+            tuple((idx, v.number) for idx, v in state.pending),
+            tuple(v.number for v in caller_drops),
+            vm_fo_handled,
+        )
+        existing = self._shared_exits.get(key)
+        if existing is None:
+            lbl = lo.cont(cold=True)
+            self._shared_exits[key] = (lbl, state, outermost, caller_drops, vm_fo_handled)
+            return lbl
+        return existing[0]
+
     def emit_shared_exits(self) -> None:
         """Emit deduplicated cold resumed-exit tails shared across all exits of each outermost spliced call site."""
 
         lo = self._lo
         b = lo.b
-        for lbl, state, outermost, caller_drops in list(self._shared_exits.values()):
+        for lbl, state, outermost, caller_drops, vm_fo_handled in list(self._shared_exits.values()):
             if lbl in self._emitted_exits:
                 continue
             self._emitted_exits.add(lbl)
@@ -228,22 +304,28 @@ class CalleeResumer:
                     not isinstance(outermost.resumed.term, Leave) and
                     call.opinfo.pushes(call.oparg) in (0, 1)
             ):
-                ret_chk = lo.cont(cold=True)
-                fo_leave = lo.cont(cold=True)
-                b.jnz_nonnull(result, ret_chk, raised)
-                b.block(ret_chk, cold=True)
-                frame_obj = b.load(b.add(lo.caller_frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
-                b.jnz_nonnull(frame_obj, fo_leave, lo.label(outermost.resumed))
-                b.block(fo_leave, cold=True)
-                for v in caller_drops:
-                    b.sr_xclose(lo.val(v))
-                if call.opinfo.pushes(call.oparg) == 1:
-                    lo.emit_leave_after_op(
-                        call, state, window, (b.sr_steal(result),), taken=False, drops_closed=True,
-                    )
+                if vm_fo_handled:
+                    not_deopt = lo.cont(cold=True)
+                    b.jnz(b.cmp('ceql', result, DEOPT_SENTINEL, ty=Ty.W), lo.ret_deopt_label(), not_deopt)
+                    b.block(not_deopt, cold=True)
+                    b.jnz_nonnull(result, lo.label(outermost.resumed), raised)
                 else:
-                    b.sr_xclose(b.sr_steal(result))
-                    lo.emit_leave_after_op(call, state, window, (), taken=False, drops_closed=True)
+                    ret_chk = lo.cont(cold=True)
+                    fo_leave = lo.cont(cold=True)
+                    b.jnz_nonnull(result, ret_chk, raised)
+                    b.block(ret_chk, cold=True)
+                    frame_obj = b.load(b.add(lo.caller_frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+                    b.jnz_nonnull(frame_obj, fo_leave, lo.label(outermost.resumed))
+                    b.block(fo_leave, cold=True)
+                    for v in caller_drops:
+                        b.sr_xclose(lo.val(v))
+                    if call.opinfo.pushes(call.oparg) == 1:
+                        lo.emit_leave_after_op(
+                            call, state, window, (b.sr_steal(result),), taken=False, drops_closed=True,
+                        )
+                    else:
+                        b.sr_xclose(b.sr_steal(result))
+                        lo.emit_leave_after_op(call, state, window, (), taken=False, drops_closed=True)
             else:
                 b.jnz_nonnull(result, lo.label(outermost.resumed), raised)
             b.block(raised, cold=True)
@@ -523,68 +605,7 @@ class CalleeResumer:
                 b.sr_xclose(lo.val(v))
 
         if not made:
-            owned_win = tuple(
-                entry.value.number
-                for entry in state.stack[base:]
-                if entry.owned
-                and not entry.dup
-                and entry.value.rep is Rep.REF
-                and (
-                    (isinstance(entry.value, VirtualRecord) and bool(entry.value.owned_mask)) or
-                    not isinstance(
-                        entry.value,
-                        (
-                            Const,
-                            Null,
-                            BoxBool,
-                            VirtualTuple,
-                            VirtualList,
-                            VirtualDict,
-                            VirtualEmptyDict,
-                            VirtualBoundMethod,
-                            VirtualRecord,
-                        ),
-                    )
-                )
-            )
-            owned_below = (
-                tuple(
-                    v.number
-                    for _, v in state.pending
-                    if isinstance(v, VirtualRecord) and bool(v.owned_mask)
-                ),
-                tuple(
-                    entry.value.number
-                    for entry in state.stack[:base]
-                    if entry.owned
-                    and not entry.dup
-                    and isinstance(entry.value, VirtualRecord)
-                    and bool(entry.value.owned_mask)
-                ),
-            )
-            vti_below = tuple(
-                entry.value.number
-                for entry in state.stack[:base]
-                if type(entry.value).__name__ == 'VirtualTupleIter'
-            )
-            key = (
-                outermost.resumed.number,
-                call.offset,
-                window,
-                len(state.stack),
-                owned_win,
-                owned_below,
-                vti_below,
-                tuple((idx, v.number) for idx, v in state.pending),
-                tuple(v.number for v in caller_drops),
-            )
-            existing = self._shared_exits.get(key)
-            if existing is None:
-                lbl = lo.cont(cold=True)
-                self._shared_exits[key] = (lbl, state, outermost, caller_drops)
-            else:
-                lbl = existing[0]
-
+            lbl = self._shared_exit_label(state, outermost, caller_drops, vm_fo_handled=False)
             b.store(result, check.not_none(lo.resumed_home), ty=Ty.L)
             b.jmp(lbl)
             return
@@ -1215,7 +1236,7 @@ class CalleeResumer:
         if leave or lo.sides == lo.force_side:
             b.jmp(slow)
         elif op.quiet:
-            lo._emit_close_if_nofin(ref, slow, cont)  # noqa: SLF001
+            lo._emit_close_if_nofin(ref, slow, cont, val_type=op.args[0].type)  # noqa: SLF001
         else:
             b.jnz(b.sr_close_fast(ref), slow, cont)
 

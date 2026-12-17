@@ -18,8 +18,11 @@ from ...profiling.kinds.receivers import Receivers
 from ...profiling.store import ProfileStore
 from ..artifact import ArtifactFormatError
 from ..artifact import CachedArtifact
+from ..artifact import DeoptTableSlot
+from ..artifact import DeoptTableSpec
 from ..artifact import HelperSlot
 from ..artifact import HirMetadataSpec
+from ..artifact import RawU64Slot
 from ..artifact import decode_artifact
 from ..artifact import decode_variants
 from ..artifact import encode_artifact
@@ -261,6 +264,19 @@ def test_artifact_codec_and_corruption() -> None:
     a2 = _dummy_artifact(observed=True)
     vblob = encode_variants((art, a2))
     assert decode_variants(vblob) == (art, a2)
+
+    # DeoptTableSpec + DeoptTableSlot + RawU64Slot round-trip
+    dts = DeoptTableSpec(
+        const_slots=(HelperSlot('paal_hir_deopt_vm'), RawU64Slot(0xDEADBEEFCAFEBABE)),
+        n_sites=1,
+        n_locs=2,
+        sites_bytes=b'\x01' * 16,
+        locs_bytes=b'\x02' * 32,
+        code_bytes=b'\x07\x05\xc0',
+    )
+    a3 = dc.replace(art, patch_slots=(HelperSlot('paal_hir_deopt_vm'), DeoptTableSlot()), deopt_table=dts)
+    for comp in (False, True):
+        assert decode_artifact(encode_artifact(a3, compress=comp)) == a3
 
 
 def test_disk_store_variants_and_resilience() -> None:

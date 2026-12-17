@@ -52,12 +52,14 @@ from .types import RCON
 from .types import RTMP
 from .types import RTYPE
 from .types import SEXT
+from .types import SGLO
 from .types import STHR
 from .types import TMP
 from .types import TMP0
 from .types import TYPE
 from .types import Blk
 from .types import BSet
+from .types import ColdSite
 from .types import Con
 from .types import Dat
 from .types import Field
@@ -216,6 +218,7 @@ class Builder:
             il.Comment: cls._comment,
             il.Ret: cls._ret,
             il.Blit: cls._blit,
+            il.ColdMap: cls._cold_map,
             il.DbgLoc: cls._dbgloc,
             il.Hlt: cls._hlt,
             il.FuncBegin: cls._func_begin,
@@ -534,6 +537,53 @@ class Builder:
             k = KW
         self._ins_tail(O.call, k, r, fn, a1)
 
+    def _cold_target_ref(self, target: il.ColdTarget) -> Ref:
+        ref = target.ref
+        if isinstance(ref, il.Int):
+            if target.indirect:
+                self.err('indirect coldmap target requires symbol reference')
+            return get_con(wrap64(ref.value), self._curf)
+        if not il.is_global_name(ref.name):
+            self.err(f'invalid global name: {ref.name!r}')
+        c = Con(type=CADDR, sym=Sym(type=SGLO, id=intern(self._ctx, ref.name)), bits=wrap64(ref.offset))
+        return new_con(c, self._curf)
+
+    def _cold_map(self, rec: il.ColdMap) -> None:
+        self._expect_body()
+        self._curf.leaf = False
+        handler_ref = self._cold_target_ref(rec.handler)
+        ctx_ref = self._cold_target_ref(rec.ctx)
+        vals = [self._ref(v) for v in rec.vals]
+        site_idx = len(self._curf.cold_sites)
+        site = ColdSite(
+            site_id=rec.site_id,
+            handler=handler_ref,
+            ctx=ctx_ref,
+            handler_indirect=rec.handler.indirect,
+            ctx_indirect=rec.ctx.indirect,
+            is_ret=rec.is_ret,
+            vals=vals,
+        )
+        self._curf.cold_sites.append(site)
+        if rec.is_ret:
+            if rec.dst is not None:
+                self.err('coldexit cannot have a destination')
+            self._ins_tail(O.coldmap, KL, R, INT(site_idx), R)
+            cb = nn(self._curb)
+            cb.jmp.type = J.ret0
+            self._closeblk()
+            self._ps = PLBL
+            return
+
+        r = R
+        k = KL
+        if rec.dst is not None:
+            r = self._tmpref(rec.dst.name)
+            k, _ = self._cls(rec.dst.cls)
+            if k != KL:
+                self.err('coldmap destination must have class l')
+        self._ins_tail(O.coldmap, k, r, INT(site_idx), R)
+
     def _blit(self, rec: il.Blit) -> None:
         self._expect_body()
         insb = self._insb
@@ -761,6 +811,11 @@ class Builder:
                 p = p.link
 
             for i in b.ins:
+                if i.op == O.coldmap:
+                    for vr in fn.cold_sites[rsval(i.arg0)].vals:
+                        if ref_type(vr) == RTMP and ref_val(vr) != 0 and tmp[ref_val(vr)].cls == KX:
+                            self.err(f'temporary %{tmp[ref_val(vr)].name} has no type')
+                    continue
                 acls = optab[i.op].argcls
                 cls = i.cls
                 for n in range(2):

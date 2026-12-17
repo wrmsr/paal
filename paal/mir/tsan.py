@@ -25,6 +25,7 @@ from .nodes import Block
 from .nodes import Call
 from .nodes import CasB
 from .nodes import Cmp
+from .nodes import ColdExit
 from .nodes import Comment
 from .nodes import Const
 from .nodes import Conv
@@ -284,7 +285,7 @@ def instrument_tsan(
         if not entered:
             emit_entry()
 
-        if isinstance(blk.term, Ret):
+        if isinstance(blk.term, (Ret, ColdExit)):
             out.append(Call(None, None, func_exit_fn, ()))
 
         new_blocks.append(Block(blk.label, out, blk.term, cold=blk.cold, loop=blk.loop))

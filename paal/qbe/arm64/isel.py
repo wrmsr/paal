@@ -64,11 +64,13 @@ from ..types import kwide
 from ..types import ref_type
 from ..types import ref_val
 from ..types import req
+from ..types import rsval
 from ..types import rtype
 from ..util import ISCMP
 from ..util import Context
 from ..util import cmpop
 from ..util import emit
+from ..util import emiti
 from ..util import get_con
 from ..util import intern
 from ..util import is_cmp
@@ -379,6 +381,21 @@ class _Arm64Isel:
         """
 
         ctx = self._ctx
+        if i.op == O.coldmap:
+            site = fn.cold_sites[rsval(i.arg0)]
+            svals = site.vals
+            for vi in range(len(svals)):
+                vr = svals[vi]
+                if ref_type(vr) == RTMP and (rv := ref_val(vr)) >= TMP0:
+                    sl = fn.tmp[rv].slot
+                    if sl != -1:
+                        if not site.val_is_addr:
+                            site.val_is_addr = [False] * len(svals)
+                        svals[vi] = SLOT(sl)
+                        site.val_is_addr[vi] = True
+            emiti(ctx, i)
+            return
+
         kind = _SELKIND[i.op]
         if kind == _SALLOC:
             i0pos = ctx.curi - 1
@@ -485,7 +502,7 @@ class _Arm64Isel:
                 found = True
                 break
 
-            if ins_j.op in (O.call, O.casb, O.xcasb):
+            if ins_j.op in (O.call, O.coldmap, O.casb, O.xcasb):
                 return False
 
         if not found:
@@ -645,7 +662,7 @@ class _Arm64Isel:
                 found = True
                 break
 
-            if ins_j.op in (O.call, O.casb, O.xcasb):
+            if ins_j.op in (O.call, O.coldmap, O.casb, O.xcasb):
                 return None
 
         if not found:
@@ -709,7 +726,7 @@ class _Arm64Isel:
                         ir_idx = j
                         break
 
-                    if ins_j.op in (O.call, O.casb, O.xcasb):
+                    if ins_j.op in (O.call, O.coldmap, O.casb, O.xcasb):
                         break
 
         cc = CINE

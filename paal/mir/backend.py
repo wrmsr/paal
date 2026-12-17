@@ -38,7 +38,10 @@ if ta.TYPE_CHECKING:
     from ..asm.modules import Module
     from ..qbe import driver as _qbe_driver
     from ..qbe import il as _qbe_il
+    from ..qbe import types as _qbe_types
     from ..qbe import util as _qbe_util
+
+StackMapsOut: ta.TypeAlias = 'dict[int, tuple[_qbe_types.StackMapLoc, ...]]'
 
 
 ##
@@ -68,13 +71,23 @@ _PATH = '<paal-mir>'
 _Feed: ta.TypeAlias = 'ta.Callable[[_qbe_driver.Driver], None]'
 
 
-def qbe_to_asm(il: str, arch: str, *, comments: bool = False, fast: bool = False) -> str:
+def qbe_to_asm(
+        il: str,
+        arch: str,
+        *,
+        comments: bool = False,
+        fast: bool = False,
+        stackmaps_out: StackMapsOut | None = None,
+) -> str:
     """
     Drive qbe (text in, asm text out) in-process, with compiler state owned by its Context. `comments` carries the
     IL's comments into the asm beside their blocks' labels (qbe's opt-in extension; the code is unchanged).
     """
 
-    return _qbe_to_asm(arch, comments, lambda drv: drv.parse(io.StringIO(il), _PATH), trusted_ir=False, fast=fast)
+    return _qbe_to_asm(
+        arch, comments, lambda drv: drv.parse(io.StringIO(il), _PATH),
+        trusted_ir=False, fast=fast, stackmaps_out=stackmaps_out,
+    )
 
 
 def records_to_asm(
@@ -83,16 +96,29 @@ def records_to_asm(
         *,
         comments: bool = False,
         fast: bool = False,
+        stackmaps_out: StackMapsOut | None = None,
 ) -> str:
     """`qbe_to_asm` without the IL text: qbe IL records (`render_records`) straight to qbe's Builder (docs/56)."""
 
-    return _qbe_to_asm(arch, comments, lambda drv: drv.build(records, _PATH), trusted_ir=True, fast=fast)
+    return _qbe_to_asm(
+        arch, comments, lambda drv: drv.build(records, _PATH),
+        trusted_ir=True, fast=fast, stackmaps_out=stackmaps_out,
+    )
 
 
-def qbe_to_code(il: str, arch: str, *, fast: bool = False) -> bytes:
+def qbe_to_code(
+        il: str,
+        arch: str,
+        *,
+        fast: bool = False,
+        stackmaps_out: StackMapsOut | None = None,
+) -> bytes:
     """IL text in, machine code out, with no asm text: qbe assembles with asm itself (its asm emitters, docs/57)."""
 
-    return module_code(_qbe_to_module(arch, lambda drv: drv.parse(io.StringIO(il), _PATH), trusted_ir=False, fast=fast))
+    return module_code(_qbe_to_module(
+        arch, lambda drv: drv.parse(io.StringIO(il), _PATH),
+        trusted_ir=False, fast=fast, stackmaps_out=stackmaps_out,
+    ))
 
 
 def records_to_code(
@@ -101,6 +127,7 @@ def records_to_code(
         *,
         fast: bool = False,
         check_abort: ta.Callable[[], None] | None = None,
+        stackmaps_out: StackMapsOut | None = None,
 ) -> bytes:
     """IL records in, machine code out: no text anywhere (docs/56, docs/57)."""
 
@@ -110,6 +137,7 @@ def records_to_code(
         trusted_ir=True,
         fast=fast,
         check_abort=check_abort,
+        stackmaps_out=stackmaps_out,
     ))
 
 
@@ -119,6 +147,7 @@ def function_to_asm(
         *,
         comments: bool = False,
         fast: bool = False,
+        stackmaps_out: StackMapsOut | None = None,
 ) -> str:
     """MIR Function straight to asm text via `build_qbe_fn`, skipping IL records and Builder."""
 
@@ -128,6 +157,7 @@ def function_to_asm(
         lambda drv: drv.compile_fn(build_qbe_fn(fn, drv.ctx, _PATH)),
         trusted_ir=True,
         fast=fast,
+        stackmaps_out=stackmaps_out,
     )
 
 
@@ -137,6 +167,7 @@ def function_to_code(
         *,
         fast: bool = False,
         check_abort: ta.Callable[[], None] | None = None,
+        stackmaps_out: StackMapsOut | None = None,
 ) -> bytes:
     """MIR Function straight to machine code via `build_qbe_fn`, skipping IL records and Builder - the normal path."""
 
@@ -146,6 +177,7 @@ def function_to_code(
         trusted_ir=True,
         fast=fast,
         check_abort=check_abort,
+        stackmaps_out=stackmaps_out,
     ))
 
 
@@ -195,10 +227,20 @@ def _context(
     return ctx
 
 
-def _qbe_to_asm(arch: str, comments: bool, feed: _Feed, *, trusted_ir: bool = False, fast: bool = False) -> str:
+def _qbe_to_asm(
+        arch: str,
+        comments: bool,
+        feed: _Feed,
+        *,
+        trusted_ir: bool = False,
+        fast: bool = False,
+        stackmaps_out: StackMapsOut | None = None,
+) -> str:
     from ..qbe import driver as _qbe_driver  # noqa: PLC0415
 
     ctx = _context(arch, comments, trusted_ir=trusted_ir, fast=fast)
+    if stackmaps_out is not None:
+        ctx.options['stackmap_sink'] = lambda _fn, sid, locs: stackmaps_out.__setitem__(sid, locs)
     out = io.StringIO()
     feed(_qbe_driver.Driver(ctx, out))
     check.not_none(ctx.T.emitfin)(ctx, out)
@@ -212,11 +254,14 @@ def _qbe_to_module(
         trusted_ir: bool = False,
         fast: bool = False,
         check_abort: ta.Callable[[], None] | None = None,
+        stackmaps_out: StackMapsOut | None = None,
 ) -> Module:
     from ..qbe import driver as _qbe_driver  # noqa: PLC0415
     from ..qbe.asmemit import AsmOut  # noqa: PLC0415
 
     ctx = _context(arch, False, trusted_ir=trusted_ir, fast=fast)  # (comments are text only)
+    if stackmaps_out is not None:
+        ctx.options['stackmap_sink'] = lambda _fn, sid, locs: stackmaps_out.__setitem__(sid, locs)
     out = AsmOut(_asm_arch(arch))
     feed(_qbe_driver.Driver(ctx, None, asm=out, check_abort=check_abort))
     return out.finish(ctx)
@@ -247,6 +292,7 @@ def assemble(
         check_abort: ta.Callable[[], None] | None = None,
         tsan: bool | None = None,
         asan: bool | None = None,
+        stackmaps_out: StackMapsOut | None = None,
 ) -> bytes:
     """
     A MIR Function to self-contained machine code bytes (one .text, no relocations) for `arch`. In-process, qbe is
@@ -288,13 +334,27 @@ def assemble(
             # (what qbe was given: the parser reads this text back to the same records)
             dump(_qbe_il.render(records))
             if asm_text:
-                res = assemble_asm(records_to_asm(records, arch, comments=comments, fast=fast), arch, want_asm=True)
+                res = assemble_asm(
+                    records_to_asm(records, arch, comments=comments, fast=fast, stackmaps_out=stackmaps_out),
+                    arch,
+                    want_asm=True,
+                )
             else:
-                res = TextStageResult(records_to_code(records, arch, fast=fast, check_abort=check_abort), None)
+                res = TextStageResult(
+                    records_to_code(records, arch, fast=fast, check_abort=check_abort, stackmaps_out=stackmaps_out),
+                    None,
+                )
         elif asm_text:
-            res = assemble_asm(function_to_asm(fn, arch, comments=comments, fast=fast), arch, want_asm=True)
+            res = assemble_asm(
+                function_to_asm(fn, arch, comments=comments, fast=fast, stackmaps_out=stackmaps_out),
+                arch,
+                want_asm=True,
+            )
         else:
-            res = TextStageResult(function_to_code(fn, arch, fast=fast, check_abort=check_abort), None)
+            res = TextStageResult(
+                function_to_code(fn, arch, fast=fast, check_abort=check_abort, stackmaps_out=stackmaps_out),
+                None,
+            )
     else:
         il = render_function(fn)
         if dump_level & PAAL_DUMP_IL:
@@ -304,6 +364,10 @@ def assemble(
             res = run_text_stage_in_process(il, arch, comments=comments, want_asm=asm_text, fast=fast)
         else:
             res = stage.run(il, arch, comments=comments, want_asm=asm_text, fast=fast)
+        if stackmaps_out is not None and res.stackmaps:
+            from ..qbe.types import StackMapLoc  # noqa: PLC0415
+            for sid, locs_t in res.stackmaps.items():
+                stackmaps_out[sid] = tuple(StackMapLoc(k, v, c) for k, v, c in locs_t)
     if want_asm and (res_asm := res.asm) is not None:
         dump(res_asm)
     return res.data
