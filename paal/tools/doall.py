@@ -13,8 +13,8 @@ import re
 import subprocess
 import typing as ta
 
-from ...utils.check import check
-from ...utils.timeouts import Timeout
+from ..utils.check import check
+from ..utils.timeouts import Timeout
 
 
 ##

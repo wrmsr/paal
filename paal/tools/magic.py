@@ -11,7 +11,7 @@ import os.path
 import re
 import typing as ta
 
-from ...utils import dataclasses as dc
+from ..utils import dataclasses as dc
 
 
 ##
@@ -345,7 +345,7 @@ def find_magic_py_modules(
 def _main(argv: ta.Sequence[str] | None = None) -> int:
     import argparse  # noqa: PLC0415
 
-    parser = argparse.ArgumentParser(prog='python -m paal.tools.magic')
+    parser = argparse.ArgumentParser(prog='python -m paal.tools.dev.magic')
     sub = parser.add_subparsers(dest='command', required=True)
 
     p_find = sub.add_parser('find', help='Find files or modules containing @paal- magic directives.')

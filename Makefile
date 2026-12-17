@@ -143,7 +143,7 @@ CLANG_TIDY_OPTS?=
 
 .PHONY: clang-tidy
 clang-tidy: venv
-	${PYTHON} -m paal.tools.dev.clangtidy \
+	${PYTHON} -m paal.tools.clangtidy \
 		--clang-tidy "${CLANG_TIDY}" \
 		--header-filter 'paal/_rt/' \
 		${CLANG_TIDY_OPTS} \
@@ -171,7 +171,7 @@ gen-matchers: venv
 
 .PHONY: gen-gitattributes
 gen-gitattributes: venv
-	${PYTHON} -m paal.tools.dev.gitgenerated ${SRCS}
+	${PYTHON} -m paal.tools.gitgenerated ${SRCS}
 
 .PHONY: update-generated
 update-generated: gen-gitattributes
@@ -297,7 +297,7 @@ docker-pull-wheel-builder:
 
 .PHONY: docker-build-wheels
 docker-build-wheels: venv docker-pull-wheel-builder
-	${PYTHON} -m paal.tools.dev.doall \
+	${PYTHON} -m paal.tools.doall \
 		-E DOCKER_WHEEL_ARCH="${DOCKER_WHEEL_ARCHS}" \
 		${MAKE} _docker-build-wheel
 
@@ -352,6 +352,6 @@ stamp-dist: venv
 		REV="$$REV-dirty" ; \
 	fi ; \
 	\
-	${PYTHON} -m paal.tools.dev.stampdist \
+	${PYTHON} -m paal.tools.stampdist \
 		-d dist \
 		'paal.__about__:__revision__=$$REV'

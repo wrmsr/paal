@@ -7,8 +7,8 @@ managed marker block and skips writing when unchanged to preserve file mtime).
 import os.path
 import typing as ta
 
-from ...utils import check
-from ...utils.pygen import WriteStatus
+from ..utils import check
+from ..utils.pygen import WriteStatus
 from .magic import C_MAGIC_STYLE
 from .magic import PY_MAGIC_STYLE
 from .magic import MagicStyle
