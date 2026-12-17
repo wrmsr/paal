@@ -102,6 +102,8 @@ st.setup(
             extra_compile_args=[
                 '-std=c++20',
 
+                '-fno-strict-aliasing',
+
                 '-fno-omit-frame-pointer',
                 '-mno-omit-leaf-frame-pointer',
 
