@@ -167,7 +167,6 @@ LINK_ARGS = [
 
 
 st.setup(
-
     cmdclass={  # noqa
         'build_ext': ParallelBuildExt,
     },
@@ -186,5 +185,4 @@ st.setup(
             extra_link_args=LINK_ARGS,
         ),
     ],
-
 )
