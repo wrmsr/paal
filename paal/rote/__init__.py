@@ -1,5 +1,5 @@
 """
-rote: a JIT engine that does, instruction by instruction, what ceval does (paal/docs/66).
+rote: a JIT engine that does, instruction by instruction, what ceval does (docs/66).
 
 The built-in engine profiles a function with instrumented code of its own and recompiles it from what that recorded.
 This engine keeps no profile and makes no plans. CPython's interpreter already specializes every instruction it runs -

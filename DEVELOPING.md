@@ -2,7 +2,7 @@
 
 How the work is actually done here: what the environment is, how to rebuild it, how changes are checked, how
 performance is measured, and the traps that have each cost somebody an afternoon. What paal *is* and where it is
-going: `paal/docs/00-00-START-HERE--READ-THIS-FIRST-INSTEAD-OF-THE-80-DOCS-BELOW.md` (read that first). What it may
+going: `docs/00-00-START-HERE--READ-THIS-FIRST-INSTEAD-OF-THE-80-DOCS-BELOW.md` (read that first). What it may
 be told apart from the interpreter by: `CAVEATS.md`. How the code is written: `CODESTYLE.md`.
 
 ## 1. The environment
@@ -408,5 +408,5 @@ Three levels, cheapest first:
   multithreaded processes): running code hands the compiler what it needs at a cold moment. The one approved
   exception is the hookless entry's batched swap. Tools under `paal/tools` are exempt.
 - Records (`dataclass`, `NamedTuple`) over bare tuples for anything with three or more fields.
-- Every block of work ends with a dev-log document in `paal/docs` (numbered, in order) that says what was found,
+- Every block of work ends with a dev-log document in `docs/` (numbered, in order) that says what was found,
   with its commands, what was run on which commit, and what was not done.

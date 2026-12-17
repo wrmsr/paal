@@ -584,7 +584,7 @@ Verified via `dlsym` against `/om/.pyenv/versions/3.15.2t/lib/libpython3.15t.so`
 
 ### 7. Pin and Build Infrastructure Audit
 
-Files holding `3.14` / `3.14.10` version pins or version assumptions outside `paal/docs/` and `x/`:
+Files holding `3.14` / `3.14.10` version pins or version assumptions outside `docs/` and `x/`:
 
 - **Source of truth**: `paal/_rt/python.hh` (`PAAL_PY_VERSION`) + `paal/tests/test_pin.py` (enforces exact pin match
   across `pyproject.toml`, `paal/_rt/python.hh`, `ref/cpython`, `paal/pyops/csrc/`, etc.).

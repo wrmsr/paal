@@ -4,7 +4,7 @@
 
 ## 1. Goal & Scope
 
-Without JIT-level instrumentation, AddressSanitizer only observes CPython and `paal._rt` C++ code, and **cannot detect out-of-bounds accesses, stack buffer overflows, or use-after-free bugs performed by JIT-generated machine code or inside PAAL's custom `Arena` slab allocator**. Adding full ASan support mirrors PAAL's TSan architecture (`paal/docs/107-tsan-support.md`) across four layers:
+Without JIT-level instrumentation, AddressSanitizer only observes CPython and `paal._rt` C++ code, and **cannot detect out-of-bounds accesses, stack buffer overflows, or use-after-free bugs performed by JIT-generated machine code or inside PAAL's custom `Arena` slab allocator**. Adding full ASan support mirrors PAAL's TSan architecture (`docs/107-tsan-support.md`) across four layers:
 
 1. An ASan-instrumented free-threaded CPython 3.15.3t interpreter (`--disable-gil --with-address-sanitizer --with-assertions`).
 2. An ASan-instrumented `paal._rt` C++ extension exposing the host `libasan` / `libclang_rt.asan` ABI hooks and integrating redzones + QSBR-safe shadow poisoning into `Arena` slabs and struct deallocation.

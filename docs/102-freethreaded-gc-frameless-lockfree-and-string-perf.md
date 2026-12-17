@@ -3,7 +3,7 @@
 ## 1. Goal and Design Constraint
 
 Following the CPython 3.15.2t upgrade (`docs/100`) and fresh 7-engine `pyperformance` baseline
-(`paal/docs/bench_20261203_pyperformance.json`, baseline commit `70d570a`), this 8-hour performance chunk re-profiled
+(`docs/bench_20261203_pyperformance.json`, baseline commit `70d570a`), this 8-hour performance chunk re-profiled
 PAAL's `hir direct` JIT on PGO+LTO CPython 3.15.2t against PyPy and CPython `ceval` using hardware/SIGPROF native
 instruction sampling, HIR/deopt inspection, and micro-benchmarking.
 
@@ -133,7 +133,7 @@ Ten gated commits landed directly on `master`:
 
 ### 3.1 `pyperformance` (Full Suite, `--jobs 4` L3-Pinned, Explicitly Ignoring `gc` & `startup`)
 
-Compared head-to-head against baseline `paal/docs/bench_20261203_pyperformance.json` (`70d570a`) using identical
+Compared head-to-head against baseline `docs/bench_20261203_pyperformance.json` (`70d570a`) using identical
 `x/pyperfbench.py --jobs 4` settings (`values=5, warmups=2, min_time=0.1s, hash_seed=0`):
 
 | Metric (ex-`gc` / ex-`startup`) | Baseline (`70d570a`) | Final (`a2bcd9a`) | Delta |

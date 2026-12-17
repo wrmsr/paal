@@ -11,7 +11,7 @@ you need the detail (the index is section 8). Three things are *not* replaced by
 context:
 
 - **Any document numbered 100 and above.** They are newer than this. Read them after this, in order (starting with
-  `paal/docs/100-cpython-3.15.2-upgrade.md`).
+  `docs/100-cpython-3.15.2-upgrade.md`).
 - **`docs/73-hir-assessment-and-design.md`**, sections 4 to 9: the design of record for `paal/hir`. Read it before
   making deep architectural changes to `hir`.
 - **Repository root**: `DEVELOPING.md` (how work is done in the container: builds, checks, the soak, measuring, arm64 —
@@ -509,7 +509,7 @@ remaining gap to V8/HotSpot breaks into four concrete buckets:
 
 ### 6.3 Next up: CPython 3.15.2t upgrade (`docs/100`)
 
-~~The immediate work starting after this compaction is **`paal/docs/100-cpython-3.15.2-upgrade.md`**: upgrading the
+~~The immediate work starting after this compaction is **`docs/100-cpython-3.15.2-upgrade.md`**: upgrading the
 pinned CPython target from **3.14.10t** to **3.15.2t** (2-slot virtual iterators, `RESUME` cache word & `<genexpr>`
 prologue, 12 `LOAD_COMMON_CONSTANT` entries, `PyFrameState` + `generator_return_kind` + atomic CAS, `_PyStackRef`
 `Py_TAG_BITS=3` / `NULL=1`, 16-byte `_Py_LocalMonitors`, critical-section `tstate` arg, PEP 810 lazy imports, PEP 814

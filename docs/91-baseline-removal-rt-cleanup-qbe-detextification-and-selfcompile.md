@@ -139,7 +139,7 @@ Key structural improvements:
   `PAAL_TEST_SKIP_ASM`.
 - Renamed `PyasmError` -> `AsmError` (`paal/asm/errors.py`) and updated CLI `prog=` strings (`asm`, `qbe`), corpus
   test subprocess helpers (`paal/asm/tests/tools/corpus.py`), all imports, READMEs, and `x/` scripts. Historical
-  design/milestone logs (`paal/docs/00..90*.md`, `paal/asm/docs/`, `paal/qbe/docs/`, `paal/qbe/patches/`) were left
+  design/milestone logs (`docs/00..90*.md`, `paal/asm/docs/`, `paal/qbe/docs/`, `paal/qbe/patches/`) were left
   untouched.
 
 ---

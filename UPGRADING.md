@@ -14,7 +14,7 @@ to `*CheckExact`, added `f->f_funcobj` visiting to free-threaded GC stack walks,
 floats/complexes in `co_consts`.)
 
 Follow the same checklist for both patch bumps and minor upgrades. See
-[`paal/docs/100-cpython-3.15.2-upgrade.md`](paal/docs/100-cpython-3.15.2-upgrade.md) for a worked minor-version upgrade
+[`docs/100-cpython-3.15.2-upgrade.md`](docs/100-cpython-3.15.2-upgrade.md) for a worked minor-version upgrade
 log (`3.14.10t -> 3.15.2t`).
 
 ---
@@ -71,7 +71,7 @@ Read **every line** of the diff for:
 3. Also build:
    - [ ] Plain `~/.pyenv/versions/X.Y.Zt` (same configure without `--with-lto --enable-optimizations`, matching `Makefile`).
    - [ ] TSan `~/.pyenv/versions/X.Y.Zt-tsan` + `.venv-tsan` + `/tmp/paal-tsan-run` overlay (see
-     [`paal/docs/107-tsan-support.md`](paal/docs/107-tsan-support.md)).
+     [`docs/107-tsan-support.md`](docs/107-tsan-support.md)).
      > **Trap (Container ASLR during TSan `configure` & `make`):** On high-entropy mmap ASLR containers, `libtsan`
      > `conftest`, `Programs/_freeze_module`, and `./python` binaries can exit 66 (`FATAL: ThreadSanitizer: unexpected
      > memory mapping`) even with `-no-pie`, silently corrupting `pyconfig.h` (e.g., `SIZEOF_WCHAR_T 0`,
@@ -79,7 +79,7 @@ Read **every line** of the diff for:
      > `FREEZE_MODULE_BOOTSTRAP`, and `HOSTRUNNER` in an ASLR-retry exec wrapper, and verify `grep -c "FATAL:
      > ThreadSanitizer" config.log == 0` before running `make`.
    - [ ] ASan `~/.pyenv/versions/X.Y.Zt-asan` + `.venv-asan` + `/tmp/paal-asan-run` overlay (see
-     [`paal/docs/110-asan-support.md`](paal/docs/110-asan-support.md)).
+     [`docs/110-asan-support.md`](docs/110-asan-support.md)).
    - [ ] On minor upgrades (or when cross-testing arm64): update `x/a64/` cross-compiled CPython.
 
 4. Recreate `.venv` from `X.Y.Zt-pgo-lto`:
@@ -104,10 +104,10 @@ Read **every line** of the diff for:
 ## 2. Bump All Version Pins
 
 Grep for both dotted (`X\.Y\.Z`) and tuple (`X,\s*Y,\s*Z`) forms of the old version across the repo (excluding `ref/`
-and historical `paal/docs/`):
+and historical `docs/`):
 
 ```bash
-git grep -n "3\.15\.2\|3,\s*15,\s*2\|0x030[fF]02" -- ":!ref/*" ":!paal/docs/*"
+git grep -n "3\.15\.2\|3,\s*15,\s*2\|0x030[fF]02" -- ":!ref/*" ":!docs/*"
 ```
 
 Update every pinned location:

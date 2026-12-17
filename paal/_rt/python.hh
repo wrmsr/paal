@@ -4,7 +4,7 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 
-// The one CPython paal targets: the free-threaded build of exactly this release (paal/docs/35). The runtime and the
+// The one CPython paal targets: the free-threaded build of exactly this release (docs/35). The runtime and the
 // generated code lean on internal structs whose layout is only promised for one release, so building against anything
 // else is an error here. Bumping the pin starts with these two lines; tests/test_pin.py checks that everything else
 // that names the version (pyproject, the cpython submodule, pyops' DSL copies, the wheel Dockerfile) agrees.

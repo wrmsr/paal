@@ -21,7 +21,7 @@ There are no runtime dependencies; only py3.15 is targeted.
 The layout is qbe's - same directory structure, one `.py` per `.c`, the same passes in the same order
 (`driver.py:_func`, as `main.c`), each directory's `all.h` a `types.py` - and what each pass computes is what qbe's
 computes. How it computes it is no longer qbe's line for line: the code was a near-1:1 translation, and is being
-made a Python program (paal/docs/64) - sets of temporaries are sparse python sets rather than bit arrays, liveness
+made a Python program (docs/64) - sets of temporaries are sparse python sets rather than bit arrays, liveness
 runs on per-block summaries, the passes change instructions in place instead of rebuilding blocks through the
 emission buffer, the emitters remember what an instruction assembled to.
 
@@ -40,7 +40,7 @@ instruction-emission buffer (`insb`/`curi`, on the `Context`) is still how the s
 passes that insert instructions build a block; C quirks that decide the output (gcm's sink ordering, oversized ABI
 register arrays) are preserved and commented rather than "fixed."
 
-paal/docs/65 describes function ownership, compilation-local memos, the growing instruction buffer and GVN's
+docs/65 describes function ownership, compilation-local memos, the growing instruction buffer and GVN's
 dominance indices, with runtime and memory measurements on CPython 3.15.2t.
 
 The one structural departure is `parse.c`, split into three modules that keep text parsing off the JIT path:

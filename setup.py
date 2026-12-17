@@ -114,7 +114,9 @@ COMPILE_ARGS = [
             '-g',
             '-UNDEBUG',
             '-fno-optimize-sibling-calls',
-        ] if _DEBUG else [
+        ]
+        if _DEBUG else
+        [
             '-O3',
         ]
     ),

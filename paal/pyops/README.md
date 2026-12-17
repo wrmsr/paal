@@ -26,7 +26,7 @@ docstring in `__init__.py` records that commit. On a version bump:
 3. `make gen-opinfo`. Each hand-authored recipe in `paal/opinfo/recipes.py`
    pins a `dsl_fingerprint` of the definition it was written against, so an
    instruction whose definition changed under a hand recipe fails the
-   generator by name (paal/docs/35, 36). Review that recipe against the new
+   generator by name (docs/35, 36). Review that recipe against the new
    definition (`git diff paal/pyops/csrc/bytecodes.c`), fix it if needed,
    and re-pin the fingerprint the error reports. Recognizer-derived ops need
    no review: their table entries are re-derived from the new bodies.

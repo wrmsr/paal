@@ -2,7 +2,7 @@
 
 ## 1. Goal and Methodology
 
-Following the Dec 1 `pyperformance` comparison baseline (`paal/docs/bench_20261201_pyperformance.json`), this work chunk
+Following the Dec 1 `pyperformance` comparison baseline (`docs/bench_20261201_pyperformance.json`), this work chunk
 analyzed where PyPy (`pypy3.12-8.0.1`) outperformed PAAL's `hir direct` JIT across numerics, strings/bytes, and
 Java-style sparse OOP glue code, and implemented heap-neutral, method-JIT counterparts in `paal/hir` and `paal/llpy`.
 
