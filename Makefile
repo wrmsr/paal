@@ -240,22 +240,6 @@ package: venv
 		${PYTHON} -m build ; \
 	fi
 
-STAMP_DIST_DIR?=dist
-
-.PHONY: stamp-dist
-stamp-dist: venv
-	set -euo pipefail ; \
-	\
-	REV="$$(git rev-parse --verify HEAD)" ; \
-	DIRTY="$$(git status --porcelain --untracked-files=normal)" ; \
-	if [ -n "$$DIRTY" ] ; then \
-		REV="$$REV-dirty" ; \
-	fi ; \
-	\
-	${PYTHON} -m paal.tools.stamp_dist \
-		-d "${STAMP_DIST_DIR}" \
-		'paal.__about__:__revision__=$$REV'
-
 
 ### Docker Wheel
 
@@ -305,4 +289,28 @@ _docker-build-wheel:
 		--build-arg "PYTHONS=$(DOCKER_WHEEL_PYTHONS)" \
 		--target dist \
 		--output "type=local,dest=$(DOCKER_WHEEL_DIST)/" \
-		- ; \
+		-
+
+
+### Dist
+
+.PHONY: dist
+dist: clean-dist package docker-build-wheels stamp-dist
+
+.PHONY: clean-dist
+clean-dist:
+	rm -rf dist || true
+
+.PHONY: stamp-dist
+stamp-dist: venv
+	set -euo pipefail ; \
+	\
+	REV="$$(git rev-parse --verify HEAD)" ; \
+	DIRTY="$$(git status --porcelain --untracked-files=normal)" ; \
+	if [ -n "$$DIRTY" ] ; then \
+		REV="$$REV-dirty" ; \
+	fi ; \
+	\
+	${PYTHON} -m paal.tools.stamp_dist \
+		-d dist \
+		'paal.__about__:__revision__=$$REV'
