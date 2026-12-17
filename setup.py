@@ -118,7 +118,7 @@ COMPILE_ARGS = [
     '-fvisibility=hidden',
     '-fvisibility-inlines-hidden',
 
-    '-flto=auto',
+    *(['-flto=auto'] if not _DEBUG else []),
 
     '-Wall',
     '-Wextra',
@@ -141,7 +141,9 @@ COMPILE_ARGS = [
         [
             '-Og',
             '-g',
+
             '-UNDEBUG',
+
             '-fno-optimize-sibling-calls',
         ]
         if _DEBUG else
@@ -152,18 +154,12 @@ COMPILE_ARGS = [
 ]
 
 LINK_ARGS = [
-    '-flto=auto',
+    *(['-flto=auto'] if not _DEBUG else []),
 
     *(['-fsanitize=thread'] if _TSAN else []),
     *(['-fsanitize=address'] if _ASAN else []),
 
-    *(
-        [
-            '-Wl,-z,noexecstack',
-            '-Wl,-Bsymbolic-functions',
-        ]
-        if _IS_LINUX else []
-    ),
+    *(['-Wl,-z,noexecstack'] if _IS_LINUX else []),
 ]
 
 
