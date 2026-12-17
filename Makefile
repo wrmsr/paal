@@ -96,7 +96,7 @@ fix-docstrings: venv
 
 .PHONY: flake8
 flake8: venv
-	${PYTHON} -m flake8 ${SRCS}
+	${PYTHON} -m flake8 -j 4 ${SRCS}
 
 RUFF_FIX_CODES:=\
 	COM812 \
