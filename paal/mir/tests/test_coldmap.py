@@ -3,8 +3,8 @@ Tests for generic MIR `ColdExit` / `ColdCall` stackmaps:
 - Cross-arch (`amd64` + `arm64`) `via_text=False`, `via_text=True`, and `WorkerTextStage` byte-for-byte & stackmap
   parity.
 - TSan / ASan MIR instrumentation passes preserve `ColdExit` / `ColdCall` cleanly.
-- Native execution tests verifying exact physical value recovery across live GPRs, spilled stack slots (>24 live
-  temps), IEEE-754 floats (both register and spilled), constants, loop exits, and resuming `ColdCall` with preserved
+- Native execution tests verifying exact physical value recovery across live GPRs, spilled stack slots (32 live ints),
+  IEEE-754 floats (both register and spilled), constants, loop exits, and resuming `ColdCall` with preserved
   live-through values.
 """
 import ctypes as ct
@@ -197,12 +197,12 @@ def test_native_many_spilled_ints_and_floats_in_loop() -> None:
         assert site_id == 77
         locs = smaps[site_id]
         total = 0
-        for idx in range(24):
+        for idx in range(32):
             total += _read_loc(locs[idx], fp, reg_save)
-        for idx in range(24, 34):
+        for idx in range(32, 42):
             total += int(_read_loc_f64(locs[idx], fp, reg_save))
         # loop counter i
-        total += _read_loc(locs[34], fp, reg_save) * 100000
+        total += _read_loc(locs[42], fp, reg_save) * 100000
         return total
 
     h_addr = ct.cast(handler, ct.c_void_p).value
@@ -211,7 +211,8 @@ def test_native_many_spilled_ints_and_floats_in_loop() -> None:
     b = FunctionBuilder('spilly_exec', ret=Ty.L, params=[(Ty.L, 'arr'), (Ty.L, 'farr'), (Ty.L, 'trip')])
     b.block('start')
     arr, farr, trip = b.param('arr'), b.param('farr'), b.param('trip')
-    ivs = [b.load(b.add(arr, i * 8)) for i in range(24)]
+    # 32 live ints (> both amd64's 14 and arm64's 26 allocatable GPRs) + 10 live floats force real spills on both arches
+    ivs = [b.load(b.add(arr, i * 8)) for i in range(32)]
     fvs = [b.load(b.add(farr, j * 8), ty=Ty.D) for j in range(10)]
     ic = b.alloc8(8)
     b.store(0, ic)
@@ -247,9 +248,9 @@ def test_native_many_spilled_ints_and_floats_in_loop() -> None:
     mem.make_executable()
     fn = ct.CFUNCTYPE(ct.c_uint64, ct.c_void_p, ct.c_void_p, ct.c_uint64)(mem.addr)
 
-    arr_c = (ct.c_uint64 * 24)(*[100 + i * 3 for i in range(24)])
+    arr_c = (ct.c_uint64 * 32)(*[100 + i * 3 for i in range(32)])
     farr_c = (ct.c_double * 10)(*[float(10 + j * 5) for j in range(10)])
-    exp_sum = sum(100 + i * 3 for i in range(24)) + sum(10 + j * 5 for j in range(10))
+    exp_sum = sum(100 + i * 3 for i in range(32)) + sum(10 + j * 5 for j in range(10))
 
     assert fn(ct.addressof(arr_c), ct.addressof(farr_c), 7) == exp_sum + 7 * 100000
     assert fn(ct.addressof(arr_c), ct.addressof(farr_c), 200) == exp_sum

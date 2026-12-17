@@ -1301,6 +1301,12 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
     _Py_atomic_store_ptr_release(&code_state->unboxed_target, nullptr);
     // publish: entry before status (release), so a lock-free reader that sees READY sees this entry or a newer one
     _Py_atomic_store_ptr_release(&code_state->entry, entry);
+    if (!_Py_atomic_load_int_acquire(&state->installed)) {
+        // Attached outside any active session (e.g. before install(), after an earlier session shut down): stamp
+        // UINT64_MAX (matching state->generation == 0 before the first install) so an upcoming install(fresh=True)
+        // adopts this newly attached code instead of discarding it as belonging to the prior uninstalled engine.
+        _Py_atomic_store_uint64_relaxed(&code_state->generation, UINT64_MAX);
+    }
     paal_cs_set_status(code_state, PAAL_CODE_READY);
     paal_cs_refresh_fast(code_state);
 

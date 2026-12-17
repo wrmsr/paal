@@ -252,6 +252,49 @@ def test_attach_code_receives_code_state() -> None:
         shutdown()
 
 
+def test_attach_code_survives_engine_switch_fresh_install() -> None:
+    info = get_build_info()
+    arch = info['machine']
+    if arch not in ('arm64', 'amd64'):
+        return
+
+    from ..mir.backend import assemble  # noqa: PLC0415
+    from ..mir.builder import FunctionBuilder  # noqa: PLC0415
+    from ..mir.nodes import Ty  # noqa: PLC0415
+
+    # Simulate an earlier session with a different engine on the same worker, so the next default install() sets
+    # fresh=True (raising state->reuse_from).
+    install(threshold=100, engine='rote', hookless=False)
+    shutdown()
+
+    def g():
+        'native'  # noqa
+
+        return 13
+
+    helpers = _rt.get_helper_addrs()
+    b = FunctionBuilder('const0', ret=Ty.L, params=[(Ty.L, 'tstate'), (Ty.L, 'frame'), (Ty.L, 'cs')])
+    b.block('start')
+    res = b.call(helpers['load_const_newref'], [(Ty.L, b.param('tstate')), (Ty.L, b.param('frame')), (Ty.W, 0)])
+    assert res is not None
+    b.ret(res)
+    code = assemble(b.fn, arch)
+    mem = _rt.CodeMemory(len(code))
+    mem.write(0, code)
+    mem.make_executable()
+
+    _rt.attach_code(g.__code__, mem, 0)
+    assert get_code_state(g)['state'] == 'READY'
+
+    install(threshold=100, call_stats=True, engine='hir', hookless=False)
+    try:
+        assert g() == 'native'
+    finally:
+        shutdown()
+
+    assert g() == 13
+
+
 def test_disable_code() -> None:
     def f(a, b):
         return a + b
