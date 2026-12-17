@@ -20,7 +20,7 @@ from .. import install
 from .. import shutdown
 from ..runtime import _RUNTIME
 from ..testing import wait_jit_idle
-from ..tools import bench as _bench
+from ..tools.bench import bench as _bench
 from . import dsl
 from .site import SiteStats
 from .site import supported

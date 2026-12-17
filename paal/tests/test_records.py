@@ -34,7 +34,7 @@ from ..runtime import _RUNTIME
 from ..symbols import SymbolTable
 from ..testing import jit_session
 from ..testing import native_backend
-from ..tools import bench
+from ..tools.bench import bench
 
 
 ##

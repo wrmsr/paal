@@ -29,7 +29,7 @@ from ..symbols import SymbolTable
 from ..testing import jit_session
 from ..testing import native_backend
 from ..testing import wait_jit_idle
-from ..tools import bench
+from ..tools.bench import bench
 
 
 ##

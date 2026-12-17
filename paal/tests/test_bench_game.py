@@ -7,8 +7,8 @@ import pytest
 from ..testing import drive_to_optimized
 from ..testing import jit_session
 from ..testing import native_backend
-from ..tools import bench
-from ..tools.bench_game import GAME_WORKLOADS
+from ..tools.bench import bench
+from ..tools.bench.bench_game import GAME_WORKLOADS
 
 
 ##

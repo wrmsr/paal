@@ -24,22 +24,22 @@ import sys
 import time
 import typing as ta
 
-from .. import get_code_state
-from .. import get_compiled_metadata
-from .. import install
-from .. import shutdown
-from ..api import get_default_engine
-from ..runtime import _RUNTIME
-from ..runtime import is_runtime_idle
-from ..testing import native_backend
-from ..testing import wait_jit_idle
-from ..utils import dataclasses as dc
+from ... import get_code_state
+from ... import get_compiled_metadata
+from ... import install
+from ... import shutdown
+from ...api import get_default_engine
+from ...runtime import _RUNTIME
+from ...runtime import is_runtime_idle
+from ...testing import native_backend
+from ...testing import wait_jit_idle
+from ...utils import dataclasses as dc
+from ..interpreter import interpreter_build
 from .bench_game import GAME_WORKLOADS
 from .bench_game import Expr
 from .bench_real import DEFAULT_EXCLUDED_REAL_WORKLOADS
 from .bench_real import REAL_WORKLOADS
 from .bench_real.registry import WorkloadModule
-from .interpreter import interpreter_build
 
 
 ##

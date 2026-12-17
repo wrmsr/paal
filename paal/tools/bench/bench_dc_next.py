@@ -54,14 +54,14 @@ import sys
 import time
 import typing as ta
 
-from .. import get_code_state
-from .. import get_compiled_metadata
-from .. import install
-from .. import shutdown
-from ..testing import wait_jit_idle
-from ..utils import dataclasses as paal_dc
-from ..utils.arena import Arena
-from ..utils.arena import arena_clear_list
+from ... import get_code_state
+from ... import get_compiled_metadata
+from ... import install
+from ... import shutdown
+from ...testing import wait_jit_idle
+from ...utils import dataclasses as paal_dc
+from ...utils.arena import Arena
+from ...utils.arena import arena_clear_list
 
 
 ##
@@ -3003,9 +3003,9 @@ def _count_op(graph_text: str, op_name: str) -> int:
 def inspect_hir_cases(group: str = 'all', scale: float = 0.005) -> list[dict[str, ta.Any]]:
     """Compile every selected case to Tier-2 HIR and collect IR & codegen metrics."""
 
-    from ..hir.testing import drive  # noqa: PLC0415
-    from ..hir.testing import graph_of  # noqa: PLC0415
-    from ..hir.testing import hir_session  # noqa: PLC0415
+    from ...hir.testing import drive  # noqa: PLC0415
+    from ...hir.testing import graph_of  # noqa: PLC0415
+    from ...hir.testing import hir_session  # noqa: PLC0415
 
     cases = [c for c in build_cases(scale=scale) if group == 'all' or c.group == group]
     rows: list[dict[str, ta.Any]] = []

@@ -30,8 +30,8 @@ import typing as ta
 from .. import install
 from ..runtime import _RUNTIME
 from ..testing import wait_jit_idle
-from ..tools import bench as _bench
 from ..tools import footprint
+from ..tools.bench import bench as _bench
 from ..tools.interpreter import interpreter_build
 
 

@@ -12,7 +12,7 @@ import pytest
 from ... import get_compiled_metadata
 from ...targets import Target
 from ...testing import wait_jit_idle
-from ...tools import bench
+from ...tools.bench import bench
 from ...utils import dataclasses as dc
 from ..lifting.errors import HirUnsupportedError
 from ..profiling.recording import Recording

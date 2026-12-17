@@ -34,7 +34,7 @@ import sys
 import time
 import typing as ta
 
-from .interpreter import interpreter_build
+from ..interpreter import interpreter_build
 
 
 JITCASES_DIR = os.path.join(os.path.dirname(__file__), '..', 'qbe', 'tests', 'jitcases')
@@ -69,13 +69,13 @@ def read_il(path: str) -> str:
 
 
 def read_records(path: str) -> list[ta.Any]:
-    from ..qbe import parse  # noqa: PLC0415
+    from ...qbe import parse  # noqa: PLC0415
 
     return parse.parse_records(io.StringIO(read_il(path)), path)
 
 
 def _compile(records: list[ta.Any], arch: str) -> bytes:
-    from ..mir.backend import records_to_code  # noqa: PLC0415
+    from ...mir.backend import records_to_code  # noqa: PLC0415
 
     return records_to_code(records, arch)
 

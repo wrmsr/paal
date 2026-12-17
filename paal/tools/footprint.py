@@ -461,8 +461,8 @@ def _prepare_workload(name: str, requests: int, warm_s: float, jit: bool) -> ta.
     def prepare() -> ta.Callable[[], ta.Any]:
         from .. import install  # noqa: PLC0415
         from ..testing import wait_jit_idle  # noqa: PLC0415
-        from . import bench  # noqa: PLC0415
-        from .bench_real import REAL_WORKLOADS  # noqa: PLC0415
+        from .bench import bench  # noqa: PLC0415
+        from .bench.bench_real import REAL_WORKLOADS  # noqa: PLC0415
 
         src, arg = REAL_WORKLOADS[name]
         fn, a = bench._make(src, arg)  # noqa: SLF001
@@ -489,7 +489,7 @@ def _prepare_workload(name: str, requests: int, warm_s: float, jit: bool) -> ta.
 def _main(argv: list[str]) -> None:
     import argparse  # noqa: PLC0415
 
-    from .bench_real import REAL_WORKLOADS  # noqa: PLC0415
+    from .bench.bench_real import REAL_WORKLOADS  # noqa: PLC0415
 
     ap = argparse.ArgumentParser(prog='python -m paal.tools.footprint', description=(__doc__ or '').split('\n\n')[0])
     ap.add_argument('workload', nargs='?', default='http_ping', choices=sorted(REAL_WORKLOADS) or None)

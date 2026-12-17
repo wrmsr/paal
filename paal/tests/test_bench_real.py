@@ -8,8 +8,8 @@ from ..runtime import _RUNTIME
 from ..testing import jit_session
 from ..testing import native_backend
 from ..testing import wait_jit_idle
-from ..tools import bench
-from ..tools.bench_real import REAL_WORKLOADS
+from ..tools.bench import bench
+from ..tools.bench.bench_real import REAL_WORKLOADS
 
 
 ##
@@ -89,7 +89,7 @@ def test_streamed_markdown_matches_whole_document() -> None:
     from omdev.minitui.text.markdown.backends import get_markdown_stream
     from omdev.minitui.text.markdown.backends import parse_markdown_with
 
-    from ..tools.bench_real.workloads import minitui_pdcmark
+    from ..tools.bench.bench_real.workloads import minitui_pdcmark
 
     chunks = minitui_pdcmark._chunks(32 * 1024)
     document = ''.join(chunks)
@@ -105,7 +105,7 @@ def test_astvm_workload_matches_cpython() -> None:
     import builtins
     import types
 
-    from ..tools.bench_real.workloads import astvm as astvm_workload
+    from ..tools.bench.bench_real.workloads import astvm as astvm_workload
 
     assert 'astvm' in REAL_WORKLOADS
 

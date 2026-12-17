@@ -16,12 +16,12 @@ def picture(name: str = 'http_ping', *, rounds: int = 20, warm_s: float = 60.0, 
     import pstats  # noqa: PLC0415
     import time  # noqa: PLC0415
 
-    from ... import diag  # noqa: PLC0415
-    from ...api import get_code_state  # noqa: PLC0415
-    from ...runtime import _RUNTIME  # noqa: PLC0415
-    from ...testing import jit_session  # noqa: PLC0415
-    from ...testing import wait_jit_idle  # noqa: PLC0415
-    from ..bench import _make  # noqa: PLC0415
+    from .... import diag  # noqa: PLC0415
+    from ....api import get_code_state  # noqa: PLC0415
+    from ....runtime import _RUNTIME  # noqa: PLC0415
+    from ....testing import jit_session  # noqa: PLC0415
+    from ....testing import wait_jit_idle  # noqa: PLC0415
+    from ...bench.bench import _make  # noqa: PLC0415
 
     src, arg = REAL_WORKLOADS[name]
     fn, a = _make(src, arg)
@@ -101,14 +101,14 @@ def warmup(
     import threading  # noqa: PLC0415
     import time  # noqa: PLC0415
 
-    from ...api import disable_code  # noqa: PLC0415
-    from ...api import install  # noqa: PLC0415
-    from ...api import shutdown  # noqa: PLC0415
-    from ...runtime import _RUNTIME  # noqa: PLC0415
-    from ...runtime import is_runtime_idle  # noqa: PLC0415
-    from ..bench import _make  # noqa: PLC0415
-    from ..bench import _settle  # noqa: PLC0415
-    from ..bench import _time_call  # noqa: PLC0415
+    from ....api import disable_code  # noqa: PLC0415
+    from ....api import install  # noqa: PLC0415
+    from ....api import shutdown  # noqa: PLC0415
+    from ....runtime import _RUNTIME  # noqa: PLC0415
+    from ....runtime import is_runtime_idle  # noqa: PLC0415
+    from ...bench.bench import _make  # noqa: PLC0415
+    from ...bench.bench import _settle  # noqa: PLC0415
+    from ...bench.bench import _time_call  # noqa: PLC0415
 
     ballast: list[object] = []
     if ballast_objects or ballast_classes:
@@ -209,10 +209,10 @@ def calls(name: str = 'http_ping', *, warm_s: float = 150.0, top: int = 30) -> N
     import time  # noqa: PLC0415
     import types  # noqa: PLC0415
 
-    from ...api import get_code_state  # noqa: PLC0415
-    from ...testing import jit_session  # noqa: PLC0415
-    from ...testing import wait_jit_idle  # noqa: PLC0415
-    from ..bench import _make  # noqa: PLC0415
+    from ....api import get_code_state  # noqa: PLC0415
+    from ....testing import jit_session  # noqa: PLC0415
+    from ....testing import wait_jit_idle  # noqa: PLC0415
+    from ...bench.bench import _make  # noqa: PLC0415
 
     src, arg = REAL_WORKLOADS[name]
     fn, a = _make(src, arg)
@@ -262,11 +262,11 @@ def sites(name: str, callee: str, *, warm_s: float = 150.0, top: int = 30) -> No
     import time  # noqa: PLC0415
     import types  # noqa: PLC0415
 
-    from ...api import get_code_state  # noqa: PLC0415
-    from ...api import get_compiled_metadata  # noqa: PLC0415
-    from ...testing import jit_session  # noqa: PLC0415
-    from ...testing import wait_jit_idle  # noqa: PLC0415
-    from ..bench import _make  # noqa: PLC0415
+    from ....api import get_code_state  # noqa: PLC0415
+    from ....api import get_compiled_metadata  # noqa: PLC0415
+    from ....testing import jit_session  # noqa: PLC0415
+    from ....testing import wait_jit_idle  # noqa: PLC0415
+    from ...bench.bench import _make  # noqa: PLC0415
 
     src, arg = REAL_WORKLOADS[name]
     fn, a = _make(src, arg)

@@ -9,7 +9,7 @@ import pytest
 
 from ...targets import Target
 from ...testing import native_backend
-from ...tools import bench
+from ...tools.bench import bench
 from .. import snapshot
 from ..compiler import generate
 
