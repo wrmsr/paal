@@ -930,9 +930,8 @@ class StrOrdItemFusion(FusionRule):
 
     def try_fuse(self, ctx: FusionContext, block: Block, idx: int, op: Op) -> int | None:
         if (
-                not (isinstance(op, Item) and
-                op.kind is str and
-                op.state is not None) or op in ctx.uses.phi_or_term_used
+            not (isinstance(op, Item) and op.kind is str and op.state is not None) or
+            op in ctx.uses.phi_or_term_used
         ):
             return None
 
