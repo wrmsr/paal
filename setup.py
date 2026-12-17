@@ -11,7 +11,7 @@ import setuptools.command.build_ext
 
 
 _DEBUG_ENV_VAR = 'PAAL_BUILD_DEBUG'
-_WERROR_ENV_VAR = 'PAAL_BUILD_DEBUG'
+_WERROR_ENV_VAR = 'PAAL_BUILD_WERROR'
 
 _JOBS_ENV_VAR = 'PAAL_BUILD_JOBS'
 
@@ -81,6 +81,32 @@ class ParallelBuildExt(st.command.build_ext.build_ext):
 ##
 
 
+EXT_NAME = 'paal._rt'
+
+EXT_DIR = 'paal/rt'
+
+EXT_FILES = sorted(
+    os.path.join(dp, fn)
+    for dp, dns, fns in os.walk('paal/_rt')
+    for fn in fns
+    if fn.endswith(('.cc', '.hh'))
+)
+
+
+SOURCES = [
+    *[fp for fp in EXT_FILES if fp.endswith('.cc')],
+]
+
+INCLUDE_DIRS = [
+    EXT_DIR,
+]
+
+DEPENDS = [
+    'setup.py',
+    *SOURCES,
+]
+
+
 COMPILE_ARGS = [
     '-std=c++20',
 
@@ -125,7 +151,6 @@ COMPILE_ARGS = [
     ),
 ]
 
-
 LINK_ARGS = [
     '-flto=auto',
 
@@ -155,16 +180,9 @@ st.setup(
         st.Extension(
             'paal._rt',
 
-            sources=sorted(
-                os.path.join(dp, fn)
-                for dp, dns, fns in os.walk('paal/_rt')
-                for fn in fns
-                if fn.endswith(('.cc', '*.hh'))
-            ),
-
-            include_dirs=[
-                'paal/_rt',
-            ],
+            sources=SOURCES,
+            include_dirs=INCLUDE_DIRS,
+            depends=DEPENDS,
 
             extra_compile_args=COMPILE_ARGS,
             extra_link_args=LINK_ARGS,
