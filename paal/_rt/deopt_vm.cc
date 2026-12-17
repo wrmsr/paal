@@ -63,10 +63,8 @@ static constexpr uint8_t PAAL_LOC_UNDEF = 3;
 static constexpr uint8_t PAAL_LOC_SLOT_ADDR = 4;
 static constexpr uint8_t PAAL_LOC_CONST_WIDE = 5;
 
-static constexpr uint8_t PAAL_CLS_W = 0;
-static constexpr uint8_t PAAL_CLS_L = 1;
-static constexpr uint8_t PAAL_CLS_S = 2;
-static constexpr uint8_t PAAL_CLS_D = 3;
+static constexpr uint8_t PAAL_CLS_W = 0;  // 32-bit int (PAAL_CLS_L = 1 is 64-bit int)
+static constexpr uint8_t PAAL_CLS_S = 2;  // 32-bit float (PAAL_CLS_D = 3 is 64-bit float)
 
 // Packed 4-byte stackmap location: bits 0..1 = cls, bits 2..4 = kind, bits 5..31 = signed 27-bit value.
 struct PaalDeoptLoc {
