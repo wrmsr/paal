@@ -332,7 +332,7 @@ _docker-build-wheel:
 ### Dist
 
 .PHONY: dist
-dist: clean-dist package docker-build-wheels stamp-dist
+dist: clean-dist package package-autoload docker-build-wheels stamp-dist
 
 .PHONY: clean-dist
 clean-dist:
