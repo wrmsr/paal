@@ -103,10 +103,32 @@ OpT = ta.TypeVar('OpT', bound=Op)
 
 _COMPACT_LIMIT = 1 << 59
 _EXACT_FLOAT_INT = 1 << 53
+
 _NONE_TYPE = type(None)
-_DISJOINT_IMMUTABLE_TYPES = IMMUTABLE_TYPES | frozenset({object})
-_TRUTH_CONST_TYPES = (int, float, bool, str, bytes, tuple, frozenset, _NONE_TYPE)
-_LEN_CONST_TYPES = (str, bytes, tuple, frozenset)
+
+_DISJOINT_IMMUTABLE_TYPES = (
+    IMMUTABLE_TYPES |
+    frozenset({object})
+)
+
+_TRUTH_CONST_TYPES = (
+    int,
+    float,
+    bool,
+    str,
+    bytes,
+    tuple,
+    frozenset,
+    _NONE_TYPE,
+)
+
+_LEN_CONST_TYPES = (
+    str,
+    bytes,
+    tuple,
+    frozenset,
+)
+
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
 _INT_OPS: ta.Mapping[str, ta.Callable[[int, int], bool]] = {
@@ -907,7 +929,11 @@ class StrOrdItemFusion(FusionRule):
         return (Item,)
 
     def try_fuse(self, ctx: FusionContext, block: Block, idx: int, op: Op) -> int | None:
-        if not (isinstance(op, Item) and op.kind is str and op.state is not None) or op in ctx.uses.phi_or_term_used:
+        if (
+                not (isinstance(op, Item) and
+                op.kind is str and
+                op.state is not None) or op in ctx.uses.phi_or_term_used
+        ):
             return None
 
         scan = scan_graph_uses(

@@ -65,7 +65,9 @@ IntRange: ta.TypeAlias = tuple[int, int]
 
 S59_MIN = -(1 << 59)
 S59_MAX = (1 << 59) - 1
+
 TOP_RANGE: IntRange = (S59_MIN, S59_MAX)
+
 LENGTH_MAX: int = _rt.get_long_layout()['compact_value_limit'] - 1
 
 MEMBER_RANGES: ta.Mapping[str, IntRange] = {

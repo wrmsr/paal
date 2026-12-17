@@ -41,7 +41,13 @@ from ..matching import define_matcher
 
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda _o: False)
 
-_TUPLE2_KEY_TYPES = (str, int, bytes, bool, type(None))
+_TUPLE2_KEY_TYPES = (
+    str,
+    int,
+    bytes,
+    bool,
+    type(None),
+)
 
 
 def strip_dup(v: Value) -> Value:
