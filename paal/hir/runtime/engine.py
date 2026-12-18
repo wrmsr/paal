@@ -325,154 +325,53 @@ class HirEngine:
     ##
     # a function whose optimized code is asked about again
 
-    def _review(
-            self,
-            code: types.CodeType,
-            prev: ta.Mapping[str, ta.Any],
-            *,
-            runtime: JitRuntime | None = None,
-    ) -> Plan | None:
-        """
-        What to do about code made from a profile that the runtime asks about again - because it keeps leaving for
-        the interpreter, or because the count it was attached with has run out. None: nothing.
-        """
-
-        tier = BY_KIND[str(prev.get('kind'))]
-        state = _rt.get_code_state(code)
-        observed = bool(prev.get('observed'))
-        reprofiling = frozenset(off for off, _ in prev.get('reprofile_sites', ()))
-        despecialize = frozenset(prev.get('despecialized', ())) - reprofiling
-        big_ints = frozenset(prev.get('big_int_sites', ()))
-        int_binary_sites = frozenset(prev.get('reprofile_int_sites', ())) | frozenset(prev.get('int_binary_sites', ()))
-        managed_dict = frozenset(prev.get('managed_dict_sites', ()))
-        inline_attr_sites = (
-            frozenset(prev.get('reprofile_attr_sites', ())) |
-            frozenset(prev.get('inline_attr_sites', ()))
-        )
-        storms = prev.get('storms', 0)
-        retiers = prev.get('retiers', 0)
-        reprofiles = int(prev.get('reprofiles', 0))
-        instant_reprofiles = int(prev.get('instant_reprofiles', 0))
-        quiet = frozenset(prev.get('quiet_sites', ()))
+    @staticmethod
+    def _callee_invalidated(prev: ta.Mapping[str, ta.Any], runtime: JitRuntime | None) -> bool:
         prev_callees: ta.Mapping[types.CodeType, ta.Any] = prev.get('callee_profiles', {})
-        if runtime is not None and prev_callees:
-            prev_c_big: ta.Mapping[types.CodeType, ta.Sequence[int]] = prev.get('callee_big_ints', {})
-            prev_c_despec: ta.Mapping[types.CodeType, ta.Sequence[int]] = prev.get('callee_despecialized', {})
-            prev_c_md: ta.Mapping[types.CodeType, ta.Sequence[int]] = prev.get('callee_managed_dict', {})
-            prev_c_rev: ta.Mapping[types.CodeType, int] = prev.get('callee_splice_rev', {})
-            for callee_code in prev_callees:
-                callee_md = runtime.get_compiled_metadata(callee_code)
-                if callee_md is not None:
-                    now_big = frozenset(callee_md.get('big_int_sites', ()))
-                    c_reprof = frozenset(off for off, _ in callee_md.get('reprofile_sites', ()))
-                    now_despec = frozenset(callee_md.get('despecialized', ())) - c_reprof
-                    now_md = frozenset(callee_md.get('managed_dict_sites', ()))
-                    now_rev = int(callee_md.get('splice_rev', 0))
-                    if (
-                            (now_big - frozenset(prev_c_big.get(callee_code, ()))) or
-                            (now_despec - frozenset(prev_c_despec.get(callee_code, ()))) or
-                            (now_md - frozenset(prev_c_md.get(callee_code, ()))) or
-                            (now_rev > prev_c_rev.get(callee_code, 0))
-                    ):
-                        return Plan(
-                            tier,
-                            observed=observed,
-                            despecialize=despecialize,
-                            big_ints=big_ints,
-                            managed_dict=managed_dict,
-                            storms=storms,
-                            retiers=retiers,
-                            counted=(),
-                            quiet=quiet,
-                            use_deps=bool(prev.get('use_deps', True)),
-                            dep_invalidations=int(prev.get('dep_invalidations', 0)),
-                            reprofiles=reprofiles,
-                            instant_reprofiles=instant_reprofiles,
-                            keep_deopt_base=True,
-                        )
+        if runtime is None or not prev_callees:
+            return False
+        prev_c_big: ta.Mapping[types.CodeType, ta.Sequence[int]] = prev.get('callee_big_ints', {})
+        prev_c_despec: ta.Mapping[types.CodeType, ta.Sequence[int]] = prev.get('callee_despecialized', {})
+        prev_c_md: ta.Mapping[types.CodeType, ta.Sequence[int]] = prev.get('callee_managed_dict', {})
+        prev_c_rev: ta.Mapping[types.CodeType, int] = prev.get('callee_splice_rev', {})
+        for callee_code in prev_callees:
+            callee_md = runtime.get_compiled_metadata(callee_code)
+            if callee_md is None:
+                continue
+            now_big = frozenset(callee_md.get('big_int_sites', ()))
+            c_reprof = frozenset(off for off, _ in callee_md.get('reprofile_sites', ()))
+            now_despec = frozenset(callee_md.get('despecialized', ())) - c_reprof
+            now_md = frozenset(callee_md.get('managed_dict_sites', ()))
+            now_rev = int(callee_md.get('splice_rev', 0))
+            if (
+                (now_big - frozenset(prev_c_big.get(callee_code, ()))) or
+                (now_despec - frozenset(prev_c_despec.get(callee_code, ()))) or
+                (now_md - frozenset(prev_c_md.get(callee_code, ()))) or
+                (now_rev > prev_c_rev.get(callee_code, 0))
+            ):
+                return True
+        return False
 
-        counted: tuple[int, ...] = ()
-        reprofile: tuple[tuple[int, str], ...] = ()
-        reprofile_snap: tuple[tuple[int, str, tuple[int, ...] | None], ...] = ()
-        before = prev.get('deopt_sites_at_compile', {})
-        store = prev.get('profile')
-        delta_deopts = state['deopts'] - prev.get('deopts_at_compile', 0)
-        delta_calls = state.get('native_calls', 0) - prev.get('native_calls_at_compile', 0)
-        reprofile_done = False
-        if reprofiling and isinstance(store, ProfileStore):
-            prev_snap = prev.get('reprofile_snap', ())
-            reprofile_done = (
-                delta_calls >= REPROFILE_FOR or
-                (bool(prev_snap) and all(store.read(pname, off) != old for off, pname, old in prev_snap))
-            )
-            if reprofile_done:
-                rp_now = RecordedProfile(store)
-                for off, pname, old in prev_snap:
-                    if (
-                        pname == OperandTypes.name and
-                        off in int_binary_sites and
-                        off not in big_ints and
-                        (rp_now.operand_types(off) in ((int, int), (int,)) or store.read(pname, off) == old)
-                    ):
-                        big_ints |= {off}
-
-                    elif store.read(pname, off) == old:
-                        if pname == Receivers.name and off in inline_attr_sites and off not in managed_dict:
-                            managed_dict |= {off}
-                        else:
-                            despecialize |= {off}
-
-        # Code made to count (docs/81): each counted site's ways out, held against how often it ran. More than
-        # one in KEEP_ONE_IN, and the splice is given up - the site is a call from now on. Fewer, of enough
-        # executions to say, and it is kept for good: its ways out are not counted any more.
-        counts = self._counts(prev)
-        decided: set[int] = set()
-        if counts is not None:
-            for site, ran in counts.items():
-                out = state['deopt_sites'].get(site, 0) - before.get(site, 0)
-                if out * KEEP_ONE_IN > ran and (delta_calls >= COUNT_FOR or out >= 8):
-                    decided.add(site)
-                    if site in inline_attr_sites and site not in managed_dict:
-                        managed_dict |= {site}
-                    else:
-                        despecialize |= {site}
-
-                elif ran >= COUNTED_ENOUGH:
-                    decided.add(site)
-                    quiet |= {site}
-
-                elif (ran == 0 and out == 0) or delta_calls < COUNT_FOR:
-                    counted = (*counted, site)
-
-                else:
-                    decided.add(site)
-
-        deps = prev.get('deps')
-        if deps is not None and not deps.is_valid():
-            inv = prev.get('dep_invalidations', 0) + 1
-            return Plan(
-                tier,
-                observed=observed,
-                despecialize=despecialize,
-                big_ints=big_ints,
-                managed_dict=managed_dict,
-                storms=storms,
-                retiers=retiers,
-                counted=counted,
-                quiet=quiet,
-                use_deps=inv <= 2,
-                dep_invalidations=inv,
-                reprofile=tuple(prev.get('reprofile_sites', ())) if (reprofiling and not reprofile_done) else (),
-                reprofiles=reprofiles,
-                instant_reprofiles=instant_reprofiles,
-                reprofile_snap=tuple(prev.get('reprofile_snap', ())) if (reprofiling and not reprofile_done) else (),
-            )
-
+    @staticmethod
+    def _identify_storm(
+            prev: ta.Mapping[str, ta.Any],
+            state: ta.Mapping[str, ta.Any],
+            before: ta.Mapping[int, int],
+            delta_deopts: int,
+            delta_calls: int,
+            *,
+            reprofiling: frozenset[int],
+            despecialize: frozenset[int],
+            quiet: frozenset[int],
+            decided: set[int],
+            int_binary_sites: frozenset[int],
+            big_ints: frozenset[int],
+    ) -> tuple[frozenset[int], bool, bool, bool]:
         early_storm = delta_deopts >= 24 and delta_calls >= 24 and delta_deopts * 4 >= delta_calls * 3
         big_int_early = (
             delta_deopts >= 24 and
-            delta_deopts < STORM // 2 and not
-            reprofiling and
+            delta_deopts < STORM // 2 and
+            not reprofiling and
             bool(int_binary_sites - big_ints)
         )
         site_thresh = (
@@ -510,282 +409,443 @@ class HirEngine:
                 )
                 if fg_sum >= delta_deopts // 2:
                     frame = True
-        regular_storm = delta_deopts >= STORM or ((delta_deopts >= STORM // 2 or early_storm) and (sites or frame))
-        if regular_storm or (big_int_early and bool(sites & (int_binary_sites - big_ints))):
-            reprof_map: dict[int, str] = {}
-            for entry in prev.get('reprofilable_sites', ()):
-                if isinstance(entry, int):
-                    off = entry >> 2
-                    pname = _REPROF_TAGS[entry & 3]
-                else:
-                    off, pname = entry
+        regular_storm = delta_deopts >= STORM or (
+            (delta_deopts >= STORM // 2 or early_storm) and
+            bool(sites or frame)
+        )
+        return sites, frame, regular_storm, big_int_early
 
-                if off not in despecialize:
-                    reprof_map[off] = pname
-
-            miss_store = prev.get('miss_store')
-            spliced_set = frozenset(prev.get('spliced_sites', ()))
-            if regular_storm and counts is None:
-                # If a spliced dynamic call site recorded a callee miss in `miss_store` (`GuardIs` missed because a
-                # new function arrived, not because the spliced body exited), let it merge & upgrade directly to
-                # `_call_poly_profiled` instead of burning a `COUNT_FOR = 256` counting compile.
-                callee_miss_upgradable = (
-                    frozenset(
-                        off
-                        for off in (sites & spliced_set)
-                        if reprof_map.get(off) == Callees.name and
-                        isinstance(store, ProfileStore) and
-                        isinstance(miss_store, ProfileStore) and
-                        instant_reprofiles < MAX_INSTANT_REPROFILES and
-                        miss_store.address_and_count(Callees.name, off)[0] != 0 and
-                        any(miss_store.read(Callees.name, off) or ())
-                    )
-                    if not reprofiling else frozenset()
-                )
-                # The ways out of a body spliced in are not leaves of this code - it goes on - and a count of
-                # them says nothing without the count of what did not take them: the function is made again
-                # to count those sites, for a while, and the rest is decided when that is read (above).
-                counted = tuple(sorted((sites & spliced_set) - callee_miss_upgradable))
-                sites -= frozenset(counted)
-            for off in spliced_set:
-                if off not in sites:
-                    reprof_map.pop(off, None)
-
-            # Compact-range (>59-bit) int overflow on IntBinary/UnboxInt when profile only saw ints: promote directly
-            # to `big_ints` (`IntBitop`/`IntArithObj`) in one compile without spending a reprofiling round. If the
-            # storm was actually an int->float transition, the promoted `IntArithObj` is already in `big_ints`, so
-            # its next storm skips `direct_big` and enters `can_reprofile` below to specialize for floats.
-            promoted_big = False
-            if isinstance(store, ProfileStore) and int_binary_sites and not reprofiling:
-                rp_check = RecordedProfile(store)
-                direct_big = frozenset(
-                    off
-                    for off in (sites & int_binary_sites)
-                    if off not in big_ints
-                    and rp_check.operand_types(off) in ((int, int), (int,))
-                )
-                if direct_big:
-                    promoted_big = True
-
-                    # A >59-bit overflow at any bitop/shift site (or alongside bitop sites in the same function)
-                    # signals wide-integer bitset/64-bit arithmetic: promote all bitop sites in the function together
-                    # in one compile instead of cascading 1 site per storm round (e.g. _rotate_right, reuse_slots).
-                    bitop_sites = frozenset(prev.get('bitop_int_sites', ()))
-                    if bitop_sites and (direct_big & bitop_sites or len(bitop_sites) <= 32):
-                        extra_big = frozenset(
-                            off
-                            for off in bitop_sites
-                            if off not in big_ints
-                            and rp_check.operand_types(off) in ((int, int), (int,))
-                        )
-                        direct_big |= extra_big
-
-                    big_ints |= direct_big
-                    sites -= direct_big
-                    if not regular_storm or (not sites and not frame and not counted):
-                        return Plan(
-                            tier,
-                            observed=observed,
-                            despecialize=despecialize,
-                            big_ints=big_ints,
-                            managed_dict=managed_dict,
-                            storms=storms,
-                            retiers=retiers,
-                            counted=counted,
-                            quiet=quiet,
-                            use_deps=bool(prev.get('use_deps', True)),
-                            dep_invalidations=int(prev.get('dep_invalidations', 0)),
-                            reprofiles=reprofiles,
-                            instant_reprofiles=instant_reprofiles,
-                        )
-
-            if not regular_storm:
-                return None
-
-            reprof_candidates = (
-                sites & frozenset(reprof_map)
-                if counts is None and not counted and not reprofiling and isinstance(store, ProfileStore) else
-                frozenset()
-            )
-            raw_snaps = prev.get('compile_snaps')
-            if isinstance(raw_snaps, tuple):
-                compile_snaps: ta.Mapping[int, bytes] = dict(zip(raw_snaps[::2], raw_snaps[1::2]))
-            elif raw_snaps:
-                compile_snaps = raw_snaps
+    @staticmethod
+    def _build_reprof_map(prev: ta.Mapping[str, ta.Any], despecialize: frozenset[int]) -> dict[int, str]:
+        reprof_map: dict[int, str] = {}
+        for entry in prev.get('reprofilable_sites', ()):
+            if isinstance(entry, int):
+                off = entry >> 2
+                pname = _REPROF_TAGS[entry & 3]
             else:
-                compile_snaps = EMPTY_DICT
-            if (
-                    reprof_candidates and
-                    isinstance(store, ProfileStore) and
-                    isinstance(miss_store, ProfileStore) and
-                    instant_reprofiles < MAX_INSTANT_REPROFILES
-            ):
-                for off in reprof_candidates:
-                    store.merge_miss(miss_store, reprof_map[off], off)
+                off, pname = entry
+            if off not in despecialize:
+                reprof_map[off] = pname
+        return reprof_map
 
-            # If an inline_attr_site had cold-path miss recording armed and recorded ZERO type misses, the storm was
-            # caused by `valid == 0` (materialized managed dict) rather than a new receiver type: promote directly to
-            # `managed_dict` in one compile instead of spending a wasted probe-reprofile round!
-            direct_md = (
+    @staticmethod
+    def _review_storm(
+            prev: ta.Mapping[str, ta.Any],
+            tier: Tier,
+            store: ta.Any,
+            counts: dict[int, int] | None,
+            decided: set[int],
+            *,
+            observed: bool,
+            despecialize: frozenset[int],
+            big_ints: frozenset[int],
+            int_binary_sites: frozenset[int],
+            managed_dict: frozenset[int],
+            inline_attr_sites: frozenset[int],
+            storms: int,
+            retiers: int,
+            counted: tuple[int, ...],
+            quiet: frozenset[int],
+            reprofiling: frozenset[int],
+            reprofile_done: bool,
+            reprofiles: int,
+            instant_reprofiles: int,
+            sites: frozenset[int],
+            frame: bool,
+            regular_storm: bool,
+    ) -> Plan | None:
+        reprof_map = HirEngine._build_reprof_map(prev, despecialize)
+        miss_store = prev.get('miss_store')
+        spliced_set = frozenset(prev.get('spliced_sites', ()))
+        if regular_storm and counts is None:
+            # If a spliced dynamic call site recorded a callee miss in `miss_store` (`GuardIs` missed because a
+            # new function arrived, not because the spliced body exited), let it merge & upgrade directly to
+            # `_call_poly_profiled` instead of burning a `COUNT_FOR = 256` counting compile.
+            callee_miss_upgradable = (
                 frozenset(
                     off
-                    for off in (reprof_candidates & (inline_attr_sites - managed_dict))
-                    if reprof_map[off] == Receivers.name
-                    and isinstance(miss_store, ProfileStore)
-                    and miss_store.address_and_count(Receivers.name, off)[0] != 0
-                    and not any(miss_store.read(Receivers.name, off) or ())
+                    for off in (sites & spliced_set)
+                    if reprof_map.get(off) == Callees.name and
+                    isinstance(store, ProfileStore) and
+                    isinstance(miss_store, ProfileStore) and
+                    instant_reprofiles < MAX_INSTANT_REPROFILES and
+                    miss_store.address_and_count(Callees.name, off)[0] != 0 and
+                    any(miss_store.read(Callees.name, off) or ())
                 )
-                if reprof_candidates and inline_attr_sites - managed_dict else
-                frozenset()
+                if not reprofiling else frozenset()
             )
-            if direct_md:
-                managed_dict |= direct_md
-                sites -= direct_md
-                reprof_candidates -= direct_md
-                if not sites and not frame and not counted:
+            # The ways out of a body spliced in are not leaves of this code - it goes on - and a count of
+            # them says nothing without the count of what did not take them: the function is made again
+            # to count those sites, for a while, and the rest is decided when that is read (above).
+            counted = tuple(sorted((sites & spliced_set) - callee_miss_upgradable))
+            sites -= frozenset(counted)
+        for off in spliced_set:
+            if off not in sites:
+                reprof_map.pop(off, None)
+
+        use_deps = bool(prev.get('use_deps', True))
+        dep_inv = int(prev.get('dep_invalidations', 0))
+
+        # Compact-range (>59-bit) int overflow on IntBinary/UnboxInt when profile only saw ints: promote directly
+        # to `big_ints` (`IntBitop`/`IntArithObj`) in one compile without spending a reprofiling round. If the
+        # storm was actually an int->float transition, the promoted `IntArithObj` is already in `big_ints`, so
+        # its next storm skips `direct_big` and enters `can_reprofile` below to specialize for floats.
+        promoted_big = False
+        if isinstance(store, ProfileStore) and int_binary_sites and not reprofiling:
+            rp_check = RecordedProfile(store)
+            direct_big = frozenset(
+                off
+                for off in (sites & int_binary_sites)
+                if off not in big_ints
+                and rp_check.operand_types(off) in ((int, int), (int,))
+            )
+            if direct_big:
+                promoted_big = True
+                # A >59-bit overflow at any bitop/shift site (or alongside bitop sites in the same function)
+                # signals wide-integer bitset/64-bit arithmetic: promote all bitop sites in the function together
+                # in one compile instead of cascading 1 site per storm round (e.g. _rotate_right, reuse_slots).
+                bitop_sites = frozenset(prev.get('bitop_int_sites', ()))
+                if bitop_sites and (direct_big & bitop_sites or len(bitop_sites) <= 32):
+                    extra_big = frozenset(
+                        off
+                        for off in bitop_sites
+                        if off not in big_ints
+                        and rp_check.operand_types(off) in ((int, int), (int,))
+                    )
+                    direct_big |= extra_big
+
+                big_ints |= direct_big
+                sites -= direct_big
+                if not regular_storm or (not sites and not frame and not counted):
                     return Plan(
-                        tier,
-                        observed=observed,
-                        despecialize=despecialize,
-                        big_ints=big_ints,
-                        managed_dict=managed_dict,
-                        storms=storms,
-                        retiers=retiers,
-                        counted=counted,
-                        quiet=quiet,
-                        use_deps=bool(prev.get('use_deps', True)),
-                        dep_invalidations=int(prev.get('dep_invalidations', 0)),
-                        reprofiles=reprofiles,
+                        tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
+                        managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
+                        use_deps=use_deps, dep_invalidations=dep_inv, reprofiles=reprofiles,
                         instant_reprofiles=instant_reprofiles,
                     )
 
-            already_updated = (
-                frozenset(
-                    off
-                    for off in reprof_candidates
-                    if (skey := (off << 2) | _REPROF_BITS[reprof_map[off]]) in compile_snaps
-                    and store.read_bytes(reprof_map[off], off) != compile_snaps[skey]
-                )
-                if (
-                    reprof_candidates and
-                    isinstance(store, ProfileStore) and
-                    instant_reprofiles < MAX_INSTANT_REPROFILES
-                ) else
-                frozenset()
+        if not regular_storm:
+            return None
+
+        reprof_candidates = (
+            sites & frozenset(reprof_map)
+            if counts is None and not counted and not reprofiling and isinstance(store, ProfileStore) else
+            frozenset()
+        )
+        raw_snaps = prev.get('compile_snaps')
+        compile_snaps: ta.Mapping[int, bytes] = (
+            dict(zip(raw_snaps[::2], raw_snaps[1::2]))
+            if isinstance(raw_snaps, tuple) else
+            (raw_snaps or EMPTY_DICT)
+        )
+        if (
+            reprof_candidates and
+            isinstance(store, ProfileStore) and
+            isinstance(miss_store, ProfileStore) and
+            instant_reprofiles < MAX_INSTANT_REPROFILES
+        ):
+            for off in reprof_candidates:
+                store.merge_miss(miss_store, reprof_map[off], off)
+
+        # If an inline_attr_site had cold-path miss recording armed and recorded ZERO type misses, the storm was
+        # caused by `valid == 0` (materialized managed dict) rather than a new receiver type: promote directly to
+        # `managed_dict` in one compile instead of spending a wasted probe-reprofile round!
+        direct_md = (
+            frozenset(
+                off
+                for off in (reprof_candidates & (inline_attr_sites - managed_dict))
+                if reprof_map[off] == Receivers.name
+                and isinstance(miss_store, ProfileStore)
+                and miss_store.address_and_count(Receivers.name, off)[0] != 0
+                and not any(miss_store.read(Receivers.name, off) or ())
             )
-            if already_updated and already_updated == reprof_candidates:
-                # Cold-path miss recording (or concurrent execution) already populated new type(s) into ProfileStore:
-                # recompile OPTIMIZING immediately with zero probe round!
-                give_up = sites - already_updated
-                promote_md = give_up & inline_attr_sites - managed_dict
-                if promote_md:
-                    managed_dict |= promote_md
-                    give_up -= promote_md
-
-                if give_up or frame:
-                    storms += 1
-                    if storms > MAX_STORMS:
-                        return Plan(ENTRY, settled=True, observed=True, storms=storms)
-                    despecialize |= give_up
-                    if frame:
-                        observed = True
-
+            if reprof_candidates and inline_attr_sites - managed_dict else
+            frozenset()
+        )
+        if direct_md:
+            managed_dict |= direct_md
+            sites -= direct_md
+            reprof_candidates -= direct_md
+            if not sites and not frame and not counted:
                 return Plan(
-                    tier,
-                    observed=observed,
-                    despecialize=despecialize,
-                    big_ints=big_ints,
-                    managed_dict=managed_dict,
-                    storms=storms,
-                    retiers=retiers,
-                    counted=counted,
-                    quiet=quiet,
-                    use_deps=bool(prev.get('use_deps', True)),
-                    dep_invalidations=int(prev.get('dep_invalidations', 0)),
-                    reprofiles=reprofiles,
-                    instant_reprofiles=instant_reprofiles + 1,
-                )
-
-            can_reprofile = reprof_candidates if reprofiles < MAX_REPROFILES else frozenset()
-            if can_reprofile and isinstance(store, ProfileStore):
-                give_up = sites - can_reprofile
-                promote_md = give_up & inline_attr_sites - managed_dict
-                if promote_md:
-                    managed_dict |= promote_md
-                    give_up -= promote_md
-
-                if give_up or frame:
-                    storms += 1
-                    if storms > MAX_STORMS:
-                        return Plan(ENTRY, settled=True, observed=True, storms=storms)
-                    despecialize |= give_up
-                    if frame:
-                        observed = True
-
-                reprof_receivers = any(reprof_map[off] == Receivers.name for off in can_reprofile)
-                reprof_ops = any(reprof_map[off] == OperandTypes.name for off in can_reprofile)
-                reprof_callees = any(reprof_map[off] == Callees.name for off in can_reprofile)
-                reprofile = tuple(sorted(
-                    (off, pname)
-                    for off, pname in reprof_map.items()
-                    if off in can_reprofile
-                    or (reprof_receivers and pname == Receivers.name)
-                    or (reprof_ops and pname == OperandTypes.name)
-                    or (reprof_callees and pname == Callees.name)
-                ))
-                reprofile_snap = tuple(
-                    (off, reprof_map[off], store.read(reprof_map[off], off))
-                    for off in sorted(can_reprofile)
-                )
-                return Plan(
-                    tier,
-                    observed=observed,
-                    despecialize=despecialize,
-                    big_ints=big_ints,
-                    managed_dict=managed_dict,
-                    storms=storms,
-                    retiers=retiers,
-                    counted=counted,
-                    quiet=quiet,
-                    use_deps=bool(prev.get('use_deps', True)),
-                    dep_invalidations=int(prev.get('dep_invalidations', 0)),
-                    reprofile=reprofile,
-                    reprofiles=reprofiles + 1,
+                    tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
+                    managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
+                    use_deps=use_deps, dep_invalidations=dep_inv, reprofiles=reprofiles,
                     instant_reprofiles=instant_reprofiles,
-                    reprofile_snap=reprofile_snap,
                 )
 
-            promote_md_direct = sites & inline_attr_sites - managed_dict
-            if promote_md_direct:
-                managed_dict |= promote_md_direct
-                sites -= promote_md_direct
-
+        already_updated = (
+            frozenset(
+                off
+                for off in reprof_candidates
+                if (skey := (off << 2) | _REPROF_BITS[reprof_map[off]]) in compile_snaps
+                and store.read_bytes(reprof_map[off], off) != compile_snaps[skey]
+            )
             if (
-                sites or frame or
-                not (
-                    counted or
-                    decided or
-                    reprofiling or
-                    promote_md_direct or
-                    direct_md or
-                    promoted_big
-                )
-            ):
+                reprof_candidates and
+                isinstance(store, ProfileStore) and
+                instant_reprofiles < MAX_INSTANT_REPROFILES
+            ) else
+            frozenset()
+        )
+        if already_updated and already_updated == reprof_candidates:
+            # Cold-path miss recording (or concurrent execution) already populated new type(s) into ProfileStore:
+            # recompile OPTIMIZING immediately with zero probe round!
+            give_up = sites - already_updated
+            promote_md = give_up & inline_attr_sites - managed_dict
+            if promote_md:
+                managed_dict |= promote_md
+                give_up -= promote_md
+            if give_up or frame:
                 storms += 1
-                if storms > MAX_STORMS or (not sites and observed):
-                    # nothing more a compile from a profile can do: the first tier, with nothing asked of the
-                    # frame either (what it kept leaving at may have been just that)
+                if storms > MAX_STORMS:
                     return Plan(ENTRY, settled=True, observed=True, storms=storms)
-
-                # An instruction named is lifted as itself from now on. And where the guard after a call is
-                # what left - or nothing was named at all - the wager every call is followed by is taken back:
-                # that nothing looked at the frame meanwhile (the lifter's `observed`). A frame an exception
-                # passes through, or one something walks the stack past, loses it every time.
-                despecialize |= sites
-                if frame or not (sites or promote_md_direct or direct_md or promoted_big):
+                despecialize |= give_up
+                if frame:
                     observed = True
+            return Plan(
+                tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
+                managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
+                use_deps=use_deps, dep_invalidations=dep_inv, reprofiles=reprofiles,
+                instant_reprofiles=instant_reprofiles + 1,
+            )
 
-        elif (counts is not None and (decided or delta_calls >= COUNT_FOR)) or (reprofiling and reprofile_done):
+        can_reprofile = reprof_candidates if reprofiles < MAX_REPROFILES else frozenset()
+        if can_reprofile and isinstance(store, ProfileStore):
+            give_up = sites - can_reprofile
+            promote_md = give_up & inline_attr_sites - managed_dict
+            if promote_md:
+                managed_dict |= promote_md
+                give_up -= promote_md
+            if give_up or frame:
+                storms += 1
+                if storms > MAX_STORMS:
+                    return Plan(ENTRY, settled=True, observed=True, storms=storms)
+                despecialize |= give_up
+                if frame:
+                    observed = True
+            reprof_receivers = any(reprof_map[off] == Receivers.name for off in can_reprofile)
+            reprof_ops = any(reprof_map[off] == OperandTypes.name for off in can_reprofile)
+            reprof_callees = any(reprof_map[off] == Callees.name for off in can_reprofile)
+            reprofile = tuple(sorted(
+                (off, pname)
+                for off, pname in reprof_map.items()
+                if off in can_reprofile
+                or (reprof_receivers and pname == Receivers.name)
+                or (reprof_ops and pname == OperandTypes.name)
+                or (reprof_callees and pname == Callees.name)
+            ))
+            reprofile_snap = tuple(
+                (off, reprof_map[off], store.read(reprof_map[off], off))
+                for off in sorted(can_reprofile)
+            )
+            return Plan(
+                tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
+                managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
+                use_deps=use_deps, dep_invalidations=dep_inv, reprofile=reprofile,
+                reprofiles=reprofiles + 1, instant_reprofiles=instant_reprofiles, reprofile_snap=reprofile_snap,
+            )
+
+        promote_md_direct = sites & inline_attr_sites - managed_dict
+        if promote_md_direct:
+            managed_dict |= promote_md_direct
+            sites -= promote_md_direct
+
+        if (
+            sites or
+            frame or
+            not (
+                counted or
+                decided or
+                reprofiling or
+                promote_md_direct or
+                direct_md or
+                promoted_big
+            )
+        ):
+            storms += 1
+            if storms > MAX_STORMS or (not sites and observed):
+                # nothing more a compile from a profile can do: the first tier, with nothing asked of the
+                # frame either (what it kept leaving at may have been just that)
+                return Plan(ENTRY, settled=True, observed=True, storms=storms)
+            # An instruction named is lifted as itself from now on. And where the guard after a call is
+            # what left - or nothing was named at all - the wager every call is followed by is taken back:
+            # that nothing looked at the frame meanwhile (the lifter's `observed`). A frame an exception
+            # passes through, or one something walks the stack past, loses it every time.
+            despecialize |= sites
+            if frame or not (sites or promote_md_direct or direct_md or promoted_big):
+                observed = True
+
+        keep_reprof = reprofiling and not reprofile_done
+        return Plan(
+            tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
+            managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
+            use_deps=use_deps, dep_invalidations=dep_inv,
+            reprofile=tuple(prev.get('reprofile_sites', ())) if keep_reprof else (),
+            reprofiles=reprofiles, instant_reprofiles=instant_reprofiles,
+            reprofile_snap=tuple(prev.get('reprofile_snap', ())) if keep_reprof else (),
+        )
+
+    def _review_reprofile_and_counts(
+            self,
+            prev: ta.Mapping[str, ta.Any],
+            state: ta.Mapping[str, ta.Any],
+            before: ta.Mapping[int, int],
+            store: ta.Any,
+            delta_calls: int,
+            *,
+            reprofiling: frozenset[int],
+            despecialize: frozenset[int],
+            big_ints: frozenset[int],
+            int_binary_sites: frozenset[int],
+            managed_dict: frozenset[int],
+            inline_attr_sites: frozenset[int],
+            quiet: frozenset[int],
+    ) -> tuple[
+        bool,
+        dict[int, int] | None,
+        set[int],
+        tuple[int, ...],
+        frozenset[int],
+        frozenset[int],
+        frozenset[int],
+        frozenset[int],
+    ]:
+        reprofile_done = False
+        if reprofiling and isinstance(store, ProfileStore):
+            prev_snap = prev.get('reprofile_snap', ())
+            reprofile_done = (
+                delta_calls >= REPROFILE_FOR or
+                (bool(prev_snap) and all(store.read(pname, off) != old for off, pname, old in prev_snap))
+            )
+            if reprofile_done:
+                rp_now = RecordedProfile(store)
+                for off, pname, old in prev_snap:
+                    if (
+                        pname == OperandTypes.name and
+                        off in int_binary_sites and
+                        off not in big_ints and
+                        (rp_now.operand_types(off) in ((int, int), (int,)) or store.read(pname, off) == old)
+                    ):
+                        big_ints |= {off}
+                    elif store.read(pname, off) == old:
+                        if pname == Receivers.name and off in inline_attr_sites and off not in managed_dict:
+                            managed_dict |= {off}
+                        else:
+                            despecialize |= {off}
+
+        # Code made to count (docs/81): each counted site's ways out, held against how often it ran. More than
+        # one in KEEP_ONE_IN, and the splice is given up - the site is a call from now on. Fewer, of enough
+        # executions to say, and it is kept for good: its ways out are not counted any more.
+        counts = self._counts(prev)
+        decided: set[int] = set()
+        counted: tuple[int, ...] = ()
+        if counts is not None:
+            for site, ran in counts.items():
+                out = state['deopt_sites'].get(site, 0) - before.get(site, 0)
+                if out * KEEP_ONE_IN > ran and (delta_calls >= COUNT_FOR or out >= 8):
+                    decided.add(site)
+                    if site in inline_attr_sites and site not in managed_dict:
+                        managed_dict |= {site}
+                    else:
+                        despecialize |= {site}
+                elif ran >= COUNTED_ENOUGH:
+                    decided.add(site)
+                    quiet |= {site}
+                elif (ran == 0 and out == 0) or delta_calls < COUNT_FOR:
+                    counted = (*counted, site)
+                else:
+                    decided.add(site)
+
+        return reprofile_done, counts, decided, counted, despecialize, big_ints, managed_dict, quiet
+
+    def _review(
+            self,
+            code: types.CodeType,
+            prev: ta.Mapping[str, ta.Any],
+            *,
+            runtime: JitRuntime | None = None,
+    ) -> Plan | None:
+        """
+        What to do about code made from a profile that the runtime asks about again - because it keeps leaving for
+        the interpreter, or because the count it was attached with has run out. None: nothing.
+        """
+
+        tier = BY_KIND[str(prev.get('kind'))]
+        state = _rt.get_code_state(code)
+        observed = bool(prev.get('observed'))
+        reprofiling = frozenset(off for off, _ in prev.get('reprofile_sites', ()))
+        despecialize = frozenset(prev.get('despecialized', ())) - reprofiling
+        big_ints = frozenset(prev.get('big_int_sites', ()))
+        int_binary_sites = frozenset(prev.get('reprofile_int_sites', ())) | frozenset(prev.get('int_binary_sites', ()))
+        managed_dict = frozenset(prev.get('managed_dict_sites', ()))
+        inline_attr_sites = (
+            frozenset(prev.get('reprofile_attr_sites', ())) |
+            frozenset(prev.get('inline_attr_sites', ()))
+        )
+        storms = prev.get('storms', 0)
+        retiers = prev.get('retiers', 0)
+        reprofiles = int(prev.get('reprofiles', 0))
+        instant_reprofiles = int(prev.get('instant_reprofiles', 0))
+        quiet = frozenset(prev.get('quiet_sites', ()))
+        if self._callee_invalidated(prev, runtime):
+            return Plan(
+                tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
+                managed_dict=managed_dict, storms=storms, retiers=retiers, counted=(), quiet=quiet,
+                use_deps=bool(prev.get('use_deps', True)),
+                dep_invalidations=int(prev.get('dep_invalidations', 0)),
+                reprofiles=reprofiles, instant_reprofiles=instant_reprofiles, keep_deopt_base=True,
+            )
+
+        before = prev.get('deopt_sites_at_compile', {})
+        store = prev.get('profile')
+        delta_deopts = state['deopts'] - prev.get('deopts_at_compile', 0)
+        delta_calls = state.get('native_calls', 0) - prev.get('native_calls_at_compile', 0)
+        (
+            reprofile_done,
+            counts,
+            decided,
+            counted,
+            despecialize,
+            big_ints,
+            managed_dict,
+            quiet,
+        ) = self._review_reprofile_and_counts(
+            prev, state, before, store, delta_calls,
+            reprofiling=reprofiling, despecialize=despecialize, big_ints=big_ints,
+            int_binary_sites=int_binary_sites, managed_dict=managed_dict,
+            inline_attr_sites=inline_attr_sites, quiet=quiet,
+        )
+
+        deps = prev.get('deps')
+        if deps is not None and not deps.is_valid():
+            inv = prev.get('dep_invalidations', 0) + 1
+            return Plan(
+                tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
+                managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
+                use_deps=inv <= 2, dep_invalidations=inv,
+                reprofile=tuple(prev.get('reprofile_sites', ())) if (reprofiling and not reprofile_done) else (),
+                reprofiles=reprofiles, instant_reprofiles=instant_reprofiles,
+                reprofile_snap=tuple(prev.get('reprofile_snap', ())) if (reprofiling and not reprofile_done) else (),
+            )
+
+        sites, frame, regular_storm, big_int_early = self._identify_storm(
+            prev, state, before, delta_deopts, delta_calls,
+            reprofiling=reprofiling, despecialize=despecialize, quiet=quiet, decided=decided,
+            int_binary_sites=int_binary_sites, big_ints=big_ints,
+        )
+        if regular_storm or (big_int_early and bool(sites & (int_binary_sites - big_ints))):
+            return self._review_storm(
+                prev, tier, store, counts, decided,
+                observed=observed, despecialize=despecialize, big_ints=big_ints,
+                int_binary_sites=int_binary_sites, managed_dict=managed_dict,
+                inline_attr_sites=inline_attr_sites, storms=storms, retiers=retiers,
+                counted=counted, quiet=quiet, reprofiling=reprofiling, reprofile_done=reprofile_done,
+                reprofiles=reprofiles, instant_reprofiles=instant_reprofiles,
+                sites=sites, frame=frame, regular_storm=regular_storm,
+            )
+
+        if (counts is not None and (decided or delta_calls >= COUNT_FOR)) or (reprofiling and reprofile_done):
             pass  # (the count's or re-profile's time is up with no storm: read above, and re-optimized)
 
         elif counts is not None or reprofiling:
@@ -812,62 +872,37 @@ class HirEngine:
                     fl_waits and
                     prev.get('frameless_offset') is None and
                     all(_rt.state_frameless_status(sa) == 1 for sa in fl_waits)
-                ) or ub_ready
+                ) or
+                ub_ready
             ):
                 retiers += 1
                 return Plan(
-                    tier,
-                    observed=observed,
-                    despecialize=despecialize,
-                    big_ints=big_ints,
-                    managed_dict=managed_dict,
-                    storms=storms,
-                    retiers=retiers,
-                    counted=counted,
-                    quiet=quiet,
+                    tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
+                    managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
                     use_deps=bool(prev.get('use_deps', True)),
                     dep_invalidations=int(prev.get('dep_invalidations', 0)),
-                    reprofiles=reprofiles,
-                    instant_reprofiles=instant_reprofiles,
-                    keep_deopt_base=True,
+                    reprofiles=reprofiles, instant_reprofiles=instant_reprofiles, keep_deopt_base=True,
                 )
             return None
 
         else:
             retiers += 1  # (compiled again: its callees may have profiles by now)
             return Plan(
-                tier,
-                observed=observed,
-                despecialize=despecialize,
-                big_ints=big_ints,
-                managed_dict=managed_dict,
-                storms=storms,
-                retiers=retiers,
-                counted=counted,
-                quiet=quiet,
+                tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
+                managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
                 use_deps=bool(prev.get('use_deps', True)),
                 dep_invalidations=int(prev.get('dep_invalidations', 0)),
-                reprofiles=reprofiles,
-                instant_reprofiles=instant_reprofiles,
-                keep_deopt_base=True,
+                reprofiles=reprofiles, instant_reprofiles=instant_reprofiles, keep_deopt_base=True,
             )
 
         keep_reprof = reprofiling and not reprofile_done
         return Plan(
-            tier,
-            observed=observed,
-            despecialize=despecialize,
-            big_ints=big_ints,
-            managed_dict=managed_dict,
-            storms=storms,
-            retiers=retiers,
-            counted=counted,
-            quiet=quiet,
+            tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
+            managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
             use_deps=bool(prev.get('use_deps', True)),
             dep_invalidations=int(prev.get('dep_invalidations', 0)),
             reprofile=tuple(prev.get('reprofile_sites', ())) if keep_reprof else (),
-            reprofiles=reprofiles,
-            instant_reprofiles=instant_reprofiles,
+            reprofiles=reprofiles, instant_reprofiles=instant_reprofiles,
             reprofile_snap=tuple(prev.get('reprofile_snap', ())) if keep_reprof else (),
         )
 
@@ -1201,78 +1236,10 @@ class HirEngine:
         ) = payload
 
         def _finish_on_clean() -> tuple[bool, list[types.CodeType]]:
-            md['profile'] = store
-            md['miss_store'] = miss_store
-            md['callee_profiles'] = callees
-            md['callee_big_ints'] = callee_big_ints
-            md['callee_despecialized'] = callee_despecialized
-            md['callee_managed_dict'] = callee_managed_dict
-            md['callee_splice_rev'] = callee_splice_rev
-            md['retiers'] = plan.retiers
-            md['storms'] = plan.storms
-            md['settled'] = plan.settled
-            md['use_deps'] = plan.use_deps
-            md['dep_invalidations'] = plan.dep_invalidations
-            md['reprofile_sites'] = (
-                tuple((clone_clean(off), pn) for off, pn in plan.reprofile)
-                if plan.reprofile else ()
-            )
-            md['reprofiles'] = plan.reprofiles
-            md['instant_reprofiles'] = plan.instant_reprofiles
-            md['reprofile_snap'] = (
-                clone_clean(tuple(
-                    (off, pn, tuple(old) if old is not None else None)
-                    for off, pn, old in plan.reprofile_snap
-                ))
-                if plan.reprofile_snap else ()
-            )
-            md['reprofile_int_sites'] = (
-                tuple(sorted(prev.get('int_binary_sites', ())))
-                if plan.reprofile and prev is not None else ()
-            )
-            md['reprofile_attr_sites'] = (
-                tuple(sorted(prev.get('inline_attr_sites', ())))
-                if plan.reprofile and prev is not None else ()
-            )
-            md['hints'] = clone_clean(dict(hints_snap)) if hints_snap is not None else None
-            if miss_store is not None and not miss_store.has_entries:
-                md['miss_store'] = None
-                recycle_profile_store(miss_store)
-            md['compile_seconds'] = time.perf_counter() - began
-            if pre_snaps is not None:
-                snaps_flat: list[int | bytes] = []
-                for entry in md.get('reprofilable_sites', ()):
-                    skey = (
-                        entry
-                        if isinstance(entry, int) else
-                        (entry[0] << 2) | _REPROF_BITS.get(entry[1], 0)
-                    )
-                    if skey in pre_snaps:
-                        snaps_flat.append((skey + 1) - 1 if skey > 256 else skey)
-                        snaps_flat.append(bytes(bytearray(pre_snaps[skey])))
-
-                if snaps_flat:
-                    # Flat `(int, bytes, ...)` tuple is untracked by CPython's GC (zero `dict_traverse` overhead).
-                    md['compile_snaps'] = tuple(snaps_flat)
-
-            landed = _rt.get_code_state(code)
-            if plan.keep_deopt_base and prev is not None and 'deopts_at_compile' in prev:
-                md['deopts_at_compile'] = prev['deopts_at_compile']
-                prev_deopt_sites = prev.get('deopt_sites_at_compile', EMPTY_DICT)
-                md['deopt_sites_at_compile'] = dict(prev_deopt_sites) if prev_deopt_sites else EMPTY_DICT
-                md['native_calls_at_compile'] = prev.get('native_calls_at_compile', landed['native_calls'])
-            else:
-                md['deopts_at_compile'] = landed['deopts']
-                landed_deopt_sites = landed['deopt_sites']
-                md['deopt_sites_at_compile'] = dict(landed_deopt_sites) if landed_deopt_sites else EMPTY_DICT
-                md['native_calls_at_compile'] = landed['native_calls']
-
-            # (a count is the code object's, and goes on from one compile to the next: this code's runs are what
-            # the count gains from here)
-            counted_sites = md.get('counted_sites', ())
-            md['counts_at_compile'] = (
-                {site: (store.read(Executions.name, site) or (0,))[0] for site in counted_sites}
-                if counted_sites else EMPTY_DICT
+            self._populate_compile_md(
+                code, md, prev, plan, store, miss_store, callees,
+                callee_big_ints, callee_despecialized, callee_managed_dict, callee_splice_rev,
+                hints_snap, pre_snaps, began,
             )
             self.by_tier[tier.name] = self.by_tier.get(tier.name, 0) + 1
             if tier.speculates:
@@ -1282,184 +1249,11 @@ class HirEngine:
             if hook is not None and compile_report is not None:
                 hook(code, compile_report)
 
-            # When the runtime asks about the function again, by entries of this code (0: only if it keeps leaving).
-            if md.get('counted_sites'):
-                again = COUNT_FOR  # (code made to count: read, and made again without, after this many calls of it)
-
-            elif md.get('reprofile_sites'):
-                again = REPROFILE_FOR  # (code re-profiling Receivers sites in-tier before upgrading to PIC)
-
-            elif md.get('held_back') and plan.retiers < MAX_RETIERS and not waited_for:
-                # Fallback timer only when held_back has no tracked waited_for callees; otherwise `_waiting` wakes
-                # this caller event-drivenly the instant any waited callee finishes optimizing (avoiding redundant
-                # timer-driven recompiles and immediately unlocking direct/frameless/generator fast entries).
-                again = RETIER_AFTER
-
-            else:
-                if plan.settled or tier.then is None:
-                    again = 0
-
-                elif md.get('has_loop') and tier.promote_after > 4:
-                    # Looped functions gather many loop-body samples per call, while 4 calls keep outer branches
-                    # below `_COLD_BRANCH_MIN` so non-loop branches are not prematurely pruned.
-                    again = 4
-
-                else:
-                    again = tier.promote_after
-
-            # The direct entry (lowering.entries: one for the process) is made this code's too, once the code is
-            # attached - where the code is one it can enter. Not for code whose calls are being counted toward another
-            # compile - a direct call is not counted - nor for code made to run with its events watched.
-            watched = runtime.runs_under_monitoring(code)
-            deps_obj = md.get('deps')
-            dep_addr = deps_obj.addr if deps_obj is not None and deps_obj.has_deps else 0
-            _rt.attach_code(code, compiled_mem, 0, _native_keepalive(md), again, watched, dep_addr)
-            if not (plan.keep_deopt_base and prev is not None and 'deopts_at_compile' in prev):
-                # Re-stamp deopt baseline AFTER attach_code so in-flight deopts from the retired version do not count
-                # against the freshly attached code.
-                attached = _rt.get_code_state(code)
-                md['deopts_at_compile'] = attached['deopts']
-                attached_deopt_sites = attached['deopt_sites']
-                md['deopt_sites_at_compile'] = dict(attached_deopt_sites) if attached_deopt_sites else EMPTY_DICT
-                md['native_calls_at_compile'] = attached['native_calls']
-
-            if self.direct_entries and tier.speculates and not again and not watched:
-                if has_direct_entry(code):
-                    _rt.set_direct_entry(code, stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
-                if (fl_off := md.get('frameless_offset')) is not None:
-                    _rt.set_frameless_entry(code, compiled_mem.addr + fl_off)
-                if (ub_off := md.get('unboxed_offset')) is not None and (ub_sig := md.get('unboxed_sig')):
-                    _rt.set_unboxed_entry(code, compiled_mem.addr + ub_off, ub_sig)
-
-            wake_self = False
-            to_wake: list[types.CodeType] = []
-            if tier.speculates:
-                now_reprof = frozenset(off for off, _ in md.get('reprofile_sites', ()))
-                prev_reprof = (
-                    frozenset(off for off, _ in prev.get('reprofile_sites', ()))
-                    if prev is not None else
-                    frozenset()
-                )
-                gained_splice_guard = bool(
-                    (plan.big_ints - frozenset(prev.get('big_int_sites', ()) if prev is not None else ())) or
-                    (
-                        (frozenset(md.get('despecialized', ())) - now_reprof) -
-                        (frozenset(prev.get('despecialized', ()) if prev is not None else ()) - prev_reprof)
-                    ) or
-                    (plan.managed_dict - frozenset(prev.get('managed_dict_sites', ()) if prev is not None else ())) or
-                    (prev is not None and plan.instant_reprofiles > int(prev.get('instant_reprofiles', 0))) or
-                    (prev is not None and bool(prev_reprof) and not now_reprof),
-                )
-                prev_rev = int(prev.get('splice_rev', 0)) if prev is not None else 0
-                md['splice_rev'] = prev_rev + 1 if gained_splice_guard else prev_rev
-                code_ref: weakref.ref[types.CodeType] | None = None
-
-                def _add_weak(cmap: CodeMap[list[weakref.ref[types.CodeType]]], key_code: types.CodeType) -> None:
-                    nonlocal code_ref
-                    refs = cmap.get(key_code)
-                    if refs is None:
-                        refs = []
-                        cmap[key_code] = refs
-                    else:
-                        alive = [r for r in refs if r() is not None]
-                        if len(alive) != len(refs):
-                            refs[:] = alive
-                        for r in refs:
-                            if r() is code:
-                                return
-                    if code_ref is None:
-                        code_ref = weakref.ref(code)
-                    refs.append(code_ref)
-
-                with self._waiting_lock:
-                    for spliced_callee in callees:
-                        if spliced_callee is not code:
-                            _add_weak(self._splicers, spliced_callee)
-
-                    if md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for:
-                        for callee in waited_for:
-                            callee_md = runtime.get_compiled_metadata(callee)
-                            if callee_md is not None and callee_md.get('kind') == tier.kind:
-                                wake_self = True
-                                break
-
-                            _add_weak(self._waiting, callee)
-
-                    for ref in self._waiting.pop(code) or ():
-                        if (caller := ref()) is not None:
-                            to_wake.append(caller)
-
-                    if gained_splice_guard:
-                        for ref in self._splicers.get(code) or ():
-                            if (caller := ref()) is not None and caller not in to_wake:
-                                to_wake.append(caller)
-
-                    if md.get('frameless_offset') is not None:
-                        self_sa = _rt.code_state_addr(code)
-                        for ref in self._fl_waiting.pop(self_sa, ()):
-                            if (caller := ref()) is not None and caller not in to_wake:
-                                to_wake.append(caller)
-
-                    elif (fl_waits := md.get('fl_wait_states')) and plan.retiers < MAX_RETIERS:
-                        if all(_rt.state_frameless_status(sa) == 1 for sa in fl_waits):
-                            wake_self = True
-
-                        else:
-                            for sa in fl_waits:
-                                if _rt.state_frameless_status(sa) == 1:
-                                    continue
-                                wrefs = self._fl_waiting.get(sa)
-                                if wrefs is None:
-                                    wrefs = []
-                                    self._fl_waiting[sa] = wrefs
-                                else:
-                                    alive_w = [r for r in wrefs if r() is not None]
-                                    if len(alive_w) != len(wrefs):
-                                        wrefs[:] = alive_w
-                                    if any(r() is code for r in wrefs):
-                                        continue
-                                if code_ref is None:
-                                    code_ref = weakref.ref(code)
-                                wrefs.append(code_ref)
-
-                    self_sa = _rt.code_state_addr(code)
-                    if (
-                        (md.get('unboxed_offset') is not None and md.get('unboxed_sig')) or
-                        (self_sa in self._ub_waiting and _rt.state_unboxed_sig(self_sa) != 0)
-                    ):
-                        for ref in self._ub_waiting.pop(self_sa, ()):
-                            if (caller := ref()) is not None and caller not in to_wake:
-                                to_wake.append(caller)
-
-                    if (
-                        (ub_waits := md.get('ub_wait_states')) and
-                        (plan.retiers == 0 if md.get('ub_wait_all') else plan.retiers < MAX_RETIERS)
-                    ):
-                        ub_ready = (
-                            all(_rt.state_unboxed_sig(sa) != 0 for sa in ub_waits) and
-                            any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits)
-                        ) if md.get('ub_wait_all') else any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits)
-                        if ub_ready:
-                            wake_self = True
-                        else:
-                            for sa in ub_waits:
-                                if _rt.state_unboxed_sig(sa) != 0:
-                                    continue
-                                urefs = self._ub_waiting.get(sa)
-                                if urefs is None:
-                                    urefs = []
-                                    self._ub_waiting[sa] = urefs
-                                else:
-                                    alive_u = [r for r in urefs if r() is not None]
-                                    if len(alive_u) != len(urefs):
-                                        urefs[:] = alive_u
-                                    if any(r() is code for r in urefs):
-                                        continue
-                                if code_ref is None:
-                                    code_ref = weakref.ref(code)
-                                urefs.append(code_ref)
-
-            return wake_self, to_wake
+            again = self._compute_reenter_again(md, plan, tier, waited_for)
+            self._attach_compiled_code(code, compiled_mem, md, prev, plan, tier, again, runtime)
+            if not tier.speculates:
+                return False, []
+            return self._update_wait_queues(code, md, prev, plan, tier, callees, waited_for, runtime)
 
         wake_self, to_wake = runtime.run_clean(_finish_on_clean)
         if wake_self:
@@ -1468,6 +1262,294 @@ class HirEngine:
         for caller in to_wake:
             if caller is not code:
                 _rt.request_tier_up(caller)
+
+    @staticmethod
+    def _populate_compile_md(
+            code: types.CodeType,
+            md: dict[str, ta.Any],
+            prev: ta.Mapping[str, ta.Any] | None,
+            plan: Plan,
+            store: ProfileStore,
+            miss_store: ProfileStore | None,
+            callees: ta.Mapping[types.CodeType, ProfileStore],
+            callee_big_ints: ta.Mapping[types.CodeType, tuple[int, ...]],
+            callee_despecialized: ta.Mapping[types.CodeType, tuple[int, ...]],
+            callee_managed_dict: ta.Mapping[types.CodeType, tuple[int, ...]],
+            callee_splice_rev: ta.Mapping[types.CodeType, int],
+            hints_snap: ta.Mapping[ta.Any, ta.Any] | None,
+            pre_snaps: ta.Mapping[int, bytes] | None,
+            began: float,
+    ) -> None:
+        md['profile'] = store
+        md['miss_store'] = miss_store
+        md['callee_profiles'] = callees
+        md['callee_big_ints'] = callee_big_ints
+        md['callee_despecialized'] = callee_despecialized
+        md['callee_managed_dict'] = callee_managed_dict
+        md['callee_splice_rev'] = callee_splice_rev
+        md['retiers'] = plan.retiers
+        md['storms'] = plan.storms
+        md['settled'] = plan.settled
+        md['use_deps'] = plan.use_deps
+        md['dep_invalidations'] = plan.dep_invalidations
+        md['reprofile_sites'] = (
+            tuple((clone_clean(off), pn) for off, pn in plan.reprofile)
+            if plan.reprofile else ()
+        )
+        md['reprofiles'] = plan.reprofiles
+        md['instant_reprofiles'] = plan.instant_reprofiles
+        md['reprofile_snap'] = (
+            clone_clean(tuple(
+                (off, pn, tuple(old) if old is not None else None)
+                for off, pn, old in plan.reprofile_snap
+            ))
+            if plan.reprofile_snap else ()
+        )
+        md['reprofile_int_sites'] = (
+            tuple(sorted(prev.get('int_binary_sites', ())))
+            if plan.reprofile and prev is not None else ()
+        )
+        md['reprofile_attr_sites'] = (
+            tuple(sorted(prev.get('inline_attr_sites', ())))
+            if plan.reprofile and prev is not None else ()
+        )
+        md['hints'] = clone_clean(dict(hints_snap)) if hints_snap is not None else None
+        if miss_store is not None and not miss_store.has_entries:
+            md['miss_store'] = None
+            recycle_profile_store(miss_store)
+        md['compile_seconds'] = time.perf_counter() - began
+        if pre_snaps is not None:
+            snaps_flat: list[int | bytes] = []
+            for entry in md.get('reprofilable_sites', ()):
+                skey = (
+                    entry
+                    if isinstance(entry, int) else
+                    (entry[0] << 2) | _REPROF_BITS.get(entry[1], 0)
+                )
+                if skey in pre_snaps:
+                    snaps_flat.append((skey + 1) - 1 if skey > 256 else skey)
+                    snaps_flat.append(bytes(bytearray(pre_snaps[skey])))
+            if snaps_flat:
+                # Flat `(int, bytes, ...)` tuple is untracked by CPython's GC (zero `dict_traverse` overhead).
+                md['compile_snaps'] = tuple(snaps_flat)
+
+        landed = _rt.get_code_state(code)
+        if plan.keep_deopt_base and prev is not None and 'deopts_at_compile' in prev:
+            md['deopts_at_compile'] = prev['deopts_at_compile']
+            prev_deopt_sites = prev.get('deopt_sites_at_compile', EMPTY_DICT)
+            md['deopt_sites_at_compile'] = dict(prev_deopt_sites) if prev_deopt_sites else EMPTY_DICT
+            md['native_calls_at_compile'] = prev.get('native_calls_at_compile', landed['native_calls'])
+        else:
+            md['deopts_at_compile'] = landed['deopts']
+            landed_deopt_sites = landed['deopt_sites']
+            md['deopt_sites_at_compile'] = dict(landed_deopt_sites) if landed_deopt_sites else EMPTY_DICT
+            md['native_calls_at_compile'] = landed['native_calls']
+
+        # (a count is the code object's, and goes on from one compile to the next: this code's runs are what
+        # the count gains from here)
+        counted_sites = md.get('counted_sites', ())
+        md['counts_at_compile'] = (
+            {site: (store.read(Executions.name, site) or (0,))[0] for site in counted_sites}
+            if counted_sites else EMPTY_DICT
+        )
+
+    @staticmethod
+    def _compute_reenter_again(
+            md: ta.Mapping[str, ta.Any],
+            plan: Plan,
+            tier: Tier,
+            waited_for: ta.Sequence[types.CodeType],
+    ) -> int:
+        # When the runtime asks about the function again, by entries of this code (0: only if it keeps leaving).
+        if md.get('counted_sites'):
+            return COUNT_FOR  # (code made to count: read, and made again without, after this many calls of it)
+        if md.get('reprofile_sites'):
+            return REPROFILE_FOR  # (code re-profiling Receivers sites in-tier before upgrading to PIC)
+        if md.get('held_back') and plan.retiers < MAX_RETIERS and not waited_for:
+            # Fallback timer only when held_back has no tracked waited_for callees; otherwise `_waiting` wakes
+            # this caller event-drivenly the instant any waited callee finishes optimizing (avoiding redundant
+            # timer-driven recompiles and immediately unlocking direct/frameless/generator fast entries).
+            return RETIER_AFTER
+        if plan.settled or tier.then is None:
+            return 0
+        if md.get('has_loop') and tier.promote_after > 4:
+            # Looped functions gather many loop-body samples per call, while 4 calls keep outer branches
+            # below `_COLD_BRANCH_MIN` so non-loop branches are not prematurely pruned.
+            return 4
+        return tier.promote_after
+
+    def _attach_compiled_code(
+            self,
+            code: types.CodeType,
+            compiled_mem: _rt.CodeMemory,
+            md: dict[str, ta.Any],
+            prev: ta.Mapping[str, ta.Any] | None,
+            plan: Plan,
+            tier: Tier,
+            again: int,
+            runtime: JitRuntime,
+    ) -> None:
+        # The direct entry (lowering.entries: one for the process) is made this code's too, once the code is
+        # attached - where the code is one it can enter. Not for code whose calls are being counted toward another
+        # compile - a direct call is not counted - nor for code made to run with its events watched.
+        watched = runtime.runs_under_monitoring(code)
+        deps_obj = md.get('deps')
+        dep_addr = deps_obj.addr if deps_obj is not None and deps_obj.has_deps else 0
+        _rt.attach_code(code, compiled_mem, 0, _native_keepalive(md), again, watched, dep_addr)
+        if not (plan.keep_deopt_base and prev is not None and 'deopts_at_compile' in prev):
+            # Re-stamp deopt baseline AFTER attach_code so in-flight deopts from the retired version do not count
+            # against the freshly attached code.
+            attached = _rt.get_code_state(code)
+            md['deopts_at_compile'] = attached['deopts']
+            attached_deopt_sites = attached['deopt_sites']
+            md['deopt_sites_at_compile'] = dict(attached_deopt_sites) if attached_deopt_sites else EMPTY_DICT
+            md['native_calls_at_compile'] = attached['native_calls']
+
+        if self.direct_entries and tier.speculates and not again and not watched:
+            if has_direct_entry(code):
+                _rt.set_direct_entry(code, stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
+            if (fl_off := md.get('frameless_offset')) is not None:
+                _rt.set_frameless_entry(code, compiled_mem.addr + fl_off)
+            if (ub_off := md.get('unboxed_offset')) is not None and (ub_sig := md.get('unboxed_sig')):
+                _rt.set_unboxed_entry(code, compiled_mem.addr + ub_off, ub_sig)
+
+    @staticmethod
+    def _register_state_waiters(
+            table: dict[int, list[weakref.ref[types.CodeType]]],
+            code: types.CodeType,
+            code_ref: weakref.ref[types.CodeType] | None,
+            states: ta.Sequence[int],
+            skip_pred: ta.Callable[[int], bool],
+    ) -> weakref.ref[types.CodeType] | None:
+        for sa in states:
+            if skip_pred(sa):
+                continue
+            refs = table.get(sa)
+            if refs is None:
+                refs = []
+                table[sa] = refs
+            else:
+                alive = [r for r in refs if r() is not None]
+                if len(alive) != len(refs):
+                    refs[:] = alive
+                if any(r() is code for r in refs):
+                    continue
+            if code_ref is None:
+                code_ref = weakref.ref(code)
+            refs.append(code_ref)
+        return code_ref
+
+    def _update_wait_queues(
+            self,
+            code: types.CodeType,
+            md: dict[str, ta.Any],
+            prev: ta.Mapping[str, ta.Any] | None,
+            plan: Plan,
+            tier: Tier,
+            callees: ta.Mapping[types.CodeType, ProfileStore],
+            waited_for: ta.Sequence[types.CodeType],
+            runtime: JitRuntime,
+    ) -> tuple[bool, list[types.CodeType]]:
+        now_reprof = frozenset(off for off, _ in md.get('reprofile_sites', ()))
+        prev_reprof = (
+            frozenset(off for off, _ in prev.get('reprofile_sites', ()))
+            if prev is not None else
+            frozenset()
+        )
+        gained_splice_guard = bool(
+            (plan.big_ints - frozenset(prev.get('big_int_sites', ()) if prev is not None else ())) or
+            (
+                (frozenset(md.get('despecialized', ())) - now_reprof) -
+                (frozenset(prev.get('despecialized', ()) if prev is not None else ()) - prev_reprof)
+            ) or
+            (plan.managed_dict - frozenset(prev.get('managed_dict_sites', ()) if prev is not None else ())) or
+            (prev is not None and plan.instant_reprofiles > int(prev.get('instant_reprofiles', 0))) or
+            (prev is not None and bool(prev_reprof) and not now_reprof),
+        )
+        prev_rev = int(prev.get('splice_rev', 0)) if prev is not None else 0
+        md['splice_rev'] = prev_rev + 1 if gained_splice_guard else prev_rev
+        code_ref: weakref.ref[types.CodeType] | None = None
+
+        def _add_weak(cmap: CodeMap[list[weakref.ref[types.CodeType]]], key_code: types.CodeType) -> None:
+            nonlocal code_ref
+            refs = cmap.get(key_code)
+            if refs is None:
+                refs = []
+                cmap[key_code] = refs
+            else:
+                alive = [r for r in refs if r() is not None]
+                if len(alive) != len(refs):
+                    refs[:] = alive
+                for r in refs:
+                    if r() is code:
+                        return
+            if code_ref is None:
+                code_ref = weakref.ref(code)
+            refs.append(code_ref)
+
+        wake_self = False
+        to_wake: list[types.CodeType] = []
+        with self._waiting_lock:
+            for spliced_callee in callees:
+                if spliced_callee is not code:
+                    _add_weak(self._splicers, spliced_callee)
+
+            if md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for:
+                for callee in waited_for:
+                    callee_md = runtime.get_compiled_metadata(callee)
+                    if callee_md is not None and callee_md.get('kind') == tier.kind:
+                        wake_self = True
+                        break
+                    _add_weak(self._waiting, callee)
+
+            for ref in self._waiting.pop(code) or ():
+                if (caller := ref()) is not None:
+                    to_wake.append(caller)
+
+            if gained_splice_guard:
+                for ref in self._splicers.get(code) or ():
+                    if (caller := ref()) is not None and caller not in to_wake:
+                        to_wake.append(caller)
+
+            self_sa = _rt.code_state_addr(code)
+            if md.get('frameless_offset') is not None:
+                for ref in self._fl_waiting.pop(self_sa, ()):
+                    if (caller := ref()) is not None and caller not in to_wake:
+                        to_wake.append(caller)
+            elif (fl_waits := md.get('fl_wait_states')) and plan.retiers < MAX_RETIERS:
+                if all(_rt.state_frameless_status(sa) == 1 for sa in fl_waits):
+                    wake_self = True
+                else:
+                    code_ref = self._register_state_waiters(
+                        self._fl_waiting, code, code_ref, fl_waits,
+                        lambda sa: _rt.state_frameless_status(sa) == 1,
+                    )
+
+            if (
+                (md.get('unboxed_offset') is not None and md.get('unboxed_sig')) or
+                (self_sa in self._ub_waiting and _rt.state_unboxed_sig(self_sa) != 0)
+            ):
+                for ref in self._ub_waiting.pop(self_sa, ()):
+                    if (caller := ref()) is not None and caller not in to_wake:
+                        to_wake.append(caller)
+
+            if (
+                (ub_waits := md.get('ub_wait_states')) and
+                (plan.retiers == 0 if md.get('ub_wait_all') else plan.retiers < MAX_RETIERS)
+            ):
+                ub_ready = (
+                    all(_rt.state_unboxed_sig(sa) != 0 for sa in ub_waits) and
+                    any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits)
+                ) if md.get('ub_wait_all') else any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits)
+                if ub_ready:
+                    wake_self = True
+                else:
+                    code_ref = self._register_state_waiters(
+                        self._ub_waiting, code, code_ref, ub_waits,
+                        lambda sa: _rt.state_unboxed_sig(sa) != 0,
+                    )
+
+        return wake_self, to_wake
 
     def _cannot(
             self,

@@ -274,6 +274,58 @@ class CalleeResumer:
             return lbl
         return existing[0]
 
+    def _emit_raised_window_cleanup(
+            self,
+            state: FrameState,
+            outermost: CalleeFrame,
+            caller_drops: tuple[Value, ...],
+            *,
+            skip_bound_method: bool = False,
+    ) -> None:
+        lo = self._lo
+        b = lo.b
+        call = state.instr
+        window = outermost.window
+        base = len(state.stack) - window
+        no_rel = NO_RELEASE_STATIC_OPS if skip_bound_method else NO_RELEASE_VALUE_OPS
+        seen_vr: set[int] = set()
+        closed_vals: set[int] = set()
+
+        def close_vr(v: Value) -> None:
+            if isinstance(v, VirtualRecord) and v.owned_mask and id(v) not in seen_vr:
+                seen_vr.add(id(v))
+                for k, a in enumerate(v.args[1:]):
+                    if v.owned_mask & (1 << k):
+                        b.sr_xclose(lo.val(a))
+                        closed_vals.add(id(a))
+
+        for _, v in state.pending:
+            close_vr(v)
+
+        for entry in state.stack[:base]:
+            if entry.owned and not entry.dup:
+                close_vr(entry.value)
+
+        for entry in state.stack[base:]:
+            v = entry.value
+            if entry.owned and not entry.dup and isinstance(v, VirtualRecord) and v.owned_mask:
+                close_vr(v)
+            elif (
+                entry.owned and
+                not entry.dup and
+                v.rep is Rep.REF and
+                type(v) not in no_rel and
+                (not skip_bound_method or not isinstance(v, VirtualBoundMethod))
+            ):
+                b.sr_xclose(lo.val(v))
+                closed_vals.add(id(v))
+
+        for v in caller_drops:
+            if id(v) not in closed_vals:
+                b.sr_xclose(lo.val(v))
+
+        b.jmp(lo.raised(call, state, taken=window, vrs_closed=True, drops_closed=True))
+
     def emit_shared_exits(self) -> None:
         """Emit deduplicated cold resumed-exit tails shared across all exits of each outermost spliced call site."""
 
@@ -285,15 +337,14 @@ class CalleeResumer:
             self._emitted_exits.add(lbl)
             call = state.instr
             window = outermost.window
-            base = len(state.stack) - window
             b.block(lbl, cold=True)
             result = b.load(check.not_none(lo.resumed_home), ty=Ty.L)
             raised = lo.cont(cold=True)
             if (
-                    lo.frameless is None and
-                    state.pending and
-                    not isinstance(outermost.resumed.term, Leave) and
-                    call.opinfo.pushes(call.oparg) in (0, 1)
+                lo.frameless is None and
+                state.pending and
+                not isinstance(outermost.resumed.term, Leave) and
+                call.opinfo.pushes(call.oparg) in (0, 1)
             ):
                 if vm_fo_handled:
                     not_deopt = lo.cont(cold=True)
@@ -320,55 +371,7 @@ class CalleeResumer:
             else:
                 b.jnz_nonnull(result, lo.label(outermost.resumed), raised)
             b.block(raised, cold=True)
-            seen_vr: set[int] = set()
-            closed_vals: set[int] = set()
-            for _, v in state.pending:
-                if isinstance(v, VirtualRecord) and v.owned_mask and id(v) not in seen_vr:
-                    seen_vr.add(id(v))
-                    for k, a in enumerate(v.args[1:]):
-                        if v.owned_mask & (1 << k):
-                            b.sr_xclose(lo.val(a))
-                            closed_vals.add(id(a))
-
-            for entry in state.stack[:base]:
-                v = entry.value
-                if (
-                        entry.owned and
-                        not entry.dup and
-                        isinstance(v, VirtualRecord) and
-                        v.owned_mask and
-                        id(v) not in seen_vr
-                ):
-                    seen_vr.add(id(v))
-                    for k, a in enumerate(v.args[1:]):
-                        if v.owned_mask & (1 << k):
-                            b.sr_xclose(lo.val(a))
-                            closed_vals.add(id(a))
-
-            for entry in state.stack[base:]:
-                v = entry.value
-                if entry.owned and not entry.dup and isinstance(v, VirtualRecord) and v.owned_mask:
-                    if id(v) not in seen_vr:
-                        seen_vr.add(id(v))
-                        for k, a in enumerate(v.args[1:]):
-                            if v.owned_mask & (1 << k):
-                                b.sr_xclose(lo.val(a))
-                                closed_vals.add(id(a))
-
-                elif (
-                    entry.owned and
-                    not entry.dup and
-                    v.rep is Rep.REF and
-                    type(v) not in NO_RELEASE_VALUE_OPS
-                ):
-                    b.sr_xclose(lo.val(v))
-                    closed_vals.add(id(v))
-
-            for v in caller_drops:
-                if id(v) not in closed_vals:
-                    b.sr_xclose(lo.val(v))
-
-            b.jmp(lo.raised(call, state, taken=window, vrs_closed=True, drops_closed=True))
+            self._emit_raised_window_cleanup(state, outermost, caller_drops)
 
     def _own(self, v: Value) -> MirValue:
         """A reference to what `v` is, for a frame to own: a new one to an object, a machine number's own object."""
@@ -567,7 +570,6 @@ class CalleeResumer:
         b = lo.b
         call = state.instr
         window = outermost.window
-        base = len(state.stack) - window
         for tmp in callee_temps:
             b.sr_close(tmp)
 
@@ -585,56 +587,7 @@ class CalleeResumer:
         returned, raised = lo.cont(cold=True), lo.cont(cold=True)
         b.jnz_nonnull(result, returned, raised)
         b.block(raised, cold=True)
-        seen_vr_r: set[int] = set()
-        closed_vals_r: set[int] = set()
-        for _, v in state.pending:
-            if isinstance(v, VirtualRecord) and v.owned_mask and id(v) not in seen_vr_r:
-                seen_vr_r.add(id(v))
-                for k, a in enumerate(v.args[1:]):
-                    if v.owned_mask & (1 << k):
-                        b.sr_xclose(lo.val(a))
-                        closed_vals_r.add(id(a))
-
-        for entry in state.stack[:base]:
-            v = entry.value
-            if (
-                    entry.owned and
-                    not entry.dup and
-                    isinstance(v, VirtualRecord) and
-                    v.owned_mask and
-                    id(v) not in seen_vr_r
-            ):
-                seen_vr_r.add(id(v))
-                for k, a in enumerate(v.args[1:]):
-                    if v.owned_mask & (1 << k):
-                        b.sr_xclose(lo.val(a))
-                        closed_vals_r.add(id(a))
-
-        for entry in state.stack[base:]:
-            v = entry.value
-            if entry.owned and not entry.dup and isinstance(v, VirtualRecord) and v.owned_mask:
-                if id(v) not in seen_vr_r:
-                    seen_vr_r.add(id(v))
-                    for k, a in enumerate(v.args[1:]):
-                        if v.owned_mask & (1 << k):
-                            b.sr_xclose(lo.val(a))
-                            closed_vals_r.add(id(a))
-
-            elif (
-                entry.owned and
-                not entry.dup and
-                v.rep is Rep.REF and
-                type(v) not in NO_RELEASE_STATIC_OPS and
-                not isinstance(v, VirtualBoundMethod)
-            ):
-                b.sr_xclose(lo.val(v))
-                closed_vals_r.add(id(v))
-
-        for v in caller_drops:
-            if id(v) not in closed_vals_r:
-                b.sr_xclose(lo.val(v))
-
-        b.jmp(lo.raised(call, state, taken=window, vrs_closed=True, drops_closed=True))
+        self._emit_raised_window_cleanup(state, outermost, caller_drops, skip_bound_method=True)
         b.block(returned, cold=True)
         if (
                 lo.frameless is None and
@@ -886,6 +839,246 @@ class CalleeResumer:
             state, ac.ck_frame, ac.chain, MirConst(_NO_RESULT), leaf_offset=instr.resume_offset)
         self._emit_resumed_exit(state, outermost, res_cold, ac.made, ac.callee_temps, dropped=True)
 
+    def _emit_note_resume(self, callee: CalleeFrame, outermost: CalleeFrame) -> None:
+        if outermost.quiet:
+            return
+        lo = self._lo
+        # (counted as a leave of this code is, at the call - until the engine has held the count against
+        # the site's executions and kept the splice: docs/81; also credit the spliced callee's own site
+        # so cold-branch / guard exits inside spliced bodies propagate despecialization cleanly, except
+        # under synthetic `Forcing` test builds so forced leaves do not pollute shared callee states!)
+        callee_sa = 0 if lo.is_forced else _rt.code_state_addr(callee.func.__code__)
+        lo.b.call(
+            lo.helper('paal_hir_note_resume'),
+            [
+                (Ty.L, lo.tstate),
+                (Ty.L, lo.caller_frame),
+                (Ty.L, lo.b.copy(callee_sa) if callee_sa else MirConst(0)),
+                (Ty.W, MirConst(callee.instr.offset if callee_sa else 0)),
+            ],
+            ty=None,
+        )
+
+    def _emit_replay_compare(
+            self,
+            state: FrameState,
+            outermost: CalleeFrame,
+            made_window: list[MirValue],
+            made: list[MirValue],
+            base: int,
+            window: int,
+    ) -> MirValue | None:
+        lo = self._lo
+        b = lo.b
+        call = state.instr
+        check.state(window == 2)
+        cmp_res = check.not_none(b.call(
+            lo.helper('PyObject_RichCompare'),
+            [
+                (Ty.L, b.sr_as_obj_borrow(made_window[0])),
+                (Ty.L, b.sr_as_obj_borrow(made_window[1])),
+                (Ty.W, MirConst(call.oparg >> 5)),
+            ],
+            ty=Ty.L,
+        ))
+        b.call(lo.helper('paal_close_slots'), [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))], ty=None)
+        lo.set_sp(base)
+        if not (call.oparg & 16):
+            return cmp_res
+
+        ok_cmp, bad_cmp = lo.cont(cold=True), lo.cont(cold=True)
+        b.jnz_nonnull(cmp_res, ok_cmp, bad_cmp)
+        b.block(bad_cmp, cold=True)
+        self._emit_resumed_exit(state, outermost, MirConst(0), made)
+        b.block(ok_cmp, cold=True)
+        truth = check.not_none(b.call(lo.helper('PyObject_IsTrue'), [(Ty.L, cmp_res)], ty=Ty.W))
+        b.call(lo.helper('Py_DecRef'), [(Ty.L, cmp_res)], ty=None)
+        good_t, err_t = lo.cont(cold=True), lo.cont(cold=True)
+        b.jnz(b.cmp('csltw', truth, 0, ty=Ty.W), err_t, good_t)
+        b.block(err_t, cold=True)
+        self._emit_resumed_exit(state, outermost, MirConst(0), made)
+        b.block(good_t, cold=True)
+        true_lbl, false_lbl = lo.cont(cold=True), lo.cont(cold=True)
+        b.jnz(truth, true_lbl, false_lbl)
+        b.block(true_lbl, cold=True)
+        self._emit_resumed_exit(state, outermost, b.copy(id(True)), made)
+        b.block(false_lbl, cold=True)
+        self._emit_resumed_exit(state, outermost, b.copy(id(False)), made)
+        return None
+
+    def _emit_replay_getter(
+            self,
+            state: FrameState,
+            outermost: CalleeFrame,
+            made_window: list[MirValue],
+            base: int,
+            window: int,
+    ) -> MirValue:
+        lo = self._lo
+        b = lo.b
+        call = state.instr
+        # ... or, the body being a property's getter, the getter called after all: its frame pushed with
+        # the owner moved in, through its code's runtime state (CPython's LOAD_ATTR_PROPERTY, as the
+        # built-in tier calls a getter it does not splice: docs/55) - the guards this code has made are
+        # the read's. Where that code has no state to be entered through, the interpreter's own attribute
+        # read of the owner, lent to it: the reference made for it given up after, its slot emptied first.
+        check.state(
+            (call.opinfo.name == 'LOAD_ATTR' and window == 1) or
+            (call.opinfo.name == 'LOAD_SUPER_ATTR' and window == 3),
+        )
+        entered_through = _rt.code_state_addr(outermost.func.__code__)
+        if call.opinfo.name == 'LOAD_SUPER_ATTR':
+            check.state(bool(entered_through))
+            b.call(lo.helper('paal_close_slots'), [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(2))], ty=None)
+            me_sr = b.load(lo.slot(lo.nlp + base + 2), ty=Ty.L)
+            b.store(b.sr_null(), lo.slot(lo.nlp + base + 2), ty=Ty.L)
+            b.store(me_sr, lo.slot(lo.nlp + base), ty=Ty.L)
+
+        if entered_through:
+            return check.not_none(b.call(
+                lo.helper('paal_call_getter'),
+                [
+                    (Ty.L, lo.tstate),
+                    (Ty.L, lo.caller_frame),
+                    (Ty.L, lo.slot(lo.nlp + base)),
+                    (Ty.L, b.copy(id(outermost.func))),
+                    (Ty.L, b.copy(entered_through)),
+                ],
+                ty=Ty.L,
+            ))
+
+        result = check.not_none(b.call(
+            lo.helper('paal_getattr'),
+            [
+                (Ty.L, lo.tstate),
+                (Ty.L, lo.caller_frame),
+                (Ty.L, lo.obj(state.stack[base].value)),
+                (Ty.W, MirConst(call.oparg)),
+            ],
+            ty=Ty.L,
+        ))
+        b.store(b.sr_null(), lo.slot(lo.nlp + base), ty=Ty.L)
+        lo.set_sp(base)
+        b.sr_close(made_window[0])
+        return result
+
+    def _emit_replay_store_or_binop(
+            self,
+            opname: str,
+            oparg: int,
+            made_window: list[MirValue],
+            base: int,
+            window: int,
+    ) -> MirValue | None:
+        lo = self._lo
+        b = lo.b
+        if opname == 'STORE_ATTR':
+            check.state(window == 2)
+            rc = check.not_none(b.call(
+                lo.helper('PyObject_SetAttr'),
+                [
+                    (Ty.L, b.sr_as_obj_borrow(made_window[1])),
+                    (Ty.L, b.copy(id(lo.names[oparg]))),
+                    (Ty.L, b.sr_as_obj_borrow(made_window[0])),
+                ],
+                ty=Ty.W,
+            ))
+            b.call(lo.helper('paal_close_slots'), [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))], ty=None)
+            lo.set_sp(base)
+            return b.mul(b.cmp('ceqw', rc, 0, ty=Ty.L), b.copy(id(None)))
+
+        if opname == 'STORE_SUBSCR':
+            check.state(window == 3)
+            rc = check.not_none(b.call(
+                lo.helper('PyObject_SetItem'),
+                [
+                    (Ty.L, b.sr_as_obj_borrow(made_window[1])),
+                    (Ty.L, b.sr_as_obj_borrow(made_window[2])),
+                    (Ty.L, b.sr_as_obj_borrow(made_window[0])),
+                ],
+                ty=Ty.W,
+            ))
+            b.call(lo.helper('paal_close_slots'), [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))], ty=None)
+            lo.set_sp(base)
+            return b.mul(b.cmp('ceqw', rc, 0, ty=Ty.L), b.copy(id(None)))
+
+        if opname == 'BINARY_OP' and (binop_sym := _RESUMING_BINOPS.get(oparg)) is not None:
+            check.state(window == 2)
+            result = check.not_none(b.call(
+                lo.helper(binop_sym),
+                [
+                    (Ty.L, b.sr_as_obj_borrow(made_window[0])),
+                    (Ty.L, b.sr_as_obj_borrow(made_window[1])),
+                ],
+                ty=Ty.L,
+            ))
+            b.call(lo.helper('paal_close_slots'), [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))], ty=None)
+            lo.set_sp(base)
+            return result
+
+        return None
+
+    def _emit_replay_undone_call(
+            self,
+            state: FrameState,
+            callee: CalleeFrame,
+            outermost: CalleeFrame,
+            made: list[MirValue],
+            base: int,
+            window: int,
+    ) -> None:
+        lo = self._lo
+        b = lo.b
+        call = state.instr
+        tstate, frame = lo.tstate, lo.caller_frame
+        # Nothing the body did can be seen: the call is made after all, by the runtime's own call - the callee's
+        # code runs it from its start. The window it takes is one made for it (the caller's own references to
+        # the callable and the arguments are given up where every way out of the body gives them up).
+        made_window = [self._own(entry.value) for entry in state.stack[base:]]
+        for at, ref in enumerate(made_window):
+            b.store(ref, lo.slot(lo.nlp + base + at), ty=Ty.L)
+        lo.set_sp(len(state.stack))
+        self._emit_note_resume(callee, outermost)
+
+        opname = call.opinfo.name
+        result: MirValue
+        if opname == 'CALL':
+            result = check.not_none(b.call(
+                lo.helper('paal_call_py'),
+                [(Ty.L, tstate), (Ty.L, frame), (Ty.L, lo.slot(lo.nlp + base)), (Ty.W, MirConst(call.oparg))],
+                ty=Ty.L,
+            ))
+
+        elif opname == 'CALL_KW':
+            result = check.not_none(b.call(
+                lo.helper('paal_call_kw_py'),
+                [(Ty.L, tstate), (Ty.L, frame), (Ty.L, lo.slot(lo.nlp + base)), (Ty.W, MirConst(call.oparg))],
+                ty=Ty.L,
+            ))
+
+        elif opname == 'CALL_FUNCTION_EX':
+            result = check.not_none(b.call(
+                lo.helper('paal_call_function_ex'),
+                [(Ty.L, tstate), (Ty.L, frame), (Ty.L, lo.slot(lo.nlp + base))],
+                ty=Ty.L,
+            ))
+            b.call(lo.helper('paal_close_slots'), [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))], ty=None)
+            lo.set_sp(base)
+
+        elif (sb_res := self._emit_replay_store_or_binop(opname, call.oparg, made_window, base, window)) is not None:
+            result = sb_res
+
+        elif opname == 'COMPARE_OP':
+            cmp_out = self._emit_replay_compare(state, outermost, made_window, made, base, window)
+            if cmp_out is None:
+                return
+            result = cmp_out
+
+        else:
+            result = self._emit_replay_getter(state, outermost, made_window, base, window)
+
+        self._emit_resumed_exit(state, outermost, result, made)
+
     def emit_resuming(
             self,
             label: str,
@@ -941,234 +1134,40 @@ class CalleeResumer:
                 lo.set_sp(base)
                 b.call(
                     lo.helper('paal_global_watch_refill_in'),
-                    [(Ty.L, b.copy(globals_addr)), (Ty.L, b.copy(builtins_addr)),
-                     (Ty.L, MirConst(name_addr)), (Ty.L, MirConst(cell))],
-                    ty=None)
+                    [
+                        (Ty.L, b.copy(globals_addr)),
+                        (Ty.L, b.copy(builtins_addr)),
+                        (Ty.L, MirConst(name_addr)),
+                        (Ty.L, MirConst(cell)),
+                    ],
+                    ty=None,
+                )
 
-            tstate, frame = lo.tstate, lo.caller_frame
             if not callee.done:
-                # Nothing the body did can be seen: the call is made after all, by the runtime's own call - the callee's
-                # code runs it from its start. The window it takes is one made for it (the caller's own references to
-                # the callable and the arguments are given up where every way out of the body gives them up).
-                made_window = [self._own(entry.value) for entry in state.stack[base:]]
-                for at, ref in enumerate(made_window):
-                    b.store(ref, lo.slot(lo.nlp + base + at), ty=Ty.L)
-                lo.set_sp(len(state.stack))
-                if not outermost.quiet:
-                    # (counted as a leave of this code is, at the call - until the engine has held the count against
-                    # the site's executions and kept the splice: docs/81; also credit the spliced callee's own site
-                    # so cold-branch / guard exits inside spliced bodies propagate despecialization cleanly, except
-                    # under synthetic `Forcing` test builds so forced leaves do not pollute shared callee states!)
-                    callee_sa = 0 if lo.is_forced else _rt.code_state_addr(callee.func.__code__)
-                    b.call(
-                        lo.helper('paal_hir_note_resume'),
-                        [
-                            (Ty.L, tstate),
-                            (Ty.L, frame),
-                            (Ty.L, b.copy(callee_sa) if callee_sa else MirConst(0)),
-                            (Ty.W, MirConst(callee.instr.offset if callee_sa else 0)),
-                        ],
-                        ty=None,
-                    )
+                self._emit_replay_undone_call(state, callee, outermost, made, base, window)
+                return
 
-                if call.opinfo.name == 'CALL':
-                    result = check.not_none(b.call(
-                        lo.helper('paal_call_py'),
-                        [(Ty.L, tstate), (Ty.L, frame), (Ty.L, lo.slot(lo.nlp + base)),
-                         (Ty.W, MirConst(call.oparg))],
-                        ty=Ty.L,
-                    ))
-
-                elif call.opinfo.name == 'CALL_KW':
-                    result = check.not_none(b.call(
-                        lo.helper('paal_call_kw_py'),
-                        [(Ty.L, tstate), (Ty.L, frame), (Ty.L, lo.slot(lo.nlp + base)),
-                         (Ty.W, MirConst(call.oparg))],
-                        ty=Ty.L,
-                    ))
-
-                elif call.opinfo.name == 'CALL_FUNCTION_EX':
-                    result = check.not_none(b.call(
-                        lo.helper('paal_call_function_ex'),
-                        [(Ty.L, tstate), (Ty.L, frame), (Ty.L, lo.slot(lo.nlp + base))],
-                        ty=Ty.L,
-                    ))
-                    b.call(
-                        lo.helper('paal_close_slots'),
-                        [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))],
-                        ty=None,
-                    )
-                    lo.set_sp(base)
-
-                elif call.opinfo.name == 'STORE_ATTR':
-                    check.state(window == 2)
-                    rc = check.not_none(b.call(
-                        lo.helper('PyObject_SetAttr'),
-                        [
-                            (Ty.L, b.sr_as_obj_borrow(made_window[1])),
-                            (Ty.L, b.copy(id(lo.names[call.oparg]))),
-                            (Ty.L, b.sr_as_obj_borrow(made_window[0])),
-                        ],
-                        ty=Ty.W,
-                    ))
-                    b.call(
-                        lo.helper('paal_close_slots'),
-                        [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))],
-                        ty=None,
-                    )
-                    lo.set_sp(base)
-                    result = b.mul(b.cmp('ceqw', rc, 0, ty=Ty.L), b.copy(id(None)))
-
-                elif call.opinfo.name == 'STORE_SUBSCR':
-                    check.state(window == 3)
-                    rc = check.not_none(b.call(
-                        lo.helper('PyObject_SetItem'),
-                        [
-                            (Ty.L, b.sr_as_obj_borrow(made_window[1])),
-                            (Ty.L, b.sr_as_obj_borrow(made_window[2])),
-                            (Ty.L, b.sr_as_obj_borrow(made_window[0])),
-                        ],
-                        ty=Ty.W,
-                    ))
-                    b.call(
-                        lo.helper('paal_close_slots'),
-                        [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))],
-                        ty=None,
-                    )
-                    lo.set_sp(base)
-                    result = b.mul(b.cmp('ceqw', rc, 0, ty=Ty.L), b.copy(id(None)))
-
-                elif call.opinfo.name == 'BINARY_OP' and (binop_sym := _RESUMING_BINOPS.get(call.oparg)) is not None:
-                    check.state(window == 2)
-                    result = check.not_none(b.call(
-                        lo.helper(binop_sym),
-                        [
-                            (Ty.L, b.sr_as_obj_borrow(made_window[0])),
-                            (Ty.L, b.sr_as_obj_borrow(made_window[1])),
-                        ],
-                        ty=Ty.L,
-                    ))
-                    b.call(
-                        lo.helper('paal_close_slots'),
-                        [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))],
-                        ty=None,
-                    )
-                    lo.set_sp(base)
-
-                elif call.opinfo.name == 'COMPARE_OP':
-                    check.state(window == 2)
-                    cmp_res = check.not_none(b.call(
-                        lo.helper('PyObject_RichCompare'),
-                        [
-                            (Ty.L, b.sr_as_obj_borrow(made_window[0])),
-                            (Ty.L, b.sr_as_obj_borrow(made_window[1])),
-                            (Ty.W, MirConst(call.oparg >> 5)),
-                        ],
-                        ty=Ty.L,
-                    ))
-                    b.call(
-                        lo.helper('paal_close_slots'),
-                        [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))],
-                        ty=None,
-                    )
-                    lo.set_sp(base)
-                    if call.oparg & 16:
-                        ok_cmp, bad_cmp = lo.cont(cold=True), lo.cont(cold=True)
-                        b.jnz_nonnull(cmp_res, ok_cmp, bad_cmp)
-                        b.block(bad_cmp, cold=True)
-                        self._emit_resumed_exit(state, outermost, MirConst(0), made)
-                        b.block(ok_cmp, cold=True)
-                        truth = check.not_none(b.call(
-                            lo.helper('PyObject_IsTrue'), [(Ty.L, cmp_res)], ty=Ty.W))
-                        b.call(lo.helper('Py_DecRef'), [(Ty.L, cmp_res)], ty=None)
-                        good_t, err_t = lo.cont(cold=True), lo.cont(cold=True)
-                        b.jnz(b.cmp('csltw', truth, 0, ty=Ty.W), err_t, good_t)
-                        b.block(err_t, cold=True)
-                        self._emit_resumed_exit(state, outermost, MirConst(0), made)
-                        b.block(good_t, cold=True)
-                        true_lbl, false_lbl = lo.cont(cold=True), lo.cont(cold=True)
-                        b.jnz(truth, true_lbl, false_lbl)
-                        b.block(true_lbl, cold=True)
-                        self._emit_resumed_exit(state, outermost, b.copy(id(True)), made)
-                        b.block(false_lbl, cold=True)
-                        self._emit_resumed_exit(state, outermost, b.copy(id(False)), made)
-                        return
-                    result = cmp_res
-
+            lo.set_sp(base)
+            self._emit_note_resume(callee, outermost)
+            prev: MirValue = lo.caller_frame
+            callee_temps: list[MirValue] = []
+            for idx, cf in enumerate(chain):
+                off = cf.instr.resume_offset if idx == len(chain) - 1 else cf.instr.offset
+                pushed, _ = self._push_callee_frame(prev, cf, off, temps_out=callee_temps)
+                ok, fail = lo.cont(cold=True), lo.cont(cold=True)
+                b.jnz_nonnull(pushed, ok, fail)
+                b.block(fail, cold=True)
+                if idx == 0:
+                    self._emit_resumed_exit(state, outermost, MirConst(0), made, callee_temps)
                 else:
-                    # ... or, the body being a property's getter, the getter called after all: its frame pushed with
-                    # the owner moved in, through its code's runtime state (CPython's LOAD_ATTR_PROPERTY, as the
-                    # built-in tier calls a getter it does not splice: docs/55) - the guards this code has made are
-                    # the read's. Where that code has no state to be entered through, the interpreter's own attribute
-                    # read of the owner, lent to it: the reference made for it given up after, its slot emptied first.
-                    check.state(
-                        (call.opinfo.name == 'LOAD_ATTR' and window == 1) or
-                        (call.opinfo.name == 'LOAD_SUPER_ATTR' and window == 3),
-                    )
-                    entered_through = _rt.code_state_addr(outermost.func.__code__)
-                    if call.opinfo.name == 'LOAD_SUPER_ATTR':
-                        check.state(bool(entered_through))
-                        b.call(
-                            lo.helper('paal_close_slots'),
-                            [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(2))],
-                            ty=None,
-                        )
-                        me_sr = b.load(lo.slot(lo.nlp + base + 2), ty=Ty.L)
-                        b.store(b.sr_null(), lo.slot(lo.nlp + base + 2), ty=Ty.L)
-                        b.store(me_sr, lo.slot(lo.nlp + base), ty=Ty.L)
+                    unwound = self._finish_pushed(state, prev, chain[:idx], MirConst(0))
+                    self._emit_resumed_exit(state, outermost, unwound, made, callee_temps, dropped=True)
 
-                    if entered_through:
-                        result = check.not_none(b.call(
-                            lo.helper('paal_call_getter'),
-                            [(Ty.L, tstate), (Ty.L, frame), (Ty.L, lo.slot(lo.nlp + base)),
-                             (Ty.L, b.copy(id(outermost.func))), (Ty.L, b.copy(entered_through))],
-                            ty=Ty.L,
-                        ))
-                    else:
-                        result = check.not_none(b.call(
-                            lo.helper('paal_getattr'),
-                            [(Ty.L, tstate), (Ty.L, frame), (Ty.L, lo.obj(state.stack[base].value)),
-                             (Ty.W, MirConst(call.oparg))],
-                            ty=Ty.L,
-                        ))
-                        b.store(b.sr_null(), lo.slot(lo.nlp + base), ty=Ty.L)
-                        lo.set_sp(base)
-                        b.sr_close(made_window[0])
+                b.block(ok, cold=True)
+                prev = pushed
 
-                self._emit_resumed_exit(state, outermost, result, made)
-            else:
-                lo.set_sp(base)
-                if not outermost.quiet:
-                    callee_sa = 0 if lo.is_forced else _rt.code_state_addr(callee.func.__code__)
-                    b.call(
-                        lo.helper('paal_hir_note_resume'),
-                        [
-                            (Ty.L, tstate),
-                            (Ty.L, frame),
-                            (Ty.L, b.copy(callee_sa) if callee_sa else MirConst(0)),
-                            (Ty.W, MirConst(callee.instr.offset if callee_sa else 0)),
-                        ],
-                        ty=None,
-                    )
-                prev: MirValue = frame
-                callee_temps: list[MirValue] = []
-                for idx, cf in enumerate(chain):
-                    off = cf.instr.resume_offset if idx == len(chain) - 1 else cf.instr.offset
-                    pushed, _ = self._push_callee_frame(prev, cf, off, temps_out=callee_temps)
-                    ok, fail = lo.cont(cold=True), lo.cont(cold=True)
-                    b.jnz_nonnull(pushed, ok, fail)
-                    b.block(fail, cold=True)
-                    if idx == 0:
-                        self._emit_resumed_exit(state, outermost, MirConst(0), made, callee_temps)
-                    else:
-                        unwound = self._finish_pushed(state, prev, chain[:idx], MirConst(0))
-                        self._emit_resumed_exit(state, outermost, unwound, made, callee_temps, dropped=True)
-
-                    b.block(ok, cold=True)
-                    prev = pushed
-
-                finished = self._finish_pushed(state, prev, chain, MirConst(_NO_RESULT), leaf_start=True)
-                self._emit_resumed_exit(state, outermost, finished, made, callee_temps, dropped=True)
+            finished = self._finish_pushed(state, prev, chain, MirConst(_NO_RESULT), leaf_start=True)
+            self._emit_resumed_exit(state, outermost, finished, made, callee_temps, dropped=True)
         finally:
             lo.end_virt_cache()
 

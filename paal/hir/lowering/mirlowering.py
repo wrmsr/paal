@@ -58,7 +58,6 @@ from ..ir.graphs import Graph
 from ..ir.graphs import Leave
 from ..ir.graphs import Return
 from ..ir.graphs import Send
-from ..ir.graphs import Yield
 from ..ir.ops import ArrayBuf
 from ..ir.ops import ArrayCacheLoad
 from ..ir.ops import ArrayUnlock
@@ -66,15 +65,10 @@ from ..ir.ops import BackEdge
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxInt
 from ..ir.ops import BytesConcat
-from ..ir.ops import CallKnown
 from ..ir.ops import Const
 from ..ir.ops import ConstInt
-from ..ir.ops import DeleteField
-from ..ir.ops import DictItem
 from ..ir.ops import FloatBinary
 from ..ir.ops import Generic
-from ..ir.ops import GuardClassVersion
-from ..ir.ops import GuardFunction
 from ..ir.ops import GuardGlobal
 from ..ir.ops import GuardVersionSet
 from ..ir.ops import IntAbs
@@ -107,7 +101,6 @@ from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.optraits import CAN_LEAVE_OPS
 from ..ir.optraits import NO_RELEASE_STATIC_OPS
-from ..ir.optraits import VIRTUAL_LOOP_ITER_SET
 from ..ir.optraits import VIRTUAL_STATIC_VALUE_OPS
 from ..ir.optraits import VIRTUAL_VALUE_OPS
 from ..ir.optraits import is_virtual_composite
@@ -124,17 +117,20 @@ from ..lifting.subtypes import populate_version_table
 from ..matching import CompiledMatcher
 from ..matching import RuleSet
 from ..matching import compile_matcher
-from ..passes.guards import is_non_clobbering
+from . import arith
 from . import attributes as _attributes  # noqa: F401  (its rules)
 from . import builtins as _builtins  # noqa: F401  (its rules)
 from . import calls as _calls  # noqa: F401  (its rules)
+from . import depsplan
+from . import fields
 from . import generic
 from . import leaves as _leaves  # noqa: F401  (its rules)
+from . import releases
+from . import virtuals
 from .deoptemit import DeoptEmitter
 from .deoptvm import DEOPT_TABLE_PLACEHOLDER
 from .deoptvm import DeoptTableBuilder
 from .deps import DepSet
-from .deps import new_depset
 from .frameless import FRAMELESS_THROW_LEAF
 from .frameless import FramelessHelper
 from .frameless import frameless_params
@@ -320,21 +316,7 @@ class Lowerer(Emitter):
         self._is_small = False
         self._is_compact = False
         self._forced_leave: bool = False
-        if matcher is not None:
-            self._lower_table: ta.Mapping[type, ta.Callable[..., LowerResult | None]] = matcher.table
-            self._lower_fallback: ta.Callable[..., LowerResult | None] | None = matcher.fallback
-        elif rules is not None:
-            cm = compile_matcher(rules)
-            self._lower_table = cm.table
-            self._lower_fallback = cm.fallback
-        else:
-            self._lower_table = _get_default_lower_table()
-            self._lower_fallback = None
-        self._term_matcher: CompiledMatcher[TermLowerCtx, None] = (
-            term_matcher if term_matcher is not None else default_term_matcher()
-        )
-        self._term_table = self._term_matcher.table
-        self._term_fallback = self._term_matcher.fallback
+        self._init_matchers(rules=rules, matcher=matcher, term_matcher=term_matcher)
 
         # For tests (docs/74): the `force_leave`-th instruction that can leave to the interpreter always does. The
         # code after it is what a compile with no such thing has; nothing reaches it. And the `force_side`-th
@@ -389,11 +371,41 @@ class Lowerer(Emitter):
         self._first_at = {b.offset: b.instrs[0] for b in graph.decoded.blocks}
 
         root = graph.entry.term
-        self._handler_entries: dict[int, Block] = \
+        self._handler_entries: dict[int, Block] = (
             {r.offset: r.block for r in root.handlers} if isinstance(root, Dispatch) else {}
+        )
 
+        self._init_lower_tables()
+        order = reachable_from(coro_start) if coro_start is not None else graph.reachable()
+        self._init_global_cells(order, helpers, use_deps=use_deps)
+        self._k = 0
+        self._oom: str | None = None
+
+    def _init_matchers(
+            self,
+            *,
+            rules: RuleSet[Lowerer, LowerResult] | None,
+            matcher: CompiledMatcher[Lowerer, LowerResult] | None,
+            term_matcher: CompiledMatcher[TermLowerCtx, None] | None,
+    ) -> None:
+        if matcher is not None:
+            self._lower_table: ta.Mapping[type, ta.Callable[..., LowerResult | None]] = matcher.table
+            self._lower_fallback: ta.Callable[..., LowerResult | None] | None = matcher.fallback
+        elif rules is not None:
+            cm = compile_matcher(rules)
+            self._lower_table = cm.table
+            self._lower_fallback = cm.fallback
+        else:
+            self._lower_table = _get_default_lower_table()
+            self._lower_fallback = None
+        self._term_matcher: CompiledMatcher[TermLowerCtx, None] = (
+            term_matcher if term_matcher is not None else default_term_matcher()
+        )
+        self._term_table = self._term_matcher.table
+        self._term_fallback = self._term_matcher.fallback
+
+    def _init_lower_tables(self) -> None:
         self._t: dict[Value, MirValue] = {}
-
         # where a read's several ways meet (LoadField with a default, ReadGlobal): written and read within the one
         # instruction's code (separate 64-bit and 32-bit homes, never address-taken, so QBE promotes both to registers)
         self._default_home: Temp | None = None
@@ -437,23 +449,22 @@ class Lowerer(Emitter):
         self._leave_off_home: Temp | None = None
         self._shared_leave_bodies: dict[ta.Any, str] = {}
         self._virt_cache: dict[VirtualRecord | VirtualTuple | VirtualList | VirtualDict, MirValue] | None = None
-
-        # the cells the bodies spliced in read their globals through (GuardGlobal): one each, the runtime's own
-        # memory - its dict watcher writes them - held with the compiled code; each filled now, so that the first
-        # time through finds what the compile found
-        order = reachable_from(coro_start) if coro_start is not None else graph.reachable()
-        guards = [
-            op for block in order for op in block.ops if isinstance(op, (GuardGlobal, ReadGlobal))]
-        self._body_cell: dict[GuardGlobal | ReadGlobal, int] = {}
-        self.body_cells: GlobalCacheCells | None = None
         # the words its sites' caches are (Emitter.site_words): the compile's, kept with its code
         self.words = SiteWords()
         self._subtype_tables: dict[tuple[ta.Any, ...], int] = {}
         # Compile-synthesized tuples (`classes_asked_about` on `paal-scratch`) lowered through 8-byte cells populated
         # with clean-heap tuples on commit so scratch-allocated tuples never pin scratch mimalloc GC pages.
-        self._synth_tuples: frozenset[int] = frozenset(graph.synth_tuples)
+        self._synth_tuples: frozenset[int] = frozenset(self._graph.synth_tuples)
         self.deferred_tuples: list[tuple[_rt.RawWords, tuple[ta.Any, ...]]] = []
         self._deferred_tuple_cells: dict[int, int] = {}
+
+    def _init_global_cells(self, order: list[Block], helpers: dict[str, int], *, use_deps: bool) -> None:
+        # the cells the bodies spliced in read their globals through (GuardGlobal): one each, the runtime's own
+        # memory - its dict watcher writes them - held with the compiled code; each filled now, so that the first
+        # time through finds what the compile found
+        guards = [op for block in order for op in block.ops if isinstance(op, (GuardGlobal, ReadGlobal))]
+        self._body_cell: dict[GuardGlobal | ReadGlobal, int] = {}
+        self.body_cells: GlobalCacheCells | None = None
         # watcher-driven compile dependencies (dict keys, types, functions) sharing one validity word
         self.deps: DepSet = _EMPTY_DEPS
         self._watched_ops: set[Op] = set()
@@ -467,7 +478,7 @@ class Lowerer(Emitter):
             # (the lifter and this must agree on which dicts the entry checks: never code without that check)
             raise HirUnsupportedError('global', "a guard on the function's own globals, and no check of them at entry")
 
-        if use_deps and force_leave is None and force_side is None:
+        if use_deps and self._force_leave is None and self._force_side is None:
             self._plan_deps(order)
         cell_guards = [g for g in guards if g not in self._watched_ops]
         if cell_guards:
@@ -484,7 +495,8 @@ class Lowerer(Emitter):
                 word = _rt.atomic_read_u64(cell + _WATCHED_WORD)
                 if (word & ~3 != id(guard.obj)) if isinstance(guard, GuardGlobal) else not word:
                     raise HirUnsupportedError(
-                        'global', f'{guard.global_name}, read through a watched cell, cannot be watched',
+                        'global',
+                        f'{guard.global_name}, read through a watched cell, cannot be watched',
                         # (a read of the function's own, in its own code - a global's value, a module's
                         # attribute: that one instruction can stay itself. A body's is its call's, and refused.)
                         site=(
@@ -492,233 +504,18 @@ class Lowerer(Emitter):
                             if isinstance(guard, ReadGlobal) or
                             check.not_none(guard.state).instr.opinfo.name == 'LOAD_ATTR'
                             else None
-                        ))
-
-        self._k = 0
-        self._oom: str | None = None
+                        ),
+                    )
 
     def _plan_deps(self, order: list[Block]) -> None:
-        """
-        Register watchable GuardGlobal / GuardFunction / GuardClassVersion assumptions with CPython's dict, type, and
-        function watchers, and place minimal `CheckDeps` barriers after clobbering paths ONLY where watched ops follow.
-        """
-
-        # 1. Collect candidate 100%-elidable invariant guards (GuardType keeps its compact 32-bit tp_version_tag check
-        # so it never triggers post-callout CheckDeps barriers).
-        cands: set[Op] = set()
-        n_global = n_func = n_class = n_call_known = 0
-        for b in order:
-            for op in b.ops:
-                if isinstance(op, GuardGlobal):
-                    cands.add(op)
-                    n_global += 1
-
-                elif isinstance(op, GuardFunction):
-                    cands.add(op)
-                    n_func += 1
-
-                elif isinstance(op, GuardClassVersion):
-                    arg0 = op.args[0]
-                    if isinstance(arg0, Const) and isinstance(arg0.obj, type):
-                        cands.add(op)
-                        n_class += 1
-
-                elif isinstance(op, CallKnown) and op.is_function and isinstance(op.args[0], Const):
-                    fn_obj = op.args[0].obj
-                    if type(fn_obj) is types.FunctionType and id(fn_obj.__code__) == op.code_addr:
-                        cands.add(op)
-                        n_call_known += 1
-
-        if not cands:
-            return
-        self.deps = new_depset()
-
-        # 2. Backward reachability: which blocks have a watched op reachable at or after them? Only blocks where a
-        # watched op can still execute need cold-path dep checks in Release/BackEdge/ForIter.
-        in_graph = set(order)
-        has_cand_in_block = {b: any(op in cands for op in b.ops) for b in order}
-        reach_after: dict[Block, bool] = {b: False for b in order}
-        reach_in: dict[Block, bool] = {b: has_cand_in_block[b] for b in order}
-        for _ in range(len(order) + 2):
-            changed = False
-            for b in reversed(order):
-                succs = [s for s in b.successors() if s in in_graph]
-                after = any(reach_in[s] for s in succs)
-                enter = has_cand_in_block[b] or after
-                if after != reach_after[b] or enter != reach_in[b]:
-                    reach_after[b] = after
-                    reach_in[b] = enter
-                    changed = True
-
-            if not changed:
-                break
-
-        # 3. Forward validity fixed-point to count exact CheckDeps barriers before registering watchers.
-        handler_blocks: set[Block] = set(self._handler_entries.values())
-        for b in order:
-            for op in b.ops:
-                if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
-                    handler_blocks.add(op.landing.entry)
-
-        def clobbers_deps(op: Op) -> bool:
-            if isinstance(op, Release):
-                return op.observed
-            if isinstance(op, BackEdge):
-                return False
-            return not is_non_clobbering(op)
-
-        def term_clobbers(b: Block) -> bool:
-            t = b.term
-            if isinstance(t, (Yield, Send)):
-                return True
-
-            if isinstance(t, ForIter):
-                if len(t.state.stack) >= 2 and type(t.state.stack[-2].value) in VIRTUAL_LOOP_ITER_SET:
-                    return False
-
-                if t.kind not in ('list', 'tuple', 'range'):
-                    return True
-
-            return False
-
-        out_valid: dict[Block, bool] = {b: True for b in order}
-        check_before: set[Op] = set()
-        for _ in range(len(order) + 2):
-            changed = False
-            new_check: set[Op] = set()
-            for b in order:
-                if b is self._graph.entry:
-                    valid = True
-
-                elif b in handler_blocks:
-                    valid = False
-
-                else:
-                    preds = [p for p in b.preds if p in in_graph]
-                    valid = bool(preds) and all(out_valid[p] for p in preds)
-
-                for op in b.ops:
-                    if op in cands and not valid and op.state is not None:
-                        new_check.add(op)
-                        valid = True
-
-                    if clobbers_deps(op):
-                        valid = False
-
-                if term_clobbers(b):
-                    valid = False
-
-                if out_valid[b] != valid:
-                    out_valid[b] = valid
-                    changed = True
-
-            check_before = new_check
-            if not changed:
-                break
-
-        # 4. Exact profitability gate: only activate watchers when elided guard bytes beat entry + CheckDeps cost.
-        # GuardFunction still emits a compact deduplicated co_monitoring check (~18B on first sight per non-clobbering
-        # span), saving ~34B on the first sight and ~52B on every repeat sight; watched CallKnown elides the code check
-        # and cold general fallback (~95B).
-        bytes_saved = 41 * n_global + 34 * n_func + 24 * n_class + 95 * n_call_known
-        bytes_added = 18 * (1 + len(check_before))
-        if bytes_saved <= bytes_added:
-            return
-
-        # 5. Register live watchers; any op that fails registration falls back cleanly to its inline guard.
-        watched: set[Op] = set()
-        for b in order:
-            for op in b.ops:
-                if op not in cands:
-                    continue
-
-                if isinstance(op, GuardGlobal):
-                    if self.deps.watch_global(op.globals, op.builtins, op.global_name, op.obj):
-                        watched.add(op)
-
-                elif isinstance(op, GuardFunction):
-                    if self.deps.watch_func(
-                            op.func, op.code, op.defaults, op.kwdefaults, 0 if op.own else op.version):
-                        watched.add(op)
-
-                elif isinstance(op, GuardClassVersion):
-                    arg0 = op.args[0]
-                    if isinstance(arg0, Const) and isinstance(arg0.obj, type) and \
-                            self.deps.watch_type(arg0.obj, op.version):
-                        watched.add(op)
-
-                elif isinstance(op, CallKnown) and isinstance(op.args[0], Const):
-                    fn_obj = op.args[0].obj
-                    if type(fn_obj) is types.FunctionType and self.deps.watch_func(
-                            fn_obj, fn_obj.__code__, fn_obj.__defaults__, fn_obj.__kwdefaults__, 0):
-                        watched.add(op)
-
-        if not watched:
-            self.deps.release()
-            return
-
-        # Compute exact per-op/terminator need for cold-path checks (only if a watched op can still run after).
-        cold_need: set[Op] = set()
-        cold_for_iter: set[Block] = set()
-        for b in order:
-            after = reach_after[b]
-            if (
-                after and
-                isinstance(b.term, ForIter) and
-                not (
-                    len(b.term.state.stack) >= 2 and
-                    type(b.term.state.stack[-2].value) in VIRTUAL_LOOP_ITER_SET
-                )
-            ):
-                cold_for_iter.add(b)
-
-            seen_after = after
-            for op in reversed(b.ops):
-                if (
-                    seen_after and
-                    (
-                        isinstance(op, (Release, BackEdge)) or
-                        (isinstance(op, LoadField) and op.cold_attr)
-                    )
-                ):
-                    cold_need.add(op)
-                if op in watched:
-                    seen_after = True
-
-        self._watched_ops = watched
-        self._check_deps_before = check_before & watched
-        self._cold_deps_ops = cold_need
-        self._cold_deps_for_iter = cold_for_iter
-        # Deduplicate GuardFunction vectorcall + co_monitoring checks per distinct function across non-clobbering spans.
-        self._skip_mon_ops = set()
-        if any(isinstance(op, GuardFunction) for op in watched):
-            out_mon: dict[Block, set[int]] = {}
-            for b in order:
-                if b is self._graph.entry or b in handler_blocks:
-                    mon_ok: set[int] = set()
-                else:
-                    preds = [p for p in b.preds if p in in_graph]
-                    if not preds or any(p not in out_mon for p in preds):
-                        mon_ok = set()
-                    else:
-                        mon_ok = set(out_mon[preds[0]])
-                        for p in preds[1:]:
-                            mon_ok.intersection_update(out_mon[p])
-
-                for op in b.ops:
-                    if isinstance(op, GuardFunction) and op in watched:
-                        fid = id(op.func)
-                        if fid in mon_ok:
-                            self._skip_mon_ops.add(op)
-                        else:
-                            mon_ok.add(fid)
-
-                    if not is_non_clobbering(op):
-                        mon_ok.clear()
-
-                if term_clobbers(b):
-                    mon_ok.clear()
-                out_mon[b] = mon_ok
+        plan = depsplan.plan_deps(self._graph, order, self._handler_entries)
+        if plan is not None:
+            self.deps = plan.deps
+            self._watched_ops = plan.watched_ops
+            self._check_deps_before = plan.check_deps_before
+            self._cold_deps_ops = plan.cold_deps_ops
+            self._cold_deps_for_iter = plan.cold_deps_for_iter
+            self._skip_mon_ops = plan.skip_mon_ops
 
     # what a rule emits through (Emitter)
 
@@ -741,6 +538,16 @@ class Lowerer(Emitter):
 
     def leave(self, state: FrameState) -> str:
         return self._leave(state)
+
+    def leave_with_refill(
+            self,
+            state: FrameState,
+            globals_addr: int,
+            builtins_addr: int,
+            name_addr: int,
+            cell: int,
+    ) -> str:
+        return self._leave(state, _Refill(globals_addr, builtins_addr, name_addr, cell))
 
     def must(self, flag: MirValue, state: FrameState) -> None:
         self._must(flag, state)
@@ -1345,136 +1152,7 @@ class Lowerer(Emitter):
             limit: int | None = None,
             sliced_only: bool = False,
     ) -> None:
-        b = self._b
-        stack = state.stack if limit is None else state.stack[:limit]
-        for depth, entry in enumerate(stack):
-            if sliced_only and not (isinstance(entry.value, VirtualSeqIter) and entry.value.sliced):
-                continue
-
-            if isinstance(entry.value, (VirtualSeqIter, VirtualEnumIter)):
-                vsi = entry.value
-                idx = b.load(self._viter_idx[vsi], ty=Ty.L)
-                if isinstance(vsi, VirtualSeqIter) and vsi.sliced:
-                    need_mat, skip_mat = self._cont(cold=True), self._cont(cold=True)
-                    b.jnz(b.cmp('cnel', idx, -2, ty=Ty.W), need_mat, skip_mat)
-                    b.block(need_mat, cold=True)
-                    end_v = b.load(self._viter_end[vsi], ty=Ty.L)
-                    sl_helper = (
-                        'paal_make_bytes_slice_iter_steal' if vsi.kind is bytes else
-                        'paal_make_tuple_slice_iter_steal' if vsi.kind is tuple else
-                        'paal_make_list_slice_iter_steal'
-                    )
-                    it = check.not_none(b.call(
-                        self.helper(sl_helper),
-                        [(Ty.L, self._val(vsi.args[0])), (Ty.L, idx), (Ty.L, end_v)],
-                        ty=Ty.L,
-                    ))
-                    b.store(MirConst(-2), self._viter_idx[vsi], ty=Ty.L)
-                    ok = self._cont(cold=True)
-                    b.jnz_nonnull(it, ok, self._out_of_memory())
-                    b.block(ok, cold=True)
-                    b.store(b.sr_steal(it), self._slot(self._nlp + depth), ty=Ty.L)
-                    b.jmp(skip_mat)
-                    b.block(skip_mat, cold=True)
-                    continue
-
-                # Always materialize a real iterator object (not 3.15's `(seq, TagInt(idx))` virtual-iterator pair):
-                # `VirtualSeqIter` accepts `list`/`tuple` subclasses whose `_tp_iteritem` is NULL (e.g. Django
-                # `NodeList`), and exhausted iterators carry `idx < 0`, either of which crashes
-                # `_PyForIter_VirtualIteratorNext` on resume.
-                if isinstance(vsi, VirtualEnumIter):
-                    helper_name = 'paal_make_enum_iter_steal'
-
-                elif vsi.reverse:
-                    helper_name = 'paal_make_rev_iter_steal'
-
-                else:
-                    helper_name = 'paal_make_seq_iter_steal'
-
-                it = check.not_none(b.call(
-                    self.helper(helper_name),
-                    [(Ty.L, self._val(vsi.args[0])), (Ty.L, idx)],
-                    ty=Ty.L,
-                ))
-                ok = self._cont(cold=True)
-                b.jnz_nonnull(it, ok, self._out_of_memory())
-                b.block(ok, cold=True)
-                b.store(b.sr_steal(it), self._slot(self._nlp + depth), ty=Ty.L)
-
-            elif isinstance(entry.value, VirtualDictIter):
-                vdi = entry.value
-                pos = b.load(self._vdict_pos[vdi], ty=Ty.L)
-                used = b.load(self._vdict_used[vdi], ty=Ty.L)
-                rem = b.load(self._vdict_rem[vdi], ty=Ty.L)
-                it = check.not_none(b.call(
-                    self.helper('paal_make_dict_iter_steal'),
-                    [(Ty.L, self._val(vdi.args[0])), (Ty.W, MirConst(vdi.mode | (4 if vdi.frozen else 0))),
-                     (Ty.L, pos), (Ty.L, used), (Ty.L, rem)],
-                    ty=Ty.L,
-                ))
-                ok = self._cont(cold=True)
-                b.jnz_nonnull(it, ok, self._out_of_memory())
-                b.block(ok, cold=True)
-                b.store(b.sr_steal(it), self._slot(self._nlp + depth), ty=Ty.L)
-
-            elif isinstance(entry.value, VirtualSetIter):
-                vsi_s = entry.value
-                pos = b.load(self._vset_pos[vsi_s], ty=Ty.L)
-                used = b.load(self._vset_used[vsi_s], ty=Ty.L)
-                rem = b.load(self._vset_rem[vsi_s], ty=Ty.L)
-                it = check.not_none(b.call(
-                    self.helper('paal_make_set_iter_steal'),
-                    [(Ty.L, self._val(vsi_s.args[0])), (Ty.L, pos), (Ty.L, used), (Ty.L, rem)],
-                    ty=Ty.L,
-                ))
-                ok = self._cont(cold=True)
-                b.jnz_nonnull(it, ok, self._out_of_memory())
-                b.block(ok, cold=True)
-                b.store(b.sr_steal(it), self._slot(self._nlp + depth), ty=Ty.L)
-
-            elif isinstance(entry.value, VirtualTupleIter):
-                vti = entry.value
-                idx = b.load(self._viter_idx[vti], ty=Ty.L)
-                scratch = self.scratch
-                for i, a in enumerate(vti.args):
-                    b.store(self._val(a), b.add(scratch, 8 * i), ty=Ty.L)
-                tup = check.not_none(b.call(
-                    self.helper('ll_make_tuple_steal'),
-                    [(Ty.L, scratch), (Ty.L, MirConst(len(vti.args))), (Ty.L, b.tid)],
-                    ty=Ty.L,
-                ))
-                tup_ok = self._cont(cold=True)
-                b.jnz_nonnull(tup, tup_ok, self._out_of_memory())
-                b.block(tup_ok, cold=True)
-                helper_name = 'paal_make_rev_iter_steal' if vti.reverse else 'paal_make_seq_iter_steal'
-                it = check.not_none(b.call(
-                    self.helper(helper_name),
-                    [(Ty.L, b.sr_steal(tup)), (Ty.L, idx)],
-                    ty=Ty.L,
-                ))
-                ok = self._cont(cold=True)
-                b.jnz_nonnull(it, ok, self._out_of_memory())
-                b.block(ok, cold=True)
-                b.store(b.sr_steal(it), self._slot(self._nlp + depth), ty=Ty.L)
-
-            elif isinstance(entry.value, VirtualRangeIter):
-                vri = entry.value
-                cur = b.load(self._vrange_cur[vri], ty=Ty.L)
-                rem = b.load(self._vrange_rem[vri], ty=Ty.L)
-                step_v: MirValue = (
-                    MirConst(vri.args[2].value)
-                    if isinstance(vri.args[2], ConstInt)
-                    else b.load(self._vrange_step[vri], ty=Ty.L)
-                )
-                it = check.not_none(b.call(
-                    self.helper('paal_make_range_iter'),
-                    [(Ty.L, cur), (Ty.L, rem), (Ty.L, step_v)],
-                    ty=Ty.L,
-                ))
-                ok = self._cont(cold=True)
-                b.jnz_nonnull(it, ok, self._out_of_memory())
-                b.block(ok, cold=True)
-                b.store(b.sr_steal(it), self._slot(self._nlp + depth), ty=Ty.L)
+        virtuals.materialize_viter_slots(self, state, limit=limit, sliced_only=sliced_only)
 
     def _emit_pad(self, pad: _Pad) -> None:
         # A landing pad: what the interpreter's unwinder does for an instruction that raised under a handler. The
@@ -1598,77 +1276,7 @@ class Lowerer(Emitter):
             *,
             const_right: float | None = None,
     ) -> MirValue:
-        # One float operation on two doubles, exactly as float's own slot computes it (docs/48). Division misses on
-        # a zero divisor (+0.0 or -0.0, as float_div tests it) so that the interpreter raises; power fast-paths
-        # common constant exponents (0.5, -0.5, -1.5, 2.0, -1.0, 3.0) with inline hardware sqrtd/mul/div and
-        # falls back to paal_float_pow otherwise. A miss goes to `miss`, nothing taken.
-        b = self._b
-        if op in ('add', 'sub', 'mul'):
-            return {'add': b.add, 'sub': b.sub, 'mul': b.mul}[op](left, right, ty=Ty.D)
-
-        if op in ('min', 'max'):
-            take_r, take_l, done = self._cont(), self._cont(), self._cont()
-            b.jnz(b.cmp('cltd' if op == 'min' else 'cgtd', right, left, ty=Ty.W), take_r, take_l)
-            b.block(take_r)
-            b.jmp(done)
-            b.block(take_l)
-            b.jmp(done)
-            b.block(done)
-            out_fmm = b.tmp()
-            b.emit(MirPhi(out_fmm, Ty.D, ((take_r, right), (take_l, left))))
-            return out_fmm
-
-        ok = self._cont()
-        if op == 'div':
-            # nonzero: any bit but the sign set (a 0.0 constant would be a relocation into a data section)
-            magnitude = b.and_(b.bits(right), 0x7FFF_FFFF_FFFF_FFFF)
-            b.jnz(b.cmp('cnel', magnitude, 0, ty=Ty.W), ok, miss)
-            b.block(ok)
-            return b.div(left, right, ty=Ty.D)
-
-        check.state(op == 'pow', op)
-        if const_right in (0.5, -0.5, -1.5):
-            # Strictly positive finite double: bit pattern in [1, 0x7fef_ffff_ffff_ffff].
-            bits = b.bits(left)
-            b.jnz(b.cmp('cultl', b.sub(bits, 1), 0x7FEF_FFFF_FFFF_FFFF, ty=Ty.W), ok, miss)
-            b.block(ok)
-            sq = b.sqrtd(left)
-            if const_right == 0.5:
-                return sq
-            one = b.load(id(_ONE_FLOAT) + _FLOAT['fval_offset'], ty=Ty.D)
-            if const_right == -0.5:
-                return b.div(one, sq, ty=Ty.D)
-            res = b.div(one, b.mul(left, sq, ty=Ty.D), ty=Ty.D)
-            fin = self._cont()
-            b.jnz(b.cmp('cultl', b.bits(res), 0x7FF0_0000_0000_0000, ty=Ty.W), fin, miss)
-            b.block(fin)
-            return res
-
-        if const_right in (2.0, 3.0):
-            res = b.mul(left, left, ty=Ty.D)
-            if const_right == 3.0:
-                res = b.mul(res, left, ty=Ty.D)
-            abs_bits = b.and_(b.bits(res), 0x7FFF_FFFF_FFFF_FFFF)
-            b.jnz(b.cmp('cultl', abs_bits, 0x7FF0_0000_0000_0000, ty=Ty.W), ok, miss)
-            b.block(ok)
-            return res
-
-        if const_right == -1.0:
-            mag = b.and_(b.bits(left), 0x7FFF_FFFF_FFFF_FFFF)
-            b.jnz(b.cmp('cnel', mag, 0, ty=Ty.W), ok, miss)
-            b.block(ok)
-            one = b.load(id(_ONE_FLOAT) + _FLOAT['fval_offset'], ty=Ty.D)
-            res = b.div(one, left, ty=Ty.D)
-            fin = self._cont()
-            abs_bits = b.and_(b.bits(res), 0x7FFF_FFFF_FFFF_FFFF)
-            b.jnz(b.cmp('cultl', abs_bits, 0x7FF0_0000_0000_0000, ty=Ty.W), fin, miss)
-            b.block(fin)
-            return res
-
-        res = check.not_none(b.call(self.helper('paal_float_pow'), [(Ty.D, left), (Ty.D, right)], ty=Ty.D))
-        b.jnz(b.cmp('cod', res, res, ty=Ty.W), ok, miss)  # (ordered: not NaN)
-        b.block(ok)
-        return res
+        return arith.emit_float_binary(self, op, left, right, miss, const_right=const_right)
 
     def _fn(self, name: str) -> Temp:
         return self._b.copy(self._h[name])
@@ -1832,326 +1440,7 @@ class Lowerer(Emitter):
             self,
             v: VirtualTuple | VirtualList | VirtualDict | VirtualEmptyDict | VirtualBoundMethod | VirtualRecord,
     ) -> MirValue:
-        b = self._b
-        cold = bool(b.cur_block and b.cur_block.cold)
-        if isinstance(v, VirtualRecord):
-            if self._virt_cache is not None and v in self._virt_cache:
-                return b.sr_dup(self._virt_cache[v])
-
-            def _materialize_vr_body(fargs: ta.Sequence[Value]) -> MirValue:
-                ctor = v.ctor
-                if ctor is None:
-                    cls_t = check.not_none(v.type)
-                    cls_ptr = MirConst(id(cls_t))
-                    tp_alloc = b.load(MirConst(id(cls_t) + _LL['type_alloc_offset']), ty=Ty.L)
-                    made = check.not_none(b.call(tp_alloc, [(Ty.L, cls_ptr), (Ty.L, MirConst(0))], ty=Ty.L))
-                    ok = self._cont(cold=cold)
-                    b.jnz_nonnull(made, ok, self._out_of_memory())
-                    b.block(ok, cold=cold)
-                    for (off, kind, _), a in zip(v.alloc_stores, fargs, strict=True):
-                        addr = b.add(made, off)
-                        if kind == 'obj':
-                            ptr: MirValue
-                            if a.rep in (Rep.INT, Rep.FLOAT):
-                                ptr = self._box(self._val(a), a.rep)
-                            elif a.rep is Rep.BOOL:
-                                ptr = b.sr_as_obj_steal(self._bool_ref(self._val(a)))
-                            elif is_virtual_composite(a):
-                                ptr = b.sr_as_obj_steal(self._materialize_virtual(a))
-                            elif isinstance(a, (Const, BoxBool)):
-                                ptr = b.sr_as_obj_steal(self._val(a))
-                            else:
-                                ptr = self._obj(a)
-                                b.incref(ptr)
-                            b.store(ptr, addr, ty=Ty.L)
-                        elif kind == 'bool':
-                            b.store(self._val(a), addr, ty=Ty.W, op='storeb')
-                        elif kind == 'f64':
-                            b.store(self._val(a), addr, ty=Ty.D)
-                        elif kind == 'f32':
-                            b.store(b.truncd(self._val(a)), addr, ty=Ty.S)
-                        elif kind in ('i64', 'u64'):
-                            b.store(self._val(a), addr, ty=Ty.L)
-                        elif kind in ('i8', 'u8'):
-                            b.store(self._val(a), addr, ty=Ty.W, op='storeb')
-                        elif kind in ('i16', 'u16'):
-                            b.store(self._val(a), addr, ty=Ty.W, op='storeh')
-                        elif kind in ('i32', 'u32'):
-                            b.store(self._val(a), addr, ty=Ty.W)
-                        else:
-                            raise ValueError(f'unknown alloc_store kind: {kind!r}')
-                    return b.sr_steal(made)
-
-                callee = self._obj(v.args[0])
-                scratch = self.scratch
-                boxed_temps: list[MirValue] = []
-                vr_srs: list[MirValue] = []
-                for a in fargs:
-                    vr_sr: MirValue
-                    if a.rep in (Rep.INT, Rep.FLOAT):
-                        vr_sr = b.sr_steal(self._box(self._val(a), a.rep))
-                        boxed_temps.append(vr_sr)
-
-                    elif a.rep is Rep.BOOL:
-                        vr_sr = self._bool_ref(self._val(a))
-
-                    elif is_virtual_composite(a):
-                        vr_sr = self._materialize_virtual(a)
-                        boxed_temps.append(vr_sr)
-
-                    elif isinstance(a, (Const, Null, BoxBool)):
-                        vr_sr = self._val(a)
-
-                    else:
-                        vr_sr = b.sr_borrow(self._val(a))
-
-                    vr_srs.append(vr_sr)
-
-                for k, vr_sr in enumerate(vr_srs):
-                    b.store(vr_sr, b.add(scratch, 8 * k), ty=Ty.L)
-                made = check.not_none(b.call(
-                    self.helper('ll_alloc_dataclass_unchecked'),
-                    [(Ty.L, self._tstate), (Ty.L, callee), (Ty.L, scratch),
-                     (Ty.L, MirConst(ctor.nfields)), (Ty.L, MirConst(ctor.stores_addr))],
-                    ty=Ty.L,
-                ))
-                for t in boxed_temps:
-                    b.sr_close(t)
-                ok = self._cont(cold=cold)
-                b.jnz_nonnull(made, ok, self._out_of_memory())
-                b.block(ok, cold=cold)
-                return b.sr_steal(made)
-
-            res: MirValue
-            if v.nullable:
-                is_none_val = self._val(v.args[1])
-                b_none_lbl = self._cont(cold=cold)
-                b_mat_lbl = self._cont(cold=cold)
-                b_join_lbl = self._cont(cold=cold)
-                b.jnz(is_none_val, b_none_lbl, b_mat_lbl)
-                b.block(b_none_lbl, cold=cold)
-                none_sr = self._pinned(None)
-                b.jmp(b_join_lbl)
-                b.block(b_mat_lbl, cold=cold)
-                saved_vc = self._virt_cache
-                self._virt_cache = None
-                try:
-                    made_sr = _materialize_vr_body(v.args[2:])
-                finally:
-                    self._virt_cache = saved_vc
-                mat_end_lbl = check.not_none(b.cur_block).label
-                b.jmp(b_join_lbl)
-                b.block(b_join_lbl, cold=cold)
-                res_t = b.tmp()
-                b.emit(MirPhi(res_t, Ty.L, ((b_none_lbl, none_sr), (mat_end_lbl, made_sr))))
-                res = res_t
-            else:
-                res = _materialize_vr_body(v.args[1:])
-            if self._virt_cache is not None:
-                self._virt_cache[v] = res
-            return res
-
-        if isinstance(v, VirtualList):
-            if self._virt_cache is not None and v in self._virt_cache:
-                return b.sr_dup(self._virt_cache[v])
-
-            def _materialize_vl_body(elems: ta.Sequence[Value]) -> MirValue:
-                n_el = len(elems)
-                if n_el == 0:
-                    made_l = check.not_none(b.call(self.helper('PyList_New'), [(Ty.L, MirConst(0))], ty=Ty.L))
-                    ok_l = self._cont(cold=cold)
-                    b.jnz_nonnull(made_l, ok_l, self._out_of_memory())
-                    b.block(ok_l, cold=cold)
-                    return b.sr_steal(made_l)
-
-                vl_srs: list[MirValue] = []
-                for a in elems:
-                    el_sr: MirValue
-                    if a.rep in (Rep.INT, Rep.FLOAT):
-                        el_sr = b.sr_steal(self._box(self._val(a), a.rep))
-                    elif a.rep is Rep.BOOL:
-                        el_sr = self._bool_ref(self._val(a))
-                    elif is_virtual_composite(a):
-                        el_sr = self._materialize_virtual(a)
-                    elif isinstance(a, (Const, Null, BoxBool)):
-                        el_sr = self._val(a)
-                    else:
-                        el_sr = b.sr_borrow(self._val(a))
-                    vl_srs.append(el_sr)
-                scratch = self.scratch
-                for i_el, sr_el in enumerate(vl_srs):
-                    b.store(sr_el, b.add(scratch, 8 * i_el), ty=Ty.L)
-                made_l = check.not_none(b.call(
-                    self.helper('ll_make_list_steal'),
-                    [(Ty.L, scratch), (Ty.L, MirConst(n_el)), (Ty.L, b.tid)],
-                    ty=Ty.L,
-                ))
-                ok_l = self._cont(cold=cold)
-                b.jnz_nonnull(made_l, ok_l, self._out_of_memory())
-                b.block(ok_l, cold=cold)
-                return b.sr_steal(made_l)
-
-            res_vl: MirValue
-            if v.nullable:
-                is_none_vl = self._val(v.args[0])
-                b_none_l = self._cont(cold=cold)
-                b_mat_l = self._cont(cold=cold)
-                b_join_l = self._cont(cold=cold)
-                b.jnz(is_none_vl, b_none_l, b_mat_l)
-                b.block(b_none_l, cold=cold)
-                none_sr_l = self._pinned(None)
-                b.jmp(b_join_l)
-                b.block(b_mat_l, cold=cold)
-                saved_vc = self._virt_cache
-                self._virt_cache = None
-                try:
-                    made_sr_l = _materialize_vl_body(v.args[1:])
-                finally:
-                    self._virt_cache = saved_vc
-                mat_end_l = check.not_none(b.cur_block).label
-                b.jmp(b_join_l)
-                b.block(b_join_l, cold=cold)
-                res_tl = b.tmp()
-                b.emit(MirPhi(res_tl, Ty.L, ((b_none_l, none_sr_l), (mat_end_l, made_sr_l))))
-                res_vl = res_tl
-            else:
-                res_vl = _materialize_vl_body(v.args)
-            if self._virt_cache is not None:
-                self._virt_cache[v] = res_vl
-            return res_vl
-
-        if isinstance(v, VirtualDict):
-            if self._virt_cache is not None and v in self._virt_cache:
-                return b.sr_dup(self._virt_cache[v])
-
-            def _materialize_vd_body(kv_args: ta.Sequence[Value]) -> MirValue:
-                n_pairs = len(kv_args) // 2
-                if n_pairs == 0:
-                    made_d = check.not_none(b.call(self.helper('PyDict_New'), [], ty=Ty.L))
-                    ok_d = self._cont(cold=cold)
-                    b.jnz_nonnull(made_d, ok_d, self._out_of_memory())
-                    b.block(ok_d, cold=cold)
-                    return b.sr_steal(made_d)
-
-                vd_temps: list[MirValue] = []
-                vd_srs: list[MirValue] = []
-                for a in kv_args:
-                    d_sr: MirValue
-                    if a.rep in (Rep.INT, Rep.FLOAT):
-                        d_sr = b.sr_steal(self._box(self._val(a), a.rep))
-                        vd_temps.append(d_sr)
-                    elif a.rep is Rep.BOOL:
-                        d_sr = self._bool_ref(self._val(a))
-                    elif is_virtual_composite(a):
-                        d_sr = self._materialize_virtual(a)
-                        vd_temps.append(d_sr)
-                    elif isinstance(a, (Const, Null, BoxBool)):
-                        d_sr = self._val(a)
-                    else:
-                        d_sr = b.sr_borrow(self._val(a))
-                    vd_srs.append(d_sr)
-                scratch = self.scratch
-                for i_kv, sr_kv in enumerate(vd_srs):
-                    b.store(sr_kv, b.add(scratch, 8 * i_kv), ty=Ty.L)
-                made_d = check.not_none(b.call(
-                    self.helper('paal_build_map'),
-                    [(Ty.L, scratch), (Ty.W, MirConst(n_pairs))],
-                    ty=Ty.L,
-                ))
-                for t in vd_temps:
-                    b.sr_close(t)
-                ok_d = self._cont(cold=cold)
-                b.jnz_nonnull(made_d, ok_d, self._out_of_memory())
-                b.block(ok_d, cold=cold)
-                return b.sr_steal(made_d)
-
-            res_vd: MirValue
-            if v.nullable:
-                is_none_vd = self._val(v.args[0])
-                b_none_d = self._cont(cold=cold)
-                b_mat_d = self._cont(cold=cold)
-                b_join_d = self._cont(cold=cold)
-                b.jnz(is_none_vd, b_none_d, b_mat_d)
-                b.block(b_none_d, cold=cold)
-                none_sr_d = self._pinned(None)
-                b.jmp(b_join_d)
-                b.block(b_mat_d, cold=cold)
-                saved_vc = self._virt_cache
-                self._virt_cache = None
-                try:
-                    made_sr_d = _materialize_vd_body(v.args[1:])
-                finally:
-                    self._virt_cache = saved_vc
-                mat_end_d = check.not_none(b.cur_block).label
-                b.jmp(b_join_d)
-                b.block(b_join_d, cold=cold)
-                res_td = b.tmp()
-                b.emit(MirPhi(res_td, Ty.L, ((b_none_d, none_sr_d), (mat_end_d, made_sr_d))))
-                res_vd = res_td
-            else:
-                res_vd = _materialize_vd_body(v.args)
-            if self._virt_cache is not None:
-                self._virt_cache[v] = res_vd
-            return res_vd
-
-        if isinstance(v, VirtualEmptyDict):
-            made = check.not_none(b.call(self.helper('PyDict_New'), [], ty=Ty.L))
-            ok = self._cont(cold=cold)
-            b.jnz_nonnull(made, ok, self._out_of_memory())
-            b.block(ok, cold=cold)
-            return b.sr_steal(made)
-
-        if isinstance(v, VirtualBoundMethod):
-            made = check.not_none(b.call(
-                self.helper('PyMethod_New'),
-                [(Ty.L, self._obj(v.args[0])), (Ty.L, self._obj(v.args[1]))],
-                ty=Ty.L,
-            ))
-            ok = self._cont(cold=cold)
-            b.jnz_nonnull(made, ok, self._out_of_memory())
-            b.block(ok, cold=cold)
-            return b.sr_steal(made)
-
-        if self._virt_cache is not None and v in self._virt_cache:
-            return b.sr_dup(self._virt_cache[v])
-        n = len(v.args)
-        if n == 0:
-            return self._pinned(())
-        scratch = self.scratch
-        vt_srs: list[MirValue] = []
-        for a in v.args:
-            sr: MirValue
-            if a.rep in (Rep.INT, Rep.FLOAT):
-                sr = b.sr_steal(self._box(self._val(a), a.rep))
-
-            elif a.rep is Rep.BOOL:
-                sr = self._bool_ref(self._val(a))
-
-            elif is_virtual_composite(a):
-                sr = self._materialize_virtual(a)
-
-            elif isinstance(a, (Const, Null, BoxBool)):
-                sr = self._val(a)
-
-            else:
-                sr = b.sr_borrow(self._val(a))
-
-            vt_srs.append(sr)
-
-        for i, sr in enumerate(vt_srs):
-            b.store(sr, b.add(scratch, 8 * i), ty=Ty.L)
-        made = check.not_none(b.call(
-            self.helper('ll_make_tuple_steal'),
-            [(Ty.L, scratch), (Ty.L, MirConst(n)), (Ty.L, b.tid)],
-            ty=Ty.L,
-        ))
-        ok = self._cont(cold=cold)
-        b.jnz_nonnull(made, ok, self._out_of_memory())
-        b.block(ok, cold=cold)
-        res_vt = b.sr_steal(made)
-        if self._virt_cache is not None:
-            self._virt_cache[v] = res_vt
-        return res_vt
+        return virtuals.materialize_virtual(self, v)
 
     def _frame_form(self, entry: StackEntry, objects: ta.Mapping[int, MirValue] | None = None) -> MirValue:
         """
@@ -2694,12 +1983,7 @@ class Lowerer(Emitter):
             self._b.block(there)
 
     def _check_s59(self, val: MirValue, miss: str) -> None:
-        """Guard that signed 64-bit `val` stays in `[-2**59, 2**59 - 1]` (fits in <= 2 PyLong digits)."""
-
-        within = self._cont()
-        check_v = self._b.sar(self._b.shl(val, 4, ty=Ty.L), 4, ty=Ty.L)
-        self._b.jnz(self._b.cmp('ceql', check_v, val, ty=Ty.W), within, miss)
-        self._b.block(within)
+        arith.emit_check_s59(self, val, miss)
 
     def _unbox_int(self, op: UnboxInt) -> MirValue:
         state = check.not_none(op.state)
@@ -2737,180 +2021,7 @@ class Lowerer(Emitter):
         return out
 
     def _int_binary(self, op: IntBinary) -> MirValue:
-        left, right = self._val(op.args[0]), self._val(op.args[1])
-        kind = op.op
-        if kind in ('min', 'max'):
-            take_r, take_l, done = self._cont(), self._cont(), self._cont()
-            self._b.jnz(self._b.cmp('csltl' if kind == 'min' else 'csgtl', right, left, ty=Ty.W), take_r, take_l)
-            self._b.block(take_r)
-            self._b.jmp(done)
-            self._b.block(take_l)
-            self._b.jmp(done)
-            self._b.block(done)
-            out_mm = self._b.tmp()
-            self._b.emit(MirPhi(out_mm, Ty.L, ((take_r, right), (take_l, left))))
-            return out_mm
-
-        if kind in ('and', 'or', 'xor'):
-            # Both operands are in [-2**59, 2**59 - 1] (bits 63..59 all equal sign bit), so bitwise ops stay in range.
-            make = {'and': self._b.and_, 'or': self._b.or_, 'xor': self._b.xor}[kind]
-            return make(left, right, ty=Ty.L)
-
-        if not op.checked:
-            if kind == 'add':
-                return self._b.add(left, right, ty=Ty.L)
-            if kind == 'sub':
-                return self._b.sub(left, right, ty=Ty.L)
-            if kind == 'mul':
-                return self._b.mul(left, right, ty=Ty.L)
-            if kind == 'lshift':
-                return self._b.shl(left, right, ty=Ty.L)
-            if kind == 'rshift':
-                return self._b.sar(left, right, ty=Ty.L)
-            if kind == 'floordiv':
-                right_arg = op.args[1]
-                if (
-                        isinstance(right_arg, ConstInt) and
-                        right_arg.value > 0 and
-                        (right_arg.value & (right_arg.value - 1)) == 0
-                ):
-                    shift = right_arg.value.bit_length() - 1
-                    return self._b.sar(left, shift, ty=Ty.L) if shift else left
-                return self._b.div(left, right, ty=Ty.L)
-            if kind == 'mod':
-                right_arg = op.args[1]
-                if (
-                        isinstance(right_arg, ConstInt) and
-                        right_arg.value > 0 and
-                        (right_arg.value & (right_arg.value - 1)) == 0
-                ):
-                    return self._b.and_(left, right_arg.value - 1, ty=Ty.L)
-                return self._b.rem(left, right, ty=Ty.L)
-
-        miss = self._leave(check.not_none(op.state))
-
-        if kind == 'rshift':
-            right_arg = op.args[1]
-            if not (isinstance(right_arg, ConstInt) and 0 <= right_arg.value < 64):
-                ok = self._cont()
-                self._b.jnz(self._b.cmp('cultl', right, 64, ty=Ty.W), ok, miss)
-                self._b.block(ok)
-
-            return self._b.sar(left, right, ty=Ty.L)
-
-        if kind in ('floordiv', 'mod'):
-            right_arg = op.args[1]
-            if (
-                    isinstance(right_arg, ConstInt) and
-                    right_arg.value > 0 and
-                    (right_arg.value & (right_arg.value - 1)) == 0
-            ):
-                if kind == 'floordiv':
-                    shift = right_arg.value.bit_length() - 1
-                    return self._b.sar(left, shift, ty=Ty.L) if shift else left
-
-                return self._b.and_(left, right_arg.value - 1, ty=Ty.L)
-
-            ok_r = self._cont()
-            self._b.jnz(self._b.cmp('csgtl', right, 0, ty=Ty.W), ok_r, miss)
-            self._b.block(ok_r)
-            nonneg, neg, done = self._cont(), self._cont(cold=True), self._cont()
-            self._b.jnz(self._b.cmp('csgel', left, 0, ty=Ty.W), nonneg, neg)
-            self._b.block(nonneg)
-            res_p = self._b.div(left, right, ty=Ty.L) if kind == 'floordiv' else self._b.rem(left, right, ty=Ty.L)
-            self._b.jmp(done)
-            self._b.block(neg, cold=True)
-            q_neg = self._b.sub(self._b.div(self._b.add(left, 1, ty=Ty.L), right, ty=Ty.L), 1, ty=Ty.L)
-            res_n = q_neg if kind == 'floordiv' else self._b.sub(left, self._b.mul(q_neg, right, ty=Ty.L), ty=Ty.L)
-            self._b.jmp(done)
-            self._b.block(done)
-            out_dm = self._b.tmp()
-            self._b.emit(MirPhi(out_dm, Ty.L, ((nonneg, res_p), (neg, res_n))))
-            return out_dm
-
-        if kind == 'lshift':
-            left_arg, right_arg = op.args[0], op.args[1]
-            const_r = isinstance(right_arg, ConstInt) and 0 <= right_arg.value < 59
-            if not const_r:
-                ok = self._cont()
-                self._b.jnz(self._b.cmp('cultl', right, 59, ty=Ty.W), ok, miss)
-                self._b.block(ok)
-
-            if isinstance(left_arg, ConstInt) and left_arg.value == 1:
-                # 0 <= right < 59 guarantees 1 <= (1 << right) <= 2**58 < 2**59 with zero overflow check.
-                return self._b.shl(left, right, ty=Ty.L)
-
-            result = self._b.shl(left, right, ty=Ty.L)
-            no_ovf = self._cont()
-            self._b.jnz(self._b.cmp('ceql', self._b.sar(result, right, ty=Ty.L), left, ty=Ty.W), no_ovf, miss)
-            self._b.block(no_ovf)
-            self._check_s59(result, miss)
-            return result
-
-        if kind == 'mul':
-            l_arg, r_arg = op.args[0], op.args[1]
-            if isinstance(r_arg, ConstInt) and -8 <= r_arg.value <= 8:
-                if r_arg.value == 0:
-                    return MirConst(0)
-                if r_arg.value == 1:
-                    return left
-                result = self._b.mul(left, right, ty=Ty.L)
-                self._check_s59(result, miss)
-                return result
-
-            if isinstance(l_arg, ConstInt) and -8 <= l_arg.value <= 8:
-                if l_arg.value == 0:
-                    return MirConst(0)
-                if l_arg.value == 1:
-                    return right
-                result = self._b.mul(left, right, ty=Ty.L)
-                self._check_s59(result, miss)
-                return result
-
-            if isinstance(left, MirConst):
-                al: MirValue = MirConst(left.value ^ (-1 if left.value < 0 else 0))
-            else:
-                al = self._b.xor(left, self._b.sar(left, 63, ty=Ty.L), ty=Ty.L)
-
-            if isinstance(right, MirConst):
-                ar: MirValue = MirConst(right.value ^ (-1 if right.value < 0 else 0))
-            else:
-                ar = self._b.xor(right, self._b.sar(right, 63, ty=Ty.L), ty=Ty.L)
-
-            if isinstance(al, MirConst) and isinstance(ar, MirConst):
-                mag: MirValue = MirConst(al.value | ar.value)
-
-            elif isinstance(al, MirConst) and al.value == 0:
-                mag = ar
-
-            elif isinstance(ar, MirConst) and ar.value == 0:
-                mag = al
-
-            else:
-                mag = self._b.or_(al, ar, ty=Ty.L)
-
-            fast, wide, done = self._cont(), self._cont(cold=True), self._cont()
-            self._b.jnz(self._b.cmp('cultl', mag, 1 << 29, ty=Ty.W), fast, wide)
-            self._b.block(fast)
-            res_f = self._b.mul(left, right, ty=Ty.L)
-            self._b.jmp(done)
-            self._b.block(wide, cold=True)
-            res_w = check.not_none(self._b.call(
-                self.helper('ll_mul_s59_checked'), [(Ty.L, left), (Ty.L, right)], ty=Ty.L))
-            self._b.jnz(
-                self._b.cmp('ceql', self._b.sar(self._b.shl(res_w, 4, ty=Ty.L), 4, ty=Ty.L), res_w, ty=Ty.W),
-                done, miss,
-            )
-            self._b.block(done)
-            out_m = self._b.tmp()
-            self._b.emit(MirPhi(out_m, Ty.L, ((fast, res_f), (wide, res_w))))
-            return out_m
-
-        make = {'add': self._b.add, 'sub': self._b.sub}[kind]
-        result = make(left, right, ty=Ty.L)
-        # Both operands are in [-2**59, 2**59 - 1], so add/sub cannot overflow i64; check result stays in range.
-        self._check_s59(result, miss)
-        return result
+        return arith.emit_int_binary(self, op)
 
     def _op(self, op: Op) -> None:
         b = self._b
@@ -2964,226 +2075,10 @@ class Lowerer(Emitter):
             self._t[op] = check.not_none(res)
 
     def _load_field(self, op: LoadField) -> MirValue:
-        # CPython's LOAD_ATTR_INSTANCE_VALUE / LOAD_ATTR_SLOT past the type's guard: the values inline still,
-        # the value there, and a reference to it taken unless another thread replaced it meanwhile. When inline
-        # values overflowed to a materialized managed dict (`valid == 0`), probe it cold via pure C without deopt.
-        b = self._b
-        state = check.not_none(op.state)
-        obj = self._obj(op.args[0])
-        use_managed_fb = op.managed_dict and op.valid_offset > 0 and bool(op.attr)
-        if use_managed_fb:
-            home = check.not_none(self._default_home)
-            done = self._cont()
-            inline_ok = self._cont()
-            slow_dict = self._cont(cold=True)
-            absent_lbl = self._cont(cold=True) if op.landing is not None else ''
-            empty_lbl = self._cont(cold=True) if op.cold_attr else ''
-            valid = b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub', atomic='relaxed')
-            b.jnz(valid, inline_ok, slow_dict)
-            b.block(slow_dict, cold=True)
-            fb_arg: MirValue = b.copy(id(op.default)) if op.has_default else MirConst(0)
-            dres = check.not_none(b.call(
-                self.helper('ll_load_managed_dict'),
-                [(Ty.L, obj), (Ty.L, b.copy(id(op.attr))), (Ty.L, fb_arg), (Ty.L, b.tid)],
-                ty=Ty.L,
-            ))
-            miss_lbl = self._leave(state)
-            dres_ok = self._cont(cold=True)
-            b.jnz_nonnull(dres, dres_ok, miss_lbl)
-            b.block(dres_ok, cold=True)
-            if op.has_default:
-                b.store(b.sr_steal(dres), home, ty=Ty.L)
-                b.jmp(done)
-            else:
-                dict_hit = self._cont(cold=True)
-                absent_tgt = (
-                    absent_lbl if op.landing is not None else
-                    (empty_lbl if (op.cold_attr and self._fl is None) else miss_lbl)
-                )
-                b.jnz(b.cmp('ceql', dres, 1, ty=Ty.W), absent_tgt, dict_hit)
-                b.block(dict_hit, cold=True)
-                b.store(b.sr_steal(dres), home, ty=Ty.L)
-                b.jmp(done)
-
-            b.block(inline_ok)
-            if op.keys_version and op.cls is not None:
-                keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
-                keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset), atomic='relaxed')
-                self._must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
-                b.store(b.sr_new(b.copy(id(op.default))), home, ty=Ty.L)
-                b.jmp(done)
-                b.block(done)
-                return b.load(home, ty=Ty.L)
-
-        elif op.valid_offset:
-            self._must(b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub', atomic='relaxed'), state)
-            absent_lbl = self._cont(cold=True) if op.landing is not None else ''
-            empty_lbl = self._cont(cold=True) if op.cold_attr else ''
-
-        else:
-            absent_lbl = self._cont(cold=True) if op.landing is not None else ''
-            empty_lbl = self._cont(cold=True) if op.cold_attr else ''
-
-        slot = b.add(obj, op.offset)
-        value = b.load(slot, ty=Ty.L, op='ldarl')
-        if op.landing is not None:
-            # the slot empty, under a handler whose body is all an absent attribute comes to: gone on with there
-            there = self._cont()
-            b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, absent_lbl)
-            b.block(absent_lbl, cold=True)
-            self._land(op.landing, state)
-            b.block(there)
-
-        if op.has_default:
-            # the slot empty: this instance never set the attribute, and the class's plain value of the name -
-            # its place on the type held by the type's guard - is the read's answer (docs/52)
-            home = check.not_none(self._default_home)
-            if not use_managed_fb:
-                done = self._cont()
-            there, empty = self._cont(), self._cont(cold=True)
-            b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, empty)
-            b.block(empty, cold=True)
-            b.store(b.sr_new(b.copy(id(op.default))), home, ty=Ty.L)
-            b.jmp(done)
-            b.block(there)
-            found = b.sr_try_new_compare(slot, value, strong=True, owner=obj)
-            self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
-            b.store(found, home, ty=Ty.L)
-            b.jmp(done)
-            b.block(done)
-            return b.load(home, ty=Ty.L)
-
-        if op.cold_attr and self._fl is None:
-            # Non-data descriptor caching into this inline slot (e.g. @cached_property, @dispatch.method):
-            # fast path hits populated slot; cold empty-slot miss runs PyObject_GetAttr without deopting.
-            home = check.not_none(self._default_home)
-            cold_instr = check.not_none(op.cold_instr)
-            if not use_managed_fb:
-                done = self._cont()
-            there = self._cont()
-            b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, empty_lbl)
-            b.block(empty_lbl, cold=True)
-            made = self._order_frame(state)
-            b.set_instr_ptr(cold_instr.offset)
-            got = check.not_none(b.call(
-                self.helper('PyObject_GetAttr'),
-                [(Ty.L, obj), (Ty.L, b.copy(id(op.cold_attr)))],
-                ty=Ty.L,
-            ))
-            got_ok = self._cont(cold=True)
-            b.jnz_nonnull(got, got_ok, self.raised(cold_instr, state))
-            b.block(got_ok, cold=True)
-            left, chk_brk, back = self._cont(cold=True), self._cont(cold=True), self._cont(cold=True)
-            frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
-            b.jnz_nonnull(frame_obj, left, chk_brk)
-            b.block(chk_brk, cold=True)
-            breaker = b.load(b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed')
-            b.jnz(b.cmp('cnel', breaker, check.not_none(self._entry_ivers), ty=Ty.W), left, back)
-            b.block(left, cold=True)
-            self.emit_unlock_all_array_locks()
-            self.materialize_viter_slots(state)
-            self._close_owned_vrs(state)
-            for v in state.drops:
-                b.sr_xclose(self._val(v))
-            top_depth = len(state.stack) - 1
-            top_slot = self._slot(self._nlp + top_depth)
-            b.sr_xclose(b.load(top_slot, ty=Ty.L))
-            b.store(b.sr_steal(got), top_slot, ty=Ty.L)
-            if op.cold_method_form:
-                b.store(b.sr_null(), self._slot(self._nlp + top_depth + 1), ty=Ty.L)
-                self._set_sp(top_depth + 2)
-            else:
-                self._set_sp(top_depth + 1)
-
-            b.set_instr_ptr(op.cold_next_offset)
-            b.ret(DEOPT_SENTINEL)
-            b.block(back, cold=True)
-            self.emit_deps_cold_check(left)
-            for form in made:
-                b.sr_close(form)
-            b.store(b.sr_steal(got), home, ty=Ty.L)
-            b.jmp(done)
-            b.block(there)
-            found = b.sr_try_new_compare(slot, value, strong=True, owner=obj)
-            self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
-            b.store(found, home, ty=Ty.L)
-            b.jmp(done)
-            b.block(done)
-            return b.load(home, ty=Ty.L)
-
-        if op.landing is None:
-            self._must(b.cmp('cnel', value, 0, ty=Ty.W), state)
-        # (a counted reference always: the value is held where no collector looks)
-        found = b.sr_try_new_compare(slot, value, strong=True, owner=obj)
-        self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
-        if use_managed_fb:
-            b.store(found, home, ty=Ty.L)
-            b.jmp(done)
-            b.block(done)
-            return b.load(home, ty=Ty.L)
-        return found
+        return fields.emit_load_field(self, op)
 
     def _virtual_range_iter(self, op: VirtualRangeIter) -> MirValue:
-        b = self._b
-        start_v = self._val(op.args[0])
-        stop_v = self._val(op.args[1])
-        step_arg = op.args[2]
-        b.store(start_v, self._vrange_cur[op], ty=Ty.L)
-        rem_home = self._vrange_rem[op]
-        if isinstance(step_arg, ConstInt):
-            sv = step_arg.value
-            if sv == 1:
-                b.store(b.sub(stop_v, start_v), rem_home, ty=Ty.L)
-
-            elif sv == -1:
-                b.store(b.sub(start_v, stop_v), rem_home, ty=Ty.L)
-
-            elif sv > 0:
-                diff = b.sub(stop_v, start_v)
-                pos, done = self._cont(), self._cont()
-                b.store(MirConst(0), rem_home, ty=Ty.L)
-                b.jnz(b.cmp('csgtl', diff, 0, ty=Ty.W), pos, done)
-                b.block(pos)
-                b.store(b.div(b.add(diff, sv - 1), sv), rem_home, ty=Ty.L)
-                b.jmp(done)
-                b.block(done)
-
-            elif sv < 0:
-                nsv = -sv
-                diff = b.sub(start_v, stop_v)
-                pos, done = self._cont(), self._cont()
-                b.store(MirConst(0), rem_home, ty=Ty.L)
-                b.jnz(b.cmp('csgtl', diff, 0, ty=Ty.W), pos, done)
-                b.block(pos)
-                b.store(b.div(b.add(diff, nsv - 1), nsv), rem_home, ty=Ty.L)
-                b.jmp(done)
-                b.block(done)
-
-            else:
-                self._must(MirConst(0), check.not_none(op.state))
-        else:
-            step_v = self._val(step_arg)
-            self._must(b.cmp('cnel', step_v, 0, ty=Ty.W), check.not_none(op.state))
-            b.store(step_v, self._vrange_step[op], ty=Ty.L)
-            b.store(MirConst(0), rem_home, ty=Ty.L)
-            pos_s, neg_s, pos_ok, neg_ok, done = (self._cont() for _ in range(5))
-            b.jnz(b.cmp('csgtl', step_v, 0, ty=Ty.W), pos_s, neg_s)
-            b.block(pos_s)
-            diff_p = b.sub(stop_v, start_v)
-            b.jnz(b.cmp('csgtl', diff_p, 0, ty=Ty.W), pos_ok, done)
-            b.block(pos_ok)
-            b.store(b.div(b.add(diff_p, b.sub(step_v, 1)), step_v), rem_home, ty=Ty.L)
-            b.jmp(done)
-            b.block(neg_s)
-            neg_step = b.sub(0, step_v)
-            diff_n = b.sub(start_v, stop_v)
-            b.jnz(b.cmp('csgtl', diff_n, 0, ty=Ty.W), neg_ok, done)
-            b.block(neg_ok)
-            b.store(b.div(b.add(diff_n, b.sub(neg_step, 1)), neg_step), rem_home, ty=Ty.L)
-            b.jmp(done)
-            b.block(done)
-
-        return self._pinned(None)
+        return virtuals.emit_virtual_range_iter(self, op)
 
     def _order_frame(self, state: FrameState) -> list[MirValue]:
         """
@@ -3218,111 +2113,7 @@ class Lowerer(Emitter):
         return made
 
     def _read_global(self, op: ReadGlobal) -> MirValue:
-        # The cell's watched word (docs/55): the name's value, with its kind in the two low bits from when the cell
-        # filled. A reference that is this code's own is taken whichever kind - the value is held where no collector
-        # looks. Deferred (3: a function, a class, a module): counted, once its deferred bit is seen to stand (the
-        # interpreter's shutdown clears it). Immortal (1): nothing to count. Any other object (0): try-incref-compare
-        # against the word itself, which fails if the name was rebound under the increment. Anything else - the word
-        # empty, most of all - is the interpreter's read, with the word refilled on the way out.
-        b = self._b
-        cell = self._body_cell[op]
-        state = check.not_none(op.state)
-        miss = self._leave(
-            state, _Refill(id(op.globals), id(op.builtins), id(op.global_name), cell))
-
-        if self.can_resolve_helper('ll_read_global_cell'):
-            # Fast-path immortal globals (small ints, None, True, False, interned strings) inline in 2 instructions
-            # with zero stack home; delegate deferred/counted reads to compact `ll_read_global_cell`.
-            inline_refill = state.callee is None and self._fl is None and self._is_compact
-            read = self._cont() if inline_refill else ''
-            fast_imm, slow_cell, chk_nz, taken, done = (
-                self._cont(), self._cont(cold=True), self._cont(cold=True), self._cont(cold=True), self._cont(),
-            )
-            if inline_refill:
-                b.jmp(read)
-                b.block(read)
-            word_addr = b.copy(cell + _WATCHED_WORD)
-            word = b.load(word_addr, ty=Ty.L, op='ldarl')
-            b.jnz(b.cmp('ceql', b.and_(word, 3), 1, ty=Ty.W), fast_imm, slow_cell)
-            b.block(fast_imm)
-            imm_ref = b.sub(word, 1)
-            b.jmp(done)
-            b.block(slow_cell, cold=True)
-            if inline_refill:
-                empty = self._cont(cold=True)
-                b.jnz(b.cmp('cnel', word, 0, ty=Ty.W), chk_nz, empty)
-                b.block(empty, cold=True)
-                made = self._order_frame(state)
-                b.call(
-                    self.helper('paal_global_watch_refill_in'),
-                    [(Ty.L, b.copy(id(op.globals))), (Ty.L, b.copy(id(op.builtins))),
-                     (Ty.L, MirConst(id(op.global_name))), (Ty.L, MirConst(cell))],
-                    ty=None)
-                for form in made:
-                    b.sr_close(form)  # (the stack's machine numbers stay machine numbers)
-                b.jnz(b.cmp('cnel', b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L, op='ldarl'), 0, ty=Ty.W), read, miss)
-            else:
-                b.jnz(b.cmp('cnel', word, 0, ty=Ty.W), chk_nz, miss)
-            b.block(chk_nz, cold=True)
-            slow_ref = check.not_none(b.call(
-                self.helper('ll_read_global_cell'),
-                [(Ty.L, word_addr), (Ty.L, word), (Ty.L, b.tid)],
-                ty=Ty.L,
-            ))
-            b.jnz_nonnull(slow_ref, taken, miss)
-            b.block(taken, cold=True)
-            b.jmp(done)
-            b.block(done)
-            out = b.tmp()
-            b.emit(MirPhi(out, Ty.L, ((fast_imm, imm_ref), (taken, slow_ref))))
-            return out
-
-        home = check.not_none(self._default_home)
-        read, filled, deferred, other, still, immortal, counted, taken, done = (self._cont() for _ in range(9))
-        empty = self._cont(cold=True) if (state.callee is None and self._fl is None) else miss
-        b.jmp(read)
-        b.block(read)
-        word = b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L, op='ldarl')
-        b.jnz(b.cmp('cnel', word, 0, ty=Ty.W), filled, empty)
-        if state.callee is None and self._fl is None:
-            # The word empty: the name was rebound since it filled (a global the program keeps assigning empties it each
-            # time). Filled again here - a call that runs no Python, but may wait for a dict's lock: the frame's stack
-            # in its slots first - and read again; a name the watcher will not take stays empty, and that is a leave.
-            b.block(empty, cold=True)
-            made = self._order_frame(state)
-            b.call(
-                self.helper('paal_global_watch_refill_in'),
-                [(Ty.L, b.copy(id(op.globals))), (Ty.L, b.copy(id(op.builtins))),
-                 (Ty.L, MirConst(id(op.global_name))), (Ty.L, MirConst(cell))],
-                ty=None)
-            for form in made:
-                b.sr_close(form)  # (the stack's machine numbers stay machine numbers)
-            b.jnz(b.cmp('cnel', b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L, op='ldarl'), 0, ty=Ty.W), read, miss)
-
-        b.block(filled)
-        kind = b.and_(word, 3)
-        b.jnz(b.cmp('cnel', kind, 3, ty=Ty.W), other, deferred)
-        b.block(deferred)
-        obj = b.sub(word, 3)
-        bits = b.load(b.add(obj, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub')
-        b.jnz(b.and_(bits, _OBJ.gc_bits_deferred, ty=Ty.W), still, miss)
-        b.block(still)
-        b.incref(obj)
-        b.store(obj, home, ty=Ty.L)
-        b.jmp(done)
-        b.block(other)
-        b.jnz(b.cmp('ceql', kind, 1, ty=Ty.W), immortal, counted)
-        b.block(immortal)
-        b.store(b.sub(word, 1), home, ty=Ty.L)
-        b.jmp(done)
-        b.block(counted)
-        ref = b.sr_try_new_compare(b.copy(cell + _WATCHED_WORD), word, strong=True)
-        b.jnz_nonnull(ref, taken, miss)
-        b.block(taken)
-        b.store(ref, home, ty=Ty.L)
-        b.jmp(done)
-        b.block(done)
-        return b.load(home, ty=Ty.L)
+        return fields.emit_read_global(self, op)
 
     def _store_local(self, op: StoreLocal) -> None:
         b = self._b
@@ -3339,266 +2130,10 @@ class Lowerer(Emitter):
             *,
             val_type: type | None = None,
     ) -> None:
-        """
-        Fast-path `Release` decref without flushing the frame: inline `sr_close_fast`, then (for statically-known
-        `float` values in compact functions) inline `PyFloatObject` freelist recycle, then `ll_close_sr_if_nofin`
-        for all other finalizer-free built-ins (including unknown-type floats via its own freelist fast path),
-        falling through to `slow` only if a destructor might run Python.
-        """
-
-        b = self._b
-        check_nofin = self._cont(cold=True)
-        b.jnz(b.sr_close_fast(ref), check_nofin, cont)
-        b.block(check_nofin, cold=True)
-        if self._is_compact and not self._fast and val_type is float:
-            # Direct MIR for `try_close_float_freelist_inline`: avoids `emit_inline`/`ast.parse` on every Release.
-            call_nofin = self._cont(cold=True)
-            (
-                chk_tid,
-                chk_loc,
-                chk_sh,
-                chk_tr,
-                chk_fl,
-                push_fl,
-            ) = (
-                self._cont(cold=True),
-                self._cont(cold=True),
-                self._cont(cold=True),
-                self._cont(cold=True),
-                self._cont(cold=True),
-                self._cont(cold=True),
-            )
-            obj = b.sr_as_obj_borrow(ref)
-            tp = b.load(b.add(obj, _OBJ.ob_type_offset), ty=Ty.L)
-            b.jnz(b.cmp('ceql', tp, _LL['float_type_addr'], ty=Ty.W), chk_tid, call_nofin)
-            b.block(chk_tid, cold=True)
-            otid = b.load(b.add(obj, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed')
-            b.jnz(b.cmp('ceql', otid, b.tid, ty=Ty.W), chk_loc, call_nofin)
-            b.block(chk_loc, cold=True)
-            loc = b.load_u32(b.add(obj, _OBJ.ob_ref_local_offset), atomic='relaxed')
-            b.jnz(b.cmp('ceqw', loc, 1, ty=Ty.W), chk_sh, call_nofin)
-            b.block(chk_sh, cold=True)
-            sh = b.load(b.add(obj, _OBJ.ob_ref_shared_offset), ty=Ty.L, op='ldarl')
-            b.jnz(b.cmp('ceql', sh, 0, ty=Ty.W), chk_tr, call_nofin)
-            b.block(chk_tr, cold=True)
-            tr = b.load(MirConst(_LL['ref_tracer_func_addr']), ty=Ty.L)
-            b.jnz(b.cmp('ceql', tr, 0, ty=Ty.W), chk_fl, call_nofin)
-            b.block(chk_fl, cold=True)
-            fl = b.add(self._tstate, _LL['tstate_freelists_floats_offset'])
-            sz = b.load(b.add(fl, _LL['freelist_size_offset']), ty=Ty.L)
-            b.jnz(b.cmp('cultl', sz, _LL['floats_maxfreelist'], ty=Ty.W), push_fl, call_nofin)
-            b.block(push_fl, cold=True)
-            b.store(MirConst(0), b.add(obj, _OBJ.ob_ref_local_offset), ty=Ty.W, atomic='relaxed')
-            b.store(b.load(fl, ty=Ty.L), obj, ty=Ty.L, atomic='relaxed')
-            b.store(obj, fl, ty=Ty.L)
-            b.store(b.add(sz, 1), b.add(fl, _LL['freelist_size_offset']), ty=Ty.L)
-            b.jmp(cont)
-            b.block(call_nofin, cold=True)
-        need_leave = check.not_none(b.call(
-            self.helper('ll_close_sr_if_nofin'),
-            [(Ty.L, ref), (Ty.L, self._tstate), (Ty.L, b.tid)],
-            ty=Ty.W,
-        ))
-        b.jnz(need_leave, slow, cont)
+        releases.emit_close_if_nofin(self, ref, slow, cont, val_type=val_type)
 
     def _release(self, op: Release, *, leave: bool) -> None:
-        # `leave`: for tests - the path that may run Python is always taken, and always ends in the interpreter
-        b = self._b
-        state = check.not_none(op.state)
-        if self._fl is not None:
-            ref = self._val(op.args[0])
-            slow = self._cont(cold=True)
-            cont = self._cont()
-            if leave or self.sides == self._force_side:
-                b.jmp(slow)
-            else:
-                self._emit_close_if_nofin(ref, slow, cont, val_type=op.args[0].type)
-
-            self.sides += 1
-            b.block(slow, cold=True)
-            self._fl.emit_resume_exit(
-                state,
-                offset=op.at.offset,
-                next_offset=state.instr.resume_offset,
-                pending_drop=ref,
-                extra_drops=[self._val(o) for o in op.args[1:]],
-            )
-            b.block(cont)
-            return
-
-        if state.callee is not None:
-            self._resuming.release_in_body(op, leave=leave)
-            return
-
-        ref = self._val(op.args[0])
-        if op.observed:
-            # the frame in order first, whatever the reference is to; then it is given up, and the code goes on
-            self._sync(state)
-            b.set_instr_ptr(op.at.offset)
-            b.sr_xclose(ref)
-            if leave:
-                self.emit_unlock_all_array_locks()
-                self._close_owned_vrs(state)
-                for v in state.drops:
-                    b.sr_xclose(self._val(v))
-                for other in op.args[1:]:
-                    b.sr_xclose(self._val(other))
-                b.set_instr_ptr(state.instr.resume_offset)
-                b.ret(DEOPT_SENTINEL)
-                b.block(self._cont())
-
-            return
-
-        if (
-                self._fast and
-                not leave and
-                self._force_side is None and
-                not self.deps.has_deps and
-                not state.pending and
-                not any(
-                    e.dup or
-                    type(e.value) in VIRTUAL_VALUE_OPS or
-                    (e.local is None and e.value.rep in (Rep.INT, Rep.FLOAT))
-                    for e in state.stack
-                )
-        ):
-            # First-tier compact release (3 MIR blocks instead of 7): sync frame, delegate no-finalizer
-            # decrefs (immortals, refcount > 1, ints/floats/strings/etc.) to `ll_close_sr_if_nofin`, and
-            # only close + check `frame->frame_obj` when a destructor might actually run Python (avoiding
-            # false deopts when `frame->frame_obj` was already materialized earlier, e.g. StopAsyncIteration).
-            self._sync(state)
-            b.set_instr_ptr(op.at.offset)
-            need = check.not_none(b.call(
-                self.helper('ll_close_sr_if_nofin'),
-                [(Ty.L, ref), (Ty.L, self._tstate), (Ty.L, b.tid)],
-                ty=Ty.W,
-            ))
-            slow = self._cont(cold=True)
-            cont = self._cont()
-            b.jnz(need, slow, cont)
-            b.block(slow, cold=True)
-            if self._use_deopt_vm:
-                self._deopt_emit.emit_framed_release_compact_slow(op, state, cont)
-            else:
-                left = self._cont(cold=True)
-                b.sr_xclose(ref)
-                frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
-                b.jnz_nonnull(frame_obj, left, cont)
-                b.block(left, cold=True)
-                self.emit_unlock_all_array_locks()
-                self.materialize_viter_slots(state)
-                for v in state.drops:
-                    b.sr_xclose(self._val(v))
-                for other in op.args[1:]:
-                    b.sr_xclose(self._val(other))
-                b.set_instr_ptr(state.instr.resume_offset)
-                b.ret(DEOPT_SENTINEL)
-            b.block(cont)
-            return
-
-        slow = self._cont(cold=True)
-        cont = self._cont()
-        if op.quiet:
-            if leave or self.sides == self._force_side:
-                b.jmp(slow)
-            else:
-                self._emit_close_if_nofin(ref, slow, cont, val_type=op.args[0].type)
-
-            self.sides += 1
-            b.block(slow, cold=True)
-            if self._use_deopt_vm:
-                self._deopt_emit.emit_framed_release_quiet(op, state)
-                b.block(cont)
-                return
-            self.emit_unlock_all_array_locks()
-            self._virt_cache = {}
-            try:
-                objects = self._flush(state)
-                for depth, entry in enumerate(state.stack):
-                    slot = self._nlp + depth
-                    if self._held.get(slot) == entry:
-                        continue
-                    self._store_viter_slot(slot, entry, self._frame_form(entry, objects))
-            finally:
-                self._virt_cache = None
-
-            self._set_sp(len(state.stack))
-            b.set_instr_ptr(op.at.offset)
-            self.materialize_viter_slots(state, sliced_only=True)
-            b.sr_xclose(ref)
-            self.materialize_viter_slots(state)
-            self._close_owned_vrs(state)
-            for v in state.drops:
-                b.sr_xclose(self._val(v))
-            for other in op.args[1:]:
-                b.sr_xclose(self._val(other))
-            b.set_instr_ptr(state.instr.resume_offset)
-            b.ret(DEOPT_SENTINEL)
-            b.block(cont)
-            return
-
-        if leave or self.sides == self._force_side:
-            b.jmp(slow)
-        else:
-            self._emit_close_if_nofin(ref, slow, cont, val_type=op.args[0].type)
-
-        self.sides += 1
-
-        # The reference may be the object's last: its deallocation can run Python, which finds the frame as the
-        # interpreter would have it - pending locals given their objects, the operand stack in its slots (a machine
-        # number as an object made for the occasion), the instruction the one being run.
-        b.block(slow, cold=True)
-        if self._use_deopt_vm:
-            self._deopt_emit.emit_framed_release_slow(op, state, cont, leave=leave)
-            b.block(cont)
-            return
-        self._virt_cache = {}
-        try:
-            objects = self._flush(state)
-            made: list[MirValue] = []
-            for depth, entry in enumerate(state.stack):
-                slot = self._nlp + depth
-                if self._held.get(slot) == entry:
-                    continue
-                form = self._frame_form(entry, objects)
-                b.store(form, self._slot(slot), ty=Ty.L)
-                if (
-                    entry.dup or
-                    type(entry.value) in VIRTUAL_VALUE_OPS or
-                    (entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT))
-                ):
-                    made.append(form)
-        finally:
-            self._virt_cache = None
-
-        self._set_sp(len(state.stack))
-        b.set_instr_ptr(op.at.offset)
-        left = self._cont(cold=True)
-        back = self._cont(cold=True)
-        b.sr_xclose(ref)
-        if leave:
-            b.jmp(left)
-        else:
-            # Python that ran can have written this frame's locals only through a frame object (docs/74)
-            frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
-            b.jnz_nonnull(frame_obj, left, back)
-
-        b.block(left, cold=True)
-        self.emit_unlock_all_array_locks()
-        self.materialize_viter_slots(state)
-        self._close_owned_vrs(state)
-        for v in state.drops:
-            b.sr_xclose(self._val(v))
-        for other in op.args[1:]:
-            b.sr_xclose(self._val(other))
-        b.set_instr_ptr(state.instr.resume_offset)
-        b.ret(DEOPT_SENTINEL)
-        b.block(back, cold=True)
-        self.emit_deps_cold_check(left)
-        for form in made:
-            b.sr_close(form)  # (the stack's machine numbers stay machine numbers)
-        b.jmp(cont)
-        b.block(cont)
+        releases.emit_release(self, op, leave=leave)
 
     def _generic(self, op: Generic) -> MirValue | None:
         instr = op.instr
@@ -3783,62 +2318,8 @@ class Lowerer(Emitter):
         finally:
             pop_inline_ast_cache(prev_ast_cache)
 
-    def _lower_body(self) -> Function:
+    def _alloc_viter_and_phi_homes(self, order: list[Block]) -> None:
         b = self._b
-        order = (
-            self._fl.active_order
-            if self._fl is not None else
-            self._graph.reachable()
-        )
-        total_ops = sum(len(blk.ops) for blk in order)
-        self._is_small = len(order) <= 24 and total_ops <= 250
-        self._is_compact = len(order) <= 220 and total_ops <= 900
-        b.block('start')
-        if self._header is not None:
-            b.comment(self._header)
-
-        if self._fl is not None:
-            self._fl.init_slots(order)
-        else:
-            self._lp = b.localsplus()
-            b.fn.meta['localsplus'] = self._lp
-            b.fn.meta['nlocalsplus'] = self._nlp
-
-        # the breaker word's version as the code is entered: what the checks after calls and on back-edges compare
-        # the word with (one compare for "something is pending, or the code is watched now")
-        self._entry_ivers = b.and_(
-            b.load(b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed'),
-            ~_OBJ.eval_events_mask)
-        # the count of trips round a loop to the next full periodic check (ops.BackEdge)
-        self._trips: Temp | None = None
-        if any(isinstance(op, BackEdge) for blk in order for op in blk.ops):
-            self._trips = b.alloc8(8)
-
-            # (1: the first back-edge of an invocation makes the full check - but not where an invocation is a
-            # generator's resumption, which comes through the runtime's own: docs/69)
-            root = self._graph.entry.term
-            resumed = isinstance(root, Dispatch) and bool(root.resumes)
-            b.store(PERIODIC_EVERY if resumed else 1, self._trips, ty=Ty.L)
-
-        if any(isinstance(blk.term, Send) for blk in order):
-            self._send_home = b.alloc8(8)
-
-        max_alock = max(
-            (op.lock_slot for blk in order for op in blk.ops if isinstance(op, ArrayBuf) and op.lock_slot >= 0),
-            default=-1,
-        )
-        if max_alock >= 0 and self.can_resolve_helper('PyMutex_Unlock'):
-            self._array_lock_count = max_alock + 1
-            self._array_lock_buf = b.alloc8(8 * self._array_lock_count)
-
-        max_acache = max(
-            (s for blk in order for op in blk.ops if isinstance(op, ArrayCacheLoad) for s, _, _, _ in op.specs),
-            default=-1,
-        )
-        if max_acache >= 0 and self.can_resolve_helper('ll_array_cache_load_batch'):
-            self._array_cache_count = max_acache + 1
-            self._array_cache_buf = b.alloc8(8 + 24 * self._array_cache_count)
-
         for block in order:
             for phi in block.phis:
                 self._homes[phi] = b.alloc8(8)
@@ -3873,6 +2354,8 @@ class Lowerer(Emitter):
                     self._vset_used[op] = b.alloc8(8)
                     self._vset_rem[op] = b.alloc8(8)
 
+    def _alloc_scratch_and_callee_homes(self, order: list[Block]) -> None:
+        b = self._b
         if any(
             (
                 isinstance(op, LoadField) and
@@ -3883,7 +2366,8 @@ class Lowerer(Emitter):
                 )
             ) or
             (isinstance(op, Leaf) and op.instr.opinfo.name == 'GET_AWAITABLE') or
-            isinstance(op, ReadGlobal) or op.MEETS
+            isinstance(op, ReadGlobal) or
+            op.MEETS
             for block in order
             for op in block.ops
         ):
@@ -3899,9 +2383,11 @@ class Lowerer(Emitter):
                 len(op.args)
                 for block in order
                 for op in block.ops
-                if isinstance(op, (VirtualTupleIter, ArrayCacheLoad))
-                or (isinstance(op, VirtualSeqIter) and op.unboxed_int)
-                or (isinstance(op, (StrConcat, BytesConcat)) and len(op.args) > 3)
+                if (
+                    isinstance(op, (VirtualTupleIter, ArrayCacheLoad)) or
+                    (isinstance(op, VirtualSeqIter) and op.unboxed_int) or
+                    (isinstance(op, (StrConcat, BytesConcat)) and len(op.args) > 3)
+                )
             ),
             default=0,
         )
@@ -3957,6 +2443,8 @@ class Lowerer(Emitter):
             self._resumed_home = b.alloc8(8)
             b.store(MirConst(0), self._resumed_home, ty=Ty.L)
 
+    def _emit_entry_guards_and_arrays(self) -> None:
+        b = self._b
         if self._fl is not None:
             self._fl.emit_prologue()
         else:
@@ -4007,19 +2495,8 @@ class Lowerer(Emitter):
                 b.store(0, b.add(sp, 8), ty=Ty.L)
                 b.store(0, b.add(sp, 16), ty=Ty.L)
 
-        entry_blk = (
-            self._fl.coro_start if self._fl is not None and self._fl.coro_start is not None else
-            order[0] if self._fl is not None else
-            self._graph.entry
-        )
-        b.jmp(self._label(entry_blk))
-
-        for block in order:
-            if self._check_abort is not None:
-                self._check_abort()
-            self._block(block)
-        b.in_loop = False
-
+    def _emit_cold_sections(self) -> None:
+        b = self._b
         done: set[int] = set()
         emitted = 0
 
@@ -4114,6 +2591,75 @@ class Lowerer(Emitter):
                 if isinstance(blk.term, ColdExit) and blk.term.ctx == DEOPT_TABLE_PLACEHOLDER:
                     blk.term = dc.replace(blk.term, ctx=tbl_addr)
 
+    def _lower_body(self) -> Function:
+        b = self._b
+        order = self._fl.active_order if self._fl is not None else self._graph.reachable()
+        total_ops = sum(len(blk.ops) for blk in order)
+        self._is_small = len(order) <= 24 and total_ops <= 250
+        self._is_compact = len(order) <= 220 and total_ops <= 900
+        b.block('start')
+        if self._header is not None:
+            b.comment(self._header)
+
+        if self._fl is not None:
+            self._fl.init_slots(order)
+        else:
+            self._lp = b.localsplus()
+            b.fn.meta['localsplus'] = self._lp
+            b.fn.meta['nlocalsplus'] = self._nlp
+
+        # the breaker word's version as the code is entered: what the checks after calls and on back-edges compare
+        # the word with (one compare for "something is pending, or the code is watched now")
+        self._entry_ivers = b.and_(
+            b.load(b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed'),
+            ~_OBJ.eval_events_mask)
+        # the count of trips round a loop to the next full periodic check (ops.BackEdge)
+        self._trips: Temp | None = None
+        if any(isinstance(op, BackEdge) for blk in order for op in blk.ops):
+            self._trips = b.alloc8(8)
+            # (1: the first back-edge of an invocation makes the full check - but not where an invocation is a
+            # generator's resumption, which comes through the runtime's own: docs/69)
+            root = self._graph.entry.term
+            resumed = isinstance(root, Dispatch) and bool(root.resumes)
+            b.store(PERIODIC_EVERY if resumed else 1, self._trips, ty=Ty.L)
+
+        if any(isinstance(blk.term, Send) for blk in order):
+            self._send_home = b.alloc8(8)
+
+        max_alock = max(
+            (op.lock_slot for blk in order for op in blk.ops if isinstance(op, ArrayBuf) and op.lock_slot >= 0),
+            default=-1,
+        )
+        if max_alock >= 0 and self.can_resolve_helper('PyMutex_Unlock'):
+            self._array_lock_count = max_alock + 1
+            self._array_lock_buf = b.alloc8(8 * self._array_lock_count)
+
+        max_acache = max(
+            (s for blk in order for op in blk.ops if isinstance(op, ArrayCacheLoad) for s, _, _, _ in op.specs),
+            default=-1,
+        )
+        if max_acache >= 0 and self.can_resolve_helper('ll_array_cache_load_batch'):
+            self._array_cache_count = max_acache + 1
+            self._array_cache_buf = b.alloc8(8 + 24 * self._array_cache_count)
+
+        self._alloc_viter_and_phi_homes(order)
+        self._alloc_scratch_and_callee_homes(order)
+        self._emit_entry_guards_and_arrays()
+
+        entry_blk = (
+            self._fl.coro_start if self._fl is not None and self._fl.coro_start is not None else
+            order[0] if self._fl is not None else
+            self._graph.entry
+        )
+        b.jmp(self._label(entry_blk))
+
+        for block in order:
+            if self._check_abort is not None:
+                self._check_abort()
+            self._block(block)
+        b.in_loop = False
+
+        self._emit_cold_sections()
         return b.fn
 
     def dispose(self) -> None:

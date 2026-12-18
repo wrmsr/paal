@@ -25,6 +25,7 @@ from .fusions import UseIndex as UseIndex
 from .fusions import find_sole_kill_index as find_sole_kill_index
 from .fusions import is_single_kill_op as is_single_kill_op
 from .fusions import remove_ops_in_order as remove_ops_in_order
+from .fusions import rewound_state as rewound_state
 from .fusions import run_fusions as run_fusions
 from .fusions import scan_graph_uses as scan_graph_uses
 from .fusions import scrub_drops_in_range as scrub_drops_in_range

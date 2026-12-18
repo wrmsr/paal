@@ -451,6 +451,78 @@ def build_graph(
     return graph
 
 
+def _lower_and_assemble_variant(
+        graph: Graph,
+        code: types.CodeType,
+        made: Inputs,
+        *,
+        helpers: SymbolTable,
+        suffix: str,
+        comments: bool,
+        direct_entries: bool,
+        arch: str,
+        inline_rc: ta.Literal['loops', 'hot'] | bool,
+        abort_cb: ta.Callable[[], None] | None,
+        coro_start: ta.Any = None,
+        unboxed_sig: int = 0,
+) -> tuple[bytes | None, ta.Any, list[tuple[_rt.RawWords, tuple[ta.Any, ...]]], int]:
+    tier = made.tier
+    lo = Lowerer(
+        graph,
+        code,
+        helpers=helpers,
+        name=sym_name(code, tier.kind) + suffix,
+        notes=bytecode_notes(code) if comments else None,
+        header=None,
+        site_plans=made.site_plans,
+        direct_entries=direct_entries,
+        use_deps=made.use_deps,
+        arch=arch,
+        frameless=True,
+        coro_start=coro_start,
+        unboxed_sig=unboxed_sig,
+        miss_store=made.miss_store,
+        callee_stores=made.callee_stores,
+        check_abort=abort_cb,
+        unboxed_sig_cache=made.unboxed_sig_cache,
+    )
+    try:
+        var_ir = lo.lower()
+    except UnsupportedError:
+        var_ir = None
+    finally:
+        var_cells = lo.body_cells
+        var_words = lo.words.detach()
+        var_deps = lo.deps if lo.deps.has_deps else None
+        var_deferred = list(lo.deferred_tuples)
+        lo.dispose()
+
+    if var_ir is None:
+        return None, (), [], 0
+
+    var_mir = legalize(var_ir, helpers, inline_refcounts=inline_rc)
+    var_smaps: dict[int, ta.Any] = {}
+    try:
+        var_machine: bytes | None = assemble(var_mir, arch, check_abort=abort_cb, stackmaps_out=var_smaps)
+    except QbeDieError:
+        var_machine = None
+    finally:
+        var_mir.dispose()
+        var_ir.dispose()
+
+    if var_machine is None:
+        return None, (), [], 0
+
+    deopt_bytes = 0
+    if lo.deopt_table.has_sites:
+        lo.deopt_table.patch_locs(var_smaps)
+        deopt_bytes = lo.deopt_table.table_bytes
+    var_deopt_rw = lo.deopt_table.keepalive
+    parts = [x for x in (var_cells, var_words, var_deps, var_deopt_rw) if x is not None]
+    keep: ta.Any = tuple(parts) if len(parts) > 1 else (parts[0] if parts else ())
+    return var_machine, keep, var_deferred, deopt_bytes
+
+
 def generate(
         code: types.CodeType,
         made: Inputs,
@@ -561,137 +633,49 @@ def generate(
         ub_keep: ta.Any = ()
         ub_wait_states: tuple[int, ...] = ()
 
-        if (
-                direct_entries and
-                tier.speculates and
-                force is None and
-                target is None and
-                len(normal_machine) <= 4 * FRAMELESS_MAX_MACHINE_BYTES and
-                (made.recording is None or not made.recording.only)
-        ):
+        allow_fast_variants = (
+            direct_entries and
+            tier.speculates and
+            force is None and
+            target is None and
+            (made.recording is None or not made.recording.only)
+        )
+        if allow_fast_variants and len(normal_machine) <= 4 * FRAMELESS_MAX_MACHINE_BYTES:
             ub_wait_states = unboxed_waiting_states(graph, code)
 
-        if (
-                direct_entries and
-                tier.speculates and
-                force is None and
-                target is None and
-                len(normal_machine) <= FRAMELESS_MAX_MACHINE_BYTES and
-                (made.recording is None or not made.recording.only)
-        ):
+        if allow_fast_variants and len(normal_machine) <= FRAMELESS_MAX_MACHINE_BYTES:
             fl_eligible = can_frameless(graph, code)
             if not fl_eligible:
                 coro_start = can_frameless_coro(graph, code)
             if not fl_eligible and coro_start is None:
                 fl_wait_states = frameless_waiting_states(graph, code)
             if fl_eligible or coro_start is not None:
-                fl_lowerer = Lowerer(
-                    graph,
-                    code,
-                    helpers=helpers,
-                    name=sym_name(code, tier.kind) + '_fl',
-                    notes=bytecode_notes(code) if comments else None,
-                    header=None,
-                    site_plans=site_plans,
-                    direct_entries=direct_entries,
-                    use_deps=made.use_deps,
-                    arch=tgt.arch,
-                    frameless=True,
-                    coro_start=coro_start,
-                    miss_store=made.miss_store,
-                    callee_stores=made.callee_stores,
-                    check_abort=abort_cb,
-                    unboxed_sig_cache=made.unboxed_sig_cache,
+                fl_machine, fl_keep, fl_deferred, fl_deopt_bytes = _lower_and_assemble_variant(
+                    graph, code, made, helpers=helpers, suffix='_fl', comments=comments,
+                    direct_entries=direct_entries, arch=tgt.arch, inline_rc=inline_rc,
+                    abort_cb=abort_cb, coro_start=coro_start,
                 )
-
-                try:
-                    fl_ir = fl_lowerer.lower()
-                except UnsupportedError:
-                    fl_ir = None
-                finally:
-                    fl_cells = fl_lowerer.body_cells
-                    fl_words = fl_lowerer.words.detach()
-                    fl_deps = fl_lowerer.deps if fl_lowerer.deps.has_deps else None
-                    fl_deferred_tuples = list(fl_lowerer.deferred_tuples)
-                    fl_lowerer.dispose()
-
-                if fl_ir is not None:
-                    fl_mir = legalize(fl_ir, helpers, inline_refcounts=inline_rc)
-                    fl_smaps: dict[int, ta.Any] = {}
-                    try:
-                        fl_machine = assemble(fl_mir, tgt.arch, check_abort=abort_cb, stackmaps_out=fl_smaps)
-                    except QbeDieError:
-                        fl_machine = None
-                    finally:
-                        fl_mir.dispose()
-                        fl_ir.dispose()
-                    if fl_machine is not None:
-                        if fl_lowerer.deopt_table.has_sites:
-                            fl_lowerer.deopt_table.patch_locs(fl_smaps)
-                            deopt_table_bytes += fl_lowerer.deopt_table.table_bytes
-                        fl_deopt_rw = fl_lowerer.deopt_table.keepalive
-                        fl_parts = [x for x in (fl_cells, fl_words, fl_deps, fl_deopt_rw) if x is not None]
-                        fl_keep = tuple(fl_parts) if len(fl_parts) > 1 else (fl_parts[0] if fl_parts else ())
-                        if fl_deferred_tuples:
-                            lowerer.deferred_tuples.extend(fl_deferred_tuples)
+                deopt_table_bytes += fl_deopt_bytes
+                if fl_deferred:
+                    lowerer.deferred_tuples.extend(fl_deferred)
 
                 if (
-                        fl_eligible and
-                        coro_start is None and
-                        fl_machine is not None and
-                        len(normal_machine) <= UNBOXED_MAX_MACHINE_BYTES
+                    fl_eligible and
+                    coro_start is None and
+                    fl_machine is not None and
+                    len(normal_machine) <= UNBOXED_MAX_MACHINE_BYTES and
+                    (cand_ub_sig := compute_unboxed_sig(graph, code)) != 0
                 ):
-                    cand_ub_sig = compute_unboxed_sig(graph, code)
-                    if cand_ub_sig != 0:
-                        ub_lowerer = Lowerer(
-                            graph,
-                            code,
-                            helpers=helpers,
-                            name=sym_name(code, tier.kind) + '_ub',
-                            notes=bytecode_notes(code) if comments else None,
-                            header=None,
-                            site_plans=site_plans,
-                            direct_entries=direct_entries,
-                            use_deps=made.use_deps,
-                            arch=tgt.arch,
-                            frameless=True,
-                            unboxed_sig=cand_ub_sig,
-                            miss_store=made.miss_store,
-                            callee_stores=made.callee_stores,
-                            check_abort=abort_cb,
-                            unboxed_sig_cache=made.unboxed_sig_cache,
-                        )
-                        try:
-                            ub_ir = ub_lowerer.lower()
-                        except UnsupportedError:
-                            ub_ir = None
-                        finally:
-                            ub_cells = ub_lowerer.body_cells
-                            ub_words = ub_lowerer.words.detach()
-                            ub_deps = ub_lowerer.deps if ub_lowerer.deps.has_deps else None
-                            ub_deferred_tuples = list(ub_lowerer.deferred_tuples)
-                            ub_lowerer.dispose()
-
-                        if ub_ir is not None:
-                            ub_mir = legalize(ub_ir, helpers, inline_refcounts=inline_rc)
-                            ub_smaps: dict[int, ta.Any] = {}
-                            try:
-                                ub_machine = assemble(ub_mir, tgt.arch, check_abort=abort_cb, stackmaps_out=ub_smaps)
-                            except QbeDieError:
-                                ub_machine = None
-                            finally:
-                                ub_mir.dispose()
-                                ub_ir.dispose()
-                            if ub_machine is not None:
-                                ub_sig = cand_ub_sig
-                                if ub_lowerer.deopt_table.has_sites:
-                                    ub_lowerer.deopt_table.patch_locs(ub_smaps)
-                                    deopt_table_bytes += ub_lowerer.deopt_table.table_bytes
-                                ub_deopt_rw = ub_lowerer.deopt_table.keepalive
-                                ub_parts = [x for x in (ub_cells, ub_words, ub_deps, ub_deopt_rw) if x is not None]
-                                ub_keep = tuple(ub_parts) if len(ub_parts) > 1 else (ub_parts[0] if ub_parts else ())
-                                if ub_deferred_tuples:
-                                    lowerer.deferred_tuples.extend(ub_deferred_tuples)
+                    ub_machine, ub_keep, ub_deferred, ub_deopt_bytes = _lower_and_assemble_variant(
+                        graph, code, made, helpers=helpers, suffix='_ub', comments=comments,
+                        direct_entries=direct_entries, arch=tgt.arch, inline_rc=inline_rc,
+                        abort_cb=abort_cb, unboxed_sig=cand_ub_sig,
+                    )
+                    if ub_machine is not None:
+                        ub_sig = cand_ub_sig
+                        deopt_table_bytes += ub_deopt_bytes
+                        if ub_deferred:
+                            lowerer.deferred_tuples.extend(ub_deferred)
 
         return Generated(
             normal_machine, graph, format_graph(graph) if with_text else '',
@@ -776,7 +760,8 @@ def warm_compiler(
                     )
                     from ..lowering.termrules import default_term_matcher as _default_term_matcher  # noqa: PLC0415
                     from ..lowering.termrules import default_viter_lower_matcher as _default_viter_lower_matcher  # noqa: E501, PLC0415
-                    from ..passes.escape.fusions import default_set_fusions as _default_set_fusions  # noqa: PLC0415
+                    from ..passes.escape.fusions import default_container_fusions as _default_container_fusions  # noqa: E501, PLC0415
+                    from ..passes.escape.fusions import default_tuple_splice_fusions as _default_tuple_splice_fusions  # noqa: E501, PLC0415
                     from ..passes.escape.pea.foldoprules import default_fold_op_matcher as _default_fold_op_matcher  # noqa: E501, PLC0415
                     from ..passes.escape.pea.steprules import default_pea_step_matcher as _default_pea_step_matcher  # noqa: E501, PLC0415
                     from ..passes.foldrules import default_fold_fusions as _default_fold_fusions  # noqa: PLC0415
@@ -822,7 +807,8 @@ def warm_compiler(
                     _default_mut_effect_matcher()
                     _default_quiet_effect_matcher()
                     _default_range_matcher()
-                    _default_set_fusions()
+                    _default_container_fusions()
+                    _default_tuple_splice_fusions()
                     _default_fold_op_matcher()
                     _default_pea_step_matcher()
                     codecs.lookup('ascii')
@@ -898,6 +884,212 @@ class CompileReport:
         return 0
 
 
+_BITOP_OPS = frozenset(('lshift', 'rshift', 'and', 'or', 'xor'))
+_ARITH_REPROF_OPS = frozenset({
+    0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26,
+})
+
+
+def _collect_leave_sites(
+        graph: Graph,
+) -> tuple[set[int], set[int], set[int], set[int], set[int]]:
+    """
+    Where the code can leave for the interpreter, by the instruction the interpreter then goes on from - which is
+    how the runtime counts a leave. Two kinds, told apart because what a storm at each asks for differs: a guard
+    that nothing took a frame object while Python ran (the answer is the lifter's `observed`), and everything
+    else - a typed instruction's guard, a plan under an instruction left as it is (the answer is that instruction
+    lifted as itself: `despecialize`).
+    """
+
+    frame_guards: set[int] = set()
+    site_leaves: set[int] = set()
+    int_binary_sites: set[int] = set()
+    bitop_int_sites: set[int] = set()
+    inline_attr_sites: set[int] = set()
+    for block in graph.reachable():
+        for op in block.ops:
+            if isinstance(op, Release) and op.quiet and not op.observed and op.state is not None:
+                site_leaves.add(op.state.instr.resume_offset)
+
+            elif isinstance(op, (GuardNoFrameObject, Release)):
+                # (a non-quiet Release's way out is the same question, asked after a finalizer ran)
+                frame_guards.add(check.not_none(op.state).instr.offset)
+
+            elif isinstance(op, Generic):
+                site_leaves.add(op.instr.offset)
+
+            elif op.state is not None:
+                site_leaves.add(op.state.instr.offset)
+                if isinstance(op, (IntBinary, IntUnary, UnboxInt)) and op.state.callee is None:
+                    int_binary_sites.add(op.state.instr.offset)
+                    if (
+                        (isinstance(op, IntUnary) and op.op == 'invert') or
+                        (isinstance(op, IntBinary) and op.op in _BITOP_OPS)
+                    ):
+                        bitop_int_sites.add(op.state.instr.offset)
+
+                elif (
+                    isinstance(op, (LoadField, GuardUnshadowed)) and
+                    op.valid_offset > 0 and
+                    not op.managed_dict
+                ):
+                    inline_attr_sites.add(op.state.instr.offset)
+
+        if isinstance(block.term, Leave) and block.term.state is not None:
+            if (
+                block.term.state.callee is not None or
+                block.term.state.instr.opinfo.name in (
+                    'POP_JUMP_IF_FALSE',
+                    'POP_JUMP_IF_TRUE',
+                    'POP_JUMP_IF_NONE',
+                    'POP_JUMP_IF_NOT_NONE',
+                )
+            ):
+                site_leaves.add(block.term.state.instr.offset)
+        elif isinstance(block.term, ForIter):
+            frame_guards.add(block.term.body_at.offset)
+            frame_guards.add(block.term.exhausted_at.offset)
+
+    return frame_guards, site_leaves, int_binary_sites, bitop_int_sites, inline_attr_sites
+
+
+def _collect_reprofilable_sites(graph: Graph, made: Inputs) -> tuple[int, ...]:
+    recv_probe = the(Receivers)
+    op_probe = the(OperandTypes)
+    callee_probe = the(Callees)
+
+    dynamic_callee_sites: set[int] = (
+        set(made.miss_store.offsets(Callees.name)) if made.miss_store is not None else set()
+    )
+    if made.miss_store is None:
+        for blk in graph.reachable():
+            for op in blk.ops:
+                if (
+                    isinstance(op, (GuardIs, GuardType)) and
+                    op.state is not None and
+                    op.state.callee is None and
+                    op.state.instr.opinfo.name in ('CALL', 'CALL_KW')
+                ):
+                    dynamic_callee_sites.add(op.state.instr.offset)
+
+    reprof: list[int] = []
+    for instr in graph.decoded.instrs:
+        if instr.offset in graph.despecialized:
+            continue
+
+        if (
+            instr.offset in dynamic_callee_sites and
+            instr.opinfo.name in ('CALL', 'CALL_KW') and
+            callee_probe.watches(instr) is not None
+        ):
+            reprof.append((instr.offset << 2) | 2)
+            continue
+
+        if instr.offset in graph.spliced:
+            continue
+
+        if recv_probe.watches(instr) is not None:
+            reprof.append(instr.offset << 2)
+
+        elif (
+            (
+                instr.opinfo.name == 'COMPARE_OP' or
+                (instr.opinfo.name == 'BINARY_OP' and instr.oparg in _ARITH_REPROF_OPS) or
+                instr.opinfo.name in ('STORE_SUBSCR', 'UNARY_INVERT', 'UNARY_NEGATIVE', 'GET_ITER')
+            ) and
+            op_probe.watches(instr) is not None
+        ):
+            reprof.append((instr.offset << 2) | 1)
+
+    reprof.sort()
+    return tuple(reprof) if reprof else ()
+
+
+def _pack_code_memory(gen: Generated) -> tuple[_rt.CodeMemory, int | None, int | None, int]:
+    fl_off: int | None = None
+    ub_off: int | None = None
+    total_sz = len(gen.machine)
+    if gen.frameless_machine is not None:
+        fl_off = -(-total_sz // 16) * 16
+        total_sz = fl_off + len(gen.frameless_machine)
+    if gen.unboxed_machine is not None:
+        ub_off = -(-total_sz // 16) * 16
+        total_sz = ub_off + len(gen.unboxed_machine)
+    mem = _rt.CodeMemory(total_sz)
+    mem.write(0, gen.machine)
+    if fl_off is not None and gen.frameless_machine is not None:
+        mem.write(fl_off, gen.frameless_machine)
+    if ub_off is not None and gen.unboxed_machine is not None:
+        mem.write(ub_off, gen.unboxed_machine)
+    mem.make_executable()
+    return mem, fl_off, ub_off, total_sz
+
+
+def _collect_pins(
+        graph: Graph,
+        deferred_tuples: tuple[tuple[ta.Any, tuple[ta.Any, ...]], ...],
+) -> tuple[tuple[ta.Any, ...], tuple[tuple[ta.Any, tuple[ta.Any, ...]], ...]]:
+    # Pin every `Const`/`ConstFloat` object embedded by raw address into native code: CPython's `code.replace()` can
+    # re-intern `co_consts` in place and drop an earlier float/const object that the code object used to hold.
+    # Skip compile-synthesized tuples (`synth_tuples`), which are materialized on the clean heap via `deferred_tuples`.
+    synth_tuples = graph.synth_tuples
+    seen_pins = {id(p) for p in graph.pins}
+    for blk in graph.blocks:
+        for op in blk.ops:
+            if (
+                isinstance(op, (Const, ConstFloat)) and
+                id(op.obj) not in seen_pins and
+                id(op.obj) not in synth_tuples
+            ):
+                seen_pins.add(id(op.obj))
+                graph.pins.append(op.obj)
+
+    pins: tuple[ta.Any, ...] = tuple(graph.pins) if graph.pins else ()
+    if deferred_tuples and not is_scratch_thread():
+        pins_list = list(pins)
+        for cell, items in deferred_tuples:
+            clean_t = tuple(x for x in items)
+            if type(cell) is _rt.RawWords:
+                cell.write_u64(0, id(clean_t))
+            else:
+                struct.pack_into('<Q', cell, 0, id(clean_t))
+            pins_list.append(cell)
+            pins_list.append(clean_t)
+        pins = tuple(pins_list)
+        deferred_tuples = ()
+    return pins, deferred_tuples
+
+
+def _build_compile_report(
+        code: types.CodeType,
+        gen: Generated,
+        tier: Tier,
+        *,
+        code_bytes: int,
+        frameless: bool,
+) -> CompileReport:
+    op_counts_d: dict[str, int] = {}
+    unchk_d: dict[str, int] = {}
+    for blk in gen.graph.reachable():
+        for op in blk.ops:
+            nm = type(op).__name__
+            op_counts_d[nm] = op_counts_d.get(nm, 0) + 1
+            if isinstance(op, IntBinary) and not op.checked:
+                unchk_d[op.op] = unchk_d.get(op.op, 0) + 1
+    return CompileReport(
+        qualname=code.co_qualname,
+        tier=tier.name,
+        kind=tier.kind,
+        code_bytes=code_bytes,
+        frameless=frameless,
+        leaves=gen.leaves,
+        generic=gen.generic,
+        op_counts=tuple(sorted(op_counts_d.items())),
+        unchecked_int_ops=tuple(sorted(unchk_d.items())),
+        graph_text=format_graph(gen.graph),
+    )
+
+
 def compile_code(
         code: types.CodeType,
         made: Inputs,
@@ -920,236 +1112,80 @@ def compile_code(
         check_stop=check_stop,
     )
 
-    # Where the code can leave for the interpreter, by the instruction the interpreter then goes on from - which is
-    # how the runtime counts a leave. Two kinds, told apart because what a storm at each asks for differs: a guard
-    # that nothing took a frame object while Python ran (the answer is the lifter's `observed`), and everything
-    # else - a typed instruction's guard, a plan under an instruction left as it is (the answer is that instruction
-    # lifted as itself: `despecialize`).
-    frame_guards: set[int] = set()
-    site_leaves: set[int] = set()
-    int_binary_sites: set[int] = set()
-    bitop_int_sites: set[int] = set()
-    inline_attr_sites: set[int] = set()
-    _bitop_ops = frozenset(('lshift', 'rshift', 'and', 'or', 'xor'))
-    for block in gen.graph.reachable():
-        for op in block.ops:
-            if isinstance(op, Release) and op.quiet and not op.observed and op.state is not None:
-                site_leaves.add(op.state.instr.resume_offset)
+    frame_guards, site_leaves, int_binary_sites, bitop_int_sites, inline_attr_sites = _collect_leave_sites(gen.graph)
+    mem, fl_off, ub_off, code_bytes = _pack_code_memory(gen)
+    reprofilable_sites = _collect_reprofilable_sites(gen.graph, made)
+    pins, deferred_tuples = _collect_pins(gen.graph, gen.deferred_tuples)
 
-            elif isinstance(op, (GuardNoFrameObject, Release)):
-                # (a non-quiet Release's way out is the same question, asked after a finalizer ran)
-                frame_guards.add(check.not_none(op.state).instr.offset)
+    if report_out is not None:
+        report_out.append(_build_compile_report(
+            code, gen, tier, code_bytes=code_bytes, frameless=fl_off is not None,
+        ))
 
-            elif isinstance(op, Generic):
-                site_leaves.add(op.instr.offset)
-
-            elif op.state is not None:
-                site_leaves.add(op.state.instr.offset)
-                if isinstance(op, (IntBinary, IntUnary, UnboxInt)) and op.state.callee is None:
-                    int_binary_sites.add(op.state.instr.offset)
-                    if (
-                            (isinstance(op, IntUnary) and op.op == 'invert') or
-                            (isinstance(op, IntBinary) and op.op in _bitop_ops)
-                    ):
-                        bitop_int_sites.add(op.state.instr.offset)
-
-                elif (
-                        isinstance(op, (LoadField, GuardUnshadowed)) and
-                        op.valid_offset > 0 and
-                        not op.managed_dict
-                ):
-                    inline_attr_sites.add(op.state.instr.offset)
-
-        if isinstance(block.term, Leave) and block.term.state is not None:
-            if (
-                    block.term.state.callee is not None or
-                    block.term.state.instr.opinfo.name in (
-                        'POP_JUMP_IF_FALSE',
-                        'POP_JUMP_IF_TRUE',
-                        'POP_JUMP_IF_NONE',
-                        'POP_JUMP_IF_NOT_NONE',
-                    )
-            ):
-                site_leaves.add(block.term.state.instr.offset)
-        elif isinstance(block.term, ForIter):
-            frame_guards.add(block.term.body_at.offset)
-            frame_guards.add(block.term.exhausted_at.offset)
-
-    fl_off: int | None = None
-    ub_off: int | None = None
-    total_sz = len(gen.machine)
-    if gen.frameless_machine is not None:
-        fl_off = -(-total_sz // 16) * 16
-        total_sz = fl_off + len(gen.frameless_machine)
-    if gen.unboxed_machine is not None:
-        ub_off = -(-total_sz // 16) * 16
-        total_sz = ub_off + len(gen.unboxed_machine)
-    mem = _rt.CodeMemory(total_sz)
-    mem.write(0, gen.machine)
-    if fl_off is not None and gen.frameless_machine is not None:
-        mem.write(fl_off, gen.frameless_machine)
-    if ub_off is not None and gen.unboxed_machine is not None:
-        mem.write(ub_off, gen.unboxed_machine)
-
-    mem.make_executable()
-    code_bytes = total_sz
     fl_code_bytes = len(gen.frameless_machine) if gen.frameless_machine is not None else 0
     ub_code_bytes = len(gen.unboxed_machine) if gen.unboxed_machine is not None else 0
-    typed_n = gen.typed
-    generic_n = gen.generic
-    leaves_n = gen.leaves
-    sides_n = gen.sides
+    ub_wait_states = gen.ub_wait_states
+    ub_wait_all = bool(ub_wait_states) and len(gen.machine) > FRAMELESS_MAX_MACHINE_BYTES
+    despecialized = tuple(sorted(gen.graph.despecialized)) if gen.graph.despecialized else ()
+    spliced_sites = tuple(sorted(gen.graph.spliced)) if gen.graph.spliced else ()
+    has_loop = any(b.loop for b in gen.graph.blocks)
+    held_back = gen.graph.held_back
+    observed = gen.graph.observed
+    typed_n, generic_n, leaves_n, sides_n = gen.typed, gen.generic, gen.leaves, gen.sides
     body_cells = gen.body_cells
     site_words = gen.site_words.detach()
     deps = gen.deps
-    fl_keep = gen.frameless_keepalive
-    ub_sig = gen.unboxed_sig
-    ub_keep = gen.unboxed_keepalive
-    deopt_table = gen.deopt_table
-    deopt_table_bytes = gen.deopt_table_bytes
-    held_back = gen.graph.held_back
-    has_loop = any(b.loop for b in gen.graph.blocks)
-    observed = gen.graph.observed
-    despecialized = tuple(sorted(gen.graph.despecialized)) if gen.graph.despecialized else ()
-    spliced_sites = tuple(sorted(gen.graph.spliced)) if gen.graph.spliced else ()
-    recv_probe = the(Receivers)
-    op_probe = the(OperandTypes)
-    callee_probe = the(Callees)
-    arith_ops = frozenset({0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26})
-
-    dynamic_callee_sites: set[int] = (
-        set(made.miss_store.offsets(Callees.name)) if made.miss_store is not None else set()
-    )
-    if made.miss_store is None:
-        for blk in gen.graph.reachable():
-            for op in blk.ops:
-                if (
-                        isinstance(op, (GuardIs, GuardType)) and
-                        op.state is not None and
-                        op.state.callee is None and
-                        op.state.instr.opinfo.name in ('CALL', 'CALL_KW')
-                ):
-                    dynamic_callee_sites.add(op.state.instr.offset)
-
-    reprof: list[int] = []
-    for instr in gen.graph.decoded.instrs:
-        if instr.offset in gen.graph.despecialized:
-            continue
-
-        if (
-                instr.offset in dynamic_callee_sites and
-                instr.opinfo.name in ('CALL', 'CALL_KW') and
-                callee_probe.watches(instr) is not None
-        ):
-            reprof.append((instr.offset << 2) | 2)
-            continue
-
-        if instr.offset in gen.graph.spliced:
-            continue
-
-        if recv_probe.watches(instr) is not None:
-            reprof.append(instr.offset << 2)
-
-        elif (
-                (instr.opinfo.name == 'COMPARE_OP' or
-                 (instr.opinfo.name == 'BINARY_OP' and instr.oparg in arith_ops) or
-                 instr.opinfo.name in ('STORE_SUBSCR', 'UNARY_INVERT', 'UNARY_NEGATIVE', 'GET_ITER')) and
-                op_probe.watches(instr) is not None
-        ):
-            reprof.append((instr.offset << 2) | 1)
-
-    # Pin every `Const`/`ConstFloat` object embedded by raw address into native code: CPython's `code.replace()` can
-    # re-intern `co_consts` in place and drop an earlier float/const object that the code object used to hold.
-    # Skip compile-synthesized tuples (`synth_tuples`), which are materialized on the clean heap via `deferred_tuples`.
-    synth_tuples = gen.graph.synth_tuples
-    seen_pins = {id(p) for p in gen.graph.pins}
-    for blk in gen.graph.blocks:
-        for op in blk.ops:
-            if isinstance(op, (Const, ConstFloat)) and id(op.obj) not in seen_pins and id(op.obj) not in synth_tuples:
-                seen_pins.add(id(op.obj))
-                gen.graph.pins.append(op.obj)
-
-    deferred_tuples = gen.deferred_tuples
+    fl_keep, ub_sig, ub_keep = gen.frameless_keepalive, gen.unboxed_sig, gen.unboxed_keepalive
     fl_wait_states = gen.fl_wait_states
-    ub_wait_states = gen.ub_wait_states
-    ub_wait_all = bool(ub_wait_states) and len(gen.machine) > FRAMELESS_MAX_MACHINE_BYTES
-    pins: tuple[ta.Any, ...] = tuple(gen.graph.pins) if gen.graph.pins else ()
-    if deferred_tuples and not is_scratch_thread():
-        pins_list = list(pins)
-        for cell, items in deferred_tuples:
-            clean_t = tuple(x for x in items)
-            if type(cell) is _rt.RawWords:
-                cell.write_u64(0, id(clean_t))
-            else:
-                struct.pack_into('<Q', cell, 0, id(clean_t))
-            pins_list.append(cell)
-            pins_list.append(clean_t)
-        pins = tuple(pins_list)
-        deferred_tuples = ()
-
-    if report_out is not None:
-        op_counts_d: dict[str, int] = {}
-        unchk_d: dict[str, int] = {}
-        for blk in gen.graph.reachable():
-            for op in blk.ops:
-                nm = type(op).__name__
-                op_counts_d[nm] = op_counts_d.get(nm, 0) + 1
-                if isinstance(op, IntBinary) and not op.checked:
-                    unchk_d[op.op] = unchk_d.get(op.op, 0) + 1
-        report_out.append(CompileReport(
-            qualname=code.co_qualname,
-            tier=tier.name,
-            kind=tier.kind,
-            code_bytes=code_bytes,
-            frameless=fl_off is not None,
-            leaves=leaves_n,
-            generic=generic_n,
-            op_counts=tuple(sorted(op_counts_d.items())),
-            unchecked_int_ops=tuple(sorted(unchk_d.items())),
-            graph_text=format_graph(gen.graph),
-        ))
+    deopt_table, deopt_table_bytes = gen.deopt_table, gen.deopt_table_bytes
 
     _dispose_graph(gen.graph)
     del gen
-    reprof.sort()
-    reprofilable_sites: tuple[int, ...] = tuple(reprof) if reprof else ()
 
-    md: dict[str, ta.Any] = {}
-    md['kind'] = tier.kind
-    md['tier'] = tier.name
-    # (the words its code writes are kept for as long as the code is, whoever made the compile)
-    md['records_into'] = made.recording.store if made.recording is not None else None
-    md['qualname'] = code.co_qualname
-    md['code_bytes'] = code_bytes
-    md['fl_code_bytes'] = fl_code_bytes
-    md['ub_code_bytes'] = ub_code_bytes
-    md['deopt_table_bytes'] = deopt_table_bytes
-    md['typed'] = typed_n
-    md['generic'] = generic_n
-    md['leaves'] = leaves_n
-    md['sides'] = sides_n
-    md['has_loop'] = has_loop
-    md['held_back'] = held_back
-    md['observed'] = observed
-    md['despecialized'] = despecialized
-    md['big_int_sites'] = tuple(sorted(made.big_ints)) if made.big_ints else ()
-    md['int_binary_sites'] = tuple(sorted(int_binary_sites)) if int_binary_sites else ()
-    md['bitop_int_sites'] = tuple(sorted(bitop_int_sites)) if bitop_int_sites else ()
-    md['managed_dict_sites'] = tuple(sorted(made.managed_dict)) if made.managed_dict else ()
-    md['inline_attr_sites'] = tuple(sorted(inline_attr_sites)) if inline_attr_sites else ()
-
-    # the sites spliced with ways out of their own; those whose ways out are no longer counted; and, in code
-    # made to count their executions, which it counts (docs/81)
-    md['spliced_sites'] = spliced_sites
-    md['quiet_sites'] = tuple(sorted(spliced.quiet)) if spliced.quiet else ()
-    counted_raw = made.recording.only.get(Executions.name, ()) if made.recording is not None else ()
-    md['counted_sites'] = tuple(sorted(counted_raw)) if counted_raw else ()
-    md['frame_guards'] = tuple(sorted(frame_guards)) if frame_guards else ()
-    md['site_leaves'] = tuple(sorted(site_leaves)) if site_leaves else ()
-    md['reprofilable_sites'] = reprofilable_sites
-    md['body_cells'] = body_cells
-    md['site_words'] = site_words
-    md['deps'] = deps
+    md: dict[str, ta.Any] = {
+        'kind': tier.kind,
+        'tier': tier.name,
+        # (the words its code writes are kept for as long as the code is, whoever made the compile)
+        'records_into': made.recording.store if made.recording is not None else None,
+        'qualname': code.co_qualname,
+        'code_bytes': code_bytes,
+        'fl_code_bytes': fl_code_bytes,
+        'ub_code_bytes': ub_code_bytes,
+        'deopt_table_bytes': deopt_table_bytes,
+        'typed': typed_n,
+        'generic': generic_n,
+        'leaves': leaves_n,
+        'sides': sides_n,
+        'has_loop': has_loop,
+        'held_back': held_back,
+        'observed': observed,
+        'despecialized': despecialized,
+        'big_int_sites': tuple(sorted(made.big_ints)) if made.big_ints else (),
+        'int_binary_sites': tuple(sorted(int_binary_sites)) if int_binary_sites else (),
+        'bitop_int_sites': tuple(sorted(bitop_int_sites)) if bitop_int_sites else (),
+        'managed_dict_sites': tuple(sorted(made.managed_dict)) if made.managed_dict else (),
+        'inline_attr_sites': tuple(sorted(inline_attr_sites)) if inline_attr_sites else (),
+        # the sites spliced with ways out of their own; those whose ways out are no longer counted; and, in code
+        # made to count their executions, which it counts (docs/81)
+        'spliced_sites': spliced_sites,
+        'quiet_sites': tuple(sorted(spliced.quiet)) if spliced.quiet else (),
+        'counted_sites': (
+            tuple(sorted(made.recording.only.get(Executions.name, ())))
+            if made.recording is not None else ()
+        ),
+        'frame_guards': tuple(sorted(frame_guards)) if frame_guards else (),
+        'site_leaves': tuple(sorted(site_leaves)) if site_leaves else (),
+        'reprofilable_sites': reprofilable_sites,
+        'body_cells': body_cells,
+        'site_words': site_words,
+        'deps': deps,
+        'pins': pins,
+        'frameless_offset': fl_off,
+        'frameless_keepalive': fl_keep,
+        'unboxed_offset': ub_off,
+        'unboxed_sig': ub_sig,
+        'unboxed_keepalive': ub_keep,
+    }
     if deopt_table is not None:
         md['deopt_table'] = deopt_table
     # (kept with the code: the plans, for a compile of the same made again; and what they bake by address)
@@ -1158,20 +1194,14 @@ def compile_code(
     else:
         cp = site_plans.calls
         has_plans = bool(
-            cp.known or cp.c or cp.builtin or cp.dunder or cp.records
-            or site_plans.watch_dicts or site_plans.keepalive,
+            cp.known or cp.c or cp.builtin or cp.dunder or cp.records or
+            site_plans.watch_dicts or site_plans.keepalive,
         )
         md['site_plans'] = site_plans if has_plans else NO_SITE_PLANS
-    md['pins'] = pins
     if deferred_tuples:
         md['deferred_tuples'] = deferred_tuples
-    md['frameless_offset'] = fl_off
-    md['frameless_keepalive'] = fl_keep
     if fl_wait_states:
         md['fl_wait_states'] = fl_wait_states
-    md['unboxed_offset'] = ub_off
-    md['unboxed_sig'] = ub_sig
-    md['unboxed_keepalive'] = ub_keep
     if ub_wait_states:
         md['ub_wait_states'] = ub_wait_states
         if ub_wait_all:

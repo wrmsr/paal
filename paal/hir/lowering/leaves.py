@@ -33,6 +33,7 @@ from ..ir.ops import Compare
 from ..ir.ops import Leaf
 from ..ir.ops import MakeContainer
 from ..ir.reps import Rep
+from ..ir.states import FrameState
 from .rules import Emitter
 from .rules import lowers
 
@@ -50,86 +51,77 @@ def _oparg(expr: OpargExpr, oparg: int) -> int:
     raise TypeError(expr)
 
 
-@lowers(Leaf)
-def _leaf(e: Emitter, op: Leaf) -> MirValue | None:
+def _leaf_get_awaitable(e: Emitter, op: Leaf, state: FrameState) -> MirValue:
     b = e.b
     instr = op.instr
-    state = check.not_none(op.state)
+    arg_sr = e.val(op.args[0])
+    arg_obj = e.obj(op.args[0])
+    depth = op.gives_up[0][1]
+    tp = b.load(b.add(arg_obj, _TYPE['ob_type_offset']), ty=Ty.L)
+    is_coro, fast, slow, ok_s, done = e.cont(), e.cont(), e.cont(cold=True), e.cont(cold=True), e.cont()
+    b.jnz(b.cmp('ceql', tp, _CORO_TYPE_ADDR, ty=Ty.W), is_coro, slow)
+    b.block(is_coro)
+    fstate = b.load(b.add(arg_obj, _GEN_FRAME_STATE_OFF), ty=Ty.W, op='loadub', atomic='relaxed')
+    b.jnz(b.cmp('ceqw', fstate, _FRAME_CREATED, ty=Ty.W), fast, slow)
+    b.block(fast)
+    b.store(b.sr_null(), e.stack_slot(depth), ty=Ty.L)
+    b.store(arg_sr, e.meet, ty=Ty.L)
+    b.jmp(done)
+    b.block(slow, cold=True)
+    made = e.call_out_aside(instr, state)
+    check.state(not made)
+    res_o = check.not_none(b.call(
+        e.helper('paal_get_awaitable'),
+        [(Ty.L, arg_obj), (Ty.W, MirConst(instr.oparg))],
+        ty=Ty.L,
+    ))
+    b.jnz_nonnull(res_o, ok_s, e.raised(instr, state))
+    b.block(ok_s, cold=True)
+    b.store(b.sr_null(), e.stack_slot(depth), ty=Ty.L)
+    b.sr_close(arg_sr)
+    b.store(b.sr_steal(res_o), e.meet, ty=Ty.L)
+    b.jmp(done)
+    b.block(done)
+    e.consumed(state, op.pops, popped=True)
+    return b.load(e.meet, ty=Ty.L)
 
-    # Fast inline path for `GET_AWAITABLE` on a freshly created coroutine (`PyCoro_CheckExact` && `gi_frame_state ==
-    # FRAME_CREATED`): ownership transfers directly with zero call, zero refcount traffic, and zero frame sync.
-    if (
-            instr.opinfo.name == 'GET_AWAITABLE' and
-            state.callee is None and
-            not state.pending and
-            not op.observed and
-            len(op.args) == 1 and
-            len(op.gives_up) == 1 and
-            op.gives_up[0][0] == 0 and
-            all(se.value.rep is Rep.REF for se in state.stack)
-    ):
-        arg_sr = e.val(op.args[0])
-        arg_obj = e.obj(op.args[0])
-        depth = op.gives_up[0][1]
-        tp = b.load(b.add(arg_obj, _TYPE['ob_type_offset']), ty=Ty.L)
-        is_coro, fast, slow, ok_s, done = e.cont(), e.cont(), e.cont(cold=True), e.cont(cold=True), e.cont()
-        b.jnz(b.cmp('ceql', tp, _CORO_TYPE_ADDR, ty=Ty.W), is_coro, slow)
-        b.block(is_coro)
-        fstate = b.load(b.add(arg_obj, _GEN_FRAME_STATE_OFF), ty=Ty.W, op='loadub', atomic='relaxed')
-        b.jnz(b.cmp('ceqw', fstate, _FRAME_CREATED, ty=Ty.W), fast, slow)
-        b.block(fast)
-        b.store(b.sr_null(), e.stack_slot(depth), ty=Ty.L)
-        b.store(arg_sr, e.meet, ty=Ty.L)
-        b.jmp(done)
-        b.block(slow, cold=True)
-        made = e.call_out_aside(instr, state)
-        check.state(not made)
-        res_o = check.not_none(b.call(
-            e.helper('paal_get_awaitable'),
-            [(Ty.L, arg_obj), (Ty.W, MirConst(instr.oparg))],
-            ty=Ty.L,
-        ))
-        b.jnz_nonnull(res_o, ok_s, e.raised(instr, state))
-        b.block(ok_s, cold=True)
-        b.store(b.sr_null(), e.stack_slot(depth), ty=Ty.L)
-        b.sr_close(arg_sr)
-        b.store(b.sr_steal(res_o), e.meet, ty=Ty.L)
-        b.jmp(done)
-        b.block(done)
-        e.consumed(state, op.pops, popped=True)
-        return b.load(e.meet, ty=Ty.L)
 
-    # 3.15 GET_ITER 0 (`_GET_ITER_TRAD` semantics): call PyObject_GetIter -> real iterator; 2nd slot is Null.
-    if instr.opinfo.name == 'GET_ITER':
-        e.call_out(instr, state)
-        error = e.raised(instr, state)
-        res_o = check.not_none(b.call(e.helper('PyObject_GetIter'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L))
-        ok = e.cont()
-        b.jnz_nonnull(res_o, ok, error)
-        b.block(ok)
-        ref = b.sr_steal(res_o)
-        if state.callee is None:
-            for at, depth in op.gives_up:
-                b.store(b.sr_null(), e.stack_slot(depth), ty=Ty.L)
-                b.sr_close(e.val(op.args[at]))
-            e.consumed(state, op.pops, popped=not op.observed)
-            if e.frameless is None and state.pending:
-                fo_ok, fo_leave = e.cont(), e.cont(cold=True)
-                frame_obj = b.load(b.add(e.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
-                b.jnz_nonnull(frame_obj, fo_leave, fo_ok)
-                b.block(fo_leave, cold=True)
-                e.emit_leave_after_op(instr, state, op.pops, (ref, b.sr_null()), taken=True)
-                b.block(fo_ok)
-            if op.observed:
-                base = len(state.stack) - op.pops
-                e.left(base, op, ref)
-                b.store(b.sr_null(), e.stack_slot(base + 1), ty=Ty.L)
-                e.set_sp(base + 2)
-            return ref
-
-        e.consumed(state, op.pops, popped=True)
+def _leaf_get_iter(e: Emitter, op: Leaf, state: FrameState) -> MirValue:
+    b = e.b
+    instr = op.instr
+    e.call_out(instr, state)
+    error = e.raised(instr, state)
+    res_o = check.not_none(b.call(e.helper('PyObject_GetIter'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L))
+    ok = e.cont()
+    b.jnz_nonnull(res_o, ok, error)
+    b.block(ok)
+    ref = b.sr_steal(res_o)
+    if state.callee is None:
+        for at, depth in op.gives_up:
+            b.store(b.sr_null(), e.stack_slot(depth), ty=Ty.L)
+            b.sr_close(e.val(op.args[at]))
+        e.consumed(state, op.pops, popped=not op.observed)
+        if e.frameless is None and state.pending:
+            fo_ok, fo_leave = e.cont(), e.cont(cold=True)
+            frame_obj = b.load(b.add(e.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+            b.jnz_nonnull(frame_obj, fo_leave, fo_ok)
+            b.block(fo_leave, cold=True)
+            e.emit_leave_after_op(instr, state, op.pops, (ref, b.sr_null()), taken=True)
+            b.block(fo_ok)
+        if op.observed:
+            base = len(state.stack) - op.pops
+            e.left(base, op, ref)
+            b.store(b.sr_null(), e.stack_slot(base + 1), ty=Ty.L)
+            e.set_sp(base + 2)
         return ref
 
+    e.consumed(state, op.pops, popped=True)
+    return ref
+
+
+def _leaf_exec_recipe(e: Emitter, op: Leaf, state: FrameState) -> MirValue | None:
+    b = e.b
+    instr = op.instr
     env: dict[str, MirValue] = {name: e.val(arg) for name, arg in zip(op.names, op.args, strict=True)}
     objects: dict[str, MirValue] = {name: e.obj(arg) for name, arg in zip(op.names, op.args, strict=True)}
     e.call_out(instr, state)
@@ -149,7 +141,6 @@ def _leaf(e: Emitter, op: Leaf) -> MirValue | None:
     def called(res: MirValue | None, out: str | None, may_error: bool) -> None:
         if out is not None and res is not None:
             env[out] = res
-
         if may_error:
             ok = e.cont()
             b.jnz_nonnull(check.not_none(res), ok, error)
@@ -199,6 +190,35 @@ def _leaf(e: Emitter, op: Leaf) -> MirValue | None:
         else:
             raise TypeError(intr)
 
+    return result
+
+
+@lowers(Leaf)
+def _leaf(e: Emitter, op: Leaf) -> MirValue | None:
+    b = e.b
+    instr = op.instr
+    state = check.not_none(op.state)
+
+    # Fast inline path for `GET_AWAITABLE` on a freshly created coroutine (`PyCoro_CheckExact` && `gi_frame_state ==
+    # FRAME_CREATED`): ownership transfers directly with zero call, zero refcount traffic, and zero frame sync.
+    if (
+        instr.opinfo.name == 'GET_AWAITABLE' and
+        state.callee is None and
+        not state.pending and
+        not op.observed and
+        len(op.args) == 1 and
+        len(op.gives_up) == 1 and
+        op.gives_up[0][0] == 0 and
+        all(se.value.rep is Rep.REF for se in state.stack)
+    ):
+        return _leaf_get_awaitable(e, op, state)
+
+    # 3.15 GET_ITER 0 (`_GET_ITER_TRAD` semantics): call PyObject_GetIter -> real iterator; 2nd slot is Null.
+    if instr.opinfo.name == 'GET_ITER':
+        return _leaf_get_iter(e, op, state)
+
+    result = _leaf_exec_recipe(e, op, state)
+
     # What the stack owned of what it took is given up, CPython's way (docs/42): the slot emptied, then the
     # reference closed - the frame is in order, and stays so for whatever a finalizer does. Inside a spliced body
     # the callee frame holds its own duped copies of the inputs, which its teardown closes.
@@ -246,6 +266,67 @@ _GEN_FRAME_STATE_OFF: int = _ENTRY['gen_frame_state_offset']
 _FRAME_CREATED: int = _ENTRY['frame_created']
 
 
+def _compare_identity_const(
+        e: Emitter,
+        op: Compare,
+        state: FrameState,
+        left: MirValue,
+        right: MirValue,
+) -> MirValue:
+    b = e.b
+    instr = op.instr
+    const_obj = right if op.identity_side == 1 else left
+    other = left if op.identity_side == 1 else right
+    eq_val = 1 if op.op == 2 else 0
+    ne_val = 1 - eq_val
+    is_fl = e.frameless is not None
+    same_lbl, check_tp, diff_lbl, done = e.cont(), e.cont(), e.cont(), e.cont()
+    slow = e.leave(state) if is_fl else e.cont(cold=True)
+    b.jnz(b.cmp('ceql', other, const_obj, ty=Ty.W), same_lbl, check_tp)
+    b.block(same_lbl)
+    b.store(MirConst(eq_val), e.meet_w, ty=Ty.W)
+    b.jmp(done)
+    b.block(check_tp)
+    tp = b.load(b.add(other, _TYPE['ob_type_offset']), ty=Ty.L)
+    rc = b.load(b.add(tp, _OBJ.tp_richcompare_offset), ty=Ty.L)
+    not_obj_rc = e.cont()
+    b.jnz(b.cmp('ceql', rc, _OBJ.object_richcompare_addr, ty=Ty.W), diff_lbl, not_obj_rc)
+    b.block(not_obj_rc)
+    for prim_addr in (id(str), id(int), id(float), id(bool)):
+        nxt = e.cont() if prim_addr != id(bool) else slow
+        b.jnz(b.cmp('ceql', tp, prim_addr, ty=Ty.W), diff_lbl, nxt)
+        if nxt is not slow:
+            b.block(nxt)
+
+    b.block(diff_lbl)
+    b.store(MirConst(ne_val), e.meet_w, ty=Ty.W)
+    b.jmp(done)
+    if not is_fl:
+        b.block(slow, cold=True)
+        made = e.call_out_aside(instr, state)
+        check.state(not made)
+        res_o = check.not_none(b.call(
+            e.helper('PyObject_RichCompare'),
+            [(Ty.L, left), (Ty.L, right), (Ty.W, MirConst(op.op))],
+            ty=Ty.L,
+        ))
+        ok_s = e.cont(cold=True)
+        b.jnz_nonnull(res_o, ok_s, e.raised(instr, state))
+        b.block(ok_s, cold=True)
+        truth = check.not_none(b.call(e.helper('PyObject_IsTrue'), [(Ty.L, res_o)], ty=Ty.W))
+        b.call(e.helper('Py_DecRef'), [(Ty.L, res_o)], ty=None)
+        good_s = e.cont(cold=True)
+        b.jnz(b.cmp('csltw', truth, 0, ty=Ty.W), e.raised(instr, state), good_s)
+        b.block(good_s, cold=True)
+        b.store(b.cmp('cnew', truth, 0, ty=Ty.W), e.meet_w, ty=Ty.W)
+        b.jmp(done)
+
+    b.block(done)
+    if not is_fl:
+        e.consumed(state, 2)
+    return b.cmp('cnew', b.load(e.meet_w, ty=Ty.W), 0, ty=Ty.W)
+
+
 @lowers(Compare)
 def _compare(e: Emitter, op: Compare) -> MirValue | None:
     b = e.b
@@ -253,65 +334,14 @@ def _compare(e: Emitter, op: Compare) -> MirValue | None:
     state = check.not_none(op.state)
     left, right = e.obj(op.args[0]), e.obj(op.args[1])
     if (
-            op.identity_side in (0, 1) and
-            op.as_bool and
-            op.op in (2, 3) and
-            op.rep is Rep.BOOL and
-            not op.observed and
-            state.callee is None
+        op.identity_side in (0, 1) and
+        op.as_bool and
+        op.op in (2, 3) and
+        op.rep is Rep.BOOL and
+        not op.observed and
+        state.callee is None
     ):
-        const_obj = right if op.identity_side == 1 else left
-        other = left if op.identity_side == 1 else right
-        eq_val = 1 if op.op == 2 else 0
-        ne_val = 1 - eq_val
-        is_fl = e.frameless is not None
-        same_lbl, check_tp, diff_lbl, done = (
-            e.cont(), e.cont(), e.cont(), e.cont(),
-        )
-        slow = e.leave(state) if is_fl else e.cont(cold=True)
-        b.jnz(b.cmp('ceql', other, const_obj, ty=Ty.W), same_lbl, check_tp)
-        b.block(same_lbl)
-        b.store(MirConst(eq_val), e.meet_w, ty=Ty.W)
-        b.jmp(done)
-        b.block(check_tp)
-        tp = b.load(b.add(other, _TYPE['ob_type_offset']), ty=Ty.L)
-        rc = b.load(b.add(tp, _OBJ.tp_richcompare_offset), ty=Ty.L)
-        not_obj_rc = e.cont()
-        b.jnz(b.cmp('ceql', rc, _OBJ.object_richcompare_addr, ty=Ty.W), diff_lbl, not_obj_rc)
-        b.block(not_obj_rc)
-        for prim_addr in (id(str), id(int), id(float), id(bool)):
-            nxt = e.cont() if prim_addr != id(bool) else slow
-            b.jnz(b.cmp('ceql', tp, prim_addr, ty=Ty.W), diff_lbl, nxt)
-            if nxt is not slow:
-                b.block(nxt)
-
-        b.block(diff_lbl)
-        b.store(MirConst(ne_val), e.meet_w, ty=Ty.W)
-        b.jmp(done)
-        if not is_fl:
-            b.block(slow, cold=True)
-            made = e.call_out_aside(instr, state)
-            check.state(not made)
-            res_o = check.not_none(b.call(
-                e.helper('PyObject_RichCompare'),
-                [(Ty.L, left), (Ty.L, right), (Ty.W, MirConst(op.op))],
-                ty=Ty.L,
-            ))
-            ok_s = e.cont(cold=True)
-            b.jnz_nonnull(res_o, ok_s, e.raised(instr, state))
-            b.block(ok_s, cold=True)
-            truth = check.not_none(b.call(e.helper('PyObject_IsTrue'), [(Ty.L, res_o)], ty=Ty.W))
-            b.call(e.helper('Py_DecRef'), [(Ty.L, res_o)], ty=None)
-            good_s = e.cont(cold=True)
-            b.jnz(b.cmp('csltw', truth, 0, ty=Ty.W), e.raised(instr, state), good_s)
-            b.block(good_s, cold=True)
-            b.store(b.cmp('cnew', truth, 0, ty=Ty.W), e.meet_w, ty=Ty.W)
-            b.jmp(done)
-
-        b.block(done)
-        if not is_fl:
-            e.consumed(state, 2)
-        return b.cmp('cnew', b.load(e.meet_w, ty=Ty.W), 0, ty=Ty.W)
+        return _compare_identity_const(e, op, state, left, right)
 
     e.call_out(instr, state)
     base = state.active_depth() - 2
@@ -329,7 +359,6 @@ def _compare(e: Emitter, op: Compare) -> MirValue | None:
                 if op.gives_up[k]:
                     b.store(b.sr_null(), e.stack_slot(base + k), ty=Ty.L)
                     b.sr_close(e.val(op.args[k]))
-
             e.set_sp(base)
         else:
             b.call(

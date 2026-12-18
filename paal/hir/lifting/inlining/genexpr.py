@@ -1,0 +1,932 @@
+"""Generator-expression fusion for `sum(...)`, `any(...)`, and `all(...)` over `range`/`list`/`tuple`."""
+import types
+import typing as ta
+
+from .... import _rt
+from ....bytecode.codeattrs import code_freevars
+from ....bytecode.decoding import Block as DecodedBlock
+from ....bytecode.decoding import DecodedCode
+from ....bytecode.decoding import DecodedInstr
+from ....bytecode.decoding import UnsupportedError
+from ....bytecode.decoding import decode
+from ....utils import check
+from ....utils import dataclasses as dc
+from ...ir.graphs import Block
+from ...ir.graphs import Branch
+from ...ir.graphs import Jump
+from ...ir.graphs import Leave
+from ...ir.ops import BackEdge
+from ...ir.ops import BoxBool
+from ...ir.ops import Call
+from ...ir.ops import Close
+from ...ir.ops import Const
+from ...ir.ops import ConstBool
+from ...ir.ops import ConstFloat
+from ...ir.ops import ConstInt
+from ...ir.ops import FloatBinary
+from ...ir.ops import FloatCompare
+from ...ir.ops import IntBinary
+from ...ir.ops import IntCompare
+from ...ir.ops import IsNone
+from ...ir.ops import IsTrue
+from ...ir.ops import Item
+from ...ir.ops import Length
+from ...ir.ops import Null
+from ...ir.ops import Truth
+from ...ir.ops import VirtualBoundMethod
+from ...ir.ops import VirtualEmptyDict
+from ...ir.ops import VirtualTuple
+from ...ir.reps import Rep
+from ...ir.states import FrameState
+from ...ir.values import Phi
+from ...ir.values import Value
+from ..errors import HirUnsupportedError
+from ..plans import NO_CALL_PLANS
+from ..tracking import UNBOUND
+from ..tracking import Entry
+from ..tracking import Inline
+from ..tracking import NotInlinedError
+from ..tracking import State
+from .common import COMPACT_LIMIT
+from .common import MAX_INLINE_INSTRS
+from .common import BodyArrival
+from .common import BodyJoin
+from .common import install_callee_env
+from .common import restore_lifter_outer
+from .common import rollback_lifter
+from .common import save_lifter_state
+from .splicing import lift_body_instr
+
+
+if ta.TYPE_CHECKING:
+    from ..lifter import Lifter
+
+
+##
+
+
+class _RetryFloatError(Exception):
+    pass
+
+
+@dc.dataclass(slots=True)
+class _GenexprPlan:
+    decoded: DecodedCode
+    for_lbl: str
+    body_lbl: str
+    body_order: list[DecodedBlock]
+    is_range: bool
+    seq_cls: type | None
+    need_guard_ver: int
+
+
+def _detect_genexpr_source(
+        lf: Lifter,
+        gen_code: types.CodeType,
+        get_iter_ins: DecodedInstr,
+        src_val: Value,
+) -> tuple[bool, type | None, int] | None:
+    is_range = (
+        isinstance(src_val, Call) and
+        len(src_val.args) in (3, 4, 5) and
+        isinstance(src_val.args[0], Const) and
+        src_val.args[0].obj is range and
+        isinstance(src_val.args[1], Null)
+    )
+    if is_range:
+        return True, None, 0
+
+    kt = lf.known_type(src_val)
+    if kt in (list, tuple):
+        return False, kt, 0
+
+    gen_prof = lf.profiles(gen_code) if lf.profiles is not None else None
+    seen_it = gen_prof.operand_types(get_iter_ins.offset) if gen_prof is not None else None
+    if seen_it and seen_it[0] in (list, tuple) and (ver := _rt.type_version(seen_it[0])):
+        return False, seen_it[0], ver
+    return None
+
+
+def _collect_genexpr_body(
+        by_lbl: dict[str, DecodedBlock],
+        for_lbl: str,
+        ex_lbl: str,
+        body_lbl: str,
+) -> list[DecodedBlock] | None:
+    seen_b: set[str] = {for_lbl, ex_lbl, body_lbl}
+    post_b: list[DecodedBlock] = []
+    dfs_b: list[tuple[DecodedBlock, int]] = [(by_lbl[body_lbl], 0)]
+    while dfs_b:
+        blk_b, si = dfs_b.pop()
+        last_b = blk_b.instrs[-1]
+        ctrl_b = last_b.opinfo.control
+        if ctrl_b == 'yield':
+            if last_b.opinfo.name != 'YIELD_VALUE' or last_b.oparg != 0 or len(blk_b.successors) != 1:
+                return None
+            cont_lbl = blk_b.successors[0]
+            cont_blk = by_lbl[cont_lbl]
+            # Continuation after YIELD_VALUE 0 must be [RESUME 5,] POP_TOP, JUMP_BACKWARD -> for_lbl.
+            cnames = [i.opinfo.name for i in cont_blk.instrs if i.opinfo.name != 'RESUME']
+            if cnames != ['POP_TOP', 'JUMP_BACKWARD'] or cont_blk.successors != (for_lbl,):
+                return None
+            post_b.append(blk_b)
+            continue
+
+        if ctrl_b not in ('next', 'jump', 'branch'):
+            return None
+
+        if si < len(blk_b.successors):
+            dfs_b.append((blk_b, si + 1))
+            nxt_lbl = blk_b.successors[si]
+            if nxt_lbl not in seen_b:
+                seen_b.add(nxt_lbl)
+                dfs_b.append((by_lbl[nxt_lbl], 0))
+        else:
+            post_b.append(blk_b)
+
+    post_b.reverse()
+    if sum(len(b.instrs) for b in post_b) > MAX_INLINE_INSTRS:
+        return None
+
+    for b_chk in post_b:
+        for i_chk in b_chk.instrs:
+            if i_chk.handler is not None:
+                h_blk = by_lbl.get(f'bb{i_chk.handler.target}')
+                if h_blk is None or not h_blk.instrs or h_blk.instrs[0].opinfo.name != 'CALL_INTRINSIC_1':
+                    return None
+
+    return post_b
+
+
+def _validate_genexpr_shape(lf: Lifter, gen_code: types.CodeType, src_val: Value) -> _GenexprPlan | None:
+    """
+    Decode and validate CPython 3.15 single-loop `<genexpr>` shape:
+      entry: [COPY_FREE_VARS?, LOAD_FAST[_BORROW] 0, GET_ITER 0, RETURN_GENERATOR]
+      prep:  [POP_TOP] -> for_lbl
+    """
+
+    try:
+        decoded = decode(gen_code, refuse_instrumented=True)
+    except UnsupportedError:
+        return None
+
+    by_lbl = {b.label: b for b in decoded.blocks}
+    ent = by_lbl[decoded.entry_label]
+    ent_ins = ent.instrs
+    if len(ent.successors) != 1:
+        return None
+    if len(ent_ins) == 4 and ent_ins[0].opinfo.name == 'COPY_FREE_VARS':
+        ent_tail = ent_ins[1:]
+    elif len(ent_ins) == 3:
+        ent_tail = ent_ins
+    else:
+        return None
+    if (
+        ent_tail[0].opinfo.name not in ('LOAD_FAST', 'LOAD_FAST_BORROW') or
+        ent_tail[0].oparg != 0 or
+        ent_tail[1].opinfo.name != 'GET_ITER' or
+        ent_tail[1].oparg != 0 or
+        ent_tail[2].opinfo.name != 'RETURN_GENERATOR'
+    ):
+        return None
+
+    prep = by_lbl[ent.successors[0]]
+    if not prep.instrs or prep.instrs[0].opinfo.name != 'POP_TOP' or len(prep.successors) != 1:
+        return None
+    for mid in prep.instrs[1:]:
+        if mid.opinfo.name not in ('COPY_FREE_VARS', 'RESUME'):
+            return None
+
+    src_info = _detect_genexpr_source(lf, gen_code, ent_tail[1], src_val)
+    if src_info is None:
+        return None
+    is_range, seq_cls, need_guard_ver = src_info
+
+    for_lbl = prep.successors[0]
+    for_blk = by_lbl[for_lbl]
+    if (
+        len(for_blk.instrs) != 1 or
+        for_blk.instrs[0].opinfo.name != 'FOR_ITER' or
+        len(for_blk.successors) != 2
+    ):
+        return None
+
+    ex_lbl, body_lbl = for_blk.successors
+    ex_blk = by_lbl[ex_lbl]
+    if not ex_blk.instrs or ex_blk.instrs[-1].opinfo.name != 'RETURN_VALUE':
+        return None
+
+    body_order = _collect_genexpr_body(by_lbl, for_lbl, ex_lbl, body_lbl)
+    if body_order is None:
+        return None
+
+    return _GenexprPlan(
+        decoded=decoded,
+        for_lbl=for_lbl,
+        body_lbl=body_lbl,
+        body_order=body_order,
+        is_range=is_range,
+        seq_cls=seq_cls,
+        need_guard_ver=need_guard_ver,
+    )
+
+
+##
+
+
+class _GenexprFuser:
+    """Short-lived collaborator that lowers one validated `<genexpr>` into an unboxed loop."""
+
+    __slots__ = (
+        '_acc_phi',
+        '_b_ctxs',
+        '_b_hir',
+        '_b_joins',
+        '_b_preds',
+        '_b_states',
+        '_branch_targets',
+        '_call0_ins',
+        '_call0_state',
+        '_cells',
+        '_gen_code',
+        '_latch_in',
+        '_lf',
+        '_plan',
+        '_reducer',
+        '_release_ins',
+        '_short_in',
+        '_src_val',
+        '_start_blk',
+        '_window',
+    )
+
+    def __init__(
+            self,
+            lf: Lifter,
+            plan: _GenexprPlan,
+            call0_ins: DecodedInstr,
+            release_ins: DecodedInstr,
+            reducer: object,
+            gen_code: types.CodeType,
+            cells: tuple[Value, ...] | None,
+            src_val: Value,
+            *,
+            window: int,
+            branch_targets: tuple[str, str] | None,
+    ) -> None:
+        self._lf = lf
+        self._plan = plan
+        self._call0_ins = call0_ins
+        self._release_ins = release_ins
+        self._reducer = reducer
+        self._gen_code = gen_code
+        self._cells = cells
+        self._src_val = src_val
+        self._window = window
+        self._branch_targets = branch_targets
+        self._start_blk = lf.cur
+        self._call0_state: FrameState | None = None
+        self._acc_phi: Phi | None = None
+        self._b_preds: dict[str, int] = {}
+        self._b_states: dict[str, State] = {}
+        self._b_ctxs: dict[str, Inline] = {}
+        self._b_joins: dict[str, BodyJoin] = {}
+        self._b_hir: dict[str, Block] = {}
+        self._latch_in: list[tuple[Block, Value | None]] = []
+        self._short_in: list[tuple[Block, bool]] = []
+
+    def _emit_bounds(self, call0_state: FrameState) -> tuple[Value, Value, int, Value]:
+        lf = self._lf
+        plan = self._plan
+        if plan.is_range:
+            r_call = ta.cast(Call, self._src_val)
+            rargs = r_call.args[2:]
+            if len(rargs) == 1:
+                start_v: Value = lf.emit_at(lf.arena.alloc(ConstInt, value=0))
+                stop_v: Value = lf.int_of(Entry(rargs[0]), call0_state)
+                return start_v, stop_v, 1, lf.emit_at(lf.arena.alloc(ConstInt, value=1))
+            if len(rargs) == 2:
+                start_v = lf.int_of(Entry(rargs[0]), call0_state)
+                stop_v = lf.int_of(Entry(rargs[1]), call0_state)
+                return start_v, stop_v, 1, lf.emit_at(lf.arena.alloc(ConstInt, value=1))
+
+            if not (isinstance(rargs[2], Const) and type(rargs[2].obj) is int and rargs[2].obj != 0):
+                raise NotInlinedError('non-constant range step')
+            step_const = rargs[2].obj
+            if not (-COMPACT_LIMIT < step_const < COMPACT_LIMIT):
+                raise NotInlinedError('big range step')
+            start_v = lf.int_of(Entry(rargs[0]), call0_state)
+            stop_v = lf.int_of(Entry(rargs[1]), call0_state)
+            step_v: Value = lf.emit_at(lf.arena.alloc(ConstInt, value=step_const))
+            return start_v, stop_v, step_const, step_v
+
+        seq_k = check.not_none(plan.seq_cls)
+        if plan.need_guard_ver:
+            lf.guard_type(self._src_val, seq_k, plan.need_guard_ver, call0_state)
+        start_v = lf.emit_at(lf.arena.alloc(ConstInt, value=0))
+        stop_v = lf.emit_at(lf.arena.alloc(Length, kind=seq_k, args=[self._src_val], state=call0_state))
+        step_v = lf.emit_at(lf.arena.alloc(ConstInt, value=1))
+        return start_v, stop_v, 1, step_v
+
+    def _emit_preheader(
+            self,
+            call0_state: FrameState,
+            sum_rep: Rep,
+    ) -> tuple[Value, Block, Phi, Block, Block]:
+        lf = self._lf
+        start_blk = self._start_blk
+        start_v, stop_v, step_const, step_v = self._emit_bounds(call0_state)
+
+        init_acc: Value | None = None
+        if self._reducer is sum:
+            init_acc = (
+                lf.emit_at(lf.arena.alloc(ConstFloat, obj=0.0))
+                if sum_rep is Rep.FLOAT else
+                lf.emit_at(lf.arena.alloc(ConstInt, value=0))
+            )
+
+        hdr = lf.graph.new_block('genexpr hdr')
+        hdr.loop = True
+        cmp_cond = 'lt' if step_const > 0 else 'gt'
+        if self._reducer is sum and sum_rep is Rep.FLOAT:
+            # `sum(float_expr for x in empty)` must return `int(0)`, not `0.0`: bail cleanly on empty.
+            non_empty = lf.emit_at(lf.arena.alloc(IntCompare, cond=cmp_cond, args=[start_v, stop_v]))
+            pre_hdr = lf.graph.new_block('genexpr pre')
+            pre_hdr.loop = start_blk.loop
+            pre_hdr.preds = [start_blk]
+            pre_hdr.term = lf.arena.alloc(Jump, target=hdr)
+            empty_bail = lf.graph.new_block('genexpr empty float')
+            empty_bail.loop = start_blk.loop
+            empty_bail.preds = [start_blk]
+            empty_bail.term = lf.arena.alloc(Leave, state=call0_state)
+            start_blk.term = lf.arena.alloc(Branch, cond=non_empty, then=pre_hdr, orelse=empty_bail)
+            hdr.preds = [pre_hdr]
+        else:
+            start_blk.term = lf.arena.alloc(Jump, target=hdr)
+            hdr.preds = [start_blk]
+
+        idx_phi = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=Rep.INT)))
+        idx_phi.incoming.append(start_v)
+        hdr.phis.append(idx_phi)
+
+        if self._reducer is sum:
+            acc_phi = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=sum_rep)))
+            acc_phi.incoming.append(check.not_none(init_acc))
+            hdr.phis.append(acc_phi)
+            self._acc_phi = acc_phi
+        else:
+            self._acc_phi = None
+
+        body_entry = lf.graph.new_block('genexpr body')
+        body_entry.loop = True
+        body_entry.preds = [hdr]
+        exhausted_blk = lf.graph.new_block('genexpr done')
+        exhausted_blk.loop = start_blk.loop
+        exhausted_blk.preds = [hdr]
+
+        cond_v = lf.emit_at(lf.arena.alloc(IntCompare, cond=cmp_cond, args=[idx_phi, stop_v]), block=hdr)
+        hdr.term = lf.arena.alloc(Branch, cond=cond_v, then=body_entry, orelse=exhausted_blk)
+        return step_v, hdr, idx_phi, body_entry, exhausted_blk
+
+    def _release_body_locals(self, blk_r: Block, st_r: State, ctx_r: Inline) -> None:
+        lf = self._lf
+        lf.cur, lf.state, lf.inline = blk_r, st_r, ctx_r
+        for v_d in ctx_r.deferred:
+            if not isinstance(v_d, (Const, Null, BoxBool)):
+                lf.emit_at(lf.arena.alloc(Close, args=[v_d]))
+        ctx_r.deferred.clear()
+        for li in sorted(ctx_r.owned_locals):
+            lv = st_r.locals[li]
+            if isinstance(lv, Value) and lv.rep is Rep.REF and not isinstance(lv, (Const, Null, BoxBool)):
+                lf.emit_at(lf.arena.alloc(Close, args=[lv]))
+        ctx_r.owned_locals.clear()
+
+    def _bool_of_entry(self, en: Entry) -> Value:
+        lf = self._lf
+        v = en.value
+        if v.rep is Rep.BOOL:
+            return v
+        if v.rep is Rep.INT:
+            z = lf.emit_at(lf.arena.alloc(ConstInt, value=0))
+            return lf.emit_at(lf.arena.alloc(IntCompare, cond='ne', args=[v, z]))
+        if v.rep is Rep.FLOAT:
+            z_f = lf.emit_at(lf.arena.alloc(ConstFloat, obj=0.0))
+            return lf.emit_at(lf.arena.alloc(FloatCompare, cond='ne', args=[v, z_f]))
+        if isinstance(v, Const) and type(v.obj) in (bool, int, float, str, type(None)):
+            return lf.emit_at(lf.arena.alloc(ConstBool, value=bool(v.obj)))
+        kt_y = lf.known_type(v)
+        if kt_y is bool:
+            return lf.emit_at(lf.arena.alloc(IsTrue, args=[v]))
+        if kt_y in (int, float, str, list, tuple, dict, set, bytes):
+            return lf.emit_at(lf.arena.alloc(Truth, kind=kt_y, args=[v]))
+        raise NotInlinedError('genexpr non-trivial truth')
+
+    def _send_edge(
+            self,
+            src_b: Block,
+            dst_lbl: str,
+            st_e: State,
+            ctx_e: Inline,
+            *,
+            from_branch: bool = False,
+    ) -> Block:
+        lf = self._lf
+        if dst_lbl == self._plan.for_lbl:
+            # Filter skip: release owned locals and jump to latch with unchanged accumulator
+            skip_b = lf.graph.new_block('gx_skip')
+            skip_b.loop = True
+            skip_b.preds = [src_b]
+            self._release_body_locals(skip_b, st_e, ctx_e)
+            self._latch_in.append((skip_b, self._acc_phi))
+            return skip_b
+
+        dst_h = self._b_hir[dst_lbl]
+        if self._b_preds.get(dst_lbl, 0) <= 1:
+            dst_h.preds.append(src_b)
+            self._b_states[dst_lbl] = st_e
+            self._b_ctxs[dst_lbl] = ctx_e
+            return dst_h
+
+        if from_branch:
+            edge_b = lf.graph.new_block('gx_edge')
+            edge_b.loop = True
+            edge_b.preds = [src_b]
+            edge_b.term = lf.arena.alloc(Jump, target=dst_h)
+            jn = self._b_joins.setdefault(dst_lbl, BodyJoin())
+            jn.arrivals.append(BodyArrival(edge_b, st_e, ctx_e))
+            dst_h.preds.append(edge_b)
+            return edge_b
+
+        jn = self._b_joins.setdefault(dst_lbl, BodyJoin())
+        jn.arrivals.append(BodyArrival(src_b, st_e, ctx_e))
+        dst_h.preds.append(src_b)
+        return dst_h
+
+    def _open_diamond(self, hb: Block, jn: BodyJoin) -> tuple[State, Inline]:
+        if len(jn.arrivals) == 1:
+            a0 = jn.arrivals[0]
+            return a0.state, a0.ctx
+
+        lf = self._lf
+        a0 = jn.arrivals[0]
+        if any(len(a.state.stack) != len(a0.state.stack) for a in jn.arrivals):
+            raise NotInlinedError('genexpr mismatched stack diamond')
+        st_cur = a0.state.copy()
+        ctx_cur = Inline(
+            check.not_none(self._call0_state),
+            0,
+            1,
+            func=None,
+            local_cells=self._cells,
+            in_loop=True,
+            resumed=None,
+            window=4,
+        )
+        ctx_cur.owned_locals = set().union(*(a.ctx.owned_locals for a in jn.arrivals))
+        ctx_cur.deferred = [v for a in jn.arrivals for v in a.ctx.deferred]
+        if ctx_cur.deferred:
+            raise NotInlinedError('genexpr deferred across diamond')
+
+        for si_k in range(len(st_cur.stack)):
+            reps_s = {a.state.stack[si_k].value.rep for a in jn.arrivals}
+            if len(reps_s) != 1 or any(a.state.stack[si_k].owned for a in jn.arrivals):
+                raise NotInlinedError('genexpr diamond stack phi')
+            phi_s = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=next(iter(reps_s)))))
+            phi_s.incoming.extend(a.state.stack[si_k].value for a in jn.arrivals)
+            hb.phis.append(phi_s)
+            st_cur.stack[si_k] = Entry(phi_s)
+
+        for li_k in range(len(st_cur.locals)):
+            vals_l = [a.state.locals[li_k] for a in jn.arrivals]
+            if all(v is vals_l[0] for v in vals_l):
+                continue
+            if not all(isinstance(v, Value) for v in vals_l):
+                raise NotInlinedError('genexpr diamond local unbound')
+            v_l = ta.cast(list[Value], vals_l)
+            reps_l = {v.rep for v in v_l}
+            if len(reps_l) != 1:
+                raise NotInlinedError('genexpr diamond local rep')
+            phi_l = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=next(iter(reps_l)))))
+            phi_l.incoming.extend(v_l)
+            hb.phis.append(phi_l)
+            st_cur.locals[li_k] = phi_l
+
+        return st_cur, ctx_cur
+
+    def _handle_branch(self, bb: DecodedBlock, last_b: DecodedInstr, ctx_cur: Inline) -> None:
+        lf = self._lf
+        taken_l, fall_l = bb.successors
+        bname = last_b.opinfo.name
+        if bname not in (
+            'POP_JUMP_IF_TRUE',
+            'POP_JUMP_IF_FALSE',
+            'POP_JUMP_IF_NONE',
+            'POP_JUMP_IF_NOT_NONE',
+        ):
+            raise NotInlinedError('genexpr unsupported branch')
+
+        top_b = lf.state.stack.pop()
+        if bname in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE'):
+            cond_b: Value = (
+                top_b.value if top_b.value.rep is Rep.BOOL else
+                lf.emit_at(lf.arena.alloc(IsTrue, args=[top_b.value]))
+            )
+            t_lbl, f_lbl = (taken_l, fall_l) if bname == 'POP_JUMP_IF_TRUE' else (fall_l, taken_l)
+        else:
+            if top_b.value.rep is not Rep.REF:
+                raise NotInlinedError('genexpr non-ref none branch')
+            cond_b = lf.emit_at(lf.arena.alloc(IsNone, args=[top_b.value]))
+            if top_b.owned:
+                lf.emit_at(lf.arena.alloc(Close, args=[top_b.value]))
+            t_lbl, f_lbl = (taken_l, fall_l) if bname == 'POP_JUMP_IF_NONE' else (fall_l, taken_l)
+
+        hb_now = lf.cur
+        ctx_f = Inline(
+            check.not_none(self._call0_state),
+            0,
+            1,
+            func=None,
+            local_cells=self._cells,
+            in_loop=True,
+            resumed=None,
+            window=4,
+            owned_locals=set(ctx_cur.owned_locals),
+            deferred=list(ctx_cur.deferred),
+        )
+        t_blk = self._send_edge(hb_now, t_lbl, lf.state.copy(), ctx_cur, from_branch=True)
+        f_blk = self._send_edge(hb_now, f_lbl, lf.state.copy(), ctx_f, from_branch=True)
+        hb_now.term = lf.arena.alloc(Branch, cond=cond_b, then=t_blk, orelse=f_blk)
+
+    def _handle_yield(self, ctx_cur: Inline, sum_rep: Rep, call0_state: FrameState) -> None:
+        lf = self._lf
+        if ctx_cur.ran_python or ctx_cur.done or ctx_cur.callouts > 0:
+            raise NotInlinedError('genexpr body not pure')
+        y_entry = lf.state.stack.pop()
+        hb_now = lf.cur
+        if self._reducer is sum:
+            if sum_rep is Rep.INT:
+                if y_entry.value.rep is Rep.FLOAT or lf.known_type(y_entry.value) is float:
+                    raise _RetryFloatError
+                yv = lf.int_of(y_entry, call0_state)
+                lf.release_number(y_entry)
+                acc_next: Value = lf.emit_at(lf.arena.alloc(
+                    IntBinary, op='add', args=[check.not_none(self._acc_phi), yv], state=call0_state,
+                ))
+            else:
+                yv = lf.float_of(y_entry, float, call0_state)
+                lf.release_number(y_entry)
+                acc_next = lf.emit_at(lf.arena.alloc(
+                    FloatBinary, op='add', args=[check.not_none(self._acc_phi), yv],
+                ))
+
+            self._release_body_locals(hb_now, lf.state, ctx_cur)
+            self._latch_in.append((hb_now, acc_next))
+            return
+
+        bcond = self._bool_of_entry(y_entry)
+        if (
+            y_entry.owned and
+            y_entry.value.rep is Rep.REF and
+            not isinstance(y_entry.value, (Const, Null, BoxBool))
+        ):
+            lf.emit_at(lf.arena.alloc(Close, args=[y_entry.value]))
+
+        self._release_body_locals(hb_now, lf.state, ctx_cur)
+        short_b = lf.graph.new_block('gx_short')
+        short_b.loop = self._start_blk.loop
+        short_b.preds = [hb_now]
+        cont_b = lf.graph.new_block('gx_cont')
+        cont_b.loop = True
+        cont_b.preds = [hb_now]
+        if self._reducer is any:
+            hb_now.term = lf.arena.alloc(Branch, cond=bcond, then=short_b, orelse=cont_b)
+            self._short_in.append((short_b, True))
+        else:
+            hb_now.term = lf.arena.alloc(Branch, cond=bcond, then=cont_b, orelse=short_b)
+            self._short_in.append((short_b, False))
+
+        self._latch_in.append((cont_b, None))
+
+    def _walk_body(
+            self,
+            call0_state: FrameState,
+            sum_rep: Rep,
+            inner_init: State,
+            ctx: Inline,
+            body_entry: Block,
+    ) -> None:
+        lf = self._lf
+        plan = self._plan
+        self._b_preds = {}
+        for bb in plan.body_order:
+            if bb.instrs[-1].opinfo.control == 'yield':
+                continue
+            for s_lbl in bb.successors:
+                if s_lbl != plan.for_lbl:
+                    self._b_preds[s_lbl] = self._b_preds.get(s_lbl, 0) + 1
+
+        self._b_states = {plan.body_lbl: inner_init}
+        self._b_ctxs = {plan.body_lbl: ctx}
+        self._b_joins = {}
+        self._b_hir = {plan.body_lbl: body_entry}
+        for bb in plan.body_order[1:]:
+            hb = lf.graph.new_block(f'gx_{bb.label}')
+            hb.loop = True
+            self._b_hir[bb.label] = hb
+
+        self._latch_in = []
+        self._short_in = []
+
+        for bb in plan.body_order:
+            hb = self._b_hir[bb.label]
+            if bb.label in self._b_joins:
+                jn = self._b_joins[bb.label]
+                if not jn.arrivals:
+                    continue
+                st_cur, ctx_cur = self._open_diamond(hb, jn)
+            elif bb.label in self._b_states:
+                st_cur, ctx_cur = self._b_states[bb.label], self._b_ctxs[bb.label]
+            else:
+                continue
+
+            lf.cur, lf.state, lf.inline = hb, st_cur, ctx_cur
+            for ins_b in bb.instrs[:-1]:
+                if not lift_body_instr(lf, ins_b):
+                    raise NotInlinedError('genexpr body instr left')
+
+            last_b = bb.instrs[-1]
+            ctrl_b = last_b.opinfo.control
+            if ctrl_b == 'next':
+                if not lift_body_instr(lf, last_b):
+                    raise NotInlinedError('genexpr body last left')
+                hb_now = lf.cur
+                hb_now.term = lf.arena.alloc(
+                    Jump, target=self._send_edge(hb_now, bb.successors[0], lf.state, ctx_cur),
+                )
+            elif ctrl_b == 'jump':
+                hb_now = lf.cur
+                hb_now.term = lf.arena.alloc(
+                    Jump, target=self._send_edge(hb_now, bb.successors[0], lf.state, ctx_cur),
+                )
+            elif ctrl_b == 'branch':
+                self._handle_branch(bb, last_b, ctx_cur)
+            elif ctrl_b == 'yield':
+                self._handle_yield(ctx_cur, sum_rep, call0_state)
+
+    def _emit_latch_and_join(
+            self,
+            call0_state: FrameState,
+            sum_rep: Rep,
+            hdr: Block,
+            idx_phi: Phi,
+            step_v: Value,
+            exhausted_blk: Block,
+    ) -> tuple[Block, Value]:
+        lf = self._lf
+        if not self._latch_in:
+            raise NotInlinedError('genexpr has no loop back-edge')
+
+        latch = lf.graph.new_block('genexpr latch')
+        latch.loop = True
+        latch.preds = [b_l for b_l, _ in self._latch_in]
+        for b_l, _ in self._latch_in:
+            b_l.term = lf.arena.alloc(Jump, target=latch)
+
+        if self._reducer is sum:
+            acc_phi_s = check.not_none(self._acc_phi)
+            if len(self._latch_in) == 1:
+                acc_latch: Value = check.not_none(self._latch_in[0][1])
+            else:
+                acc_lphi = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=sum_rep)))
+                acc_lphi.incoming.extend(check.not_none(v_a) for _, v_a in self._latch_in)
+                latch.phis.append(acc_lphi)
+                acc_latch = acc_lphi
+            acc_phi_s.incoming.append(acc_latch)
+
+        lf.cur, lf.inline = latch, None
+        idx_next = lf.emit_at(lf.arena.alloc(IntBinary, op='add', args=[idx_phi, step_v], state=call0_state))
+        lf.emit_at(lf.arena.alloc(BackEdge, instr=self._call0_ins, state=call0_state, deopt_on_pending=True))
+        idx_phi.incoming.append(idx_next)
+        hdr.preds.append(latch)
+        latch.term = lf.arena.alloc(Jump, target=hdr)
+
+        if self._branch_targets is not None:
+            res_val: Value = lf.emit_at(
+                lf.arena.alloc(ConstBool, value=(self._reducer is all)), block=exhausted_blk,
+            )
+            return exhausted_blk, res_val
+        if self._reducer is sum:
+            return exhausted_blk, check.not_none(self._acc_phi)
+        if not self._short_in:
+            res_val = lf.emit_at(lf.arena.alloc(ConstBool, value=(self._reducer is all)), block=exhausted_blk)
+            return exhausted_blk, res_val
+
+        done_blk = lf.graph.new_block('genexpr join')
+        done_blk.loop = self._start_blk.loop
+        ex_val = lf.emit_at(lf.arena.alloc(ConstBool, value=(self._reducer is all)), block=exhausted_blk)
+        exhausted_blk.term = lf.arena.alloc(Jump, target=done_blk)
+        done_blk.preds = [exhausted_blk]
+        res_phi = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=Rep.BOOL)))
+        res_phi.incoming.append(ex_val)
+        for sb, sval in self._short_in:
+            sv = lf.emit_at(lf.arena.alloc(ConstBool, value=sval), block=sb)
+            sb.term = lf.arena.alloc(Jump, target=done_blk)
+            done_blk.preds.append(sb)
+            res_phi.incoming.append(sv)
+        done_blk.phis.append(res_phi)
+        return done_blk, res_phi
+
+    def _finish_branch_target(self, caller: State, blk: Block, target_lbl: str) -> None:
+        lf = self._lf
+        after = caller.copy()
+        ops_win = after.stack[len(after.stack) - self._window:]
+        del after.stack[len(after.stack) - self._window:]
+        lf.cur, lf.state = blk, after
+        after.stack.append(Entry(lf.emit_at(lf.arena.alloc(Const, obj=None, type=type(None))), owned=False))
+        after.stack.append(Entry(lf.emit_at(lf.arena.alloc(Null)), owned=False))
+        lf.release_at(
+            self._release_ins,
+            [e.value for e in ops_win if e.owned and e.value.rep is Rep.REF],
+            then=lf._by_label[target_lbl].instrs[0],  # noqa: SLF001
+        )
+        target = lf._edge(lf.cur, target_lbl, after, two_way=False)  # noqa: SLF001
+        lf.cur.term = lf.arena.alloc(Jump, target=target)
+
+    def try_emit(self, sum_rep: Rep) -> bool:
+        lf = self._lf
+        snap = save_lifter_state(lf)
+        self._start_blk = snap.start
+        caller = lf.state.copy()
+        lf.state = caller
+        try:
+            call0_state = lf.frame_state(self._call0_ins)
+            self._call0_state = call0_state
+            step_v, hdr, idx_phi, body_entry, exhausted_blk = self._emit_preheader(call0_state, sum_rep)
+
+            lf.cur = body_entry
+            if self._plan.is_range:
+                elem_entry = Entry(idx_phi)
+            else:
+                seq_k = check.not_none(self._plan.seq_cls)
+                item_v = lf.emit_at(lf.arena.alloc(
+                    Item, kind=seq_k, args=[self._src_val, idx_phi], state=call0_state,
+                ))
+                elem_entry = Entry(item_v, owned=True)
+
+            ctx = Inline(
+                call0_state, 0, 1, func=None, local_cells=self._cells, in_loop=True, resumed=None, window=4,
+            )
+            inner_init = State(
+                [elem_entry],
+                [UNBOUND] * self._gen_code.co_nlocals,
+                dict(caller.ints),
+                dict(caller.floats),
+                dict(caller.types),
+            )
+            profile = lf.profiles(self._gen_code) if lf.profiles is not None else None
+            install_callee_env(lf, inner_init, self._gen_code, ctx, self._plan.decoded, profile, NO_CALL_PLANS)
+
+            self._walk_body(call0_state, sum_rep, inner_init, ctx, body_entry)
+            done_blk, res_val = self._emit_latch_and_join(
+                call0_state, sum_rep, hdr, idx_phi, step_v, exhausted_blk,
+            )
+        except _RetryFloatError:
+            rollback_lifter(lf, snap)
+            raise
+        except (NotInlinedError, HirUnsupportedError):
+            rollback_lifter(lf, snap)
+            return False
+
+        restore_lifter_outer(lf, snap)
+        lf.graph.pins.append(self._gen_code)
+        if self._branch_targets is not None:
+            ex_lbl_t, short_lbl_t = self._branch_targets
+            self._finish_branch_target(caller, exhausted_blk, ex_lbl_t)
+            if self._short_in:
+                if len(self._short_in) == 1:
+                    short_blk = self._short_in[0][0]
+                else:
+                    short_blk = lf.graph.new_block('genexpr short')
+                    short_blk.loop = self._start_blk.loop
+                    short_blk.preds = [sb for sb, _ in self._short_in]
+                    for sb, _ in self._short_in:
+                        sb.term = lf.arena.alloc(Jump, target=short_blk)
+                self._finish_branch_target(caller, short_blk, short_lbl_t)
+            return True
+
+        after = caller.copy()
+        operands = after.stack[len(after.stack) - self._window:]
+        del after.stack[len(after.stack) - self._window:]
+        after.stack.append(Entry(res_val))
+        lf.cur, lf.state = done_blk, after
+        lf.release_at(self._release_ins, [e.value for e in operands if e.owned and e.value.rep is Rep.REF])
+        return True
+
+
+def _fuse_genexpr_core(
+        lf: Lifter,
+        call0_ins: DecodedInstr,
+        release_ins: DecodedInstr,
+        reducer: object,
+        gen_code: types.CodeType,
+        cells: tuple[Value, ...] | None,
+        src_val: Value,
+        *,
+        window: int,
+        branch_targets: tuple[str, str] | None,
+) -> bool:
+    plan = _validate_genexpr_shape(lf, gen_code, src_val)
+    if plan is None:
+        return False
+
+    fuser = _GenexprFuser(
+        lf, plan, call0_ins, release_ins, reducer, gen_code, cells, src_val,
+        window=window, branch_targets=branch_targets,
+    )
+    try:
+        return fuser.try_emit(Rep.INT)
+    except _RetryFloatError:
+        return fuser.try_emit(Rep.FLOAT)
+
+
+##
+
+
+def try_fuse_any_all_genexpr(
+        lf: Lifter,
+        call0_ins: DecodedInstr,
+        reducer: object,
+        ex_lbl: str,
+        short_lbl: str,
+) -> bool:
+    """
+    Fuse CPython 3.15's bytecode-inlined `any(<genexpr>)` / `all(<genexpr>)` (`CALL 0 -> PUSH_NULL -> FOR_ITER ->
+    TO_BOOL -> POP_JUMP_IF_{TRUE|FALSE}`) directly into an unboxed loop over `range`/`list`/`tuple`, branching to
+    `short_lbl` on short-circuit or `ex_lbl` on exhaustion (each with `(Const(None), Null())` on top for
+    `POP_ITER`).
+    """
+
+    st = lf.state
+    if len(st.stack) < 2:
+        return False
+    fn_val = lf.settle(2)
+    ginfo = lf.local_genexpr(fn_val)
+    if ginfo is None or not lf.is_local_func_unescaped(fn_val):
+        return False
+    gen_code, cells = ginfo
+    if len(code_freevars(gen_code)) != (len(cells) if cells is not None else 0):
+        return False
+    src_val = st.stack[-1].value
+    if src_val.rep is not Rep.REF or isinstance(src_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+        return False
+    return _fuse_genexpr_core(
+        lf,
+        call0_ins,
+        call0_ins,
+        reducer,
+        gen_code,
+        cells,
+        src_val,
+        window=2,
+        branch_targets=(ex_lbl, short_lbl),
+    )
+
+
+def try_fuse_genexpr(lf: Lifter, call0_ins: DecodedInstr, call1_ins: DecodedInstr) -> bool:
+    """
+    Fuse `sum(expr for x in iterable)`, `any(...)`, and `all(...)` over a pure, single-loop generator
+    expression (`MAKE_FUNCTION <genexpr> -> <iterable> -> CALL 0 -> CALL 1`) into a direct unboxed loop with
+    zero `PyGenObject` allocation and zero generator resumptions.
+    """
+
+    if lf.inline is not None or lf.observed:
+        return False
+    st = lf.state
+    if len(st.stack) < 4:
+        return False
+    reducer_v = st.stack[-4].value
+    if not (isinstance(reducer_v, Const) and reducer_v.obj in (sum, any, all)):
+        return False
+    if not isinstance(st.stack[-3].value, Null):
+        return False
+    fn_val = lf.settle(2)
+    ginfo = lf.local_genexpr(fn_val)
+    if ginfo is None or not lf.is_local_func_unescaped(fn_val):
+        return False
+    gen_code, cells = ginfo
+    if len(code_freevars(gen_code)) != (len(cells) if cells is not None else 0):
+        return False
+    src_val = st.stack[-1].value
+    if src_val.rep is not Rep.REF or isinstance(src_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+        return False
+    return _fuse_genexpr_core(
+        lf,
+        call0_ins,
+        call1_ins,
+        reducer_v.obj,
+        gen_code,
+        cells,
+        src_val,
+        window=4,
+        branch_targets=None,
+    )

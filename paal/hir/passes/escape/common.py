@@ -573,23 +573,26 @@ def compute_rpo(graph: Graph) -> list[Block]:
     return post
 
 
+def doms(idom: ta.Mapping[Block, Block | None], a: Block, b: Block) -> bool:
+    """True iff `a` dominates `b` under immediate-dominator map `idom`."""
+
+    at: Block | None = b
+    while at is not None:
+        if at is a:
+            return True
+        at = idom.get(at)
+    return False
+
+
 def find_natural_loops(order: list[Block], idom: dict[Block, Block | None]) -> dict[Block, set[Block]]:
     """Return `{loop_header: set_of_blocks_in_loop}` for all natural loops in `order`."""
 
     idx_map = {b: i for i, b in enumerate(order)}
 
-    def _doms(a: Block, b: Block) -> bool:
-        at: Block | None = b
-        while at is not None:
-            if at is a:
-                return True
-            at = idom.get(at)
-        return False
-
     loops: dict[Block, set[Block]] = {}
     for b in order:
         for s in b.successors():
-            if s in idx_map and _doms(s, b):
+            if s in idx_map and doms(idom, s, b):
                 body = loops.setdefault(s, {s})
                 work = [b]
                 while work:

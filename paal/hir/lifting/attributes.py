@@ -723,6 +723,275 @@ class AttributeRules:
             state=state,
         ))
 
+    def _off_instance_method(
+            self,
+            instr: DecodedInstr,
+            owner: Entry,
+            name: str,
+            cls: type,
+            state: FrameState,
+            null: DecodedInstr | None,
+            skip_paired_null: bool,
+    ) -> bool:
+        lf = self._l
+        st = lf.state
+        # for a call: (what the type has, the owner) - the callable and its first argument, no bound method made
+        method = plan_method(cls, name)
+        if method is not None:
+            lf.guard_type(owner.value, cls, method.version, state)
+            if method.keys_version:
+                use_md = lf.use_managed_dict(instr, cls)
+                if use_md:
+                    lf.pin(name)
+                lf.emit(lf.arena.alloc(
+                    GuardUnshadowed,
+                    args=[owner.value],
+                    cls=cls,
+                    keys_version=method.keys_version,
+                    valid_offset=method.valid_offset,
+                    attr=name,
+                    managed_dict=use_md,
+                    state=state,
+                ))
+
+            lf.pin(method.member)
+            st.stack[-1] = Entry(lf.emit(lf.arena.alloc(
+                Const, obj=method.member, type=fixed_type(method.member),
+            )))
+            if method.bound_cls is not None:
+                lf.pin(method.bound_cls)
+                st.stack.append(Entry(lf.emit(lf.arena.alloc(
+                    Const, obj=method.bound_cls, type=fixed_type(method.bound_cls),
+                ))))
+                if owner.owned:
+                    lf.release(instr, [owner.value], then=lf.after(null) if null is not None else None)
+            else:
+                st.stack.append(owner)
+
+            if null is not None and skip_paired_null:
+                lf.skip(null)
+            return True
+
+        lazy = plan_method_behind_dict(cls, name)
+        if lazy is not None:
+            # (a type whose instances get a dict on first use - `io.StringIO`: the type's method, while the
+            # instance has none)
+            lf.guard_type(owner.value, cls, lazy.version, state)
+            lf.emit(lf.arena.alloc(GuardNoDict, args=[owner.value], offset=lazy.dict_offset, state=state))
+            lf.pin(lazy.member)
+            st.stack[-1] = Entry(lf.emit(lf.arena.alloc(Const, obj=lazy.member, type=fixed_type(lazy.member))))
+            st.stack.append(owner)
+            if null is not None and skip_paired_null:
+                lf.skip(null)
+            return True
+
+        return False
+
+    def _off_instance_property(
+            self,
+            instr: DecodedInstr,
+            owner: Entry,
+            cls: type,
+            prop: ta.Any,
+            state: FrameState,
+            method_form: bool,
+    ) -> bool:
+        lf = self._l
+        # a property: the getter's body, in place of the read (docs/79) - a call of the getter with the
+        # owner, which the read's one stack entry is
+        if not lf.can_call_out(instr):
+            return False
+        guard_prop = (
+            (prop.prop_obj, prop.prop_version, prop.fget_offset, prop.fget_valid_offset, prop.getter)
+            if prop.prop_obj is not None else None
+        )
+        if lf.splice(
+            instr, prop.getter, 1, 1,
+            guard_self=(owner.value, cls, prop.version), guard_prop=guard_prop,
+        ):
+            lf.pin(cls)
+            if method_form:
+                lf.state.stack.append(Entry(lf.emit(lf.arena.alloc(Null))))
+            return True
+
+        if prop.prop_obj is not None:
+            return False
+
+        # ... or, a body that is not spliced, the getter called - with the owner, which its stack entry is, and
+        # no detour through the descriptor (docs/82: CPython's LOAD_ATTR_PROPERTY). A getter of one parameter
+        # and nothing to bind, whose code has a state to be entered through.
+        # (the plain form only: in the method form a NULL goes on top of the result, which the frame does not
+        # have when what ran is asked after - that read stays the instruction it is)
+        code = prop.getter.__code__
+        entered = _rt.code_state_addr(code) if _one_parameter(code) and not method_form else 0
+        if not entered:
+            return False
+        lf.guard_type(owner.value, cls, prop.version, state)
+        lf.call_out()
+        st = lf.state
+        owner_entry = st.stack[-1]
+        then = lf.after(instr)
+        result = lf.emit(lf.arena.alloc(
+            CallGetter,
+            args=[owner_entry.value],
+            instr=instr,
+            func_addr=id(prop.getter),
+            state_addr=entered,
+            state=lf.frame_state(instr, next_instr=then),
+            observed=lf.observed,
+        ))
+        st.stack[-1] = Entry(result, owned=True)
+        for kept in (cls, prop.getter, code):
+            lf.pin(kept)
+
+        if lf.inline is not None:
+            if owner_entry.owned and owner_entry.value.rep is Rep.REF:
+                lf.release(instr, [owner_entry.value])
+        else:
+            lf.emit(lf.arena.alloc(CheckBreaker, instr=instr, state=lf.frame_state(then)))
+
+        lf.ran_python(then)
+        return True
+
+    def _off_instance_field(
+            self,
+            instr: DecodedInstr,
+            owner: Entry,
+            name: str,
+            cls: type,
+            field: FieldPlan,
+            state: FrameState,
+            method_form: bool,
+    ) -> bool:
+        lf = self._l
+        st = lf.state
+        # Non-data descriptor on the class (e.g. `@cached_property`, `@dispatch.method(instance_cache=True)`):
+        # on first access per instance the inline slot is NULL; call `PyObject_GetAttr` on a cold side path so
+        # fresh instances populate the cache without triggering deopt storms.
+        use_cold = (
+            field.has_default and
+            not field.fallback and
+            field.valid_offset > 0 and
+            field.tuple_index < 0 and
+            not lf.observed and
+            lf.inline is None and
+            not (type(field.default).__flags__ & _METHOD_DESCRIPTOR_FLAG)
+        )
+        value = self._field(
+            instr, owner.value, cls, name, field, state,
+            cold_attr=name if use_cold else '',
+            cold_method_form=method_form if use_cold else False,
+            cold_next_offset=lf.after(instr).resume_offset if use_cold else -1,
+        )
+        if (
+            lf.inline is not None and
+            isinstance(owner.value, Const) and
+            type(owner.value.obj) is cls and
+            not field.has_default
+        ):
+            try:
+                cur = object.__getattribute__(owner.value.obj, name)
+            except AttributeError:
+                cur = None
+
+            if (
+                cur is not None and
+                (
+                    is_definition(cur) or
+                    (
+                        not method_form and
+                        (nxt := lf.next_in_block(instr)) is not None and
+                        nxt.opinfo.name == 'LOAD_ATTR'
+                    )
+                )
+            ):
+                lf.emit(lf.arena.alloc(
+                    GuardIs,
+                    args=[value],
+                    obj=cur,
+                    state=dc.replace(state, drops=(*state.drops, value)),
+                ))
+                lf.pin(cur)
+                lf.emit(lf.arena.alloc(Close, args=[value]))
+                lf.inline.monomorphized = True
+                st.stack[-1] = Entry(lf.emit(lf.arena.alloc(Const, obj=cur, type=fixed_type(cur))))
+                if method_form:
+                    st.stack.append(Entry(lf.emit(lf.arena.alloc(Null))))
+                return True
+
+        if use_cold:
+            st.clear_types()
+        st.stack[-1] = Entry(value, owned=True)
+        if method_form:
+            st.stack.append(Entry(lf.emit(lf.arena.alloc(Null))))
+        if owner.owned:
+            lf.release(instr, [owner.value])
+        return True
+
+    def _off_instance_shared(
+            self,
+            instr: DecodedInstr,
+            owner: Entry,
+            name: str,
+            cls: type,
+            shared: ta.Any,
+            state: FrameState,
+            method_form: bool,
+    ) -> bool:
+        lf = self._l
+        st = lf.state
+        # a plain value the class has, which no instance has one of its own over: `self.LIMIT`, `self.Nested(...)`
+        lf.guard_type(owner.value, cls, shared.version, state)
+        lf.pin(shared.value)
+        if shared.value_version:
+            held = lf.emit(lf.arena.alloc(Const, obj=shared.value))
+            lf.emit(lf.arena.alloc(
+                GuardType, args=[held], cls=type(shared.value), version=shared.value_version, state=state,
+            ))
+            lf.pin(type(shared.value))
+
+        if shared.keys_version and lf.use_managed_dict(instr, cls):
+            # Materialized `__dict__` (`valid == 0`) may hold an instance value shadowing the class default:
+            # probe the managed dict via `ll_load_managed_dict` with `shared.value` as fallback (0 deopts!).
+            lf.pin(name)
+            lf.pin(cls)
+            got = lf.emit(lf.arena.alloc(
+                LoadField,
+                args=[owner.value],
+                offset=0,
+                valid_offset=shared.valid_offset,
+                attr=name,
+                managed_dict=True,
+                has_default=True,
+                default=shared.value,
+                keys_version=shared.keys_version,
+                cls=cls,
+                state=state,
+            ))
+            st.stack[-1] = Entry(got, owned=True)
+        else:
+            if shared.keys_version:
+                lf.emit(lf.arena.alloc(
+                    GuardUnshadowed,
+                    args=[owner.value],
+                    cls=cls,
+                    keys_version=shared.keys_version,
+                    valid_offset=shared.valid_offset,
+                    attr=name,
+                    managed_dict=False,
+                    state=state,
+                ))
+
+            st.stack[-1] = Entry(lf.emit(lf.arena.alloc(
+                Const, obj=shared.value, type=fixed_type(shared.value),
+            )))
+
+        if method_form:
+            st.stack.append(Entry(lf.emit(lf.arena.alloc(Null))))
+        if owner.owned:
+            lf.release(instr, [owner.value])
+        return True
+
     def _off_instance(
             self,
             instr: DecodedInstr,
@@ -744,188 +1013,25 @@ class AttributeRules:
             if ver:
                 lf.guard_type(owner.value, cls, ver, state)
                 lf.pin(cls)
-                st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(Const, obj=cls, type=fixed_type(cls))))
+                st.stack[-1] = Entry(lf.emit(lf.arena.alloc(Const, obj=cls, type=fixed_type(cls))))
                 if owner.owned:
                     lf.release(instr, [owner.value])
                 return True
 
-        if method_form or null is not None:
-            # for a call: (what the type has, the owner) - the callable and its first argument, no bound method made
-            method = plan_method(cls, name)
-            if method is not None:
-                lf.guard_type(owner.value, cls, method.version, state)
-                if method.keys_version:
-                    use_md = lf.use_managed_dict(instr, cls)
-                    if use_md:
-                        lf.pin(name)
-                    lf.emit(self._l.arena.alloc(
-                        GuardUnshadowed,
-                        args=[owner.value],
-                        cls=cls,
-                        keys_version=method.keys_version,
-                        valid_offset=method.valid_offset,
-                        attr=name,
-                        managed_dict=use_md,
-                        state=state,
-                    ))
-
-                lf.pin(method.member)
-                st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(
-                    Const, obj=method.member, type=fixed_type(method.member),
-                )))
-                if method.bound_cls is not None:
-                    lf.pin(method.bound_cls)
-                    st.stack.append(Entry(lf.emit(self._l.arena.alloc(
-                        Const, obj=method.bound_cls, type=fixed_type(method.bound_cls),
-                    ))))
-                    if owner.owned:
-                        lf.release(instr, [owner.value], then=lf.after(null) if null is not None else None)
-                else:
-                    st.stack.append(owner)
-
-                if null is not None and skip_paired_null:
-                    lf.skip(null)
-                return True
-
-            lazy = plan_method_behind_dict(cls, name)
-            if lazy is not None:
-                # (a type whose instances get a dict on first use - `io.StringIO`: the type's method, while the
-                # instance has none)
-                lf.guard_type(owner.value, cls, lazy.version, state)
-                lf.emit(self._l.arena.alloc(GuardNoDict, args=[owner.value], offset=lazy.dict_offset, state=state))
-                lf.pin(lazy.member)
-                st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(Const, obj=lazy.member, type=fixed_type(lazy.member))))
-                st.stack.append(owner)
-                if null is not None and skip_paired_null:
-                    lf.skip(null)
-                return True
-
-        prop = plan_property(cls, name)
-        if prop is not None:
-            # a property: the getter's body, in place of the read (docs/79) - a call of the getter with the
-            # owner, which the read's one stack entry is
-            if not lf.can_call_out(instr):
-                return False
-            guard_prop = (
-                (prop.prop_obj, prop.prop_version, prop.fget_offset, prop.fget_valid_offset, prop.getter)
-                if prop.prop_obj is not None else None
-            )
-            if lf.splice(
-                    instr, prop.getter, 1, 1,
-                    guard_self=(owner.value, cls, prop.version), guard_prop=guard_prop):
-                lf.pin(cls)
-                if method_form:
-                    lf.state.stack.append(Entry(lf.emit(self._l.arena.alloc(Null))))
-                return True
-
-            if prop.prop_obj is not None:
-                return False
-
-            # ... or, a body that is not spliced, the getter called - with the owner, which its stack entry is, and
-            # no detour through the descriptor (docs/82: CPython's LOAD_ATTR_PROPERTY). A getter of one parameter
-            # and nothing to bind, whose code has a state to be entered through.
-            # (the plain form only: in the method form a NULL goes on top of the result, which the frame does not
-            # have when what ran is asked after - that read stays the instruction it is)
-            code = prop.getter.__code__
-            entered = _rt.code_state_addr(code) if _one_parameter(code) and not method_form else 0
-            if not entered:
-                return False
-            lf.guard_type(owner.value, cls, prop.version, state)
-            lf.call_out()
-            st = lf.state
-            owner_entry = st.stack[-1]
-            then = lf.after(instr)
-            result = lf.emit(self._l.arena.alloc(
-                CallGetter,
-                args=[owner_entry.value],
-                instr=instr,
-                func_addr=id(prop.getter),
-                state_addr=entered,
-                state=lf.frame_state(instr, next_instr=then),
-                observed=lf.observed,
-            ))
-            st.stack[-1] = Entry(result, owned=True)
-            for kept in (cls, prop.getter, code):
-                lf.pin(kept)
-
-            if lf.inline is not None:
-                if owner_entry.owned and owner_entry.value.rep is Rep.REF:
-                    lf.release(instr, [owner_entry.value])
-            else:
-                lf.emit(self._l.arena.alloc(CheckBreaker, instr=instr, state=lf.frame_state(then)))
-
-            lf.ran_python(then)
+        if (method_form or null is not None) and self._off_instance_method(
+            instr, owner, name, cls, state, null, skip_paired_null,
+        ):
             return True
 
-        field = plan_field(cls, name)
-        if field is not None:
-            # Non-data descriptor on the class (e.g. `@cached_property`, `@dispatch.method(instance_cache=True)`):
-            # on first access per instance the inline slot is NULL; call `PyObject_GetAttr` on a cold side path so
-            # fresh instances populate the cache without triggering deopt storms.
-            use_cold = (
-                field.has_default and
-                not field.fallback and
-                field.valid_offset > 0 and
-                field.tuple_index < 0 and
-                not lf.observed and
-                lf.inline is None and
-                not (type(field.default).__flags__ & _METHOD_DESCRIPTOR_FLAG)
-            )
-            value = self._field(
-                instr, owner.value, cls, name, field, state,
-                cold_attr=name if use_cold else '',
-                cold_method_form=method_form if use_cold else False,
-                cold_next_offset=lf.after(instr).resume_offset if use_cold else -1,
-            )
-            if (
-                    lf.inline is not None and
-                    isinstance(owner.value, Const) and
-                    type(owner.value.obj) is cls and
-                    not field.has_default
-            ):
-                try:
-                    cur = object.__getattribute__(owner.value.obj, name)
-                except AttributeError:
-                    cur = None
+        if (prop := plan_property(cls, name)) is not None:
+            return self._off_instance_property(instr, owner, cls, prop, state, method_form)
 
-                if (
-                    cur is not None and
-                    (
-                        is_definition(cur) or
-                        (
-                            not method_form and
-                            (nxt := lf.next_in_block(instr)) is not None and
-                            nxt.opinfo.name == 'LOAD_ATTR'
-                        )
-                    )
-                ):
-                    lf.emit(self._l.arena.alloc(
-                        GuardIs,
-                        args=[value],
-                        obj=cur,
-                        state=dc.replace(state, drops=(*state.drops, value)),
-                    ))
-                    lf.pin(cur)
-                    lf.emit(self._l.arena.alloc(Close, args=[value]))
-                    lf.inline.monomorphized = True
-                    st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(Const, obj=cur, type=fixed_type(cur))))
-                    if method_form:
-                        st.stack.append(Entry(lf.emit(self._l.arena.alloc(Null))))
-                    return True
+        if (field := plan_field(cls, name)) is not None:
+            return self._off_instance_field(instr, owner, name, cls, field, state, method_form)
 
-            if use_cold:
-                st.clear_types()
-            st.stack[-1] = Entry(value, owned=True)
-            if method_form:
-                st.stack.append(Entry(lf.emit(self._l.arena.alloc(Null))))
-            if owner.owned:
-                lf.release(instr, [owner.value])
-            return True
-
-        getset = plan_getset(cls, name)
-        if getset is not None and not method_form:
+        if (getset := plan_getset(cls, name)) is not None and not method_form:
             lf.guard_type(owner.value, cls, getset.version, state)
-            got = lf.emit(self._l.arena.alloc(
+            got = lf.emit(lf.arena.alloc(
                 LoadGetSet,
                 args=[owner.value],
                 attr=name,
@@ -937,10 +1043,9 @@ class AttributeRules:
                 lf.release(instr, [owner.value])
             return True
 
-        member = plan_member(cls, name)
-        if member is not None and not method_form and null is None:
+        if (member := plan_member(cls, name)) is not None and not method_form and null is None:
             lf.guard_type(owner.value, cls, member.version, state)
-            got = lf.emit(self._l.arena.alloc(
+            got = lf.emit(lf.arena.alloc(
                 LoadMember,
                 args=[owner.value],
                 offset=member.offset,
@@ -957,59 +1062,8 @@ class AttributeRules:
                 lf.release(instr, [owner.value])
             return True
 
-        shared = plan_class_value(cls, name)
-        if shared is not None:
-            # a plain value the class has, which no instance has one of its own over: `self.LIMIT`, `self.Nested(...)`
-            lf.guard_type(owner.value, cls, shared.version, state)
-            lf.pin(shared.value)
-            if shared.value_version:
-                held = lf.emit(self._l.arena.alloc(Const, obj=shared.value))
-                lf.emit(self._l.arena.alloc(
-                    GuardType, args=[held], cls=type(shared.value), version=shared.value_version, state=state,
-                ))
-                lf.pin(type(shared.value))
-
-            if shared.keys_version and lf.use_managed_dict(instr, cls):
-                # Materialized `__dict__` (`valid == 0`) may hold an instance value shadowing the class default:
-                # probe the managed dict via `ll_load_managed_dict` with `shared.value` as fallback (0 deopts!).
-                lf.pin(name)
-                lf.pin(cls)
-                got = lf.emit(self._l.arena.alloc(
-                    LoadField,
-                    args=[owner.value],
-                    offset=0,
-                    valid_offset=shared.valid_offset,
-                    attr=name,
-                    managed_dict=True,
-                    has_default=True,
-                    default=shared.value,
-                    keys_version=shared.keys_version,
-                    cls=cls,
-                    state=state,
-                ))
-                st.stack[-1] = Entry(got, owned=True)
-            else:
-                if shared.keys_version:
-                    lf.emit(self._l.arena.alloc(
-                        GuardUnshadowed,
-                        args=[owner.value],
-                        cls=cls,
-                        keys_version=shared.keys_version,
-                        valid_offset=shared.valid_offset,
-                        attr=name,
-                        managed_dict=False,
-                        state=state,
-                    ))
-
-                st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(
-                    Const, obj=shared.value, type=fixed_type(shared.value),
-                )))
-
-            if method_form:
-                st.stack.append(Entry(lf.emit(self._l.arena.alloc(Null))))
-            if owner.owned:
-                lf.release(instr, [owner.value])
-            return True
+        if (shared := plan_class_value(cls, name)) is not None:
+            return self._off_instance_shared(instr, owner, name, cls, shared, state, method_form)
 
         if not method_form and null is None:
             method = plan_method(cls, name)
@@ -1019,7 +1073,7 @@ class AttributeRules:
                     use_md = lf.use_managed_dict(instr, cls)
                     if use_md:
                         lf.pin(name)
-                    lf.emit(self._l.arena.alloc(
+                    lf.emit(lf.arena.alloc(
                         GuardUnshadowed,
                         args=[owner.value],
                         cls=cls,
@@ -1033,13 +1087,13 @@ class AttributeRules:
                 lf.pin(method.member)
                 if method.bound_cls is not None:
                     lf.pin(method.bound_cls)
-                    recv: Value = lf.emit(self._l.arena.alloc(
+                    recv: Value = lf.emit(lf.arena.alloc(
                         Const, obj=method.bound_cls, type=fixed_type(method.bound_cls),
                     ))
                 else:
                     recv = owner.value
 
-                bm = lf.emit(self._l.arena.alloc(MakeBoundMethod, args=[recv], func=method.member))
+                bm = lf.emit(lf.arena.alloc(MakeBoundMethod, args=[recv], func=method.member))
                 st.stack[-1] = Entry(bm, owned=True)
                 if owner.owned:
                     lf.release(instr, [owner.value])

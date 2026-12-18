@@ -24,6 +24,7 @@ from .. import UseIndex
 from .. import find_sole_kill_index
 from .. import is_single_kill_op
 from .. import remove_ops_in_order
+from .. import rewound_state
 from .. import run_fusions
 from .. import scan_graph_uses
 from .. import scrub_drops_in_range
@@ -172,4 +173,23 @@ def test_fusion_ruleset_composition_and_run_fusions() -> None:
     assert not any(isinstance(o, Close) for o in b.ops)
     assert isinstance(b.term, Return)
     assert isinstance(b.term.value, BytesSliceToInt)
+
+    # Test UseIndex.transfer / merge_into / drop and rewound_state.
+    fused_op = b.term.value
+    uses = UseIndex([b])
+    assert uses.is_block_local(buf, b) is True
+    assert uses.is_block_local(fused_op, b) is False
+    uses.transfer(fused_op, sl)
+    assert sl in uses.phi_or_term_used
+    assert fused_op not in uses.phi_or_term_used
+    uses.merge_into(lo, sl, extra_block=b)
+    assert lo in uses.phi_or_term_used
+    assert sl not in uses.use_blocks
+    uses.drop(lo)
+    assert lo not in uses.use_blocks
+    assert lo not in uses.phi_or_term_used
+
+    assert rewound_state(st, ()) is st
+    st2 = rewound_state(st, (buf, lo))
+    assert st2.drops == (buf, lo)
     g.dispose()

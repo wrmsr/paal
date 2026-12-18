@@ -61,6 +61,41 @@ class UseIndex:
         blks = self.use_blocks.pop(old, None)
         if blks is not None:
             self.use_blocks[new] = blks
+        if old in self.phi_or_term_used:
+            self.phi_or_term_used.discard(old)
+            self.phi_or_term_used.add(new)
+
+    def drop(self, v: Value) -> None:
+        self.use_blocks.pop(v, None)
+        self.phi_or_term_used.discard(v)
+
+    def merge_into(self, dst: Value, src: Value, *, extra_block: Block | None = None) -> None:
+        merged = set(self.use_blocks.pop(src, ()))
+        if extra_block is not None:
+            merged.add(extra_block)
+        existing = self.use_blocks.get(dst)
+        if existing is not None:
+            existing.update(merged)
+        elif merged:
+            self.use_blocks[dst] = merged
+        if src in self.phi_or_term_used:
+            self.phi_or_term_used.discard(src)
+            self.phi_or_term_used.add(dst)
+
+
+def rewound_state(base: FrameState, extra_drops: ta.Sequence[Value]) -> FrameState:
+    """Return `base` with `extra_drops` appended to `base.drops` (or `base` unchanged when empty)."""
+
+    if not extra_drops:
+        return base
+    return FrameState(
+        base.instr,
+        base.stack,
+        base.pending,
+        base.live,
+        (*base.drops, *extra_drops),
+        base.callee,
+    )
 
 
 def is_single_kill_op(op: Op, val: Value) -> bool:

@@ -179,6 +179,661 @@ def has_direct_entry(code: types.CodeType) -> bool:
     )
 
 
+class _DirectEntryBuilder:
+    """Short-lived MIR builder for one direct-entry stub (`known`, `found`, `bound`, or `vec`)."""
+
+    def __init__(self, helpers: ta.Mapping[str, int], mode: str) -> None:
+        self.helpers = helpers
+        self.lay = layout()
+        self.obj = object_layout()
+        self.mode = mode
+        self.found = mode == 'found'
+        self.bound = mode == 'bound'
+        self.vec = mode == 'vec'
+        stub_name = {'known': CALL_KNOWN, 'found': CALL_FOUND, 'bound': CALL_BOUND, 'vec': CALL_VEC}[mode]
+        names = (
+            ['tstate', 'caller', 'window', 'oparg', 'tid']
+            if (self.found or self.vec) else
+            ['tstate', 'caller', 'window', 'oparg', 'state', 'tid']
+        )
+        self.b = FunctionBuilder(stub_name, ret=Ty.L, params=[(Ty.L, n) for n in names])
+        self.params = {n: self.b.param(n) for n in names}
+        self.tstate = self.params['tstate']
+        self.caller = self.params['caller']
+        self.window = self.params['window']
+        self.tid = self.params['tid']
+        self._count = 0
+
+        self.b.block('start')
+        self.here = self.b.alloc8(8)  # a word of this code's own machine frame: where the machine stack has got to
+        self.bytecode_home = self.b.alloc8(8)
+        self.cursor = self.b.alloc8(8)  # (the loops over the arguments and the locals: where each has got to)
+        self.func_home: ta.Any = None
+        self.self_home: ta.Any = None
+        self.defaults_home: ta.Any = None
+        self.first_def_home: ta.Any = None
+        self.given_bytes_home: ta.Any = None
+        self.fl_res_home: ta.Any = None
+        self.fl_first_home: ta.Any = None
+        self.fl_rest_home: ta.Any = None
+        self.src_args_home: ta.Any = None
+        self.dst_base_home: ta.Any = None
+        self.loop_bytes_home: ta.Any = None
+
+        if self.found or self.vec:
+            self.func_home = self.b.alloc8(8)
+            self.self_home = self.b.alloc8(8)
+            self.defaults_home = self.b.alloc8(8)
+            self.first_def_home = self.b.alloc8(8)
+            self.given_bytes_home = self.b.alloc8(8)
+            self.fl_res_home = self.b.alloc8(8)
+            self.fl_first_home = self.b.alloc8(8)
+            self.fl_rest_home = self.b.alloc8(8)
+
+        if self.bound:
+            self.fl_res_home = self.b.alloc8(8)
+
+        if self.found:
+            self.src_args_home = self.b.alloc8(8)
+            self.dst_base_home = self.b.alloc8(8)
+            self.loop_bytes_home = self.b.alloc8(8)
+
+    def _must(self, flag: ta.Any) -> None:
+        """Go on where `flag` is set; where it is not the call is the runtime's (nothing has been touched yet)."""
+
+        self._count += 1
+        on = f'ok{self._count}'
+        self.b.jnz(flag, on, 'not_taken')
+        self.b.block(on)
+
+    def _emit_fl_arity_tree(self, given: ta.Any) -> None:
+        b = self.b
+        b.block('fl_dispatch')
+        b.jnz(b.cmp('culel', given, 3, ty=Ty.W), 'fl_le3', 'fl_gt3')
+        b.block('fl_le3')
+        b.jnz(b.cmp('culel', given, 2, ty=Ty.W), 'fl_le2', 'fl_call_3')
+        b.block('fl_le2')
+        b.jnz(b.cmp('ceql', given, 1, ty=Ty.W), 'fl_call_1', 'fl_call_2')
+        b.block('fl_gt3')
+        b.jnz(b.cmp('culel', given, 5, ty=Ty.W), 'fl_45', 'fl_67')
+        b.block('fl_45')
+        b.jnz(b.cmp('ceql', given, 4, ty=Ty.W), 'fl_call_4', 'fl_call_5')
+        b.block('fl_67')
+        b.jnz(b.cmp('ceql', given, 6, ty=Ty.W), 'fl_call_6', 'fl_call_7')
+
+    def _emit_resolve_callable(self) -> tuple[ta.Any, ta.Any, ta.Any]:
+        b, lay, obj = self.b, self.lay, self.obj
+        function_ref = b.load(self.window)
+        function = b.and_(function_ref, ~lay.stackref_tag_refcnt)
+        if not (self.found or self.vec):
+            return function_ref, function, self.params['state']
+
+        # Do not mutate `window` before committing so frameless calls avoid PyMethod expansion refcount churn
+        # and `not_taken` always passes the exact original window/buffer to the C runtime.
+        b.store(function, self.func_home)
+        b.store(0, self.self_home)
+        tp = b.load(b.add(function, obj.ob_type_offset))
+        b.jnz(b.cmp('ceql', tp, obj.function_type_addr, ty=Ty.W), 'is_func', 'maybe_method')
+        b.block('maybe_method')
+        self._must(b.cmp('ceql', tp, obj.method_type_addr, ty=Ty.W))
+        if self.found:
+            self._must(b.cmp('ceql', b.load(b.add(self.window, 8)), lay.stackref_null, ty=Ty.W))
+        im_func = b.load(b.add(function, obj.method_func_offset))
+        self._must(b.cmp('ceql', b.load(b.add(im_func, obj.ob_type_offset)), obj.function_type_addr, ty=Ty.W))
+        b.store(im_func, self.func_home)
+        b.store(b.load(b.add(function, obj.method_self_offset)), self.self_home)
+        b.jmp('is_func')
+        b.block('is_func')
+        function = b.load(self.func_home)
+        extra = b.load(b.add(b.load(b.add(function, obj.function_code_offset)), lay.code_extra_offset), op='ldarl')
+        self._must(b.cmp('cnel', extra, 0, ty=Ty.W))
+        self._must(b.cmp('cugtl', b.load(b.add(extra, lay.code_extra_size_offset)), lay.code_extra_index, ty=Ty.W))
+        state = b.load(b.add(extra, lay.code_extra_entries_offset + lay.code_extra_index * 8))
+        self._must(b.cmp('cnel', state, 0, ty=Ty.W))
+        return function_ref, function, state
+
+    def _emit_check_fast_direct_and_vc(self, function: ta.Any, state: ta.Any) -> ta.Any:
+        b, lay = self.b, self.lay
+        # Combined READY && direct != 0 && entry != 0 && tier_up_at == 0 && live session check in a single load:
+        body = b.load(b.add(state, lay.code_state_fast_direct_offset), op='ldarl')
+        self._must(b.cmp('cnel', body, 0, ty=Ty.W))
+
+        # the function is called by pushing its frame: its vectorcall is the one every function is made with, or the
+        # one this runtime gives it in a session with no hook (PyFunction_SetVectorcall is honoured)
+        vectorcall = b.load(b.add(function, lay.function_vectorcall_offset), atomic='relaxed')
+        b.jnz(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), 'plain', 'given')
+        b.block('given', cold=True)
+        self._must(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W))
+        b.jmp('plain')
+        b.block('plain')
+        return body
+
+    def _emit_bound_args(self, function: ta.Any, state: ta.Any) -> ta.Any:
+        b, lay = self.b, self.lay
+        given = b.and_(self.params['oparg'], 0xFFFFFFFF)
+        want = b.load(b.add(state, lay.code_state_direct_args_offset), ty=Ty.L, op='loadsw')
+        self._must(b.cmp('ceql', want, given, ty=Ty.W))
+        fl = b.load(b.add(state, lay.code_state_fast_frameless_offset), op='ldarl')
+        b.jnz(b.cmp('cnel', fl, 0, ty=Ty.W), 'fl_check_arity', 'args_checked')
+        b.block('fl_check_arity')
+        b.jnz(b.cmp('culel', given, 7, ty=Ty.W), 'fl_check_breaker', 'args_checked')
+        b.block('fl_check_breaker')
+        self._must(b.cmp(
+            'ceql',
+            b.load(b.add(self.tstate, lay.tstate_eval_breaker_offset), atomic='relaxed'),
+            b.load(lay.clean_ivers_addr, atomic='relaxed'),
+            ty=Ty.W))
+        b.jnz(b.cmp('ceql', given, 0, ty=Ty.W), 'fl_call_0', 'fl_dispatch')
+        self._emit_fl_arity_tree(given)
+        for arity in range(8):
+            b.block(f'fl_call_{arity}')
+            fl_cargs: list[tuple[Ty, ta.Any]] = [(Ty.L, self.tstate), (Ty.L, function), (Ty.L, self.tid)]
+            for idx_a in range(arity):
+                fl_cargs.append((Ty.L, b.and_(b.load(b.add(self.window, 8 * (idx_a + 1))), ~lay.stackref_tag_refcnt)))
+            fl_rb = check.not_none(b.call(fl, fl_cargs, ty=Ty.L))
+            b.store(fl_rb, self.fl_res_home)
+            b.jmp('fl_after')
+        b.block('fl_after')
+        fl_res = b.load(self.fl_res_home)
+        b.jnz(b.cmp('cugtl', fl_res, 4, ty=Ty.W), 'fl_ok', 'fl_slow')
+        b.block('fl_ok')
+        b.ret(fl_res)
+        b.block('fl_slow', cold=True)
+        b.jnz(b.cmp('ceql', fl_res, 2, ty=Ty.W), 'args_checked', 'fl_resume')
+        b.block('fl_resume', cold=True)
+        b.ret(check.not_none(b.call(
+            b.copy(self.helpers['paal_hir_frameless_finish']), [(Ty.L, self.tstate), (Ty.L, self.caller)], ty=Ty.L)))
+        b.block('args_checked')
+        return b.add(self.window, 8)
+
+    def _emit_fl_finish_found_vec(self) -> None:
+        b, lay = self.b, self.lay
+        b.block('fl_after')
+        fl_res = b.load(self.fl_res_home)
+        b.jnz(b.cmp('cugtl', fl_res, 4, ty=Ty.W), 'fl_ok', 'fl_slow')
+        b.block('fl_ok')
+        if self.vec:
+            b.ret(fl_res)
+        else:
+            b.store(self.window, b.add(self.caller, lay.frame_stackpointer_offset))
+            b.jmp('fl_close_window')
+        b.block('fl_slow', cold=True)
+        b.jnz(b.cmp('ceql', fl_res, 2, ty=Ty.W), 'args_checked', 'fl_resume')
+        b.block('fl_resume', cold=True)
+        if self.found:
+            b.store(self.window, b.add(self.caller, lay.frame_stackpointer_offset))
+        fl_r2 = check.not_none(b.call(
+            b.copy(self.helpers['paal_hir_frameless_finish']), [(Ty.L, self.tstate), (Ty.L, self.caller)], ty=Ty.L))
+        if self.vec:
+            b.ret(fl_r2)
+        else:
+            b.store(fl_r2, self.fl_res_home)
+            b.jmp('fl_close_window')
+            b.block('fl_close_window')
+            w_end = b.add(self.window, b.mul(b.add(b.and_(self.params['oparg'], 0xFFFFFFFF), 2), 8))
+            b.store(w_end, self.cursor)
+            b.jmp('fl_close_next')
+            b.block('fl_close_next')
+            w_slot = b.load(self.cursor)
+            b.jnz(b.cmp('cugtl', w_slot, self.window, ty=Ty.W), 'fl_close_one', 'fl_close_done')
+            b.block('fl_close_one')
+            w_below = b.sub(w_slot, 8)
+            b.store(w_below, self.cursor)
+            b.emit(SrXClose(None, (b.load(w_below), self.tid)))
+            b.jmp('fl_close_next')
+            b.block('fl_close_done')
+            b.ret(b.load(self.fl_res_home))
+
+    def _emit_found_vec_frameless(
+            self,
+            function: ta.Any,
+            state: ta.Any,
+            given: ta.Any,
+            has_self: ta.Any,
+    ) -> None:
+        b, lay = self.b, self.lay
+        # Frameless register-passing fast path for exact-arg dynamic CALL / CALL_VEC calls (`body != 0` already
+        # guarantees `has_direct_entry(code)`, excluding generators/coroutines/varargs/varkw).
+        b.block('exact_args_ok')
+        fl = b.load(b.add(state, lay.code_state_fast_frameless_offset), op='ldarl')
+        b.jnz(b.cmp('cnel', fl, 0, ty=Ty.W), 'fl_check_arity', 'args_checked')
+        b.block('fl_check_arity')
+        b.jnz(b.cmp('culel', given, 7, ty=Ty.W), 'fl_check_breaker', 'args_checked')
+        b.block('fl_check_breaker')
+        self._must(b.cmp(
+            'ceql',
+            b.load(b.add(self.tstate, lay.tstate_eval_breaker_offset), atomic='relaxed'),
+            b.load(lay.clean_ivers_addr, atomic='relaxed'),
+            ty=Ty.W))
+        b.jnz(b.cmp('ceql', given, 0, ty=Ty.W), 'fl_call_0', 'fl_prep_args')
+        b.block('fl_prep_args')
+        fl_mself = b.load(self.self_home)
+        b.jnz(b.cmp('cnel', fl_mself, 0, ty=Ty.W), 'fl_arg_method', 'fl_arg_plain')
+        b.block('fl_arg_method')
+        b.store(fl_mself, self.fl_first_home)
+        b.store(b.add(self.window, 8) if self.found else self.window, self.fl_rest_home)
+        b.jmp('fl_dispatch')
+        b.block('fl_arg_plain')
+        fl_pargs = b.add(self.window, 8) if self.vec else b.sub(b.add(self.window, 16), b.mul(has_self, 8))
+        b.store(b.and_(b.load(fl_pargs), ~lay.stackref_tag_refcnt), self.fl_first_home)
+        b.store(fl_pargs, self.fl_rest_home)
+        b.jmp('fl_dispatch')
+        self._emit_fl_arity_tree(given)
+        for arity in range(8):
+            b.block(f'fl_call_{arity}')
+            fl_cargs: list[tuple[Ty, ta.Any]] = [(Ty.L, self.tstate), (Ty.L, function), (Ty.L, self.tid)]
+            if arity >= 1:
+                fl_cargs.append((Ty.L, b.load(self.fl_first_home)))
+            if arity >= 2:
+                fl_rb = b.load(self.fl_rest_home)
+                for idx_a in range(1, arity):
+                    fl_cargs.append((Ty.L, b.and_(b.load(b.add(fl_rb, 8 * idx_a)), ~lay.stackref_tag_refcnt)))
+            fl_r = check.not_none(b.call(fl, fl_cargs, ty=Ty.L))
+            b.store(fl_r, self.fl_res_home)
+            b.jmp('fl_after')
+        self._emit_fl_finish_found_vec()
+
+    def _emit_args_check(self, function: ta.Any, state: ta.Any) -> ta.Any:
+        b, lay, obj = self.b, self.lay, self.obj
+        if self.bound:
+            return self._emit_bound_args(function, state)
+
+        if self.found or self.vec:
+            has_self = (
+                b.cmp('cnel', b.load(self.self_home), 0, ty=Ty.L)
+                if self.vec else
+                b.or_(
+                    b.cmp('cnel', b.load(self.self_home), 0, ty=Ty.L),
+                    b.cmp('cnel', b.load(b.add(self.window, 8)), lay.stackref_null, ty=Ty.L),
+                )
+            )
+            given = b.add(b.and_(self.params['oparg'], 0xFFFFFFFF), has_self)
+            exact = b.load(b.add(state, lay.code_state_exact_args_offset), ty=Ty.L, op='loadsw')
+            self._must(b.cmp('csgel', exact, 0, ty=Ty.W))
+            self._must(b.cmp('cslel', given, exact, ty=Ty.W))
+            b.store(b.mul(given, 8), self.given_bytes_home)
+            b.store(0, self.defaults_home)
+            b.jnz(b.cmp('ceql', given, exact, ty=Ty.W), 'exact_args_ok', 'need_defaults')
+            b.block('need_defaults', cold=True)
+            missing = b.sub(exact, given)
+            defaults = b.load(b.add(function, obj.function_defaults_offset))
+            self._must(b.cmp('cnel', defaults, 0, ty=Ty.W))
+            ndefaults = b.load(b.add(defaults, obj.var_size_offset))
+            self._must(b.cmp('cslel', missing, ndefaults, ty=Ty.W))
+            b.store(defaults, self.defaults_home)
+            b.store(b.sub(ndefaults, missing), self.first_def_home)
+            b.jmp('args_checked')
+
+            self._emit_found_vec_frameless(function, state, given, has_self)
+            b.block('args_checked')
+            return b.add(self.window, 8) if self.vec else b.sub(b.add(self.window, 16), b.mul(has_self, 8))
+
+        # the arguments are exactly the parameters - the self slot counted, filled or not as it is found
+        has_self = b.cmp('cnel', b.load(b.add(self.window, 8)), lay.stackref_null, ty=Ty.L)
+        given = b.add(b.and_(self.params['oparg'], 0xFFFFFFFF), has_self)  # (a C int: upper half is anything)
+        want = b.load(b.add(state, lay.code_state_exact_args_offset), ty=Ty.L, op='loadsw')
+        self._must(b.cmp('ceql', want, given, ty=Ty.W))
+        return b.sub(b.add(self.window, 16), b.mul(has_self, 8))
+
+    def _emit_monitors_and_bytecode(self, state: ta.Any) -> tuple[ta.Any, ta.Any, ta.Any]:
+        b, lay, obj = self.b, self.lay, self.obj
+        code = b.load(b.add(state, lay.code_state_code_offset))
+
+        # Nothing watches this code's own events (sys.monitoring.set_local_events). A code that has ever started under
+        # monitoring has the table - every one has, in a session with no hook, whose interpreted frames paal counts
+        # by its own tool's events - so the table is read where there is one: eleven bytes of tools by event, as two
+        # words (paal_rt_local_monitors_active).
+        monitoring = b.load(b.add(code, obj.code_monitoring_offset), op='ldarl')
+        b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'no_table', 'has_table')
+        b.block('has_table', cold=True)
+        tools = b.add(monitoring, obj.monitoring_local_tools_offset)
+        self._must(b.cmp('ceql', b.or_(b.load(tools), b.load(b.add(tools, 8))), 0, ty=Ty.W))
+        b.jmp('no_table')
+        b.block('no_table')
+        # Global monitoring clean and no pending eval-breaker events in one compare against `paal_rt_clean_ivers`.
+        self._must(b.cmp(
+            'ceql',
+            b.load(b.add(self.tstate, lay.tstate_eval_breaker_offset), atomic='relaxed'),
+            b.load(lay.clean_ivers_addr, atomic='relaxed'),
+            ty=Ty.W))
+
+        # This thread's copy of the bytecode. The main thread's is the code's own; another thread's is in the code's
+        # table, if it has been made (the runtime's call makes it). The table is read as the interpreter reads it but
+        # for the acquire: what is read through the pointer is at least as new as the pointer, on both machines.
+        index = b.load(b.add(self.tstate, lay.tstate_tlbc_index_offset), ty=Ty.L, op='loadsw')
+        b.jnz(index, 'other_thread', 'main_thread')
+        b.block('main_thread')
+        b.store(b.add(code, lay.code_bytecode_offset), self.bytecode_home)
+        b.jmp('have_bytecode')
+        b.block('other_thread', cold=True)
+        table = b.load(b.add(code, lay.code_tlbc_offset))
+        self._must(b.cmp('csltl', index, b.load(b.add(table, lay.tlbc_size_offset)), ty=Ty.W))
+        copy = b.load(b.add(b.add(table, lay.tlbc_entries_offset), b.mul(index, 8)))
+        self._must(b.cmp('cnel', copy, 0, ty=Ty.W))
+        b.store(copy, self.bytecode_home)
+        b.jmp('have_bytecode')
+        b.block('have_bytecode')
+        return code, index, b.load(self.bytecode_home)
+
+    def _emit_check_stack_room(self, frame_bytes: ta.Any) -> tuple[ta.Any, ta.Any, ta.Any, ta.Any]:
+        b, lay = self.b, self.lay
+        # room: on the data stack (_PyThreadState_HasStackSpace: no stack at all is top and limit both NULL), on the
+        # machine stack (_Py_MakeRecCheck), in the Python depth (_Py_EnterRecursivePy - whose error is the runtime's)
+        frame = b.load(b.add(self.tstate, lay.tstate_datastack_top_offset))
+        top = b.add(frame, frame_bytes)
+        self._must(b.cmp('cultl', top, b.load(b.add(self.tstate, lay.tstate_datastack_limit_offset)), ty=Ty.W))
+        # (a frame at the base of its chunk gives the chunk back when it goes - _PyThreadState_PopFrame: the runtime's)
+        chunk = b.load(b.add(self.tstate, lay.tstate_datastack_chunk_offset))
+        self._must(b.cmp('cnel', frame, b.add(chunk, lay.stack_chunk_data_offset), ty=Ty.W))
+        self._must(b.cmp('cugel', self.here, b.load(b.add(self.tstate, lay.tstate_c_stack_soft_limit_offset)), ty=Ty.W))
+        depth_at = b.add(self.tstate, lay.tstate_py_recursion_remaining_offset)
+        depth = b.load(depth_at, ty=Ty.W)
+        self._must(b.cmp('csgtw', depth, 0, ty=Ty.W))
+        return frame, top, depth_at, depth
+
+    def _emit_alloc_and_init_frame(
+            self,
+            function_ref: ta.Any,
+            function: ta.Any,
+            state: ta.Any,
+            code: ta.Any,
+            index: ta.Any,
+            bytecode: ta.Any,
+    ) -> tuple[ta.Any, ta.Any, ta.Any, ta.Any, ta.Any, ta.Any]:
+        b, lay = self.b, self.lay
+        # the frame's size, its locals and how many of them are the arguments, in bytes (fixed for the code's life)
+        frame_bytes = b.mul(b.load(b.add(state, lay.code_state_framesize_offset), ty=Ty.L, op='loadsw'), 8)
+        locals_bytes = b.mul(b.load(b.add(state, lay.code_state_nlocalsplus_offset), ty=Ty.L, op='loadsw'), 8)
+        args_off = lay.code_state_direct_args_offset if self.bound else lay.code_state_exact_args_offset
+        args_bytes = b.mul(b.load(b.add(state, args_off), ty=Ty.L, op='loadsw'), 8)
+
+        frame, top, depth_at, depth = self._emit_check_stack_room(frame_bytes)
+
+        # From here it is the call. The frame (_PyFrame_PushUnchecked, _PyFrame_Initialize): the function's reference
+        # moves in from the window; the code's needs no count (it is one of those the collector alone frees).
+        b.store(b.sub(depth, 1, ty=Ty.W), depth_at, ty=Ty.W)
+        b.store(top, b.add(self.tstate, lay.tstate_datastack_top_offset))
+        b.store(b.or_(code, lay.stackref_tag_refcnt), b.add(frame, lay.frame_executable_offset))
+        b.store(self.caller, b.add(frame, lay.frame_previous_offset))
+        if self.bound or self.vec:
+            # `bound_buf` / `vec` holds borrowed stackrefs so call sites emit one store per arg (no per-arg SrNew).
+            bound_fn_sr = b.tmp()
+            b.emit(SrNew(bound_fn_sr, (function, self.tid)))
+            b.store(bound_fn_sr, b.add(frame, lay.frame_funcobj_offset))
+        elif self.found:
+            f_mself = b.load(self.self_home)
+            b.jnz(b.cmp('cnel', f_mself, 0, ty=Ty.W), 'fn_from_method', 'fn_from_window')
+            b.block('fn_from_method')
+            m_fn_sr = b.tmp()
+            b.emit(SrNew(m_fn_sr, (function, self.tid)))
+            b.store(m_fn_sr, b.add(frame, lay.frame_funcobj_offset))
+            b.jmp('fn_stored')
+            b.block('fn_from_window')
+            b.store(function_ref, b.add(frame, lay.frame_funcobj_offset))
+            b.jmp('fn_stored')
+            b.block('fn_stored')
+        else:
+            b.store(function_ref, b.add(frame, lay.frame_funcobj_offset))
+
+        b.store(b.load(b.add(function, lay.function_globals_offset)), b.add(frame, lay.frame_globals_offset))
+        b.store(b.load(b.add(function, lay.function_builtins_offset)), b.add(frame, lay.frame_builtins_offset))
+        b.store(0, b.add(frame, lay.frame_locals_offset))
+        b.store(0, b.add(frame, lay.frame_frame_obj_offset))
+        b.store(bytecode, b.add(frame, lay.frame_instr_ptr_offset))
+        locals_at = b.add(frame, lay.frame_localsplus_offset)
+        locals_end = b.add(locals_at, locals_bytes)
+        b.store(locals_end, b.add(frame, lay.frame_stackpointer_offset))
+        # (the thread's bytecode index; then return_offset, owner - the thread's is 0 - and visited, in one word)
+        b.store(index, b.add(frame, lay.frame_tlbc_index_offset), ty=Ty.W)
+        b.store(0, b.add(frame, lay.frame_tlbc_index_offset + 4), ty=Ty.W)
+        return frame, locals_at, locals_end, locals_bytes, args_bytes, depth_at
+
+    def _emit_fill_defaults_and_nulls(
+            self,
+            function_ref: ta.Any,
+            frame: ta.Any,
+            locals_at: ta.Any,
+            locals_bytes: ta.Any,
+            args_bytes: ta.Any,
+            move_bytes: ta.Any,
+    ) -> None:
+        b, lay, obj = self.b, self.lay, self.obj
+        if self.found or self.vec:
+            b.store(move_bytes, self.cursor)
+            defs_ptr = b.load(self.defaults_home)
+            b.jnz(b.cmp('cnel', defs_ptr, 0, ty=Ty.W), 'fill_defaults', 'others')
+            b.block('fill_defaults', cold=True)
+            def_items = b.add(defs_ptr, obj.tuple_items_offset)
+            def_start = b.mul(b.load(self.first_def_home), 8)
+            b.jmp('default_loop')
+            b.block('default_loop', cold=True)
+            at = b.load(self.cursor)
+            b.jnz(b.cmp('csltl', at, args_bytes, ty=Ty.W), 'default_one', 'others')
+            b.block('default_one', cold=True)
+            def_obj = b.load(b.add(def_items, b.add(def_start, b.sub(at, move_bytes))))
+            def_sr = b.tmp()
+            b.emit(SrNew(def_sr, (def_obj, self.tid)))
+            b.store(def_sr, b.add(locals_at, at))
+            b.store(b.add(at, 8), self.cursor)
+            b.jmp('default_loop')
+        else:
+            b.jmp('others')
+
+        b.block('others')
+        at = b.load(self.cursor)
+        b.jnz(b.cmp('csltl', at, locals_bytes, ty=Ty.W), 'other', 'filled')
+        b.block('other')
+        b.store(lay.stackref_null, b.add(locals_at, at))
+        b.store(b.add(at, 8), self.cursor)
+        b.jmp('others')
+        b.block('filled')
+        # the window is the callee's now: it leaves the caller's stack before anything can look
+        if not (self.bound or self.vec):
+            b.store(self.window, b.add(self.caller, lay.frame_stackpointer_offset))
+        if self.found:
+            b.jnz(b.cmp('cnel', b.load(self.self_home), 0, ty=Ty.W), 'close_method_ref', 'method_ref_done')
+            b.block('close_method_ref')
+            b.emit(SrXClose(None, (function_ref, self.tid)))
+            b.jmp('method_ref_done')
+            b.block('method_ref_done')
+        b.store(frame, b.add(self.tstate, lay.tstate_current_frame_offset))
+
+    def _emit_copy_args_and_locals(
+            self,
+            function_ref: ta.Any,
+            frame: ta.Any,
+            args: ta.Any,
+            locals_at: ta.Any,
+            locals_bytes: ta.Any,
+            args_bytes: ta.Any,
+    ) -> None:
+        b, lay = self.b, self.lay
+        # the arguments, each reference moved (or owned via SrNew in bound/vec mode); then defaults; then rest
+        if self.vec:
+            self_obj = b.load(self.self_home)
+            b.jnz(b.cmp('cnel', self_obj, 0, ty=Ty.W), 'put_self', 'no_self')
+            b.block('put_self')
+            vec_self_sr = b.tmp()
+            b.emit(SrNew(vec_self_sr, (self_obj, self.tid)))
+            b.store(vec_self_sr, locals_at)
+            b.jmp('no_self')
+            b.block('no_self')
+            dst_base = b.add(locals_at, b.mul(b.cmp('cnel', self_obj, 0, ty=Ty.L), 8))
+            src_args = args
+            loop_bytes = b.mul(b.and_(self.params['oparg'], 0xFFFFFFFF), 8)
+            move_bytes = b.load(self.given_bytes_home)
+        elif self.found:
+            self_obj = b.load(self.self_home)
+            b.jnz(b.cmp('cnel', self_obj, 0, ty=Ty.W), 'put_self', 'no_self')
+            b.block('put_self')
+            found_self_sr = b.tmp()
+            b.emit(SrNew(found_self_sr, (self_obj, self.tid)))
+            b.store(found_self_sr, locals_at)
+            b.store(b.add(self.window, 16), self.src_args_home)
+            b.store(b.add(locals_at, 8), self.dst_base_home)
+            b.store(b.mul(b.and_(self.params['oparg'], 0xFFFFFFFF), 8), self.loop_bytes_home)
+            b.jmp('args_prep_done')
+            b.block('no_self')
+            b.store(args, self.src_args_home)
+            b.store(locals_at, self.dst_base_home)
+            b.store(b.load(self.given_bytes_home), self.loop_bytes_home)
+            b.jmp('args_prep_done')
+            b.block('args_prep_done')
+            src_args = b.load(self.src_args_home)
+            dst_base = b.load(self.dst_base_home)
+            loop_bytes = b.load(self.loop_bytes_home)
+            move_bytes = b.load(self.given_bytes_home)
+        else:
+            src_args = args
+            dst_base = locals_at
+            move_bytes = args_bytes
+            loop_bytes = move_bytes
+
+        b.store(0, self.cursor)
+        b.jmp('arguments')
+        b.block('arguments')
+        at = b.load(self.cursor)
+        b.jnz(b.cmp('csltl', at, loop_bytes, ty=Ty.W), 'argument', 'after_arguments')
+        b.block('argument')
+        if self.bound or self.vec:
+            arg_obj = b.and_(b.load(b.add(src_args, at)), ~lay.stackref_tag_refcnt)
+            arg_sr = b.tmp()
+            b.emit(SrNew(arg_sr, (arg_obj, self.tid)))
+            b.store(arg_sr, b.add(dst_base, at))
+        else:
+            b.store(b.load(b.add(src_args, at)), b.add(dst_base, at))
+
+        b.store(b.add(at, 8), self.cursor)
+        b.jmp('arguments')
+        b.block('after_arguments')
+        self._emit_fill_defaults_and_nulls(function_ref, frame, locals_at, locals_bytes, args_bytes, move_bytes)
+
+    def _emit_call_and_epilogue(
+            self,
+            body: ta.Any,
+            frame: ta.Any,
+            state: ta.Any,
+            bytecode: ta.Any,
+            locals_at: ta.Any,
+            locals_end: ta.Any,
+            depth_at: ta.Any,
+    ) -> None:
+        b, lay = self.b, self.lay
+        result = check.not_none(b.call(
+            body,
+            [(Ty.L, self.tstate), (Ty.L, frame), (Ty.L, state), (Ty.L, self.tid), (Ty.L, bytecode)],
+            ty=Ty.L,
+        ))
+
+        # the frame has finished running this code: its count of the Python depth first (as the runtime gives it back)
+        b.store(b.add(b.load(depth_at, ty=Ty.W), 1, ty=Ty.W), depth_at, ty=Ty.W)
+        b.jnz(b.cmp('ceql', result, lay.deopt_sentinel, ty=Ty.W), 'left', 'returned')
+
+        b.block('returned')
+        # A result, or NULL with the exception set and this frame in its traceback already. The frame comes off the
+        # thread, and then is cleared - nothing a finalizer runs can reach it, or make a frame object of it, any more
+        # (the runtime's paal_rt_clear_and_pop_frame, in its order). In line: where the frame is the thread's alone and
+        # as deep as a returning function leaves it. Anything else is the runtime's.
+        lpf_at = b.add(self.tstate, lay.tstate_last_profiled_frame_offset)
+        b.jnz(b.cmp('ceql', b.load(lpf_at), frame, ty=Ty.W), 'upd_lpf', 'lpf_done')
+        b.block('upd_lpf', cold=True)
+        b.store(self.caller, lpf_at)
+        seq_at = b.add(self.tstate, lay.tstate_last_profiled_frame_seq_offset)
+        b.store(b.add(b.load(seq_at), 1), seq_at)
+        b.jmp('lpf_done')
+        b.block('lpf_done')
+        b.store(self.caller, b.add(self.tstate, lay.tstate_current_frame_offset))
+        # (compared, not branched on: a branch on a pointer tests its lower half)
+        frame_object = b.load(b.add(frame, lay.frame_frame_obj_offset))
+        b.jnz(b.cmp('ceql', frame_object, 0, ty=Ty.W), 'no_frame_object', 'runtime_clears')
+        b.block('no_frame_object')
+        sp = b.load(b.add(frame, lay.frame_stackpointer_offset))
+        b.jnz(b.cmp('ceql', sp, locals_end, ty=Ty.W), 'clears', 'runtime_clears')
+        b.block('clears')
+        # the locals from the last to the first, then the function; the frame's memory given back last
+        b.store(locals_end, self.cursor)
+        b.jmp('clears_next')
+        b.block('clears_next')
+        slot = b.load(self.cursor)
+        b.jnz(b.cmp('cugtl', slot, locals_at, ty=Ty.W), 'clears_one', 'cleared')
+        b.block('clears_one')
+        below = b.sub(slot, 8)
+        b.store(below, self.cursor)
+        b.emit(SrXClose(None, (b.load(below), self.tid)))
+        b.jmp('clears_next')
+        b.block('cleared')
+        b.emit(SrXClose(None, (b.load(b.add(frame, lay.frame_funcobj_offset)), self.tid)))
+        b.store(frame, b.add(self.tstate, lay.tstate_datastack_top_offset))
+        b.ret(result)
+
+        b.block('runtime_clears', cold=True)
+        b.call(b.copy(self.helpers['paal_hir_direct_leave']), [(Ty.L, self.tstate), (Ty.L, frame)], ty=None)
+        b.ret(result)
+
+        b.block('left', cold=True)
+        # the code handed the frame to the interpreter, which finishes it and owns it from here
+        b.ret(check.not_none(b.call(
+            b.copy(self.helpers['paal_hir_direct_deopt']),
+            [(Ty.L, self.tstate), (Ty.L, frame), (Ty.L, state)],
+            ty=Ty.L,
+        )))
+
+    def _emit_not_taken(self, state: ta.Any) -> None:
+        b = self.b
+        b.block('not_taken', cold=True)
+        # the runtime's function, with what this was called with
+        if self.found:
+            b.ret(check.not_none(b.call(
+                b.copy(self.helpers['paal_call_py']),
+                [(Ty.L, self.tstate), (Ty.L, self.caller), (Ty.L, self.window), (Ty.L, self.params['oparg'])],
+                ty=Ty.L,
+            )))
+        elif self.vec:
+            b.ret(check.not_none(b.call(
+                b.copy(self.helpers['paal_rt_call_vec']),
+                [(Ty.L, self.tstate), (Ty.L, self.caller), (Ty.L, self.window), (Ty.L, self.params['oparg'])],
+                ty=Ty.L,
+            )))
+        elif self.bound:
+            b.ret(check.not_none(b.call(
+                b.copy(self.helpers['paal_call_bound']),
+                [
+                    (Ty.L, self.tstate),
+                    (Ty.L, self.caller),
+                    (Ty.L, self.window),
+                    (Ty.L, self.params['oparg']),
+                    (Ty.L, state),
+                ],
+                ty=Ty.L,
+            )))
+        else:
+            b.ret(check.not_none(b.call(
+                b.copy(self.helpers['paal_call_known']),
+                [
+                    (Ty.L, self.tstate),
+                    (Ty.L, self.caller),
+                    (Ty.L, self.window),
+                    (Ty.L, self.params['oparg']),
+                    (Ty.L, state),
+                ],
+                ty=Ty.L,
+            )))
+
+    def build(self, target: Target) -> bytes:
+        function_ref, function, state = self._emit_resolve_callable()
+        body = self._emit_check_fast_direct_and_vc(function, state)
+        args = self._emit_args_check(function, state)
+        code, index, bytecode = self._emit_monitors_and_bytecode(state)
+        frame, locals_at, locals_end, locals_bytes, args_bytes, depth_at = self._emit_alloc_and_init_frame(
+            function_ref, function, state, code, index, bytecode,
+        )
+        self._emit_copy_args_and_locals(function_ref, frame, args, locals_at, locals_bytes, args_bytes)
+        self._emit_call_and_epilogue(body, frame, state, bytecode, locals_at, locals_end, depth_at)
+        self._emit_not_taken(state)
+        # (reference counts in line where the block is not cold, calls behind them: as the code this is an entry of)
+        return assemble(legalize(self.b.fn, self.helpers, inline_refcounts='hot'), target.arch)
+
+
 def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -> bytes:
     """
     The direct entry's machine code, in one of the three places it stands in - one of each for the process, for
@@ -193,533 +848,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
             on the C stack and `caller->stackpointer` is already popped below the original window.
     """
 
-    lay, obj = layout(), object_layout()
-    found = mode == 'found'
-    bound = mode == 'bound'
-    vec = mode == 'vec'
-    stub_name = {'known': CALL_KNOWN, 'found': CALL_FOUND, 'bound': CALL_BOUND, 'vec': CALL_VEC}[mode]
-    names = ['tstate', 'caller', 'window', 'oparg', 'tid'] if (found or vec) else \
-        ['tstate', 'caller', 'window', 'oparg', 'state', 'tid']
-    b = FunctionBuilder(stub_name, ret=Ty.L, params=[(Ty.L, n) for n in names])
-    params = {n: b.param(n) for n in names}
-    tstate, caller, window, tid = params['tstate'], params['caller'], params['window'], params['tid']
-    count = [0]
-
-    def must(flag: ta.Any) -> None:
-        """Go on where `flag` is set; where it is not the call is the runtime's (nothing has been touched yet)."""
-
-        count[0] += 1
-        on = f'ok{count[0]}'
-        b.jnz(flag, on, 'not_taken')
-        b.block(on)
-
-    b.block('start')
-    here = b.alloc8(8)        # a word of this code's own machine frame: where the machine stack has got to
-    bytecode_home = b.alloc8(8)
-    cursor = b.alloc8(8)      # (the loops over the arguments and the locals: where each has got to)
-    if found or vec:
-        func_home = b.alloc8(8)
-        self_home = b.alloc8(8)
-        defaults_home = b.alloc8(8)
-        first_def_home = b.alloc8(8)
-        given_bytes_home = b.alloc8(8)
-        fl_res_home = b.alloc8(8)
-        fl_first_home = b.alloc8(8)
-        fl_rest_home = b.alloc8(8)
-
-    if bound:
-        fl_res_home = b.alloc8(8)
-
-    if found:
-        src_args_home = b.alloc8(8)
-        dst_base_home = b.alloc8(8)
-        loop_bytes_home = b.alloc8(8)
-
-    function_ref = b.load(window)
-    function = b.and_(function_ref, ~lay.stackref_tag_refcnt)
-    if found or vec:
-        # Do not mutate `window` before committing so frameless calls avoid PyMethod expansion refcount churn
-        # and `not_taken` always passes the exact original window/buffer to the C runtime.
-        b.store(function, func_home)
-        b.store(0, self_home)
-        tp = b.load(b.add(function, obj.ob_type_offset))
-        b.jnz(b.cmp('ceql', tp, obj.function_type_addr, ty=Ty.W), 'is_func', 'maybe_method')
-        b.block('maybe_method')
-        must(b.cmp('ceql', tp, obj.method_type_addr, ty=Ty.W))
-        if found:
-            must(b.cmp('ceql', b.load(b.add(window, 8)), lay.stackref_null, ty=Ty.W))
-        im_func = b.load(b.add(function, obj.method_func_offset))
-        must(b.cmp('ceql', b.load(b.add(im_func, obj.ob_type_offset)), obj.function_type_addr, ty=Ty.W))
-        b.store(im_func, func_home)
-        b.store(b.load(b.add(function, obj.method_self_offset)), self_home)
-        b.jmp('is_func')
-        b.block('is_func')
-        function = b.load(func_home)
-        extra = b.load(b.add(b.load(b.add(function, obj.function_code_offset)), lay.code_extra_offset), op='ldarl')
-        must(b.cmp('cnel', extra, 0, ty=Ty.W))
-        must(b.cmp('cugtl', b.load(b.add(extra, lay.code_extra_size_offset)), lay.code_extra_index, ty=Ty.W))
-        state = b.load(b.add(extra, lay.code_extra_entries_offset + lay.code_extra_index * 8))
-        must(b.cmp('cnel', state, 0, ty=Ty.W))
-
-    else:
-        state = params['state']
-
-    # Combined READY && direct != 0 && entry != 0 && tier_up_at == 0 && live session check in a single load:
-    body = b.load(b.add(state, lay.code_state_fast_direct_offset), op='ldarl')
-    must(b.cmp('cnel', body, 0, ty=Ty.W))
-
-    # the function is called by pushing its frame: its vectorcall is the one every function is made with, or the
-    # one this runtime gives it in a session with no hook (PyFunction_SetVectorcall is honoured)
-    vectorcall = b.load(b.add(function, lay.function_vectorcall_offset), atomic='relaxed')
-    b.jnz(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), 'plain', 'given')
-    b.block('given', cold=True)
-    must(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W))
-    b.jmp('plain')
-    b.block('plain')
-    if bound:
-        given = b.and_(params['oparg'], 0xFFFFFFFF)
-        want = b.load(b.add(state, lay.code_state_direct_args_offset), ty=Ty.L, op='loadsw')
-        must(b.cmp('ceql', want, given, ty=Ty.W))
-        fl = b.load(b.add(state, lay.code_state_fast_frameless_offset), op='ldarl')
-        b.jnz(b.cmp('cnel', fl, 0, ty=Ty.W), 'fl_check_arity', 'args_checked')
-        b.block('fl_check_arity')
-        b.jnz(b.cmp('culel', given, 7, ty=Ty.W), 'fl_check_breaker', 'args_checked')
-        b.block('fl_check_breaker')
-        must(b.cmp(
-            'ceql',
-            b.load(b.add(tstate, lay.tstate_eval_breaker_offset), atomic='relaxed'),
-            b.load(lay.clean_ivers_addr, atomic='relaxed'),
-            ty=Ty.W))
-        b.jnz(b.cmp('ceql', given, 0, ty=Ty.W), 'fl_call_0', 'fl_dispatch')
-        b.block('fl_dispatch')
-        b.jnz(b.cmp('culel', given, 3, ty=Ty.W), 'fl_le3', 'fl_gt3')
-        b.block('fl_le3')
-        b.jnz(b.cmp('culel', given, 2, ty=Ty.W), 'fl_le2', 'fl_call_3')
-        b.block('fl_le2')
-        b.jnz(b.cmp('ceql', given, 1, ty=Ty.W), 'fl_call_1', 'fl_call_2')
-        b.block('fl_gt3')
-        b.jnz(b.cmp('culel', given, 5, ty=Ty.W), 'fl_45', 'fl_67')
-        b.block('fl_45')
-        b.jnz(b.cmp('ceql', given, 4, ty=Ty.W), 'fl_call_4', 'fl_call_5')
-        b.block('fl_67')
-        b.jnz(b.cmp('ceql', given, 6, ty=Ty.W), 'fl_call_6', 'fl_call_7')
-        for arity in range(8):
-            b.block(f'fl_call_{arity}')
-            fl_cargs_b: list[tuple[Ty, ta.Any]] = [(Ty.L, tstate), (Ty.L, function), (Ty.L, tid)]
-            for idx_a in range(arity):
-                fl_cargs_b.append((Ty.L, b.and_(b.load(b.add(window, 8 * (idx_a + 1))), ~lay.stackref_tag_refcnt)))
-            fl_rb = check.not_none(b.call(fl, fl_cargs_b, ty=Ty.L))
-            b.store(fl_rb, fl_res_home)
-            b.jmp('fl_after')
-        b.block('fl_after')
-        fl_res_b = b.load(fl_res_home)
-        b.jnz(b.cmp('cugtl', fl_res_b, 4, ty=Ty.W), 'fl_ok', 'fl_slow')
-        b.block('fl_ok')
-        b.ret(fl_res_b)
-        b.block('fl_slow', cold=True)
-        b.jnz(b.cmp('ceql', fl_res_b, 2, ty=Ty.W), 'args_checked', 'fl_resume')
-        b.block('fl_resume', cold=True)
-        b.ret(check.not_none(b.call(
-            b.copy(helpers['paal_hir_frameless_finish']), [(Ty.L, tstate), (Ty.L, caller)], ty=Ty.L)))
-        b.block('args_checked')
-        args = b.add(window, 8)
-
-    elif found or vec:
-        has_self = (
-            b.cmp('cnel', b.load(self_home), 0, ty=Ty.L) if vec
-            else b.or_(
-                b.cmp('cnel', b.load(self_home), 0, ty=Ty.L),
-                b.cmp('cnel', b.load(b.add(window, 8)), lay.stackref_null, ty=Ty.L),
-            )
-        )
-        given = b.add(b.and_(params['oparg'], 0xFFFFFFFF), has_self)
-        exact = b.load(b.add(state, lay.code_state_exact_args_offset), ty=Ty.L, op='loadsw')
-        must(b.cmp('csgel', exact, 0, ty=Ty.W))
-        must(b.cmp('cslel', given, exact, ty=Ty.W))
-        b.store(b.mul(given, 8), given_bytes_home)
-        b.store(0, defaults_home)
-        b.jnz(b.cmp('ceql', given, exact, ty=Ty.W), 'exact_args_ok', 'need_defaults')
-        b.block('need_defaults', cold=True)
-        missing = b.sub(exact, given)
-        defaults = b.load(b.add(function, obj.function_defaults_offset))
-        must(b.cmp('cnel', defaults, 0, ty=Ty.W))
-        ndefaults = b.load(b.add(defaults, obj.var_size_offset))
-        must(b.cmp('cslel', missing, ndefaults, ty=Ty.W))
-        b.store(defaults, defaults_home)
-        b.store(b.sub(ndefaults, missing), first_def_home)
-        b.jmp('args_checked')
-
-        # Frameless register-passing fast path for exact-arg dynamic CALL / CALL_VEC calls (`body != 0` already
-        # guarantees `has_direct_entry(code)`, excluding generators/coroutines/varargs/varkw).
-        b.block('exact_args_ok')
-        fl = b.load(b.add(state, lay.code_state_fast_frameless_offset), op='ldarl')
-        b.jnz(b.cmp('cnel', fl, 0, ty=Ty.W), 'fl_check_arity', 'args_checked')
-        b.block('fl_check_arity')
-        b.jnz(b.cmp('culel', given, 7, ty=Ty.W), 'fl_check_breaker', 'args_checked')
-        b.block('fl_check_breaker')
-        must(b.cmp(
-            'ceql',
-            b.load(b.add(tstate, lay.tstate_eval_breaker_offset), atomic='relaxed'),
-            b.load(lay.clean_ivers_addr, atomic='relaxed'),
-            ty=Ty.W))
-        b.jnz(b.cmp('ceql', given, 0, ty=Ty.W), 'fl_call_0', 'fl_prep_args')
-        b.block('fl_prep_args')
-        fl_mself = b.load(self_home)
-        b.jnz(b.cmp('cnel', fl_mself, 0, ty=Ty.W), 'fl_arg_method', 'fl_arg_plain')
-        b.block('fl_arg_method')
-        b.store(fl_mself, fl_first_home)
-        b.store(b.add(window, 8) if found else window, fl_rest_home)
-        b.jmp('fl_dispatch')
-        b.block('fl_arg_plain')
-        fl_pargs = b.add(window, 8) if vec else b.sub(b.add(window, 16), b.mul(has_self, 8))
-        b.store(b.and_(b.load(fl_pargs), ~lay.stackref_tag_refcnt), fl_first_home)
-        b.store(fl_pargs, fl_rest_home)
-        b.jmp('fl_dispatch')
-        b.block('fl_dispatch')
-        b.jnz(b.cmp('culel', given, 3, ty=Ty.W), 'fl_le3', 'fl_gt3')
-        b.block('fl_le3')
-        b.jnz(b.cmp('culel', given, 2, ty=Ty.W), 'fl_le2', 'fl_call_3')
-        b.block('fl_le2')
-        b.jnz(b.cmp('ceql', given, 1, ty=Ty.W), 'fl_call_1', 'fl_call_2')
-        b.block('fl_gt3')
-        b.jnz(b.cmp('culel', given, 5, ty=Ty.W), 'fl_45', 'fl_67')
-        b.block('fl_45')
-        b.jnz(b.cmp('ceql', given, 4, ty=Ty.W), 'fl_call_4', 'fl_call_5')
-        b.block('fl_67')
-        b.jnz(b.cmp('ceql', given, 6, ty=Ty.W), 'fl_call_6', 'fl_call_7')
-        for arity in range(8):
-            b.block(f'fl_call_{arity}')
-            fl_cargs: list[tuple[Ty, ta.Any]] = [(Ty.L, tstate), (Ty.L, function), (Ty.L, tid)]
-            if arity >= 1:
-                fl_cargs.append((Ty.L, b.load(fl_first_home)))
-            if arity >= 2:
-                fl_rb = b.load(fl_rest_home)
-                for idx_a in range(1, arity):
-                    fl_cargs.append((Ty.L, b.and_(b.load(b.add(fl_rb, 8 * idx_a)), ~lay.stackref_tag_refcnt)))
-            fl_r = check.not_none(b.call(fl, fl_cargs, ty=Ty.L))
-            b.store(fl_r, fl_res_home)
-            b.jmp('fl_after')
-        b.block('fl_after')
-        fl_res = b.load(fl_res_home)
-        b.jnz(b.cmp('cugtl', fl_res, 4, ty=Ty.W), 'fl_ok', 'fl_slow')
-        b.block('fl_ok')
-        if vec:
-            b.ret(fl_res)
-        else:
-            b.store(window, b.add(caller, lay.frame_stackpointer_offset))
-            b.jmp('fl_close_window')
-        b.block('fl_slow', cold=True)
-        b.jnz(b.cmp('ceql', fl_res, 2, ty=Ty.W), 'args_checked', 'fl_resume')
-        b.block('fl_resume', cold=True)
-        if found:
-            b.store(window, b.add(caller, lay.frame_stackpointer_offset))
-        fl_r2 = check.not_none(b.call(
-            b.copy(helpers['paal_hir_frameless_finish']), [(Ty.L, tstate), (Ty.L, caller)], ty=Ty.L))
-        if vec:
-            b.ret(fl_r2)
-        else:
-            b.store(fl_r2, fl_res_home)
-            b.jmp('fl_close_window')
-            b.block('fl_close_window')
-            w_end = b.add(window, b.mul(b.add(b.and_(params['oparg'], 0xFFFFFFFF), 2), 8))
-            b.store(w_end, cursor)
-            b.jmp('fl_close_next')
-            b.block('fl_close_next')
-            w_slot = b.load(cursor)
-            b.jnz(b.cmp('cugtl', w_slot, window, ty=Ty.W), 'fl_close_one', 'fl_close_done')
-            b.block('fl_close_one')
-            w_below = b.sub(w_slot, 8)
-            b.store(w_below, cursor)
-            b.emit(SrXClose(None, (b.load(w_below), tid)))
-            b.jmp('fl_close_next')
-            b.block('fl_close_done')
-            b.ret(b.load(fl_res_home))
-
-        b.block('args_checked')
-        args = b.add(window, 8) if vec else b.sub(b.add(window, 16), b.mul(has_self, 8))
-
-    else:
-        # the arguments are exactly the parameters - the self slot counted, filled or not as it is found
-        has_self = b.cmp('cnel', b.load(b.add(window, 8)), lay.stackref_null, ty=Ty.L)
-        given = b.add(b.and_(params['oparg'], 0xFFFFFFFF), has_self)  # (a C int: the register's upper half is anything)
-        want = b.load(b.add(state, lay.code_state_exact_args_offset), ty=Ty.L, op='loadsw')
-        must(b.cmp('ceql', want, given, ty=Ty.W))
-        args = b.sub(b.add(window, 16), b.mul(has_self, 8))
-
-    code = b.load(b.add(state, lay.code_state_code_offset))
-
-    # Nothing watches this code's own events (sys.monitoring.set_local_events). A code that has ever started under
-    # monitoring has the table - every one has, in a session with no hook, whose interpreted frames paal counts
-    # by its own tool's events - so the table is read where there is one: eleven bytes of tools by event, as two
-    # words (paal_rt_local_monitors_active).
-    monitoring = b.load(b.add(code, obj.code_monitoring_offset), op='ldarl')
-    b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'no_table', 'has_table')
-    b.block('has_table', cold=True)
-    tools = b.add(monitoring, obj.monitoring_local_tools_offset)
-    must(b.cmp('ceql', b.or_(b.load(tools), b.load(b.add(tools, 8))), 0, ty=Ty.W))
-    b.jmp('no_table')
-    b.block('no_table')
-    # Global monitoring clean and no pending eval-breaker events in one compare against `paal_rt_clean_ivers`.
-    must(b.cmp(
-        'ceql',
-        b.load(b.add(tstate, lay.tstate_eval_breaker_offset), atomic='relaxed'),
-        b.load(lay.clean_ivers_addr, atomic='relaxed'),
-        ty=Ty.W))
-
-    # This thread's copy of the bytecode. The main thread's is the code's own; another thread's is in the code's
-    # table, if it has been made (the runtime's call makes it). The table is read as the interpreter reads it but
-    # for the acquire: what is read through the pointer is at least as new as the pointer, on both machines.
-    index = b.load(b.add(tstate, lay.tstate_tlbc_index_offset), ty=Ty.L, op='loadsw')
-    b.jnz(index, 'other_thread', 'main_thread')
-    b.block('main_thread')
-    b.store(b.add(code, lay.code_bytecode_offset), bytecode_home)
-    b.jmp('have_bytecode')
-    b.block('other_thread', cold=True)
-    table = b.load(b.add(code, lay.code_tlbc_offset))
-    must(b.cmp('csltl', index, b.load(b.add(table, lay.tlbc_size_offset)), ty=Ty.W))
-    copy = b.load(b.add(b.add(table, lay.tlbc_entries_offset), b.mul(index, 8)))
-    must(b.cmp('cnel', copy, 0, ty=Ty.W))
-    b.store(copy, bytecode_home)
-    b.jmp('have_bytecode')
-    b.block('have_bytecode')
-    bytecode = b.load(bytecode_home)
-
-    # the frame's size, its locals and how many of them are the arguments, in bytes (fixed for the code's life)
-    frame_bytes = b.mul(b.load(b.add(state, lay.code_state_framesize_offset), ty=Ty.L, op='loadsw'), 8)
-    locals_bytes = b.mul(b.load(b.add(state, lay.code_state_nlocalsplus_offset), ty=Ty.L, op='loadsw'), 8)
-    args_off = lay.code_state_direct_args_offset if bound else lay.code_state_exact_args_offset
-    args_bytes = b.mul(b.load(b.add(state, args_off), ty=Ty.L, op='loadsw'), 8)
-
-    # room: on the data stack (_PyThreadState_HasStackSpace: no stack at all is top and limit both NULL), on the
-    # machine stack (_Py_MakeRecCheck), in the Python depth (_Py_EnterRecursivePy - whose error is the runtime's)
-    frame = b.load(b.add(tstate, lay.tstate_datastack_top_offset))
-    top = b.add(frame, frame_bytes)
-    must(b.cmp('cultl', top, b.load(b.add(tstate, lay.tstate_datastack_limit_offset)), ty=Ty.W))
-    # (a frame at the base of its chunk gives the chunk back when it goes - _PyThreadState_PopFrame: the runtime's)
-    chunk = b.load(b.add(tstate, lay.tstate_datastack_chunk_offset))
-    must(b.cmp('cnel', frame, b.add(chunk, lay.stack_chunk_data_offset), ty=Ty.W))
-    must(b.cmp('cugel', here, b.load(b.add(tstate, lay.tstate_c_stack_soft_limit_offset)), ty=Ty.W))
-    depth_at = b.add(tstate, lay.tstate_py_recursion_remaining_offset)
-    depth = b.load(depth_at, ty=Ty.W)
-    must(b.cmp('csgtw', depth, 0, ty=Ty.W))
-
-    # From here it is the call. The frame (_PyFrame_PushUnchecked, _PyFrame_Initialize): the function's reference
-    # moves in from the window; the code's needs no count (it is one of those the collector alone frees).
-    b.store(b.sub(depth, 1, ty=Ty.W), depth_at, ty=Ty.W)
-    b.store(top, b.add(tstate, lay.tstate_datastack_top_offset))
-    b.store(b.or_(code, lay.stackref_tag_refcnt), b.add(frame, lay.frame_executable_offset))
-    b.store(caller, b.add(frame, lay.frame_previous_offset))
-    if bound or vec:
-        # `bound_buf` / `vec` holds borrowed stackrefs so call sites emit one store per arg (no per-arg SrNew bloat).
-        bound_fn_sr = b.tmp()
-        b.emit(SrNew(bound_fn_sr, (function, tid)))
-        b.store(bound_fn_sr, b.add(frame, lay.frame_funcobj_offset))
-    elif found:
-        f_mself = b.load(self_home)
-        b.jnz(b.cmp('cnel', f_mself, 0, ty=Ty.W), 'fn_from_method', 'fn_from_window')
-        b.block('fn_from_method')
-        m_fn_sr = b.tmp()
-        b.emit(SrNew(m_fn_sr, (function, tid)))
-        b.store(m_fn_sr, b.add(frame, lay.frame_funcobj_offset))
-        b.jmp('fn_stored')
-        b.block('fn_from_window')
-        b.store(function_ref, b.add(frame, lay.frame_funcobj_offset))
-        b.jmp('fn_stored')
-        b.block('fn_stored')
-    else:
-        b.store(function_ref, b.add(frame, lay.frame_funcobj_offset))
-
-    b.store(b.load(b.add(function, lay.function_globals_offset)), b.add(frame, lay.frame_globals_offset))
-    b.store(b.load(b.add(function, lay.function_builtins_offset)), b.add(frame, lay.frame_builtins_offset))
-    b.store(0, b.add(frame, lay.frame_locals_offset))
-    b.store(0, b.add(frame, lay.frame_frame_obj_offset))
-    b.store(bytecode, b.add(frame, lay.frame_instr_ptr_offset))
-    locals_at = b.add(frame, lay.frame_localsplus_offset)
-    locals_end = b.add(locals_at, locals_bytes)
-    b.store(locals_end, b.add(frame, lay.frame_stackpointer_offset))
-    # (the thread's bytecode index; then return_offset, owner - the thread's is 0 - and visited, in one word)
-    b.store(index, b.add(frame, lay.frame_tlbc_index_offset), ty=Ty.W)
-    b.store(0, b.add(frame, lay.frame_tlbc_index_offset + 4), ty=Ty.W)
-
-    # the arguments, each reference moved (or owned via SrNew in bound/vec mode); then defaults (found/vec); then rest
-    if vec:
-        self_obj = b.load(self_home)
-        b.jnz(b.cmp('cnel', self_obj, 0, ty=Ty.W), 'put_self', 'no_self')
-        b.block('put_self')
-        vec_self_sr = b.tmp()
-        b.emit(SrNew(vec_self_sr, (self_obj, tid)))
-        b.store(vec_self_sr, locals_at)
-        b.jmp('no_self')
-        b.block('no_self')
-        dst_base = b.add(locals_at, b.mul(b.cmp('cnel', self_obj, 0, ty=Ty.L), 8))
-        src_args = args
-        loop_bytes = b.mul(b.and_(params['oparg'], 0xFFFFFFFF), 8)
-        move_bytes = b.load(given_bytes_home)
-    elif found:
-        self_obj = b.load(self_home)
-        b.jnz(b.cmp('cnel', self_obj, 0, ty=Ty.W), 'put_self', 'no_self')
-        b.block('put_self')
-        found_self_sr = b.tmp()
-        b.emit(SrNew(found_self_sr, (self_obj, tid)))
-        b.store(found_self_sr, locals_at)
-        b.store(b.add(window, 16), src_args_home)
-        b.store(b.add(locals_at, 8), dst_base_home)
-        b.store(b.mul(b.and_(params['oparg'], 0xFFFFFFFF), 8), loop_bytes_home)
-        b.jmp('args_prep_done')
-        b.block('no_self')
-        b.store(args, src_args_home)
-        b.store(locals_at, dst_base_home)
-        b.store(b.load(given_bytes_home), loop_bytes_home)
-        b.jmp('args_prep_done')
-        b.block('args_prep_done')
-        src_args = b.load(src_args_home)
-        dst_base = b.load(dst_base_home)
-        loop_bytes = b.load(loop_bytes_home)
-        move_bytes = b.load(given_bytes_home)
-    else:
-        src_args = args
-        dst_base = locals_at
-        move_bytes = args_bytes
-        loop_bytes = move_bytes
-
-    b.store(0, cursor)
-    b.jmp('arguments')
-    b.block('arguments')
-    at = b.load(cursor)
-    b.jnz(b.cmp('csltl', at, loop_bytes, ty=Ty.W), 'argument', 'after_arguments')
-    b.block('argument')
-    if bound or vec:
-        arg_obj = b.and_(b.load(b.add(src_args, at)), ~lay.stackref_tag_refcnt)
-        arg_sr = b.tmp()
-        b.emit(SrNew(arg_sr, (arg_obj, tid)))
-        b.store(arg_sr, b.add(dst_base, at))
-    else:
-        b.store(b.load(b.add(src_args, at)), b.add(dst_base, at))
-
-    b.store(b.add(at, 8), cursor)
-    b.jmp('arguments')
-    b.block('after_arguments')
-    if found or vec:
-        b.store(move_bytes, cursor)
-
-    if found or vec:
-        defs_ptr = b.load(defaults_home)
-        b.jnz(b.cmp('cnel', defs_ptr, 0, ty=Ty.W), 'fill_defaults', 'others')
-        b.block('fill_defaults', cold=True)
-        def_items = b.add(defs_ptr, obj.tuple_items_offset)
-        def_start = b.mul(b.load(first_def_home), 8)
-        b.jmp('default_loop')
-        b.block('default_loop', cold=True)
-        at = b.load(cursor)
-        b.jnz(b.cmp('csltl', at, args_bytes, ty=Ty.W), 'default_one', 'others')
-        b.block('default_one', cold=True)
-        def_obj = b.load(b.add(def_items, b.add(def_start, b.sub(at, move_bytes))))
-        def_sr = b.tmp()
-        b.emit(SrNew(def_sr, (def_obj, tid)))
-        b.store(def_sr, b.add(locals_at, at))
-        b.store(b.add(at, 8), cursor)
-        b.jmp('default_loop')
-    else:
-        b.jmp('others')
-
-    b.block('others')
-    at = b.load(cursor)
-    b.jnz(b.cmp('csltl', at, locals_bytes, ty=Ty.W), 'other', 'filled')
-    b.block('other')
-    b.store(lay.stackref_null, b.add(locals_at, at))
-    b.store(b.add(at, 8), cursor)
-    b.jmp('others')
-    b.block('filled')
-    # the window is the callee's now: it leaves the caller's stack before anything can look
-    if not (bound or vec):
-        b.store(window, b.add(caller, lay.frame_stackpointer_offset))
-    if found:
-        b.jnz(b.cmp('cnel', b.load(self_home), 0, ty=Ty.W), 'close_method_ref', 'method_ref_done')
-        b.block('close_method_ref')
-        b.emit(SrXClose(None, (function_ref, tid)))
-        b.jmp('method_ref_done')
-        b.block('method_ref_done')
-    b.store(frame, b.add(tstate, lay.tstate_current_frame_offset))
-
-    result = check.not_none(b.call(
-        body, [(Ty.L, tstate), (Ty.L, frame), (Ty.L, state), (Ty.L, tid), (Ty.L, bytecode)], ty=Ty.L))
-
-    # the frame has finished running this code: its count of the Python depth first (as the runtime gives it back)
-    b.store(b.add(b.load(depth_at, ty=Ty.W), 1, ty=Ty.W), depth_at, ty=Ty.W)
-    b.jnz(b.cmp('ceql', result, lay.deopt_sentinel, ty=Ty.W), 'left', 'returned')
-
-    b.block('returned')
-
-    # A result, or NULL with the exception set and this frame in its traceback already. The frame comes off the
-    # thread, and then is cleared - nothing a finalizer runs can reach it, or make a frame object of it, any more
-    # (the runtime's paal_rt_clear_and_pop_frame, in its order). In line: where the frame is the thread's alone and
-    # as deep as a returning function leaves it. Anything else is the runtime's.
-    lpf_at = b.add(tstate, lay.tstate_last_profiled_frame_offset)
-    b.jnz(b.cmp('ceql', b.load(lpf_at), frame, ty=Ty.W), 'upd_lpf', 'lpf_done')
-    b.block('upd_lpf', cold=True)
-    b.store(caller, lpf_at)
-    seq_at = b.add(tstate, lay.tstate_last_profiled_frame_seq_offset)
-    b.store(b.add(b.load(seq_at), 1), seq_at)
-    b.jmp('lpf_done')
-    b.block('lpf_done')
-    b.store(caller, b.add(tstate, lay.tstate_current_frame_offset))
-    # (compared, not branched on: a branch on a pointer tests its lower half)
-    frame_object = b.load(b.add(frame, lay.frame_frame_obj_offset))
-    b.jnz(b.cmp('ceql', frame_object, 0, ty=Ty.W), 'no_frame_object', 'runtime_clears')
-    b.block('no_frame_object')
-    sp = b.load(b.add(frame, lay.frame_stackpointer_offset))
-    b.jnz(b.cmp('ceql', sp, locals_end, ty=Ty.W), 'clears', 'runtime_clears')
-    b.block('clears')
-    # the locals from the last to the first, then the function; the frame's memory given back last
-    b.store(locals_end, cursor)
-    b.jmp('clears_next')
-    b.block('clears_next')
-    slot = b.load(cursor)
-    b.jnz(b.cmp('cugtl', slot, locals_at, ty=Ty.W), 'clears_one', 'cleared')
-    b.block('clears_one')
-    below = b.sub(slot, 8)
-    b.store(below, cursor)
-    b.emit(SrXClose(None, (b.load(below), tid)))
-    b.jmp('clears_next')
-    b.block('cleared')
-    b.emit(SrXClose(None, (b.load(b.add(frame, lay.frame_funcobj_offset)), tid)))
-    b.store(frame, b.add(tstate, lay.tstate_datastack_top_offset))
-    b.ret(result)
-
-    b.block('runtime_clears', cold=True)
-    b.call(b.copy(helpers['paal_hir_direct_leave']), [(Ty.L, tstate), (Ty.L, frame)], ty=None)
-    b.ret(result)
-
-    b.block('left', cold=True)
-    # the code handed the frame to the interpreter, which finishes it and owns it from here
-    b.ret(check.not_none(b.call(
-        b.copy(helpers['paal_hir_direct_deopt']), [(Ty.L, tstate), (Ty.L, frame), (Ty.L, state)], ty=Ty.L)))
-
-    b.block('not_taken', cold=True)
-
-    # the runtime's function, with what this was called with
-    if found:
-        b.ret(check.not_none(b.call(
-            b.copy(helpers['paal_call_py']),
-            [(Ty.L, tstate), (Ty.L, caller), (Ty.L, window), (Ty.L, params['oparg'])], ty=Ty.L)))
-
-    elif vec:
-        b.ret(check.not_none(b.call(
-            b.copy(helpers['paal_rt_call_vec']),
-            [(Ty.L, tstate), (Ty.L, caller), (Ty.L, window), (Ty.L, params['oparg'])], ty=Ty.L)))
-
-    elif bound:
-        b.ret(check.not_none(b.call(
-            b.copy(helpers['paal_call_bound']),
-            [(Ty.L, tstate), (Ty.L, caller), (Ty.L, window), (Ty.L, params['oparg']), (Ty.L, state)], ty=Ty.L)))
-
-    else:
-        b.ret(check.not_none(b.call(
-            b.copy(helpers['paal_call_known']),
-            [(Ty.L, tstate), (Ty.L, caller), (Ty.L, window), (Ty.L, params['oparg']), (Ty.L, state)], ty=Ty.L)))
-
-    # (reference counts in line where the block is not cold, calls behind them: as the code this is an entry of)
-    return assemble(legalize(b.fn, helpers, inline_refcounts='hot'), target.arch)
+    return _DirectEntryBuilder(helpers, mode).build(target)
 
 
 ##

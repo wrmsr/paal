@@ -30,6 +30,7 @@ from ..ir.ops import Null
 from ..ir.ops import StoreField
 from ..ir.ops import StoreMember
 from ..ir.reps import Rep
+from ..ir.states import FrameState
 from ..lifting.tracking import IMMUTABLE_TYPES
 from .rules import Emitter
 from .rules import lowers
@@ -224,6 +225,61 @@ def _make_bound_method(e: Emitter, op: MakeBoundMethod) -> MirValue | None:
     return b.sr_steal(made)
 
 
+def _store_field_keep(
+        e: Emitter,
+        op: StoreField,
+        owner_o: MirValue,
+        val_sr: MirValue,
+        state: FrameState,
+) -> MirValue:
+    b = e.b
+    inline_fn = _ll_store_attr_slot_keep_fast_inline if op.slot else _ll_store_attr_values_keep_fast_inline
+    helper_name = 'll_store_attr_slot_keep' if op.slot else 'll_store_attr_values_keep_named'
+    slow_args: list[tuple[Ty, MirValue]] = [
+        (Ty.L, owner_o),
+        (Ty.L, val_sr),
+        (Ty.W, MirConst(op.version)),
+        (Ty.L, MirConst(op.offset)),
+    ]
+    if not op.slot:
+        slow_args.append((Ty.L, MirConst(id(op.attr) if op.attr else 0)))
+    slow_args.extend([(Ty.L, e.scratch), (Ty.L, e.tid)])
+
+    if e.inline_fast:
+        fast_old = check.not_none(emit_inline(
+            inline_fn,
+            b,
+            {'PyMutex_Unlock': e.address('PyMutex_Unlock')},
+            [
+                (owner_o, _LL_MTYPES['ptr']),
+                (val_sr, _LL_MTYPES['sr']),
+                (MirConst(op.version), _LL_MTYPES['u32']),
+                (MirConst(op.offset), _LL_MTYPES['i64']),
+                (e.tstate, _LL_MTYPES['ptr']),
+                (e.tid, _LL_MTYPES['u64']),
+            ],
+            arch=e.arch,
+            label_prefix=e.cont(),
+        ))
+        fast_blk = check.not_none(b.cur_block).label
+        done, slow = e.cont(), e.cont(cold=True)
+        b.jnz_nonnull(fast_old, done, slow)
+        b.block(slow, cold=True)
+        kept = check.not_none(b.call(e.helper(helper_name), slow_args, ty=Ty.W))
+        e.must(kept, state)
+        slow_old = b.load(e.scratch, ty=Ty.L)
+        slow_blk = check.not_none(b.cur_block).label
+        b.jmp(done)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((fast_blk, fast_old), (slow_blk, slow_old))))
+        return out
+
+    kept = check.not_none(b.call(e.helper(helper_name), slow_args, ty=Ty.W))
+    e.must(kept, state)
+    return b.load(e.scratch, ty=Ty.L)
+
+
 @lowers(StoreField)
 def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
     # CPython's STORE_ATTR_INSTANCE_VALUE / STORE_ATTR_SLOT, in a helper: they lock the object and publish with a
@@ -261,120 +317,7 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
         # (in a spliced body or top-level non-observed: nothing runs - what was there comes back to give up after)
         owner_o = e.obj(owner)
         val_sr = e.val(value) if (op.owned or isinstance(value, (Const, Null, BoxBool))) else b.sr_borrow(e.val(value))
-        if op.slot:
-            if e.inline_fast:
-                fast_old = check.not_none(emit_inline(
-                    _ll_store_attr_slot_keep_fast_inline,
-                    b,
-                    {'PyMutex_Unlock': e.address('PyMutex_Unlock')},
-                    [
-                        (owner_o, _LL_MTYPES['ptr']),
-                        (val_sr, _LL_MTYPES['sr']),
-                        (MirConst(op.version), _LL_MTYPES['u32']),
-                        (MirConst(op.offset), _LL_MTYPES['i64']),
-                        (e.tstate, _LL_MTYPES['ptr']),
-                        (e.tid, _LL_MTYPES['u64']),
-                    ],
-                    arch=e.arch,
-                    label_prefix=e.cont(),
-                ))
-                fast_blk = check.not_none(b.cur_block).label
-                done, slow = e.cont(), e.cont(cold=True)
-                b.jnz_nonnull(fast_old, done, slow)
-                b.block(slow, cold=True)
-                kept = check.not_none(b.call(
-                    e.helper('ll_store_attr_slot_keep'),
-                    [
-                        (Ty.L, owner_o),
-                        (Ty.L, val_sr),
-                        (Ty.W, MirConst(op.version)),
-                        (Ty.L, MirConst(op.offset)),
-                        (Ty.L, e.scratch),
-                        (Ty.L, e.tid),
-                    ],
-                    ty=Ty.W,
-                ))
-                e.must(kept, state)
-                slow_old = b.load(e.scratch, ty=Ty.L)
-                slow_blk = check.not_none(b.cur_block).label
-                b.jmp(done)
-                b.block(done)
-                out = b.tmp()
-                b.emit(MirPhi(out, Ty.L, ((fast_blk, fast_old), (slow_blk, slow_old))))
-                return out
-
-            kept = check.not_none(b.call(
-                e.helper('ll_store_attr_slot_keep'),
-                [
-                    (Ty.L, owner_o),
-                    (Ty.L, val_sr),
-                    (Ty.W, MirConst(op.version)),
-                    (Ty.L, MirConst(op.offset)),
-                    (Ty.L, e.scratch),
-                    (Ty.L, e.tid),
-                ],
-                ty=Ty.W,
-            ))
-            e.must(kept, state)
-            return b.load(e.scratch, ty=Ty.L)
-
-        if e.inline_fast:
-            fast_old = check.not_none(emit_inline(
-                _ll_store_attr_values_keep_fast_inline,
-                b,
-                {'PyMutex_Unlock': e.address('PyMutex_Unlock')},
-                [
-                    (owner_o, _LL_MTYPES['ptr']),
-                    (val_sr, _LL_MTYPES['sr']),
-                    (MirConst(op.version), _LL_MTYPES['u32']),
-                    (MirConst(op.offset), _LL_MTYPES['i64']),
-                    (e.tstate, _LL_MTYPES['ptr']),
-                    (e.tid, _LL_MTYPES['u64']),
-                ],
-                arch=e.arch,
-                label_prefix=e.cont(),
-            ))
-            fast_blk = check.not_none(b.cur_block).label
-            done, slow = e.cont(), e.cont(cold=True)
-            b.jnz_nonnull(fast_old, done, slow)
-            b.block(slow, cold=True)
-            kept = check.not_none(b.call(
-                e.helper('ll_store_attr_values_keep_named'),
-                [
-                    (Ty.L, owner_o),
-                    (Ty.L, val_sr),
-                    (Ty.W, MirConst(op.version)),
-                    (Ty.L, MirConst(op.offset)),
-                    (Ty.L, MirConst(id(op.attr) if op.attr else 0)),
-                    (Ty.L, e.scratch),
-                    (Ty.L, e.tid),
-                ],
-                ty=Ty.W,
-            ))
-            e.must(kept, state)
-            slow_old = b.load(e.scratch, ty=Ty.L)
-            slow_blk = check.not_none(b.cur_block).label
-            b.jmp(done)
-            b.block(done)
-            out = b.tmp()
-            b.emit(MirPhi(out, Ty.L, ((fast_blk, fast_old), (slow_blk, slow_old))))
-            return out
-
-        kept = check.not_none(b.call(
-            e.helper('ll_store_attr_values_keep_named'),
-            [
-                (Ty.L, owner_o),
-                (Ty.L, val_sr),
-                (Ty.W, MirConst(op.version)),
-                (Ty.L, MirConst(op.offset)),
-                (Ty.L, MirConst(id(op.attr) if op.attr else 0)),
-                (Ty.L, e.scratch),
-                (Ty.L, e.tid),
-            ],
-            ty=Ty.W,
-        ))
-        e.must(kept, state)
-        return b.load(e.scratch, ty=Ty.L)
+        return _store_field_keep(e, op, owner_o, val_sr, state)
 
     e.call_out(op.instr, state)
     if op.slot:
