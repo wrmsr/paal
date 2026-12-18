@@ -32,6 +32,7 @@ instead of six or seven, two branches on the hot path instead of four; what runs
 """
 import typing as ta
 
+from ..arena import Arena
 from ..mir.nodes import Add
 from ..mir.nodes import And
 from ..mir.nodes import Arg
@@ -56,7 +57,6 @@ from ..mir.nodes import Temp
 from ..mir.nodes import Ty
 from ..mir.nodes import Value
 from ..utils import check
-from ..utils.arena import Arena
 from .layout import ObjectLayout
 from .layout import object_layout
 from .ops import Decref

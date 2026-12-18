@@ -29,13 +29,13 @@ import pytest
 
 from .. import _rt
 from .. import get_compiled_metadata
+from ..arena import Arena
+from ..arena import arena_cage_stats
+from ..arena import arena_clear_list
+from ..arena import arena_reclaim
 from ..testing import jit_session
 from ..testing import native_backend
 from ..utils import dataclasses as dc
-from ..utils.arena import Arena
-from ..utils.arena import arena_cage_stats
-from ..utils.arena import arena_clear_list
-from ..utils.arena import arena_reclaim
 
 
 ##

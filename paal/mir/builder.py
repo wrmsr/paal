@@ -4,7 +4,7 @@ imperatively (``b.load(addr)``, ``b.call(fn, [...])``) while still producing the
 """
 import typing as ta
 
-from ..utils.arena import Arena
+from ..arena import Arena
 from .nodes import Add
 from .nodes import Alloc
 from .nodes import And

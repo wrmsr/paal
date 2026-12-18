@@ -882,7 +882,7 @@ def test_inline_field_semantics_layout_recursive_inheritance_and_pickle() -> Non
     import pickle  # noqa: PLC0415
 
     from .... import _rt  # noqa: PLC0415
-    from ...arena import Arena  # noqa: PLC0415
+    from ....arena import Arena  # noqa: PLC0415
     from ..names import inline_slot_name  # noqa: PLC0415
 
     # 1. Physical layout: backing unboxed i32 slots live directly on `_InlineMutableOuter`, no `sym` slot!
@@ -1043,7 +1043,7 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
     import weakref  # noqa: PLC0415
 
     from .... import _rt  # noqa: PLC0415
-    from ...arena import Arena  # noqa: PLC0415
+    from ....arena import Arena  # noqa: PLC0415
     from ..names import inline_present_slot_name  # noqa: PLC0415
     from ..names import inline_slot_name  # noqa: PLC0415
 

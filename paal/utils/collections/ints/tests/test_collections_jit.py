@@ -11,6 +11,8 @@ ACTUAL optimized HIR graphs and native machine code emitted by the real JIT comp
 """
 import types
 
+import pytest
+
 from ..... import _rt
 from .....hir.runtime.compiling import CompileReport
 from .....hir.testing import check
@@ -27,6 +29,7 @@ from ..intmap import IntMap
 ##
 
 
+@pytest.mark.slow
 def test_collections_jit_compile_to_native_unboxed_hir() -> None:
     reports: dict[types.CodeType, CompileReport] = {}
 

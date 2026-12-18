@@ -7,10 +7,10 @@ import abc
 import types
 import typing as ta
 
+from ...arena import Arena
 from ...bytecode.decoding import Block as DecodedBlock
 from ...bytecode.decoding import DecodedInstr
 from ...utils.abstract import Abstract
-from ...utils.arena import Arena
 from ..ir.ops import Landing
 from ..ir.ops import Op
 from ..ir.states import FrameState

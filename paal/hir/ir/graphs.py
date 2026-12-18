@@ -1,10 +1,10 @@
 import typing as ta
 
+from ...arena import Arena
+from ...arena import arena_clear_list
 from ...bytecode.decoding import DecodedCode
 from ...bytecode.decoding import DecodedInstr
 from ...utils import dataclasses as dc
-from ...utils.arena import Arena
-from ...utils.arena import arena_clear_list
 from .ops import Op
 from .states import FrameState
 from .values import Phi

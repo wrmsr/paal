@@ -36,6 +36,7 @@ import types
 import typing as ta
 
 from .... import _rt
+from ....arena import Arena
 from ....bytecode.codeattrs import code_cellvars
 from ....bytecode.consumers import consuming_call_across
 from ....bytecode.decoding import Block as DecodedBlock
@@ -44,7 +45,6 @@ from ....bytecode.decoding import DecodedInstr
 from ....clean import is_scratch_thread
 from ....sites.handlers import HandlerLandingInfo
 from ....utils import check
-from ....utils.arena import Arena
 from ...ir import ops as _ops
 from ...ir.graphs import Block
 from ...ir.graphs import Dispatch

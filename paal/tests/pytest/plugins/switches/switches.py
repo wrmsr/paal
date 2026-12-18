@@ -69,7 +69,7 @@ SWITCHES: ta.Sequence[Switch] = [
 
     Switch(
         'slow',
-        SwitchState.IF_SINGLE,
+        SwitchState.ENABLED,
     ),
 ]
 

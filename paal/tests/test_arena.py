@@ -13,17 +13,17 @@ import weakref
 
 import pytest
 
-from ... import _rt
-from ...hir.runtime.compiling import CompileReport
-from ...hir.testing import check as hir_check
-from ...hir.testing import drive as hir_drive
-from ...hir.testing import hir_session
-from .. import dataclasses as dc
+from .. import _rt
 from ..arena import Arena
 from ..arena import arena_cage_stats
 from ..arena import arena_clear_list
 from ..arena import arena_reclaim
 from ..arena import is_arena_struct_type
+from ..hir.runtime.compiling import CompileReport
+from ..hir.testing import check as hir_check
+from ..hir.testing import drive as hir_drive
+from ..hir.testing import hir_session
+from ..utils import dataclasses as dc
 
 
 ##

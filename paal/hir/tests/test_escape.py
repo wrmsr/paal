@@ -13,9 +13,9 @@ import typing as ta
 import pytest
 
 from ... import api
+from ...arena import Arena
 from ...testing import wait_jit_idle
 from ...utils import dataclasses as pdc
-from ...utils.arena import Arena
 from .. import testing
 from ..testing import check
 from ..testing import drive

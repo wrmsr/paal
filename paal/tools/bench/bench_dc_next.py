@@ -58,10 +58,10 @@ from ... import get_code_state
 from ... import get_compiled_metadata
 from ... import install
 from ... import shutdown
+from ...arena import Arena
+from ...arena import arena_clear_list
 from ...testing import wait_jit_idle
 from ...utils import dataclasses as paal_dc
-from ...utils.arena import Arena
-from ...utils.arena import arena_clear_list
 
 
 ##

@@ -1,9 +1,9 @@
 import types
 import typing as ta
 
+from ...arena import Arena
 from ...bytecode.decoding import DecodedInstr
 from ...utils import dataclasses as dc
-from ...utils.arena import Arena
 from .values import Value
 
 

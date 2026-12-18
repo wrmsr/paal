@@ -9,9 +9,9 @@ indirect calls, and the jmp/jnz/ret terminators), grown as the tiers needed more
 """
 import typing as ta
 
+from ..arena import Arena
+from ..arena import arena_clear_list
 from ..utils import dataclasses as dc
-from ..utils.arena import Arena
-from ..utils.arena import arena_clear_list
 from ..utils.enum import Enum
 
 
