@@ -1,11 +1,10 @@
 # paal
 
 `paal` (**p**ython **a**daptive **a**ssembly **l**ayer) is a near-pure-Python JIT compiler for **unmodified CPython
-functions**, aimed at ordinary, well-factored, object-oriented "glue" / application code (HotSpot-style profiling,
-speculative specialization, deep inlining, escape analysis, and deoptimization back to the interpreter) rather than
-numeric/vector kernels. It is zero-dependency: the compiler, SSA optimizer, low-level intrinsic compiler, QBE backend,
-assembler, and introspection tools are all in-house pure Python, backed by a compact C++20 runtime extension
-(`paal/_rt`).
+functions**, aimed at ordinary, well-factored, object-oriented "glue" / application code (runtime profiling, speculative
+specialization, deep inlining, escape analysis, and deoptimization back to the interpreter) rather than numeric/vector
+kernels. It is zero-dependency: the compiler, SSA optimizer, low-level intrinsic compiler, QBE backend, assembler, and
+introspection tools are all in-house pure Python, backed by a compact C++20 runtime extension (`paal/_rt`).
 
 ## Target Platform & CPython Pin
 
