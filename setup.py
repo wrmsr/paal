@@ -18,6 +18,9 @@ _DUMP_CONFIG_ENV_VAR = 'PAAL_BUILD_DUMP_CONFIG'
 _JOBS_ENV_VAR = 'PAAL_BUILD_JOBS'
 
 
+_IS_LINUX = getattr(sys, 'platform') == 'linux'
+
+
 ##
 
 
@@ -30,9 +33,6 @@ def _get_bool_env(name: str, default: bool = False) -> bool:
 
 _DEBUG = _get_bool_env(_DEBUG_ENV_VAR)
 _WERROR = _get_bool_env(_WERROR_ENV_VAR, True)
-
-
-_IS_LINUX = getattr(sys, 'platform') == 'linux'
 
 
 ##
