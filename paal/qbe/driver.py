@@ -87,8 +87,6 @@ class Driver:
             outf.write('/* end data */\n\n')
 
     def _func(self, fn: Fn) -> None:
-        prev_arena = self.ctx.arena
-        self.ctx.arena = fn.arena
         if not self.ctx.insb:
             self.ctx.insb = ta.cast('list[Ins]', [None] * (8192 if fn.nblk >= 64 else 1024))
         try:
@@ -96,7 +94,6 @@ class Driver:
         finally:
             self.ctx.insb.clear()
             self.ctx.curi = 0
-            self.ctx.arena = prev_arena
             cfg.free_fn(fn)
 
     def _compile_func(self, fn: Fn) -> None:

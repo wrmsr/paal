@@ -480,7 +480,6 @@ def make_struct_type(
         no_gc: bool = False,
         weakref: bool = False,
         arena: bool = False,
-        cache_hash: bool = False,
 ) -> type: ...
 
 

@@ -1221,14 +1221,13 @@ def ins_vec_slot_dc(sizes: list[int]) -> int:
 
 def ins_vec_nogc_arena(sizes: list[int]) -> int:
     arena = Arena()
-    alloc = arena.alloc
     blks: list[list[InsNoGcArena]] = []
     for bi, n in enumerate(sizes):
         ins: list[InsNoGcArena] = []
         base = bi * 17
         for k in range(n):
             ins.append(
-                alloc(
+                arena.alloc(
                     InsNoGcArena,
                     (base + k) & 63,
                     k & 3,
@@ -1258,7 +1257,7 @@ def ins_vec_nogc_arena(sizes: list[int]) -> int:
         out: list[InsNoGcArena] = []
         for k in range(len(ins) - 1, -1, -1):
             x = ins[k]
-            out.append(alloc(InsNoGcArena, x.op, x.cls, x.to, x.arg0, x.arg1, k))
+            out.append(arena.alloc(InsNoGcArena, x.op, x.cls, x.to, x.arg0, x.arg1, k))
         rebuilt.append(out)
 
     for ins in rebuilt:
@@ -2003,10 +2002,9 @@ def tmp_table_slot_dc(n_tmps: int, scatter: array.array[int]) -> int:
 
 def tmp_table_nogc_arena(n_tmps: int, scatter: array.array[int]) -> int:
     arena = Arena()
-    alloc = arena.alloc
     tmps: list[TmpNoGcArena] = []
     for k in range(n_tmps):
-        tmps.append(alloc(TmpNoGcArena, '', -1, 0, 0, 0, k & 511, 0, -1, k & 3, 0, 0, 0, -1, 0, 0))
+        tmps.append(arena.alloc(TmpNoGcArena, '', -1, 0, 0, 0, k & 511, 0, -1, k & 3, 0, 0, 0, -1, 0, 0))
 
     for t in tmps:
         t.visit = 0
@@ -2569,9 +2567,8 @@ def synth_qbe_baseline_py(sizes: list[int], n_tmps: int) -> int:
 
 def synth_qbe_current_nogc_arena(sizes: list[int], n_tmps: int) -> int:
     arena = Arena()
-    alloc = arena.alloc
     tmps: list[TmpNoGcArena] = [
-        alloc(TmpNoGcArena, '', -1, 0, 0, 0, k & 511, 0, -1, k & 3, 0, 0, 0, -1, 0, 0)
+        arena.alloc(TmpNoGcArena, '', -1, 0, 0, 0, k & 511, 0, -1, k & 3, 0, 0, 0, -1, 0, 0)
         for k in range(n_tmps)
     ]
     blks: list[SynthBlkNoGc] = []
@@ -2583,9 +2580,9 @@ def synth_qbe_current_nogc_arena(sizes: list[int], n_tmps: int) -> int:
             to = (base + k) % n_tmps
             a0 = (base + k * 3 + 1) % n_tmps
             a1 = (base + k * 7 + 2) % n_tmps
-            ins_list.append(alloc(InsNoGcArena, (base + k) & 63, k & 3, to, a0, a1, k))
-        jmp = alloc(SynthJmpNoGc, bi & 3, base % n_tmps, bi & 1, 0)
-        blks.append(alloc(SynthBlkNoGc, bi, ins_list, jmp))
+            ins_list.append(arena.alloc(InsNoGcArena, (base + k) & 63, k & 3, to, a0, a1, k))
+        jmp = arena.alloc(SynthJmpNoGc, bi & 3, base % n_tmps, bi & 1, 0)
+        blks.append(arena.alloc(SynthBlkNoGc, bi, ins_list, jmp))
 
     for b in blks:
         for ins in b.ins:
@@ -2927,15 +2924,14 @@ def measure_gc_footprint(scale: float = 1.0) -> dict[str, dict[str, float]]:
 
     def _build_nogc() -> ta.Any:
         ar = Arena()
-        alloc = ar.alloc
         tmps = [
-            alloc(TmpNoGcArena, '', -1, 0, 0, 0, k & 511, 0, -1, k & 3, 0, 0, 0, -1, 0, 0)
+            ar.alloc(TmpNoGcArena, '', -1, 0, 0, 0, k & 511, 0, -1, k & 3, 0, 0, 0, -1, 0, 0)
             for k in range(n_synth_tmps)
         ]
         blks = []
         for bi, n in enumerate(sizes):
-            il = [alloc(InsNoGcArena, k & 63, k & 3, k, k, k, k) for k in range(n)]
-            blks.append(alloc(SynthBlkNoGc, bi, il, alloc(SynthJmpNoGc, bi & 3, bi, 0, 0)))
+            il = [ar.alloc(InsNoGcArena, k & 63, k & 3, k, k, k, k) for k in range(n)]
+            blks.append(ar.alloc(SynthBlkNoGc, bi, il, ar.alloc(SynthJmpNoGc, bi & 3, bi, 0, 0)))
         return (blks, tmps, ar)
 
     def _build_next4() -> ta.Any:

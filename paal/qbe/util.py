@@ -16,7 +16,6 @@ read before it is written again, so nothing else gets to see the shared object.
 import typing as ta
 
 from ..utils import dataclasses as dc
-from ..utils.arena import Arena
 from .bits import wrap64
 from .check import check
 from .check import die
@@ -125,7 +124,6 @@ class Context:
         'storage',
         'inpath',
         'lnum',
-        'arena',
     )
 
     def __init__(self) -> None:
@@ -180,7 +178,6 @@ class Context:
 
         self.inpath: str = '-'
         self.lnum: int = 0
-        self.arena: Arena = Arena()
 
     def grow_insb(self, needed: int) -> None:
         if needed > NINS:
@@ -268,23 +265,15 @@ def str_(ctx: Context, id_: int) -> str:
 _ONOP = int(O.nop)
 
 
-def add_ins(vins: list[Ins], i: Ins, arena: Arena | None = None) -> None:
+def add_ins(vins: list[Ins], i: Ins) -> None:
     if i.op != _ONOP:
-        if arena is not None:
-            vins.append(arena.alloc(Ins, i.op, i.cls, i.to, i.arg0, i.arg1, i.iid))
-        else:
+        vins.append(Ins(i.op, i.cls, i.to, i.arg0, i.arg1, i.iid))
+
+
+def add_bins(vins: list[Ins], b: Blk) -> None:
+    for i in b.ins:
+        if i.op != _ONOP:
             vins.append(Ins(i.op, i.cls, i.to, i.arg0, i.arg1, i.iid))
-
-
-def add_bins(vins: list[Ins], b: Blk, arena: Arena | None = None) -> None:
-    if arena is not None:
-        for i in b.ins:
-            if i.op != _ONOP:
-                vins.append(arena.alloc(Ins, i.op, i.cls, i.to, i.arg0, i.arg1, i.iid))
-    else:
-        for i in b.ins:
-            if i.op != _ONOP:
-                vins.append(Ins(i.op, i.cls, i.to, i.arg0, i.arg1, i.iid))
 
 
 def _build_iscmp() -> tuple[tuple[bool, int, int], ...]:
@@ -385,7 +374,7 @@ def emit(ctx: Context, op: int, k: int, to: Ref, arg0: Ref, arg1: Ref) -> None:
     if -curi > len(ctx.insb):
         ctx.grow_insb(-curi)
     ctx.curi = curi
-    ctx.insb[curi] = ctx.arena.alloc(Ins, op, k, to, arg0, arg1)
+    ctx.insb[curi] = Ins(op, k, to, arg0, arg1)
 
 
 def emiti(ctx: Context, i: Ins, *, copy: bool = True) -> None:
@@ -396,7 +385,7 @@ def emiti(ctx: Context, i: Ins, *, copy: bool = True) -> None:
         ctx.grow_insb(-curi)
     ctx.curi = curi
     if copy:
-        ctx.insb[curi] = ctx.arena.alloc(Ins, i.op, i.cls, i.to, i.arg0, i.arg1)
+        ctx.insb[curi] = Ins(i.op, i.cls, i.to, i.arg0, i.arg1)
     else:
         i.iid = 0  # the same positional marker as emiti's freshly constructed copy
         ctx.insb[curi] = i
@@ -411,11 +400,8 @@ def nopify(i: Ins) -> None:
     i.arg0, i.arg1 = R, R
 
 
-def idup(b: Blk, ins: ta.Iterable[Ins], arena: Arena | None = None) -> None:
-    if arena is not None:
-        b.ins = [arena.alloc(Ins, i.op, i.cls, i.to, i.arg0, i.arg1, i.iid) for i in ins]
-    else:
-        b.ins = [Ins(i.op, i.cls, i.to, i.arg0, i.arg1, i.iid) for i in ins]
+def idup(b: Blk, ins: ta.Iterable[Ins]) -> None:
+    b.ins = [Ins(i.op, i.cls, i.to, i.arg0, i.arg1, i.iid) for i in ins]
 
 
 # (negation, swap) per comparison code; -1 negation for float codes (qbe cmptab).
@@ -503,14 +489,13 @@ def phiarg(p: Phi, b: Blk) -> Ref:
 def new_tmp(ctx: Context, prfx: str | None, k: int, fn: Fn) -> Ref:
     tmps = fn.tmp
     t = len(tmps)
-    arena = fn.arena
     if prfx is not None:
         ctx._tmp_counter = n = ctx._tmp_counter + 1
         name = f'{prfx}.{n}'
     else:
         name = ''
     # (name, def_, use_off, use_cap, ndef, nuse, bid, cost, slot, cls)
-    tmps.append(arena.alloc(Tmp, name, None, -1, 0, 1, 1, 0, 0, -1, k))
+    tmps.append(Tmp(name, None, -1, 0, 1, 1, 0, 0, -1, k))
     return TMP(t)
 
 
@@ -547,7 +532,7 @@ def new_con(c0: Con, fn: Fn) -> Ref:
     i = fn.con_index.get((c0.type, sym.type, sym.id, bits))
     if i is None:
         i = len(con)
-        con.append(fn.arena.alloc(Con, c0.type, sym, bits, c0.flt))
+        con.append(Con(c0.type, sym, bits, c0.flt))
 
     return CON(i)
 
@@ -561,7 +546,7 @@ def get_con(val: int, fn: Fn) -> Ref:
     i = fn.con_bits.get(val)
     if i is None:
         i = len(con)
-        con.append(fn.arena.alloc(Con, CBITS, SYM_ZERO, val))
+        con.append(Con(CBITS, SYM_ZERO, val))
 
     return CON(i)
 

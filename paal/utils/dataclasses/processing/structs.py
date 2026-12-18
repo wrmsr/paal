@@ -1,5 +1,5 @@
 """
-Struct layout planning (`StructPlan`, `has_struct_layout`) and `_rt.make_struct_type` class builder.
+Struct layout planning (`StructPlan`) and `_rt.make_struct_type` class builder.
 
 `_rt` is imported lazily ONLY inside `make_struct_class` so the rest of `paal.utils.dataclasses` works without `_rt`
 compiled or present.
@@ -7,12 +7,10 @@ compiled or present.
 import dataclasses as dc
 import typing as ta
 
-from ..inline.planning import InlinePlans
 from ..specs import get_field_options
 from ..unboxed import UNBOXED_MEMBER_ALIGNS
 from ..unboxed import infer_auto_unboxed
 from .base import ProcessingContext
-from .fields import InstanceFields
 from .fields import SlotFields
 from .registry import register_processing_context_item_factory
 from .slots import _post_add_slots
@@ -43,41 +41,6 @@ def _resolve_field_kind(
     if class_unboxed == 'auto':
         return infer_auto_unboxed(cls, f)
     return 'obj'
-
-
-def has_struct_layout(ctx: ProcessingContext) -> bool:
-    """
-    Return whether `ctx.cls` will be built as a `_rt` struct type.
-
-    Depends only on `InstanceFields` and `InlinePlans` (never `SlotFields`) so `HashPlan` can query it without creating
-    a cycle with `_hash_slot_contributor`.
-    """
-
-    if not ctx.cs.slots:
-        return False
-    if ctx.cs.no_gc:
-        return True
-    if ctx.cs.unboxed is False:
-        return False
-
-    plans = ctx[InlinePlans]
-    inherited_slots = get_inherited_slots(ctx.cls)
-
-    for f in ctx[InstanceFields]:
-        if (ip := plans.get(f.name)) is not None:
-            if not ip.own:
-                continue
-            candidates: ta.Iterable[dc.Field] = ip.all_slot_fields()
-        else:
-            candidates = (f,)
-
-        for cf in candidates:
-            if cf.name in inherited_slots:
-                continue
-            if _resolve_field_kind(ctx.cls, cf, class_unboxed=ctx.cs.unboxed) != 'obj':
-                return True
-
-    return False
 
 
 def plan_struct(
@@ -144,7 +107,6 @@ def make_struct_class(
         weakref_slot: bool,
         no_gc: bool = False,  # noqa
         arena: bool = False,  # noqa
-        cache_hash: bool = False,
 ) -> type:
     (
         cls_dict,
@@ -153,9 +115,6 @@ def make_struct_class(
         cls,
         slot_fields,
     )
-
-    if cache_hash:
-        cls_dict.pop('__hash__', None)
 
     #
 
@@ -174,7 +133,6 @@ def make_struct_class(
         no_gc=no_gc,
         weakref=add_weakref,
         arena=arena,
-        cache_hash=cache_hash,
     )
 
     if module is not None:

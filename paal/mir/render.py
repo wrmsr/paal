@@ -24,12 +24,10 @@ from ..qbe.types import SYM_ZERO
 from ..qbe.types import TMP
 from ..qbe.types import TMP0
 from ..qbe.types import Blk
-from ..qbe.types import BSet
 from ..qbe.types import ColdSite
 from ..qbe.types import Con
 from ..qbe.types import Fn
 from ..qbe.types import Ins as QbeIns
-from ..qbe.types import Jmp as QbeJmp
 from ..qbe.types import Lnk
 from ..qbe.types import Phi as QbePhi
 from ..qbe.types import R
@@ -43,7 +41,6 @@ from ..qbe.util import new_con
 from ..qbe.util import set_inpath
 from ..qbe.util import set_lnum
 from ..utils import check
-from ..utils.arena import Arena
 from .nodes import Add
 from .nodes import Alloc
 from .nodes import And
@@ -420,36 +417,35 @@ _INT_MIN = -(1 << 63)
 _INT_MAX = (1 << 63) - 1
 
 
-def _qbe_tmpref_new(arena: Arena, tmph: dict[str, Ref], tmps: list[Tmp], name: str) -> Ref:
+def _qbe_tmpref_new(tmph: dict[str, Ref], tmps: list[Tmp], name: str) -> Ref:
     idx = len(tmps)
-    tmps.append(arena.alloc(Tmp, name, None, -1, 0, 1, 1, 0, 0, -1, KX))
+    tmps.append(Tmp(name, None, -1, 0, 1, 1, 0, 0, -1, KX))
     r = TMP(idx)
     tmph[name] = r
     return r
 
 
-def _qbe_tmpref(arena: Arena, tmph: dict[str, Ref], tmps: list[Tmp], name: str) -> Ref:
+def _qbe_tmpref(tmph: dict[str, Ref], tmps: list[Tmp], name: str) -> Ref:
     r = tmph.get(name)
     if r is not None:
         return r
-    return _qbe_tmpref_new(arena, tmph, tmps, name)
+    return _qbe_tmpref_new(tmph, tmps, name)
 
 
-def _qbe_con(arena: Arena, con_refs: dict[int, Ref], con: list[Con], v: int) -> Ref:
+def _qbe_con(con_refs: dict[int, Ref], con: list[Con], v: int) -> Ref:
     if not (_INT_MIN <= v <= _INT_MAX):
         v = wrap64(v)
     r = con_refs.get(v)
     if r is not None:
         return r
     idx = len(con)
-    con.append(arena.alloc(Con, CBITS, SYM_ZERO, v))
+    con.append(Con(CBITS, SYM_ZERO, v))
     r = CON(idx)
     con_refs[v] = r
     return r
 
 
 def _qbe_val(
-        arena: Arena,
         tmph: dict[str, Ref],
         tmps: list[Tmp],
         con_refs: dict[int, Ref],
@@ -462,9 +458,9 @@ def _qbe_val(
         r = tmph.get(name)
         if r is not None:
             return r
-        return _qbe_tmpref_new(arena, tmph, tmps, name)
+        return _qbe_tmpref_new(tmph, tmps, name)
     if vt is Const:
-        return _qbe_con(arena, con_refs, con, v.value)
+        return _qbe_con(con_refs, con, v.value)
     raise TypeError(v)
 
 
@@ -477,17 +473,11 @@ def _qbe_set_cls(tmps: list[Tmp], r: Ref, k: int) -> None:
         t.cls = KW
 
 
-def _qbe_blk(arena: Arena, blkh: dict[str, Blk], blks: list[Blk], cold: set[str], label: str) -> Blk:
+def _qbe_blk(blkh: dict[str, Blk], blks: list[Blk], cold: set[str], label: str) -> Blk:
     b = blkh.get(label)
     if b is not None:
         return b
-    b = arena.alloc(
-        Blk,
-        jmp=arena.alloc(QbeJmp),
-        in_=arena.alloc(BSet),
-        out=arena.alloc(BSet),
-        gen=arena.alloc(BSet),
-    )
+    b = Blk()
     b.id = len(blks)
     blks.append(b)
     b.name = f'{label}.cold' if label in cold else label
@@ -498,7 +488,6 @@ def _qbe_blk(arena: Arena, blkh: dict[str, Blk], blks: list[Blk], cold: set[str]
 def _qbe_cold_target(
         ctx: Context,
         curf: Fn,
-        arena: Arena,
         con_refs: dict[int, Ref],
         con: list[Con],
         addr: int,
@@ -508,7 +497,7 @@ def _qbe_cold_target(
     if sym is not None:
         c = Con(type=CADDR, sym=Sym(type=SGLO, id=intern(ctx, sym)), bits=wrap64(off))
         return new_con(c, curf)
-    return _qbe_con(arena, con_refs, con, addr)
+    return _qbe_con(con_refs, con, addr)
 
 
 def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
@@ -526,21 +515,18 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
     ctx.curi = 0
 
     curf = Fn()
-    arena = curf.arena
     tmps = curf.tmp
     fpr0 = ctx.T.fpr0
     fpr_end = fpr0 + ctx.T.nfpr
     for i in range(TMP0):
-        tmps.append(arena.alloc(
-            Tmp, '', None, -1, 0, 1, 1, 0, 0, -1, KD if fpr0 <= i < fpr_end else KL,
-        ))
+        tmps.append(Tmp('', None, -1, 0, 1, 1, 0, 0, -1, KD if fpr0 <= i < fpr_end else KL))
 
     con = curf.con
-    con.append(arena.alloc(Con, CBITS, SYM_ZERO, 0xDEADDEAD))  # UNDEF
-    con.append(arena.alloc(Con, CBITS, SYM_ZERO, 0))
+    con.append(Con(CBITS, SYM_ZERO, 0xDEADDEAD))  # UNDEF
+    con.append(Con(CBITS, SYM_ZERO, 0))
     con_refs: dict[int, Ref] = {0: CON(1)}
 
-    curf.lnk = arena.alloc(Lnk, align=16)
+    curf.lnk = Lnk(align=16)
     curf.leaf = True
     curf.retty = KX
     curf.name = fn.name
@@ -566,14 +552,14 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
     for p in fn.params:
         pty = p.ty
         pk = KL if pty is ty_l else (KW if pty is ty_w else (KD if pty is ty_d else KS))
-        pr = _qbe_tmpref(arena, tmph, tmps, p.temp.name)
-        insb.append(arena.alloc(QbeIns, _OPAR, pk, pr, R, R))
+        pr = _qbe_tmpref(tmph, tmps, p.temp.name)
+        insb.append(QbeIns(_OPAR, pk, pr, R, R))
         _qbe_set_cls(tmps, pr, pk)
 
     blink: Blk | None = None
     for block in layout(fn):
         term: ta.Any = check.not_none(block.term, lambda: f'block @{block.label} has no terminator')
-        curb = _qbe_blk(arena, blkh, blks, cold, block.label)
+        curb = _qbe_blk(blkh, blks, cold, block.label)
         if blink is None:
             curf.start = curb
         else:
@@ -584,20 +570,20 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
         for inst in block.insts:
             inst_t = type(inst)
             if inst_t is Load:
-                r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
                 ty = inst.ty
                 k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
-                a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.addr)
+                a0 = _qbe_val(tmph, tmps, con_refs, con, inst.addr)
                 iop = inst.op
                 op = mnemonics[iop] if iop is not None else (
                     _OLOADL if ty is ty_l else (_OLOADW if ty is ty_w else (_OLOADD if ty is ty_d else _OLOADS))
                 )
-                insb.append(arena.alloc(QbeIns, op, k, r, a0, R))
+                insb.append(QbeIns(op, k, r, a0, R))
                 _qbe_set_cls(tmps, r, k)
 
             elif inst_t is Store:
-                a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.val)
-                a1 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.addr)
+                a0 = _qbe_val(tmph, tmps, con_refs, con, inst.val)
+                a1 = _qbe_val(tmph, tmps, con_refs, con, inst.addr)
                 iop = inst.op
                 if iop is not None:
                     op = mnemonics[iop]
@@ -607,32 +593,32 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
                         _OSTOREL if ty is ty_l
                         else (_OSTOREW if ty is ty_w else (_OSTORED if ty is ty_d else _OSTORES))
                     )
-                insb.append(arena.alloc(QbeIns, op, KW, R, a0, a1))
+                insb.append(QbeIns(op, KW, R, a0, a1))
 
             elif inst_t is Add:
-                r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
                 ty = inst.ty
                 k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
-                a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.lhs)
-                a1 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.rhs)
-                insb.append(arena.alloc(QbeIns, _OADD, k, r, a0, a1))
+                a0 = _qbe_val(tmph, tmps, con_refs, con, inst.lhs)
+                a1 = _qbe_val(tmph, tmps, con_refs, con, inst.rhs)
+                insb.append(QbeIns(_OADD, k, r, a0, a1))
                 _qbe_set_cls(tmps, r, k)
 
             elif inst_t is Cmp:
-                r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
                 ty = inst.ty
                 k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
-                a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.lhs)
-                a1 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.rhs)
-                insb.append(arena.alloc(QbeIns, mnemonics[inst.op], k, r, a0, a1))
+                a0 = _qbe_val(tmph, tmps, con_refs, con, inst.lhs)
+                a1 = _qbe_val(tmph, tmps, con_refs, con, inst.rhs)
+                insb.append(QbeIns(mnemonics[inst.op], k, r, a0, a1))
                 _qbe_set_cls(tmps, r, k)
 
             elif inst_t is Copy:
-                r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
                 ty = inst.ty
                 k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
-                a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.src)
-                insb.append(arena.alloc(QbeIns, _OCOPY, k, r, a0, R))
+                a0 = _qbe_val(tmph, tmps, con_refs, con, inst.src)
+                insb.append(QbeIns(_OCOPY, k, r, a0, R))
                 _qbe_set_cls(tmps, r, k)
                 if want_comments and symbols and type(inst.src) is Const:
                     if (sname := symbols.get(inst.src.value)) is not None:
@@ -643,20 +629,20 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
 
             elif inst_t is Call:
                 if inst.dst is not None:
-                    r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
+                    r = _qbe_tmpref(tmph, tmps, inst.dst.name)
                     ty = check.not_none(inst.ty)
                     k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
                 else:
                     r = R
                     k = KW
                 curf.leaf = False
-                fn_ref = _qbe_val(arena, tmph, tmps, con_refs, con, inst.fn)
+                fn_ref = _qbe_val(tmph, tmps, con_refs, con, inst.fn)
                 for ca in inst.args:
-                    ar = _qbe_val(arena, tmph, tmps, con_refs, con, ca.val)
+                    ar = _qbe_val(tmph, tmps, con_refs, con, ca.val)
                     caty = ca.ty
                     cak = KL if caty is ty_l else (KW if caty is ty_w else (KD if caty is ty_d else KS))
-                    insb.append(arena.alloc(QbeIns, _OARG, cak, R, ar, R))
-                insb.append(arena.alloc(QbeIns, _OCALL, k, r, fn_ref, R))
+                    insb.append(QbeIns(_OARG, cak, R, ar, R))
+                insb.append(QbeIns(_OCALL, k, r, fn_ref, R))
                 if inst.dst is not None:
                     _qbe_set_cls(tmps, r, k)
                 if want_comments and symbols and type(inst.fn) is Const:
@@ -667,32 +653,32 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
                             curb.comments.append(sname.strip())
 
             elif (bin_op := bin_ops.get(inst_t)) is not None:
-                r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
                 ty = inst.ty
                 k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
-                a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.lhs)
-                a1 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.rhs)
-                insb.append(arena.alloc(QbeIns, bin_op, k, r, a0, a1))
+                a0 = _qbe_val(tmph, tmps, con_refs, con, inst.lhs)
+                a1 = _qbe_val(tmph, tmps, con_refs, con, inst.rhs)
+                insb.append(QbeIns(bin_op, k, r, a0, a1))
                 _qbe_set_cls(tmps, r, k)
 
             elif inst_t is Conv:
-                r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
                 ty = inst.ty
                 k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
-                a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.src)
-                insb.append(arena.alloc(QbeIns, mnemonics[inst.op], k, r, a0, R))
+                a0 = _qbe_val(tmph, tmps, con_refs, con, inst.src)
+                insb.append(QbeIns(mnemonics[inst.op], k, r, a0, R))
                 _qbe_set_cls(tmps, r, k)
 
             elif inst_t is Phi:
-                r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
                 ty = inst.ty
                 k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
                 pblks: list[Blk] = []
                 pargs: list[Ref] = []
                 for lbl, v in inst.incoming:
-                    pblks.append(_qbe_blk(arena, blkh, blks, cold, lbl))
-                    pargs.append(_qbe_val(arena, tmph, tmps, con_refs, con, v))
-                qp = arena.alloc(QbePhi, to=r, cls=k, arg=pargs, blk=pblks)
+                    pblks.append(_qbe_blk(blkh, blks, cold, lbl))
+                    pargs.append(_qbe_val(tmph, tmps, con_refs, con, v))
+                qp = QbePhi(to=r, cls=k, arg=pargs, blk=pblks)
                 curf.phis.append(qp)
                 if plink is None:
                     curb.phi = qp
@@ -709,31 +695,31 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
                         curb.comments.append(comment_text(inst.text).strip())
 
             elif inst_t is Alloc:
-                r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
-                a0 = _qbe_con(arena, con_refs, con, inst.size)
-                insb.append(arena.alloc(QbeIns, _OALLOC8, KL, r, a0, R))
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
+                a0 = _qbe_con(con_refs, con, inst.size)
+                insb.append(QbeIns(_OALLOC8, KL, r, a0, R))
                 _qbe_set_cls(tmps, r, KL)
 
             elif inst_t is CasB:
-                r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
-                a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.addr)
-                a1 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.packed)
-                insb.append(arena.alloc(QbeIns, _OCASB, KW, r, a0, a1))
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
+                a0 = _qbe_val(tmph, tmps, con_refs, con, inst.addr)
+                a1 = _qbe_val(tmph, tmps, con_refs, con, inst.packed)
+                insb.append(QbeIns(_OCASB, KW, r, a0, a1))
                 _qbe_set_cls(tmps, r, KW)
 
             elif inst_t is RetAddr:
-                r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
                 curf.leaf = False
-                insb.append(arena.alloc(QbeIns, _ORETADDR, KL, r, R, R))
+                insb.append(QbeIns(_ORETADDR, KL, r, R, R))
                 _qbe_set_cls(tmps, r, KL)
 
             elif inst_t is ColdCall:
                 curf.leaf = False
                 h_ref = _qbe_cold_target(
-                    ctx, curf, arena, con_refs, con, inst.handler, inst.handler_sym, inst.handler_off,
+                    ctx, curf, con_refs, con, inst.handler, inst.handler_sym, inst.handler_off,
                 )
-                c_ref = _qbe_cold_target(ctx, curf, arena, con_refs, con, inst.ctx, inst.ctx_sym, inst.ctx_off)
-                vals_q = [_qbe_val(arena, tmph, tmps, con_refs, con, v) for v in inst.vals]
+                c_ref = _qbe_cold_target(ctx, curf, con_refs, con, inst.ctx, inst.ctx_sym, inst.ctx_off)
+                vals_q = [_qbe_val(tmph, tmps, con_refs, con, v) for v in inst.vals]
                 sidx = len(curf.cold_sites)
                 curf.cold_sites.append(ColdSite(
                     site_id=inst.site_id,
@@ -745,19 +731,19 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
                     vals=vals_q,
                 ))
                 if inst.dst is not None:
-                    r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
-                    insb.append(arena.alloc(QbeIns, _OCOLDMAP, KL, r, INT(sidx), R))
+                    r = _qbe_tmpref(tmph, tmps, inst.dst.name)
+                    insb.append(QbeIns(_OCOLDMAP, KL, r, INT(sidx), R))
                     _qbe_set_cls(tmps, r, KL)
                 else:
-                    insb.append(arena.alloc(QbeIns, _OCOLDMAP, KL, R, INT(sidx), R))
+                    insb.append(QbeIns(_OCOLDMAP, KL, R, INT(sidx), R))
 
             elif isinstance(inst, Bin):
-                r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
                 ty = inst.ty
                 k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
-                a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.lhs)
-                a1 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.rhs)
-                insb.append(arena.alloc(QbeIns, mnemonics[inst.op], k, r, a0, a1))
+                a0 = _qbe_val(tmph, tmps, con_refs, con, inst.lhs)
+                a1 = _qbe_val(tmph, tmps, con_refs, con, inst.rhs)
+                insb.append(QbeIns(mnemonics[inst.op], k, r, a0, a1))
                 _qbe_set_cls(tmps, r, k)
 
             elif isinstance(inst, Macro):
@@ -769,13 +755,13 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
         tt = type(term)
         if tt is Jmp:
             curb.jmp.type = _JJMP
-            curb.s1 = _qbe_blk(arena, blkh, blks, cold, term.target)
+            curb.s1 = _qbe_blk(blkh, blks, cold, term.target)
 
         elif tt is Jnz:
             curb.jmp.type = _JJNZ
-            curb.jmp.arg = _qbe_val(arena, tmph, tmps, con_refs, con, term.cond)
-            curb.s1 = _qbe_blk(arena, blkh, blks, cold, term.if_true)
-            curb.s2 = _qbe_blk(arena, blkh, blks, cold, term.if_false)
+            curb.jmp.arg = _qbe_val(tmph, tmps, con_refs, con, term.cond)
+            curb.s1 = _qbe_blk(blkh, blks, cold, term.if_true)
+            curb.s2 = _qbe_blk(blkh, blks, cold, term.if_false)
 
         elif tt is Ret:
             if term.value is None:
@@ -784,13 +770,13 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
                 if rcls == _K0:
                     raise ValueError('return value in a function that returns nothing')
                 curb.jmp.type = _JRETW + rcls
-                curb.jmp.arg = _qbe_val(arena, tmph, tmps, con_refs, con, term.value)
+                curb.jmp.arg = _qbe_val(tmph, tmps, con_refs, con, term.value)
 
         elif tt is ColdExit:
             curf.leaf = False
-            h_ref = _qbe_cold_target(ctx, curf, arena, con_refs, con, term.handler, term.handler_sym, term.handler_off)
-            c_ref = _qbe_cold_target(ctx, curf, arena, con_refs, con, term.ctx, term.ctx_sym, term.ctx_off)
-            vals_q = [_qbe_val(arena, tmph, tmps, con_refs, con, v) for v in term.vals]
+            h_ref = _qbe_cold_target(ctx, curf, con_refs, con, term.handler, term.handler_sym, term.handler_off)
+            c_ref = _qbe_cold_target(ctx, curf, con_refs, con, term.ctx, term.ctx_sym, term.ctx_off)
+            vals_q = [_qbe_val(tmph, tmps, con_refs, con, v) for v in term.vals]
             sidx = len(curf.cold_sites)
             curf.cold_sites.append(ColdSite(
                 site_id=term.site_id,
@@ -801,7 +787,7 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
                 is_ret=True,
                 vals=vals_q,
             ))
-            insb.append(arena.alloc(QbeIns, _OCOLDMAP, KL, R, INT(sidx), R))
+            insb.append(QbeIns(_OCOLDMAP, KL, R, INT(sidx), R))
             curb.jmp.type = _JRET0
 
         else:

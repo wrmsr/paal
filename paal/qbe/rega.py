@@ -65,7 +65,7 @@ _COMMUTES: ta.Sequence[bool] = tuple(bool(optab[op].commutes) for op in range(NO
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class _SavedMap:
     """Compact POD boundary map referencing slices of `_Rega._snap_ts` / `_Rega._snap_rs`."""
 
@@ -234,7 +234,7 @@ class _Rega:
             sts[pos + k] = t
             srs[pos + k] = reg[t]
         self._snap_pos = pos + n
-        return self._ctx.arena.alloc(_SavedMap, pos, n, cur.rmask_lo, cur.rmask_hi)
+        return _SavedMap(pos, n, cur.rmask_lo, cur.rmask_hi)
 
     def _rref(self, m: _SavedMap, t: int) -> Ref:
         r = _sfind(self._snap_ts, self._snap_rs, m.off, m.n, t)
@@ -928,7 +928,6 @@ class _Rega:
         sts = self._snap_ts
         srs = self._snap_rs
         rl2 = array.array('i', bytes(TMP0 * 4))
-        ar = fn.arena
         s_blk = fn.start
         while s_blk is not None:
             s = s_blk
@@ -1035,7 +1034,7 @@ class _Rega:
                     if not all_spilled:
                         continue
                     r = srs[k]
-                    hoisted_reloads.append(ar.alloc(Ins, O.copy, self._tmp[t].cls, TMP(r), SLOT(slot), R))
+                    hoisted_reloads.append(Ins(O.copy, self._tmp[t].cls, TMP(r), SLOT(slot), R))
                     s.in_.clr(t)
 
                 # Hoist unanimous cold-sunk spill stores into multi-predecessor `.cold` blocks: when every predecessor
@@ -1092,7 +1091,7 @@ class _Rega:
                                     continue
                                 t_obj = self._tmp[tid]
                                 hoisted_spills.append(
-                                    ar.alloc(Ins, O.storew + t_obj.cls, 0, R, TMP(r_sp), SLOT(t_obj.slot)),
+                                    Ins(O.storew + t_obj.cls, 0, R, TMP(r_sp), SLOT(t_obj.slot)),
                                 )
                                 hoisted_tids.add(tid)
 
@@ -1173,12 +1172,11 @@ class _Rega:
                     continue
                 edge_ins: list[Ins] = []
                 if extra:
-                    ar = fn.arena
                     for tid in extra:
                         r = _sfind(sts, srs, end_b.off, end_b.n, tid)
                         check(r != -1, 'cold-sunk spill temp not in register at hot->cold edge')
                         t_obj = self._tmp[tid]
-                        edge_ins.append(ar.alloc(Ins, O.storew + t_obj.cls, 0, R, TMP(r), SLOT(t_obj.slot)))
+                        edge_ins.append(Ins(O.storew + t_obj.cls, 0, R, TMP(r), SLOT(t_obj.slot)))
 
                 if self._ctx.curi != 0:
                     edge_ins.extend(self._ctx.get_ins())
@@ -1199,7 +1197,7 @@ class _Rega:
                     b1.name = f'{b1.name}.cold'
                 self._stmov += len(edge_ins)
                 self._stblk += 1
-                idup(b1, edge_ins, fn.arena)
+                idup(b1, edge_ins)
                 b1.jmp.type = J.jmp
                 b1.s1 = s
                 if sel == 0:
@@ -1258,8 +1256,8 @@ class _Rega:
                         if -ctx.curi > len(ctx.insb):
                             ctx.grow_insb(-ctx.curi)
                         ctx.insb[ctx.curi] = ctx.insb[ctx.curi + 1]
-                        ctx.insb[ctx.curi + 1] = fn.arena.alloc(
-                            Ins, O.copy, tmp[t_ev].cls, TMP(r_ev), SLOT(s_ev), R,
+                        ctx.insb[ctx.curi + 1] = Ins(
+                            O.copy, tmp[t_ev].cls, TMP(r_ev), SLOT(s_ev), R,
                         )
                         return
 

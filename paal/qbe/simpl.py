@@ -161,7 +161,7 @@ class _Simpl:
                     idx, new = self._ins(idx, new, b, fn)
 
             if new:
-                idup(b, self._ctx.get_ins(), fn.arena)
+                idup(b, self._ctx.get_ins())
             b = b.link
 
 

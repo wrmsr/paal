@@ -12,8 +12,6 @@ import struct
 import typing as ta
 
 from ..utils import dataclasses as dc
-from ..utils.arena import Arena
-from ..utils.arena import arena_clear_list
 from ..utils.collections.ints.bitset import SparseBitIntSet
 from .bits import MASK32
 from .bits import MASK64
@@ -360,7 +358,7 @@ class _Words:
 
 
 @dc.dataclass(slots=True, eq=False)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class BSet:
     # `cap`: capacity in bits (whole words); `r`: members under NBIT (up to bit 63 on arm64)
     cap: int = dc.field(default=0) | dc.field_options(unboxed='i32')
@@ -486,7 +484,7 @@ class Op:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class Ins:
     op: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     cls: int = dc.field(default=0) | dc.field_options(unboxed='i32')
@@ -516,7 +514,7 @@ class Ins:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class Phi:
     to: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
     cls: int = dc.field(default=0) | dc.field_options(unboxed='i32')
@@ -535,7 +533,7 @@ class Phi:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class Jmp:
     type: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     arg: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
@@ -547,7 +545,7 @@ class Jmp:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class Use:
     type: int = dc.field(default=UXXX) | dc.field_options(unboxed='i32')
     bid: int = dc.field(default=0) | dc.field_options(unboxed='i32')
@@ -560,7 +558,7 @@ class Use:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True, cache_hash=True)
+@dc.class_options(no_gc=True, unboxed=True, cache_hash=True)
 class Sym:
     type: int = dc.field(default=SGLO) | dc.field_options(unboxed='i32')
     id: int = dc.field(default=0) | dc.field_options(unboxed='i32')
@@ -578,7 +576,7 @@ def symeq(s0: Sym, s1: Sym) -> bool:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class Con:
     type: int = dc.field(default=CUNDEF) | dc.field_options(unboxed='i32')
     sym: Sym = dc.field(default=SYM_ZERO) | dc.field_options(inline=True)
@@ -594,7 +592,7 @@ class Con:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class Num:
     n: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     nl: int = dc.field(default=0) | dc.field_options(unboxed='i32')
@@ -630,7 +628,7 @@ class NumTable:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class Alias:
     type: int = dc.field(default=ABOT) | dc.field_options(unboxed='i32')
     base: int = dc.field(default=0) | dc.field_options(unboxed='i32')
@@ -655,7 +653,7 @@ class Alias:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class Hint:
     # all-zero defaults mirror C's memset; rega initializes r/w itself
     r: int = dc.field(default=0) | dc.field_options(unboxed='i32')  # register or -1
@@ -665,7 +663,7 @@ class Hint:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class Tmp:
     name: str = ''
     def_: Ins | None = None
@@ -703,7 +701,7 @@ class Tmp:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class Addr:
     offset: Con = dc.field(default_factory=Con)
     base: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
@@ -719,7 +717,7 @@ Mem: ta.TypeAlias = Addr
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Lnk:
     export: bool = False
     thread: bool = False
@@ -813,9 +811,8 @@ class Fn:
     use_tag: array.array[int] = dc.field(default_factory=_new_i32_array, repr=False, compare=False)
     use_obj: list[Ins | Phi | None] = dc.field(default_factory=list, repr=False, compare=False)
     use_len: int = dc.field(default=0, repr=False, compare=False)
-    arena: Arena = dc.field(default_factory=Arena, repr=False, compare=False)
 
-    def dispose(self, *, close_arena: bool = True) -> None:
+    def dispose(self) -> None:
         """Break Blk <-> Phi cycles across the entire function so non-GC IR frees by refcounting."""
 
         self.use_obj.clear()
@@ -839,29 +836,26 @@ class Fn:
             if b.fron is not None:
                 b.fron.clear()
                 b.fron = None
-            arena_clear_list(b.ins)
+            b.ins.clear()
         for p in self.phis:
             if p.blk:
                 p.blk.clear()
             p.link = None
         self.rpo.clear()
         self.start = None
-        arena_clear_list(self.blks)
-        arena_clear_list(self.phis)
-        arena_clear_list(self.tmp)
-        arena_clear_list(self.con)
+        self.blks.clear()
+        self.phis.clear()
+        self.tmp.clear()
+        self.con.clear()
         self.con_index.clear()
         self.con_bits.clear()
-        arena_clear_list(self.mem)
+        self.mem.clear()
         self.cold_sites.clear()
         self.nblk = 0
-        if close_arena:
-            self.arena.close()
 
     def __del__(self) -> None:
         if self.blks or self.phis or self.tmp:
-            # Break cycles here; `Arena.__dealloc__` closes `self.arena` safely even if GC runs on a foreign thread.
-            self.dispose(close_arena=False)
+            self.dispose()
 
     @property
     def ntmp(self) -> int:
@@ -881,14 +875,14 @@ class Fn:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class Field:
     type: int = dc.field(default=FEND) | dc.field_options(unboxed='i32')
     len: int = dc.field(default=0) | dc.field_options(unboxed='i32')  # or index in typ[] for FTyp
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Typ:
     name: str = ''
     isdark: bool = False
@@ -907,7 +901,7 @@ class Typ:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Dat:
     type: int = DSTART
     name: str = ''
@@ -926,7 +920,7 @@ class Dat:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class Blk:
     phi: Phi | None = None
     ins: list[Ins] = dc.field(default_factory=list)

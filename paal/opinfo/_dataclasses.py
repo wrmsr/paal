@@ -25,7 +25,7 @@ def _register(**kwargs):
 ##
 
 
-IMPLEMENTATION_KEY = '12630520d04c8733a800cf144fb900b26b7d044ab1293c6bbfaada87b8e9f5a8'
+IMPLEMENTATION_KEY = '5363e76b6d2b4a063620d51576d343c0c23bacdff0a92af006598bf2a00bfc22'
 
 
 @_register(
@@ -39,8 +39,8 @@ IMPLEMENTATION_KEY = '12630520d04c8733a800cf144fb900b26b7d044ab1293c6bbfaada87b8
             ", True, True, None, True, True, None, False, None), 'instance', 'value', False), (('branch_flag', True, Tr"
             "ue, None, True, True, None, False, None), 'instance', 'value', False), (('also_uops', True, True, None, Tr"
             "ue, True, None, False, None), 'instance', 'value', False), (('stack', True, True, None, True, True, None, "
-            "False, None), 'instance', 'value', False)), False), ((False,), (), ('add', False), (False, False), ((), ()"
-            ", False, False), (), (False,), (False,), (None,)))"
+            "False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), Fals"
+            "e, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -183,7 +183,7 @@ def _process_dataclass__17bd928993e44f6985db014138cb5d4d4a02d439():
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
             ", False, False), ((('reason', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
             "lse), (('detail', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False),"
-            " ((False,), (), ('add', False), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            " ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -293,7 +293,7 @@ def _process_dataclass__76951c69e400bf9febb40a68f88dadf2d5ad0efd():
             "ng', False), (('values', True, True, None, True, False, None, False, None), 'instance', 'factory', False),"
             " (('opargs', True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('inverts'"
             ", True, True, None, True, False, None, False, None), 'instance', 'factory', False)), False), ((False,), ()"
-            ", ('set_none', False), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(

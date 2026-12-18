@@ -1,4 +1,4 @@
-"""`HashPlan`, `_hash_slot_contributor`, and `HashGenerator` (including `_rt` C-level `cache_hash` support)."""
+"""`HashPlan`, `_hash_slot_contributor`, and `HashGenerator`."""
 import dataclasses as dc
 import typing as ta
 
@@ -16,15 +16,12 @@ from ..generation.registry import register_generator_type
 from ..inline.planning import InlinePlans
 from ..inline.rendering import render_inline_tuple_expr
 from ..names import CACHED_HASH_ATTR
-from ..names import COMPUTE_HASH_ATTR
 from ..specs import field_options
 from .base import ProcessingContext
 from .fields import InstanceFields
 from .registry import SlotPurpose
 from .registry import register_processing_context_item_factory
 from .registry import register_slot_contributor
-from .slots import get_inherited_slots
-from .structs import has_struct_layout
 
 
 ##
@@ -37,11 +34,10 @@ HashActionKind: ta.TypeAlias = ta.Literal['none', 'set_none', 'exception', 'add'
 class HashPlan:
     action: HashActionKind
     use_cache: bool
-    use_struct_cache_hash: bool
 
     @property
     def needs_python_cache_slot(self) -> bool:
-        return self.action == 'add' and self.use_cache and not self.use_struct_cache_hash
+        return self.action == 'add' and self.use_cache
 
 
 def plan_hash(ctx: ProcessingContext) -> HashPlan:
@@ -72,18 +68,9 @@ def plan_hash(ctx: ProcessingContext) -> HashPlan:
     else:
         raise ValueError(raw_action)
 
-    use_cache = bool(ctx.cs.cache_hash)
-    use_struct_cache_hash = (
-        action == 'add' and
-        use_cache and
-        has_struct_layout(ctx) and
-        CACHED_HASH_ATTR not in get_inherited_slots(cls)
-    )
-
     return HashPlan(
         action=action,
-        use_cache=use_cache,
-        use_struct_cache_hash=use_struct_cache_hash,
+        use_cache=bool(ctx.cs.cache_hash),
     )
 
 
@@ -111,7 +98,6 @@ def _hash_slot_contributor(
 @dc.dataclass(frozen=True)
 class _HashCacheKey:
     action: HashActionKind
-    use_struct_cache_hash: bool
 
 
 @register_generator_type
@@ -124,10 +110,8 @@ class HashGenerator(Generator):
             raise TypeError(f'Cannot overwrite attribute __hash__ in class {ctx.cls.__name__}')
 
     def cache_key(self, ctx: ProcessingContext) -> _HashCacheKey:
-        hp = ctx[HashPlan]
         return _HashCacheKey(
-            action=hp.action,
-            use_struct_cache_hash=hp.use_struct_cache_hash,
+            action=ctx[HashPlan].action,
         )
 
     def generate(self, ctx: ProcessingContext) -> Generation | None:
@@ -153,12 +137,11 @@ class HashGenerator(Generator):
             else:
                 hash_exprs.append(f'self.{f.name}')
 
-        fn_name = COMPUTE_HASH_ATTR if hp.use_struct_cache_hash else '__hash__'
-        use_py_cache = hp.use_cache and not hp.use_struct_cache_hash and bool(hash_exprs)
+        use_py_cache = hp.use_cache and bool(hash_exprs)
 
         refs: set[Ref] = set()
         w = PyWriter()
-        with w.def_(fn_name, ('self',)):
+        with w.def_('__hash__', ('self',)):
             if not hash_exprs:
                 w.line('return hash(())')
             elif use_py_cache:
@@ -179,7 +162,7 @@ class HashGenerator(Generator):
 
         return Generation([
             AddMethodOp(
-                fn_name,
+                '__hash__',
                 tuple(w.get_lines()),
                 frozenset(refs),
                 if_present='replace',

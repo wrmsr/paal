@@ -33,9 +33,7 @@ CLASS_SPEC_ATTR = f'{IDENT_PREFIX}spec__'
 FIELD_NAMES_ATTR = f'{IDENT_PREFIX}field_names__'
 INLINE_PLANS_ATTR = f'{IDENT_PREFIX}inline_plans__'
 
-# Must match `kCachedHashAttrName` and `kComputeHashAttrName` in `paal/_rt/structs.cc`.
 CACHED_HASH_ATTR = f'{IDENT_PREFIX}cached_hash__'
-COMPUTE_HASH_ATTR = f'{IDENT_PREFIX}compute_hash__'
 
 # Companion container attributes (`soa`).
 SOA_VIEW_ATTR = f'{IDENT_PREFIX}soa_view__'

@@ -6,7 +6,6 @@ import pytest
 
 from ... import dataclasses as dc
 from ..names import CACHED_HASH_ATTR
-from ..names import COMPUTE_HASH_ATTR
 
 
 ##
@@ -571,7 +570,7 @@ def test_cached_hash_structs_and_inheritance():
         def __init__(self, x: int) -> None:
             object.__setattr__(self, 'x', x)
 
-    assert _rt.is_pod_struct_type(PodCached)
+    assert not _rt.is_pod_struct_type(PodCached)  # pure-Python cached-hash object slot
     assert _rt.is_arena_struct_type(PodCached)
     assert not gc.is_tracked(PodCached(1, 2))
 
@@ -637,7 +636,7 @@ def test_cached_hash_structs_and_inheritance():
     e = EmptyCached()
     assert not hasattr(e, CACHED_HASH_ATTR)
     assert hash(e) == hash(())
-    assert getattr(e, CACHED_HASH_ATTR) == hash(())
+    assert not hasattr(e, CACHED_HASH_ATTR)
 
     # copy / deepcopy / replace
     p2 = copy.copy(p)
@@ -661,41 +660,12 @@ def test_cached_hash_structs_and_inheritance():
     class EdgeHash:
         v: object
 
-    # Override __paal_compute_hash__ to directly exercise 0 and -1 boundary values on the ~h bijection.
-    @dc.dataclass(frozen=True, slots=True)
-    @dc.class_options(no_gc=True, cache_hash=True)
-    class DirectEdgeHash:
-        val: int
-
-    orig_compute = getattr(DirectEdgeHash, COMPUTE_HASH_ATTR)
-    setattr(DirectEdgeHash, COMPUTE_HASH_ATTR, lambda self: self.val)
-    try:
-        z0 = DirectEdgeHash(0)
-        assert not hasattr(z0, CACHED_HASH_ATTR)
-        assert hash(z0) == 0
-        assert getattr(z0, CACHED_HASH_ATTR) == 0
-        assert hash(z0) == 0
-
-        zm1 = DirectEdgeHash(-1)
-        assert not hasattr(zm1, CACHED_HASH_ATTR)
-        assert hash(zm1) == -2
-        assert getattr(zm1, CACHED_HASH_ATTR) == -2
-        assert hash(zm1) == -2
-
-        zm2 = DirectEdgeHash(-2)
-        assert hash(zm2) == -2
-        assert getattr(zm2, CACHED_HASH_ATTR) == -2
-
-        zhuge = DirectEdgeHash(1 << 100)
-        assert hash(zhuge) == hash(1 << 100)
-        assert getattr(zhuge, CACHED_HASH_ATTR) == hash(1 << 100)
-    finally:
-        setattr(DirectEdgeHash, COMPUTE_HASH_ATTR, orig_compute)
-
     eh0 = EdgeHash(HashZero())
     assert hash(eh0) == hash((HashZero(),))
+    assert getattr(eh0, CACHED_HASH_ATTR) == hash((HashZero(),))
     eh1 = EdgeHash(HashNegOne())
     assert hash(eh1) == hash((HashNegOne(),))
+    assert getattr(eh1, CACHED_HASH_ATTR) == hash((HashNegOne(),))
 
     # Concurrent hashing under free-threading (atomic relaxed slot, no races).
     shared = [PodCached(i, i * 3) for i in range(64)]

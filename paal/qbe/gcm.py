@@ -375,7 +375,7 @@ class _Gcm:
             check(rtype(i.to) == RTMP)
             check(t is fn.tmp[ref_val(i.to)])
             if t.gcmbid != NOBID:
-                add_ins(vins, i, fn.arena)
+                add_ins(vins, i)
             nopify(i)
             changed = True
 

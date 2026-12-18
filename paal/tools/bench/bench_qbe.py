@@ -37,7 +37,7 @@ import typing as ta
 from ..interpreter import interpreter_build
 
 
-JITCASES_DIR = os.path.join(os.path.dirname(__file__), '..', 'qbe', 'tests', 'jitcases')
+JITCASES_DIR = os.path.join(os.path.dirname(__file__), '..', '..', 'qbe', 'tests', 'jitcases')
 
 ARCHES = ('amd64', 'arm64')
 

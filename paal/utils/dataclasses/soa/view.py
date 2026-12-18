@@ -69,7 +69,6 @@ def _make_soa_view_struct(view_cls: type) -> type:
         no_gc=True,
         weakref=False,
         arena=False,
-        cache_hash=False,
     )
     if module is not None:
         new_cls.__module__ = module  # noqa

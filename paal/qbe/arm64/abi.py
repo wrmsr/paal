@@ -600,7 +600,7 @@ class _Arm64Abi:
     def _split(self, fn: Fn, b: Blk) -> Blk:
         fn.nblk += 1
         bn = new_blk(fn)
-        idup(bn, self._ctx.get_ins(), fn.arena)
+        idup(bn, self._ctx.get_ins())
         self._ctx.curi = 0
         b.visit += 1
         bn.visit = b.visit
@@ -884,7 +884,7 @@ class _Arm64Abi:
 
                 idx = i0
 
-            idup(b, self._ctx.get_ins(), fn.arena)
+            idup(b, self._ctx.get_ins())
             b = b.link
 
         if self._ctx.debug['A']:

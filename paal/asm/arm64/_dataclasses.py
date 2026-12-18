@@ -25,7 +25,7 @@ def _register(**kwargs):
 ##
 
 
-IMPLEMENTATION_KEY = '12630520d04c8733a800cf144fb900b26b7d044ab1293c6bbfaada87b8e9f5a8'
+IMPLEMENTATION_KEY = '5363e76b6d2b4a063620d51576d343c0c23bacdff0a92af006598bf2a00bfc22'
 
 
 @_register(
@@ -33,8 +33,8 @@ IMPLEMENTATION_KEY = '12630520d04c8733a800cf144fb900b26b7d044ab1293c6bbfaada87b8
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
-            "e, False, False), (), False), ((False,), (), ('add', False), (False, False), ((), (), False, False), (), ("
-            "False,), (False,), (None,)))"
+            "e, False, False), (), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,"
+            "), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -122,8 +122,8 @@ def _process_dataclass__9c547060574e01ead4d3228ba01e64a1a8095ff2():
     spec_keys=(
         (
             "(((False, False, False, False, False, True, False, False, True, False, True, False, None, False, False, Fa"
-            "lse, False, False), (), False), ((False,), (), ('none', False), (False, False), ((), (), False, False), ()"
-            ", (False,), (False,), (None,)))"
+            "lse, False, False), (), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (Fal"
+            "se,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -171,8 +171,7 @@ def _process_dataclass__b45e2c5291130a8b5affad319f6ca81bf051445a():
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
             "e, False, False), ((('bits', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
             "se), (('symbol_kind', True, True, None, True, False, None, False, None), 'instance', 'value', False)), Fal"
-            "se), ((False,), (), ('add', False), (False, False), ((), (), False, False), (), (False,), (False,), (None,"
-            ")))"
+            "se), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -280,7 +279,7 @@ def _process_dataclass__0bc9753c375a26661ae1a5ee74b34e52a93bc4b3():
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
             "e, False, False), ((('shift', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
             "lse), (('invert', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False),"
-            " ((False,), (), ('add', False), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            " ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -389,7 +388,7 @@ def _process_dataclass__6d3fa2234cfff9a9fe034301a231aeace1124913():
             "e, False, False), ((('shift', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
             "lse), (('bits', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('limit"
             "', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (),"
-            " ('add', False), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            " ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -502,8 +501,8 @@ def _process_dataclass__f7607e3134bc8d169ec1d1f54973401603c4295f():
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
             "e, False, False), ((('width', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
-            "lse),), False), ((False,), (), ('add', False), (False, False), ((), (), False, False), (), (False,), (Fals"
-            "e,), (None,)))"
+            "lse),), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), ("
+            "None,)))"
         ),
     ),
     cls_names=(
@@ -606,7 +605,7 @@ def _process_dataclass__ccefdcef99a780d08aff546024ce8d8cdd9c3972():
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
             "e, False, False), ((('scale', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
             "lse), (('mode', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False),"
-            " ((False,), (), ('add', False), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            " ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -712,8 +711,8 @@ def _process_dataclass__8b1eba97d67d5fcda9aa18624afad330e4993650():
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
             "e, False, False), ((('mode', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se),), False), ((False,), (), ('add', False), (False, False), ((), (), False, False), (), (False,), (False"
-            ",), (None,)))"
+            "se),), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (N"
+            "one,)))"
         ),
     ),
     cls_names=(
@@ -813,8 +812,8 @@ def _process_dataclass__71b45b1a86e70e3e5b886e8930cd3a343886be43():
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
             "e, False, False), ((('scale', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
-            "lse),), False), ((False,), (), ('add', False), (False, False), ((), (), False, False), (), (False,), (Fals"
-            "e,), (None,)))"
+            "lse),), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), ("
+            "None,)))"
         ),
     ),
     cls_names=(
@@ -915,8 +914,7 @@ def _process_dataclass__af35eb4adc12a98a272311637bd7126cb99a0510():
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
             "e, False, False), ((('width', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
             "lse), (('negated', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), Fals"
-            "e), ((False,), (), ('add', False), (False, False), ((), (), False, False), (), (False,), (False,), (None,)"
-            "))"
+            "e), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1024,7 +1022,7 @@ def _process_dataclass__d331729035a2dcaa84d5bf533a7d6fc9557afb12():
             "e, False, False), ((('shift', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
             "lse), (('base', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('alt31"
             "', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (),"
-            " ('add', False), (False, True), ((), (), False, False), (), (False,), (False,), (None,)))"
+            " ('add',), (False, True), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1139,7 +1137,7 @@ def _process_dataclass__c69116d3d0b5704e1c4372b064306f2386943195():
             "(((True, True, True, False, False, True, True, False, True, False, True, False, None, False, False, False,"
             " False, False), ((('mnemonic', True, True, None, True, False, None, False, None), 'instance', 'missing', F"
             "alse), (('imm', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False),"
-            " ((False,), (), ('add', False), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            " ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1246,8 +1244,7 @@ def _process_dataclass__d6a497056bb37d5c90eebfa005aaf9b057409b9d():
             "(((True, True, True, False, False, True, True, False, True, False, True, False, None, False, False, False,"
             " False, False), ((('mnemonic', True, True, None, True, False, None, False, None), 'instance', 'missing', F"
             "alse), (('operands', True, True, None, True, False, None, False, None), 'instance', 'value', False)), Fals"
-            "e), ((False,), (), ('add', False), (False, False), ((), (), False, False), (), (False,), (True,), (None,))"
-            ")"
+            "e), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (True,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1343,7 +1340,7 @@ def _process_dataclass__f4c28a980dd974bb532d2b3d332210ebe68737ff():
             "(((True, True, True, False, False, True, True, False, True, False, True, False, None, False, False, False,"
             " False, False), ((('base', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
             "), (('offset', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), (("
-            "False,), (), ('add', False), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1451,7 +1448,7 @@ def _process_dataclass__25f170280f74ba4648713836afe4fb6598c2d944():
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
             "e, False, False), ((('base', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
             "se), (('offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False)"
-            ", ((False,), (), ('add', False), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1559,7 +1556,7 @@ def _process_dataclass__dd8836488942d3c57c05617508556bb84f64c65e():
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
             "e, False, False), ((('value', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
             "lse), (('shift', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), "
-            "((False,), (), ('add', False), (False, True), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "((False,), (), ('add',), (False, True), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1669,7 +1666,7 @@ def _process_dataclass__8593b00913438cf5af734620e1d534bd67643548():
             "e, False, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
             "se), (('kind', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('index'"
             ", True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), ()"
-            ", ('add', False), (False, False), ((), (), False, False), (), (False,), (True,), (None,)))"
+            ", ('add',), (False, False), ((), (), False, False), (), (False,), (True,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1772,8 +1769,8 @@ def _process_dataclass__29f72f168c963f0efc3f82cb7e8d616d618753f5():
             "('bits', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('mask', True,"
             " True, None, True, False, None, False, None), 'instance', 'missing', False), (('priority', True, True, Non"
             "e, True, False, None, False, None), 'instance', 'value', False), (('decode_when', True, True, None, True, "
-            "False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add', False), (False, Fa"
-            "lse), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), "
+            "((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(

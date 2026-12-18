@@ -254,11 +254,8 @@ class Builder:
         if not self._trusted and not il.is_ident(name):
             self.err(f'invalid temporary name {name!r}')
         tmps = self._curf.tmp
-        a = self._curf.arena
         # (new_tmp with no prefix, and the name: name, def_, use_off, use_cap, ndef, nuse, bid, cost, slot, cls)
-        tmps.append(a.alloc(
-            Tmp, name, None, -1, 0, 1, 1, 0, 0, -1, KX,
-        ))
+        tmps.append(Tmp(name, None, -1, 0, 1, 1, 0, 0, -1, KX))
         self._tmph[name] = r = TMP(len(tmps) - 1)
         return r
 
@@ -279,18 +276,16 @@ class Builder:
             return get_con(v.value, self._curf)
 
         if isinstance(v, il.Single):
-            c = self._curf.arena.alloc(Con, type=CBITS, bits=f32_to_bits(v.value), flt=1)
+            c = Con(type=CBITS, bits=f32_to_bits(v.value), flt=1)
 
         elif isinstance(v, il.Double):
-            c = self._curf.arena.alloc(Con, type=CBITS, bits=wrap64(f64_to_bits(v.value)), flt=2)
+            c = Con(type=CBITS, bits=wrap64(f64_to_bits(v.value)), flt=2)
 
         elif isinstance(v, il.Global):
             if not il.is_global_name(v.name):
                 self.err(f'invalid symbol name {v.name!r}')
-            sym = self._curf.arena.alloc(
-                Sym, (SEXT if v.extern else 0) | (STHR if v.thread else 0), intern(self._ctx, v.name),
-            )
-            c = self._curf.arena.alloc(Con, type=CADDR, sym=sym)
+            sym = Sym((SEXT if v.extern else 0) | (STHR if v.thread else 0), intern(self._ctx, v.name))
+            c = Con(type=CADDR, sym=sym)
 
         else:
             raise TypeError(v)
@@ -367,12 +362,11 @@ class Builder:
         insb = self._insb
         if len(insb) >= NINS:
             self.err('too many instructions')
-        insb.append(self._curf.arena.alloc(Ins, op, k, r, arg0, arg1))
+        insb.append(Ins(op, k, r, arg0, arg1))
         self._ps = PINS
 
     def _params(self, params: ta.Iterable[il.FuncParam]) -> None:
         insb = self._insb
-        arena = self._curf.arena
         hasenv = False
         for p in params:
             if len(insb) >= NINS:
@@ -382,24 +376,23 @@ class Builder:
                 if hasenv:
                     self.err('only one environment allowed')
                 hasenv = True
-                i = arena.alloc(Ins, O.pare, KL, self._tmpref(p.name), R, R)
+                i = Ins(O.pare, KL, self._tmpref(p.name), R, R)
             else:
                 k, ty = self._cls(p.cls)
                 r = self._tmpref(p.name)
                 if k == KC:
-                    i = arena.alloc(Ins, O.parc, KL, r, TYPE(ty), R)
+                    i = Ins(O.parc, KL, r, TYPE(ty), R)
 
                 elif k >= KSB:
-                    i = arena.alloc(Ins, O.parsb + (k - KSB), KW, r, R, R)
+                    i = Ins(O.parsb + (k - KSB), KW, r, R, R)
 
                 else:
-                    i = arena.alloc(Ins, O.par, k, r, R, R)
+                    i = Ins(O.par, k, r, R, R)
 
             insb.append(i)
 
     def _args(self, args: ta.Iterable[il.CallArg]) -> None:
         insb = self._insb
-        arena = self._curf.arena
         hasenv = False
         vararg = False
         for a in args:
@@ -410,25 +403,25 @@ class Builder:
                 if vararg:
                     self.err("only one '...' allowed")
                 vararg = True
-                i = arena.alloc(Ins, O.argv, 0, R, R, R)
+                i = Ins(O.argv, 0, R, R, R)
 
             elif isinstance(a, il.EnvArg):
                 if hasenv:
                     self.err('only one environment allowed')
                 hasenv = True
-                i = arena.alloc(Ins, O.arge, KL, R, self._ref(a.value), R)
+                i = Ins(O.arge, KL, R, self._ref(a.value), R)
 
             else:
                 k, ty = self._cls(a.cls)
                 r = self._ref(a.value)
                 if k == KC:
-                    i = arena.alloc(Ins, O.argc, KL, R, TYPE(ty), r)
+                    i = Ins(O.argc, KL, R, TYPE(ty), r)
 
                 elif k >= KSB:
-                    i = arena.alloc(Ins, O.argsb + (k - KSB), KW, R, r, R)
+                    i = Ins(O.argsb + (k - KSB), KW, R, r, R)
 
                 else:
-                    i = arena.alloc(Ins, O.arg, k, R, r, R)
+                    i = Ins(O.arg, k, R, r, R)
 
             insb.append(i)
 
@@ -513,7 +506,7 @@ class Builder:
         insb = self._insb
         if len(insb) >= NINS:
             self.err('too many instructions')
-        insb.append(self._curf.arena.alloc(Ins, op, k, r, a0, a1))
+        insb.append(Ins(op, k, r, a0, a1))
         self._ps = PINS
 
     def _call(self, rec: il.Call) -> None:
@@ -592,15 +585,14 @@ class Builder:
         size = self._ref(rec.size)
         if len(insb) >= NINS - 1:
             self.err('too many instructions')
-        arena = self._curf.arena
-        insb.append(arena.alloc(Ins, O.blit0, 0, R, src, dst))
+        insb.append(Ins(O.blit0, 0, R, src, dst))
         if rtype(size) != RCON:
             self.err('blit size must be constant')
         c = self._curf.con[ref_val(size)]
         rr = INT(c.bits)
         if c.type != CBITS or rsval(rr) < 0 or rsval(rr) != c.bits:
             self.err('invalid blit size')
-        insb.append(arena.alloc(Ins, O.blit1, 0, R, rr, R))
+        insb.append(Ins(O.blit1, 0, R, rr, R))
         self._ps = PINS
 
     def _dbgloc(self, rec: il.DbgLoc) -> None:
@@ -696,8 +688,8 @@ class Builder:
             else:
                 new_tmp(ctx, None, KL, curf)
 
-        curf.con.append(curf.arena.alloc(Con, type=CBITS, bits=0xDEADDEAD))  # UNDEF
-        curf.con.append(curf.arena.alloc(Con, type=CBITS, bits=0))
+        curf.con.append(Con(type=CBITS, bits=0xDEADDEAD))  # UNDEF
+        curf.con.append(Con(type=CBITS, bits=0))
         curf.lnk = self._lnk(rec.linkage, 16)
         curf.leaf = True
         self._blink = None

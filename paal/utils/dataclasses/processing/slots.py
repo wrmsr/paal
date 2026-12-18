@@ -174,7 +174,6 @@ class SlotsProcessor(Processor):
         if not self._ctx.cs.slots:
             return cls
 
-        from .hash import HashPlan
         from .structs import StructPlan
         from .structs import make_struct_class
 
@@ -190,7 +189,6 @@ class SlotsProcessor(Processor):
                 weakref_slot=self._ctx.cs.weakref_slot,
                 no_gc=self._ctx.cs.no_gc,
                 arena=self._ctx.cs.arena,
-                cache_hash=self._ctx[HashPlan].use_struct_cache_hash,
             )
 
         return add_slots(

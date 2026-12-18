@@ -905,10 +905,9 @@ class _Arm64Isel:
                             else:
                                 ui.arg1 = slot_ref
                     else:
-                        ar = fn.arena
                         for uidx in range(uoff, uend):
                             ui = ta.cast(Ins, nn(use_obj[uidx]))
-                            mem.append(ar.alloc(Addr, ar.alloc(Con, CBITS, bits=off), base, R, 1))
+                            mem.append(Addr(Con(CBITS, bits=off), base, R, 1))
                             mref = MEM(len(mem) - 1)
                             if is_load(ui.op):
                                 ui.arg0 = mref

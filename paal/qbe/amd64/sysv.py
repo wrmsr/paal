@@ -611,7 +611,7 @@ class _Amd64SysvAbi:
     def _split(self, fn: Fn, b: Blk) -> Blk:
         fn.nblk += 1
         bn = new_blk(fn)
-        idup(bn, self._ctx.get_ins(), fn.arena)
+        idup(bn, self._ctx.get_ins())
         self._ctx.curi = 0
         b.visit += 1
         bn.visit = b.visit

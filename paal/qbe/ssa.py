@@ -506,7 +506,7 @@ def _phiins(ctx: Context, fn: Fn) -> None:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class _Name:
     r: Ref
     b: Blk
@@ -519,7 +519,7 @@ def _rendef(ctx: Context, r: Ref, b: Blk, stk: list[_Name | None], fn: Fn) -> Re
         return r
     r1 = _refindex(ctx, t, fn)
     fn.tmp[ref_val(r1)].visit = t
-    stk[t] = fn.arena.alloc(_Name, r1, b, stk[t])
+    stk[t] = _Name(r1, b, stk[t])
     return r1
 
 

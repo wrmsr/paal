@@ -143,7 +143,6 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
 
             loopiter(fn, _mark_blk)
 
-    arena = fn.arena
     b = fn.start
     while b is not None:
         in_call_free_loop = b.loop > 1 and not loop_with_call[b.id]
@@ -181,7 +180,7 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
                         if replacement is None:
                             d = candidates[rv]
                             replacement = new_tmp(ctx, 'remat', d.cls, fn)
-                            out.append(arena.alloc(Ins, d.op, d.cls, replacement, d.arg0, d.arg1))
+                            out.append(Ins(d.op, d.cls, replacement, d.arg0, d.arg1))
                             local[rv] = replacement
                         i.arg0 = replacement
                 r1 = i.arg1
@@ -192,7 +191,7 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
                         if replacement is None:
                             d = candidates[rv]
                             replacement = new_tmp(ctx, 'remat', d.cls, fn)
-                            out.append(arena.alloc(Ins, d.op, d.cls, replacement, d.arg0, d.arg1))
+                            out.append(Ins(d.op, d.cls, replacement, d.arg0, d.arg1))
                             local[rv] = replacement
                         i.arg1 = replacement
 
@@ -343,7 +342,7 @@ def share_wide_consts(ctx: Context, fn: Fn) -> bool:
         if ref is not None:
             return ref
         ref = new_tmp(ctx, 'c64', KL, fn)
-        _add_insert(entry[2], entry[3], fn.arena.alloc(Ins, O.copy, KL, ref, entry[6], R))
+        _add_insert(entry[2], entry[3], Ins(O.copy, KL, ref, entry[6], R))
         if entry[4] == 0:
             entry[5].arg0 = ref
         else:
@@ -469,7 +468,7 @@ def share_wide_consts(ctx: Context, fn: Fn) -> bool:
                             _add_insert(
                                 bid,
                                 grp_start,
-                                fn.arena.alloc(Ins, O.add, KL, addr_tmp, base_ref, get_con(near_delta, fn)),
+                                Ins(O.add, KL, addr_tmp, base_ref, get_con(near_delta, fn)),
                             )
                             if n == 0:
                                 i.arg0 = addr_tmp
@@ -585,7 +584,6 @@ def sink_cold_uses(ctx: Context, fn: Fn) -> bool:
     if not has_cold:
         return False
 
-    arena = fn.arena
     any_changed = False
     # Bit flags per temp: 1=phi_used, 2=cold_used, 4=hot_non_mem_used, 8=hot_mem_used, 16=to_delete.
     for _ in range(2):
@@ -715,7 +713,7 @@ def sink_cold_uses(ctx: Context, fn: Fn) -> bool:
                         if rep is None:
                             d = to_clone[av]
                             rep = new_tmp(ctx, 'csnk', d.cls, fn)
-                            out.append(arena.alloc(Ins, d.op, d.cls, rep, d.arg0, d.arg1))
+                            out.append(Ins(d.op, d.cls, rep, d.arg0, d.arg1))
                             local[av] = rep
                         gi.arg0 = rep
                     a1 = gi.arg1
@@ -725,7 +723,7 @@ def sink_cold_uses(ctx: Context, fn: Fn) -> bool:
                         if rep is None:
                             d = to_clone[av]
                             rep = new_tmp(ctx, 'csnk', d.cls, fn)
-                            out.append(arena.alloc(Ins, d.op, d.cls, rep, d.arg0, d.arg1))
+                            out.append(Ins(d.op, d.cls, rep, d.arg0, d.arg1))
                             local[av] = rep
                         gi.arg1 = rep
 
@@ -738,7 +736,7 @@ def sink_cold_uses(ctx: Context, fn: Fn) -> bool:
                 if rep is None:
                     d = to_clone[v]
                     rep = new_tmp(ctx, 'csnk', d.cls, fn)
-                    out.append(arena.alloc(Ins, d.op, d.cls, rep, d.arg0, d.arg1))
+                    out.append(Ins(d.op, d.cls, rep, d.arg0, d.arg1))
                     local[v] = rep
                 b.jmp.arg = rep
 

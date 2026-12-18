@@ -14,7 +14,6 @@ from ...reflect import get_optional_alias_arg
 from ...reflect import is_optional_alias
 from .. import internals as dci
 from ..fields_ import make_field
-from ..names import COMPUTE_HASH_ATTR
 from ..names import INLINE_PLANS_ATTR
 from ..names import STD_GENERATED_ATTR
 from ..names import inline_present_slot_name
@@ -204,9 +203,6 @@ def _has_default_hash(cls: type) -> bool:
     params = getattr(cls, dci.PARAMS, None)
     if params is None or not params.eq or not params.frozen:
         return False
-    compute = cls.__dict__.get(COMPUTE_HASH_ATTR)
-    if compute is not None and _is_generated_fn(compute):
-        return True
     hash_fn = cls.__dict__.get('__hash__')
     if hash_fn is None:
         return False

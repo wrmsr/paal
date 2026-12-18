@@ -15,10 +15,8 @@ from .check import nn
 from .ops import J
 from .ops import O
 from .types import Blk
-from .types import BSet
 from .types import Fn
 from .types import Ins
-from .types import Jmp
 from .types import Phi
 from .types import R
 from .types import Ref
@@ -34,18 +32,10 @@ from .util import phiargn
 
 
 def new_blk(fn: Fn | None = None) -> Blk:
+    b = Blk()
     if fn is not None:
-        a = fn.arena
-        b = a.alloc(
-            Blk,
-            jmp=a.alloc(Jmp),
-            in_=a.alloc(BSet),
-            out=a.alloc(BSet),
-            gen=a.alloc(BSet),
-        )
         fn.blks.append(b)
-        return b
-    return Blk()
+    return b
 
 
 def new_phi(
@@ -57,24 +47,16 @@ def new_phi(
         blk: list[Blk] | None = None,
         link: Phi | None = None,
 ) -> Phi:
-    if fn is not None:
-        p = fn.arena.alloc(
-            Phi,
-            to=to,
-            cls=cls,
-            arg=[] if arg is None else arg,
-            blk=[] if blk is None else blk,
-            link=link,
-        )
-        fn.phis.append(p)
-        return p
-    return Phi(
+    p = Phi(
         to=to,
         cls=cls,
         arg=[] if arg is None else arg,
         blk=[] if blk is None else blk,
         link=link,
     )
+    if fn is not None:
+        fn.phis.append(p)
+    return p
 
 
 def _free_blk(b: Blk) -> None:
@@ -642,7 +624,7 @@ def if_graph(ifb: Blk) -> tuple[Blk, Blk, Blk] | None:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class _Jmp:
     type: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     arg: Ref = R
@@ -674,21 +656,20 @@ def simpl_cfg(ctx: Context, fn: Fn) -> None:
         sys.stderr.write('\n> Before CFG simplification:\n')
         dump.print_fn(ctx, fn, sys.stderr)
 
-    arena = fn.arena
     b = fn.start
     while b is not None:
         if b.npred == 1:
             bb = b.pred[0]
             p = b.phi
             while p is not None:
-                cpy = arena.alloc(Ins, O.copy, p.cls, p.to, phiarg(p, bb), R)
-                add_ins(bb.ins, cpy, arena)
+                cpy = Ins(O.copy, p.cls, p.to, phiarg(p, bb), R)
+                add_ins(bb.ins, cpy)
                 p = p.link
 
             b.phi = None
         b = b.link
 
-    jmp = [arena.alloc(_Jmp) for _ in range(fn.nblk)]
+    jmp = [_Jmp() for _ in range(fn.nblk)]
     empty = [False] * fn.nblk
     b = fn.start
     while b is not None:
@@ -713,7 +694,7 @@ def simpl_cfg(ctx: Context, fn: Fn) -> None:
             j = jmp[b.id]
             if j.type == J.jmp and j.s1 is not None and j.s1.npred == 1:
                 check(j.s1.phi is None)
-                add_bins(b.ins, j.s1, arena)
+                add_bins(b.ins, j.s1)
                 if j.s1.comments:
                     if b.comments is None:
                         b.comments = list(j.s1.comments)
