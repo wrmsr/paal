@@ -1,6 +1,5 @@
 # ruff: noqa: PT009 PT027 UP006 UP045
 import typing as ta
-import unittest
 
 import pytest
 
@@ -11,7 +10,7 @@ from ..names import CACHED_HASH_ATTR
 ##
 
 
-class TestIsImmediate(unittest.TestCase):
+def test_is_immediate():
     class A:
         pass
 
@@ -26,60 +25,59 @@ class TestIsImmediate(unittest.TestCase):
     class D(B):
         pass
 
-    def test_is_immediate(self):
-        self.assertFalse(dc.is_immediate_dataclass(self.A))
-        self.assertTrue(dc.is_immediate_dataclass(self.B))
-        self.assertFalse(dc.is_immediate_dataclass(self.C))
-        self.assertTrue(dc.is_immediate_dataclass(self.D))
+    assert not dc.is_immediate_dataclass(A)
+    assert dc.is_immediate_dataclass(B)
+    assert not dc.is_immediate_dataclass(C)
+    assert dc.is_immediate_dataclass(D)
 
 
 ##
 
 
-class TestMaybePostInit(unittest.TestCase):
-    def test_maybe_post_init(self):
-        @dc.dataclass
-        class A:
-            l: list = dc.field(default_factory=list)
+def test_maybe_post_init():
+    @dc.dataclass
+    class A:
+        l: list = dc.field(default_factory=list)
 
-        @dc.dataclass
-        class B(A):
-            def __post_init__(self):
-                dc.maybe_post_init(super())
-                self.l.append('B')
+    @dc.dataclass
+    class B(A):
+        def __post_init__(self):
+            dc.maybe_post_init(super())
+            self.l.append('B')
 
-        self.assertEqual(B().l, ['B'])
+    assert B().l == ['B']
 
-        @dc.dataclass
-        class C(B):
-            def __post_init__(self):
-                dc.maybe_post_init(super())
-                self.l.append('C')
+    @dc.dataclass
+    class C(B):
+        def __post_init__(self):
+            dc.maybe_post_init(super())
+            self.l.append('C')
 
-        self.assertEqual(C().l, ['B', 'C'])
+    assert C().l == ['B', 'C']
 
-        @dc.dataclass
-        class D(B):
-            def __post_init__(self):
-                dc.maybe_post_init(super())
-                self.l.append('D')
+    @dc.dataclass
+    class D(B):
+        def __post_init__(self):
+            dc.maybe_post_init(super())
+            self.l.append('D')
 
-        @dc.dataclass
-        class E(D, C):
-            def __post_init__(self):
-                dc.maybe_post_init(super())
-                self.l.append('E')
+    @dc.dataclass
+    class E(D, C):
+        def __post_init__(self):
+            dc.maybe_post_init(super())
+            self.l.append('E')
 
-        self.assertEqual(E().l, ['B', 'C', 'D', 'E'])
+    assert E().l == ['B', 'C', 'D', 'E']
 
-    def test_maybe_post_init_bad(self):
-        @dc.dataclass
-        class Bad:
-            def __post_init__(self):
-                dc.maybe_post_init(self)
 
-        with self.assertRaises(TypeError):
-            Bad()
+def test_maybe_post_init_bad():
+    @dc.dataclass
+    class Bad:
+        def __post_init__(self):
+            dc.maybe_post_init(self)
+
+    with pytest.raises(TypeError):  # noqa
+        Bad()
 
 
 ##
