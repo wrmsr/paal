@@ -13,11 +13,23 @@ import setuptools.command.build_ext
 _DEBUG_ENV_VAR = 'PAAL_BUILD_DEBUG'
 _WERROR_ENV_VAR = 'PAAL_BUILD_WERROR'
 
+_DUMP_CONFIG_ENV_VAR = 'PAAL_BUILD_DUMP_CONFIG'
+
 _JOBS_ENV_VAR = 'PAAL_BUILD_JOBS'
 
 
-_DEBUG = os.environ.get(_DEBUG_ENV_VAR) == '1'
-_WERROR = os.environ.get(_WERROR_ENV_VAR, '1') == '1'
+##
+
+
+def _get_bool_env(name: str, default: bool = False) -> bool:
+    try:
+        return os.environ[name] == '1'
+    except KeyError:
+        return default
+
+
+_DEBUG = _get_bool_env(_DEBUG_ENV_VAR)
+_WERROR = _get_bool_env(_WERROR_ENV_VAR, True)
 
 
 _IS_LINUX = getattr(sys, 'platform') == 'linux'
@@ -81,86 +93,102 @@ class ParallelBuildExt(st.command.build_ext.build_ext):
 ##
 
 
-EXT_NAME = 'paal._rt'
+class BuildConfig:
+    EXT_NAME = 'paal._rt'
 
-EXT_DIR = 'paal/_rt'
+    EXT_DIR = 'paal/_rt'
 
-EXT_FILES = sorted(
-    os.path.join(dp, fn)
-    for dp, dns, fns in os.walk(EXT_DIR)
-    for fn in fns
-    if fn.endswith(('.cc', '.hh'))
-)
-
-
-SOURCES = [
-    *[fp for fp in EXT_FILES if fp.endswith('.cc')],
-]
-
-INCLUDE_DIRS = [
-    EXT_DIR,
-]
-
-DEPENDS = [
-    'setup.py',
-    *EXT_FILES,
-]
+    EXT_FILES = sorted(
+        os.path.join(dp, fn)
+        for dp, dns, fns in os.walk(EXT_DIR)
+        for fn in fns
+        if fn.endswith(('.cc', '.hh'))
+    )
 
 
-COMPILE_ARGS = [
-    '-std=c++20',
+    SOURCES = [
+        *[fp for fp in EXT_FILES if fp.endswith('.cc')],
+    ]
 
-    '-fno-strict-aliasing',
+    INCLUDE_DIRS = [
+        EXT_DIR,
+    ]
 
-    '-fno-omit-frame-pointer',
-    '-mno-omit-leaf-frame-pointer',
+    DEPENDS = [
+        'setup.py',
+        *EXT_FILES,
+    ]
 
-    '-fvisibility=hidden',
-    '-fvisibility-inlines-hidden',
 
-    *(['-flto=auto'] if not _DEBUG else []),
+    COMPILE_ARGS = [
+        '-std=c++20',
 
-    '-Wall',
-    '-Wextra',
-    '-Wno-unused-parameter',
+        '-fno-strict-aliasing',
 
-    *(['-Werror'] if _WERROR else []),
+        '-fno-omit-frame-pointer',
+        '-mno-omit-leaf-frame-pointer',
 
-    *(
-        [
-            '-fno-plt',
-            '-fno-semantic-interposition',
-        ]
-        if _IS_LINUX else []
-    ),
+        '-fvisibility=hidden',
+        '-fvisibility-inlines-hidden',
 
-    *(['-fsanitize=thread'] if _TSAN else []),
-    *(['-fsanitize=address'] if _ASAN else []),
+        *(['-flto=auto'] if not _DEBUG else []),
 
-    *(
-        [
-            '-Og',
-            '-g',
+        '-Wall',
+        '-Wextra',
+        '-Wno-unused-parameter',
 
-            '-UNDEBUG',
+        *(['-Werror'] if _WERROR else []),
 
-            '-fno-optimize-sibling-calls',
-        ]
-        if _DEBUG else
-        [
-            '-O3',
-        ]
-    ),
-]
+        *(
+            [
+                '-fno-plt',
+                '-fno-semantic-interposition',
+            ]
+            if _IS_LINUX else []
+        ),
 
-LINK_ARGS = [
-    *(['-flto=auto'] if not _DEBUG else []),
+        *(['-fsanitize=thread'] if _TSAN else []),
+        *(['-fsanitize=address'] if _ASAN else []),
 
-    *(['-fsanitize=thread'] if _TSAN else []),
-    *(['-fsanitize=address'] if _ASAN else []),
+        *(
+            [
+                '-Og',
+                '-g',
 
-    *(['-Wl,-z,noexecstack'] if _IS_LINUX else []),
-]
+                '-UNDEBUG',
+
+                '-fno-optimize-sibling-calls',
+            ]
+            if _DEBUG else
+            [
+                '-O3',
+            ]
+        ),
+    ]
+
+    LINK_ARGS = [
+        *(['-flto=auto'] if not _DEBUG else []),
+
+        *(['-fsanitize=thread'] if _TSAN else []),
+        *(['-fsanitize=address'] if _ASAN else []),
+
+        *(['-Wl,-z,noexecstack'] if _IS_LINUX else []),
+    ]
+
+
+##
+
+
+if _get_bool_env(_DUMP_CONFIG_ENV_VAR):
+    import json
+
+    print(json.dumps(
+        {a: v for a, v in BuildConfig.__dict__.items() if not a.startswith('_')},
+        indent=None,
+        separators=(',', ':'),
+    ))
+
+    raise SystemExit(0)
 
 
 ##
@@ -173,16 +201,16 @@ st.setup(
 
     ext_modules=[
         st.Extension(
-            EXT_NAME,
+            BuildConfig.EXT_NAME,
 
             language='c++',
 
-            sources=SOURCES,
-            include_dirs=INCLUDE_DIRS,
-            depends=DEPENDS,
+            sources=BuildConfig.SOURCES,
+            include_dirs=BuildConfig.INCLUDE_DIRS,
+            depends=BuildConfig.DEPENDS,
 
-            extra_compile_args=COMPILE_ARGS,
-            extra_link_args=LINK_ARGS,
+            extra_compile_args=BuildConfig.COMPILE_ARGS,
+            extra_link_args=BuildConfig.LINK_ARGS,
         ),
     ],
 )
