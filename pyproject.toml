@@ -76,6 +76,8 @@ namespaces = false
     '_rt/*.cc',
     '_rt/*.hh',
 
+    'autoload.start',
+
     'viz/viz.html',
     'viz/viz.css',
     'viz/viz.mjs',
