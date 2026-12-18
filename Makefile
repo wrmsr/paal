@@ -102,7 +102,7 @@ check: flake8 ruff mypy
 .PHONY: fix-docstrings
 fix-docstrings: venv
 	${PYTHON} \
-		-m omdev.py.tools.fixdocstrings \
+		-m paal.tools.fixdocstrings \
 		-j- \
 		-X '(?m)^# @paal-generated$$' \
 		-X '(?m)^# @paal-no-fixdocstrings$$' \
