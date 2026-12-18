@@ -83,13 +83,18 @@ from ..guards import is_non_clobbering
 
 
 VIRTUAL_ITERS: tuple[type[Op], ...] = tuple(VIRTUAL_LOOP_ITER_SET)
+
 ARRAY_MUT_OPS_TUPLE: tuple[type[Op], ...] = tuple(ARRAY_MUT_OPS)
+
 CELL_REF = object_layout().cell_ref_offset
+
 ARR = array_layout()
 BA = bytearray_layout()
 
 MAX_ARRAY_LOCK_SLOTS = 16
+
 COMPACT_LIMIT = 1 << 59
+
 MISSING = object()
 
 HOIST_INT_BINOPS = frozenset({
@@ -102,6 +107,7 @@ HOIST_INT_BINOPS = frozenset({
     'lshift',
     'rshift',
 })
+
 HOIST_FLOAT_BINOPS = frozenset({
     'add',
     'sub',

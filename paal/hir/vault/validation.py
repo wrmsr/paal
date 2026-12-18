@@ -38,12 +38,20 @@ from .refs import resolve_ref
 
 
 _OBJ = object_layout()
+
 _TYPE_LAYOUT = _rt.get_type_layout()
+
 _INLINE_MANAGED_HEAP = (
-    (1 << 9) | _TYPE_LAYOUT['inline_values_flag'] | _TYPE_LAYOUT['managed_dict_flag']
+    (1 << 9) |
+    _TYPE_LAYOUT['inline_values_flag'] |
+    _TYPE_LAYOUT['managed_dict_flag']
 )
+
 _IMMUTABLETYPE = 1 << 8
+
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
+
+
 _PRESEED_LOCK = threading.Lock()
 
 

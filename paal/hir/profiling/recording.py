@@ -71,6 +71,7 @@ _TYPED_CALL_NAMES: frozenset[str] = frozenset({
     'ord',
     'chr',
 })
+
 _TYPED_CALL_OBJS: tuple[object, ...] = (
     builtins.abs,
     builtins.min,

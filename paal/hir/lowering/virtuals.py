@@ -39,7 +39,12 @@ if ta.TYPE_CHECKING:
 _LL = _rt.get_ll_layout()
 
 VirtualComposite: ta.TypeAlias = (
-    VirtualTuple | VirtualList | VirtualDict | VirtualEmptyDict | VirtualBoundMethod | VirtualRecord
+    VirtualTuple |
+    VirtualList |
+    VirtualDict |
+    VirtualEmptyDict |
+    VirtualBoundMethod |
+    VirtualRecord
 )
 
 

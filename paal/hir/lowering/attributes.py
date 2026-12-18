@@ -54,6 +54,7 @@ _LOAD_MEMBER_SPEC: dict[str, tuple[Ty, str | None]] = {
     'u64': (Ty.L, None),
     'f64': (Ty.D, None),
 }
+
 # (bias, unsigned_limit, store_ty, store_op) for narrow integer StoreMember range checks.
 _STORE_INT_RANGE: dict[str, tuple[int, int, Ty, str | None]] = {
     'i8': (128, 256, Ty.W, 'storeb'),

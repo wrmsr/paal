@@ -62,10 +62,31 @@ _STRUCT_METHOD_DESCRS: frozenset[object] = frozenset({
     struct.Struct.unpack_from,
 })
 
-_STRUCT_OP_KINDS: frozenset[str] = frozenset({'pack', 'pack_into', 'unpack', 'unpack_from'})
-_NARROW_INT_FKINDS: frozenset[str] = frozenset({'i8', 'u8', 'i16', 'u16', 'i32', 'u32'})
-_WIDE_INT_FKINDS: frozenset[str] = frozenset({'i64', 'u64'})
-_FLOAT_FKINDS: frozenset[str] = frozenset({'f32', 'f64'})
+_STRUCT_OP_KINDS: frozenset[str] = frozenset({
+    'pack',
+    'pack_into',
+    'unpack',
+    'unpack_from',
+})
+
+_NARROW_INT_FKINDS: frozenset[str] = frozenset({
+    'i8',
+    'u8',
+    'i16',
+    'u16',
+    'i32',
+    'u32',
+})
+
+_WIDE_INT_FKINDS: frozenset[str] = frozenset({
+    'i64',
+    'u64',
+})
+
+_FLOAT_FKINDS: frozenset[str] = frozenset({
+    'f32',
+    'f64',
+})
 
 
 def _field_rep(fkind: str) -> Rep:

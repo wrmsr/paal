@@ -705,6 +705,7 @@ _CLS: ta.Mapping[Ty, _qbe_il.Cls] = frozendict({
     Ty.S: _qbe_il.Cls.S,
     Ty.D: _qbe_il.Cls.D,
 })
+
 _LOAD_OPS: ta.Mapping[Ty, O] = frozendict({ty: _qbe_il.MNEMONICS[f'load{ty.value}'] for ty in Ty})
 _STORE_OPS: ta.Mapping[Ty, O] = frozendict({ty: _qbe_il.MNEMONICS[f'store{ty.value}'] for ty in Ty})
 

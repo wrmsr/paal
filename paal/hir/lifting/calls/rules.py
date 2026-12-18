@@ -83,7 +83,13 @@ _OBJ = object_layout()
 
 # The builtin plans this engine makes an instruction of (`isinstance` and `type(x)` have typed forms above; where
 # those do not apply the call stays as it is).
-BUILTIN_KINDS: frozenset[str] = frozenset({'len', 'bool1', 'weakref_new', 'weakref_call', 'object_init'})
+BUILTIN_KINDS: frozenset[str] = frozenset({
+    'len',
+    'bool1',
+    'weakref_new',
+    'weakref_call',
+    'object_init',
+})
 
 # Instructions whose value is never the NULL a self slot holds when there is no self.
 _NEVER_NULL_TYPES = (

@@ -454,8 +454,19 @@ def virtualize_list_slice_iters(graph: Graph, order: list[Block]) -> bool:
             continue
 
         _commit_slice_iter(
-            graph, def_block, i_sl, sl, vsi, gt_sl, need_seq_gt, tuple_bounds,
-            sl_kills, is_immut_sl, back_edges, quiet_rels, resumed_redirs,
+            graph,
+            def_block,
+            i_sl,
+            sl,
+            vsi,
+            gt_sl,
+            need_seq_gt,
+            tuple_bounds,
+            sl_kills,
+            is_immut_sl,
+            back_edges,
+            quiet_rels,
+            resumed_redirs,
         )
         return True
 

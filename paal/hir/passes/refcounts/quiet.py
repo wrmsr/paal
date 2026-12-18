@@ -130,7 +130,13 @@ def _scan_mutation_flags(order: list[Block]) -> tuple[bool, bool, bool, bool, se
             if isinstance(op, StoreField) and not op.fresh:
                 mutated_field_offsets.add(op.offset)
 
-    return has_generic, has_list_mut, has_dict_mut, has_delete_field, mutated_field_offsets
+    return (
+        has_generic,
+        has_list_mut,
+        has_dict_mut,
+        has_delete_field,
+        mutated_field_offsets,
+    )
 
 
 def _collect_local_writes(order: list[Block]) -> tuple[dict[int, list[tuple[Block, Value]]], set[int]]:

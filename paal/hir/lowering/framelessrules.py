@@ -77,7 +77,11 @@ _FRAMELESS_BOOL_TYPES: tuple[type, ...] = (
 
 
 class FramelessAllowCtx:
-    __slots__ = ('self_code_addr', 'self_state_addr', 'block')
+    __slots__ = (
+        'self_code_addr',
+        'self_state_addr',
+        'block',
+    )
 
     def __init__(self, self_code_addr: int, self_state_addr: int, block: Block | None) -> None:
         self.self_code_addr = self_code_addr

@@ -812,31 +812,56 @@ def ops_with_trait(trait: OpTraits) -> frozenset[type[Op]]:
 
 
 NON_CLOBBERING_IR_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.NON_CLOBBERING)
+
 NEVER_NONE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.NEVER_NONE)
+
 BOX_UNBOX_BARRIER_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.BOX_UNBOX_BARRIER)
+
 DEAD_PURE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.DEAD_PURE)
+
 CAN_LEAVE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.CAN_LEAVE)
+
 VIRTUAL_OP_SET: frozenset[type[Op]] = ops_with_trait(OpTraits.VIRTUAL)
+
 VIRTUAL_LOOP_ITER_SET: frozenset[type[Op]] = ops_with_trait(OpTraits.VIRTUAL_LOOP_ITER)
+
 VIRTUAL_VALUE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.VIRTUAL_VALUE)
+
 VIRTUAL_COMPOSITE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.VIRTUAL_COMPOSITE)
+
 VIRTUAL_REF_ITER_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.VIRTUAL_REF_ITER)
+
 VIRTUAL_NON_RANGE_ITER_OPS: frozenset[type[Op]] = VIRTUAL_LOOP_ITER_SET - frozenset((_ops.VirtualRangeIter,))
+
 VIRTUAL_STATIC_VALUE_OPS: frozenset[type[Op]] = frozenset((
     _ops.VirtualTuple,
     _ops.VirtualEmptyDict,
     _ops.VirtualBoundMethod,
     _ops.VirtualRecord,
 ))
+
 ARRAY_ITEM_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.ARRAY_ITEM)
+
 CALL_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.CALL)
+
 NEEDS_STATE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.NEEDS_STATE)
+
 NO_RELEASE_REF_OPS: frozenset[type[Op]] = (
     frozenset((_ops.Const, _ops.Null, _ops.BoxBool)) |
     (VIRTUAL_VALUE_OPS - frozenset((_ops.VirtualBoundMethod,)))
 )
+
 NO_RELEASE_REF_OR_RANGE_OPS: frozenset[type[Op]] = NO_RELEASE_REF_OPS | frozenset((_ops.VirtualRangeIter,))
-NO_RELEASE_VALUE_OPS: frozenset[type[Op]] = frozenset((_ops.Const, _ops.Null, _ops.BoxBool)) | VIRTUAL_VALUE_OPS
+
+NO_RELEASE_VALUE_OPS: frozenset[type[Op]] = (
+    frozenset((
+        _ops.Const,
+        _ops.Null,
+        _ops.BoxBool,
+    )) |
+    VIRTUAL_VALUE_OPS
+)
+
 NO_RELEASE_STATIC_OPS: frozenset[type[Op]] = frozenset((
     _ops.Const,
     _ops.Null,
@@ -845,18 +870,31 @@ NO_RELEASE_STATIC_OPS: frozenset[type[Op]] = frozenset((
     _ops.VirtualEmptyDict,
     _ops.VirtualRecord,
 ))
+
 DEFINITELY_NON_NULL_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.DEFINITELY_NON_NULL)
+
 NON_ESCAPING_USE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.NON_ESCAPING_USE)
+
 LIST_MUT_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.LIST_MUT)
+
 DICT_MUT_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.DICT_MUT)
+
 SET_MUT_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.SET_MUT)
+
 ARRAY_MUT_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.ARRAY_MUT)
+
 FRESH_OWNED_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.FRESH_OWNED)
+
 FRESH_UNIQUE_ALLOC_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.FRESH_UNIQUE_ALLOC)
+
 NON_NULL_DEF_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.NON_NULL_DEF)
+
 PROVES_NON_NULL_ARG0_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.PROVES_NON_NULL_ARG0)
+
 BORROW_ONLY_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.BORROW_ONLY)
+
 BORROWING_ARGS_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.BORROWING_ARGS)
+
 INIT_PURE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.INIT_PURE)
 
 

@@ -994,6 +994,7 @@ def _scan_dead_mat_op(
     if vr_refs:
         if isinstance(op, (Close, Release)) and op.args and op.args[0] in vr_refs:
             return -1
+
         if (
                 isinstance(op, (StoreField, ListAppend, SetFuncAttr)) and
                 op.owned and
@@ -1001,6 +1002,7 @@ def _scan_dead_mat_op(
                 op.args[1] in vr_refs
         ):
             return -1
+
         if (
                 isinstance(op, (StoreListInt, StoreDictItem)) and
                 op.owned and
@@ -1008,16 +1010,22 @@ def _scan_dead_mat_op(
                 op.args[2] in vr_refs
         ):
             return -1
+
         if isinstance(op, (StoreLocal, SwapLocal)) and op.args[0] in vr_refs:
             return -1
+
         if vr_ref_locals and isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)) and op.index in vr_ref_locals:
             return -1
+
     if isinstance(op, StoreLocal) and op.index == idx:
         return 1
+
     if isinstance(op, MaterializeLocal) and op.index == idx:
         return 1 if len(op.args) == 1 else -1
+
     if isinstance(op, (LoadLocal, SwapLocal)) and op.index == idx:
         return -1
+
     if isinstance(op, BackEdge):
         st = op.state
         if (
@@ -1031,8 +1039,10 @@ def _scan_dead_mat_op(
         state_ops.append(op)
         back_edges.append(op)
         return 0
+
     if isinstance(op, (Call, CallC, CallRecord, CallLruCache)) or not is_non_clobbering(op):
         return -1
+
     st = op.state
     if st is not None:
         if (
@@ -1043,6 +1053,7 @@ def _scan_dead_mat_op(
         ):
             return -1
         state_ops.append(op)
+
     return 0
 
 
@@ -1211,6 +1222,7 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
                             st.drops,
                             st.callee,
                         )
+
                 for blk in state_terms:
                     tst = getattr(blk.term, 'state')
                     new_live = (
@@ -1231,6 +1243,7 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
                             tst.callee,
                         ),
                     )
+
                 for be in back_edges_to_mark:
                     be.deopt_on_pending = True
                 del b_m.ops[i_m]

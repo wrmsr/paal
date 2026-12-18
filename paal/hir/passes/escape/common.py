@@ -270,12 +270,22 @@ def local_dead_at_offset(
             name = ins.opinfo.name
             arg = ins.oparg
 
-            if name in ('LOAD_LOCALS', 'YIELD_VALUE', 'SEND'):
+            if name in (
+                    'LOAD_LOCALS',
+                    'YIELD_VALUE',
+                    'SEND',
+            ):
                 if cache is not None:
                     cache[start_offset] = False
                 return False
 
-            if name in ('LOAD_FAST', 'LOAD_FAST_BORROW', 'LOAD_FAST_CHECK', 'LOAD_FAST_AND_CLEAR', 'DELETE_FAST'):
+            if name in (
+                    'LOAD_FAST',
+                    'LOAD_FAST_BORROW',
+                    'LOAD_FAST_CHECK',
+                    'LOAD_FAST_AND_CLEAR',
+                    'DELETE_FAST',
+            ):
                 if arg == local_idx:
                     if cache is not None:
                         cache[start_offset] = False

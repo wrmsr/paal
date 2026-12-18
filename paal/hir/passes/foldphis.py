@@ -49,6 +49,8 @@ from .guards import is_non_clobbering
 
 
 _COMPACT_LIMIT = 1 << 59
+
+
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
 
@@ -526,7 +528,13 @@ def _can_state_carry_unboxed_phi(uop: Op, phi: Phi, *, mixed: bool) -> bool:
         return False
     never_leaves = (
         isinstance(uop, FloatBinary) and
-        uop.op in ('add', 'sub', 'mul', 'min', 'max')
+        uop.op in (
+            'add',
+            'sub',
+            'mul',
+            'min',
+            'max',
+        )
     )
     if (
             (mixed and not never_leaves) or

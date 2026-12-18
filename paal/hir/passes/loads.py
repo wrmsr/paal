@@ -166,20 +166,25 @@ def _collect_write_once_facts(order: list[Block]) -> _WriteOnceFacts:
         for j, op in enumerate(b.ops):
             if isinstance(op, AllocInstance):
                 allocs.append((b, j, op))
+
             elif isinstance(op, LoadLocal):
                 loaded_locals.add(op.index)
+
             elif isinstance(op, SwapLocal):
                 swap_locals.setdefault(op.index, []).append(op)
                 written_locals.add(op.index)
                 local_write_cnt[op.index] = local_write_cnt.get(op.index, 0) + 1
                 val_store_locals.setdefault(op.args[0], set()).add(op.index)
+
             elif isinstance(op, StoreLocal):
                 written_locals.add(op.index)
                 local_write_cnt[op.index] = local_write_cnt.get(op.index, 0) + 1
                 val_store_locals.setdefault(op.args[0], set()).add(op.index)
+
             elif isinstance(op, MaterializeLocal):
                 written_locals.add(op.index)
                 local_write_cnt[op.index] = local_write_cnt.get(op.index, 0) + 1
+
             elif isinstance(op, Generic) and op.instr.opinfo.name in _LOCAL_MUT_GENERICS:
                 has_local_mut_gen = True
 
@@ -187,18 +192,24 @@ def _collect_write_once_facts(order: list[Block]) -> _WriteOnceFacts:
             # `Dup(iv)` after `iv` was closed, released, or stolen.
             if isinstance(op, Close) and op.args:
                 killed_vals.add(op.args[0])
+
             elif isinstance(op, Release):
                 killed_vals.update(op.args)
+
             elif isinstance(op, (StoreField, ListAppend, SetFuncAttr)) and op.owned and len(op.args) >= 2:
                 killed_vals.add(op.args[1])
+
             elif isinstance(op, (StoreListInt, StoreDictItem)) and op.owned and len(op.args) >= 3:
                 killed_vals.add(op.args[2])
+
             elif isinstance(op, (BuildTuple, BuildList, BuildDict)):
                 for a, is_own in zip(op.args, op.owned):
                     if is_own:
                         killed_vals.add(a)
+
             elif is_virtual_ref_iter(op) and op.args:
                 killed_vals.add(op.args[0])
+
             elif isinstance(op, VirtualTupleIter):
                 killed_vals.update(op.args)
 

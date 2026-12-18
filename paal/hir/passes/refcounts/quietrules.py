@@ -79,8 +79,21 @@ def kill_owner(backed: dict[Value, tuple[ta.Any, Value | None]], dead: Value) ->
     if dead_info is not None:
         dtag, down = dead_info
         if (
-                dtag in ('tuple', 'list', 'dict', 'global', 'any_mut') or
-                (isinstance(dtag, tuple) and dtag[0] in ('field', 'local', 'local_mut'))
+            dtag in (
+                'tuple',
+                'list',
+                'dict',
+                'global',
+                'any_mut',
+            ) or
+            (
+                isinstance(dtag, tuple) and
+                dtag[0] in (
+                    'field',
+                    'local',
+                    'local_mut',
+                )
+            )
         ):
             rtag: ta.Any = (
                 ('local_mut', dtag[1])

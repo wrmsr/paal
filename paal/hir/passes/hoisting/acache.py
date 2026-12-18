@@ -69,7 +69,13 @@ from .common import strip_dup
 
 
 _MAX_ARRAY_CACHE_SLOTS = 24
-_VALID_INT_FMTS = frozenset({'i', 'I', 'q', 'B'})
+
+_VALID_INT_FMTS = frozenset({
+    'i',
+    'I',
+    'q',
+    'B',
+})
 
 _AcacheKey: ta.TypeAlias = tuple[Value, int, type | None, int]
 _AcacheFieldCand: ta.TypeAlias = tuple[Block, LoadField, Op, list[Release], list[GuardType], list[Op]]
@@ -971,7 +977,18 @@ def hoist_clobber_array_caches(graph: Graph) -> bool:
         plan = _acache_plan_loop(sorted_body, body, pre, index, idom, idx_info)
         if plan is None:
             continue
-        if _acache_commit_loop(graph, header, sorted_body, body, pre, index, idom, order, loops, plan):
+        if _acache_commit_loop(
+                graph,
+                header,
+                sorted_body,
+                body,
+                pre,
+                index,
+                idom,
+                order,
+                loops,
+                plan,
+        ):
             changed = True
 
     return changed

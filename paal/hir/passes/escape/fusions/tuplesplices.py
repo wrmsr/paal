@@ -686,7 +686,14 @@ class TupleConcatFusion(FusionRule):
                     post_rel_op = o
 
         plan = _plan_concat_splice(
-            block, i_first, idx, first_state, kill_set, parts, splice_needed_vals, item_vals,
+            block,
+            i_first,
+            idx,
+            first_state,
+            kill_set,
+            parts,
+            splice_needed_vals,
+            item_vals,
         )
         if plan is None or (plan.defer_release and post_rel_op is None):
             return None

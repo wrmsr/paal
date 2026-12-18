@@ -518,9 +518,18 @@ class HirEngine:
                 sites -= direct_big
                 if not regular_storm or (not sites and not frame and not counted):
                     return Plan(
-                        tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
-                        managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
-                        use_deps=use_deps, dep_invalidations=dep_inv, reprofiles=reprofiles,
+                        tier,
+                        observed=observed,
+                        despecialize=despecialize,
+                        big_ints=big_ints,
+                        managed_dict=managed_dict,
+                        storms=storms,
+                        retiers=retiers,
+                        counted=counted,
+                        quiet=quiet,
+                        use_deps=use_deps,
+                        dep_invalidations=dep_inv,
+                        reprofiles=reprofiles,
                         instant_reprofiles=instant_reprofiles,
                     )
 
@@ -568,9 +577,18 @@ class HirEngine:
             reprof_candidates -= direct_md
             if not sites and not frame and not counted:
                 return Plan(
-                    tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
-                    managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
-                    use_deps=use_deps, dep_invalidations=dep_inv, reprofiles=reprofiles,
+                    tier,
+                    observed=observed,
+                    despecialize=despecialize,
+                    big_ints=big_ints,
+                    managed_dict=managed_dict,
+                    storms=storms,
+                    retiers=retiers,
+                    counted=counted,
+                    quiet=quiet,
+                    use_deps=use_deps,
+                    dep_invalidations=dep_inv,
+                    reprofiles=reprofiles,
                     instant_reprofiles=instant_reprofiles,
                 )
 
@@ -604,9 +622,18 @@ class HirEngine:
                 if frame:
                     observed = True
             return Plan(
-                tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
-                managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
-                use_deps=use_deps, dep_invalidations=dep_inv, reprofiles=reprofiles,
+                tier,
+                observed=observed,
+                despecialize=despecialize,
+                big_ints=big_ints,
+                managed_dict=managed_dict,
+                storms=storms,
+                retiers=retiers,
+                counted=counted,
+                quiet=quiet,
+                use_deps=use_deps,
+                dep_invalidations=dep_inv,
+                reprofiles=reprofiles,
                 instant_reprofiles=instant_reprofiles + 1,
             )
 
@@ -640,10 +667,21 @@ class HirEngine:
                 for off in sorted(can_reprofile)
             )
             return Plan(
-                tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
-                managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
-                use_deps=use_deps, dep_invalidations=dep_inv, reprofile=reprofile,
-                reprofiles=reprofiles + 1, instant_reprofiles=instant_reprofiles, reprofile_snap=reprofile_snap,
+                tier,
+                observed=observed,
+                despecialize=despecialize,
+                big_ints=big_ints,
+                managed_dict=managed_dict,
+                storms=storms,
+                retiers=retiers,
+                counted=counted,
+                quiet=quiet,
+                use_deps=use_deps,
+                dep_invalidations=dep_inv,
+                reprofile=reprofile,
+                reprofiles=reprofiles + 1,
+                instant_reprofiles=instant_reprofiles,
+                reprofile_snap=reprofile_snap,
             )
 
         promote_md_direct = sites & inline_attr_sites - managed_dict
@@ -678,11 +716,19 @@ class HirEngine:
 
         keep_reprof = reprofiling and not reprofile_done
         return Plan(
-            tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
-            managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
-            use_deps=use_deps, dep_invalidations=dep_inv,
+            tier,
+            observed=observed,
+            despecialize=despecialize, big_ints=big_ints,
+            managed_dict=managed_dict,
+            storms=storms,
+            retiers=retiers,
+            counted=counted,
+            quiet=quiet,
+            use_deps=use_deps,
+            dep_invalidations=dep_inv,
             reprofile=tuple(prev.get('reprofile_sites', ())) if keep_reprof else (),
-            reprofiles=reprofiles, instant_reprofiles=instant_reprofiles,
+            reprofiles=reprofiles,
+            instant_reprofiles=instant_reprofiles,
             reprofile_snap=tuple(prev.get('reprofile_snap', ())) if keep_reprof else (),
         )
 
@@ -790,11 +836,20 @@ class HirEngine:
         quiet = frozenset(prev.get('quiet_sites', ()))
         if self._callee_invalidated(prev, runtime):
             return Plan(
-                tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
-                managed_dict=managed_dict, storms=storms, retiers=retiers, counted=(), quiet=quiet,
+                tier,
+                observed=observed,
+                despecialize=despecialize,
+                big_ints=big_ints,
+                managed_dict=managed_dict,
+                storms=storms,
+                retiers=retiers,
+                counted=(),
+                quiet=quiet,
                 use_deps=bool(prev.get('use_deps', True)),
                 dep_invalidations=int(prev.get('dep_invalidations', 0)),
-                reprofiles=reprofiles, instant_reprofiles=instant_reprofiles, keep_deopt_base=True,
+                reprofiles=reprofiles,
+                instant_reprofiles=instant_reprofiles,
+                keep_deopt_base=True,
             )
 
         before = prev.get('deopt_sites_at_compile', {})
@@ -811,38 +866,78 @@ class HirEngine:
             managed_dict,
             quiet,
         ) = self._review_reprofile_and_counts(
-            prev, state, before, store, delta_calls,
-            reprofiling=reprofiling, despecialize=despecialize, big_ints=big_ints,
-            int_binary_sites=int_binary_sites, managed_dict=managed_dict,
-            inline_attr_sites=inline_attr_sites, quiet=quiet,
+            prev,
+            state,
+            before,
+            store,
+            delta_calls,
+            reprofiling=reprofiling,
+            despecialize=despecialize,
+            big_ints=big_ints,
+            int_binary_sites=int_binary_sites,
+            managed_dict=managed_dict,
+            inline_attr_sites=inline_attr_sites,
+            quiet=quiet,
         )
 
         deps = prev.get('deps')
         if deps is not None and not deps.is_valid():
             inv = prev.get('dep_invalidations', 0) + 1
             return Plan(
-                tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
-                managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
-                use_deps=inv <= 2, dep_invalidations=inv,
+                tier,
+                observed=observed,
+                despecialize=despecialize,
+                big_ints=big_ints,
+                managed_dict=managed_dict,
+                storms=storms,
+                retiers=retiers,
+                counted=counted,
+                quiet=quiet,
+                use_deps=inv <= 2,
+                dep_invalidations=inv,
                 reprofile=tuple(prev.get('reprofile_sites', ())) if (reprofiling and not reprofile_done) else (),
-                reprofiles=reprofiles, instant_reprofiles=instant_reprofiles,
+                reprofiles=reprofiles,
+                instant_reprofiles=instant_reprofiles,
                 reprofile_snap=tuple(prev.get('reprofile_snap', ())) if (reprofiling and not reprofile_done) else (),
             )
 
         sites, frame, regular_storm, big_int_early = self._identify_storm(
-            prev, state, before, delta_deopts, delta_calls,
-            reprofiling=reprofiling, despecialize=despecialize, quiet=quiet, decided=decided,
-            int_binary_sites=int_binary_sites, big_ints=big_ints,
+            prev,
+            state,
+            before,
+            delta_deopts,
+            delta_calls,
+            reprofiling=reprofiling,
+            despecialize=despecialize,
+            quiet=quiet,
+            decided=decided,
+            int_binary_sites=int_binary_sites,
+            big_ints=big_ints,
         )
         if regular_storm or (big_int_early and bool(sites & (int_binary_sites - big_ints))):
             return self._review_storm(
-                prev, tier, store, counts, decided,
-                observed=observed, despecialize=despecialize, big_ints=big_ints,
-                int_binary_sites=int_binary_sites, managed_dict=managed_dict,
-                inline_attr_sites=inline_attr_sites, storms=storms, retiers=retiers,
-                counted=counted, quiet=quiet, reprofiling=reprofiling, reprofile_done=reprofile_done,
-                reprofiles=reprofiles, instant_reprofiles=instant_reprofiles,
-                sites=sites, frame=frame, regular_storm=regular_storm,
+                prev,
+                tier,
+                store,
+                counts,
+                decided,
+                observed=observed,
+                despecialize=despecialize,
+                big_ints=big_ints,
+                int_binary_sites=int_binary_sites,
+                managed_dict=managed_dict,
+                inline_attr_sites=inline_attr_sites,
+                storms=storms,
+                retiers=retiers,
+                counted=counted,
+                quiet=quiet,
+                reprofiling=reprofiling,
+                reprofile_done=reprofile_done,
+                reprofiles=reprofiles,
+                instant_reprofiles=instant_reprofiles,
+                sites=sites,
+                frame=frame,
+                regular_storm=regular_storm,
             )
 
         if (counts is not None and (decided or delta_calls >= COUNT_FOR)) or (reprofiling and reprofile_done):
@@ -877,32 +972,58 @@ class HirEngine:
             ):
                 retiers += 1
                 return Plan(
-                    tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
-                    managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
+                    tier,
+                    observed=observed,
+                    despecialize=despecialize,
+                    big_ints=big_ints,
+                    managed_dict=managed_dict,
+                    storms=storms,
+                    retiers=retiers,
+                    counted=counted,
+                    quiet=quiet,
                     use_deps=bool(prev.get('use_deps', True)),
                     dep_invalidations=int(prev.get('dep_invalidations', 0)),
-                    reprofiles=reprofiles, instant_reprofiles=instant_reprofiles, keep_deopt_base=True,
+                    reprofiles=reprofiles,
+                    instant_reprofiles=instant_reprofiles,
+                    keep_deopt_base=True,
                 )
             return None
 
         else:
             retiers += 1  # (compiled again: its callees may have profiles by now)
             return Plan(
-                tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
-                managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
+                tier,
+                observed=observed,
+                despecialize=despecialize,
+                big_ints=big_ints,
+                managed_dict=managed_dict,
+                storms=storms,
+                retiers=retiers,
+                counted=counted,
+                quiet=quiet,
                 use_deps=bool(prev.get('use_deps', True)),
                 dep_invalidations=int(prev.get('dep_invalidations', 0)),
-                reprofiles=reprofiles, instant_reprofiles=instant_reprofiles, keep_deopt_base=True,
+                reprofiles=reprofiles,
+                instant_reprofiles=instant_reprofiles,
+                keep_deopt_base=True,
             )
 
         keep_reprof = reprofiling and not reprofile_done
         return Plan(
-            tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
-            managed_dict=managed_dict, storms=storms, retiers=retiers, counted=counted, quiet=quiet,
+            tier,
+            observed=observed,
+            despecialize=despecialize,
+            big_ints=big_ints,
+            managed_dict=managed_dict,
+            storms=storms,
+            retiers=retiers,
+            counted=counted,
+            quiet=quiet,
             use_deps=bool(prev.get('use_deps', True)),
             dep_invalidations=int(prev.get('dep_invalidations', 0)),
             reprofile=tuple(prev.get('reprofile_sites', ())) if keep_reprof else (),
-            reprofiles=reprofiles, instant_reprofiles=instant_reprofiles,
+            reprofiles=reprofiles,
+            instant_reprofiles=instant_reprofiles,
             reprofile_snap=tuple(prev.get('reprofile_snap', ())) if keep_reprof else (),
         )
 

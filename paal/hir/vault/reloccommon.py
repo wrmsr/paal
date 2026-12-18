@@ -54,6 +54,7 @@ _METHOD_FUNC = _OBJ.method_func_offset
 _METHOD_SELF = _OBJ.method_self_offset
 
 _PT_SYM = '__pt'
+
 # Optional loop-invariant `$__pt` hoisting: hoist up to N hot loop-used `$__pt` slots into entry block (0 = disabled).
 HOIST_LOOP_PT_LIMIT: int = 0
 

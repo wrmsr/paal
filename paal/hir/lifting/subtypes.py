@@ -21,7 +21,15 @@ from .plans import plan_store
 ##
 
 
-_TABLE_SIZES: tuple[int, ...] = (64, 128, 256, 512, 1024, 2048, 4096)
+_TABLE_SIZES: tuple[int, ...] = (
+    64,
+    128,
+    256,
+    512,
+    1024,
+    2048,
+    4096,
+)
 
 
 class SubtypeLoadPlan(ta.NamedTuple):

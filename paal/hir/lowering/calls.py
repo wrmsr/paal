@@ -84,6 +84,7 @@ from .rules import lowers
 _OBJ = object_layout()
 _LONG = _rt.get_long_layout()
 _LL = _rt.get_ll_layout()
+
 _GUARD_TYPE_ADDRS: dict[type, int] = {
     int: _LONG['int_type_addr'],
     float: _LL['float_type_addr'],
@@ -96,7 +97,10 @@ _GUARD_TYPE_ADDRS: dict[type, int] = {
     tuple: _OBJ.tuple_type_addr,
     type(None): _OBJ.none_type_addr,
 }
+
 _TYPE = _rt.get_type_layout()
+
+
 _partial_inited = False
 
 

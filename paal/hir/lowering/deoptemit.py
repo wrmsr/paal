@@ -371,25 +371,32 @@ class DeoptEmitter:
 
         if entry.local is not None:
             return vref_local_borrow(entry.local), STORE_MODE_RAW, False
+
         v = entry.value
+
         if is_virtual_value(v):
             return self._emit_materialize_virtual(prog, v, virt_cache), STORE_MODE_RAW, True
         if is_virtual_ref_iter(v):
             return self._hir_val(prog, v.args[0]), STORE_MODE_RAW, False
+
         if isinstance(v, (VirtualRangeIter, VirtualTupleIter)):
             return V_NONE_SR, STORE_MODE_RAW, False
+
         if v.rep is Rep.INT:
             return prog.box_int(self._hir_val(prog, v), as_sr=True), STORE_MODE_RAW, True
         if v.rep is Rep.FLOAT:
             return prog.box_float(self._hir_val(prog, v), as_sr=True), STORE_MODE_RAW, True
         if v.rep is Rep.BOOL:
             return prog.box_bool(self._hir_val(prog, v), as_sr=True), STORE_MODE_RAW, False
+
         if entry.dup:
             if track_made:
                 return prog.sr_op(self._hir_val(prog, v), SR_SUB_DUP), STORE_MODE_RAW, True
             return self._hir_val(prog, v), STORE_MODE_DUP, False
+
         if entry.owned or isinstance(v, (Const, Null, BoxBool)):
             return self._hir_val(prog, v), STORE_MODE_RAW, False
+
         return self._hir_val(prog, v), STORE_MODE_BORROW, False
 
     def _preload_viter_slots(

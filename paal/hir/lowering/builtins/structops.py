@@ -32,7 +32,9 @@ from .common import exact
 
 
 _STRUCT_BYTES_SVAL_OFF: int = LL['bytes_sval_offset']
+
 _STRUCT_S59_LIMIT: int = 1 << 59
+
 _STRUCT_PACK_INT_RANGE: dict[str, tuple[int, int, str | None]] = {
     'i8': (1 << 7, 1 << 8, 'storeb'),
     'u8': (0, 1 << 8, 'storeb'),
@@ -41,6 +43,7 @@ _STRUCT_PACK_INT_RANGE: dict[str, tuple[int, int, str | None]] = {
     'i32': (1 << 31, 1 << 32, None),
     'u32': (0, 1 << 32, None),
 }
+
 _STRUCT_UNPACK_LE: dict[str, tuple[Ty, str | None]] = {
     'i8': (Ty.L, 'loadsb'),
     'u8': (Ty.L, 'loadub'),
