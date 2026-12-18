@@ -178,8 +178,8 @@ from paal.mir.backend import assemble
 from paal.mir.builder import FunctionBuilder
 from paal.mir.nodes import Ty
 from paal.utils import dataclasses as dc
-from paal.utils.arena import Arena
-from paal.utils.arena import arena_reclaim
+from paal.arena import Arena
+from paal.arena import arena_reclaim
 
 assert _rt.get_build_info()['asan'], _rt.get_build_info()
 arch = _rt.get_build_info()['machine']

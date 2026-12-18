@@ -1246,7 +1246,7 @@ def test_arena_alloc_cached_cross_process() -> None:
 
     mod_src_template = textwrap.dedent("""
         from paal.utils import dataclasses as dc
-        from paal.utils.arena import Arena
+        from paal.arena import Arena
 
         @dc.dataclass(slots=True)
         @dc.class_options(no_gc=True, arena=True, unboxed=True)
@@ -1276,7 +1276,7 @@ def test_arena_alloc_cached_cross_process() -> None:
         from paal import _rt
         from paal.hir.vault import CacheConfig, register_engine
         from paal.testing import wait_jit_idle
-        from paal.utils.arena import Arena, arena_cage_stats, arena_reclaim
+        from paal.arena import Arena, arena_cage_stats, arena_reclaim
 
         mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
         sys.path.insert(0, mod_dir)
