@@ -10,7 +10,10 @@ T = ta.TypeVar('T')
 ##
 
 
-CLASS_METADATA_ATTR: ta.Final = '__paal_marshal_metadata__'
+ATTR_PREFIX = 'paal'
+
+
+CLASS_METADATA_ATTR: ta.Final = f'__{ATTR_PREFIX}_marshal_metadata__'
 
 
 def add_class_metadata(cls: type[T], item: object) -> type[T]:
