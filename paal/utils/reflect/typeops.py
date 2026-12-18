@@ -31,16 +31,16 @@ lazy from . import substitute as _substitute
 
 
 def get_type_alias_target(typ: TypeAliasType) -> Type:
-    if typ._alias is None:
+    if typ.alias is None:
         raise ReflectionTypeError('unfixed type alias')
 
-    if not typ._args:
-        return typ._alias._target
+    if not typ.args:
+        return typ.alias._target
 
-    if len(typ._args) != len(typ._alias._alias_tvars):
+    if len(typ.args) != len(typ.alias._alias_tvars):
         raise ReflectionTypeError(typ)
 
-    return _substitute.substitute_type(typ._alias._target, dict(zip(typ._alias._alias_tvars, typ._args)))
+    return _substitute.substitute_type(typ.alias._target, dict(zip(typ.alias._alias_tvars, typ.args)))
 
 
 @ta.overload
@@ -56,18 +56,18 @@ def get_proper_type(typ: Type | None) -> ProperType | None:
         return None
 
     if isinstance(typ, AnnotatedType):
-        typ = typ._item
+        typ = typ.item
 
     seen_aliases: set[TypeAlias] = set()
     while isinstance(typ, TypeAliasType):
-        if typ._alias is None:
+        if typ.alias is None:
             raise ReflectionTypeError('unfixed type alias')
-        if typ._alias in seen_aliases or typ.is_recursive:
-            raise RecursiveTypeReflectionError(typ._alias._fullname)
-        seen_aliases.add(typ._alias)
+        if typ.alias in seen_aliases or typ.is_recursive:
+            raise RecursiveTypeReflectionError(typ.alias._fullname)
+        seen_aliases.add(typ.alias)
         typ = get_type_alias_target(typ)
         if isinstance(typ, AnnotatedType):
-            typ = typ._item
+            typ = typ.item
 
     if not isinstance(typ, ProperType):
         raise ReflectionTypeError(typ)
@@ -118,11 +118,11 @@ def has_type_vars(typ: Type) -> bool:
 def get_literal_values_or_none(typ: Type) -> list[LiteralValue] | None:
     typ = get_proper_type(typ)
     if isinstance(typ, LiteralType):
-        return [typ._value]
+        return [typ.value]
 
     if isinstance(typ, UnionType):
         values: list[LiteralValue] = []
-        for item in typ._items:
+        for item in typ.items:
             item_values = get_literal_values_or_none(item)
             if item_values is None:
                 return None
@@ -162,57 +162,57 @@ class _CollectAliasesVisitor(DefaultTypeVisitor[None]):
         pass
 
     def visit_type_alias_type(self, typ: TypeAliasType) -> None:
-        if typ._alias is not None:
-            self.aliases.append(typ._alias)
-            if typ._alias not in self.seen:
-                self.seen.add(typ._alias)
-                typ._alias._target.accept(self)
-        self.collect_types(typ._args)
+        if typ.alias is not None:
+            self.aliases.append(typ.alias)
+            if typ.alias not in self.seen:
+                self.seen.add(typ.alias)
+                typ.alias._target.accept(self)
+        self.collect_types(typ.args)
 
     def visit_annotated_type(self, typ: AnnotatedType) -> None:
-        typ._item.accept(self)
+        typ.item.accept(self)
 
     def visit_type_type(self, typ: TypeType) -> None:
-        typ._item.accept(self)
+        typ.item.accept(self)
 
     def visit_unpack_type(self, typ: UnpackType) -> None:
-        typ._type.accept(self)
+        typ.type.accept(self)
 
     def visit_type_var(self, typ: TypeVarType) -> None:
-        typ._upper_bound.accept(self)
-        typ._default.accept(self)
-        self.collect_types(typ._values)
+        typ.upper_bound.accept(self)
+        typ.default.accept(self)
+        self.collect_types(typ.values)
 
     def visit_param_spec(self, typ: ParamSpecType) -> None:
-        typ._upper_bound.accept(self)
-        typ._default.accept(self)
+        typ.upper_bound.accept(self)
+        typ.default.accept(self)
 
     def visit_type_var_tuple(self, typ: TypeVarTupleType) -> None:
-        typ._upper_bound.accept(self)
-        typ._default.accept(self)
-        typ._tuple_fallback.accept(self)
+        typ.upper_bound.accept(self)
+        typ.default.accept(self)
+        typ.tuple_fallback.accept(self)
 
     def visit_unbound_type(self, typ: UnboundType) -> None:
-        self.collect_types(typ._args)
+        self.collect_types(typ.args)
 
     def visit_instance(self, typ: Instance) -> None:
-        self.collect_types(typ._args)
+        self.collect_types(typ.args)
 
     def visit_callable_type(self, typ: CallableType) -> None:
-        self.collect_types(typ._arg_types)
-        typ._ret_type.accept(self)
-        typ._fallback.accept(self)
-        self.collect_types(typ._variables)
+        self.collect_types(typ.arg_types)
+        typ.ret_type.accept(self)
+        typ.fallback.accept(self)
+        self.collect_types(typ.variables)
 
     def visit_tuple_type(self, typ: TupleType) -> None:
-        self.collect_types(typ._items)
-        typ._partial_fallback.accept(self)
+        self.collect_types(typ.items)
+        typ.partial_fallback.accept(self)
 
     def visit_literal_type(self, typ: LiteralType) -> None:
-        typ._fallback.accept(self)
+        typ.fallback.accept(self)
 
     def visit_union_type(self, typ: UnionType) -> None:
-        self.collect_types(typ._items)
+        self.collect_types(typ.items)
 
 
 def _contains_alias(
@@ -221,13 +221,13 @@ def _contains_alias(
         seen: set[TypeAlias],
 ) -> bool:
     if isinstance(typ, TypeAliasType):
-        if typ._alias is target:
+        if typ.alias is target:
             return True
-        if typ._alias is not None and typ._alias not in seen:
-            seen.add(typ._alias)
-            if _contains_alias(typ._alias._target, target, seen):
+        if typ.alias is not None and typ.alias not in seen:
+            seen.add(typ.alias)
+            if _contains_alias(typ.alias._target, target, seen):
                 return True
-        return any(_contains_alias(arg, target, seen) for arg in typ._args)
+        return any(_contains_alias(arg, target, seen) for arg in typ.args)
 
     visitor = _CollectAliasesVisitor(seen)
     typ.accept(visitor)
@@ -267,7 +267,7 @@ def flatten_nested_unions(
         if isinstance(ptyp, UnionType):
             flat_items.extend(
                 flatten_nested_unions(
-                    ptyp._items,
+                    ptyp.items,
                     handle_type_alias_type=handle_type_alias_type,
                     handle_recursive=handle_recursive,
                 ),
@@ -289,7 +289,7 @@ def make_union(typs: ta.Sequence[Type]) -> Type: ...
 def make_union(typs: ta.Sequence[Type]) -> Type:
     flat_items = flatten_nested_unions(typs, handle_type_alias_type=False)
     if len(flat_items) > 1:
-        return UnionType(flat_items)
+        return UnionType(tuple(flat_items))
     if len(flat_items) == 1:
         return flat_items[0]
     return _UNINHABITED_TYPE

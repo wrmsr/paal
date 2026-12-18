@@ -49,34 +49,34 @@ class _TypeKeyVisitor(TypeVisitor[object | None]):
         return tuple(out)
 
     def visit_type_alias_type(self, typ: TypeAliasType) -> object | None:
-        if typ._alias is None:
+        if typ.alias is None:
             return None
-        if (args := self._seq_keys(typ._args)) is None:
+        if (args := self._seq_keys(typ.args)) is None:
             return None
-        return ('alias', typ._alias._fullname, args)
+        return ('alias', typ.alias._fullname, args)
 
     def visit_annotated_type(self, typ: AnnotatedType) -> object | None:
-        if (item := typ._item.accept(self)) is None:
+        if (item := typ.item.accept(self)) is None:
             return None
-        return ('annotated', item, tuple(_metadata_key(m) for m in typ._metadata))
+        return ('annotated', item, tuple(_metadata_key(m) for m in typ.metadata))
 
     def visit_type_var(self, typ: TypeVarType) -> object | None:
-        return ('tvar', typ._id.namespace, typ._id.raw_id)
+        return ('tvar', typ.id.namespace, typ.id.raw_id)
 
     def visit_param_spec(self, typ: ParamSpecType) -> object | None:
-        return ('pspec', typ._id.namespace, typ._id.raw_id)
+        return ('pspec', typ.id.namespace, typ.id.raw_id)
 
     def visit_type_var_tuple(self, typ: TypeVarTupleType) -> object | None:
-        return ('tvtuple', typ._id.namespace, typ._id.raw_id)
+        return ('tvtuple', typ.id.namespace, typ.id.raw_id)
 
     def visit_unbound_type(self, typ: UnboundType) -> object | None:
-        if (args := self._seq_keys(typ._args)) is None:
+        if (args := self._seq_keys(typ.args)) is None:
             return None
-        rto = Identity(typ._runtime_object) if typ._runtime_object is not None else None
-        return ('unbound', typ._name, args, rto)
+        rto = Identity(typ.runtime_object) if typ.runtime_object is not None else None
+        return ('unbound', typ.name, args, rto)
 
     def visit_unpack_type(self, typ: UnpackType) -> object | None:
-        if (inner := typ._type.accept(self)) is None:
+        if (inner := typ.type.accept(self)) is None:
             return None
         return ('unpack', inner)
 
@@ -90,33 +90,33 @@ class _TypeKeyVisitor(TypeVisitor[object | None]):
         return ('none',)
 
     def visit_instance(self, typ: Instance) -> object | None:
-        if (args := self._seq_keys(typ._args)) is None:
+        if (args := self._seq_keys(typ.args)) is None:
             return None
-        return ('instance', typ._type._fullname, args)
+        return ('instance', typ.type._fullname, args)
 
     def visit_callable_type(self, typ: CallableType) -> object | None:
-        if (ret := typ._ret_type.accept(self)) is None:
+        if (ret := typ.ret_type.accept(self)) is None:
             return None
-        if typ._is_ellipsis_args:
+        if typ.is_ellipsis_args:
             return ('callable', '...', ret)
-        if (args := self._seq_keys(typ._arg_types)) is None:
+        if (args := self._seq_keys(typ.arg_types)) is None:
             return None
-        return ('callable', args, typ._arg_kinds, typ._arg_names, ret)
+        return ('callable', args, typ.arg_kinds, typ.arg_names, ret)
 
     def visit_tuple_type(self, typ: TupleType) -> object | None:
-        if (items := self._seq_keys(typ._items)) is None:
+        if (items := self._seq_keys(typ.items)) is None:
             return None
         return ('tuple', items)
 
     def visit_literal_type(self, typ: LiteralType) -> object | None:
-        val: object = typ._value
+        val: object = typ.value
         if isinstance(val, float) and math.isnan(val):
             val = ('nan',)
-        return ('literal', typ._fallback._type._fullname, type(typ._value), val)
+        return ('literal', typ.fallback.type._fullname, type(typ.value), val)
 
     def visit_union_type(self, typ: UnionType) -> object | None:
         keys: set[object] = set()
-        for item in typ._items:
+        for item in typ.items:
             k = item.accept(self)
             if k is None:
                 return None
@@ -129,7 +129,7 @@ class _TypeKeyVisitor(TypeVisitor[object | None]):
         return ('union', frozenset(keys))
 
     def visit_type_type(self, typ: TypeType) -> object | None:
-        if (item := typ._item.accept(self)) is None:
+        if (item := typ.item.accept(self)) is None:
             return None
         return ('type', item)
 

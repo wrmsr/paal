@@ -32,12 +32,12 @@ rebuild each utility as the "10% that does the 90%" of `omcore`'s full packages,
 | Commit | Scope | Hand-Written Size | AOT Codegen (`_dataclasses.py`) | Reference `omcore` Size |
 |---|---|---:|---:|---:|
 | `56662dc` | `reflectlite.py`, `objects.Identity`, modernized `injectinspect.py`, lightweight caller updates | - | - | - |
-| `3e8959e` | `paal/utils/reflect/` | 16 modules, 4,624 L (+ 461 L tests) | 4 classes, 4 installers (506 L) | 30 modules, 10,582 L (-56%) |
+| `3e8959e` | `paal/utils/reflect/` (+ follow-up dataclass conversion of `Type` hierarchy) | 16 modules, 4,296 L (+ 461 L tests) | 23 classes, 20 installers (1,754 L) | 30 modules, 10,582 L (-59%) |
 | `c991e04` | `paal/utils/inject/` | 26 modules, 2,616 L (+ 610 L tests) | 41 classes, 37 installers (3,656 L) | 45 modules, 5,290 L (-51%) |
 | `0c4daa7` | `paal/utils/marshal/`, `paal/autoload.py`, `paal/tests/test_cli.py` | 68 modules, 6,132 L (+ 546 L tests) | 87 classes, 49 installers (5,595 L) | 85 modules, 8,440 L (-27%) |
 
-Total across the three new subpackages: **110 hand-written modules (13,372 lines)** vs `omcore`'s 160 modules
-(24,312 lines, **-45%**), backed by **132 AOT dataclass specs / 90 installers** (bringing `.gitattributes` to 39
+Total across the three new subpackages: **110 hand-written modules (13,044 lines)** vs `omcore`'s 160 modules
+(24,312 lines, **-46%**), backed by **151 AOT dataclass specs / 106 installers** (bringing `.gitattributes` to 39
 generated files total across `paal`).
 
 ---
@@ -60,9 +60,14 @@ generated files total across `paal`).
 Nominal runtime type reflection modeled on `omcore/reflect` without mypyc, TypedDicts, dataclass/namedtuple member
 inspection, or constraint-solving/meet/join machinery:
 
-- **Type hierarchy (`types.py`, `symbols.py`):** `Type`, `Instance`, `UnionType`, `TupleType`, `CallableType`,
-  `LiteralType`, `TypeVarType`, `ParamSpecType`, `TypeVarTupleType`, `UnpackType`, `TypeType`, `AnnotatedType`,
-  `TypeAliasType`, `AnyType`, `NoneType`, `UnboundType`, plus `TypeInfo`, `TypeAlias`, and `NewType`.
+- **Type hierarchy (`types.py`, `symbols.py`):** Frozen slotted `paal` dataclasses (`eq=False, repr=False,
+  slots=True`) with AOT codegen for `Type`, `ProperType`, `TypeVarLikeType`, `Instance`, `UnionType`, `TupleType`,
+  `CallableType`, `LiteralType`, `TypeVarType`, `ParamSpecType`, `TypeVarTupleType`, `UnpackType`, `TypeType`,
+  `AnnotatedType`, `TypeAliasType`, `AnyType`, `UninhabitedType`, `NoneType`, `UnboundType` (plus `TypeVarId` with
+  `no_gc=True, unboxed='auto'`), alongside mutable slotted `TypeInfo` and `TypeAlias` symbols for two-phase recursive
+  construction. Verified both offline (`x/selfcompile.py --pkg paal/utils/reflect`: 1,024 / 1,025 compiled, 0 errors)
+  and live under `jit_session` (all `Type` subclass `__init__`s, `Type.type_key_or_none`, `Instance.mro`, and
+  `TypeTranslator` methods promoted to tier-2 optimized `hir` with 0 failures and 100% parity).
 - **Visitors (`visitors.py`):** `TypeVisitor`, `DefaultTypeVisitor`, `TypeTranslator`, `TypeQuery`, `BoolTypeQuery`.
 - **Mirror (`mirror.py`, `known.py`, `globals.py`):** `MirrorImpl` supporting builtins/collections/stdlib knowns
   (including `frozendict`, `bytearray`), `NewType`, PEP 695 generic and recursive `type` aliases, configurable

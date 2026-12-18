@@ -182,19 +182,19 @@ class DefaultTypeVisitor(TypeVisitor[T], Abstract):
 
 
 class TypeTranslator(TypeVisitor[Type]):
-    def translate_types(self, typs: ta.Sequence[Type]) -> list[Type]:
-        return [typ.accept(self) for typ in typs]
+    def translate_types(self, typs: ta.Sequence[Type]) -> tuple[Type, ...]:
+        return tuple(typ.accept(self) for typ in typs)
 
     def visit_type_alias_type(self, typ: TypeAliasType) -> Type:
         return TypeAliasType(
-            typ._alias,
-            self.translate_types(typ._args),
+            typ.alias,
+            self.translate_types(typ.args),
         )
 
     def visit_annotated_type(self, typ: AnnotatedType) -> Type:
         return AnnotatedType(
-            typ._item.accept(self),
-            typ._metadata,
+            typ.item.accept(self),
+            typ.metadata,
         )
 
     def visit_type_var(self, typ: TypeVarType) -> Type:
@@ -208,13 +208,13 @@ class TypeTranslator(TypeVisitor[Type]):
 
     def visit_unbound_type(self, typ: UnboundType) -> Type:
         return UnboundType(
-            typ._name,
-            self.translate_types(typ._args),
-            runtime_object=typ._runtime_object,
+            typ.name,
+            self.translate_types(typ.args),
+            runtime_object=typ.runtime_object,
         )
 
     def visit_unpack_type(self, typ: UnpackType) -> Type:
-        return UnpackType(typ._type.accept(self))
+        return UnpackType(typ.type.accept(self))
 
     def visit_any(self, typ: AnyType) -> Type:
         return typ
@@ -227,47 +227,47 @@ class TypeTranslator(TypeVisitor[Type]):
 
     def visit_instance(self, typ: Instance) -> Type:
         return Instance(
-            typ._type,
-            self.translate_types(typ._args),
+            typ.type,
+            self.translate_types(typ.args),
         )
 
     def visit_callable_type(self, typ: CallableType) -> Type:
-        fallback = typ._fallback.accept(self)
+        fallback = typ.fallback.accept(self)
         if not isinstance(fallback, Instance):
             raise ReflectionTypeError(fallback)
         return CallableType(
-            self.translate_types(typ._arg_types),
-            typ._arg_kinds,
-            typ._arg_names,
-            typ._ret_type.accept(self),
+            self.translate_types(typ.arg_types),
+            typ.arg_kinds,
+            typ.arg_names,
+            typ.ret_type.accept(self),
             fallback,
-            variables=typ._variables,
-            is_ellipsis_args=typ._is_ellipsis_args,
+            variables=typ.variables,
+            is_ellipsis_args=typ.is_ellipsis_args,
         )
 
     def visit_tuple_type(self, typ: TupleType) -> Type:
-        partial_fallback = typ._partial_fallback.accept(self)
+        partial_fallback = typ.partial_fallback.accept(self)
         if not isinstance(partial_fallback, Instance):
             raise ReflectionTypeError(partial_fallback)
         return TupleType(
-            self.translate_types(typ._items),
+            self.translate_types(typ.items),
             partial_fallback,
         )
 
     def visit_literal_type(self, typ: LiteralType) -> Type:
-        fallback = typ._fallback.accept(self)
+        fallback = typ.fallback.accept(self)
         if not isinstance(fallback, Instance):
             raise ReflectionTypeError(fallback)
         return LiteralType(
-            typ._value,
+            typ.value,
             fallback,
         )
 
     def visit_union_type(self, typ: UnionType) -> Type:
-        return UnionType(self.translate_types(typ._items))
+        return UnionType(self.translate_types(typ.items))
 
     def visit_type_type(self, typ: TypeType) -> Type:
-        return TypeType(typ._item.accept(self))
+        return TypeType(typ.item.accept(self))
 
 
 ##
@@ -293,8 +293,8 @@ class TypeQuery(TypeVisitor[T], Abstract):
         return self.strategy([typ.accept(self) for typ in typs])
 
     def visit_type_alias_type(self, typ: TypeAliasType) -> T:
-        if self.skip_alias_target or typ._alias is None:
-            return self.query_types(typ._args)
+        if self.skip_alias_target or typ.alias is None:
+            return self.query_types(typ.args)
 
         if self.seen_aliases is None:
             self.seen_aliases = set()
@@ -302,25 +302,25 @@ class TypeQuery(TypeVisitor[T], Abstract):
             return self.strategy([])
 
         self.seen_aliases.add(typ)
-        return self.query_types([*typ._args, typ._alias._target])
+        return self.query_types([*typ.args, typ.alias._target])
 
     def visit_annotated_type(self, typ: AnnotatedType) -> T:
-        return typ._item.accept(self)
+        return typ.item.accept(self)
 
     def visit_type_var(self, typ: TypeVarType) -> T:
-        return self.query_types([typ._upper_bound, typ._default, *typ._values])
+        return self.query_types([typ.upper_bound, typ.default, *typ.values])
 
     def visit_param_spec(self, typ: ParamSpecType) -> T:
-        return self.query_types([typ._upper_bound, typ._default])
+        return self.query_types([typ.upper_bound, typ.default])
 
     def visit_type_var_tuple(self, typ: TypeVarTupleType) -> T:
-        return self.query_types([typ._upper_bound, typ._default, typ._tuple_fallback])
+        return self.query_types([typ.upper_bound, typ.default, typ.tuple_fallback])
 
     def visit_unbound_type(self, typ: UnboundType) -> T:
-        return self.query_types(typ._args)
+        return self.query_types(typ.args)
 
     def visit_unpack_type(self, typ: UnpackType) -> T:
-        return typ._type.accept(self)
+        return typ.type.accept(self)
 
     def visit_any(self, typ: AnyType) -> T:
         return self.strategy([])
@@ -332,22 +332,22 @@ class TypeQuery(TypeVisitor[T], Abstract):
         return self.strategy([])
 
     def visit_instance(self, typ: Instance) -> T:
-        return self.query_types(typ._args)
+        return self.query_types(typ.args)
 
     def visit_callable_type(self, typ: CallableType) -> T:
-        return self.query_types([*typ._arg_types, typ._ret_type])
+        return self.query_types([*typ.arg_types, typ.ret_type])
 
     def visit_tuple_type(self, typ: TupleType) -> T:
-        return self.query_types([*typ._items, typ._partial_fallback])
+        return self.query_types([*typ.items, typ.partial_fallback])
 
     def visit_literal_type(self, typ: LiteralType) -> T:
-        return typ._fallback.accept(self)
+        return typ.fallback.accept(self)
 
     def visit_union_type(self, typ: UnionType) -> T:
-        return self.query_types(typ._items)
+        return self.query_types(typ.items)
 
     def visit_type_type(self, typ: TypeType) -> T:
-        return typ._item.accept(self)
+        return typ.item.accept(self)
 
 
 class BoolTypeQueryMode(enum.Enum):

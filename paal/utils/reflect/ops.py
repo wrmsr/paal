@@ -1,4 +1,3 @@
-# ruff: noqa: SLF001
 from .errors import ReflectionTypeError
 from .globals import or_global_mirror
 from .mirror import Mirror
@@ -52,7 +51,7 @@ def get_runtime_type(robj: Type | TypeInfo) -> type:
 
 
 def _is_optional(rty: UnionType) -> bool:
-    return any(isinstance(item, NoneType) for item in rty._items)
+    return any(isinstance(item, NoneType) for item in rty.items)
 
 
 def is_optional(rty: Type) -> bool:
@@ -63,7 +62,7 @@ def strip_optional(rty: Type) -> Type:
     if not isinstance(rty, UnionType) or not _is_optional(rty):
         return rty
 
-    items = [item for item in rty._items if not isinstance(item, NoneType)]
+    items = [item for item in rty.items if not isinstance(item, NoneType)]
     if len(items) == 1:
         return items[0]
     return make_union(items)

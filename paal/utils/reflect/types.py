@@ -48,7 +48,9 @@ def is_literal_value(value: object) -> bool:
 ##
 
 
+@ta.final
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True, unboxed='auto')
 class TypeVarId:
     raw_id: int
     namespace: str = ''
@@ -62,17 +64,11 @@ class TypeVarId:
 ##
 
 
+@dc.dataclass(frozen=True, init=False, eq=False, repr=False, match_args=False, slots=True)
 class Type(Abstract):
     """Nominal reflection type hierarchy."""
 
-    __slots__ = (
-        '_type_key',
-    )
-
-    def __init__(self) -> None:
-        super().__init__()
-
-        self._type_key: ta.Any = _UNSET_KEY
+    _type_key: ta.Any = dc.field(default=_UNSET_KEY, init=False, repr=False, compare=False)
 
     def __str__(self) -> str:
         return _strconv.type_str(self)
@@ -113,7 +109,7 @@ class Type(Abstract):
         if cached is not _UNSET_KEY:
             return cached
         tk = _keys.type_key_or_none(self)
-        self._type_key = tk
+        object.__setattr__(self, '_type_key', tk)
         return tk
 
     def type_key(self) -> TypeKey:
@@ -124,48 +120,24 @@ class Type(Abstract):
 
 
 @ta.final
+@dc.dataclass(frozen=True, eq=False, repr=False, slots=True)
 class TypeAliasType(Type):
-    __slots__ = (
-        '_alias',
-        '_args',
-    )
-
-    __match_args__: ta.Final = (
-        'alias',
-        'args',
-    )
-
-    def __init__(
-            self,
-            alias: TypeAlias | None,
-            args: ta.Sequence[Type],
-    ) -> None:
-        super().__init__()
-
-        self._alias = alias
-        self._args = tuple(args)
-
-    @property
-    def alias(self) -> TypeAlias | None:
-        return self._alias
-
-    @property
-    def args(self) -> tuple[Type, ...]:
-        return self._args
+    alias: TypeAlias | None
+    args: tuple[Type, ...] = ()
 
     @property
     def is_recursive(self) -> bool:
-        if self._alias is None:
+        if self.alias is None:
             return False
 
-        if self._alias._is_recursive is None:
-            self._alias._is_recursive = _typeops.is_recursive_alias(self._alias)
+        if self.alias._is_recursive is None:
+            self.alias._is_recursive = _typeops.is_recursive_alias(self.alias)
 
-        return self._alias._is_recursive
+        return self.alias._is_recursive
 
     @property
     def runtime_object(self) -> object | None:
-        if (alias := self._alias) is None:
+        if (alias := self.alias) is None:
             return None
         return alias._runtime_object
 
@@ -174,37 +146,14 @@ class TypeAliasType(Type):
 
 
 @ta.final
+@dc.dataclass(frozen=True, eq=False, repr=False, slots=True)
 class AnnotatedType(Type):
-    __slots__ = (
-        '_item',
-        '_metadata',
-    )
+    item: Type
+    metadata: tuple[object, ...]
 
-    __match_args__: ta.Final = (
-        'item',
-        'metadata',
-    )
-
-    def __init__(
-            self,
-            item: Type,
-            metadata: tuple[object, ...],
-    ) -> None:
-        super().__init__()
-
-        if not metadata:
+    def __post_init__(self) -> None:
+        if not self.metadata:
             raise ReflectionValueError('AnnotatedType metadata must be non-empty')
-
-        self._item = item
-        self._metadata = metadata
-
-    @property
-    def item(self) -> Type:
-        return self._item
-
-    @property
-    def metadata(self) -> tuple[object, ...]:
-        return self._metadata
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
         return visitor.visit_annotated_type(self)
@@ -213,146 +162,45 @@ class AnnotatedType(Type):
 ##
 
 
+@dc.dataclass(frozen=True, init=False, eq=False, repr=False, match_args=False, slots=True)
 class ProperType(Type, Abstract):
-    __slots__ = ()
+    pass
 
 
+@dc.dataclass(frozen=True, init=False, eq=False, repr=False, match_args=False, slots=True)
 class TypeVarLikeType(ProperType, Abstract):
-    __slots__ = (
-        '_name',
-        '_fullname',
-        '_id',
-        '_upper_bound',
-        '_default',
-        '_runtime_object',
-    )
+    name: str
+    fullname: str
+    id: TypeVarId
+    upper_bound: Type
+    default: Type
 
-    def __init__(
-            self,
-            name: str,
-            fullname: str,
-            id: TypeVarId,  # noqa: A002
-            upper_bound: Type,
-            default: Type,
-            *,
-            runtime_object: object | None = None,
-    ) -> None:
-        super().__init__()
+    _: dc.KW_ONLY
 
-        self._name = name
-        self._fullname = fullname
-        self._id = id
-        self._upper_bound = upper_bound
-        self._default = default
-        self._runtime_object = runtime_object
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    @property
-    def fullname(self) -> str:
-        return self._fullname
-
-    @property
-    def id(self) -> TypeVarId:
-        return self._id
-
-    @property
-    def upper_bound(self) -> Type:
-        return self._upper_bound
-
-    @property
-    def default(self) -> Type:
-        return self._default
-
-    @property
-    def runtime_object(self) -> object | None:
-        return self._runtime_object
+    runtime_object: object | None = None
 
 
 @ta.final
+@dc.dataclass(frozen=True, eq=False, repr=False, slots=True)
 class TypeVarType(TypeVarLikeType):
-    __slots__ = (
-        '_values',
-        '_variance',
-    )
-
-    def __init__(
-            self,
-            name: str,
-            fullname: str,
-            id: TypeVarId,  # noqa: A002
-            values: ta.Sequence[Type],
-            upper_bound: Type,
-            default: Type,
-            variance: VarianceKind = VarianceKind.IN,
-            *,
-            runtime_object: object | None = None,
-    ) -> None:
-        super().__init__(
-            name,
-            fullname,
-            id,
-            upper_bound,
-            default,
-            runtime_object=runtime_object,
-        )
-
-        self._values = tuple(values)
-        self._variance = variance
-
-    @property
-    def values(self) -> tuple[Type, ...]:
-        return self._values
-
-    @property
-    def variance(self) -> VarianceKind:
-        return self._variance
+    values: tuple[Type, ...] = ()
+    variance: VarianceKind = VarianceKind.IN
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
         return visitor.visit_type_var(self)
 
 
 @ta.final
+@dc.dataclass(frozen=True, eq=False, repr=False, slots=True)
 class ParamSpecType(TypeVarLikeType):
-    __slots__ = ()
-
     def accept(self, visitor: TypeVisitor[T]) -> T:
         return visitor.visit_param_spec(self)
 
 
 @ta.final
+@dc.dataclass(frozen=True, eq=False, repr=False, slots=True)
 class TypeVarTupleType(TypeVarLikeType):
-    __slots__ = (
-        '_tuple_fallback',
-    )
-
-    def __init__(
-            self,
-            name: str,
-            fullname: str,
-            id: TypeVarId,  # noqa: A002
-            upper_bound: Type,
-            default: Type,
-            tuple_fallback: Type,
-            *,
-            runtime_object: object | None = None,
-    ) -> None:
-        super().__init__(
-            name,
-            fullname,
-            id,
-            upper_bound,
-            default,
-            runtime_object=runtime_object,
-        )
-
-        self._tuple_fallback = tuple_fallback
-
-    @property
-    def tuple_fallback(self) -> Type:
-        return self._tuple_fallback
+    tuple_fallback: Type
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
         return visitor.visit_type_var_tuple(self)
@@ -362,65 +210,23 @@ class TypeVarTupleType(TypeVarLikeType):
 
 
 @ta.final
+@dc.dataclass(frozen=True, eq=False, repr=False, slots=True)
 class UnboundType(ProperType):
-    __slots__ = (
-        '_name',
-        '_args',
-        '_runtime_object',
-    )
+    name: str
+    args: tuple[Type, ...] = ()
 
-    __match_args__: ta.Final = (
-        'name',
-        'args',
-    )
+    _: dc.KW_ONLY
 
-    def __init__(
-            self,
-            name: str,
-            args: ta.Sequence[Type] | None = None,
-            *,
-            runtime_object: object | None = None,
-    ) -> None:
-        super().__init__()
-
-        self._name = name
-        self._args = () if args is None else tuple(args)
-        self._runtime_object = runtime_object
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    @property
-    def args(self) -> tuple[Type, ...]:
-        return self._args
-
-    @property
-    def runtime_object(self) -> object | None:
-        return self._runtime_object
+    runtime_object: object | None = None
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
         return visitor.visit_unbound_type(self)
 
 
 @ta.final
+@dc.dataclass(frozen=True, eq=False, repr=False, slots=True)
 class UnpackType(ProperType):
-    __slots__ = (
-        '_type',
-    )
-
-    __match_args__: ta.Final = (
-        'type',
-    )
-
-    def __init__(self, typ: Type) -> None:
-        super().__init__()
-
-        self._type = typ
-
-    @property
-    def type(self) -> Type:
-        return self._type
+    type: Type
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
         return visitor.visit_unpack_type(self)
@@ -430,9 +236,8 @@ class UnpackType(ProperType):
 
 
 @ta.final
+@dc.dataclass(frozen=True, eq=False, repr=False, slots=True)
 class AnyType(ProperType):
-    __slots__ = ()
-
     @property
     def runtime_object(self) -> object | None:
         return ta.Any
@@ -449,9 +254,8 @@ def any_type() -> AnyType:
 
 
 @ta.final
+@dc.dataclass(frozen=True, eq=False, repr=False, slots=True)
 class UninhabitedType(ProperType):
-    __slots__ = ()
-
     def accept(self, visitor: TypeVisitor[T]) -> T:
         return visitor.visit_uninhabited_type(self)
 
@@ -464,9 +268,8 @@ def uninhabited_type() -> UninhabitedType:
 
 
 @ta.final
+@dc.dataclass(frozen=True, eq=False, repr=False, slots=True)
 class NoneType(ProperType):
-    __slots__ = ()
-
     @property
     def runtime_object(self) -> object | None:
         return type(None)
@@ -486,47 +289,23 @@ def none_type() -> NoneType:
 
 
 @ta.final
+@dc.dataclass(frozen=True, eq=False, repr=False, slots=True)
 class Instance(ProperType):
-    __slots__ = (
-        '_type',
-        '_args',
-        '_mro',
-    )
+    type: TypeInfo
+    args: tuple[Type, ...] = ()
 
-    __match_args__: ta.Final = (
-        'type',
-        'args',
-    )
-
-    def __init__(
-            self,
-            typ: TypeInfo,
-            args: ta.Sequence[Type] = (),
-    ) -> None:
-        super().__init__()
-
-        self._type = typ
-        self._args = tuple(args)
-        self._mro: Mro | None = None
-
-    @property
-    def type(self) -> TypeInfo:
-        return self._type
-
-    @property
-    def args(self) -> tuple[Type, ...]:
-        return self._args
+    _mro: Mro | None = dc.field(default=None, init=False, repr=False, compare=False)
 
     @property
     def runtime_object(self) -> object | None:
-        return self._type._runtime_object
+        return self.type._runtime_object
 
     @property
     def mro(self) -> Mro:
         if (cached := self._mro) is not None:
             return cached
         res = _mro.get_mro(self)
-        self._mro = res
+        object.__setattr__(self, '_mro', res)
         return res
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
@@ -534,173 +313,64 @@ class Instance(ProperType):
 
 
 @ta.final
+@dc.dataclass(frozen=True, eq=False, repr=False, slots=True)
 class CallableType(ProperType):
-    __slots__ = (
-        '_arg_types',
-        '_arg_kinds',
-        '_arg_names',
-        '_ret_type',
-        '_fallback',
-        '_variables',
-        '_is_ellipsis_args',
-    )
+    arg_types: tuple[Type, ...]
+    arg_kinds: tuple[ArgKind, ...]
+    arg_names: tuple[str | None, ...]
+    ret_type: Type
+    fallback: Instance
 
-    __match_args__: ta.Final = (
-        'arg_types',
-        'ret_type',
-    )
+    _: dc.KW_ONLY
 
-    def __init__(
-            self,
-            arg_types: ta.Sequence[Type],
-            arg_kinds: ta.Sequence[ArgKind],
-            arg_names: ta.Sequence[str | None],
-            ret_type: Type,
-            fallback: Instance,
-            *,
-            variables: ta.Sequence[TypeVarLikeType] = (),
-            is_ellipsis_args: bool = False,
-    ) -> None:
-        super().__init__()
+    variables: tuple[TypeVarLikeType, ...] = ()
+    is_ellipsis_args: bool = False
 
-        if not (len(arg_types) == len(arg_kinds) == len(arg_names)):
+    def __post_init__(self) -> None:
+        if not (len(self.arg_types) == len(self.arg_kinds) == len(self.arg_names)):
             raise ReflectionValueError('CallableType arg_types, arg_kinds, and arg_names must have the same length')
-
-        self._arg_types = tuple(arg_types)
-        self._arg_kinds = tuple(arg_kinds)
-        self._arg_names = tuple(arg_names)
-        self._ret_type = ret_type
-        self._fallback = fallback
-        self._variables = tuple(variables)
-        self._is_ellipsis_args = is_ellipsis_args
-
-    @property
-    def arg_types(self) -> tuple[Type, ...]:
-        return self._arg_types
-
-    @property
-    def arg_kinds(self) -> tuple[ArgKind, ...]:
-        return self._arg_kinds
-
-    @property
-    def arg_names(self) -> tuple[str | None, ...]:
-        return self._arg_names
-
-    @property
-    def ret_type(self) -> Type:
-        return self._ret_type
-
-    @property
-    def fallback(self) -> Instance:
-        return self._fallback
-
-    @property
-    def variables(self) -> tuple[TypeVarLikeType, ...]:
-        return self._variables
-
-    @property
-    def is_ellipsis_args(self) -> bool:
-        return self._is_ellipsis_args
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
         return visitor.visit_callable_type(self)
 
 
 @ta.final
+@dc.dataclass(frozen=True, eq=False, repr=False, slots=True)
 class TupleType(ProperType):
-    __slots__ = (
-        '_items',
-        '_partial_fallback',
-    )
-
-    __match_args__: ta.Final = (
-        'items',
-    )
-
-    def __init__(
-            self,
-            items: ta.Sequence[Type],
-            partial_fallback: Instance,
-    ) -> None:
-        super().__init__()
-
-        self._items = tuple(items)
-        self._partial_fallback = partial_fallback
-
-    @property
-    def items(self) -> tuple[Type, ...]:
-        return self._items
-
-    @property
-    def partial_fallback(self) -> Instance:
-        return self._partial_fallback
+    items: tuple[Type, ...]
+    partial_fallback: Instance
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
         return visitor.visit_tuple_type(self)
 
 
 @ta.final
+@dc.dataclass(frozen=True, eq=False, repr=False, slots=True)
 class LiteralType(ProperType):
-    __slots__ = (
-        '_value',
-        '_fallback',
-    )
-
-    __match_args__: ta.Final = (
-        'value',
-    )
-
-    def __init__(
-            self,
-            value: LiteralValue,
-            fallback: Instance,
-    ) -> None:
-        super().__init__()
-
-        self._value = value
-        self._fallback = fallback
-
-    @property
-    def value(self) -> LiteralValue:
-        return self._value
-
-    @property
-    def fallback(self) -> Instance:
-        return self._fallback
+    value: LiteralValue
+    fallback: Instance
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
         return visitor.visit_literal_type(self)
 
 
 @ta.final
+@dc.dataclass(frozen=True, eq=False, repr=False, slots=True)
 class UnionType(ProperType):
-    __slots__ = (
-        '_items',
-    )
+    items: tuple[Type, ...]
 
-    __match_args__: ta.Final = (
-        'items',
-    )
-
-    def __init__(self, items: ta.Sequence[Type]) -> None:
-        super().__init__()
-
-        if not items:
+    def __post_init__(self) -> None:
+        if not self.items:
             raise ReflectionValueError('UnionType requires at least one item')
-        self._items = tuple(items)
-
-    @property
-    def items(self) -> tuple[Type, ...]:
-        return self._items
 
     @property
     def is_optional(self) -> bool:
-        return any(isinstance(item, NoneType) for item in self._items)
+        return any(isinstance(item, NoneType) for item in self.items)
 
     def strip_optional(self) -> Type:
         if not self.is_optional:
             return self
-        rest = [item for item in self._items if not isinstance(item, NoneType)]
+        rest = [item for item in self.items if not isinstance(item, NoneType)]
         if len(rest) == 1:
             return rest[0]
         return _typeops.make_union(rest)
@@ -710,23 +380,9 @@ class UnionType(ProperType):
 
 
 @ta.final
+@dc.dataclass(frozen=True, eq=False, repr=False, slots=True)
 class TypeType(ProperType):
-    __slots__ = (
-        '_item',
-    )
-
-    __match_args__: ta.Final = (
-        'item',
-    )
-
-    def __init__(self, item: Type) -> None:
-        super().__init__()
-
-        self._item = item
-
-    @property
-    def item(self) -> Type:
-        return self._item
+    item: Type
 
     def accept(self, visitor: TypeVisitor[T]) -> T:
         return visitor.visit_type_type(self)

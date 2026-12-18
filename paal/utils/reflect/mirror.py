@@ -116,17 +116,17 @@ class _ContainsAnyTypeAlias(BoolTypeQuery):
         self.seen = seen
 
     def visit_type_alias_type(self, typ: TypeAliasType) -> bool:
-        if typ._alias is None:
-            return self.query_types(typ._args)
+        if typ.alias is None:
+            return self.query_types(typ.args)
 
-        if typ._alias in self.aliases:
+        if typ.alias in self.aliases:
             return True
 
-        if typ._alias in self.seen:
+        if typ.alias in self.seen:
             return False
 
-        self.seen.add(typ._alias)
-        return self.query_types([*typ._args, typ._alias._target])
+        self.seen.add(typ.alias)
+        return self.query_types([*typ.args, typ.alias._target])
 
 
 def _is_none_type(obj: object) -> bool:
@@ -409,9 +409,9 @@ class _InternalMirror:
             name,
             f'{fullname}.{name}',
             TypeVarId(index + 1),
-            (),
             object_type,
             _ANY_TYPE,
+            (),
             variance,
         )
 
@@ -452,7 +452,7 @@ class _InternalMirror:
         for target_fullname, arg_specs in specs:
             bases.append(Instance(
                 self.get_type_info_raw(target_fullname),
-                [self._make_known_base_arg(info, arg_spec) for arg_spec in arg_specs],
+                tuple(self._make_known_base_arg(info, arg_spec) for arg_spec in arg_specs),
             ))
         return bases
 
@@ -541,7 +541,7 @@ class _InternalMirror:
         else:
             base = Instance(self.get_type_info_raw('builtins.object'), ())
         info._bases = (base,)
-        info._mro = (info, *base._type._mro)
+        info._mro = (info, *base.type._mro)
 
         self._pending_infos.append((fullname, info))
         self._pending_infos.append((obj, info))
@@ -783,7 +783,7 @@ class _TypeReflector:
             raise UnreflectableTypeError(f'Unsupported type alias forward reference: {name!r}')
 
         try:
-            args = [self._reflect_type_alias_forward_ref_arg(arg_name, parameter_names) for arg_name in arg_names]
+            args = tuple(self._reflect_type_alias_forward_ref_arg(arg_name, parameter_names) for arg_name in arg_names)
         except KeyError as e:
             raise UnreflectableTypeError(f'Unsupported type alias forward reference: {name!r}') from e
 
@@ -823,7 +823,7 @@ class _TypeReflector:
         type_params = obj.__type_params__
         alias = self._get_type_alias_symbol(obj)
         alias_args = self._reflect_type_alias_args(obj, type_params, args, is_subscripted=is_subscripted)
-        return TypeAliasType(alias, alias_args)
+        return TypeAliasType(alias, tuple(alias_args))
 
     def _reflect_variadic_type_args(
             self,
@@ -844,7 +844,7 @@ class _TypeReflector:
         variadic_start = prefix_len
         variadic_end = len(args) - suffix_len
         reflected_args.append(TupleType(
-            [self.reflect_type(arg) for arg in args[variadic_start:variadic_end]],
+            tuple(self.reflect_type(arg) for arg in args[variadic_start:variadic_end]),
             self._make_tuple_fallback(),
         ))
 
@@ -959,7 +959,7 @@ class _TypeReflector:
         if len(reflected_args) < len(info._type_vars):
             reflected_args.extend(_ANY_TYPE for _ in range(len(info._type_vars) - len(reflected_args)))
 
-        return Instance(info, reflected_args)
+        return Instance(info, tuple(reflected_args))
 
     def _reflect_instance_args(
             self,
@@ -1005,7 +1005,7 @@ class _TypeReflector:
                     for parameter in parameters
                 )
                 info._variances = tuple(
-                    type_var._variance if isinstance(type_var, TypeVarType) else VarianceKind.IN
+                    type_var.variance if isinstance(type_var, TypeVarType) else VarianceKind.IN
                     for type_var in info._type_vars
                 )
 
@@ -1054,7 +1054,7 @@ class _TypeReflector:
             return Instance(info, (self.reflect_type(args[0]),))
 
         fallback = Instance(info, (_ANY_TYPE,))
-        return TupleType([self.reflect_type(arg) for arg in args], fallback)
+        return TupleType(tuple(self.reflect_type(arg) for arg in args), fallback)
 
     def _reflect_single_arg_wrapper(self, origin: object, args: tuple[object, ...]) -> Type:
         if len(args) != 1:
@@ -1106,11 +1106,11 @@ class _TypeReflector:
                 raise UnreflectableTypeError(f'Unsupported Concatenate argument specification: {arg_spec!r}')
 
             param_spec = self._reflect_param_spec_parameter(concatenate_args[-1])
-            prefix_types = [self.reflect_type(arg) for arg in concatenate_args[:-1]]
+            prefix_types = tuple(self.reflect_type(arg) for arg in concatenate_args[:-1])
             return CallableType(
-                [*prefix_types, param_spec, param_spec],
-                [*[ArgKind.POS for _ in prefix_types], ArgKind.STAR, ArgKind.STAR2],
-                [*[None for _ in prefix_types], None, None],
+                (*prefix_types, param_spec, param_spec),
+                (*(ArgKind.POS for _ in prefix_types), ArgKind.STAR, ArgKind.STAR2),
+                (*(None for _ in prefix_types), None, None),
                 self.reflect_type(ret_type),
                 fallback,
                 variables=(param_spec,),
@@ -1119,11 +1119,11 @@ class _TypeReflector:
         if not isinstance(arg_spec, list):
             raise UnreflectableTypeError(f'Unsupported Callable argument specification: {arg_spec!r}')
 
-        arg_types = [self.reflect_type(arg) for arg in arg_spec]
+        arg_types = tuple(self.reflect_type(arg) for arg in arg_spec)
         return CallableType(
             arg_types,
-            [ArgKind.POS for _ in arg_types],
-            [None for _ in arg_types],
+            tuple(ArgKind.POS for _ in arg_types),
+            tuple(None for _ in arg_types),
             self.reflect_type(ret_type),
             fallback,
         )
@@ -1166,15 +1166,15 @@ class _TypeReflector:
             else:
                 default = self.reflect_type(default_obj)
 
-            values = [self.reflect_type(value) for value in obj.__constraints__]
+            values = tuple(self.reflect_type(value) for value in obj.__constraints__)
 
         return TypeVarType(
             obj.__name__,
             obj.__name__,
             self._mirror._state.new_type_var_id(),
-            values,
             upper_bound,
             default,
+            values,
             variance,
             runtime_object=obj,
         )

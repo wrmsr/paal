@@ -1,4 +1,3 @@
-# ruff: noqa: SLF001
 import typing as ta
 
 from .errors import ReflectionTypeError
@@ -41,7 +40,7 @@ class ExpandTypeVisitor(TypeTranslator):
             pass
 
         try:
-            return self.env[typ._id]
+            return self.env[typ.id]
         except KeyError:
             pass
 
@@ -63,32 +62,32 @@ class ExpandTypeVisitor(TypeTranslator):
         return typ
 
     def visit_tuple_type(self, typ: TupleType) -> Type:
-        partial_fallback = typ._partial_fallback.accept(self)
+        partial_fallback = typ.partial_fallback.accept(self)
         if not isinstance(partial_fallback, Instance):
             raise ReflectionTypeError(partial_fallback)
 
         items: list[Type] = []
-        for item in typ._items:
+        for item in typ.items:
             expanded = item.accept(self)
 
             if isinstance(item, TypeVarTupleType) and isinstance(expanded, TupleType):
-                items.extend(expanded._items)
+                items.extend(expanded.items)
                 continue
 
             if (
                     isinstance(item, UnpackType) and
                     isinstance(expanded, UnpackType) and
-                    isinstance(expanded._type, TupleType)
+                    isinstance(expanded.type, TupleType)
             ):
-                items.extend(expanded._type._items)
+                items.extend(expanded.type.items)
                 continue
 
             items.append(expanded)
 
-        return TupleType(items, partial_fallback)
+        return TupleType(tuple(items), partial_fallback)
 
     def visit_union_type(self, typ: UnionType) -> Type:
-        return make_union(self.translate_types(typ._items))
+        return make_union(self.translate_types(typ.items))
 
 
 ##

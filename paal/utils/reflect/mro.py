@@ -26,28 +26,28 @@ def _map_instance_to_base(
         *,
         env_filter: TypeVarEnvFilter | None = None,
 ) -> Instance | None:
-    if not left._type._bases:
+    if not left.type._bases:
         return None
 
-    if left._type in seen:
+    if left.type in seen:
         return None
-    seen.add(left._type)
+    seen.add(left.type)
 
-    if len(left._args) != len(left._type._type_vars):
+    if len(left.args) != len(left.type._type_vars):
         raise UnsupportedTypeOperationError(f'Cannot map generic base with mismatched args: {left!r}')
 
     env: dict[SubstitutionKey, Type] = {}
-    for type_var, arg in zip(left._type._type_vars, left._args):
+    for type_var, arg in zip(left.type._type_vars, left.args):
         if env_filter is not None:
             arg = env_filter(left, type_var, arg)
         env[type_var] = arg
-        env[type_var._id] = arg
+        env[type_var.id] = arg
 
-    for base in left._type._bases:
+    for base in left.type._bases:
         expanded = substitute_type(base, env)
         if not isinstance(expanded, Instance):
             raise UnsupportedTypeOperationError(f'Non-instance base is not implemented: {base!r}')
-        if expanded._type is right_info:
+        if expanded.type is right_info:
             return expanded
         mapped = _map_instance_to_base(
             expanded,
@@ -67,10 +67,10 @@ def get_base_instance(
         *,
         env_filter: TypeVarEnvFilter | None = None,
 ) -> Instance | None:
-    if left._type is right_info:
+    if left.type is right_info:
         return left
 
-    if right_info not in left._type._mro:
+    if right_info not in left.type._mro:
         return None
 
     mapped = _map_instance_to_base(
@@ -101,14 +101,14 @@ def get_base_args(left: Instance, right_info: TypeInfo) -> ta.Sequence[Type] | N
     base = get_base_instance(left, right_info)
     if base is None:
         return None
-    return base._args
+    return base.args
 
 
 def get_base_args_or_none(left: Instance, right_info: TypeInfo) -> ta.Sequence[Type] | None:
     base = get_base_instance_or_none(left, right_info)
     if base is None:
         return None
-    return base._args
+    return base.args
 
 
 ##
@@ -125,9 +125,9 @@ class MroEntry:
     def __init__(self, instance: Instance) -> None:
         super().__init__()
 
-        self._info = instance._type
+        self._info = instance.type
         self._instance = instance
-        self._args = instance._args
+        self._args = instance.args
 
     @property
     def info(self) -> TypeInfo:
@@ -204,7 +204,7 @@ def get_mro_instances(
 ) -> list[Instance]:
     instances: list[Instance] = []
 
-    for info in left._type._mro:
+    for info in left.type._mro:
         instance = get_base_instance(left, info, env_filter=env_filter)
         if instance is None:
             raise UnsupportedTypeOperationError(f'MRO entry is not mappable: {left!r} -> {info._fullname}')
