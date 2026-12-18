@@ -8,7 +8,7 @@ Partitions discovered packages into:
 - subprocess (`codegen_inproc=False`, the default, or already-loaded fallback): runs in isolated child interpreters
   with concurrency capped at `<= 8`.
 """
-import concurrent.futures
+import concurrent.futures as cf
 import dataclasses as dc
 import sys
 import typing as ta
@@ -103,8 +103,9 @@ def run_codegen(
                     extra_sys_paths=opts.extra_sys_paths,
                     debug=opts.debug,
                 )
+
         else:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+            with cf.ThreadPoolExecutor(max_workers=workers) as ex:
                 fut_map = {
                     ex.submit(
                         dump_package_subprocess,

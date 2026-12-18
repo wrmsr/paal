@@ -12,7 +12,7 @@ PEP 810 lazy imports end-to-end correctness under HIR (hooked, hookless, compile
   lazy `__getattr__`, circular lazy imports, vault refusal/invalidation, and zero hot-path overhead for normal globals.
 """
 import builtins
-import concurrent.futures
+import concurrent.futures as cf
 import pathlib
 import sys
 import threading
@@ -580,7 +580,7 @@ def get_val(flag):
                 barrier.wait()
                 return fn(True)
 
-            with concurrent.futures.ThreadPoolExecutor(max_workers=n_threads) as pool:
+            with cf.ThreadPoolExecutor(max_workers=n_threads) as pool:
                 results = list(pool.map(lambda _: worker(), range(n_threads)))
 
             assert results == [42] * n_threads

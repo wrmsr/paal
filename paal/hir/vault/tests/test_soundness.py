@@ -1,5 +1,5 @@
 """Soundness, invalidation, determinism, refcount-leak, arm64 relocation, and multi-process concurrency tests."""
-import concurrent.futures
+import concurrent.futures as cf
 import json
 import os
 import tempfile
@@ -479,7 +479,7 @@ def test_concurrent_8_processes_shared_cache() -> None:
             p = phases.run(_STRESS_WORKER, d, str(wid), label=f'worker {wid}')
             return p.returncode, p.stdout, p.stderr
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        with cf.ThreadPoolExecutor(max_workers=8) as ex:
             results = list(ex.map(run_one, range(8)))
         for wid, (rc, out, err) in enumerate(results):
             assert rc == 0, f'worker {wid} failed rc={rc}\nSTDOUT:\n{out}\nSTDERR:\n{err}'

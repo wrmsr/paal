@@ -257,9 +257,17 @@ def test_no_gc_and_unboxed_all_types_packing() -> None:
         -128, 255, -32768, 65535, -(1 << 31), (1 << 32) - 1, -(1 << 63), (1 << 64) - 1, 0.5, 3.25, True, 'z',
     )
     for fname, expected_kind in (
-            ('i8', 'i8'), ('u8', 'u8'), ('i16', 'i16'), ('u16', 'u16'),
-            ('i32', 'i32'), ('u32', 'u32'), ('i64', 'i64'), ('u64', 'u64'),
-            ('f32', 'f32'), ('f64', 'f64'), ('b', 'bool'),
+            ('i8', 'i8'),
+            ('u8', 'u8'),
+            ('i16', 'i16'),
+            ('u16', 'u16'),
+            ('i32', 'i32'),
+            ('u32', 'u32'),
+            ('i64', 'i64'),
+            ('u64', 'u64'),
+            ('f32', 'f32'),
+            ('f64', 'f64'),
+            ('b', 'bool'),
     ):
         pm = _rt.plan_member_attr(RawAll, fname)
         assert pm is not None and pm[2] == expected_kind, (fname, pm)

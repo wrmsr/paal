@@ -1,7 +1,7 @@
 import abc
 import bisect
 import collections.abc
-import concurrent.futures
+import concurrent.futures as cf
 import dataclasses as dc
 import functools
 import math
@@ -250,7 +250,7 @@ def test_virtual_seq_iter_multithreaded_list() -> None:
         g = graph_of(sum_shared)
         assert 'VirtualSeqIter list' in g, g
         # Worker threads iterate a list owned by the main thread (forces paal_list_viter_next cold locked path).
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        with cf.ThreadPoolExecutor(max_workers=4) as pool:
             futs = [pool.submit(sum_shared, shared) for _ in range(32)]
             results = [f.result() for f in futs]
         assert results == [expected] * 32

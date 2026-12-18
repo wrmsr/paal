@@ -11,7 +11,7 @@ PEP 814 `frozendict` and PEP 661 `sentinel` support and optimizations under HIR:
   custom `__eq__` soundness), pure-key dict/frozendict/set hashing, writable `__module__` `__del__` soundness, and
   vault singleton symbolization.
 """
-import concurrent.futures
+import concurrent.futures as cf
 import gc
 import threading
 
@@ -408,7 +408,7 @@ def hammer(fd_u, fd_g, fd_s, n):
                 setattr(p, f'extra_{i % 12}', i)
             return 1
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=9) as pool:
+        with cf.ThreadPoolExecutor(max_workers=9) as pool:
             futs = [pool.submit(worker) for _ in range(8)]
             mut_fut = pool.submit(split_mutator)
             results = [f.result() for f in futs]
