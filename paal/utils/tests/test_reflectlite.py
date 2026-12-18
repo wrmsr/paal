@@ -1,7 +1,7 @@
 # ruff: noqa: UP007 UP045
 import typing as ta
 
-from .. import reflect as rfl
+from .. import reflectlite as rfl
 
 
 FooLiteral = ta.Literal['a', 'b', 'c']

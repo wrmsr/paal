@@ -1,5 +1,8 @@
 import typing as ta
 
+import pytest
+
+from ..objects import Identity
 from ..objects import mro_dict
 
 
@@ -88,3 +91,18 @@ def test_mro_dict2():
     assert_dicts_equal_ordered(md(B, B), {'x': 'B.x', 'z': 'B.z', 'y': 'A.y'})
     assert_dicts_equal_ordered(md(B, A), {'x': 'A.x', 'y': 'A.y', 'z': 'A.z'})
     assert_dicts_equal_ordered(md(A, A), {'x': 'A.x', 'y': 'A.y', 'z': 'A.z'})
+
+
+def test_identity():
+    a = [1, 2]
+    b = [1, 2]
+    ia1 = Identity(a)
+    ia2 = Identity(a)
+    ib = Identity(b)
+    assert ia1 == ia2
+    assert ia1 != ib
+    assert hash(ia1) == hash(ia2)
+    assert ia1.obj is a
+    assert {ia1: 1, ib: 2}[ia2] == 1
+    with pytest.raises(TypeError):
+        bool(ia1)

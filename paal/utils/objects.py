@@ -78,3 +78,40 @@ def dir_dict(o: ta.Any) -> dict[str, ta.Any]:
         a: getattr(o, a)
         for a in dir(o)
     }
+
+
+##
+
+
+@ta.final
+class Identity(ta.Generic[T]):
+    __slots__ = ('_obj', '_id')
+
+    def __init__(self, obj: T) -> None:
+        super().__init__()
+
+        self._obj = obj
+        self._id = id(obj)
+
+    def __bool__(self) -> ta.NoReturn:
+        raise TypeError
+
+    @property
+    def obj(self) -> T:
+        return self._obj
+
+    def __repr__(self) -> str:
+        return f'{self.__class__.__name__}@{self._id:x}<{self._obj!r}>'
+
+    def __hash__(self) -> int:
+        return self._id
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not type(self):
+            return NotImplemented
+        return self._obj is other._obj  # noqa: SLF001
+
+    def __ne__(self, other: object) -> bool:
+        if type(other) is not type(self):
+            return NotImplemented
+        return self._obj is not other._obj  # noqa: SLF001

@@ -156,10 +156,10 @@ def test_config_dataclass_and_marshaling() -> None:
         threshold=5,
         compile_workers=2,
     )
-    raw = msh.marshal_obj(full)
-    u_full: Config = msh.unmarshal_obj(raw, Config)
-    u_empty: Config = msh.unmarshal_obj({}, Config)
-    u_partial: Config = msh.unmarshal_obj({'threshold': 7}, Config)
+    raw = msh.marshal(full)
+    u_full: Config = msh.unmarshal(raw, Config)
+    u_empty: Config = msh.unmarshal({}, Config)
+    u_partial: Config = msh.unmarshal({'threshold': 7}, Config)
     assert u_full == full
     assert u_empty == Config()
     assert u_partial == Config(threshold=7)

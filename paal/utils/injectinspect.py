@@ -1,5 +1,7 @@
 import functools
 import inspect
+import threading
+import types
 import typing as ta
 import weakref
 
@@ -24,14 +26,20 @@ class InjectionInspectionError(Exception):
 ##
 
 
+_INJECTION_INSPECTION_CACHE_LOCK = threading.RLock()
 _INJECTION_INSPECTION_CACHE: ta.MutableMapping[ta.Any, InjectionInspection] = weakref.WeakKeyDictionary()
+
+
+def _safe_get_type_hints(obj: ta.Any) -> dict[str, ta.Any]:
+    try:
+        return ta.get_type_hints(obj, include_extras=True)
+    except TypeError:
+        return {}
 
 
 def _do_injection_inspect(obj: ta.Any) -> InjectionInspection:
     tgt = obj
 
-    # inspect.signature(eval_str=True) was added in 3.10 and we have to support 3.8, so we have to get_type_hints to
-    # eval str annotations *in addition to* getting the signature for parameter information.
     uw = tgt
     has_partial = False
     while True:
@@ -45,10 +53,13 @@ def _do_injection_inspect(obj: ta.Any) -> InjectionInspection:
 
     has_args_offset = False
 
-    if isinstance(tgt, type) and tgt.__new__ is not object.__new__:
-        # Python 3.8's inspect.signature can't handle subclasses overriding __new__, always generating *args/**kwargs.
-        #  - https://bugs.python.org/issue40897
-        #  - https://github.com/python/cpython/commit/df7c62980d15acd3125dfbd81546dad359f7add7
+    if (
+            isinstance(tgt, type) and
+            tgt.__new__ is not object.__new__ and
+            tgt.__init__ is not object.__init__  # type: ignore[misc]
+    ):
+        # Classes overriding both __new__(cls, *args, **kwargs) and __init__(self, ...) expose __new__'s signature from
+        # inspect.signature(cls); inspect __init__ directly instead.
         tgt = tgt.__init__  # type: ignore[misc]
         has_args_offset = True
 
@@ -60,7 +71,6 @@ def _do_injection_inspect(obj: ta.Any) -> InjectionInspection:
         has_args_offset = True
 
     if has_partial and has_args_offset:
-        # TODO: unwrap partials masking parameters like modern python
         raise InjectionInspectionError(
             'Injector inspection does not currently support both an args offset and a functools.partial: '
             f'{obj}',
@@ -70,10 +80,32 @@ def _do_injection_inspect(obj: ta.Any) -> InjectionInspection:
         # Type hints must come from the constructor function, not the class - get_type_hints on a class returns its
         # (mro-merged) class-attribute annotations, which can shadow ctor params by name and never cover string ctor
         # annotations (e.g. under `from __future__ import annotations`).
-        uw_init = uw.__init__  # type: ignore[misc]
-        type_hints = ta.get_type_hints(uw_init) if uw_init is not object.__init__ else {}
+        uw_init: ta.Any = uw.__init__  # type: ignore[misc]
+        uw_new: ta.Any = uw.__new__
+        if uw_init is not object.__init__:
+            type_hints = _safe_get_type_hints(uw_init)
+        elif uw_new is not object.__new__:
+            type_hints = _safe_get_type_hints(uw_new)
+        else:
+            type_hints = {}
+    elif not callable(uw):
+        type_hints = {}
     else:
-        type_hints = ta.get_type_hints(uw)
+        type_hints = _safe_get_type_hints(uw)
+        if (
+                not type_hints and
+                not isinstance(
+                    uw,
+                    (
+                        types.FunctionType,
+                        types.MethodType,
+                        types.BuiltinFunctionType,
+                        types.BuiltinMethodType,
+                    ),
+                ) and
+                callable(call := uw.__call__)
+        ):
+            type_hints = _safe_get_type_hints(call)
 
     return InjectionInspection(
         obj,
@@ -87,13 +119,16 @@ def _do_injection_inspect(obj: ta.Any) -> InjectionInspection:
 
 
 def injection_inspect(obj: ta.Any) -> InjectionInspection:
-    try:
-        return _INJECTION_INSPECTION_CACHE[obj]
-    except TypeError:
-        return _do_injection_inspect(obj)
-    except KeyError:
-        pass
+    with _INJECTION_INSPECTION_CACHE_LOCK:
+        try:
+            return _INJECTION_INSPECTION_CACHE[obj]
+        except TypeError:
+            cacheable = False
+        except KeyError:
+            cacheable = True
 
     insp = _do_injection_inspect(obj)
-    _INJECTION_INSPECTION_CACHE[obj] = insp
+    if cacheable:
+        with _INJECTION_INSPECTION_CACHE_LOCK:
+            return _INJECTION_INSPECTION_CACHE.setdefault(obj, insp)
     return insp

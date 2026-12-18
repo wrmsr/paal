@@ -10,8 +10,8 @@ import dataclasses as dc
 import sys
 import typing as ta
 
-from ...reflect import get_optional_alias_arg
-from ...reflect import is_optional_alias
+from ...reflectlite import get_optional_alias_arg
+from ...reflectlite import is_optional_alias
 from .. import internals as dci
 from ..fields_ import make_field
 from ..names import INLINE_PLANS_ATTR

@@ -13,7 +13,7 @@ import typing as ta
 from . import api
 from .config import CONFIG_ENV_VAR
 from .config import Config
-from .utils import marshal as msh
+lazy from .utils import marshal as msh
 
 
 ##
@@ -67,7 +67,7 @@ def read_config(environ: ta.Mapping[str, str] | None = None) -> Config | None:
         return None
     if not isinstance(data, dict):
         raise TypeError(f'{CONFIG_ENV_VAR}: expected a JSON object, got {raw!r}')
-    return msh.unmarshal_obj(data, Config)
+    return msh.unmarshal(data, Config)
 
 
 def _shutdown_at_exit() -> None:

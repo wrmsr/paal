@@ -13,7 +13,7 @@ import hashlib
 import math
 import typing as ta
 
-from ..reflect import type_form_repr
+from ..reflectlite import type_form_repr
 
 
 ##

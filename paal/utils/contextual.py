@@ -17,8 +17,8 @@ import types
 import typing as ta
 
 from .injectinspect import injection_inspect
-from .reflect import get_optional_alias_arg
-from .reflect import is_optional_alias
+from .reflectlite import get_optional_alias_arg
+from .reflectlite import is_optional_alias
 
 
 T = ta.TypeVar('T')
