@@ -7,22 +7,24 @@
 #include "raii.hh"
 #include "virtpool.hh"
 
+namespace rt {
 
-static const char PAAL_VIRT_POOL_CAP_NAME[] = "paal._rt.virt_pool";
 
-constinit thread_local PaalVirtPool *paal_tls_virt_pool PAAL_TLS_FAST = nullptr;
+static const char VIRT_POOL_CAP_NAME[] = "paal._rt.virt_pool";
+
+constinit thread_local VirtPool *tls_virt_pool RT_TLS_FAST = nullptr;
 
 
 static void
-paal_virt_pool_destroy(PyObject *cap)
+virt_pool_destroy(PyObject *cap)
 {
-    PaalVirtPool *pool = static_cast<PaalVirtPool *>(PyCapsule_GetPointer(cap, PAAL_VIRT_POOL_CAP_NAME));
+    VirtPool *pool = static_cast<VirtPool *>(PyCapsule_GetPointer(cap, VIRT_POOL_CAP_NAME));
     if (pool == nullptr) {
         PyErr_Clear();
         return;
     }
-    if (paal_tls_virt_pool == pool) {
-        paal_tls_virt_pool = nullptr;
+    if (tls_virt_pool == pool) {
+        tls_virt_pool = nullptr;
     }
     for (int i = 0; i < pool->n_dicts; i++) {
         Py_DECREF(pool->empty_dicts[i]);
@@ -43,25 +45,25 @@ paal_virt_pool_destroy(PyObject *cap)
 }
 
 
-PaalVirtPool *
-paal_virt_pool_get_slow(PyThreadState *tstate)
+VirtPool *
+virt_pool_get_slow(PyThreadState *tstate)
 {
     PyObject *tdict = PyThreadState_GetDict();
     if (tdict == nullptr) {
         return nullptr;
     }
     PyObject *cap = PyDict_GetItemString(tdict, "_paal_virt_pool");
-    if (cap != nullptr && PyCapsule_IsValid(cap, PAAL_VIRT_POOL_CAP_NAME)) {
-        PaalVirtPool *pool = static_cast<PaalVirtPool *>(PyCapsule_GetPointer(cap, PAAL_VIRT_POOL_CAP_NAME));
-        paal_tls_virt_pool = pool;
+    if (cap != nullptr && PyCapsule_IsValid(cap, VIRT_POOL_CAP_NAME)) {
+        VirtPool *pool = static_cast<VirtPool *>(PyCapsule_GetPointer(cap, VIRT_POOL_CAP_NAME));
+        tls_virt_pool = pool;
         return pool;
     }
-    PaalVirtPool *pool = new (std::nothrow) PaalVirtPool{};
+    VirtPool *pool = new (std::nothrow) VirtPool{};
     if (pool == nullptr) {
         return nullptr;
     }
     pool->tstate = tstate;
-    paal::PyRef cap_ref = paal::PyRef::steal(PyCapsule_New(pool, PAAL_VIRT_POOL_CAP_NAME, paal_virt_pool_destroy));
+    PyRef cap_ref = PyRef::steal(PyCapsule_New(pool, VIRT_POOL_CAP_NAME, virt_pool_destroy));
     if (!cap_ref) {
         delete pool;
         PyErr_Clear();
@@ -71,13 +73,13 @@ paal_virt_pool_get_slow(PyThreadState *tstate)
         PyErr_Clear();
         return nullptr;
     }
-    paal_tls_virt_pool = pool;
+    tls_virt_pool = pool;
     return pool;
 }
 
 
 void
-paal_virt_rollback(PaalVirtPool *pool, int pushed_active)
+virt_rollback(VirtPool *pool, int pushed_active)
 {
     if (pool == nullptr) {
         return;
@@ -88,3 +90,6 @@ paal_virt_rollback(PaalVirtPool *pool, int pushed_active)
         Py_DECREF(obj);
     }
 }
+
+
+}  // namespace rt

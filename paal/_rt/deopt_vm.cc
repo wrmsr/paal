@@ -16,12 +16,15 @@
 
 #include "eval.hh"
 #include "helpers.hh"
+#include "registry.hh"
 #include "rt.hh"
 #include "watches.hh"
 
 #include "internal/pycore_dict.h"      // _PyDict_NewPresized
 #include "internal/pycore_lock.h"      // PyMutex_Unlock
 #include "internal/pycore_stackref.h"  // _PyStackRef and ops
+
+namespace rt {
 
 
 namespace {
@@ -30,10 +33,10 @@ namespace {
 // === Table binary format (mirrored in paal/hir/lowering/deoptvm.py) ===
 
 
-static constexpr uint32_t PAAL_DEOPT_MAGIC = 0x5044564DU;  // "PDVM"
-static constexpr uint32_t PAAL_DEOPT_VERSION = 2U;
+static constexpr uint32_t DEOPT_MAGIC = 0x5044564DU;  // "PDVM"
+static constexpr uint32_t DEOPT_VERSION = 2U;
 
-struct PaalDeoptHeader {
+struct DeoptHeader {
     uint32_t magic;
     uint32_t version;
     uint32_t n_consts;
@@ -46,37 +49,37 @@ struct PaalDeoptHeader {
     uint32_t wide_off;
     uint64_t wide_ptr;
 };
-static_assert(sizeof(PaalDeoptHeader) == 48, "PaalDeoptHeader layout mismatch");
+static_assert(sizeof(DeoptHeader) == 48, "PaalDeoptHeader layout mismatch");
 
-struct PaalDeoptSite {
+struct DeoptSite {
     uint32_t loc_start;
     uint32_t code_off;
     uint16_t n_locs;
     uint16_t n_temps;
 };
-static_assert(sizeof(PaalDeoptSite) == 12, "PaalDeoptSite layout mismatch");
+static_assert(sizeof(DeoptSite) == 12, "PaalDeoptSite layout mismatch");
 
-static constexpr uint8_t PAAL_LOC_REG = 0;
-static constexpr uint8_t PAAL_LOC_SLOT = 1;
-static constexpr uint8_t PAAL_LOC_CONST = 2;
-static constexpr uint8_t PAAL_LOC_UNDEF = 3;
-static constexpr uint8_t PAAL_LOC_SLOT_ADDR = 4;
-static constexpr uint8_t PAAL_LOC_CONST_WIDE = 5;
+static constexpr uint8_t LOC_REG = 0;
+static constexpr uint8_t LOC_SLOT = 1;
+static constexpr uint8_t LOC_CONST = 2;
+static constexpr uint8_t LOC_UNDEF = 3;
+static constexpr uint8_t LOC_SLOT_ADDR = 4;
+static constexpr uint8_t LOC_CONST_WIDE = 5;
 
-static constexpr uint8_t PAAL_CLS_W = 0;  // 32-bit int (PAAL_CLS_L = 1 is 64-bit int)
-static constexpr uint8_t PAAL_CLS_S = 2;  // 32-bit float (PAAL_CLS_D = 3 is 64-bit float)
+static constexpr uint8_t CLS_W = 0;  // 32-bit int (PAAL_CLS_L = 1 is 64-bit int)
+static constexpr uint8_t CLS_S = 2;  // 32-bit float (PAAL_CLS_D = 3 is 64-bit float)
 
 // Packed 4-byte stackmap location: bits 0..1 = cls, bits 2..4 = kind, bits 5..31 = signed 27-bit value.
-struct PaalDeoptLoc {
+struct DeoptLoc {
     uint32_t word;
 };
-static_assert(sizeof(PaalDeoptLoc) == 4, "PaalDeoptLoc layout mismatch");
+static_assert(sizeof(DeoptLoc) == 4, "PaalDeoptLoc layout mismatch");
 
 
 // === ValRef encoding (16-bit: top 3 bits tag, low 13 bits index) ===
 
 
-static constexpr uint16_t PAAL_VREF_NONE = 0xFFFFU;
+static constexpr uint16_t VREF_NONE = 0xFFFFU;
 
 static constexpr uint16_t VREF_LOC = 0;
 static constexpr uint16_t VREF_CONST = 1;
@@ -304,24 +307,24 @@ close_frame_slots(_PyStackRef *slots, Py_ssize_t count)
 
 
 static inline uint64_t
-read_loc(const PaalDeoptLoc &loc, const uint8_t *fp, const uint64_t *reg_save, const uint64_t *wide_consts)
+read_loc(const DeoptLoc &loc, const uint8_t *fp, const uint64_t *reg_save, const uint64_t *wide_consts)
 {
     uint8_t cls = static_cast<uint8_t>(loc.word & 3U);
     uint8_t kind = static_cast<uint8_t>((loc.word >> 2) & 7U);
     int64_t sval = static_cast<int64_t>(static_cast<int32_t>(loc.word) >> 5);
 
     switch (kind) {
-        case PAAL_LOC_REG: {
+        case LOC_REG: {
             uint64_t v = reg_save[sval];
-            if (cls == PAAL_CLS_W || cls == PAAL_CLS_S) {
+            if (cls == CLS_W || cls == CLS_S) {
                 return v & 0xFFFFFFFFULL;
             }
             return v;
         }
 
-        case PAAL_LOC_SLOT: {
+        case LOC_SLOT: {
             const uint8_t *addr = fp + sval;
-            if (cls == PAAL_CLS_W || cls == PAAL_CLS_S) {
+            if (cls == CLS_W || cls == CLS_S) {
                 uint32_t w = 0;
                 std::memcpy(&w, addr, sizeof(w));
                 return static_cast<uint64_t>(w);
@@ -331,16 +334,16 @@ read_loc(const PaalDeoptLoc &loc, const uint8_t *fp, const uint64_t *reg_save, c
             return q;
         }
 
-        case PAAL_LOC_CONST:
+        case LOC_CONST:
             return static_cast<uint64_t>(sval);
 
-        case PAAL_LOC_UNDEF:
+        case LOC_UNDEF:
             return 0ULL;
 
-        case PAAL_LOC_SLOT_ADDR:
+        case LOC_SLOT_ADDR:
             return reinterpret_cast<uintptr_t>(fp + sval);
 
-        case PAAL_LOC_CONST_WIDE:
+        case LOC_CONST_WIDE:
             return wide_consts[sval];
 
         default:
@@ -441,29 +444,29 @@ call_helper_raw(uintptr_t fn_addr, uint8_t nargs, const uint64_t *a)
 }  // namespace
 
 
-uint64_t
-paal_hir_deopt_vm(
+static uint64_t
+hir_deopt_vm(
     const void *table_ptr,
     const uint8_t *fp,
     const uint64_t *reg_save,
     uint32_t site_id
 ) {
     const auto *base = static_cast<const uint8_t *>(table_ptr);
-    const auto *hdr = reinterpret_cast<const PaalDeoptHeader *>(base);
-    if (hdr->magic != PAAL_DEOPT_MAGIC || hdr->version != PAAL_DEOPT_VERSION || site_id >= hdr->n_sites) {
+    const auto *hdr = reinterpret_cast<const DeoptHeader *>(base);
+    if (hdr->magic != DEOPT_MAGIC || hdr->version != DEOPT_VERSION || site_id >= hdr->n_sites) {
         Py_FatalError("paal: invalid deopt table header or site_id");
     }
 
-    const auto *consts = reinterpret_cast<const uint64_t *>(base + sizeof(PaalDeoptHeader));
-    const auto *sites = reinterpret_cast<const PaalDeoptSite *>(base + hdr->sites_off);
-    const auto *all_locs = reinterpret_cast<const PaalDeoptLoc *>(base + hdr->locs_off);
+    const auto *consts = reinterpret_cast<const uint64_t *>(base + sizeof(DeoptHeader));
+    const auto *sites = reinterpret_cast<const DeoptSite *>(base + hdr->sites_off);
+    const auto *all_locs = reinterpret_cast<const DeoptLoc *>(base + hdr->locs_off);
     const uint8_t *all_code = base + hdr->code_off;
     const uint64_t *wide_consts = hdr->wide_ptr != 0ULL
         ? reinterpret_cast<const uint64_t *>(static_cast<uintptr_t>(hdr->wide_ptr))
         : (hdr->wide_off != 0U ? reinterpret_cast<const uint64_t *>(base + hdr->wide_off) : nullptr);
 
-    const PaalDeoptSite &site = sites[site_id];
-    const PaalDeoptLoc *site_locs = all_locs + site.loc_start;
+    const DeoptSite &site = sites[site_id];
+    const DeoptLoc *site_locs = all_locs + site.loc_start;
 
     uint64_t temps_small[64];
     std::vector<uint64_t> temps_heap;
@@ -529,7 +532,7 @@ paal_hir_deopt_vm(
                         return 1ULL;
 
                     case SPEC_DEOPT_SENTINEL:
-                        return reinterpret_cast<uintptr_t>(PAAL_DEOPT_SENTINEL);
+                        return reinterpret_cast<uintptr_t>(deopt_sentinel());
 
                     case SPEC_NONE_OBJ:
                         return reinterpret_cast<uintptr_t>(Py_None);
@@ -777,7 +780,7 @@ paal_hir_deopt_vm(
                 uint16_t lidx = rd_u16(pc);
                 uint16_t v_raw = rd_u16(pc);
                 uint16_t v_live = rd_u16(pc);
-                if (v_live == PAAL_VREF_NONE || eval_val(v_live) != 0ULL) {
+                if (v_live == VREF_NONE || eval_val(v_live) != 0ULL) {
                     flush_slot_int(&frame->localsplus[lidx], static_cast<int64_t>(eval_val(v_raw)));
                 }
                 break;
@@ -787,7 +790,7 @@ paal_hir_deopt_vm(
                 uint16_t lidx = rd_u16(pc);
                 uint16_t v_raw = rd_u16(pc);
                 uint16_t v_live = rd_u16(pc);
-                if (v_live == PAAL_VREF_NONE || eval_val(v_live) != 0ULL) {
+                if (v_live == VREF_NONE || eval_val(v_live) != 0ULL) {
                     flush_slot_float(&frame->localsplus[lidx], eval_val(v_raw));
                 }
                 break;
@@ -1074,11 +1077,11 @@ paal_hir_deopt_vm(
                 uint16_t v_b = rd_u16(pc);
                 uint16_t v_nm = rd_u16(pc);
                 uint16_t v_cell = rd_u16(pc);
-                paal_global_watch_refill_in(
+                global_watch_refill_in(
                     reinterpret_cast<PyObject *>(static_cast<uintptr_t>(eval_val(v_g))),
                     reinterpret_cast<PyObject *>(static_cast<uintptr_t>(eval_val(v_b))),
                     reinterpret_cast<PyObject *>(static_cast<uintptr_t>(eval_val(v_nm))),
-                    reinterpret_cast<PaalGlobalCell *>(static_cast<uintptr_t>(eval_val(v_cell)))
+                    reinterpret_cast<GlobalCell *>(static_cast<uintptr_t>(eval_val(v_cell)))
                 );
                 break;
             }
@@ -1128,7 +1131,7 @@ paal_hir_deopt_vm(
                 if ((flags_nargs & CALL_FLAG_OOM_FATAL) && r == 0ULL) {
                     deopt_oom();
                 }
-                if (dst != PAAL_VREF_NONE) {
+                if (dst != VREF_NONE) {
                     if (flags_nargs & CALL_FLAG_WRAP_SR_STEAL) {
                         temps[dst] = r == 0ULL
                             ? PyStackRef_NULL.bits
@@ -1145,10 +1148,10 @@ paal_hir_deopt_vm(
             case OP_NOTE_RESUME: {
                 uint16_t v_cs = rd_u16(pc);
                 uint32_t callee_off = rd_u32(pc);
-                paal_hir_note_resume(
+                hir_note_resume(
                     tstate,
                     frame,
-                    reinterpret_cast<PaalCodeState *>(static_cast<uintptr_t>(eval_val(v_cs))),
+                    reinterpret_cast<CodeState *>(static_cast<uintptr_t>(eval_val(v_cs))),
                     callee_off
                 );
                 break;
@@ -1169,15 +1172,15 @@ paal_hir_deopt_vm(
 
                 switch (kind) {
                     case RERUN_CALL:
-                        res = paal_rt_call_py(tstate, frame, win, static_cast<int>(oparg));
+                        res = call_py(tstate, frame, win, static_cast<int>(oparg));
                         break;
 
                     case RERUN_CALL_KW:
-                        res = paal_rt_call_kw_py(tstate, frame, win, static_cast<int>(oparg));
+                        res = call_kw_py(tstate, frame, win, static_cast<int>(oparg));
                         break;
 
                     case RERUN_CALL_EX:
-                        res = paal_helpers_call_ex(tstate, frame, win);
+                        res = helpers_call_ex(tstate, frame, win);
                         close_frame_slots(win, static_cast<Py_ssize_t>(window));
                         frame->stackpointer = win;
                         break;
@@ -1317,7 +1320,7 @@ paal_hir_deopt_vm(
                 for (uint16_t i = 0; i < n_vals; i++) {
                     vbuf[i] = _PyStackRef{static_cast<uintptr_t>(eval_val(rd_u16(pc)))};
                 }
-                _PyInterpreterFrame *pushed = paal_hir_push_callee(
+                _PyInterpreterFrame *pushed = hir_push_callee(
                     tstate,
                     reinterpret_cast<_PyInterpreterFrame *>(static_cast<uintptr_t>(eval_val(v_prev))),
                     reinterpret_cast<PyObject *>(static_cast<uintptr_t>(eval_val(v_func))),
@@ -1337,7 +1340,7 @@ paal_hir_deopt_vm(
                 uint8_t n_levels = rd_u8(pc);
 
                 auto *ck_frame = reinterpret_cast<_PyInterpreterFrame *>(static_cast<uintptr_t>(eval_val(v_ck)));
-                paal_hir_own_pushed(frame, ck_frame);
+                hir_own_pushed(frame, ck_frame);
 
                 bool has_ctors = (flags & 2U) != 0;
                 size_t stride = has_ctors ? 2U : 1U;
@@ -1356,7 +1359,7 @@ paal_hir_deopt_vm(
                     uint16_t v_ci = rd_u16(pc);
                     next_offs[static_cast<size_t>(lv) * stride] = static_cast<int64_t>(eval_val(v_off));
                     if (has_ctors) {
-                        if (v_ci == PAAL_VREF_NONE) {
+                        if (v_ci == VREF_NONE) {
                             next_offs[static_cast<size_t>(lv) * stride + 1U] = 0;
                         }
                         else {
@@ -1372,7 +1375,7 @@ paal_hir_deopt_vm(
                     PyStackRef_XCLOSE(sr);
                 }
 
-                PyObject *finished = paal_hir_finish_pushed(
+                PyObject *finished = hir_finish_pushed(
                     tstate,
                     frame,
                     ck_frame,
@@ -1390,7 +1393,7 @@ paal_hir_deopt_vm(
                 uint16_t v_ck = rd_u16(pc);
                 uint16_t v_brk = rd_u16(pc);
                 uint8_t flags = rd_u8(pc);
-                int rc = paal_hir_leave_callee(
+                int rc = hir_leave_callee(
                     tstate,
                     frame,
                     reinterpret_cast<_PyInterpreterFrame *>(static_cast<uintptr_t>(eval_val(v_ck))),
@@ -1411,7 +1414,7 @@ paal_hir_deopt_vm(
                 for (uint16_t i = 0; i < n_vals; i++) {
                     vbuf[i] = _PyStackRef{static_cast<uintptr_t>(eval_val(rd_u16(pc)))};
                 }
-                paal_hir_frameless_push_deopt(
+                hir_frameless_push_deopt(
                     tstate,
                     reinterpret_cast<PyObject *>(static_cast<uintptr_t>(eval_val(v_func))),
                     vbuf,
@@ -1429,3 +1432,7 @@ paal_hir_deopt_vm(
 
     Py_FatalError("paal: deopt VM fell off end of bytecode without OP_RETURN");
 }
+RT_HELPER("paal_hir_deopt_vm", hir_deopt_vm);
+
+
+}  // namespace rt

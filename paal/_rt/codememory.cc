@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "codememory.hh"
+#include "registry.hh"
 
 #include "internal/pycore_lock.h"  // PyMutex_LockFlags (the code arena)
 
@@ -21,23 +22,23 @@
 #endif
 
 
-//
+namespace rt {
 
 
 static long
-paal_rt_page_size()
+os_page_size()
 {
-    long page_size = sysconf(_SC_PAGESIZE);
-    if (page_size <= 0) {
+    long sz = sysconf(_SC_PAGESIZE);
+    if (sz <= 0) {
         return 4096;
     }
 
-    return page_size;
+    return sz;
 }
 
 
 static int
-paal_rt_flush_icache(void *addr, size_t size)
+flush_icache(void *addr, size_t size)
 {
     if (size == 0) {
         return 0;
@@ -86,26 +87,26 @@ paal_rt_flush_icache(void *addr, size_t size)
 // moves that one allocation to a mapping of its own and turns the arena off for the allocations after it.
 //
 // A freed allocation's units go back to its chunk. An allocation larger than a chunk is a mapping of its own.
-static const size_t PAAL_CODE_CHUNK = static_cast<size_t>(2) << 20;
-static const size_t PAAL_CODE_UNIT = 64;  // an allocation's granularity when code is installed by forced writes
+static const size_t CODE_CHUNK = static_cast<size_t>(2) << 20;
+static const size_t CODE_UNIT = 64;  // an allocation's granularity when code is installed by forced writes
 
-struct PaalCodeChunk {
+struct CodeChunk {
     char *base;
     std::vector<bool> used;  // per unit
     size_t free_units;
     size_t first_free;       // no unit below this one is free (where a search starts)
 };
 
-static PyMutex paal_code_arena_mutex;
-static std::vector<PaalCodeChunk> *paal_code_chunks = nullptr;  // never freed: code outlives everything
-static int paal_code_forced = -1;        // -1 not probed yet; 1 forced writes work; 0 the page-flipping fallback
-static std::atomic<int> paal_code_arena_off{0};  // a forced write failed after the probe: no more arena allocations
+static PyMutex code_arena_mutex;
+static std::vector<CodeChunk> *code_chunks = nullptr;  // never freed: code outlives everything
+static int code_forced = -1;        // -1 not probed yet; 1 forced writes work; 0 the page-flipping fallback
+static std::atomic<int> code_arena_off{0};  // a forced write failed after the probe: no more arena allocations
 
 
 // Write into read+execute memory of this process through /proc/self/mem, and read it back. (See "The code arena"
 // for why the file is opened here and not kept.)
 static bool
-paal_code_forced_write(void *addr, const void *data, size_t len)
+code_forced_write(void *addr, const void *data, size_t len)
 {
     int fd;
     do {
@@ -142,16 +143,16 @@ paal_code_forced_write(void *addr, const void *data, size_t len)
 // unused static function is an error under this extension's -Werror: it broke the darwin build once).
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) && \
     !defined(_Py_THREAD_SANITIZER) && !defined(_Py_ADDRESS_SANITIZER)
-#define PAAL_CODE_FORCED_WRITES 1
+#define RT_CODE_FORCED_WRITES 1
 #else
-#define PAAL_CODE_FORCED_WRITES 0
+#define RT_CODE_FORCED_WRITES 0
 #endif
 
 
-#if PAAL_CODE_FORCED_WRITES
+#if RT_CODE_FORCED_WRITES
 // Install `mov $value, %eax; ret` at `at` by a forced write and call it: does it return `value`?
 static bool
-paal_code_probe_call(char *at, uint32_t value)
+code_probe_call(char *at, uint32_t value)
 {
 #if defined(__x86_64__)
     unsigned char code[10] = {0xf3, 0x0f, 0x1e, 0xfa, 0xb8, 0, 0, 0, 0, 0xc3};  // endbr64; mov $value, %eax; ret
@@ -159,7 +160,7 @@ paal_code_probe_call(char *at, uint32_t value)
 #else
     uint32_t code[2] = {0x52800000u | ((value & 0xffffu) << 5), 0xd65f03c0u};    // mov w0, #value; ret
 #endif
-    if (!paal_code_forced_write(at, code, sizeof code)) {
+    if (!code_forced_write(at, code, sizeof code)) {
         return false;
     }
     __builtin___clear_cache(at, at + sizeof code);
@@ -171,9 +172,9 @@ paal_code_probe_call(char *at, uint32_t value)
 // Can code be installed in `base` - a fresh chunk, read+execute, whose first bytes are `nonce` - by forced writes
 // (see "The code arena")? Reads before it writes; leaves the chunk's first two units with probe code in them.
 static bool
-paal_code_forced_probe(char *base, const unsigned char *nonce, size_t nonce_len)
+code_forced_probe(char *base, const unsigned char *nonce, size_t nonce_len)
 {
-#if PAAL_CODE_FORCED_WRITES
+#if RT_CODE_FORCED_WRITES
     unsigned char seen[64];
     if (nonce_len > sizeof seen) {
         return false;
@@ -198,13 +199,13 @@ paal_code_forced_probe(char *base, const unsigned char *nonce, size_t nonce_len)
         return false;
     }
     // installed, run, replaced, run: at two places of one page, alternately
-    char *other = base + PAAL_CODE_UNIT;
+    char *other = base + CODE_UNIT;
     return (
-        paal_code_probe_call(base, 1) &&
-        paal_code_probe_call(other, 2) &&
-        paal_code_probe_call(base, 3) &&
-        paal_code_probe_call(other, 4) &&
-        paal_code_probe_call(base, 5)
+        code_probe_call(base, 1) &&
+        code_probe_call(other, 2) &&
+        code_probe_call(base, 3) &&
+        code_probe_call(other, 4) &&
+        code_probe_call(base, 5)
     );
 #else
     (void)base;
@@ -217,28 +218,28 @@ paal_code_forced_probe(char *base, const unsigned char *nonce, size_t nonce_len)
 
 // 2 MB at a 2 MB boundary, as one huge page where the kernel will give one, read+execute. Under the mutex.
 static char *
-paal_code_chunk_map()
+code_chunk_map()
 {
-    void *raw = mmap(nullptr, 2 * PAAL_CODE_CHUNK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    void *raw = mmap(nullptr, 2 * CODE_CHUNK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (raw == MAP_FAILED) {
         return nullptr;
     }
     uintptr_t start = reinterpret_cast<uintptr_t>(raw);
-    uintptr_t aligned = (start + PAAL_CODE_CHUNK - 1) & ~(static_cast<uintptr_t>(PAAL_CODE_CHUNK) - 1);
+    uintptr_t aligned = (start + CODE_CHUNK - 1) & ~(static_cast<uintptr_t>(CODE_CHUNK) - 1);
     if (aligned > start) {
         munmap(raw, aligned - start);
     }
-    uintptr_t end = start + 2 * PAAL_CODE_CHUNK;
-    if (end > aligned + PAAL_CODE_CHUNK) {
-        munmap(reinterpret_cast<void *>(aligned + PAAL_CODE_CHUNK), end - (aligned + PAAL_CODE_CHUNK));
+    uintptr_t end = start + 2 * CODE_CHUNK;
+    if (end > aligned + CODE_CHUNK) {
+        munmap(reinterpret_cast<void *>(aligned + CODE_CHUNK), end - (aligned + CODE_CHUNK));
     }
     char *base = reinterpret_cast<char *>(aligned);
 #ifdef MADV_HUGEPAGE
-    (void)madvise(base, PAAL_CODE_CHUNK, MADV_HUGEPAGE);
+    (void)madvise(base, CODE_CHUNK, MADV_HUGEPAGE);
 #endif
     base[0] = 0;  // the first touch, the whole chunk one writable mapping: a huge page if there is one to have
     unsigned char nonce[32];
-    if (paal_code_forced < 0) {
+    if (code_forced < 0) {
         // (the probe's nonce: nothing else in this process, or in whatever else the file might name, holds it)
         struct timespec now = {0, 0};
         (void)clock_gettime(CLOCK_MONOTONIC, &now);
@@ -251,12 +252,12 @@ paal_code_chunk_map()
         memcpy(nonce, words, sizeof nonce);
         memcpy(base, nonce, sizeof nonce);
     }
-    if (mprotect(base, PAAL_CODE_CHUNK, PROT_READ | PROT_EXEC) != 0) {
-        munmap(base, PAAL_CODE_CHUNK);
+    if (mprotect(base, CODE_CHUNK, PROT_READ | PROT_EXEC) != 0) {
+        munmap(base, CODE_CHUNK);
         return nullptr;
     }
-    if (paal_code_forced < 0) {
-        paal_code_forced = paal_code_forced_probe(base, nonce, sizeof nonce) ? 1 : 0;
+    if (code_forced < 0) {
+        code_forced = code_forced_probe(base, nonce, sizeof nonce) ? 1 : 0;
     }
     return base;
 }
@@ -265,28 +266,28 @@ paal_code_chunk_map()
 // `size` bytes from some chunk (first fit; a new chunk if none has room), rounded up to the arena's unit - 64 bytes
 // with forced writes, a page without - and marked used; *rounded_out gets the rounded size. nullptr: no memory.
 static void *
-paal_code_arena_alloc(size_t size, size_t page_size, size_t *rounded_out)
+code_arena_alloc(size_t size, size_t page_size, size_t *rounded_out)
 {
     void *out = nullptr;
-    if (paal_code_arena_off.load(std::memory_order_relaxed)) {
+    if (code_arena_off.load(std::memory_order_relaxed)) {
         return nullptr;
     }
-    PyMutex_LockFlags(&paal_code_arena_mutex, _Py_LOCK_DONT_DETACH);
+    PyMutex_LockFlags(&code_arena_mutex, _Py_LOCK_DONT_DETACH);
     try {
-        if (paal_code_chunks == nullptr) {
-            paal_code_chunks = new std::vector<PaalCodeChunk>();
+        if (code_chunks == nullptr) {
+            code_chunks = new std::vector<CodeChunk>();
         }
         char *fresh = nullptr;
-        if (paal_code_forced < 0) {
-            fresh = paal_code_chunk_map();  // (the first chunk: its mapping decides how code is installed)
+        if (code_forced < 0) {
+            fresh = code_chunk_map();  // (the first chunk: its mapping decides how code is installed)
         }
-        if (paal_code_forced >= 0) {
-            size_t unit = paal_code_forced ? PAAL_CODE_UNIT : page_size;
-            size_t chunk_units = PAAL_CODE_CHUNK / unit;
+        if (code_forced >= 0) {
+            size_t unit = code_forced ? CODE_UNIT : page_size;
+            size_t chunk_units = CODE_CHUNK / unit;
             size_t n = (size + unit - 1) / unit;
             *rounded_out = n * unit;
             if (fresh != nullptr) {
-                paal_code_chunks->push_back(PaalCodeChunk{
+                code_chunks->push_back(CodeChunk{
                     fresh,
                     std::vector<bool>(chunk_units, false),
                     chunk_units,
@@ -294,7 +295,7 @@ paal_code_arena_alloc(size_t size, size_t page_size, size_t *rounded_out)
                 });
             }
             for (int pass = 0; pass < 2 && out == nullptr; pass++) {
-                for (PaalCodeChunk &chunk : *paal_code_chunks) {
+                for (CodeChunk &chunk : *code_chunks) {
                     if (chunk.free_units < n) {
                         continue;
                     }
@@ -319,11 +320,11 @@ paal_code_arena_alloc(size_t size, size_t page_size, size_t *rounded_out)
                     }
                 }
                 if (out == nullptr && pass == 0) {
-                    char *base = paal_code_chunk_map();
+                    char *base = code_chunk_map();
                     if (base == nullptr) {
                         break;
                     }
-                    paal_code_chunks->push_back(PaalCodeChunk{
+                    code_chunks->push_back(CodeChunk{
                         base,
                         std::vector<bool>(chunk_units, false),
                         chunk_units,
@@ -335,20 +336,20 @@ paal_code_arena_alloc(size_t size, size_t page_size, size_t *rounded_out)
     } catch (...) {
         out = nullptr;
     }
-    PyMutex_Unlock(&paal_code_arena_mutex);
+    PyMutex_Unlock(&code_arena_mutex);
     return out;
 }
 
 
 static void
-paal_code_arena_free(void *addr, size_t rounded, size_t page_size)
+code_arena_free(void *addr, size_t rounded, size_t page_size)
 {
     char *p = static_cast<char *>(addr);
-    PyMutex_LockFlags(&paal_code_arena_mutex, _Py_LOCK_DONT_DETACH);
-    if (paal_code_chunks != nullptr && paal_code_forced >= 0) {
-        size_t unit = paal_code_forced ? PAAL_CODE_UNIT : page_size;
-        for (PaalCodeChunk &chunk : *paal_code_chunks) {
-            if (p >= chunk.base && p < chunk.base + PAAL_CODE_CHUNK) {
+    PyMutex_LockFlags(&code_arena_mutex, _Py_LOCK_DONT_DETACH);
+    if (code_chunks != nullptr && code_forced >= 0) {
+        size_t unit = code_forced ? CODE_UNIT : page_size;
+        for (CodeChunk &chunk : *code_chunks) {
+            if (p >= chunk.base && p < chunk.base + CODE_CHUNK) {
                 size_t first = static_cast<size_t>(p - chunk.base) / unit;
                 size_t n = rounded / unit;
                 for (size_t u = first; u < first + n; u++) {
@@ -362,41 +363,47 @@ paal_code_arena_free(void *addr, size_t rounded, size_t page_size)
             }
         }
     }
-    PyMutex_Unlock(&paal_code_arena_mutex);
+    PyMutex_Unlock(&code_arena_mutex);
 }
 
 
 // {forced: installs by forced writes (None before the first allocation), chunks, used_bytes, chunk_bytes, off:
 // a forced write failed and allocations are mappings of their own again} - tests, diagnostics
-PyObject *
-paal_code_arena_stats(void)
+static PyObject *
+py_code_arena_stats(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
 {
     size_t chunks = 0;
     size_t used = 0;
     int forced = 0;
-    PyMutex_LockFlags(&paal_code_arena_mutex, _Py_LOCK_DONT_DETACH);
-    forced = paal_code_forced;
-    if (paal_code_chunks != nullptr && forced >= 0) {
-        size_t unit = forced ? PAAL_CODE_UNIT : static_cast<size_t>(paal_rt_page_size());
-        chunks = paal_code_chunks->size();
-        for (PaalCodeChunk &chunk : *paal_code_chunks) {
-            used += (PAAL_CODE_CHUNK / unit - chunk.free_units) * unit;
+    PyMutex_LockFlags(&code_arena_mutex, _Py_LOCK_DONT_DETACH);
+    forced = code_forced;
+    if (code_chunks != nullptr && forced >= 0) {
+       size_t unit = forced ? CODE_UNIT : static_cast<size_t>(os_page_size());
+        chunks = code_chunks->size();
+        for (CodeChunk &chunk : *code_chunks) {
+            used += (CODE_CHUNK / unit - chunk.free_units) * unit;
         }
     }
-    PyMutex_Unlock(&paal_code_arena_mutex);
+    PyMutex_Unlock(&code_arena_mutex);
     return Py_BuildValue(
         "{s:O,s:n,s:n,s:n,s:O}",
         "forced", forced < 0 ? Py_None : (forced ? Py_True : Py_False),
         "chunks", static_cast<Py_ssize_t>(chunks),
         "used_bytes", static_cast<Py_ssize_t>(used),
-        "chunk_bytes", static_cast<Py_ssize_t>(PAAL_CODE_CHUNK),
-        "off", paal_code_arena_off.load(std::memory_order_relaxed) ? Py_True : Py_False
+        "chunk_bytes", static_cast<Py_ssize_t>(CODE_CHUNK),
+        "off", code_arena_off.load(std::memory_order_relaxed) ? Py_True : Py_False
     );
 }
+RT_METHOD(
+    code_arena_stats,
+    py_code_arena_stats,
+    METH_NOARGS,
+    PyDoc_STR("The code arena's state: {forced, chunks, used_bytes, chunk_bytes, off} (docs/56).")
+);
 
 
 static PyObject *
-paal_code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
+code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
 {
     static char *kwlist[] = {
         const_cast<char *>("size"),
@@ -411,21 +418,21 @@ paal_code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
         return nullptr;
     }
 
-    size_t page_size = static_cast<size_t>(paal_rt_page_size());
+    size_t page_size = static_cast<size_t>(os_page_size());
     size_t size = static_cast<size_t>(requested_size);
     size_t map_size = (size + page_size - 1) & ~(page_size - 1);
 
     void *addr = nullptr;
     int in_arena = 0;
-    if (map_size <= PAAL_CODE_CHUNK && PAAL_CODE_CHUNK % page_size == 0) {
+    if (map_size <= CODE_CHUNK && CODE_CHUNK % page_size == 0) {
         size_t rounded = 0;
-        addr = paal_code_arena_alloc(size, page_size, &rounded);
+        addr = code_arena_alloc(size, page_size, &rounded);
         if (addr != nullptr) {
             in_arena = 1;
             map_size = rounded;
-            if (!paal_code_forced && mprotect(addr, map_size, PROT_READ | PROT_WRITE) != 0) {
+            if (!code_forced && mprotect(addr, map_size, PROT_READ | PROT_WRITE) != 0) {
                 // (the fallback: its pages writable, and no longer executable, while it is written)
-                paal_code_arena_free(addr, map_size, page_size);
+                code_arena_free(addr, map_size, page_size);
                 return PyErr_SetFromErrno(PyExc_OSError);
             }
         }
@@ -444,13 +451,13 @@ paal_code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
         }
     }
 
-    PaalCodeMemory *self = reinterpret_cast<PaalCodeMemory *>(type->tp_alloc(type, 0));
+    CodeMemory *self = reinterpret_cast<CodeMemory *>(type->tp_alloc(type, 0));
     if (self == nullptr) {
         if (in_arena) {
-            if (!paal_code_forced) {
+            if (!code_forced) {
                 (void)mprotect(addr, map_size, PROT_READ | PROT_EXEC);
             }
-            paal_code_arena_free(addr, map_size, page_size);
+            code_arena_free(addr, map_size, page_size);
         }
         else {
             munmap(addr, map_size);
@@ -468,17 +475,17 @@ paal_code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
 
 
 static void
-paal_code_memory_dealloc(PyObject *obj)
+code_memory_dealloc(PyObject *obj)
 {
-    PaalCodeMemory *self = reinterpret_cast<PaalCodeMemory *>(obj);
+    CodeMemory *self = reinterpret_cast<CodeMemory *>(obj);
     if (self->addr != nullptr) {
         if (self->in_arena) {
             // back to its chunk (in the fallback, read+execute again like every page not being written); the bytes
             // stay until the units are next allocated
-            if (!paal_code_forced) {
+            if (!code_forced) {
                 (void)mprotect(self->addr, self->map_size, PROT_READ | PROT_EXEC);
             }
-            paal_code_arena_free(self->addr, self->map_size, static_cast<size_t>(paal_rt_page_size()));
+            code_arena_free(self->addr, self->map_size, static_cast<size_t>(os_page_size()));
         }
         else {
             munmap(self->addr, self->map_size);
@@ -491,9 +498,9 @@ paal_code_memory_dealloc(PyObject *obj)
 
 
 static PyObject *
-paal_code_memory_write(PyObject *obj, PyObject *args)
+code_memory_write(PyObject *obj, PyObject *args)
 {
-    PaalCodeMemory *self = reinterpret_cast<PaalCodeMemory *>(obj);
+    CodeMemory *self = reinterpret_cast<CodeMemory *>(obj);
     Py_ssize_t offset = 0;
     Py_buffer data;
     if (!PyArg_ParseTuple(args, "ny*:write", &offset, &data)) {
@@ -515,17 +522,17 @@ paal_code_memory_write(PyObject *obj, PyObject *args)
         return nullptr;
     }
 
-    if (self->in_arena && paal_code_forced) {
+    if (self->in_arena && code_forced) {
         // the arena's memory is never writable (see "The code arena"): the kernel's forced write installs the code
         char *dest = static_cast<char *>(self->addr) + offset;
-        if (paal_code_forced_write(dest, data.buf, static_cast<size_t>(data.len))) {
+        if (code_forced_write(dest, data.buf, static_cast<size_t>(data.len))) {
             PyBuffer_Release(&data);
             Py_RETURN_NONE;
         }
         // ... and where it no longer can (it could when the arena was set up), this allocation becomes a mapping
         // of its own, with what was already written to it, and the arena takes no more allocations
-        paal_code_arena_off.store(1, std::memory_order_relaxed);
-        size_t page_size = static_cast<size_t>(paal_rt_page_size());
+        code_arena_off.store(1, std::memory_order_relaxed);
+        size_t page_size = static_cast<size_t>(os_page_size());
         size_t own_size = (self->size + page_size - 1) & ~(page_size - 1);
         void *own = mmap(nullptr, own_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (own == MAP_FAILED) {
@@ -533,7 +540,7 @@ paal_code_memory_write(PyObject *obj, PyObject *args)
             return PyErr_SetFromErrno(PyExc_OSError);
         }
         memcpy(own, self->addr, self->size);
-        paal_code_arena_free(self->addr, self->map_size, page_size);
+        code_arena_free(self->addr, self->map_size, page_size);
         self->addr = own;
         self->map_size = own_size;
         self->in_arena = 0;
@@ -545,16 +552,16 @@ paal_code_memory_write(PyObject *obj, PyObject *args)
 
 
 static PyObject *
-paal_code_memory_make_executable(PyObject *obj, PyObject *Py_UNUSED(args))
+code_memory_make_executable(PyObject *obj, PyObject *Py_UNUSED(args))
 {
-    PaalCodeMemory *self = reinterpret_cast<PaalCodeMemory *>(obj);
+    CodeMemory *self = reinterpret_cast<CodeMemory *>(obj);
     if (!self->executable) {
         // (forced-write arena memory is read+execute already; the flag still ends the allocation's writes)
-        if (!(self->in_arena && paal_code_forced) &&
+        if (!(self->in_arena && code_forced) &&
                 mprotect(self->addr, self->map_size, PROT_READ | PROT_EXEC) != 0) {
             return PyErr_SetFromErrno(PyExc_OSError);
         }
-        if (paal_rt_flush_icache(self->addr, self->size) < 0) {
+        if (flush_icache(self->addr, self->size) < 0) {
             return nullptr;
         }
         self->executable = 1;
@@ -565,9 +572,9 @@ paal_code_memory_make_executable(PyObject *obj, PyObject *Py_UNUSED(args))
 
 
 static PyObject *
-paal_code_memory_get_addr(PyObject *obj, void *Py_UNUSED(closure))
+code_memory_get_addr(PyObject *obj, void *Py_UNUSED(closure))
 {
-    PaalCodeMemory *self = reinterpret_cast<PaalCodeMemory *>(obj);
+    CodeMemory *self = reinterpret_cast<CodeMemory *>(obj);
     return PyLong_FromUnsignedLongLong(
         static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(self->addr))
     );
@@ -575,17 +582,17 @@ paal_code_memory_get_addr(PyObject *obj, void *Py_UNUSED(closure))
 
 
 static PyObject *
-paal_code_memory_get_size(PyObject *obj, void *Py_UNUSED(closure))
+code_memory_get_size(PyObject *obj, void *Py_UNUSED(closure))
 {
-    PaalCodeMemory *self = reinterpret_cast<PaalCodeMemory *>(obj);
+    CodeMemory *self = reinterpret_cast<CodeMemory *>(obj);
     return PyLong_FromSize_t(self->size);
 }
 
 
 static PyObject *
-paal_code_memory_get_executable(PyObject *obj, void *Py_UNUSED(closure))
+code_memory_get_executable(PyObject *obj, void *Py_UNUSED(closure))
 {
-    PaalCodeMemory *self = reinterpret_cast<PaalCodeMemory *>(obj);
+    CodeMemory *self = reinterpret_cast<CodeMemory *>(obj);
     if (self->executable) {
         Py_RETURN_TRUE;
     }
@@ -594,16 +601,16 @@ paal_code_memory_get_executable(PyObject *obj, void *Py_UNUSED(closure))
 }
 
 
-static PyMethodDef paal_code_memory_methods[] = {
+static PyMethodDef code_memory_methods[] = {
     {
         "write",
-        paal_code_memory_write,
+        code_memory_write,
         METH_VARARGS,
         PyDoc_STR("Write bytes into this code-memory allocation."),
     },
     {
         "make_executable",
-        paal_code_memory_make_executable,
+        code_memory_make_executable,
         METH_NOARGS,
         PyDoc_STR("Protect this code-memory allocation as executable."),
     },
@@ -611,24 +618,24 @@ static PyMethodDef paal_code_memory_methods[] = {
 };
 
 
-static PyGetSetDef paal_code_memory_getsets[] = {
+static PyGetSetDef code_memory_getsets[] = {
     {
         const_cast<char *>("addr"),
-        paal_code_memory_get_addr,
+        code_memory_get_addr,
         nullptr,
         const_cast<char *>("Base address as an integer."),
         nullptr,
     },
     {
         const_cast<char *>("size"),
-        paal_code_memory_get_size,
+        code_memory_get_size,
         nullptr,
         const_cast<char *>("Requested allocation size."),
         nullptr,
     },
     {
         const_cast<char *>("executable"),
-        paal_code_memory_get_executable,
+        code_memory_get_executable,
         nullptr,
         const_cast<char *>("Whether the allocation has been made executable."),
         nullptr,
@@ -637,22 +644,22 @@ static PyGetSetDef paal_code_memory_getsets[] = {
 };
 
 
-static PyType_Slot paal_code_memory_slots[] = {
+static PyType_Slot code_memory_slots[] = {
     {
         .slot = Py_tp_new,
-        .pfunc = reinterpret_cast<void *>(paal_code_memory_new),
+        .pfunc = reinterpret_cast<void *>(code_memory_new),
     },
     {
         .slot = Py_tp_dealloc,
-        .pfunc = reinterpret_cast<void *>(paal_code_memory_dealloc),
+        .pfunc = reinterpret_cast<void *>(code_memory_dealloc),
     },
     {
         .slot = Py_tp_methods,
-        .pfunc = paal_code_memory_methods,
+        .pfunc = code_memory_methods,
     },
     {
         .slot = Py_tp_getset,
-        .pfunc = paal_code_memory_getsets,
+        .pfunc = code_memory_getsets,
     },
     {
         .slot = 0,
@@ -661,10 +668,13 @@ static PyType_Slot paal_code_memory_slots[] = {
 };
 
 
-PyType_Spec paal_code_memory_spec = {
+PyType_Spec code_memory_spec = {
     .name = "paal._rt.CodeMemory",
-    .basicsize = sizeof(PaalCodeMemory),
+    .basicsize = sizeof(CodeMemory),
     .itemsize = 0,
     .flags = Py_TPFLAGS_DEFAULT,
-    .slots = paal_code_memory_slots,
+    .slots = code_memory_slots,
 };
+
+
+}  // namespace rt

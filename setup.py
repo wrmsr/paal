@@ -83,11 +83,11 @@ class ParallelBuildExt(st.command.build_ext.build_ext):
 
 EXT_NAME = 'paal._rt'
 
-EXT_DIR = 'paal/rt'
+EXT_DIR = 'paal/_rt'
 
 EXT_FILES = sorted(
     os.path.join(dp, fn)
-    for dp, dns, fns in os.walk('paal/_rt')
+    for dp, dns, fns in os.walk(EXT_DIR)
     for fn in fns
     if fn.endswith(('.cc', '.hh'))
 )
@@ -103,7 +103,7 @@ INCLUDE_DIRS = [
 
 DEPENDS = [
     'setup.py',
-    *SOURCES,
+    *EXT_FILES,
 ]
 
 
@@ -173,7 +173,7 @@ st.setup(
 
     ext_modules=[
         st.Extension(
-            'paal._rt',
+            EXT_NAME,
 
             language='c++',
 

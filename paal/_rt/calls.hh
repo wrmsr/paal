@@ -5,10 +5,12 @@
 
 #include "python.hh"
 
-#pragma GCC visibility push(hidden)
+namespace rt {
+
 
 // Capture CPython's default `_PyFunction_Vectorcall` and heap-instance `slot_tp_call` probe once at module init.
 int
-paal_rt_find_default_function_vectorcall();
+find_default_function_vectorcall();
 
-#pragma GCC visibility pop
+
+}  // namespace rt

@@ -176,6 +176,40 @@ _PHDR = struct.Struct('<IIQQQQQQ')
 _SHDR = struct.Struct('<IIQQQQIIQQ')
 _SYM = struct.Struct('<IBBHQQ')
 _MANGLED = re.compile(r'_ZL?(\d+)')
+_MANGLED_NESTED = re.compile(r'_ZN[rVKRO]*')
+_MANGLED_PART = re.compile(r'L?(\d+)')
+
+
+def _demangle_cpp(name: str) -> str:
+    """Shorten plain or namespaced Itanium C++ function symbols (e.g. `_ZN2rt7call_pyE...` -> `rt::call_py`)."""
+
+    m = _MANGLED.match(name)
+    if m:
+        return name[m.end():m.end() + int(m.group(1))]
+    m = _MANGLED_NESTED.match(name)
+    if not m:
+        return name
+    pos = m.end()
+    parts: list[str] = []
+    while pos < len(name):
+        ch = name[pos]
+        if ch == 'E':
+            return '::'.join(parts) if parts else name
+        if ch in 'CD' and pos + 2 < len(name) and name[pos + 1] in '0123' and name[pos + 2] == 'E' and parts:
+            parts.append(('~' if ch == 'D' else '') + parts[-1])
+            return '::'.join(parts)
+        pm = _MANGLED_PART.match(name, pos)
+        if not pm:
+            return name
+        n = int(pm.group(1))
+        start = pm.end()
+        if start + n > len(name):
+            return name
+        part = name[start:start + n]
+        if part != '_GLOBAL__N_1':
+            parts.append(part)
+        pos = start + n
+    return name
 
 
 def _elf_functions(path: str) -> tuple[int, list[tuple[int, int, str]]] | None:
@@ -204,10 +238,7 @@ def _elf_functions(path: str) -> tuple[int, list[tuple[int, int, str]]] | None:
                 st_name, st_info, _, st_shndx, st_value, st_size = _SYM.unpack_from(data, off)
                 if st_info & 0xF in (2, 10) and st_shndx != 0:  # STT_FUNC / STT_GNU_IFUNC, defined
                     end = data.index(b'\x00', strtab[4] + st_name)
-                    name = data[strtab[4] + st_name:end].decode('utf-8', 'replace')
-                    m = _MANGLED.match(name)  # (a C++ name: its first identifier)
-                    if m:
-                        name = name[m.end():m.end() + int(m.group(1))]
+                    name = _demangle_cpp(data[strtab[4] + st_name:end].decode('utf-8', 'replace'))
                     out.append((st_value, st_size, name))
         out.sort()
         return (first_vaddr or 0), out

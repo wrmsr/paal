@@ -100,4 +100,4 @@ def test_a_loop_stepped_under_the_interpreter_and_the_jit() -> None:
     for r in jit['regions']:
         assert r['pages'] <= r['lines'] <= r['instructions']
     assert sum(c['instructions'] for c in jit['c_functions']) == jit['instructions'] - gen['instructions']
-    assert any(c['library'] == 'paal _rt' and c['name'].startswith('paal_') for c in jit['c_functions'])
+    assert any(c['library'] == 'paal _rt' and c['name'].startswith('rt::') for c in jit['c_functions'])

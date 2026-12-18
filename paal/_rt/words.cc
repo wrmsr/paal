@@ -1,5 +1,7 @@
 #include "words.hh"
 
+#include "registry.hh"
+
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
@@ -7,11 +9,13 @@
 #include <string>
 #include <vector>
 
+namespace rt {
+
 
 // === RawWords: non-GC C-calloc fixed-address uint64 buffer with zero-copy clean-thread adoption ===
 
 
-struct PaalRawWords {
+struct RawWords {
     PyObject_HEAD
     uint64_t *buf;
     Py_ssize_t nwords;
@@ -19,7 +23,7 @@ struct PaalRawWords {
 
 
 static PyObject *
-paal_raw_words_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
+raw_words_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
 {
     static char *kwlist[] = {const_cast<char *>("nwords"), nullptr};
     Py_ssize_t nwords = 0;
@@ -37,7 +41,7 @@ paal_raw_words_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
             return PyErr_NoMemory();
         }
     }
-    auto *self = reinterpret_cast<PaalRawWords *>(type->tp_alloc(type, 0));
+    auto *self = reinterpret_cast<RawWords *>(type->tp_alloc(type, 0));
     if (self == nullptr) {
         std::free(buf);
         return nullptr;
@@ -49,9 +53,9 @@ paal_raw_words_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
 
 
 static void
-paal_raw_words_dealloc(PyObject *obj)
+raw_words_dealloc(PyObject *obj)
 {
-    auto *self = reinterpret_cast<PaalRawWords *>(obj);
+    auto *self = reinterpret_cast<RawWords *>(obj);
     std::free(self->buf);
     self->buf = nullptr;
     self->nwords = 0;
@@ -62,29 +66,29 @@ paal_raw_words_dealloc(PyObject *obj)
 
 
 static PyObject *
-paal_raw_words_get_addr(PyObject *obj, void *closure)
+raw_words_get_addr(PyObject *obj, void *closure)
 {
-    auto *self = reinterpret_cast<PaalRawWords *>(obj);
+    auto *self = reinterpret_cast<RawWords *>(obj);
     return PyLong_FromUnsignedLongLong(reinterpret_cast<uintptr_t>(self->buf));
 }
 
 
 static PyObject *
-paal_raw_words_get_nwords(PyObject *obj, void *closure)
+raw_words_get_nwords(PyObject *obj, void *closure)
 {
-    auto *self = reinterpret_cast<PaalRawWords *>(obj);
+    auto *self = reinterpret_cast<RawWords *>(obj);
     return PyLong_FromSsize_t(self->nwords);
 }
 
 
 static PyObject *
-paal_raw_words_write_u64(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
+raw_words_write_u64(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
 {
     if (nargs != 2) {
         PyErr_SetString(PyExc_TypeError, "write_u64() takes exactly 2 arguments (index, value)");
         return nullptr;
     }
-    auto *self = reinterpret_cast<PaalRawWords *>(obj);
+    auto *self = reinterpret_cast<RawWords *>(obj);
     Py_ssize_t idx = PyLong_AsSsize_t(args[0]);
     if (idx == -1 && PyErr_Occurred()) {
         return nullptr;
@@ -103,9 +107,9 @@ paal_raw_words_write_u64(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
 
 
 static PyObject *
-paal_raw_words_read_u64(PyObject *obj, PyObject *arg)
+raw_words_read_u64(PyObject *obj, PyObject *arg)
 {
-    auto *self = reinterpret_cast<PaalRawWords *>(obj);
+    auto *self = reinterpret_cast<RawWords *>(obj);
     Py_ssize_t idx = PyLong_AsSsize_t(arg);
     if (idx == -1 && PyErr_Occurred()) {
         return nullptr;
@@ -118,8 +122,8 @@ paal_raw_words_read_u64(PyObject *obj, PyObject *arg)
 }
 
 
-PyObject *
-paal_rt_atomic_read_u64(PyObject *Py_UNUSED(module), PyObject *arg)
+static PyObject *
+py_atomic_read_u64(PyObject *Py_UNUSED(module), PyObject *arg)
 {
     unsigned long long addr = PyLong_AsUnsignedLongLong(arg);
     if (addr == static_cast<unsigned long long>(-1) && PyErr_Occurred()) {
@@ -128,10 +132,16 @@ paal_rt_atomic_read_u64(PyObject *Py_UNUSED(module), PyObject *arg)
     const auto *p = reinterpret_cast<const uint64_t *>(static_cast<uintptr_t>(addr));
     return PyLong_FromUnsignedLongLong(__atomic_load_n(p, __ATOMIC_RELAXED));
 }
+RT_METHOD(
+    atomic_read_u64,
+    py_atomic_read_u64,
+    METH_O,
+    PyDoc_STR("Relaxed-atomic 64-bit load from a raw memory address.")
+);
 
 
-PyObject *
-paal_rt_atomic_write_u64(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t nargs)
+static PyObject *
+py_atomic_write_u64(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t nargs)
 {
     if (nargs != 2) {
         PyErr_SetString(PyExc_TypeError, "atomic_write_u64() takes exactly 2 arguments (addr, value)");
@@ -149,16 +159,22 @@ paal_rt_atomic_write_u64(PyObject *Py_UNUSED(module), PyObject *const *args, Py_
     __atomic_store_n(p, static_cast<uint64_t>(val), __ATOMIC_RELAXED);
     Py_RETURN_NONE;
 }
+RT_METHOD(
+    atomic_write_u64,
+    py_atomic_write_u64,
+    METH_FASTCALL,
+    PyDoc_STR("Relaxed-atomic 64-bit store to a raw memory address.")
+);
 
 
 static PyObject *
-paal_raw_words_write_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
+raw_words_write_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
 {
     if (nargs != 2) {
         PyErr_SetString(PyExc_TypeError, "write_bytes() takes exactly 2 arguments (offset, data)");
         return nullptr;
     }
-    auto *self = reinterpret_cast<PaalRawWords *>(obj);
+    auto *self = reinterpret_cast<RawWords *>(obj);
     Py_ssize_t offset = PyLong_AsSsize_t(args[0]);
     if (offset == -1 && PyErr_Occurred()) {
         return nullptr;
@@ -188,13 +204,13 @@ paal_raw_words_write_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t narg
 
 
 static PyObject *
-paal_raw_words_read_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
+raw_words_read_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
 {
     if (nargs != 2) {
         PyErr_SetString(PyExc_TypeError, "read_bytes() takes exactly 2 arguments (offset, length)");
         return nullptr;
     }
-    auto *self = reinterpret_cast<PaalRawWords *>(obj);
+    auto *self = reinterpret_cast<RawWords *>(obj);
     Py_ssize_t offset = PyLong_AsSsize_t(args[0]);
     if (offset == -1 && PyErr_Occurred()) {
         return nullptr;
@@ -222,11 +238,11 @@ paal_raw_words_read_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t nargs
 
 
 static PyObject *
-paal_raw_words_adopt_clean(PyObject *obj, PyObject *Py_UNUSED(ignored))
+raw_words_adopt_clean(PyObject *obj, PyObject *Py_UNUSED(ignored))
 {
-    auto *self = reinterpret_cast<PaalRawWords *>(obj);
+    auto *self = reinterpret_cast<RawWords *>(obj);
     PyTypeObject *tp = Py_TYPE(obj);
-    auto *out = reinterpret_cast<PaalRawWords *>(tp->tp_alloc(tp, 0));
+    auto *out = reinterpret_cast<RawWords *>(tp->tp_alloc(tp, 0));
     if (out == nullptr) {
         return nullptr;
     }
@@ -238,34 +254,34 @@ paal_raw_words_adopt_clean(PyObject *obj, PyObject *Py_UNUSED(ignored))
 }
 
 
-static PyMethodDef paal_raw_words_methods[] = {
+static PyMethodDef raw_words_methods[] = {
     {
         "write_u64",
-        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_raw_words_write_u64)),
+        py_cfunc(raw_words_write_u64),
         METH_FASTCALL,
         PyDoc_STR("Write a 64-bit word at index."),
     },
     {
         "read_u64",
-        paal_raw_words_read_u64,
+        raw_words_read_u64,
         METH_O,
         PyDoc_STR("Read a 64-bit word at index."),
     },
     {
         "write_bytes",
-        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_raw_words_write_bytes)),
+        py_cfunc(raw_words_write_bytes),
         METH_FASTCALL,
         PyDoc_STR("Copy bytes into the backing buffer at byte offset."),
     },
     {
         "read_bytes",
-        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_raw_words_read_bytes)),
+        py_cfunc(raw_words_read_bytes),
         METH_FASTCALL,
         PyDoc_STR("Read length bytes from the backing buffer starting at byte offset."),
     },
     {
         "adopt_clean",
-        paal_raw_words_adopt_clean,
+        raw_words_adopt_clean,
         METH_NOARGS,
         PyDoc_STR("Transfer ownership of the backing C buffer to a fresh RawWords on the current thread."),
     },
@@ -273,17 +289,17 @@ static PyMethodDef paal_raw_words_methods[] = {
 };
 
 
-static PyGetSetDef paal_raw_words_getsets[] = {
+static PyGetSetDef raw_words_getsets[] = {
     {
         const_cast<char *>("addr"),
-        paal_raw_words_get_addr,
+        raw_words_get_addr,
         nullptr,
         const_cast<char *>("Base address as an integer."),
         nullptr,
     },
     {
         const_cast<char *>("nwords"),
-        paal_raw_words_get_nwords,
+        raw_words_get_nwords,
         nullptr,
         const_cast<char *>("Number of 64-bit words."),
         nullptr,
@@ -292,21 +308,21 @@ static PyGetSetDef paal_raw_words_getsets[] = {
 };
 
 
-static PyType_Slot paal_raw_words_slots[] = {
-    {Py_tp_new, reinterpret_cast<void *>(paal_raw_words_new)},
-    {Py_tp_dealloc, reinterpret_cast<void *>(paal_raw_words_dealloc)},
-    {Py_tp_methods, paal_raw_words_methods},
-    {Py_tp_getset, paal_raw_words_getsets},
+static PyType_Slot raw_words_slots[] = {
+    {Py_tp_new, reinterpret_cast<void *>(raw_words_new)},
+    {Py_tp_dealloc, reinterpret_cast<void *>(raw_words_dealloc)},
+    {Py_tp_methods, raw_words_methods},
+    {Py_tp_getset, raw_words_getsets},
     {0, nullptr},
 };
 
 
-PyType_Spec paal_raw_words_spec = {
+PyType_Spec raw_words_spec = {
     .name = "paal._rt.RawWords",
-    .basicsize = sizeof(PaalRawWords),
+    .basicsize = sizeof(RawWords),
     .itemsize = 0,
     .flags = Py_TPFLAGS_DEFAULT,
-    .slots = paal_raw_words_slots,
+    .slots = raw_words_slots,
 };
 
 
@@ -379,7 +395,7 @@ struct ProfileEntry {
 }  // namespace
 
 
-struct PaalProfileStore {
+struct ProfileStore {
     PyObject_HEAD
     PyMutex lock;
     ProfileEntry *table;
@@ -398,7 +414,7 @@ struct PaalProfileStore {
 
 
 static inline ProfileEntry *
-profile_find_locked(PaalProfileStore *self, uint64_t key)
+profile_find_locked(ProfileStore *self, uint64_t key)
 {
     if (self->table_cap == 0) {
         return nullptr;
@@ -419,7 +435,7 @@ profile_find_locked(PaalProfileStore *self, uint64_t key)
 
 
 static bool
-profile_grow_table_locked(PaalProfileStore *self, uint32_t new_cap)
+profile_grow_table_locked(ProfileStore *self, uint32_t new_cap)
 {
     auto *ntab = static_cast<ProfileEntry *>(std::calloc(new_cap, sizeof(ProfileEntry)));
     if (ntab == nullptr) {
@@ -446,7 +462,7 @@ profile_grow_table_locked(PaalProfileStore *self, uint32_t new_cap)
 
 static uint64_t *
 profile_words_locked(
-    PaalProfileStore *self,
+    ProfileStore *self,
     int pid,
     uint64_t offset,
     uint32_t count,
@@ -514,13 +530,13 @@ profile_words_locked(
 
 
 static PyObject *
-paal_profile_store_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
+profile_store_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
 {
     if (PyTuple_GET_SIZE(args) != 0 || (kwds != nullptr && PyDict_GET_SIZE(kwds) != 0)) {
         PyErr_SetString(PyExc_TypeError, "ProfileStore() takes no arguments");
         return nullptr;
     }
-    auto *self = reinterpret_cast<PaalProfileStore *>(type->tp_alloc(type, 0));
+    auto *self = reinterpret_cast<ProfileStore *>(type->tp_alloc(type, 0));
     if (self == nullptr) {
         return nullptr;
     }
@@ -542,9 +558,9 @@ paal_profile_store_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
 
 
 static void
-paal_profile_store_dealloc(PyObject *obj)
+profile_store_dealloc(PyObject *obj)
 {
-    auto *self = reinterpret_cast<PaalProfileStore *>(obj);
+    auto *self = reinterpret_cast<ProfileStore *>(obj);
     std::free(self->table);
     self->table = nullptr;
     for (uint32_t i = 0; i < self->chunk_len; i++) {
@@ -566,9 +582,9 @@ paal_profile_store_dealloc(PyObject *obj)
 
 
 static PyObject *
-paal_profile_store_has_entries(PyObject *obj, void *closure)
+profile_store_has_entries(PyObject *obj, void *closure)
 {
-    auto *self = reinterpret_cast<PaalProfileStore *>(obj);
+    auto *self = reinterpret_cast<ProfileStore *>(obj);
     PyMutex_Lock(&self->lock);
     bool has = self->entry_count > 0;
     PyMutex_Unlock(&self->lock);
@@ -577,9 +593,9 @@ paal_profile_store_has_entries(PyObject *obj, void *closure)
 
 
 static Py_ssize_t
-paal_profile_store_len(PyObject *obj)
+profile_store_len(PyObject *obj)
 {
-    auto *self = reinterpret_cast<PaalProfileStore *>(obj);
+    auto *self = reinterpret_cast<ProfileStore *>(obj);
     PyMutex_Lock(&self->lock);
     uint64_t total = self->total_words;
     PyMutex_Unlock(&self->lock);
@@ -588,7 +604,7 @@ paal_profile_store_len(PyObject *obj)
 
 
 static PyObject *
-paal_profile_store_words(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
+profile_store_words(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
 {
     if (nargs != 3) {
         PyErr_SetString(PyExc_TypeError, "words() takes exactly 3 arguments (probe, offset, count)");
@@ -621,7 +637,7 @@ paal_profile_store_words(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
         return nullptr;
     }
 
-    auto *self = reinterpret_cast<PaalProfileStore *>(obj);
+    auto *self = reinterpret_cast<ProfileStore *>(obj);
     uint32_t mismatch = 0;
     bool oom = false;
     PyMutex_Lock(&self->lock);
@@ -654,7 +670,7 @@ paal_profile_store_words(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
 
 
 static PyObject *
-paal_profile_store_read(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
+profile_store_read(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
 {
     if (nargs != 2) {
         PyErr_SetString(PyExc_TypeError, "read() takes exactly 2 arguments (probe, offset)");
@@ -681,7 +697,7 @@ paal_profile_store_read(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
         Py_RETURN_NONE;
     }
 
-    auto *self = reinterpret_cast<PaalProfileStore *>(obj);
+    auto *self = reinterpret_cast<ProfileStore *>(obj);
     uint64_t *ptr = nullptr;
     uint32_t n = 0;
     PyMutex_Lock(&self->lock);
@@ -713,7 +729,7 @@ paal_profile_store_read(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
 
 
 static PyObject *
-paal_profile_store_read_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
+profile_store_read_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
 {
     if (nargs != 2) {
         PyErr_SetString(PyExc_TypeError, "read_bytes() takes exactly 2 arguments (probe, offset)");
@@ -740,7 +756,7 @@ paal_profile_store_read_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t n
         Py_RETURN_NONE;
     }
 
-    auto *self = reinterpret_cast<PaalProfileStore *>(obj);
+    auto *self = reinterpret_cast<ProfileStore *>(obj);
     uint64_t *ptr = nullptr;
     uint32_t n = 0;
     PyMutex_Lock(&self->lock);
@@ -767,7 +783,7 @@ paal_profile_store_read_bytes(PyObject *obj, PyObject *const *args, Py_ssize_t n
 
 
 static PyObject *
-paal_profile_store_address_and_count(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
+profile_store_address_and_count(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
 {
     if (nargs != 2) {
         PyErr_SetString(PyExc_TypeError, "address_and_count() takes exactly 2 arguments (probe, offset)");
@@ -794,7 +810,7 @@ paal_profile_store_address_and_count(PyObject *obj, PyObject *const *args, Py_ss
         return Py_BuildValue("(KK)", 0ULL, 0ULL);
     }
 
-    auto *self = reinterpret_cast<PaalProfileStore *>(obj);
+    auto *self = reinterpret_cast<ProfileStore *>(obj);
     uint64_t addr = 0;
     uint32_t n = 0;
     PyMutex_Lock(&self->lock);
@@ -809,7 +825,7 @@ paal_profile_store_address_and_count(PyObject *obj, PyObject *const *args, Py_ss
 
 
 static PyObject *
-paal_profile_store_offsets(PyObject *obj, PyObject *arg)
+profile_store_offsets(PyObject *obj, PyObject *arg)
 {
     if (!PyUnicode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "probe must be str");
@@ -825,7 +841,7 @@ paal_profile_store_offsets(PyObject *obj, PyObject *arg)
         return PyList_New(0);
     }
 
-    auto *self = reinterpret_cast<PaalProfileStore *>(obj);
+    auto *self = reinterpret_cast<ProfileStore *>(obj);
     std::vector<uint64_t> offs;
     PyMutex_Lock(&self->lock);
     for (uint32_t i = 0; i < self->table_cap; i++) {
@@ -854,7 +870,7 @@ paal_profile_store_offsets(PyObject *obj, PyObject *arg)
 
 
 static PyObject *
-paal_profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
+profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
 {
     if (nargs != 3) {
         PyErr_SetString(PyExc_TypeError, "merge_miss() takes exactly 3 arguments (miss_store, probe, offset)");
@@ -885,7 +901,7 @@ paal_profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t n
         Py_RETURN_FALSE;
     }
 
-    auto *miss = reinterpret_cast<PaalProfileStore *>(args[0]);
+    auto *miss = reinterpret_cast<ProfileStore *>(args[0]);
     uint64_t *mptr = nullptr;
     uint32_t mn = 0;
     uint64_t key = (static_cast<uint64_t>(offset) << 8) | static_cast<uint64_t>(pid);
@@ -912,7 +928,7 @@ paal_profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t n
         Py_RETURN_FALSE;
     }
 
-    auto *self = reinterpret_cast<PaalProfileStore *>(obj);
+    auto *self = reinterpret_cast<ProfileStore *>(obj);
     uint32_t mismatch = 0;
     bool oom = false;
     PyMutex_Lock(&self->lock);
@@ -1100,9 +1116,9 @@ paal_profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t n
 
 
 static PyObject *
-paal_profile_store_pin(PyObject *obj, PyObject *arg)
+profile_store_pin(PyObject *obj, PyObject *arg)
 {
-    auto *self = reinterpret_cast<PaalProfileStore *>(obj);
+    auto *self = reinterpret_cast<ProfileStore *>(obj);
     PyMutex_Lock(&self->lock);
     if (self->pins_len == self->pins_cap) {
         Py_ssize_t ncap = self->pins_cap ? self->pins_cap * 2 : 8;
@@ -1121,46 +1137,46 @@ paal_profile_store_pin(PyObject *obj, PyObject *arg)
 }
 
 
-static PyMethodDef paal_profile_store_methods[] = {
+static PyMethodDef profile_store_methods[] = {
     {
         "words",
-        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_words)),
+        py_cfunc(profile_store_words),
         METH_FASTCALL,
         PyDoc_STR("Allocate or return probe words address for (probe, offset, count)."),
     },
     {
         "read",
-        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_read)),
+        py_cfunc(profile_store_read),
         METH_FASTCALL,
         PyDoc_STR("Read probe words as a tuple of ints, or None."),
     },
     {
         "read_bytes",
-        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_read_bytes)),
+        py_cfunc(profile_store_read_bytes),
         METH_FASTCALL,
         PyDoc_STR("Read raw little-endian probe word bytes, or None."),
     },
     {
         "address_and_count",
-         reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_address_and_count)),
+        py_cfunc(profile_store_address_and_count),
         METH_FASTCALL,
         PyDoc_STR("Return (addr, count) for (probe, offset), or (0, 0)."),
     },
     {
         "offsets",
-        paal_profile_store_offsets,
+        profile_store_offsets,
         METH_O,
         PyDoc_STR("Return sorted offsets recorded for probe."),
     },
     {
         "merge_miss",
-        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_merge_miss)),
+        py_cfunc(profile_store_merge_miss),
         METH_FASTCALL,
         PyDoc_STR("Merge cold-path guard-miss observations from miss_store."),
     },
     {
         "pin",
-        paal_profile_store_pin,
+        profile_store_pin,
         METH_O,
         PyDoc_STR("Pin an object alive for this store's lifetime."),
     },
@@ -1168,10 +1184,10 @@ static PyMethodDef paal_profile_store_methods[] = {
 };
 
 
-static PyGetSetDef paal_profile_store_getsets[] = {
+static PyGetSetDef profile_store_getsets[] = {
     {
         const_cast<char *>("has_entries"),
-        paal_profile_store_has_entries,
+        profile_store_has_entries,
         nullptr,
         const_cast<char *>("Whether any probe entries have been allocated."),
         nullptr,
@@ -1180,20 +1196,23 @@ static PyGetSetDef paal_profile_store_getsets[] = {
 };
 
 
-static PyType_Slot paal_profile_store_slots[] = {
-    {Py_tp_new, reinterpret_cast<void *>(paal_profile_store_new)},
-    {Py_tp_dealloc, reinterpret_cast<void *>(paal_profile_store_dealloc)},
-    {Py_tp_methods, paal_profile_store_methods},
-    {Py_tp_getset, paal_profile_store_getsets},
-    {Py_sq_length, reinterpret_cast<void *>(paal_profile_store_len)},
+static PyType_Slot profile_store_slots[] = {
+    {Py_tp_new, reinterpret_cast<void *>(profile_store_new)},
+    {Py_tp_dealloc, reinterpret_cast<void *>(profile_store_dealloc)},
+    {Py_tp_methods, profile_store_methods},
+    {Py_tp_getset, profile_store_getsets},
+    {Py_sq_length, reinterpret_cast<void *>(profile_store_len)},
     {0, nullptr},
 };
 
 
-PyType_Spec paal_profile_store_spec = {
+PyType_Spec profile_store_spec = {
     .name = "paal._rt.ProfileStore",
-    .basicsize = sizeof(PaalProfileStore),
+    .basicsize = sizeof(ProfileStore),
     .itemsize = 0,
     .flags = Py_TPFLAGS_DEFAULT,
-    .slots = paal_profile_store_slots,
+    .slots = profile_store_slots,
 };
+
+
+}  // namespace rt

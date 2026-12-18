@@ -7,8 +7,12 @@
 #include "eval.hh"
 #include "noted_types.hh"
 #include "raii.hh"
+#include "registry.hh"
+#include "rt.hh"
 
 #include "internal/pycore_lock.h"  // PyMutex_LockFlags
+
+namespace rt {
 
 
 // Types noted as they are recorded (docs/63). A feedback word holds a borrowed type pointer - nothing on the recording
@@ -31,40 +35,40 @@
 // that address is noted. (A word still holding a dead type's address is not noted again by a new type that landed on
 // it - the recording code sees the same pointer - and reads back unresolved: a site not specialized, as with any
 // type that is gone.)
-struct PaalNotedType {
+struct NotedType {
     PyObject *strong;  // the type, held until its weak reference is made
     PyObject *weak;    // a weakref.ref to it
     bool immortal;     // never freed: the address is the type
 };
 
-struct PaalNotedTypes {
+struct NotedTypes {
     // never held across anything that can run Python, collect, or stop the world; taken without detaching
     PyMutex mutex = {};
-    std::unordered_map<PyObject *, PaalNotedType> types;
+    std::unordered_map<PyObject *, NotedType> types;
     std::vector<PyObject *> unsettled;  // the addresses whose entry holds a strong reference
     std::vector<PyObject *> garbage;    // dead weak references, for a compile thread to let go of
     size_t sweep_at = 0;                // the size at which entries of dead types are next looked for
 };
 
-static const size_t PAAL_NOTED_TYPES_SWEEP_MIN = 1024;
-static PaalNotedTypes *paal_noted_types = nullptr;  // allocated once, never freed (noted to the very end)
+static const size_t NOTED_TYPES_SWEEP_MIN = 1024;
+static NotedTypes *noted_types = nullptr;  // allocated once, never freed (noted to the very end)
 
 
-static PaalNotedTypes *
-paal_noted_types_get(void)
+static NotedTypes *
+noted_types_get(void)
 {
-    PaalNotedTypes *n = static_cast<PaalNotedTypes *>(_Py_atomic_load_ptr_acquire(&paal_noted_types));
+    NotedTypes *n = static_cast<NotedTypes *>(_Py_atomic_load_ptr_acquire(&noted_types));
     if (n != nullptr) {
         return n;
     }
     static PyMutex once;
     PyMutex_LockFlags(&once, _Py_LOCK_DONT_DETACH);
-    n = static_cast<PaalNotedTypes *>(_Py_atomic_load_ptr_acquire(&paal_noted_types));
+    n = static_cast<NotedTypes *>(_Py_atomic_load_ptr_acquire(&noted_types));
     if (n == nullptr) {
-        n = new (std::nothrow) PaalNotedTypes();
+        n = new (std::nothrow) NotedTypes();
         if (n != nullptr) {
-            n->sweep_at = PAAL_NOTED_TYPES_SWEEP_MIN;
-            _Py_atomic_store_ptr_release(&paal_noted_types, n);
+            n->sweep_at = NOTED_TYPES_SWEEP_MIN;
+            _Py_atomic_store_ptr_release(&noted_types, n);
         }
     }
     PyMutex_Unlock(&once);
@@ -73,18 +77,18 @@ paal_noted_types_get(void)
 
 
 // Called directly by Python `_rt.note_type()` (tests) or via `paal_feedback_note_type` from native Tier-1 probes.
-void
-paal_feedback_note_type_raw(PyObject *tagged)
+static void
+feedback_note_type_raw(PyObject *tagged)
 {
     PyObject *type = reinterpret_cast<PyObject *>(reinterpret_cast<uintptr_t>(tagged) & ~static_cast<uintptr_t>(7));
-    PaalNotedTypes *n = paal_noted_types_get();
+    NotedTypes *n = noted_types_get();
     if (n == nullptr || type == nullptr) {
         return;
     }
     PyMutex_LockFlags(&n->mutex, _Py_LOCK_DONT_DETACH);
     try {
-        auto [it, fresh] = n->types.try_emplace(type, PaalNotedType{nullptr, nullptr, false});
-        PaalNotedType &e = it->second;
+        auto [it, fresh] = n->types.try_emplace(type, NotedType{nullptr, nullptr, false});
+        NotedType &e = it->second;
         bool note = fresh;
         if (!fresh && !e.immortal && e.strong == nullptr) {
             // noted before, and settled: still this type's entry if its weak reference lives (a live object at this
@@ -119,23 +123,24 @@ paal_feedback_note_type_raw(PyObject *tagged)
 // Called by the generated code as it first stores `tagged` - a type, or a class as itself, possibly with a kind in
 // its low bits (docs/43, 52, 53) - into a feedback word. The type is alive: the caller holds the object it is the
 // type of. Skips noting once the session has uninstalled (no compile thread remains to settle strong refs).
-void
-paal_feedback_note_type(PyObject *tagged)
+static void
+feedback_note_type(PyObject *tagged)
 {
-    if (_Py_atomic_load_ptr_acquire(&paal_rt_hot_state) == nullptr) {
+    if (_Py_atomic_load_ptr_acquire(&hot_state) == nullptr) {
         return;
     }
-    paal_feedback_note_type_raw(tagged);
+    feedback_note_type_raw(tagged);
 }
+RT_HELPER("paal_feedback_note_type", feedback_note_type);
 
 
 // A compile thread's part (see above), at rest: each type noted since the last call gets its weak reference and
 // loses the registry's strong one - possibly the last, so outside the mutex - and what the recording threads set
 // aside is let go of. Now and then, the entries of types that have died are dropped.
 void
-paal_noted_types_settle(void)
+noted_types_settle(void)
 {
-    PaalNotedTypes *n = static_cast<PaalNotedTypes *>(_Py_atomic_load_ptr_acquire(&paal_noted_types));
+    NotedTypes *n = static_cast<NotedTypes *>(_Py_atomic_load_ptr_acquire(&noted_types));
     if (n == nullptr) {
         return;
     }
@@ -177,7 +182,7 @@ paal_noted_types_settle(void)
         try {
             release.reserve(n->types.size());
             for (auto it = n->types.begin(); it != n->types.end();) {
-                PaalNotedType &e = it->second;
+                NotedType &e = it->second;
                 bool dead = !e.immortal && e.strong == nullptr;
                 if (dead && e.weak != nullptr) {
                     if (PyWeakref_IsDead(e.weak) == 0) {
@@ -196,7 +201,7 @@ paal_noted_types_settle(void)
             // (no memory to set the references aside in: the dead entries wait for the next sweep)
         }
         size_t twice = n->types.size() * 2;
-        n->sweep_at = twice > PAAL_NOTED_TYPES_SWEEP_MIN ? twice : PAAL_NOTED_TYPES_SWEEP_MIN;
+        n->sweep_at = twice > NOTED_TYPES_SWEEP_MIN ? twice : NOTED_TYPES_SWEEP_MIN;
         PyMutex_Unlock(&n->mutex);
         for (PyObject *o : release) {
             Py_DECREF(o);
@@ -206,10 +211,10 @@ paal_noted_types_settle(void)
 
 
 // The live type noted at `addr`, a new reference - or null, no error set: never noted, or gone.
-PyObject *
-paal_noted_type(uintptr_t addr)
+static PyObject *
+noted_type(uintptr_t addr)
 {
-    PaalNotedTypes *n = static_cast<PaalNotedTypes *>(_Py_atomic_load_ptr_acquire(&paal_noted_types));
+    NotedTypes *n = static_cast<NotedTypes *>(_Py_atomic_load_ptr_acquire(&noted_types));
     if (n == nullptr) {
         return nullptr;
     }
@@ -218,7 +223,7 @@ paal_noted_type(uintptr_t addr)
     PyMutex_LockFlags(&n->mutex, _Py_LOCK_DONT_DETACH);
     auto it = n->types.find(key);
     if (it != n->types.end()) {
-        PaalNotedType &e = it->second;
+        NotedType &e = it->second;
         if (e.immortal) {
             result = Py_NewRef(key);
         } else if (e.strong != nullptr) {
@@ -234,10 +239,10 @@ paal_noted_type(uintptr_t addr)
 
 
 // How many types are noted (entries, dead or alive): observability, and the tests'.
-size_t
-paal_noted_types_count(void)
+static size_t
+noted_types_count(void)
 {
-    PaalNotedTypes *n = static_cast<PaalNotedTypes *>(_Py_atomic_load_ptr_acquire(&paal_noted_types));
+    NotedTypes *n = static_cast<NotedTypes *>(_Py_atomic_load_ptr_acquire(&noted_types));
     if (n == nullptr) {
         return 0;
     }
@@ -246,3 +251,64 @@ paal_noted_types_count(void)
     PyMutex_Unlock(&n->mutex);
     return count;
 }
+
+
+static PyObject *
+py_noted_type(PyObject *module, PyObject *arg)
+{
+    if (get_state(module) == nullptr) {
+        return nullptr;
+    }
+    void *addr = PyLong_AsVoidPtr(arg);
+    if (addr == nullptr && PyErr_Occurred()) {
+        return nullptr;
+    }
+    PyObject *type = noted_type(reinterpret_cast<uintptr_t>(addr));
+    if (type == nullptr) {
+        Py_RETURN_NONE;
+    }
+    return type;
+}
+RT_METHOD(noted_type, py_noted_type, METH_O, nullptr);
+
+
+static PyObject *
+py_note_type(PyObject *module, PyObject *arg)
+{
+    if (get_state(module) == nullptr) {
+        return nullptr;
+    }
+    if (!PyType_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a type");
+        return nullptr;
+    }
+    feedback_note_type_raw(arg);
+    Py_RETURN_NONE;
+}
+RT_METHOD(note_type, py_note_type, METH_O, nullptr);
+
+
+static PyObject *
+py_settle_noted_types(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    if (get_state(module) == nullptr) {
+        return nullptr;
+    }
+    noted_types_settle();
+    Py_RETURN_NONE;
+}
+RT_METHOD(settle_noted_types, py_settle_noted_types, METH_NOARGS, nullptr);
+
+
+static PyObject *
+py_noted_types_count(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    if (get_state(module) == nullptr) {
+        return nullptr;
+    }
+    return PyLong_FromSize_t(noted_types_count());
+}
+RT_METHOD(noted_types_count, py_noted_types_count, METH_NOARGS, nullptr);
+
+
+}  // namespace rt

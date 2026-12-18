@@ -10,172 +10,168 @@
 
 #include "internal/pycore_pyatomic_ft_wrappers.h"
 
-#pragma GCC visibility push(hidden)
+namespace rt {
 
 
 // Every this many deopts of one code, its optimizing recompile is asked for (docs/50): a speculative plan that keeps
 // missing - a cold-path inline body whose "cold" path is the common one - is dropped by that recompile. The runtime
 // compiles at most once for it; a storm from anything else costs nothing further.
-#define PAAL_DEOPT_STORM 64
-#define PAAL_DEOPT_WINDOW_DEFAULT_NS 5000000000LL    // 5 seconds
-#define PAAL_DEOPT_COOLDOWN_NS       30000000000LL   // 30 seconds
-#define PAAL_BACKPRESSURE_QUEUE_SOFT 64
+inline constexpr uint64_t DEOPT_STORM = 64;
+inline constexpr int64_t DEOPT_WINDOW_DEFAULT_NS = 5000000000LL;   // 5 seconds
+inline constexpr int64_t DEOPT_COOLDOWN_NS = 30000000000LL;        // 30 seconds
+inline constexpr Py_ssize_t BACKPRESSURE_QUEUE_SOFT = 64;
 
 
 // _PyCodeObjectExtra (Objects/codeobject.c, private there): co_extra's holder. Transcribed for the pinned build.
-struct PaalCodeObjectExtra {
+struct CodeObjectExtra {
     Py_ssize_t ce_size;
     void *ce_extras[1];
 };
 
 
 enum {
-    PAAL_TIER_UP_IDLE = 0,
-    PAAL_TIER_UP_QUEUED = 1,
-    PAAL_TIER_UP_IN_FLIGHT = 2,
-    PAAL_TIER_UP_REQUEUE = 3,
+    TIER_UP_IDLE = 0,
+    TIER_UP_QUEUED = 1,
+    TIER_UP_IN_FLIGHT = 2,
+    TIER_UP_REQUEUE = 3,
 };
 
 
 // Shared runtime state globals (defined in codestate.cc; hidden visibility for PC-relative access).
-extern PaalRtState *paal_rt_active_states;
-extern uint64_t paal_rt_live_generation;
-extern Py_ssize_t paal_rt_extra_index;
-extern uint64_t paal_rt_generation_counter;
+extern RtState *active_states;
+extern uint64_t live_generation;
+extern Py_ssize_t extra_index;
+extern uint64_t generation_counter;
 
 // Non-zero (`== interp->threads.head`) only when the current interpreter has zero user background threads
-// besides the main thread and zero PAAL compile workers are currently running Python. Checked in paal/llpy
-// inline fast paths alongside `ob_tid == tid && ob_ref_shared == 0 && ob_mutex == 0` to elide per-object
-// LOCK CMPXCHG mutex_trylock/unlock while remaining 100% safe under CPython 3.15t free-threading.
-extern uintptr_t paal_st_head;
-extern uintptr_t paal_st_expected_head;
-extern Py_ssize_t paal_st_worker_count;
+// besides the main thread and zero compile workers are currently running Python. Checked in llpy inline fast paths
+// alongside `ob_tid == tid && ob_ref_shared == 0 && ob_mutex == 0` to elide per-object LOCK CMPXCHG
+// mutex_trylock/unlock while remaining 100% safe under CPython 3.15t free-threading.
+extern uintptr_t st_head;
+extern uintptr_t st_expected_head;
+extern Py_ssize_t st_worker_count;
 
 
 // === Runtime lock ===
 
 
 int
-paal_rt_ensure_lock();
+ensure_lock();
 
 void
-paal_rt_lock_runtime();
+lock_runtime();
 
 void
-paal_rt_unlock_runtime();
-
-namespace paal {
+unlock_runtime();
 
 class RuntimeLockGuard {
 public:
-    RuntimeLockGuard() noexcept { paal_rt_lock_runtime(); }
-    ~RuntimeLockGuard() { paal_rt_unlock_runtime(); }
+    RuntimeLockGuard() noexcept { lock_runtime(); }
+    ~RuntimeLockGuard() { unlock_runtime(); }
     RuntimeLockGuard(const RuntimeLockGuard &) = delete;
     RuntimeLockGuard &operator=(const RuntimeLockGuard &) = delete;
     RuntimeLockGuard(RuntimeLockGuard &&) = delete;
     RuntimeLockGuard &operator=(RuntimeLockGuard &&) = delete;
 };
 
-}  // namespace paal
-
 
 // === Active session lookup & fast-entry registry ===
 
 
-PaalRtState *
-paal_rt_find_active_state(PyInterpreterState *interp);
+RtState *
+find_active_state(PyInterpreterState *interp);
 
 void
-paal_fast_list_link(PaalCodeState *cs);
+fast_list_link(CodeState *cs);
 
 void
-paal_fast_list_unlink(PaalCodeState *cs);
+fast_list_unlink(CodeState *cs);
 
 void
-paal_fast_list_clear_all();
+fast_list_clear_all();
 
 
 // === Per-code co_extra state ===
 
 
 int
-paal_rt_ensure_extra_index();
+ensure_extra_index();
 
-static inline PaalCodeState *
-paal_rt_find_code_state(PaalRtState *Py_UNUSED(state), PyCodeObject *code)
+inline CodeState *
+find_code_state(RtState *Py_UNUSED(state), PyCodeObject *code)
 {
     // PyUnstable_Code_GetExtra, inlined (docs/43): this runs on every frame entry, and the exported function is a call
     // plus a type check of what is always a code object here. Lock-free reads pairing with SetExtra's release stores.
-    Py_ssize_t index = paal_rt_extra_index;
+    Py_ssize_t index = extra_index;
     if (index < 0) {
         return nullptr;
     }
-    PaalCodeObjectExtra *extra = static_cast<PaalCodeObjectExtra *>(FT_ATOMIC_LOAD_PTR_ACQUIRE(code->co_extra));
+    CodeObjectExtra *extra = static_cast<CodeObjectExtra *>(FT_ATOMIC_LOAD_PTR_ACQUIRE(code->co_extra));
     if (extra == nullptr || index >= extra->ce_size) {
         return nullptr;
     }
-    return static_cast<PaalCodeState *>(FT_ATOMIC_LOAD_PTR_ACQUIRE(extra->ce_extras[index]));
+    return static_cast<CodeState *>(FT_ATOMIC_LOAD_PTR_ACQUIRE(extra->ce_extras[index]));
 }
 
 void
-paal_cs_refresh_fast(PaalCodeState *cs);
+cs_refresh_fast(CodeState *cs);
 
-PaalCodeState *
-paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code);
-
-void
-paal_cs_detach_for_recompile_locked(PaalCodeState *cs, bool for_storm = false);
+CodeState *
+get_or_create_code_state(RtState *state, PyCodeObject *code);
 
 void
-paal_cs_restore_detached_locked(PaalCodeState *cs);
+cs_detach_for_recompile_locked(CodeState *cs, bool for_storm = false);
 
 void
-paal_cs_note_deopt_site(PaalCodeState *code_state, uint32_t off);
+cs_restore_detached_locked(CodeState *cs);
+
+void
+cs_note_deopt_site(CodeState *code_state, uint32_t off);
 
 const char *
-paal_rt_code_status_name(PaalCodeStatus status);
+code_status_name(CodeStatus status);
 
-static inline bool
-paal_rt_is_deopt_storm(uint64_t delta, uint32_t backoff_shift = 0)
+inline bool
+is_deopt_storm(uint64_t delta, uint32_t backoff_shift = 0)
 {
     if (delta == 0) {
         return false;
     }
     if (backoff_shift > 0) {
-        uint64_t stride = static_cast<uint64_t>(PAAL_DEOPT_STORM) << backoff_shift;
+        uint64_t stride = DEOPT_STORM << backoff_shift;
         return (delta % stride) == 0;
     }
     return (
-        (delta % PAAL_DEOPT_STORM == 0) ||
+        (delta % DEOPT_STORM == 0) ||
         delta == 24 ||
-        delta == (PAAL_DEOPT_STORM / 2) ||
-        delta == (PAAL_DEOPT_STORM * 3 / 4)
+        delta == (DEOPT_STORM / 2) ||
+        delta == (DEOPT_STORM * 3 / 4)
     );
 }
 
-// Lock-free access to the code-state fields the hook reads (see PaalCodeState in rt.hh).
-static inline int
-paal_cs_status(PaalCodeState *cs)
+// Lock-free access to the code-state fields the hook reads (see CodeState in rt.hh).
+inline int
+cs_status(CodeState *cs)
 {
     return _Py_atomic_load_int_acquire(&cs->status);
 }
 
-static inline void
-paal_cs_set_status(PaalCodeState *cs, int status)
+inline void
+cs_set_status(CodeState *cs, int status)
 {
     _Py_atomic_store_int_release(&cs->status, status);
 }
 
 // COUNTING -> QUEUED (or any from -> to), claimed by exactly one caller; returns whether this caller won.
-static inline bool
-paal_cs_claim_status(PaalCodeState *cs, int from, int to)
+inline bool
+cs_claim_status(CodeState *cs, int from, int to)
 {
     int expected = from;
     return _Py_atomic_compare_exchange_int(&cs->status, &expected, to) != 0;
 }
 
-static inline uint64_t
-paal_cs_bump(uint64_t *field)
+inline uint64_t
+cs_bump(uint64_t *field)
 {
     // an approximate counter: a relaxed load + store, not a locked RMW, so a hot function shared by threads costs no
     // atomic read-modify-write per call (lost updates under contention only delay tier-up policy a little)
@@ -188,54 +184,54 @@ paal_cs_bump(uint64_t *field)
 // === Compile & tier-up queues ===
 
 
-PaalRequestOrigin
-paal_rt_origin_of_frame(_PyInterpreterFrame *frame);
+RequestOrigin
+origin_of_frame(_PyInterpreterFrame *frame);
 
 void
-paal_rt_origin_clear(PaalRequestOrigin *origin);
+origin_clear(RequestOrigin *origin);
 
 int
-paal_rt_queue_traverse(PaalCodeQueue *q, visitproc visit, void *arg);
+queue_traverse(CodeQueue *q, visitproc visit, void *arg);
 
 int
-paal_rt_parse_self_prefixes(PyObject *prefixes_obj, void **out);
+parse_self_prefixes(PyObject *prefixes_obj, void **out);
 
 void *
-paal_rt_swap_self_prefixes_locked(PaalRtState *state, void *prefixes);
+swap_self_prefixes_locked(RtState *state, void *prefixes);
 
 void
-paal_rt_free_self_prefixes(void *prefixes);
+free_self_prefixes(void *prefixes);
 
 bool
-paal_cs_is_self_eligible_locked(PaalRtState *state, PaalCodeState *cs, PyCodeObject *code);
+cs_is_self_eligible_locked(RtState *state, CodeState *cs, PyCodeObject *code);
 
 bool
-paal_cs_is_self_eligible(PaalRtState *state, PaalCodeState *cs, PyCodeObject *code);
+cs_is_self_eligible(RtState *state, CodeState *cs, PyCodeObject *code);
 
 int
-paal_rt_enqueue_code_locked(
-    PaalRtState *state,
-    PaalCodeState *code_state,
+enqueue_code_locked(
+    RtState *state,
+    CodeState *code_state,
     PyCodeObject *code,
     bool tier_up,
-    PaalRequestOrigin *origin,
+    RequestOrigin *origin,
     bool requeue_if_in_flight = false,
     bool is_self = false
 );
 
-PaalCompileRequest
-paal_rt_take_compile_request_locked(PaalRtState *state, bool mark_in_flight = false, bool *was_tier_up = nullptr);
+CompileRequest
+take_compile_request_locked(RtState *state, bool mark_in_flight = false, bool *was_tier_up = nullptr);
 
 void
-paal_rt_detach_compile_queues(PaalRtState *state, PaalCodeQueue detached[4]);
+detach_compile_queues(RtState *state, CodeQueue detached[4]);
 
 void
-paal_rt_release_detached_queues(PaalCodeQueue detached[4]);
+release_detached_queues(CodeQueue detached[4]);
 
 void
-paal_rt_enqueue_claimed(
-    PaalRtState *state,
-    PaalCodeState *code_state,
+enqueue_claimed(
+    RtState *state,
+    CodeState *code_state,
     PyCodeObject *code,
     int revert_status,
     bool tier_up,
@@ -248,23 +244,14 @@ paal_rt_enqueue_claimed(
 );
 
 void
-paal_rt_note_deopt(
+note_deopt(
     PyThreadState *tstate,
-    PaalRtState *state,
-    PaalCodeState *code_state,
+    RtState *state,
+    CodeState *code_state,
     PyCodeObject *code,
     _PyInterpreterFrame *frame,
     uint32_t offset
 );
 
 
-// === Single-threaded fast-path head (Python API) ===
-
-
-PyObject *
-paal_rt_refresh_st_head(PyObject *Py_UNUSED(module), PyObject *arg);
-
-PyObject *
-paal_rt_set_workers_busy(PyObject *Py_UNUSED(module), PyObject *arg);
-
-#pragma GCC visibility pop
+}  // namespace rt

@@ -2,6 +2,7 @@
 
 #include "arena.hh"
 
+#include "registry.hh"
 #include "rt.hh"
 #include "structs.hh"
 
@@ -18,9 +19,11 @@
 #include <thread>
 #include <vector>
 
+namespace rt {
 
-uintptr_t g_paal_arena_cage_base = 0;
-size_t g_paal_arena_cage_size = 0;
+
+uintptr_t g_arena_cage_base = 0;
+size_t g_arena_cage_size = 0;
 
 
 namespace {
@@ -28,7 +31,7 @@ namespace {
 static constexpr uint32_t kSlabSealed = 1u;
 static constexpr uint32_t kPerThreadReadyCap = 512;     // 32 MiB warm slabs per active thread (0 RSS on exit/reclaim)
 static constexpr uint32_t kMaxOpenSlabsPerArena = 32;   // 2 MiB max unsealed slabs per streaming Arena
-static constexpr size_t kBitmapWords = PAAL_ARENA_MAX_SLABS / 64;
+static constexpr size_t kBitmapWords = ARENA_MAX_SLABS / 64;
 
 static std::once_flag g_cage_init_once;
 static PyMutex g_cage_mutex = {0};
@@ -43,12 +46,12 @@ static uint64_t g_total_slabs_reused = 0;
 static uint64_t g_total_slabs_madvise = 0;
 
 // Global quarantine FIFO for slabs retired by exiting threads or remote threads.
-static PaalArenaSlab *g_global_quarantine_head = nullptr;
-static PaalArenaSlab *g_global_quarantine_tail = nullptr;
+static ArenaSlab *g_global_quarantine_head = nullptr;
+static ArenaSlab *g_global_quarantine_tail = nullptr;
 static uint32_t g_global_quarantine_count = 0;
 
-struct PaalArenaTls;
-static PaalArenaTls *g_live_tls_head = nullptr;
+struct ArenaTls;
+static ArenaTls *g_live_tls_head = nullptr;
 
 
 static inline size_t
@@ -57,20 +60,20 @@ align_obj_size(Py_ssize_t basicsize)
     size_t sz = static_cast<size_t>(basicsize);
 #ifdef _Py_ADDRESS_SANITIZER
     // Reserve at least one 16-byte poisoned right redzone after every arena object.
-    return (sz + PAAL_ARENA_OBJ_ALIGN + PAAL_ARENA_OBJ_ALIGN - 1) & ~(PAAL_ARENA_OBJ_ALIGN - 1);
+    return (sz + ARENA_OBJ_ALIGN + ARENA_OBJ_ALIGN - 1) & ~(ARENA_OBJ_ALIGN - 1);
 #else
-    return (sz + PAAL_ARENA_OBJ_ALIGN - 1) & ~(PAAL_ARENA_OBJ_ALIGN - 1);
+    return (sz + ARENA_OBJ_ALIGN - 1) & ~(ARENA_OBJ_ALIGN - 1);
 #endif
 }
 
 
 static inline void
-asan_poison_slab_payload(PaalArenaSlab *slab)
+asan_poison_slab_payload(ArenaSlab *slab)
 {
 #ifdef _Py_ADDRESS_SANITIZER
     __asan_poison_memory_region(
-        reinterpret_cast<char *>(slab) + PAAL_ARENA_HEADER_SIZE,
-        PAAL_ARENA_SLAB_SIZE - PAAL_ARENA_HEADER_SIZE
+        reinterpret_cast<char *>(slab) + ARENA_HEADER_SIZE,
+        ARENA_SLAB_SIZE - ARENA_HEADER_SIZE
     );
 #else
     (void)slab;
@@ -78,10 +81,10 @@ asan_poison_slab_payload(PaalArenaSlab *slab)
 }
 
 
-static inline PaalArenaSlab *
+static inline ArenaSlab *
 slab_from_ptr(void *p)
 {
-    return reinterpret_cast<PaalArenaSlab *>(reinterpret_cast<uintptr_t>(p) & PAAL_ARENA_SLAB_MASK);
+    return reinterpret_cast<ArenaSlab *>(reinterpret_cast<uintptr_t>(p) & ARENA_SLAB_MASK);
 }
 
 
@@ -174,13 +177,13 @@ qsbr_advance_goal(PyThreadState *ts)
 
 
 static inline void
-release_slab_pages(PaalArenaSlab *slab)
+release_slab_pages(ArenaSlab *slab)
 {
     // Release physical backing pages back to the OS while keeping the slab's RW protection & VA reservation intact.
 #if defined(__APPLE__) && defined(MADV_FREE)
-    (void)madvise(slab, PAAL_ARENA_SLAB_SIZE, MADV_FREE);
+    (void)madvise(slab, ARENA_SLAB_SIZE, MADV_FREE);
 #elif defined(MADV_DONTNEED)
-    (void)madvise(slab, PAAL_ARENA_SLAB_SIZE, MADV_DONTNEED);
+    (void)madvise(slab, ARENA_SLAB_SIZE, MADV_DONTNEED);
 #else
     (void)slab;
 #endif
@@ -189,7 +192,7 @@ release_slab_pages(PaalArenaSlab *slab)
 
 // Must be called with `g_cage_mutex` held! Releases a QSBR-safe slab back to the global cage bitmap.
 static void
-return_slab_to_cage_locked(PaalArenaSlab *slab, uint32_t idx)
+return_slab_to_cage_locked(ArenaSlab *slab, uint32_t idx)
 {
     size_t word = idx >> 6;
     uint64_t bit = uint64_t(1) << (idx & 63);
@@ -206,7 +209,7 @@ return_slab_to_cage_locked(PaalArenaSlab *slab, uint32_t idx)
 
 
 static void
-return_slab_to_cage(PaalArenaSlab *slab)
+return_slab_to_cage(ArenaSlab *slab)
 {
     uint32_t idx = slab->slab_idx;
     asan_poison_slab_payload(slab);
@@ -217,33 +220,33 @@ return_slab_to_cage(PaalArenaSlab *slab)
 }
 
 
-static void seal_slab_on_owner(PaalArenaSlab *slab, PaalArenaTls *tls);
+static void seal_slab_on_owner(ArenaSlab *slab, ArenaTls *tls);
 
 
-struct PaalArenaTls {
+struct ArenaTls {
     uintptr_t tid = 0;
     bool registered = false;
     bool destroyed = false;
 
-    PaalArenaSlab *ready_head = nullptr;
+    ArenaSlab *ready_head = nullptr;
     uint32_t ready_count = 0;
 
-    PaalArenaSlab *quarantine_head = nullptr;
-    PaalArenaSlab *quarantine_tail = nullptr;
+    ArenaSlab *quarantine_head = nullptr;
+    ArenaSlab *quarantine_tail = nullptr;
     uint32_t quarantine_count = 0;
 
     // Protected by `g_cage_mutex`: slabs whose unclosed Arena died on another thread.
-    PaalArenaSlab *foreign_closed = nullptr;
+    ArenaSlab *foreign_closed = nullptr;
 
     // Doubly-linked in `g_live_tls_head` under `g_cage_mutex`.
-    PaalArenaTls *tls_prev = nullptr;
-    PaalArenaTls *tls_next = nullptr;
+    ArenaTls *tls_prev = nullptr;
+    ArenaTls *tls_next = nullptr;
 
-    PaalArenaTls() = default;
-    PaalArenaTls(const PaalArenaTls &) = delete;
-    PaalArenaTls &operator=(const PaalArenaTls &) = delete;
-    PaalArenaTls(PaalArenaTls &&) = delete;
-    PaalArenaTls &operator=(PaalArenaTls &&) = delete;
+    ArenaTls() = default;
+    ArenaTls(const ArenaTls &) = delete;
+    ArenaTls &operator=(const ArenaTls &) = delete;
+    ArenaTls(ArenaTls &&) = delete;
+    ArenaTls &operator=(ArenaTls &&) = delete;
 
     void ensure_registered(uintptr_t cur_tid)
     {
@@ -262,10 +265,10 @@ struct PaalArenaTls {
         PyMutex_Unlock(&g_cage_mutex);
     }
 
-    ~PaalArenaTls()
+    ~ArenaTls()
     {
         destroyed = true;
-        PaalArenaSlab *fc = nullptr;
+        ArenaSlab *fc = nullptr;
         if (registered) {
             PyMutex_Lock(&g_cage_mutex);
             if (tls_prev != nullptr) {
@@ -286,7 +289,7 @@ struct PaalArenaTls {
 
         // Seal any foreign-closed slabs that belonged to this thread (now that no other thread can run on our tid).
         while (fc != nullptr) {
-            PaalArenaSlab *nxt = fc->fc_next;
+            ArenaSlab *nxt = fc->fc_next;
             fc->fc_next = nullptr;
             if ((fc->flags & kSlabSealed) == 0) {
                 seal_slab_on_owner(fc, nullptr);
@@ -296,7 +299,7 @@ struct PaalArenaTls {
 
         // Return all warm ready slabs to the global cage.
         while (ready_head != nullptr) {
-            PaalArenaSlab *s = ready_head;
+            ArenaSlab *s = ready_head;
             ready_head = s->next;
             s->next = nullptr;
             return_slab_to_cage(s);
@@ -321,11 +324,11 @@ struct PaalArenaTls {
     }
 };
 
-static thread_local PaalArenaTls g_arena_tls;
+static thread_local ArenaTls g_arena_tls;
 
 
 static void
-push_global_quarantine(PaalArenaSlab *slab)
+push_global_quarantine(ArenaSlab *slab)
 {
     slab->next = nullptr;
     PyMutex_Lock(&g_cage_mutex);
@@ -341,7 +344,7 @@ push_global_quarantine(PaalArenaSlab *slab)
 
 
 static void
-push_tls_ready_or_release(PaalArenaSlab *slab, PaalArenaTls *tls)
+push_tls_ready_or_release(ArenaSlab *slab, ArenaTls *tls)
 {
     asan_poison_slab_payload(slab);
     if (tls != nullptr && !tls->destroyed && tls->ready_count < kPerThreadReadyCap) {
@@ -355,7 +358,7 @@ push_tls_ready_or_release(PaalArenaSlab *slab, PaalArenaTls *tls)
 
 
 static void
-retire_dead_slab(PaalArenaSlab *slab, PaalArenaTls *tls)
+retire_dead_slab(ArenaSlab *slab, ArenaTls *tls)
 {
     slab->next = nullptr;
     PyThreadState *ts = PyThreadState_GetUnchecked();
@@ -390,7 +393,7 @@ retire_dead_slab(PaalArenaSlab *slab, PaalArenaTls *tls)
 
 
 static void
-drain_tls_quarantine(PaalArenaTls *tls, bool force_poll)
+drain_tls_quarantine(ArenaTls *tls, bool force_poll)
 {
     if (tls == nullptr || tls->destroyed || tls->quarantine_head == nullptr) {
         return;
@@ -399,7 +402,7 @@ drain_tls_quarantine(PaalArenaTls *tls, bool force_poll)
     struct _qsbr_thread_state *qsbr = current_qsbr(ts);
     bool polled = false;
     while (tls->quarantine_head != nullptr) {
-        PaalArenaSlab *s = tls->quarantine_head;
+        ArenaSlab *s = tls->quarantine_head;
         bool ok = qsbr_goal_reached_fast(qsbr, s->qsbr_goal);
         if (!ok && force_poll && !polled) {
             polled = true;
@@ -421,7 +424,7 @@ drain_tls_quarantine(PaalArenaTls *tls, bool force_poll)
 
 
 static void
-drain_foreign_closed(PaalArenaTls *tls)
+drain_foreign_closed(ArenaTls *tls)
 {
     if (tls == nullptr || tls->destroyed || !tls->registered) {
         return;
@@ -431,11 +434,11 @@ drain_foreign_closed(PaalArenaTls *tls)
         return;
     }
     PyMutex_Lock(&g_cage_mutex);
-    PaalArenaSlab *fc = __atomic_load_n(&tls->foreign_closed, __ATOMIC_ACQUIRE);
+    ArenaSlab *fc = __atomic_load_n(&tls->foreign_closed, __ATOMIC_ACQUIRE);
     __atomic_store_n(&tls->foreign_closed, nullptr, __ATOMIC_RELEASE);
     PyMutex_Unlock(&g_cage_mutex);
     while (fc != nullptr) {
-        PaalArenaSlab *nxt = fc->fc_next;
+        ArenaSlab *nxt = fc->fc_next;
         fc->fc_next = nullptr;
         if ((fc->flags & kSlabSealed) == 0) {
             seal_slab_on_owner(fc, tls);
@@ -446,7 +449,7 @@ drain_foreign_closed(PaalArenaTls *tls)
 
 
 static bool
-seal_slab_on_owner_collect(PaalArenaSlab *slab)
+seal_slab_on_owner_collect(ArenaSlab *slab)
 {
     if ((slab->flags & kSlabSealed) != 0) {
         return false;
@@ -466,7 +469,7 @@ seal_slab_on_owner_collect(PaalArenaSlab *slab)
 
 
 static void
-seal_slab_on_owner(PaalArenaSlab *slab, PaalArenaTls *tls)
+seal_slab_on_owner(ArenaSlab *slab, ArenaTls *tls)
 {
     if (seal_slab_on_owner_collect(slab)) {
         retire_dead_slab(slab, tls);
@@ -474,13 +477,13 @@ seal_slab_on_owner(PaalArenaSlab *slab, PaalArenaTls *tls)
 }
 
 
-static PaalArenaSlab *
+static ArenaSlab *
 drain_global_quarantine_for_slab(bool want_slab, bool force_poll)
 {
     PyThreadState *ts = PyThreadState_GetUnchecked();
     struct _qsbr_thread_state *qsbr = current_qsbr(ts);
-    PaalArenaSlab *stolen = nullptr;
-    PaalArenaSlab *to_release = nullptr;
+    ArenaSlab *stolen = nullptr;
+    ArenaSlab *to_release = nullptr;
 
     PyMutex_Lock(&g_cage_mutex);
     if (g_global_quarantine_head != nullptr) {
@@ -490,7 +493,7 @@ drain_global_quarantine_for_slab(bool want_slab, bool force_poll)
         bool has_stamped = false;
         uint64_t need_poll_goal = 0;
         bool need_poll = false;
-        for (PaalArenaSlab *s = g_global_quarantine_head; s != nullptr; s = s->next) {
+        for (ArenaSlab *s = g_global_quarantine_head; s != nullptr; s = s->next) {
             if (s->qsbr_goal == UINT64_MAX) {
                 if (!has_stamped) {
                     // Use raw QSBR advance here so we never nest interpreters.mutex under g_cage_mutex.
@@ -515,10 +518,10 @@ drain_global_quarantine_for_slab(bool want_slab, bool force_poll)
         }
 
         // Second pass: unlink every slab whose QSBR goal is now satisfied (do not stop on an out-of-order head).
-        PaalArenaSlab *prev = nullptr;
-        PaalArenaSlab *cur = g_global_quarantine_head;
+        ArenaSlab *prev = nullptr;
+        ArenaSlab *cur = g_global_quarantine_head;
         while (cur != nullptr) {
-            PaalArenaSlab *nxt = cur->next;
+            ArenaSlab *nxt = cur->next;
             if (cur->qsbr_goal != UINT64_MAX && qsbr_goal_reached_fast(qsbr, cur->qsbr_goal)) {
                 if (prev != nullptr) {
                     prev->next = nxt;
@@ -547,7 +550,7 @@ drain_global_quarantine_for_slab(bool want_slab, bool force_poll)
     PyMutex_Unlock(&g_cage_mutex);
 
     while (to_release != nullptr) {
-        PaalArenaSlab *s = to_release;
+        ArenaSlab *s = to_release;
         to_release = s->next;
         s->next = nullptr;
         return_slab_to_cage(s);
@@ -556,10 +559,10 @@ drain_global_quarantine_for_slab(bool want_slab, bool force_poll)
 }
 
 
-static PaalArenaSlab *
-acquire_slab(PaalArenaTls *tls, uintptr_t tid)
+static ArenaSlab *
+acquire_slab(ArenaTls *tls, uintptr_t tid)
 {
-    if (g_paal_arena_cage_size == 0) {
+    if (g_arena_cage_size == 0) {
         return nullptr;
     }
 
@@ -571,11 +574,11 @@ acquire_slab(PaalArenaTls *tls, uintptr_t tid)
             drain_tls_quarantine(tls, true);
         }
         if (tls->ready_head != nullptr) {
-            PaalArenaSlab *s = tls->ready_head;
+            ArenaSlab *s = tls->ready_head;
             tls->ready_head = s->next;
             --tls->ready_count;
             __atomic_fetch_add(&g_total_slabs_reused, uint64_t(1), __ATOMIC_RELAXED);
-            s->magic = PAAL_ARENA_SLAB_MAGIC;
+            s->magic = ARENA_SLAB_MAGIC;
             __atomic_store_n(&s->owner_tid, tid, __ATOMIC_RELEASE);
             s->local_live = 1;
             __atomic_store_n(&s->shared_live, int64_t(0), __ATOMIC_RELAXED);
@@ -590,10 +593,10 @@ acquire_slab(PaalArenaTls *tls, uintptr_t tid)
 
     // 2. Try reclaiming a ready slab from global quarantine before claiming fresh VA.
     if (__atomic_load_n(&g_global_quarantine_count, __ATOMIC_RELAXED) > 0) {
-        PaalArenaSlab *s = drain_global_quarantine_for_slab(true, true);
+        ArenaSlab *s = drain_global_quarantine_for_slab(true, true);
         if (s != nullptr) {
             asan_poison_slab_payload(s);
-            s->magic = PAAL_ARENA_SLAB_MAGIC;
+            s->magic = ARENA_SLAB_MAGIC;
             __atomic_store_n(&s->owner_tid, tid, __ATOMIC_RELEASE);
             s->local_live = 1;
             __atomic_store_n(&s->shared_live, int64_t(0), __ATOMIC_RELAXED);
@@ -633,9 +636,9 @@ acquire_slab(PaalArenaTls *tls, uintptr_t tid)
         return nullptr;  // Cage exhausted -> caller falls back to PyType_GenericAlloc!
     }
 
-    auto *s = reinterpret_cast<PaalArenaSlab *>(g_paal_arena_cage_base + static_cast<size_t>(idx) * PAAL_ARENA_SLAB_SIZE);
+    auto *s = reinterpret_cast<ArenaSlab *>(g_arena_cage_base + static_cast<size_t>(idx) * ARENA_SLAB_SIZE);
     if (need_mprotect) {
-        if (mprotect(s, PAAL_ARENA_SLAB_SIZE, PROT_READ | PROT_WRITE) != 0) {
+        if (mprotect(s, ARENA_SLAB_SIZE, PROT_READ | PROT_WRITE) != 0) {
             PyMutex_Lock(&g_cage_mutex);
             size_t w = idx >> 6;
             uint64_t mask = uint64_t(1) << (idx & 63);
@@ -652,7 +655,7 @@ acquire_slab(PaalArenaTls *tls, uintptr_t tid)
     }
 
     asan_poison_slab_payload(s);
-    s->magic = PAAL_ARENA_SLAB_MAGIC;
+    s->magic = ARENA_SLAB_MAGIC;
     __atomic_store_n(&s->owner_tid, tid, __ATOMIC_RELEASE);
     s->local_live = 1;
     s->slab_idx = idx;
@@ -682,13 +685,13 @@ init_arena_object(void *mem, PyTypeObject *cls, size_t basicsize)
 
 
 static void
-arena_close_impl(PaalArenaObject *arena, bool from_dealloc)
+arena_close_impl(ArenaObject *arena, bool from_dealloc)
 {
     if (arena->closed) {
         return;
     }
     uintptr_t cur_tid = _Py_ThreadId();
-    PaalArenaSlab *slabs = arena->slabs;
+    ArenaSlab *slabs = arena->slabs;
     arena->cursor = nullptr;
     arena->limit = nullptr;
     arena->cur_slab = nullptr;
@@ -701,12 +704,12 @@ arena_close_impl(PaalArenaObject *arena, bool from_dealloc)
     }
 
     if (cur_tid == arena->owner_tid) [[likely]] {
-        PaalArenaTls *tls = &g_arena_tls;
-        PaalArenaSlab *dead_head = nullptr;
-        PaalArenaSlab *dead_tail = nullptr;
+        ArenaTls *tls = &g_arena_tls;
+        ArenaSlab *dead_head = nullptr;
+        ArenaSlab *dead_tail = nullptr;
         uint32_t dead_count = 0;
         while (slabs != nullptr) {
-            PaalArenaSlab *nxt = slabs->next;
+            ArenaSlab *nxt = slabs->next;
             slabs->next = nullptr;
             if (seal_slab_on_owner_collect(slabs)) {
                 if (dead_tail != nullptr) {
@@ -722,7 +725,7 @@ arena_close_impl(PaalArenaObject *arena, bool from_dealloc)
         if (dead_head != nullptr) {
             PyThreadState *ts = PyThreadState_GetUnchecked();
             if (ts == nullptr) {
-                for (PaalArenaSlab *s = dead_head; s != nullptr; s = s->next) {
+                for (ArenaSlab *s = dead_head; s != nullptr; s = s->next) {
                     s->qsbr_goal = UINT64_MAX;
                 }
                 PyMutex_Lock(&g_cage_mutex);
@@ -738,14 +741,14 @@ arena_close_impl(PaalArenaObject *arena, bool from_dealloc)
                 uint64_t goal = qsbr_advance_goal(ts);
                 if (goal == 0) {
                     while (dead_head != nullptr) {
-                        PaalArenaSlab *nxt = dead_head->next;
+                        ArenaSlab *nxt = dead_head->next;
                         dead_head->next = nullptr;
                         dead_head->qsbr_goal = 0;
                         push_tls_ready_or_release(dead_head, tls);
                         dead_head = nxt;
                     }
                 } else if (!tls->destroyed) {
-                    for (PaalArenaSlab *s = dead_head; s != nullptr; s = s->next) {
+                    for (ArenaSlab *s = dead_head; s != nullptr; s = s->next) {
                         s->qsbr_goal = goal;
                     }
                     if (tls->quarantine_tail != nullptr) {
@@ -756,7 +759,7 @@ arena_close_impl(PaalArenaObject *arena, bool from_dealloc)
                     tls->quarantine_tail = dead_tail;
                     tls->quarantine_count += dead_count;
                 } else {
-                    for (PaalArenaSlab *s = dead_head; s != nullptr; s = s->next) {
+                    for (ArenaSlab *s = dead_head; s != nullptr; s = s->next) {
                         s->qsbr_goal = goal;
                     }
                     PyMutex_Lock(&g_cage_mutex);
@@ -780,8 +783,8 @@ arena_close_impl(PaalArenaObject *arena, bool from_dealloc)
     // Cross-thread teardown (from_dealloc only; explicit close() rejects foreign threads before calling here).
     (void)from_dealloc;
     PyMutex_Lock(&g_cage_mutex);
-    PaalArenaTls *owner_tls = nullptr;
-    for (PaalArenaTls *t = g_live_tls_head; t != nullptr; t = t->tls_next) {
+    ArenaTls *owner_tls = nullptr;
+    for (ArenaTls *t = g_live_tls_head; t != nullptr; t = t->tls_next) {
         if (t->tid == arena->owner_tid) {
             owner_tls = t;
             break;
@@ -789,7 +792,7 @@ arena_close_impl(PaalArenaObject *arena, bool from_dealloc)
     }
     if (owner_tls != nullptr) {
         while (slabs != nullptr) {
-            PaalArenaSlab *nxt = slabs->next;
+            ArenaSlab *nxt = slabs->next;
             slabs->next = nullptr;
             slabs->fc_next = __atomic_load_n(&owner_tls->foreign_closed, __ATOMIC_RELAXED);
             __atomic_store_n(&owner_tls->foreign_closed, slabs, __ATOMIC_RELEASE);
@@ -803,7 +806,7 @@ arena_close_impl(PaalArenaObject *arena, bool from_dealloc)
 
     // Owner thread has already exited and finished ~PaalArenaTls(), so nobody can touch local_live anymore.
     while (slabs != nullptr) {
-        PaalArenaSlab *nxt = slabs->next;
+        ArenaSlab *nxt = slabs->next;
         slabs->next = nullptr;
         seal_slab_on_owner(slabs, nullptr);
         slabs = nxt;
@@ -815,13 +818,13 @@ arena_close_impl(PaalArenaObject *arena, bool from_dealloc)
 
 
 static PyObject *
-paal_arena_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
+arena_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
 {
     if ((args != nullptr && PyTuple_GET_SIZE(args) != 0) || (kwds != nullptr && PyDict_GET_SIZE(kwds) != 0)) {
         PyErr_SetString(PyExc_TypeError, "Arena() takes no arguments");
         return nullptr;
     }
-    auto *self = reinterpret_cast<PaalArenaObject *>(type->tp_alloc(type, 0));
+    auto *self = reinterpret_cast<ArenaObject *>(type->tp_alloc(type, 0));
     if (self == nullptr) {
         return nullptr;
     }
@@ -841,9 +844,9 @@ paal_arena_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
 
 
 static void
-paal_arena_dealloc(PyObject *self_obj)
+arena_dealloc(PyObject *self_obj)
 {
-    auto *self = reinterpret_cast<PaalArenaObject *>(self_obj);
+    auto *self = reinterpret_cast<ArenaObject *>(self_obj);
     arena_close_impl(self, true);
     PyTypeObject *tp = Py_TYPE(self_obj);
     tp->tp_free(self_obj);
@@ -852,9 +855,9 @@ paal_arena_dealloc(PyObject *self_obj)
 
 
 static PyObject *
-paal_arena_close(PyObject *self_obj, PyObject *Py_UNUSED(ignored))
+arena_close(PyObject *self_obj, PyObject *Py_UNUSED(ignored))
 {
-    auto *self = reinterpret_cast<PaalArenaObject *>(self_obj);
+    auto *self = reinterpret_cast<ArenaObject *>(self_obj);
     if (self->closed) {
         Py_RETURN_NONE;
     }
@@ -868,9 +871,9 @@ paal_arena_close(PyObject *self_obj, PyObject *Py_UNUSED(ignored))
 
 
 static PyObject *
-paal_arena_enter(PyObject *self_obj, PyObject *Py_UNUSED(ignored))
+arena_enter(PyObject *self_obj, PyObject *Py_UNUSED(ignored))
 {
-    auto *self = reinterpret_cast<PaalArenaObject *>(self_obj);
+    auto *self = reinterpret_cast<ArenaObject *>(self_obj);
     if (self->closed) {
         PyErr_SetString(PyExc_RuntimeError, "cannot enter a closed Arena");
         return nullptr;
@@ -880,11 +883,11 @@ paal_arena_enter(PyObject *self_obj, PyObject *Py_UNUSED(ignored))
 
 
 static PyObject *
-paal_arena_exit(PyObject *self_obj, PyObject *const *args, Py_ssize_t nargs)
+arena_exit(PyObject *self_obj, PyObject *const *args, Py_ssize_t nargs)
 {
     (void)args;
     (void)nargs;
-    if (paal_arena_close(self_obj, nullptr) == nullptr) {
+    if (arena_close(self_obj, nullptr) == nullptr) {
         return nullptr;
     }
     Py_RETURN_FALSE;
@@ -892,21 +895,21 @@ paal_arena_exit(PyObject *self_obj, PyObject *const *args, Py_ssize_t nargs)
 
 
 static PyObject *
-paal_arena_get_closed(PyObject *self_obj, void *Py_UNUSED(closure))
+arena_get_closed(PyObject *self_obj, void *Py_UNUSED(closure))
 {
-    auto *self = reinterpret_cast<PaalArenaObject *>(self_obj);
+    auto *self = reinterpret_cast<ArenaObject *>(self_obj);
     return PyBool_FromLong(self->closed != 0);
 }
 
 
 static PyObject *
-paal_arena_alloc_method(
+arena_alloc_method(
     PyObject *self_obj,
     PyObject *const *args,
     Py_ssize_t nargs,
     PyObject *kwnames
 ) {
-    auto *arena = reinterpret_cast<PaalArenaObject *>(self_obj);
+    auto *arena = reinterpret_cast<ArenaObject *>(self_obj);
     if (nargs < 1) [[unlikely]] {
         PyErr_SetString(PyExc_TypeError, "Arena.alloc() requires a class as its first argument");
         return nullptr;
@@ -917,7 +920,7 @@ paal_arena_alloc_method(
         return nullptr;
     }
     auto *cls = reinterpret_cast<PyTypeObject *>(cls_obj);
-    if (!paal_struct_is_arena_type(cls)) [[unlikely]] {
+    if (!struct_is_arena_type(cls)) [[unlikely]] {
         PyErr_Format(
             PyExc_TypeError,
             "'%s' is not an arena-enabled no_gc struct type (decorate with @dc.arena(True) and @dc.no_gc(True))",
@@ -932,7 +935,7 @@ paal_arena_alloc_method(
 
     if (
         arena->owner_tid == tid &&
-        aligned <= PAAL_ARENA_MAX_OBJ_SIZE &&
+        aligned <= ARENA_MAX_OBJ_SIZE &&
         arena->cursor != nullptr &&
         static_cast<size_t>(arena->limit - arena->cursor) >= aligned
     ) [[likely]] {
@@ -942,7 +945,7 @@ paal_arena_alloc_method(
         ++arena->alloc_count;
         obj = init_arena_object(mem, cls, basicsize);
     } else {
-        obj = paal_arena_alloc_raw_slow(arena, cls);
+        obj = arena_alloc_raw_slow(arena, cls);
         if (obj == nullptr) {
             return nullptr;
         }
@@ -954,7 +957,7 @@ paal_arena_alloc_method(
         Py_ssize_t kw_count = (kwnames != nullptr) ? PyTuple_GET_SIZE(kwnames) : 0;
         Py_ssize_t total_init = init_pos + kw_count;
 
-        auto *rt_state = static_cast<PaalRtState *>(PyType_GetModuleState(Py_TYPE(self_obj)));
+        auto *rt_state = static_cast<RtState *>(PyType_GetModuleState(Py_TYPE(self_obj)));
         PyObject *init_name = (rt_state != nullptr) ? rt_state->arena_init_str : nullptr;
         PyObject *owned_init_name = nullptr;
         if (init_name == nullptr) {
@@ -1046,9 +1049,9 @@ paal_arena_alloc_method(
 
 
 static PyObject *
-paal_arena_stats_method(PyObject *self_obj, PyObject *Py_UNUSED(ignored))
+arena_stats_method(PyObject *self_obj, PyObject *Py_UNUSED(ignored))
 {
-    auto *self = reinterpret_cast<PaalArenaObject *>(self_obj);
+    auto *self = reinterpret_cast<ArenaObject *>(self_obj);
     PyObject *d = PyDict_New();
     if (d == nullptr) {
         return nullptr;
@@ -1076,44 +1079,44 @@ paal_arena_stats_method(PyObject *self_obj, PyObject *Py_UNUSED(ignored))
 }
 
 
-static PyMethodDef paal_arena_methods[] = {
+static PyMethodDef arena_methods[] = {
     {
-       "alloc",
-        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_arena_alloc_method)),
+        "alloc",
+        py_cfunc(arena_alloc_method),
         METH_FASTCALL | METH_KEYWORDS,
         PyDoc_STR("Allocate and initialize an arena-opted-in no_gc dataclass instance inside this Arena."),
     },
     {
         "close",
-         paal_arena_close,
-         METH_NOARGS,
-         PyDoc_STR("Seal all slabs in this Arena and reclaim any slabs with zero surviving objects."),
+        arena_close,
+        METH_NOARGS,
+        PyDoc_STR("Seal all slabs in this Arena and reclaim any slabs with zero surviving objects."),
     },
     {
         "__enter__",
-        paal_arena_enter,
+        arena_enter,
         METH_NOARGS,
         PyDoc_STR("Context manager entry returning this Arena."),
     },
     {
         "__exit__",
-        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_arena_exit)),
+        py_cfunc(arena_exit),
         METH_FASTCALL,
         PyDoc_STR("Context manager exit closing this Arena."),
     },
     {
         "stats",
-        paal_arena_stats_method,
+        arena_stats_method,
         METH_NOARGS,
         PyDoc_STR("Return per-Arena allocation and slab statistics."),
     },
     {nullptr, nullptr, 0, nullptr},
 };
 
-static PyGetSetDef paal_arena_getset[] = {
+static PyGetSetDef arena_getset[] = {
     {
         "closed",
-        paal_arena_get_closed,
+        arena_get_closed,
         nullptr,
         PyDoc_STR("True once this Arena has been closed."),
         nullptr,
@@ -1121,92 +1124,92 @@ static PyGetSetDef paal_arena_getset[] = {
     {nullptr, nullptr, nullptr, nullptr, nullptr},
 };
 
-static PyType_Slot paal_arena_slots[] = {
-    {Py_tp_new, reinterpret_cast<void *>(paal_arena_new)},
-    {Py_tp_dealloc, reinterpret_cast<void *>(paal_arena_dealloc)},
-    {Py_tp_methods, paal_arena_methods},
-    {Py_tp_getset, paal_arena_getset},
+static PyType_Slot arena_slots[] = {
+    {Py_tp_new, reinterpret_cast<void *>(arena_new)},
+    {Py_tp_dealloc, reinterpret_cast<void *>(arena_dealloc)},
+    {Py_tp_methods, arena_methods},
+    {Py_tp_getset, arena_getset},
     {0, nullptr},
 };
 
 }  // namespace
 
 
-PyType_Spec paal_arena_spec = {
+PyType_Spec arena_spec = {
     .name = "paal._rt.Arena",
-    .basicsize = sizeof(PaalArenaObject),
+    .basicsize = sizeof(ArenaObject),
     .itemsize = 0,
     .flags = Py_TPFLAGS_DEFAULT,
-    .slots = paal_arena_slots,
+    .slots = arena_slots,
 };
 
 
 void
-paal_arena_init()
+arena_init()
 {
     std::call_once(g_cage_init_once, []() {
         int flags = MAP_PRIVATE | MAP_ANON;
 #ifdef MAP_NORESERVE
         flags |= MAP_NORESERVE;
 #endif
-        size_t total = PAAL_ARENA_CAGE_SIZE + PAAL_ARENA_SLAB_SIZE;
+        size_t total = ARENA_CAGE_SIZE + ARENA_SLAB_SIZE;
         void *raw = mmap(nullptr, total, PROT_NONE, flags, -1, 0);
         if (raw == MAP_FAILED) {
-            g_paal_arena_cage_base = 0;
-            g_paal_arena_cage_size = 0;
+            g_arena_cage_base = 0;
+            g_arena_cage_size = 0;
             return;
         }
         uintptr_t raw_addr = reinterpret_cast<uintptr_t>(raw);
-        uintptr_t aligned = (raw_addr + PAAL_ARENA_SLAB_SIZE - 1) & PAAL_ARENA_SLAB_MASK;
+        uintptr_t aligned = (raw_addr + ARENA_SLAB_SIZE - 1) & ARENA_SLAB_MASK;
         size_t lead = aligned - raw_addr;
         if (lead > 0) {
             (void)munmap(raw, lead);
         }
-        uintptr_t end_aligned = aligned + PAAL_ARENA_CAGE_SIZE;
+        uintptr_t end_aligned = aligned + ARENA_CAGE_SIZE;
         uintptr_t end_raw = raw_addr + total;
         if (end_raw > end_aligned) {
             (void)munmap(reinterpret_cast<void *>(end_aligned), end_raw - end_aligned);
         }
-        g_paal_arena_cage_base = aligned;
-        g_paal_arena_cage_size = PAAL_ARENA_CAGE_SIZE;
+        g_arena_cage_base = aligned;
+        g_arena_cage_size = ARENA_CAGE_SIZE;
     });
 }
 
 
 uintptr_t
-paal_arena_cage_base()
+arena_cage_base()
 {
-    return g_paal_arena_cage_base;
+    return g_arena_cage_base;
 }
 
 
 size_t
-paal_arena_cage_size()
+arena_cage_size()
 {
-    return g_paal_arena_cage_size;
+    return g_arena_cage_size;
 }
 
 
 void
-paal_arena_obj_dealloc_finish(void *p)
+arena_obj_dealloc_finish(void *p)
 {
-    PaalArenaSlab *slab = slab_from_ptr(p);
+    ArenaSlab *slab = slab_from_ptr(p);
     uintptr_t cur_tid = _Py_ThreadId();
     if (__atomic_load_n(&slab->owner_tid, __ATOMIC_RELAXED) == cur_tid) [[likely]] {
         uint32_t nl = slab->local_live - 1;
         slab->local_live = nl;
         if (nl == 1 && __atomic_load_n(&slab->foreign_close, __ATOMIC_ACQUIRE) != 0) [[unlikely]] {
-            PaalArenaTls *tls = &g_arena_tls;
+            ArenaTls *tls = &g_arena_tls;
             bool removed = false;
             PyMutex_Lock(&g_cage_mutex);
-            PaalArenaSlab *head = __atomic_load_n(&tls->foreign_closed, __ATOMIC_RELAXED);
+            ArenaSlab *head = __atomic_load_n(&tls->foreign_closed, __ATOMIC_RELAXED);
             if (head == slab) {
                 __atomic_store_n(&tls->foreign_closed, slab->fc_next, __ATOMIC_RELEASE);
                 slab->fc_next = nullptr;
                 removed = true;
             } else if (head != nullptr) {
-                PaalArenaSlab *prev = head;
-                PaalArenaSlab *cur = head->fc_next;
+                ArenaSlab *prev = head;
+                ArenaSlab *cur = head->fc_next;
                 while (cur != nullptr) {
                     if (cur == slab) {
                         prev->fc_next = slab->fc_next;
@@ -1228,14 +1231,14 @@ paal_arena_obj_dealloc_finish(void *p)
 
     int64_t prev = __atomic_fetch_sub(&slab->shared_live, int64_t(1), __ATOMIC_ACQ_REL);
     if (prev == 1) {
-        PaalArenaTls *tls = &g_arena_tls;
+        ArenaTls *tls = &g_arena_tls;
         retire_dead_slab(slab, tls->destroyed ? nullptr : tls);
     }
 }
 
 
 PyObject *
-paal_arena_alloc_raw_slow(PaalArenaObject *arena, PyTypeObject *cls)
+arena_alloc_raw_slow(ArenaObject *arena, PyTypeObject *cls)
 {
     if (arena->closed) [[unlikely]] {
         PyErr_SetString(PyExc_RuntimeError, "cannot allocate from a closed Arena");
@@ -1247,7 +1250,7 @@ paal_arena_alloc_raw_slow(PaalArenaObject *arena, PyTypeObject *cls)
     size_t aligned = align_obj_size(cls->tp_basicsize);
 
     // Oversized object or cross-thread alloc on an Arena owned by another thread -> safe PyType_GenericAlloc fallback!
-    if (aligned > PAAL_ARENA_MAX_OBJ_SIZE || arena->owner_tid != tid || g_paal_arena_cage_size == 0) {
+    if (aligned > ARENA_MAX_OBJ_SIZE || arena->owner_tid != tid || g_arena_cage_size == 0) {
         if (arena->owner_tid == tid) {
             ++arena->alloc_count;
         }
@@ -1263,7 +1266,7 @@ paal_arena_alloc_raw_slow(PaalArenaObject *arena, PyTypeObject *cls)
         return init_arena_object(mem, cls, basicsize);
     }
 
-    PaalArenaTls *tls = &g_arena_tls;
+    ArenaTls *tls = &g_arena_tls;
     tls->ensure_registered(tid);
 
     // If the previous cur_slab already has zero live objects (local_live == 1 and shared_live == 0), reclaim it now!
@@ -1274,7 +1277,7 @@ paal_arena_alloc_raw_slow(PaalArenaObject *arena, PyTypeObject *cls)
         arena->cur_slab->local_live == 1 &&
         __atomic_load_n(&arena->cur_slab->shared_live, __ATOMIC_ACQUIRE) == 0
     ) {
-        PaalArenaSlab *empty_slab = arena->cur_slab;
+        ArenaSlab *empty_slab = arena->cur_slab;
         if (arena->slabs == empty_slab) {
             arena->slabs = empty_slab->next;
             empty_slab->next = nullptr;
@@ -1286,11 +1289,11 @@ paal_arena_alloc_raw_slow(PaalArenaObject *arena, PyTypeObject *cls)
         }
     } else if (arena->open_slabs >= kMaxOpenSlabsPerArena && arena->slabs != nullptr) {
         // Seal and detach the tail slab (oldest open slab).
-        PaalArenaSlab **pp = &arena->slabs;
+        ArenaSlab **pp = &arena->slabs;
         while ((*pp)->next != nullptr) {
             pp = &(*pp)->next;
         }
-        PaalArenaSlab *oldest = *pp;
+        ArenaSlab *oldest = *pp;
         if (oldest != arena->cur_slab) {
             *pp = nullptr;
             --arena->open_slabs;
@@ -1298,7 +1301,7 @@ paal_arena_alloc_raw_slow(PaalArenaObject *arena, PyTypeObject *cls)
         }
     }
 
-    PaalArenaSlab *slab = acquire_slab(tls, tid);
+    ArenaSlab *slab = acquire_slab(tls, tid);
     if (slab == nullptr) {
         // Cage exhausted -> seamless fallback to normal no_gc allocator!
         ++arena->alloc_count;
@@ -1311,9 +1314,9 @@ paal_arena_alloc_raw_slow(PaalArenaObject *arena, PyTypeObject *cls)
     ++arena->slab_count;
     ++arena->open_slabs;
 
-    char *base = reinterpret_cast<char *>(slab) + PAAL_ARENA_HEADER_SIZE;
+    char *base = reinterpret_cast<char *>(slab) + ARENA_HEADER_SIZE;
     arena->cursor = base + aligned;
-    arena->limit = reinterpret_cast<char *>(slab) + PAAL_ARENA_SLAB_SIZE;
+    arena->limit = reinterpret_cast<char *>(slab) + ARENA_SLAB_SIZE;
     ++slab->local_live;
     ++arena->alloc_count;
 
@@ -1321,8 +1324,8 @@ paal_arena_alloc_raw_slow(PaalArenaObject *arena, PyTypeObject *cls)
 }
 
 
-PyObject *
-paal_rt_arena_cage_stats(PyObject *module, PyObject *Py_UNUSED(ignored))
+static PyObject *
+py_arena_cage_stats(PyObject *module, PyObject *Py_UNUSED(ignored))
 {
     (void)module;
     PyObject *d = PyDict_New();
@@ -1352,10 +1355,10 @@ paal_rt_arena_cage_stats(PyObject *module, PyObject *Py_UNUSED(ignored))
     madvised = g_total_slabs_madvise;
     PyMutex_Unlock(&g_cage_mutex);
 
-    PaalArenaTls *tls = &g_arena_tls;
+    ArenaTls *tls = &g_arena_tls;
     if (
-        !set_u64("cage_base", g_paal_arena_cage_base) ||
-        !set_u64("cage_size", g_paal_arena_cage_size) ||
+        !set_u64("cage_base", g_arena_cage_base) ||
+        !set_u64("cage_size", g_arena_cage_size) ||
         !set_u64("slabs_in_use", in_use) ||
         !set_u64("tls_ready", tls->ready_count) ||
         !set_u64("tls_quarantine", tls->quarantine_count) ||
@@ -1369,13 +1372,19 @@ paal_rt_arena_cage_stats(PyObject *module, PyObject *Py_UNUSED(ignored))
     }
     return d;
 }
+RT_METHOD(
+    arena_cage_stats,
+    py_arena_cage_stats,
+    METH_NOARGS,
+    PyDoc_STR("Return global and per-thread mmap VA Arena Cage statistics.")
+);
 
 
-PyObject *
-paal_rt_arena_reclaim(PyObject *module, PyObject *Py_UNUSED(ignored))
+static PyObject *
+py_arena_reclaim(PyObject *module, PyObject *Py_UNUSED(ignored))
 {
     (void)module;
-    PaalArenaTls *tls = &g_arena_tls;
+    ArenaTls *tls = &g_arena_tls;
     drain_foreign_closed(tls);
     drain_tls_quarantine(tls, true);
 
@@ -1405,7 +1414,7 @@ paal_rt_arena_reclaim(PyObject *module, PyObject *Py_UNUSED(ignored))
         PyMutex_Lock(&g_cage_mutex);
         uint32_t gq = __atomic_load_n(&g_global_quarantine_count, __ATOMIC_RELAXED);
         bool has_fc = false;
-        for (PaalArenaTls *t = g_live_tls_head; t != nullptr; t = t->tls_next) {
+        for (ArenaTls *t = g_live_tls_head; t != nullptr; t = t->tls_next) {
             if (__atomic_load_n(&t->foreign_closed, __ATOMIC_RELAXED) != nullptr) {
                 has_fc = true;
                 break;
@@ -1425,7 +1434,7 @@ paal_rt_arena_reclaim(PyObject *module, PyObject *Py_UNUSED(ignored))
 
     uint64_t released = 0;
     while (tls->ready_head != nullptr) {
-        PaalArenaSlab *s = tls->ready_head;
+        ArenaSlab *s = tls->ready_head;
         tls->ready_head = s->next;
         s->next = nullptr;
         --tls->ready_count;
@@ -1441,10 +1450,16 @@ paal_rt_arena_reclaim(PyObject *module, PyObject *Py_UNUSED(ignored))
     }
     return PyLong_FromUnsignedLongLong(released);
 }
+RT_METHOD(
+    arena_reclaim,
+    py_arena_reclaim,
+    METH_NOARGS,
+    PyDoc_STR("Poll QSBR quarantine and release unused TLS arena slabs back to the OS via madvise.")
+);
 
 
-PyObject *
-paal_rt_arena_clear_list(PyObject *module, PyObject *arg)
+static PyObject *
+py_arena_clear_list(PyObject *module, PyObject *arg)
 {
     (void)module;
     if (!PyList_CheckExact(arg)) {
@@ -1503,10 +1518,10 @@ paal_rt_arena_clear_list(PyObject *module, PyObject *arg)
 
         uintptr_t cur_tid = _Py_ThreadId();
         _PyThreadStateImpl *tstate = reinterpret_cast<_PyThreadStateImpl *>(_PyThreadState_GET());
-        destructor pod_dealloc = paal_struct_pod_dealloc_fn();
-        destructor nogc_dealloc = paal_struct_nogc_dealloc_fn();
+        destructor pod_dealloc = struct_pod_dealloc_fn();
+        destructor nogc_dealloc = struct_nogc_dealloc_fn();
 
-        PaalArenaSlab *run_slab = nullptr;
+        ArenaSlab *run_slab = nullptr;
         PyTypeObject *run_tp = nullptr;
         uint32_t run_count = 0;
 
@@ -1521,7 +1536,7 @@ paal_rt_arena_clear_list(PyObject *module, PyObject *arg)
                 run_slab->local_live -= run_count;
             } else {
                 for (uint32_t j = 0; j < run_count; ++j) {
-                    paal_arena_obj_dealloc_finish(run_slab);
+                    arena_obj_dealloc_finish(run_slab);
                 }
             }
             if ((run_tp->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0) [[likely]] {
@@ -1547,7 +1562,7 @@ paal_rt_arena_clear_list(PyObject *module, PyObject *arg)
                 _Py_atomic_load_uintptr_relaxed(&obj->ob_tid) == cur_tid &&
                 _Py_atomic_load_uint32_relaxed(&obj->ob_ref_local) == 1 &&
                 __atomic_load_n(&obj->ob_ref_shared, __ATOMIC_ACQUIRE) == 0 &&
-                paal_arena_in_cage(obj)
+                arena_in_cage(obj)
             ) [[likely]] {
                 PyTypeObject *tp = Py_TYPE(obj);
                 destructor d = tp->tp_dealloc;
@@ -1561,10 +1576,10 @@ paal_rt_arena_clear_list(PyObject *module, PyObject *arg)
                         if (run_count > 0) {
                             flush_run();
                         }
-                        paal_struct_clear_nogc_slots(obj, tp);
+                        struct_clear_nogc_slots(obj, tp);
                     }
-                    paal_asan_poison_obj_payload(obj, tp);
-                    PaalArenaSlab *slab = slab_from_ptr(obj);
+                    asan_poison_obj_payload(obj, tp);
+                    ArenaSlab *slab = slab_from_ptr(obj);
                     if (run_count > 0 && slab == run_slab && tp == run_tp) [[likely]] {
                         ++run_count;
                     } else {
@@ -1591,3 +1606,12 @@ paal_rt_arena_clear_list(PyObject *module, PyObject *arg)
     }
     Py_RETURN_NONE;
 }
+RT_METHOD(
+    arena_clear_list,
+    py_arena_clear_list,
+    METH_O,
+    PyDoc_STR("Clear a list, batching slab and type decrefs for sole-ref arena-caged POD/no_gc structs.")
+);
+
+
+}  // namespace rt

@@ -497,24 +497,24 @@ def test_unknown_callees_and_generators_are_entered_directly_where_the_runtime_w
 
     # a method of seven classes (megamorphic, past 6-way PICs), called 2800 times: the runtime's general call each time
     # - or none of it
-    assert ran('calls plain', 'paal_rt_call_py') > 2000 * 50, out['calls plain']
+    assert ran('calls plain', 'rt::call_py') > 2000 * 50, out['calls plain']
     # (the call of the work itself, once)
-    assert ran('calls direct', 'paal_rt_call_py') < 2000 * 2, out['calls direct']
-    assert ran('calls direct', 'paal_rt_eval_pushed_frame') < 2000 * 2, out['calls direct']
+    assert ran('calls direct', 'rt::call_py') < 2000 * 2, out['calls direct']
+    assert ran('calls direct', 'rt::eval_pushed_frame') < 2000 * 2, out['calls direct']
     # ... in a session with no hook as well (where every code has a monitoring table: paal's own counting)
-    assert ran('calls hookless', 'paal_rt_call_py') < 2000 * 2, out['calls hookless']
-    assert ran('loops hookless', 'paal_rt_gen_resume') < 400 * 5, out['loops hookless']
+    assert ran('calls hookless', 'rt::call_py') < 2000 * 2, out['calls hookless']
+    assert ran('loops hookless', 'rt::gen_resume') < 400 * 5, out['loops hookless']
     # a generator resumed 400 times: the runtime's resume each time - or its ending alone, once
-    assert ran('loops plain', 'paal_rt_gen_resume') > 400 * 50, out['loops plain']
+    assert ran('loops plain', 'rt::gen_resume') > 400 * 50, out['loops plain']
     # (the first step or two of the work stepped: before its loop's code is entered)
-    assert ran('loops direct', 'paal_rt_gen_resume') < 400 * 5, out['loops direct']
-    assert ran('loops direct', 'paal_hir_gen_ended') > 0, out['loops direct']
-    # yield-from SEND resumed 400 times: paal_rt_gen_resume + paal_send bypassed completely by _send_stub!
-    assert ran('sends plain', 'paal_rt_gen_resume') > 400 * 80, out['sends plain']
-    assert ran('sends direct', 'paal_rt_gen_resume') < 400 * 5, out['sends direct']
+    assert ran('loops direct', 'rt::gen_resume') < 400 * 5, out['loops direct']
+    assert ran('loops direct', 'rt::hir_gen_ended') > 0, out['loops direct']
+    # yield-from SEND resumed 400 times: rt::gen_resume + paal_send bypassed completely by _send_stub!
+    assert ran('sends plain', 'rt::gen_resume') > 400 * 80, out['sends plain']
+    assert ran('sends direct', 'rt::gen_resume') < 400 * 5, out['sends direct']
     assert ran('sends direct', 'paal_send') < 400 * 5, out['sends direct']
-    assert ran('sends direct', 'paal_hir_send_ended') > 0, out['sends direct']
-    assert ran('sends hookless', 'paal_rt_gen_resume') < 400 * 5, out['sends hookless']
+    assert ran('sends direct', 'rt::hir_send_ended') > 0, out['sends direct']
+    assert ran('sends hookless', 'rt::gen_resume') < 400 * 5, out['sends hookless']
     # (which functions ran, not how many instructions in all: what each compile makes of the loop varies more
     # between runs than a step's worth - x/callcost.py is where a call's and a step's cost are measured)
 

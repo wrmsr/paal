@@ -6,6 +6,7 @@
 #include "structs.hh"
 
 #include "arena.hh"
+#include "registry.hh"
 
 #include "internal/pycore_object.h"  // _Py_DECREF_TYPE
 
@@ -15,17 +16,19 @@
 #include <cstring>
 #include <vector>
 
+namespace rt {
+
 
 namespace {
 
-static constexpr uint32_t kPaalStructMetaMagic = 0x50414153u;  // "PAAS"
-static const char kPaalStructMetaCapName[] = "paal._rt.struct_meta";
+static constexpr uint32_t kStructMetaMagic = 0x50414153u;  // "PAAS"
+static const char kStructMetaCapName[] = "paal._rt.struct_meta";
 
 static constexpr uint8_t kMetaNoGc = 1u << 0;
 static constexpr uint8_t kMetaPod = 1u << 1;
 static constexpr uint8_t kMetaArena = 1u << 2;
 
-struct PaalStructMeta {
+struct StructMeta {
     uint32_t magic;
     uint16_t n_obj;
     uint8_t flags;
@@ -34,9 +37,9 @@ struct PaalStructMeta {
 };
 
 static void
-paal_struct_meta_destroy(PyObject *cap)
+struct_meta_destroy(PyObject *cap)
 {
-    void *p = PyCapsule_GetPointer(cap, kPaalStructMetaCapName);
+    void *p = PyCapsule_GetPointer(cap, kStructMetaCapName);
     if (p == nullptr) {
         PyErr_Clear();
         return;
@@ -131,28 +134,28 @@ align_up(Py_ssize_t value, Py_ssize_t align)
     return (value + align - 1) & ~(align - 1);
 }
 
-static void paal_struct_dealloc_pod(PyObject *self);
-static void paal_struct_dealloc_nogc(PyObject *self);
-static void paal_struct_dealloc_gc(PyObject *self);
+static void struct_dealloc_pod(PyObject *self);
+static void struct_dealloc_nogc(PyObject *self);
+static void struct_dealloc_gc(PyObject *self);
 
 static inline bool
-is_paal_struct_dealloc(destructor fn)
+is_struct_dealloc(destructor fn)
 {
-    return fn == paal_struct_dealloc_pod || fn == paal_struct_dealloc_nogc || fn == paal_struct_dealloc_gc;
+    return fn == struct_dealloc_pod || fn == struct_dealloc_nogc || fn == struct_dealloc_gc;
 }
 
-static inline const PaalStructMeta *
+static inline const StructMeta *
 get_struct_meta(PyTypeObject *tp)
 {
-    if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) == 0 || !is_paal_struct_dealloc(tp->tp_dealloc)) {
+    if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) == 0 || !is_struct_dealloc(tp->tp_dealloc)) {
         return nullptr;
     }
-    const auto *meta = static_cast<const PaalStructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
-    return (meta != nullptr && meta->magic == kPaalStructMetaMagic) ? meta : nullptr;
+    const auto *meta = static_cast<const StructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
+    return (meta != nullptr && meta->magic == kStructMetaMagic) ? meta : nullptr;
 }
 
 static void
-paal_struct_clear_slots_slow(PyObject *self, PyTypeObject *base)
+struct_clear_slots_slow(PyObject *self, PyTypeObject *base)
 {
     for (PyTypeObject *cur = base; cur != nullptr && cur != &PyBaseObject_Type; cur = cur->tp_base) {
         const PyMemberDef *m = cur->tp_members;
@@ -169,10 +172,10 @@ paal_struct_clear_slots_slow(PyObject *self, PyTypeObject *base)
 }
 
 static void
-paal_struct_dealloc_slow(PyObject *self)
+struct_dealloc_slow(PyObject *self)
 {
     PyTypeObject *tp = Py_TYPE(self);
-    if (is_paal_struct_dealloc(tp->tp_dealloc) && tp->tp_finalize != nullptr) {
+    if (is_struct_dealloc(tp->tp_dealloc) && tp->tp_finalize != nullptr) {
         if (PyObject_CallFinalizerFromDealloc(self) < 0) {
             return;
         }
@@ -184,11 +187,11 @@ paal_struct_dealloc_slow(PyObject *self)
         PyObject_ClearWeakRefs(self);
     }
     PyTypeObject *base = tp;
-    while (base != nullptr && !is_paal_struct_dealloc(base->tp_dealloc)) {
+    while (base != nullptr && !is_struct_dealloc(base->tp_dealloc)) {
         base = base->tp_base;
     }
     if (base != nullptr) {
-        const PaalStructMeta *meta = get_struct_meta(base);
+        const StructMeta *meta = get_struct_meta(base);
         if (meta != nullptr) {
             char *pbase = reinterpret_cast<char *>(self);
             const uint16_t *offs = meta->obj_offsets;
@@ -197,12 +200,12 @@ paal_struct_dealloc_slow(PyObject *self)
                 Py_CLEAR(*slot);
             }
         } else {
-            paal_struct_clear_slots_slow(self, base);
+            struct_clear_slots_slow(self, base);
         }
     }
-    if (paal_arena_in_cage(self)) {
-        paal_asan_poison_obj_payload(self, tp);
-        paal_arena_obj_dealloc_finish(self);
+    if (arena_in_cage(self)) {
+        asan_poison_obj_payload(self, tp);
+        arena_obj_dealloc_finish(self);
     } else {
         tp->tp_free(self);
     }
@@ -210,27 +213,27 @@ paal_struct_dealloc_slow(PyObject *self)
 }
 
 static void
-paal_struct_dealloc_pod(PyObject *self)
+struct_dealloc_pod(PyObject *self)
 {
     PyTypeObject *tp = Py_TYPE(self);
-    if (tp->tp_dealloc == paal_struct_dealloc_pod) [[likely]] {
+    if (tp->tp_dealloc == struct_dealloc_pod) [[likely]] {
         if (tp->tp_finalize != nullptr) [[unlikely]] {
             if (PyObject_CallFinalizerFromDealloc(self) < 0) {
                 return;
             }
         }
-        if (paal_arena_in_cage(self)) {
-            paal_asan_poison_obj_payload(self, tp);
-            paal_arena_obj_dealloc_fast(self);
+        if (arena_in_cage(self)) {
+            asan_poison_obj_payload(self, tp);
+            arena_obj_dealloc_fast(self);
         } else {
             PyObject_Free(self);
         }
         _Py_DECREF_TYPE(tp);
         return;
     }
-    if (paal_arena_in_cage(self)) {
-        paal_asan_poison_obj_payload(self, tp);
-        paal_arena_obj_dealloc_fast(self);
+    if (arena_in_cage(self)) {
+        asan_poison_obj_payload(self, tp);
+        arena_obj_dealloc_fast(self);
     } else {
         tp->tp_free(self);
     }
@@ -238,10 +241,10 @@ paal_struct_dealloc_pod(PyObject *self)
 }
 
 static void
-paal_struct_dealloc_nogc(PyObject *self)
+struct_dealloc_nogc(PyObject *self)
 {
     PyTypeObject *tp = Py_TYPE(self);
-    if (tp->tp_dealloc == paal_struct_dealloc_nogc) [[likely]] {
+    if (tp->tp_dealloc == struct_dealloc_nogc) [[likely]] {
         if (tp->tp_finalize != nullptr) [[unlikely]] {
             if (PyObject_CallFinalizerFromDealloc(self) < 0) {
                 return;
@@ -250,7 +253,7 @@ paal_struct_dealloc_nogc(PyObject *self)
         if (tp->tp_weaklistoffset != 0) [[unlikely]] {
             PyObject_ClearWeakRefs(self);
         }
-        const auto *meta = static_cast<const PaalStructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
+        const auto *meta = static_cast<const StructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
         if (meta != nullptr) [[likely]] {
             char *pbase = reinterpret_cast<char *>(self);
             const uint16_t *offs = meta->obj_offsets;
@@ -263,25 +266,25 @@ paal_struct_dealloc_nogc(PyObject *self)
                 }
             }
         } else {
-            paal_struct_clear_slots_slow(self, tp);
+            struct_clear_slots_slow(self, tp);
         }
-        if (paal_arena_in_cage(self)) {
-            paal_asan_poison_obj_payload(self, tp);
-            paal_arena_obj_dealloc_fast(self);
+        if (arena_in_cage(self)) {
+            asan_poison_obj_payload(self, tp);
+            arena_obj_dealloc_fast(self);
         } else {
             PyObject_Free(self);
         }
         _Py_DECREF_TYPE(tp);
         return;
     }
-    paal_struct_dealloc_slow(self);
+    struct_dealloc_slow(self);
 }
 
 static void
-paal_struct_dealloc_gc(PyObject *self)
+struct_dealloc_gc(PyObject *self)
 {
     PyTypeObject *tp = Py_TYPE(self);
-    if (tp->tp_dealloc == paal_struct_dealloc_gc) [[likely]] {
+    if (tp->tp_dealloc == struct_dealloc_gc) [[likely]] {
         if (tp->tp_finalize != nullptr) [[unlikely]] {
             if (PyObject_CallFinalizerFromDealloc(self) < 0) {
                 return;
@@ -291,7 +294,7 @@ paal_struct_dealloc_gc(PyObject *self)
         if (tp->tp_weaklistoffset != 0) [[unlikely]] {
             PyObject_ClearWeakRefs(self);
         }
-        const auto *meta = static_cast<const PaalStructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
+        const auto *meta = static_cast<const StructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
         if (meta != nullptr) [[likely]] {
             char *pbase = reinterpret_cast<char *>(self);
             const uint16_t *offs = meta->obj_offsets;
@@ -304,26 +307,26 @@ paal_struct_dealloc_gc(PyObject *self)
                 }
             }
         } else {
-            paal_struct_clear_slots_slow(self, tp);
+            struct_clear_slots_slow(self, tp);
         }
         tp->tp_free(self);
         _Py_DECREF_TYPE(tp);
         return;
     }
-    paal_struct_dealloc_slow(self);
+    struct_dealloc_slow(self);
 }
 
 static int
-paal_struct_traverse(PyObject *self, visitproc visit, void *arg)
+struct_traverse(PyObject *self, visitproc visit, void *arg)
 {
     PyTypeObject *tp = Py_TYPE(self);
     Py_VISIT(tp);
     PyTypeObject *base = tp;
-    while (base != nullptr && base->tp_traverse != paal_struct_traverse) {
+    while (base != nullptr && base->tp_traverse != struct_traverse) {
         base = base->tp_base;
     }
     if (base != nullptr) {
-        const PaalStructMeta *meta = get_struct_meta(base);
+        const StructMeta *meta = get_struct_meta(base);
         if (meta != nullptr) {
             char *pbase = reinterpret_cast<char *>(self);
             const uint16_t *offs = meta->obj_offsets;
@@ -350,14 +353,14 @@ paal_struct_traverse(PyObject *self, visitproc visit, void *arg)
 }
 
 static int
-paal_struct_clear(PyObject *self)
+struct_clear(PyObject *self)
 {
     PyTypeObject *base = Py_TYPE(self);
-    while (base != nullptr && base->tp_clear != paal_struct_clear) {
+    while (base != nullptr && base->tp_clear != struct_clear) {
         base = base->tp_base;
     }
     if (base != nullptr) {
-        const PaalStructMeta *meta = get_struct_meta(base);
+        const StructMeta *meta = get_struct_meta(base);
         if (meta != nullptr) {
             char *pbase = reinterpret_cast<char *>(self);
             const uint16_t *offs = meta->obj_offsets;
@@ -367,7 +370,7 @@ paal_struct_clear(PyObject *self)
             }
             return 0;
         }
-        paal_struct_clear_slots_slow(self, base);
+        struct_clear_slots_slow(self, base);
     }
     return 0;
 }
@@ -399,13 +402,13 @@ is_supported_base(PyTypeObject *b, bool no_gc)
             PyErr_Format(PyExc_TypeError, "struct type cannot inherit from non-heap base '%s'", b->tp_name);
             return false;
         }
-        if (get_struct_meta(b) == nullptr && !is_paal_struct_dealloc(b->tp_dealloc)) {
+        if (get_struct_meta(b) == nullptr && !is_struct_dealloc(b->tp_dealloc)) {
             for (PyTypeObject *cur = b; cur != nullptr && cur != &PyBaseObject_Type; cur = cur->tp_base) {
                 if ((cur->tp_flags & Py_TPFLAGS_HEAPTYPE) == 0) {
                     PyErr_Format(PyExc_TypeError, "struct type cannot inherit from non-heap base '%s'", cur->tp_name);
                     return false;
                 }
-                if (is_paal_struct_dealloc(cur->tp_dealloc)) {
+                if (is_struct_dealloc(cur->tp_dealloc)) {
                     break;
                 }
                 if (cur->tp_basicsize > static_cast<Py_ssize_t>(sizeof(PyObject)) && cur->tp_members == nullptr) {
@@ -422,30 +425,30 @@ is_supported_base(PyTypeObject *b, bool no_gc)
 
 
 uintptr_t
-paal_struct_dealloc_pod_addr()
+struct_dealloc_pod_addr()
 {
-    return reinterpret_cast<uintptr_t>(paal_struct_dealloc_pod);
+    return reinterpret_cast<uintptr_t>(struct_dealloc_pod);
 }
 
 
 destructor
-paal_struct_pod_dealloc_fn()
+struct_pod_dealloc_fn()
 {
-    return paal_struct_dealloc_pod;
+    return struct_dealloc_pod;
 }
 
 
 destructor
-paal_struct_nogc_dealloc_fn()
+struct_nogc_dealloc_fn()
 {
-    return paal_struct_dealloc_nogc;
+    return struct_dealloc_nogc;
 }
 
 
 void
-paal_struct_clear_nogc_slots(PyObject *self, PyTypeObject *tp)
+struct_clear_nogc_slots(PyObject *self, PyTypeObject *tp)
 {
-    const auto *meta = static_cast<const PaalStructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
+    const auto *meta = static_cast<const StructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
     if (meta != nullptr) [[likely]] {
         char *pbase = reinterpret_cast<char *>(self);
         const uint16_t *offs = meta->obj_offsets;
@@ -458,13 +461,13 @@ paal_struct_clear_nogc_slots(PyObject *self, PyTypeObject *tp)
             }
         }
     } else {
-        paal_struct_clear_slots_slow(self, tp);
+        struct_clear_slots_slow(self, tp);
     }
 }
 
 
-PyObject *
-paal_rt_is_pod_struct_type(PyObject *module, PyObject *arg)
+static PyObject *
+py_is_pod_struct_type(PyObject *module, PyObject *arg)
 {
     if (!PyType_Check(arg)) {
         Py_RETURN_FALSE;
@@ -472,7 +475,7 @@ paal_rt_is_pod_struct_type(PyObject *module, PyObject *arg)
     PyTypeObject *tp = reinterpret_cast<PyTypeObject *>(arg);
     if (
         (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0 &&
-        tp->tp_dealloc == paal_struct_dealloc_pod &&
+        tp->tp_dealloc == struct_dealloc_pod &&
         tp->tp_finalize == nullptr &&
         tp->tp_del == nullptr &&
         tp->tp_weaklistoffset == 0 &&
@@ -482,10 +485,16 @@ paal_rt_is_pod_struct_type(PyObject *module, PyObject *arg)
     }
     Py_RETURN_FALSE;
 }
+RT_METHOD(
+    is_pod_struct_type,
+    py_is_pod_struct_type,
+    METH_O,
+    PyDoc_STR("True if cls is a non-GC paal struct type with zero object slots, no weakrefs, and no finalizer.")
+);
 
 
 bool
-paal_struct_is_arena_type(PyTypeObject *tp)
+struct_is_arena_type(PyTypeObject *tp)
 {
     if (tp == nullptr || (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) == 0) {
         return false;
@@ -496,30 +505,36 @@ paal_struct_is_arena_type(PyTypeObject *tp)
     if (tp->tp_new != PyBaseObject_Type.tp_new || tp->tp_alloc != PyType_GenericAlloc) {
         return false;
     }
-    if (tp->tp_dealloc != paal_struct_dealloc_pod && tp->tp_dealloc != paal_struct_dealloc_nogc) {
+    if (tp->tp_dealloc != struct_dealloc_pod && tp->tp_dealloc != struct_dealloc_nogc) {
         return false;
     }
-    const PaalStructMeta *meta = get_struct_meta(tp);
+    const StructMeta *meta = get_struct_meta(tp);
     return meta != nullptr && (meta->flags & (kMetaNoGc | kMetaArena)) == (kMetaNoGc | kMetaArena);
 }
 
 
-PyObject *
-paal_rt_is_arena_struct_type(PyObject *module, PyObject *arg)
+static PyObject *
+py_is_arena_struct_type(PyObject *module, PyObject *arg)
 {
     (void)module;
     if (!PyType_Check(arg)) {
         Py_RETURN_FALSE;
     }
-    if (paal_struct_is_arena_type(reinterpret_cast<PyTypeObject *>(arg))) {
+    if (struct_is_arena_type(reinterpret_cast<PyTypeObject *>(arg))) {
         Py_RETURN_TRUE;
     }
     Py_RETURN_FALSE;
 }
+RT_METHOD(
+    is_arena_struct_type,
+    py_is_arena_struct_type,
+    METH_O,
+    PyDoc_STR("True if cls is an arena-enabled non-GC paal struct type.")
+);
 
 
-PyObject *
-paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
+static PyObject *
+py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
 {
     static char *kwlist[] = {
         const_cast<char *>("name"),
@@ -620,7 +635,7 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
     std::vector<Py_ssize_t> all_obj_offsets;
 
     if (solid_base != nullptr) {
-        const PaalStructMeta *bmeta = get_struct_meta(solid_base);
+        const StructMeta *bmeta = get_struct_meta(solid_base);
         if (bmeta != nullptr) {
             all_obj_offsets.reserve(bmeta->n_obj + static_cast<size_t>(n_members));
             for (uint16_t i = 0; i < bmeta->n_obj; ++i) {
@@ -699,17 +714,17 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
     defs.push_back(PyMemberDef{nullptr, 0, 0, 0, nullptr});
 
     bool can_fast_meta = all_obj_offsets.size() <= UINT16_MAX && off <= UINT16_MAX;
-    PaalStructMeta *smeta = nullptr;
+    StructMeta *smeta = nullptr;
     PyObject *meta_cap = nullptr;
     if (can_fast_meta) {
         size_t n_obj = all_obj_offsets.size();
-        size_t alloc_sz = sizeof(PaalStructMeta) + (n_obj > 1 ? (n_obj - 1) * sizeof(uint16_t) : 0);
-        smeta = static_cast<PaalStructMeta *>(PyMem_RawMalloc(alloc_sz));
+        size_t alloc_sz = sizeof(StructMeta) + (n_obj > 1 ? (n_obj - 1) * sizeof(uint16_t) : 0);
+        smeta = static_cast<StructMeta *>(PyMem_RawMalloc(alloc_sz));
         if (smeta == nullptr) {
             Py_XDECREF(names_tuple);
             return PyErr_NoMemory();
         }
-        smeta->magic = kPaalStructMetaMagic;
+        smeta->magic = kStructMetaMagic;
         smeta->n_obj = static_cast<uint16_t>(n_obj);
         uint8_t mflags = 0;
         if (no_gc) {
@@ -730,7 +745,7 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
                 smeta->obj_offsets[i] = static_cast<uint16_t>(all_obj_offsets[i]);
             }
         }
-        meta_cap = PyCapsule_New(smeta, kPaalStructMetaCapName, paal_struct_meta_destroy);
+        meta_cap = PyCapsule_New(smeta, kStructMetaCapName, struct_meta_destroy);
         if (meta_cap == nullptr) {
             PyMem_RawFree(smeta);
             Py_XDECREF(names_tuple);
@@ -740,8 +755,8 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
 
     bool is_pod = (no_gc != 0) && all_obj_offsets.empty() && !has_weakref;
     destructor dealloc_fn = (no_gc == 0)
-        ? paal_struct_dealloc_gc
-        : (is_pod ? paal_struct_dealloc_pod : paal_struct_dealloc_nogc);
+        ? struct_dealloc_gc
+        : (is_pod ? struct_dealloc_pod : struct_dealloc_nogc);
 
     PyType_Slot slots[8];
     int s = 0;
@@ -751,8 +766,8 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
         slots[s++] = {Py_tp_token, smeta};
     }
     if (!no_gc) {
-        slots[s++] = {Py_tp_traverse, reinterpret_cast<void *>(paal_struct_traverse)};
-        slots[s++] = {Py_tp_clear, reinterpret_cast<void *>(paal_struct_clear)};
+        slots[s++] = {Py_tp_traverse, reinterpret_cast<void *>(struct_traverse)};
+        slots[s++] = {Py_tp_clear, reinterpret_cast<void *>(struct_clear)};
     }
     if (defs.size() > 1) {
         slots[s++] = {Py_tp_members, defs.data()};
@@ -812,3 +827,12 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
 
     return res;
 }
+RT_METHOD(
+    make_struct_type,
+    py_make_struct_type,
+    METH_VARARGS | METH_KEYWORDS,
+    PyDoc_STR("Build a heap struct type with explicit PyMemberDef kinds and optional non-GC allocation.")
+);
+
+
+}  // namespace rt

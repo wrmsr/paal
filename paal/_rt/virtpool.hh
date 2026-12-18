@@ -1,7 +1,7 @@
 #pragma once
 
 // Per-thread scratch pool for short-lived VirtualEmptyDict / VirtualTuple(1..2) objects materialized into lazily
-// pushed spliced callee frames (`paal_hir_push_callee`) and direct `*args` / `**kwargs` frames (`paal_rt_call_py`).
+// pushed spliced callee frames (`hir_push_callee`) and direct `*args` / `**kwargs` frames (`call_py`).
 // Attached to `tstate->dict` via a `PyCapsule` so thread exit and interpreter shutdown release every pooled object
 // cleanly while the thread is still attached.
 
@@ -14,51 +14,51 @@
 
 #include "internal/pycore_tuple.h"  // _PyTuple_RESET_HASH_CACHE
 
-#pragma GCC visibility push(hidden)
+namespace rt {
 
 
-static constexpr uintptr_t PAAL_VIRT_EMPTY_DICT = 4;
-static constexpr uintptr_t PAAL_VIRT_TUPLE1 = 8;
-static constexpr uintptr_t PAAL_VIRT_TUPLE2 = 12;
-static constexpr int PAAL_VIRT_POOL_CAP = 8;
-static constexpr int PAAL_VIRT_ACTIVE_INLINE = 64;
-static constexpr uint8_t PAAL_VIRT_KIND_DICT = 0;
-static constexpr uint8_t PAAL_VIRT_KIND_TUPLE1 = 1;
-static constexpr uint8_t PAAL_VIRT_KIND_TUPLE2 = 2;
+inline constexpr uintptr_t VIRT_EMPTY_DICT = 4;
+inline constexpr uintptr_t VIRT_TUPLE1 = 8;
+inline constexpr uintptr_t VIRT_TUPLE2 = 12;
+inline constexpr int VIRT_POOL_CAP = 8;
+inline constexpr int VIRT_ACTIVE_INLINE = 64;
+inline constexpr uint8_t VIRT_KIND_DICT = 0;
+inline constexpr uint8_t VIRT_KIND_TUPLE1 = 1;
+inline constexpr uint8_t VIRT_KIND_TUPLE2 = 2;
 
 
-struct PaalActiveVirt {
+struct ActiveVirt {
     _PyInterpreterFrame *frame;
     PyObject *obj;
     uint8_t kind;
 };
 
 
-struct PaalVirtPool {
+struct VirtPool {
     PyThreadState *tstate;
-    PyObject *empty_dicts[PAAL_VIRT_POOL_CAP];
-    PyObject *tuples1[PAAL_VIRT_POOL_CAP];
-    PyObject *tuples2[PAAL_VIRT_POOL_CAP];
+    PyObject *empty_dicts[VIRT_POOL_CAP];
+    PyObject *tuples1[VIRT_POOL_CAP];
+    PyObject *tuples2[VIRT_POOL_CAP];
     int n_dicts;
     int n_tuples1;
     int n_tuples2;
     int n_active;
-    PaalActiveVirt active_buf[PAAL_VIRT_ACTIVE_INLINE];
-    std::vector<PaalActiveVirt> active_overflow;
+    ActiveVirt active_buf[VIRT_ACTIVE_INLINE];
+    std::vector<ActiveVirt> active_overflow;
 
     [[nodiscard]] bool active_empty() const
     {
         return n_active == 0 && active_overflow.empty();
     }
 
-    [[nodiscard]] const PaalActiveVirt &active_back() const
+    [[nodiscard]] const ActiveVirt &active_back() const
     {
         return active_overflow.empty() ? active_buf[n_active - 1] : active_overflow.back();
     }
 
-    void active_push(PaalActiveVirt av)
+    void active_push(ActiveVirt av)
     {
-        if (n_active < PAAL_VIRT_ACTIVE_INLINE && active_overflow.empty()) {
+        if (n_active < VIRT_ACTIVE_INLINE && active_overflow.empty()) {
             active_buf[n_active++] = av;
         }
         else {
@@ -78,31 +78,31 @@ struct PaalVirtPool {
 };
 
 
-extern constinit thread_local PaalVirtPool *paal_tls_virt_pool PAAL_TLS_FAST;
+extern constinit thread_local VirtPool *tls_virt_pool RT_TLS_FAST;
 
-PaalVirtPool *
-paal_virt_pool_get_slow(PyThreadState *tstate);
+VirtPool *
+virt_pool_get_slow(PyThreadState *tstate);
 
 void
-paal_virt_rollback(PaalVirtPool *pool, int pushed_active);
+virt_rollback(VirtPool *pool, int pushed_active);
 
 
-__attribute__((always_inline)) static inline PaalVirtPool *
-paal_virt_pool_get(PyThreadState *tstate)
+__attribute__((always_inline)) inline VirtPool *
+virt_pool_get(PyThreadState *tstate)
 {
-    PaalVirtPool *pool = paal_tls_virt_pool;
+    VirtPool *pool = tls_virt_pool;
     if (pool != nullptr && pool->tstate == tstate) {
         return pool;
     }
-    return paal_virt_pool_get_slow(tstate);
+    return virt_pool_get_slow(tstate);
 }
 
 
-__attribute__((always_inline)) static inline PyObject *
-paal_virt_take_empty_dict(PyThreadState *tstate, PaalVirtPool *&pool)
+__attribute__((always_inline)) inline PyObject *
+virt_take_empty_dict(PyThreadState *tstate, VirtPool *&pool)
 {
     if (pool == nullptr) {
-        pool = paal_virt_pool_get(tstate);
+        pool = virt_pool_get(tstate);
     }
     if (pool != nullptr && pool->n_dicts > 0) {
         return pool->empty_dicts[--pool->n_dicts];
@@ -111,12 +111,12 @@ paal_virt_take_empty_dict(PyThreadState *tstate, PaalVirtPool *&pool)
 }
 
 
-__attribute__((always_inline)) static inline PyObject *
-paal_virt_take_tuple(PyThreadState *tstate, PaalVirtPool *&pool, Py_ssize_t n)
+__attribute__((always_inline)) inline PyObject *
+virt_take_tuple(PyThreadState *tstate, VirtPool *&pool, Py_ssize_t n)
 {
     if (n == 1 || n == 2) {
         if (pool == nullptr) {
-            pool = paal_virt_pool_get(tstate);
+            pool = virt_pool_get(tstate);
         }
         if (pool != nullptr) {
             int &cnt = (n == 1) ? pool->n_tuples1 : pool->n_tuples2;
@@ -134,18 +134,18 @@ paal_virt_take_tuple(PyThreadState *tstate, PaalVirtPool *&pool, Py_ssize_t n)
 }
 
 
-static inline bool
-paal_is_virt_tag(_PyStackRef v)
+inline bool
+is_virt_tag(_PyStackRef v)
 {
     uintptr_t b = v.bits;
-    return b == PAAL_VIRT_EMPTY_DICT || b == PAAL_VIRT_TUPLE1 || b == PAAL_VIRT_TUPLE2;
+    return b == VIRT_EMPTY_DICT || b == VIRT_TUPLE1 || b == VIRT_TUPLE2;
 }
 
 
-__attribute__((always_inline)) static inline PyObject *
-paal_virt_alloc(
+__attribute__((always_inline)) inline PyObject *
+virt_alloc(
     PyThreadState *tstate,
-    PaalVirtPool *&pool,
+    VirtPool *&pool,
     _PyInterpreterFrame *frame,
     _PyStackRef *values,
     int &extra_idx,
@@ -154,7 +154,7 @@ paal_virt_alloc(
     int &pushed_active
 ) {
     if (borrowed && pool == nullptr) {
-        pool = paal_virt_pool_get(tstate);
+        pool = virt_pool_get(tstate);
         if (pool == nullptr) {
             if (!PyErr_Occurred()) {
                 PyErr_NoMemory();
@@ -163,8 +163,8 @@ paal_virt_alloc(
         }
     }
     PyObject *obj = nullptr;
-    uint8_t kind = PAAL_VIRT_KIND_DICT;
-    if (tag == PAAL_VIRT_EMPTY_DICT) {
+    uint8_t kind = VIRT_KIND_DICT;
+    if (tag == VIRT_EMPTY_DICT) {
         if (borrowed && pool->n_dicts > 0) {
             obj = pool->empty_dicts[--pool->n_dicts];
         }
@@ -174,11 +174,11 @@ paal_virt_alloc(
                 return nullptr;
             }
         }
-        kind = PAAL_VIRT_KIND_DICT;
+        kind = VIRT_KIND_DICT;
     }
     else {
-        int k = (tag == PAAL_VIRT_TUPLE1) ? 1 : 2;
-        kind = (k == 1) ? PAAL_VIRT_KIND_TUPLE1 : PAAL_VIRT_KIND_TUPLE2;
+        int k = (tag == VIRT_TUPLE1) ? 1 : 2;
+        kind = (k == 1) ? VIRT_KIND_TUPLE1 : VIRT_KIND_TUPLE2;
         if (borrowed) {
             int &cnt = (k == 1) ? pool->n_tuples1 : pool->n_tuples2;
             PyObject **arr = (k == 1) ? pool->tuples1 : pool->tuples2;
@@ -201,21 +201,21 @@ paal_virt_alloc(
         }
     }
     if (borrowed) {
-        pool->active_push(PaalActiveVirt{frame, obj, kind});
+        pool->active_push(ActiveVirt{frame, obj, kind});
         pushed_active++;
     }
     return obj;
 }
 
 
-__attribute__((always_inline)) static inline void
-paal_virt_recycle_frame(PaalVirtPool *pool, _PyInterpreterFrame *f)
+__attribute__((always_inline)) inline void
+virt_recycle_frame(VirtPool *pool, _PyInterpreterFrame *f)
 {
     if (pool == nullptr || pool->active_empty()) {
         return;
     }
     while (!pool->active_empty() && pool->active_back().frame == f) {
-        PaalActiveVirt av = pool->active_back();
+        ActiveVirt av = pool->active_back();
         pool->active_pop();
         PyObject *obj = av.obj;
         if (
@@ -223,17 +223,17 @@ paal_virt_recycle_frame(PaalVirtPool *pool, _PyInterpreterFrame *f)
             obj->ob_ref_local == 1 &&
             _Py_atomic_load_ssize_relaxed(&obj->ob_ref_shared) == 0
         ) {
-            if (av.kind == PAAL_VIRT_KIND_DICT) {
-                if (PyDict_GET_SIZE(obj) == 0 && pool->n_dicts < PAAL_VIRT_POOL_CAP) {
+            if (av.kind == VIRT_KIND_DICT) {
+                if (PyDict_GET_SIZE(obj) == 0 && pool->n_dicts < VIRT_POOL_CAP) {
                     pool->empty_dicts[pool->n_dicts++] = obj;
                     continue;
                 }
             }
             else {
-                int k = (av.kind == PAAL_VIRT_KIND_TUPLE1) ? 1 : 2;
+                int k = (av.kind == VIRT_KIND_TUPLE1) ? 1 : 2;
                 int &cnt = (k == 1) ? pool->n_tuples1 : pool->n_tuples2;
                 PyObject **arr = (k == 1) ? pool->tuples1 : pool->tuples2;
-                if (cnt < PAAL_VIRT_POOL_CAP) {
+                if (cnt < VIRT_POOL_CAP) {
                     PyObject *old0 = PyTuple_GET_ITEM(obj, 0);
                     PyTuple_SET_ITEM(obj, 0, Py_None);
                     PyObject *old1 = nullptr;
@@ -254,4 +254,5 @@ paal_virt_recycle_frame(PaalVirtPool *pool, _PyInterpreterFrame *f)
     }
 }
 
-#pragma GCC visibility pop
+
+}  // namespace rt

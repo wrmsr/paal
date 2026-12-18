@@ -9,11 +9,14 @@
 
 #include "helpers.hh"
 #include "plans.hh"
+#include "registry.hh"
 #include "rt.hh"
 
 #include "internal/pycore_dict.h"
 #include "internal/pycore_pyatomic_ft_wrappers.h"
 #include "internal/pycore_typeobject.h"
+
+namespace rt {
 
 
 // === Shared internal helpers ===
@@ -21,7 +24,7 @@
 
 // Assign a version tag if `tp` has none and return it; 0 when the version space is exhausted.
 static inline unsigned int
-paal_assign_type_version(PyTypeObject *tp)
+assign_type_version(PyTypeObject *tp)
 {
     if (!PyUnstable_Type_AssignVersionTag(tp)) {
         return 0;
@@ -31,14 +34,14 @@ paal_assign_type_version(PyTypeObject *tp)
 
 
 static inline bool
-paal_type_version_matches(PyTypeObject *tp, unsigned int version)
+type_version_matches(PyTypeObject *tp, unsigned int version)
 {
     return version != 0 && FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) == version;
 }
 
 
 static inline bool
-paal_is_inline_managed_heap(PyTypeObject *tp)
+is_inline_managed_heap(PyTypeObject *tp)
 {
     constexpr unsigned long required = Py_TPFLAGS_HEAPTYPE | Py_TPFLAGS_INLINE_VALUES | Py_TPFLAGS_MANAGED_DICT;
     return (tp->tp_flags & required) == required;
@@ -46,7 +49,7 @@ paal_is_inline_managed_heap(PyTypeObject *tp)
 
 
 static inline Py_ssize_t
-paal_inline_value_offset(PyTypeObject *tp, Py_ssize_t index)
+inline_value_offset(PyTypeObject *tp, Py_ssize_t index)
 {
     return tp->tp_basicsize + static_cast<Py_ssize_t>(offsetof(PyDictValues, values))
         + index * static_cast<Py_ssize_t>(sizeof(PyObject *));
@@ -54,7 +57,7 @@ paal_inline_value_offset(PyTypeObject *tp, Py_ssize_t index)
 
 
 static inline Py_ssize_t
-paal_inline_valid_offset(PyTypeObject *tp)
+inline_valid_offset(PyTypeObject *tp)
 {
     return tp->tp_basicsize + static_cast<Py_ssize_t>(offsetof(PyDictValues, valid));
 }
@@ -63,7 +66,7 @@ paal_inline_valid_offset(PyTypeObject *tp)
 // get_next_dict_keys_version (Objects/dictobject.c, static there): the interpreter's next dict-keys version, or 0 when
 // the space is exhausted. Transcribed for the pinned build.
 static uint32_t
-paal_next_dict_keys_version(PyInterpreterState *interp)
+next_dict_keys_version(PyInterpreterState *interp)
 {
     uint32_t v;
     do {
@@ -78,7 +81,7 @@ paal_next_dict_keys_version(PyInterpreterState *interp)
 
 // Index of interned `name` in `type`'s split shared keys, or -1 if absent / keys are not split.
 static Py_ssize_t
-paal_find_split_key_index(PyTypeObject *type, PyObject *name)
+find_split_key_index(PyTypeObject *type, PyObject *name)
 {
     PyDictKeysObject *keys = reinterpret_cast<PyHeapTypeObject *>(type)->ht_cached_keys;
     if (keys == nullptr || keys->dk_kind != DICT_KEYS_SPLIT) {
@@ -101,7 +104,7 @@ paal_find_split_key_index(PyTypeObject *type, PyObject *name)
 // Verify `name` is absent from `type`'s split shared keys and return their version (assigning one if needed), or 0 if
 // `name` is already present, keys are not split, or the version space is exhausted.
 static uint32_t
-paal_split_keys_absent_version(PyTypeObject *type, PyObject *name)
+split_keys_absent_version(PyTypeObject *type, PyObject *name)
 {
     PyDictKeysObject *keys = reinterpret_cast<PyHeapTypeObject *>(type)->ht_cached_keys;
     if (keys == nullptr || keys->dk_kind != DICT_KEYS_SPLIT) {
@@ -122,7 +125,7 @@ paal_split_keys_absent_version(PyTypeObject *type, PyObject *name)
         // _PyDictKeys_GetVersionForCurrentState, under the keys lock so no insertion can slip between the scan and it.
         keys_version = _Py_atomic_load_uint32_relaxed(&keys->dk_version);
         if (keys_version == 0) {
-            keys_version = paal_next_dict_keys_version(PyInterpreterState_Get());
+            keys_version = next_dict_keys_version(PyInterpreterState_Get());
             _Py_atomic_store_uint32_relaxed(&keys->dk_version, keys_version);
         }
     }
@@ -134,7 +137,7 @@ paal_split_keys_absent_version(PyTypeObject *type, PyObject *name)
 
 // Byte offset of a plain object slot descriptor on `type`, or -1 if `descr` is not one.
 static Py_ssize_t
-paal_member_slot_offset(
+member_slot_offset(
     PyTypeObject *type,
     PyObject *descr,
     bool writable_only,
@@ -164,7 +167,7 @@ paal_member_slot_offset(
 // Byte offset and canonical primitive kind ("i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64",
 // "bool") of a primitive C PyMemberDef descriptor on `type`, or -1 if `descr` is not one.
 static Py_ssize_t
-paal_primitive_member_info(
+primitive_member_info(
     PyTypeObject *type,
     PyObject *descr,
     bool writable_only,
@@ -254,10 +257,10 @@ paal_primitive_member_info(
 
 // Whether `type` resolves attributes with the generic machinery (tp_getattro == PyObject_GenericGetAttr) - the
 // precondition of every attribute/method cache, exactly as specialize.c tests it.
-PyObject *
-paal_rt_has_generic_getattr(PyObject *module, PyObject *arg)
+static PyObject *
+py_has_generic_getattr(PyObject *module, PyObject *arg)
 {
-    if (paal_rt_get_state(module) == nullptr) {
+    if (get_state(module) == nullptr) {
         return nullptr;
     }
     if (!PyType_Check(arg)) {
@@ -266,35 +269,47 @@ paal_rt_has_generic_getattr(PyObject *module, PyObject *arg)
     }
     return PyBool_FromLong(reinterpret_cast<PyTypeObject *>(arg)->tp_getattro == PyObject_GenericGetAttr);
 }
+RT_METHOD(
+    has_generic_getattr,
+    py_has_generic_getattr,
+    METH_O,
+    PyDoc_STR("Whether a type's tp_getattro is the generic PyObject_GenericGetAttr.")
+);
 
 
 // A type's version tag, assigned if it had none (docs/45: a planned guard's target); 0 when the version space is
 // exhausted.
-PyObject *
-paal_rt_type_version(PyObject *module, PyObject *arg)
+static PyObject *
+py_type_version(PyObject *module, PyObject *arg)
 {
-    if (paal_rt_get_state(module) == nullptr) {
+    if (get_state(module) == nullptr) {
         return nullptr;
     }
     if (!PyType_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "type_version expects a type");
         return nullptr;
     }
-    return PyLong_FromUnsignedLong(paal_assign_type_version(reinterpret_cast<PyTypeObject *>(arg)));
+    return PyLong_FromUnsignedLong(assign_type_version(reinterpret_cast<PyTypeObject *>(arg)));
 }
+RT_METHOD(
+    type_version,
+    py_type_version,
+    METH_O,
+    PyDoc_STR("A type's version tag, assigned if it had none; 0 when none can be.")
+);
 
 
 // Whether a heap type's split inline shared keys have reached CPython's SHARED_KEYS_MAX_SIZE ceiling (instances with
 // more attributes materialize a managed __dict__ with valid == 0).
-PyObject *
-paal_rt_type_keys_overflowed(PyObject *module, PyObject *arg)
+static PyObject *
+py_type_keys_overflowed(PyObject *module, PyObject *arg)
 {
     if (!PyType_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "type_keys_overflowed expects a type");
         return nullptr;
     }
     PyTypeObject *type = reinterpret_cast<PyTypeObject *>(arg);
-    if (!paal_is_inline_managed_heap(type)) {
+    if (!is_inline_managed_heap(type)) {
         Py_RETURN_FALSE;
     }
     PyDictKeysObject *keys = reinterpret_cast<PyHeapTypeObject *>(type)->ht_cached_keys;
@@ -305,19 +320,25 @@ paal_rt_type_keys_overflowed(PyObject *module, PyObject *arg)
     Py_ssize_t nentries = FT_ATOMIC_LOAD_SSIZE_ACQUIRE(keys->dk_nentries);
     return PyBool_FromLong(usable == 0 && nentries >= 20);
 }
+RT_METHOD(
+    type_keys_overflowed,
+    py_type_keys_overflowed,
+    METH_O,
+    PyDoc_STR("Whether a heap type's inline split keys have hit SHARED_KEYS_MAX_SIZE.")
+);
 
 
 // Ordered tuple of interned attribute names currently in a heap type's split inline shared keys, or None when the type
 // has no inline shared keys (not inline-managed, uninitialized, or empty).
-PyObject *
-paal_rt_type_inline_keys(PyObject *module, PyObject *arg)
+static PyObject *
+py_type_inline_keys(PyObject *module, PyObject *arg)
 {
     if (!PyType_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "type_inline_keys expects a type");
         return nullptr;
     }
     PyTypeObject *type = reinterpret_cast<PyTypeObject *>(arg);
-    if (!paal_is_inline_managed_heap(type)) {
+    if (!is_inline_managed_heap(type)) {
         Py_RETURN_NONE;
     }
     PyDictKeysObject *keys = reinterpret_cast<PyHeapTypeObject *>(type)->ht_cached_keys;
@@ -363,13 +384,19 @@ paal_rt_type_inline_keys(PyObject *module, PyObject *arg)
     }
     return tup;
 }
+RT_METHOD(
+    type_inline_keys,
+    py_type_inline_keys,
+    METH_O,
+    PyDoc_STR("Ordered tuple of attribute names in a heap type's inline split shared keys, or None.")
+);
 
 
 // The version a spliced body's guard compares a function's with (docs/74): the one MAKE_FUNCTION gives every function
 // made from this code object, and that any change to the function - its code, its defaults, its closure, its
 // vectorcall - clears for good. 0 when the code has none.
-PyObject *
-paal_rt_code_version(PyObject *module, PyObject *arg)
+static PyObject *
+py_code_version(PyObject *module, PyObject *arg)
 {
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "code_version expects a code object");
@@ -378,6 +405,12 @@ paal_rt_code_version(PyObject *module, PyObject *arg)
     uint32_t version = reinterpret_cast<PyCodeObject *>(arg)->co_version;
     return PyLong_FromUnsignedLong(version >= 2 ? version : 0);  // (pycore_function.h: FUNC_VERSION_FIRST_VALID)
 }
+RT_METHOD(
+    code_version,
+    py_code_version,
+    METH_O,
+    PyDoc_STR("The function version MAKE_FUNCTION gives functions of this code object, or 0.")
+);
 
 
 // === Attribute read planners ===
@@ -386,10 +419,10 @@ paal_rt_code_version(PyObject *module, PyObject *arg)
 // Plan an attribute inline cache for `type.name` read off instances (docs/39, 52): CPython's LOAD_ATTR_INSTANCE_VALUE.
 // Returns (version, value_offset, valid_offset) or (version, value_offset, valid_offset, cls_attr, dversion, fallback),
 // or None when the shape does not qualify.
-PyObject *
-paal_rt_plan_instance_attr(PyObject *module, PyObject *args)
+static PyObject *
+py_plan_instance_attr(PyObject *module, PyObject *args)
 {
-    if (paal_rt_get_state(module) == nullptr) {
+    if (get_state(module) == nullptr) {
         return nullptr;
     }
     PyObject *type_obj;
@@ -401,11 +434,11 @@ paal_rt_plan_instance_attr(PyObject *module, PyObject *args)
     if (
         !PyUnicode_CheckExact(name) ||
         type->tp_getattro != PyObject_GenericGetAttr ||
-        !paal_is_inline_managed_heap(type)
+        !is_inline_managed_heap(type)
     ) {
         Py_RETURN_NONE;
     }
-    unsigned int version = paal_assign_type_version(type);
+    unsigned int version = assign_type_version(type);
     if (version == 0) {
         Py_RETURN_NONE;
     }
@@ -427,17 +460,17 @@ paal_rt_plan_instance_attr(PyObject *module, PyObject *args)
         Py_XDECREF(cls_attr);
         return nullptr;
     }
-    if (!paal_type_version_matches(type, version)) {
+    if (!type_version_matches(type, version)) {
         Py_XDECREF(cls_attr);
         Py_RETURN_NONE;
     }
-    Py_ssize_t index = paal_find_split_key_index(type, name);
+    Py_ssize_t index = find_split_key_index(type, name);
     if (index < 0) {
         Py_XDECREF(cls_attr);
         Py_RETURN_NONE;
     }
-    Py_ssize_t value_offset = paal_inline_value_offset(type, index);
-    Py_ssize_t valid_offset = paal_inline_valid_offset(type);
+    Py_ssize_t value_offset = inline_value_offset(type, index);
+    Py_ssize_t valid_offset = inline_valid_offset(type);
     if (cls_attr != nullptr) {
         PyTypeObject *dt = Py_TYPE(cls_attr);
         unsigned int dversion = (dt->tp_flags & Py_TPFLAGS_IMMUTABLETYPE)
@@ -460,14 +493,20 @@ paal_rt_plan_instance_attr(PyObject *module, PyObject *args)
     }
     return Py_BuildValue("(Inn)", version, value_offset, valid_offset);
 }
+RT_METHOD(
+    plan_instance_attr,
+    py_plan_instance_attr,
+    METH_VARARGS,
+    PyDoc_STR("Plan an instance-value attribute cache: (version, value_offset, valid_offset, ...) or None.")
+);
 
 
 // Plan a LOAD_ATTR (plain form) on a class receiver (docs/52): CPython's LOAD_ATTR_CLASS / _WITH_METACLASS_CHECK.
 // Returns (version, meta_version or 0, value, value_type_version or 0) or None.
-PyObject *
-paal_rt_plan_class_attr(PyObject *module, PyObject *args)
+static PyObject *
+py_plan_class_attr(PyObject *module, PyObject *args)
 {
-    if (paal_rt_get_state(module) == nullptr) {
+    if (get_state(module) == nullptr) {
         return nullptr;
     }
     PyObject *cls_obj;
@@ -480,8 +519,8 @@ paal_rt_plan_class_attr(PyObject *module, PyObject *args)
     if (!PyUnicode_CheckExact(name) || meta->tp_getattro != PyType_Type.tp_getattro) {
         Py_RETURN_NONE;
     }
-    unsigned int version = paal_assign_type_version(cls);
-    unsigned int meta_version = paal_assign_type_version(meta);
+    unsigned int version = assign_type_version(cls);
+    unsigned int meta_version = assign_type_version(meta);
     if (version == 0 || meta_version == 0) {
         Py_RETURN_NONE;
     }
@@ -509,15 +548,15 @@ paal_rt_plan_class_attr(PyObject *module, PyObject *args)
     bool function = vt == &PyFunction_Type;
     if (
         !(plain || function) ||
-        !paal_type_version_matches(cls, version) ||
-        !paal_type_version_matches(meta, meta_version)
+        !type_version_matches(cls, version) ||
+        !type_version_matches(meta, meta_version)
     ) {
         Py_DECREF(value);
         Py_RETURN_NONE;
     }
     unsigned int vversion = 0;
     if (!(vt->tp_flags & Py_TPFLAGS_IMMUTABLETYPE)) {
-        vversion = paal_assign_type_version(vt);
+        vversion = assign_type_version(vt);
         if (vversion == 0) {
             Py_DECREF(value);
             Py_RETURN_NONE;
@@ -528,14 +567,20 @@ paal_rt_plan_class_attr(PyObject *module, PyObject *args)
     }
     return Py_BuildValue("(IINI)", version, meta_version, value, vversion);
 }
+RT_METHOD(
+    plan_class_attr,
+    py_plan_class_attr,
+    METH_VARARGS,
+    PyDoc_STR("Plan a class receiver's attribute read: (version, meta_version, value, value_type_version) or None.")
+);
 
 
 // Plan a LOAD_ATTR (plain form) of a class attribute read through an instance (docs/52): CPython's
 // LOAD_ATTR_NONDESCRIPTOR_WITH_VALUES. Returns (type_version, keys_version, valid_offset, value[, value_version]) or None.
-PyObject *
-paal_rt_plan_class_value(PyObject *module, PyObject *args)
+static PyObject *
+py_plan_class_value(PyObject *module, PyObject *args)
 {
-    if (paal_rt_get_state(module) == nullptr) {
+    if (get_state(module) == nullptr) {
         return nullptr;
     }
     PyObject *type_obj;
@@ -555,11 +600,11 @@ paal_rt_plan_class_value(PyObject *module, PyObject *args)
     if (
         !PyUnicode_CheckExact(name) ||
         type->tp_getattro != PyObject_GenericGetAttr ||
-        !paal_is_inline_managed_heap(type)
+        !is_inline_managed_heap(type)
     ) {
         Py_RETURN_NONE;
     }
-    unsigned int version = paal_assign_type_version(type);
+    unsigned int version = assign_type_version(type);
     if (version == 0) {
         Py_RETURN_NONE;
     }
@@ -577,28 +622,28 @@ paal_rt_plan_class_value(PyObject *module, PyObject *args)
         vt->tp_descr_get != nullptr ||
         vt->tp_descr_set != nullptr ||
         (!imm && !allow_mutable) ||
-        !paal_type_version_matches(type, version)
+        !type_version_matches(type, version)
     ) {
         Py_DECREF(value);
         Py_RETURN_NONE;
     }
     if (!imm) {
-        value_version = paal_assign_type_version(vt);
+        value_version = assign_type_version(vt);
         if (
             vt->tp_descr_get != nullptr ||
             vt->tp_descr_set != nullptr ||
-            !paal_type_version_matches(vt, value_version)
+            !type_version_matches(vt, value_version)
         ) {
             Py_DECREF(value);
             Py_RETURN_NONE;
         }
     }
-    uint32_t keys_version = paal_split_keys_absent_version(type, name);
+    uint32_t keys_version = split_keys_absent_version(type, name);
     if (keys_version == 0) {
         Py_DECREF(value);
         Py_RETURN_NONE;
     }
-    Py_ssize_t valid_offset = paal_inline_valid_offset(type);
+    Py_ssize_t valid_offset = inline_valid_offset(type);
     if (allow_mutable) {
         return Py_BuildValue(
             "(IInNI)",
@@ -611,14 +656,20 @@ paal_rt_plan_class_value(PyObject *module, PyObject *args)
     }
     return Py_BuildValue("(IInN)", version, keys_version, valid_offset, value);
 }
+RT_METHOD(
+    plan_class_value,
+    py_plan_class_value,
+    METH_VARARGS,
+    PyDoc_STR("Plan a class attribute read through an instance: (type_version, keys_version, valid_offset, value[, v]) or None.")
+);
 
 
 // Plan a method inline cache for `type.name` called on instances of an ordinary (managed-dict) class (docs/39):
 // CPython's LOAD_ATTR_METHOD_WITH_VALUES. Returns (func, type_version, keys_version, valid_offset[, is_classmethod]) or None.
-PyObject *
-paal_rt_plan_instance_method(PyObject *module, PyObject *args)
+static PyObject *
+py_plan_instance_method(PyObject *module, PyObject *args)
 {
-    if (paal_rt_get_state(module) == nullptr) {
+    if (get_state(module) == nullptr) {
         return nullptr;
     }
     PyObject *type_obj;
@@ -638,11 +689,11 @@ paal_rt_plan_instance_method(PyObject *module, PyObject *args)
     if (
         !PyUnicode_CheckExact(name) ||
         type->tp_getattro != PyObject_GenericGetAttr ||
-        !paal_is_inline_managed_heap(type)
+        !is_inline_managed_heap(type)
     ) {
         Py_RETURN_NONE;
     }
-    unsigned int version = paal_assign_type_version(type);
+    unsigned int version = assign_type_version(type);
     if (version == 0) {
         Py_RETURN_NONE;
     }
@@ -670,17 +721,17 @@ paal_rt_plan_instance_method(PyObject *module, PyObject *args)
             !Py_IS_TYPE(func, &PyMethodDescr_Type) &&
             !(is_classmethod && PyCFunction_Check(func))
         ) ||
-        !paal_type_version_matches(type, version)
+        !type_version_matches(type, version)
     ) {
         Py_DECREF(func);
         Py_RETURN_NONE;
     }
-    uint32_t keys_version = paal_split_keys_absent_version(type, name);
+    uint32_t keys_version = split_keys_absent_version(type, name);
     if (keys_version == 0) {
         Py_DECREF(func);
         Py_RETURN_NONE;
     }
-    Py_ssize_t valid_offset = paal_inline_valid_offset(type);
+    Py_ssize_t valid_offset = inline_valid_offset(type);
     if (allow_classmethod) {
         return Py_BuildValue(
             "(NIInO)",
@@ -693,13 +744,19 @@ paal_rt_plan_instance_method(PyObject *module, PyObject *args)
     }
     return Py_BuildValue("(NIIn)", func, version, keys_version, valid_offset);
 }
+RT_METHOD(
+    plan_instance_method,
+    py_plan_instance_method,
+    METH_VARARGS,
+    PyDoc_STR("Plan an ordinary-class method cache: (func, type_version, keys_version, valid_offset[, is_cm]) or None.")
+);
 
 
 // Plan a __slots__ attribute read for `type.name` (docs/42): CPython's LOAD_ATTR_SLOT. Returns (version, offset) or None.
-PyObject *
-paal_rt_plan_slot_attr(PyObject *module, PyObject *args)
+static PyObject *
+py_plan_slot_attr(PyObject *module, PyObject *args)
 {
-    if (paal_rt_get_state(module) == nullptr) {
+    if (get_state(module) == nullptr) {
         return nullptr;
     }
     PyObject *type_obj;
@@ -711,7 +768,7 @@ paal_rt_plan_slot_attr(PyObject *module, PyObject *args)
     if (!PyUnicode_CheckExact(name) || type->tp_getattro != PyObject_GenericGetAttr) {
         Py_RETURN_NONE;
     }
-    unsigned int version = paal_assign_type_version(type);
+    unsigned int version = assign_type_version(type);
     if (version == 0) {
         Py_RETURN_NONE;
     }
@@ -722,7 +779,7 @@ paal_rt_plan_slot_attr(PyObject *module, PyObject *args)
         }
         Py_RETURN_NONE;
     }
-    Py_ssize_t offset = paal_member_slot_offset(
+    Py_ssize_t offset = member_slot_offset(
         type,
         descr,
         /*writable_only=*/false,
@@ -730,18 +787,24 @@ paal_rt_plan_slot_attr(PyObject *module, PyObject *args)
         /*disallow_audit=*/true
     );
     Py_DECREF(descr);
-    if (offset < 0 || !paal_type_version_matches(type, version)) {
+    if (offset < 0 || !type_version_matches(type, version)) {
         Py_RETURN_NONE;
     }
     return Py_BuildValue("(In)", version, offset);
 }
+RT_METHOD(
+    plan_slot_attr,
+    py_plan_slot_attr,
+    METH_VARARGS,
+    PyDoc_STR("Plan a LOAD_ATTR_SLOT cache for type.name: (version, offset) or None.")
+);
 
 
 // Plan a primitive C PyMemberDef read for `type.name`: returns (version, offset, kind) or None.
-PyObject *
-paal_rt_plan_member_attr(PyObject *module, PyObject *args)
+static PyObject *
+py_plan_member_attr(PyObject *module, PyObject *args)
 {
-    if (paal_rt_get_state(module) == nullptr) {
+    if (get_state(module) == nullptr) {
         return nullptr;
     }
     PyObject *type_obj;
@@ -753,7 +816,7 @@ paal_rt_plan_member_attr(PyObject *module, PyObject *args)
     if (!PyUnicode_CheckExact(name) || type->tp_getattro != PyObject_GenericGetAttr) {
         Py_RETURN_NONE;
     }
-    unsigned int version = paal_assign_type_version(type);
+    unsigned int version = assign_type_version(type);
     if (version == 0) {
         Py_RETURN_NONE;
     }
@@ -765,7 +828,7 @@ paal_rt_plan_member_attr(PyObject *module, PyObject *args)
         Py_RETURN_NONE;
     }
     const char *kind = nullptr;
-    Py_ssize_t offset = paal_primitive_member_info(
+    Py_ssize_t offset = primitive_member_info(
         type,
         descr,
         /*writable_only=*/false,
@@ -773,18 +836,24 @@ paal_rt_plan_member_attr(PyObject *module, PyObject *args)
         &kind
     );
     Py_DECREF(descr);
-    if (offset < 0 || kind == nullptr || !paal_type_version_matches(type, version)) {
+    if (offset < 0 || kind == nullptr || !type_version_matches(type, version)) {
         Py_RETURN_NONE;
     }
     return Py_BuildValue("(Ins)", version, offset, kind);
 }
+RT_METHOD(
+    plan_member_attr,
+    py_plan_member_attr,
+    METH_VARARGS,
+    PyDoc_STR("Plan a primitive C PyMemberDef read for type.name: (version, offset, kind) or None.")
+);
 
 
 // Plan a C getset_descriptor read for `type.name`: returns (version, getter_addr, closure_addr) or None.
-PyObject *
-paal_rt_plan_getset_attr(PyObject *module, PyObject *args)
+static PyObject *
+py_plan_getset_attr(PyObject *module, PyObject *args)
 {
-    if (paal_rt_get_state(module) == nullptr) {
+    if (get_state(module) == nullptr) {
         return nullptr;
     }
     PyObject *type_obj;
@@ -796,7 +865,7 @@ paal_rt_plan_getset_attr(PyObject *module, PyObject *args)
     if (!PyUnicode_CheckExact(name) || type->tp_getattro != PyObject_GenericGetAttr) {
         Py_RETURN_NONE;
     }
-    unsigned int version = paal_assign_type_version(type);
+    unsigned int version = assign_type_version(type);
     if (version == 0) {
         Py_RETURN_NONE;
     }
@@ -821,7 +890,7 @@ paal_rt_plan_getset_attr(PyObject *module, PyObject *args)
         }
     }
     Py_DECREF(descr);
-    if (getter_addr == 0 || !paal_type_version_matches(type, version)) {
+    if (getter_addr == 0 || !type_version_matches(type, version)) {
         Py_RETURN_NONE;
     }
     return Py_BuildValue(
@@ -830,14 +899,20 @@ paal_rt_plan_getset_attr(PyObject *module, PyObject *args)
         static_cast<unsigned long long>(closure_addr)
     );
 }
+RT_METHOD(
+    plan_getset_attr,
+    py_plan_getset_attr,
+    METH_VARARGS,
+    PyDoc_STR("Plan a C getset_descriptor read for type.name: (version, getter_addr, closure_addr) or None.")
+);
 
 
 // A NamedTuple field read (docs/45): type.name resolving to collections' _tuplegetter on a strict tuple subclass with
 // the generic getattr. Returns (version, index) or None.
-PyObject *
-paal_rt_plan_tuple_field(PyObject *module, PyObject *args)
+static PyObject *
+py_plan_tuple_field(PyObject *module, PyObject *args)
 {
-    if (paal_rt_get_state(module) == nullptr) {
+    if (get_state(module) == nullptr) {
         return nullptr;
     }
     PyObject *type_obj;
@@ -850,7 +925,7 @@ paal_rt_plan_tuple_field(PyObject *module, PyObject *args)
             type->tp_getattro != PyObject_GenericGetAttr) {
         Py_RETURN_NONE;
     }
-    unsigned int version = paal_assign_type_version(type);
+    unsigned int version = assign_type_version(type);
     if (version == 0) {
         Py_RETURN_NONE;
     }
@@ -888,20 +963,26 @@ paal_rt_plan_tuple_field(PyObject *module, PyObject *args)
     if (PyErr_Occurred()) {
         return nullptr;
     }
-    if (index < 0 || !paal_type_version_matches(type, version)) {
+    if (index < 0 || !type_version_matches(type, version)) {
         Py_RETURN_NONE;
     }
     return Py_BuildValue("(In)", version, index);
 }
+RT_METHOD(
+    plan_tuple_field,
+    py_plan_tuple_field,
+    METH_VARARGS,
+    PyDoc_STR("Plan a NamedTuple field read for type.name: (version, index) or None.")
+);
 
 
 // The getter of `__dict__` every class with a dict of its instances has (typeobject.c's subtype_dict, static there).
-static getter paal_instance_dict_getter = nullptr;
+static getter instance_dict_getter = nullptr;
 
 static int
-paal_find_instance_dict_getter(void)
+find_instance_dict_getter(void)
 {
-    if (paal_instance_dict_getter != nullptr) {
+    if (instance_dict_getter != nullptr) {
         return 0;
     }
     PyObject *probe = PyObject_CallFunction(
@@ -911,7 +992,7 @@ paal_find_instance_dict_getter(void)
     }
     PyObject *descr = _PyType_LookupRef(reinterpret_cast<PyTypeObject *>(probe), &_Py_ID(__dict__));
     if (descr != nullptr && Py_TYPE(descr) == &PyGetSetDescr_Type) {
-        paal_instance_dict_getter = reinterpret_cast<PyGetSetDescrObject *>(descr)->d_getset->get;
+        instance_dict_getter = reinterpret_cast<PyGetSetDescrObject *>(descr)->d_getset->get;
     }
     Py_XDECREF(descr);
     Py_DECREF(probe);
@@ -920,10 +1001,10 @@ paal_find_instance_dict_getter(void)
 
 
 // `obj.__dict__[name]` for instances of `type` (docs/87): returns (version, value_offset, valid_offset) or None.
-PyObject *
-paal_rt_plan_own_value(PyObject *module, PyObject *args)
+static PyObject *
+py_plan_own_value(PyObject *module, PyObject *args)
 {
-    if (paal_rt_get_state(module) == nullptr) {
+    if (get_state(module) == nullptr) {
         return nullptr;
     }
     PyObject *type_obj;
@@ -931,19 +1012,19 @@ paal_rt_plan_own_value(PyObject *module, PyObject *args)
     if (!PyArg_ParseTuple(args, "O!U:plan_own_value", &PyType_Type, &type_obj, &name)) {
         return nullptr;
     }
-    if (paal_find_instance_dict_getter() < 0) {
+    if (find_instance_dict_getter() < 0) {
         return nullptr;
     }
     PyTypeObject *type = reinterpret_cast<PyTypeObject *>(type_obj);
     if (
         !PyUnicode_CheckExact(name) ||
-        paal_instance_dict_getter == nullptr ||
+        instance_dict_getter == nullptr ||
         type->tp_getattro != PyObject_GenericGetAttr ||
-        !paal_is_inline_managed_heap(type)
+        !is_inline_managed_heap(type)
     ) {
         Py_RETURN_NONE;
     }
-    unsigned int version = paal_assign_type_version(type);
+    unsigned int version = assign_type_version(type);
     if (version == 0) {
         Py_RETURN_NONE;
     }
@@ -952,17 +1033,23 @@ paal_rt_plan_own_value(PyObject *module, PyObject *args)
         return nullptr;
     }
     bool own_dict = descr != nullptr && Py_TYPE(descr) == &PyGetSetDescr_Type &&
-        reinterpret_cast<PyGetSetDescrObject *>(descr)->d_getset->get == paal_instance_dict_getter;
+        reinterpret_cast<PyGetSetDescrObject *>(descr)->d_getset->get == instance_dict_getter;
     Py_XDECREF(descr);
     if (!own_dict) {
         Py_RETURN_NONE;
     }
-    Py_ssize_t index = paal_find_split_key_index(type, name);
-    if (index < 0 || !paal_type_version_matches(type, version)) {
+    Py_ssize_t index = find_split_key_index(type, name);
+    if (index < 0 || !type_version_matches(type, version)) {
         Py_RETURN_NONE;
     }
-    return Py_BuildValue("(Inn)", version, paal_inline_value_offset(type, index), paal_inline_valid_offset(type));
+    return Py_BuildValue("(Inn)", version, inline_value_offset(type, index), inline_valid_offset(type));
 }
+RT_METHOD(
+    plan_own_value,
+    py_plan_own_value,
+    METH_VARARGS,
+    PyDoc_STR("Plan `obj.__dict__[name]` for instances of a type: (version, value_offset, valid_offset) or None.")
+);
 
 
 // === Attribute store & constructor planners ===
@@ -971,7 +1058,7 @@ paal_rt_plan_own_value(PyObject *module, PyObject *args)
 // Shared planner body for STORE_ATTR (`via_object_setattr=false`) and dataclass field stores (`via_object_setattr` may
 // be true, allowing `_Py_T_OBJECT` slots without `Py_AUDIT_READ`).
 static PyObject *
-paal_plan_attr_store_impl(
+plan_attr_store_impl(
     PyTypeObject *type,
     PyObject *name,
     bool via_object_setattr,
@@ -981,11 +1068,11 @@ paal_plan_attr_store_impl(
     if (
         !PyUnicode_CheckExact(name) ||
         !(type->tp_flags & Py_TPFLAGS_HEAPTYPE) ||
-        (via_object_setattr ? !paal_object_setattr_plain(type) : type->tp_setattro != PyObject_GenericSetAttr)
+        (via_object_setattr ? !object_setattr_plain(type) : type->tp_setattro != PyObject_GenericSetAttr)
     ) {
         Py_RETURN_NONE;
     }
-    unsigned int version = paal_assign_type_version(type);
+    unsigned int version = assign_type_version(type);
     if (version == 0) {
         Py_RETURN_NONE;
     }
@@ -996,7 +1083,7 @@ paal_plan_attr_store_impl(
     const char *kind = nullptr;
     Py_ssize_t offset = -1;
     if (descr != nullptr && Py_TYPE(descr) == &PyMemberDescr_Type) {
-        offset = paal_member_slot_offset(
+        offset = member_slot_offset(
             type,
             descr,
             /*writable_only=*/true,
@@ -1007,15 +1094,15 @@ paal_plan_attr_store_impl(
             kind = "slot";
         }
     }
-    else if ((descr == nullptr || Py_TYPE(descr)->tp_descr_set == nullptr) && paal_is_inline_managed_heap(type)) {
-        Py_ssize_t index = paal_find_split_key_index(type, name);
+    else if ((descr == nullptr || Py_TYPE(descr)->tp_descr_set == nullptr) && is_inline_managed_heap(type)) {
+        Py_ssize_t index = find_split_key_index(type, name);
         if (index >= 0) {
             kind = "values";
-            offset = paal_inline_value_offset(type, index);
+            offset = inline_value_offset(type, index);
         }
     }
     Py_XDECREF(descr);
-    if (kind == nullptr || !paal_type_version_matches(type, version)) {
+    if (kind == nullptr || !type_version_matches(type, version)) {
         Py_RETURN_NONE;
     }
     return Py_BuildValue("(sIn)", kind, version, offset);
@@ -1023,10 +1110,10 @@ paal_plan_attr_store_impl(
 
 
 // Plan a STORE_ATTR for `type.name` (docs/43, 54): ("values", version, offset) or ("slot", version, offset) or None.
-PyObject *
-paal_rt_plan_store_attr(PyObject *module, PyObject *args)
+static PyObject *
+py_plan_store_attr(PyObject *module, PyObject *args)
 {
-    if (paal_rt_get_state(module) == nullptr) {
+    if (get_state(module) == nullptr) {
         return nullptr;
     }
     PyObject *type_obj;
@@ -1034,17 +1121,23 @@ paal_rt_plan_store_attr(PyObject *module, PyObject *args)
     if (!PyArg_ParseTuple(args, "O!U:plan_store_attr", &PyType_Type, &type_obj, &name)) {
         return nullptr;
     }
-    return paal_plan_attr_store_impl(
+    return plan_attr_store_impl(
         reinterpret_cast<PyTypeObject *>(type_obj), name,
         /*via_object_setattr=*/false, /*allow_t_object=*/false, /*disallow_audit=*/false);
 }
+RT_METHOD(
+    plan_store_attr,
+    py_plan_store_attr,
+    METH_VARARGS,
+    PyDoc_STR("Plan a STORE_ATTR cache for type.name: (kind, version, offset) or None.")
+);
 
 
 // Plan a dataclass field's store into a fresh instance (docs/45): ("slot"|"values", version, offset) or None.
-PyObject *
-paal_rt_plan_field_store(PyObject *module, PyObject *args)
+static PyObject *
+py_plan_field_store(PyObject *module, PyObject *args)
 {
-    if (paal_rt_get_state(module) == nullptr) {
+    if (get_state(module) == nullptr) {
         return nullptr;
     }
     PyObject *type_obj;
@@ -1060,17 +1153,23 @@ paal_rt_plan_field_store(PyObject *module, PyObject *args)
     )) {
         return nullptr;
     }
-    return paal_plan_attr_store_impl(
+    return plan_attr_store_impl(
         reinterpret_cast<PyTypeObject *>(type_obj), name,
         /*via_object_setattr=*/via_object_setattr != 0, /*allow_t_object=*/true, /*disallow_audit=*/true);
 }
+RT_METHOD(
+    plan_field_store,
+    py_plan_field_store,
+    METH_VARARGS,
+    PyDoc_STR("Plan a dataclass field's store into a fresh instance: (kind, version, offset) or None.")
+);
 
 
 // Plan a primitive C PyMemberDef write for `type.name`: returns (version, offset, kind) or None.
-PyObject *
-paal_rt_plan_member_store(PyObject *module, PyObject *args)
+static PyObject *
+py_plan_member_store(PyObject *module, PyObject *args)
 {
-    if (paal_rt_get_state(module) == nullptr) {
+    if (get_state(module) == nullptr) {
         return nullptr;
     }
     PyObject *type_obj;
@@ -1089,11 +1188,11 @@ paal_rt_plan_member_store(PyObject *module, PyObject *args)
     PyTypeObject *type = reinterpret_cast<PyTypeObject *>(type_obj);
     if (
         !PyUnicode_CheckExact(name) ||
-        (via_object_setattr ? !paal_object_setattr_plain(type) : type->tp_setattro != PyObject_GenericSetAttr)
+        (via_object_setattr ? !object_setattr_plain(type) : type->tp_setattro != PyObject_GenericSetAttr)
     ) {
         Py_RETURN_NONE;
     }
-    unsigned int version = paal_assign_type_version(type);
+    unsigned int version = assign_type_version(type);
     if (version == 0) {
         Py_RETURN_NONE;
     }
@@ -1105,7 +1204,7 @@ paal_rt_plan_member_store(PyObject *module, PyObject *args)
         Py_RETURN_NONE;
     }
     const char *kind = nullptr;
-    Py_ssize_t offset = paal_primitive_member_info(
+    Py_ssize_t offset = primitive_member_info(
         type,
         descr,
         /*writable_only=*/true,
@@ -1113,17 +1212,23 @@ paal_rt_plan_member_store(PyObject *module, PyObject *args)
         &kind
     );
     Py_DECREF(descr);
-    if (offset < 0 || kind == nullptr || !paal_type_version_matches(type, version)) {
+    if (offset < 0 || kind == nullptr || !type_version_matches(type, version)) {
         Py_RETURN_NONE;
     }
     return Py_BuildValue("(Ins)", version, offset, kind);
 }
+RT_METHOD(
+    plan_member_store,
+    py_plan_member_store,
+    METH_VARARGS,
+    PyDoc_STR("Plan a primitive C PyMemberDef write for type.name: (version, offset, kind) or None.")
+);
 
 
 // Can a class be constructed by a constructor splice (docs/54)? Generic allocator, object.__new__, heap type, not
 // abstract, no finalizer.
-PyObject *
-paal_rt_plan_ctor_alloc(PyObject *module, PyObject *arg)
+static PyObject *
+py_plan_ctor_alloc(PyObject *module, PyObject *arg)
 {
     if (!PyType_Check(arg)) {
         Py_RETURN_FALSE;
@@ -1141,10 +1246,16 @@ paal_rt_plan_ctor_alloc(PyObject *module, PyObject *arg)
     }
     Py_RETURN_TRUE;
 }
+RT_METHOD(
+    plan_ctor_alloc,
+    py_plan_ctor_alloc,
+    METH_O,
+    PyDoc_STR("Can a constructor splice allocate this class (docs/54)?")
+);
 
 
-PyObject *
-paal_rt_plan_list_subclass_alloc(PyObject *module, PyObject *arg)
+static PyObject *
+py_plan_list_subclass_alloc(PyObject *module, PyObject *arg)
 {
     if (!PyType_Check(arg)) {
         Py_RETURN_FALSE;
@@ -1166,17 +1277,23 @@ paal_rt_plan_list_subclass_alloc(PyObject *module, PyObject *arg)
     }
     Py_RETURN_TRUE;
 }
+RT_METHOD(
+    plan_list_subclass_alloc,
+    py_plan_list_subclass_alloc,
+    METH_O,
+    PyDoc_STR("Can a 0-arg list subclass constructor allocate via AllocInstance?")
+);
 
 
 // Populate a single-word per-site lock-free cache entry for Generic LOAD_ATTR (inline value or __slots__ member).
 // Encodes only (tp_version_tag, byte offsets, kind) — zero PyObject* pointers, single atomic word, zero tearing.
 uint64_t
-paal_plan_attr_site(PyTypeObject *tp, PyObject *name)
+plan_attr_site(PyTypeObject *tp, PyObject *name)
 {
     if (!PyUnicode_CheckExact(name) || tp->tp_getattro != PyObject_GenericGetAttr) {
         return 0;
     }
-    unsigned int ver = paal_assign_type_version(tp);
+    unsigned int ver = assign_type_version(tp);
     if (ver == 0) {
         return 0;
     }
@@ -1187,35 +1304,35 @@ paal_plan_attr_site(PyTypeObject *tp, PyObject *name)
         return 0;
     }
     if (descr != nullptr) {
-        Py_ssize_t slot_off = paal_member_slot_offset(
+        Py_ssize_t slot_off = member_slot_offset(
             tp,
             descr,
             /*writable_only=*/false,
             /*allow_t_object=*/false,
             /*disallow_audit=*/true
         );
-        if (slot_off > 0 && slot_off <= 0xffff && paal_type_version_matches(tp, ver)) {
+        if (slot_off > 0 && slot_off <= 0xffff && type_version_matches(tp, ver)) {
             Py_DECREF(descr);
-            return (static_cast<uint64_t>(ver) << 32) | (static_cast<uint64_t>(slot_off) << 16) | PAAL_ATTR_SLOT;
+            return (static_cast<uint64_t>(ver) << 32) | (static_cast<uint64_t>(slot_off) << 16) | ATTR_SLOT;
         }
     }
-    if (paal_is_inline_managed_heap(tp) && (descr == nullptr || Py_TYPE(descr)->tp_descr_set == nullptr)) {
-        Py_ssize_t index = paal_find_split_key_index(tp, name);
+    if (is_inline_managed_heap(tp) && (descr == nullptr || Py_TYPE(descr)->tp_descr_set == nullptr)) {
+        Py_ssize_t index = find_split_key_index(tp, name);
         if (index >= 0) {
-            Py_ssize_t val_off = paal_inline_value_offset(tp, index);
-            Py_ssize_t valid_off = paal_inline_valid_offset(tp);
+            Py_ssize_t val_off = inline_value_offset(tp, index);
+            Py_ssize_t valid_off = inline_valid_offset(tp);
             if (
                 val_off >= 0 &&
                 val_off <= 0xffff &&
                 valid_off >= 0 &&
                 valid_off <= 0xfff &&
-                paal_type_version_matches(tp, ver)
+                type_version_matches(tp, ver)
             ) {
                 Py_XDECREF(descr);
                 return (static_cast<uint64_t>(ver) << 32) |
                     (static_cast<uint64_t>(val_off) << 16) |
                     (static_cast<uint64_t>(valid_off) << 4) |
-                    PAAL_ATTR_INLINE;
+                    ATTR_INLINE;
             }
         }
     }
@@ -1224,10 +1341,10 @@ paal_plan_attr_site(PyTypeObject *tp, PyObject *name)
 }
 
 
-PyObject *
-paal_rt_immutable_vectorcall(PyObject *module, PyObject *arg)
+static PyObject *
+py_immutable_vectorcall(PyObject *module, PyObject *arg)
 {
-    if (paal_rt_get_state(module) == nullptr) {
+    if (get_state(module) == nullptr) {
         return nullptr;
     }
     if (Py_TYPE(arg) == &PyType_Type) {
@@ -1238,3 +1355,12 @@ paal_rt_immutable_vectorcall(PyObject *module, PyObject *arg)
     }
     return PyLong_FromUnsignedLongLong(0);
 }
+RT_METHOD(
+    immutable_vectorcall,
+    py_immutable_vectorcall,
+    METH_O,
+    PyDoc_STR("Return tp_vectorcall address for an immutable built-in type, or 0.")
+);
+
+
+}  // namespace rt

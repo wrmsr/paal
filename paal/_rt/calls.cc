@@ -13,6 +13,7 @@
 #include "eval.hh"
 #include "helpers.hh"
 #include "raii.hh"
+#include "registry.hh"
 #include "rt.hh"
 #include "virtpool.hh"
 
@@ -22,44 +23,46 @@
 #include "internal/pycore_tuple.h"       // _PyTuple_ITEMS
 #include "internal/pycore_typeobject.h"  // _PyType_LookupRef
 
+namespace rt {
+
 
 // === Default function vectorcall & heap-instance `__call__` probe ===
 
 
-vectorcallfunc paal_default_function_vectorcall = nullptr;
+vectorcallfunc default_function_vectorcall = nullptr;
 
 // Callable heap-instance `__call__` probe (captured once at module init): when `tp->tp_call == paal_slot_tp_call`
 // and `tp->tp_vectorcall_offset == 0`, calling an instance invokes `type(inst).__call__(inst, *args, **kwargs)`.
-static ternaryfunc paal_slot_tp_call = nullptr;
-static PyObject *paal_name_call = nullptr;
+static ternaryfunc slot_tp_call = nullptr;
+static PyObject *name_call = nullptr;
 
 
 // The vectorcall a function is made with: read off one made here, of an empty code object (see rt.hh).
 int
-paal_rt_find_default_function_vectorcall()
+find_default_function_vectorcall()
 {
-    if (paal_default_function_vectorcall != nullptr) {
+    if (default_function_vectorcall != nullptr) {
         return 0;
     }
-    paal::PyRef code = paal::PyRef::steal(reinterpret_cast<PyObject *>(PyCode_NewEmpty("<paal>", "<paal>", 1)));
+    PyRef code = PyRef::steal(reinterpret_cast<PyObject *>(PyCode_NewEmpty("<paal>", "<paal>", 1)));
     if (!code) {
         return -1;
     }
-    paal::PyRef globals = paal::PyRef::steal(PyDict_New());
+    PyRef globals = PyRef::steal(PyDict_New());
     if (!globals) {
         return -1;
     }
-    paal::PyRef func = paal::PyRef::steal(PyFunction_New(code.get(), globals.get()));
+    PyRef func = PyRef::steal(PyFunction_New(code.get(), globals.get()));
     if (!func) {
         return -1;
     }
-    paal_default_function_vectorcall = reinterpret_cast<PyFunctionObject *>(func.get())->vectorcall;
-    if (paal_slot_tp_call == nullptr) {
+    default_function_vectorcall = reinterpret_cast<PyFunctionObject *>(func.get())->vectorcall;
+    if (slot_tp_call == nullptr) {
         PyObject *cname = PyUnicode_InternFromString("__call__");
         if (cname == nullptr) {
             return -1;
         }
-        paal::PyRef probe = paal::PyRef::steal(PyObject_CallFunction(
+        PyRef probe = PyRef::steal(PyObject_CallFunction(
             reinterpret_cast<PyObject *>(&PyType_Type),
              "s(O){sO}",
             "_paal_call_probe",
@@ -69,36 +72,36 @@ paal_rt_find_default_function_vectorcall()
             Py_DECREF(cname);
             return -1;
         }
-        paal_name_call = cname;
-        paal_slot_tp_call = reinterpret_cast<PyTypeObject *>(probe.get())->tp_call;
+        name_call = cname;
+        slot_tp_call = reinterpret_cast<PyTypeObject *>(probe.get())->tp_call;
     }
     return 0;
 }
 
 
-struct PaalDunderCallEntry {
+struct DunderCallEntry {
     uint32_t seq;
     uint32_t version;
     PyTypeObject *tp;
     PyObject *fn;
 };
 
-static const int PAAL_DUNDER_CALL_BITS = 6;
-static PaalDunderCallEntry paal_dunder_call_cache[1 << PAAL_DUNDER_CALL_BITS];
+static const int DUNDER_CALL_BITS = 6;
+static DunderCallEntry dunder_call_cache[1 << DUNDER_CALL_BITS];
 
 
 static inline size_t
-paal_dunder_call_slot(PyTypeObject *tp)
+dunder_call_slot(PyTypeObject *tp)
 {
     return static_cast<size_t>(
-        (reinterpret_cast<uintptr_t>(tp) * UINT64_C(0x9E3779B97F4A7C15)) >> (64 - PAAL_DUNDER_CALL_BITS));
+        (reinterpret_cast<uintptr_t>(tp) * UINT64_C(0x9E3779B97F4A7C15)) >> (64 - DUNDER_CALL_BITS));
 }
 
 
 static inline PyObject *
-paal_resolve_dunder_call(PyObject *callable)
+resolve_dunder_call(PyObject *callable)
 {
-    ternaryfunc slot = paal_slot_tp_call;
+    ternaryfunc slot = slot_tp_call;
     if (slot == nullptr) {
         return nullptr;
     }
@@ -107,9 +110,9 @@ paal_resolve_dunder_call(PyObject *callable)
         return nullptr;
     }
     uint32_t ver = _Py_atomic_load_uint_relaxed(&tp->tp_version_tag);
-    PaalDunderCallEntry *ce = nullptr;
+    DunderCallEntry *ce = nullptr;
     if (ver != 0) {
-        ce = &paal_dunder_call_cache[paal_dunder_call_slot(tp)];
+        ce = &dunder_call_cache[dunder_call_slot(tp)];
         uint32_t s1 = _Py_atomic_load_uint32_acquire(&ce->seq);
         if ((s1 & 1) == 0 && s1 != 0) {
             PyTypeObject *ctp = static_cast<PyTypeObject *>(_Py_atomic_load_ptr_relaxed(&ce->tp));
@@ -126,17 +129,17 @@ paal_resolve_dunder_call(PyObject *callable)
             if (
                 s1 == s2 && ctp == tp && cv == ver && cfn != nullptr &&
                 _Py_atomic_load_uint_relaxed(&tp->tp_version_tag) == ver &&
-                paal_function_is_plain(cfn)
+                function_is_plain(cfn)
             ) {
                 return Py_NewRef(cfn);
             }
         }
     }
-    PyObject *dunder = _PyType_LookupRef(tp, paal_name_call);
+    PyObject *dunder = _PyType_LookupRef(tp, name_call);
     if (dunder == nullptr) {
         return nullptr;
     }
-    if (Py_TYPE(dunder) == &PyFunction_Type && paal_function_is_plain(dunder)) {
+    if (Py_TYPE(dunder) == &PyFunction_Type && function_is_plain(dunder)) {
         if (ce != nullptr && _PyObject_HasDeferredRefcount(dunder) &&
                 _Py_atomic_load_uint_relaxed(&tp->tp_version_tag) == ver) {
             uint32_t s = _Py_atomic_load_uint32_relaxed(&ce->seq);
@@ -159,7 +162,7 @@ paal_resolve_dunder_call(PyObject *callable)
 
 
 __attribute__((always_inline)) static inline bool
-paal_can_fast_var(
+can_fast_var(
     PyObject *func,
     PyCodeObject *code,
     int total_args,
@@ -206,9 +209,9 @@ paal_can_fast_var(
 //  - argument count matches exact_args, trailing defaults, or fast *args / **kwargs;
 //  - data stack, machine stack, and Python recursion depth all have room.
 namespace {
-struct PaalDirectCallPlan {
-    PaalCodeState *code_state = nullptr;
-    PaalJitEntry entry = nullptr;
+struct DirectCallPlan {
+    CodeState *code_state = nullptr;
+    JitEntry entry = nullptr;
     PyObject *defaults = nullptr;
     Py_ssize_t missing = 0;
     bool fast_varargs = false;
@@ -218,23 +221,23 @@ struct PaalDirectCallPlan {
 
 
 __attribute__((always_inline)) static inline bool
-paal_try_direct_call_ready(
+try_direct_call_ready(
     PyThreadState *tstate,
     PyCodeObject *code,
-    PaalCodeState **code_state_out,
-    PaalJitEntry *entry_out
+    CodeState **code_state_out,
+    JitEntry *entry_out
 ) {
-    if (paal_rt_tls_disabled) {
+    if (tls_disabled) {
         return false;
     }
 
-    PaalCodeState *code_state = paal_rt_find_code_state(nullptr, code);
+    CodeState *code_state = find_code_state(nullptr, code);
     if (code_state == nullptr) {
         return false;
     }
 
-    PaalJitEntry entry = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->fast_gen_entry));
-    uint64_t live_gen = _Py_atomic_load_uint64_relaxed(&paal_rt_live_generation);
+    JitEntry entry = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&code_state->fast_gen_entry));
+    uint64_t live_gen = _Py_atomic_load_uint64_relaxed(&live_generation);
     if (
         entry == nullptr ||
         live_gen == 0 ||
@@ -242,7 +245,7 @@ paal_try_direct_call_ready(
         _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at) != 0 ||
         (
             !_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) &&
-            paal_rt_monitoring_active_tstate(tstate, code)
+            monitoring_active_tstate(tstate, code)
         ) ||
         !_PyThreadState_HasStackSpace(tstate, code_state->framesize) ||
         _Py_MakeRecCheck(tstate) || tstate->py_recursion_remaining <= 0
@@ -257,7 +260,7 @@ paal_try_direct_call_ready(
 
 
 static inline PyGenObject *
-paal_make_gen_alloc_and_init_header(
+make_gen_alloc_and_init_header(
     PyThreadState *tstate,
     PyFunctionObject *func_obj,
     PyCodeObject *code,
@@ -304,7 +307,7 @@ paal_make_gen_alloc_and_init_header(
 
 
 static inline PyObject *
-paal_make_gen_in_place_window(
+make_gen_in_place_window(
     PyThreadState *tstate,
     _PyInterpreterFrame *caller,
     _PyStackRef *window,
@@ -316,7 +319,7 @@ paal_make_gen_in_place_window(
     int nlocalsplus
 ) {
     PyFunctionObject *func_obj = reinterpret_cast<PyFunctionObject *>(PyStackRef_AsPyObjectBorrow(window[0]));
-    PyGenObject *gen = paal_make_gen_alloc_and_init_header(tstate, func_obj, code, nlocalsplus, window[0]);
+    PyGenObject *gen = make_gen_alloc_and_init_header(tstate, func_obj, code, nlocalsplus, window[0]);
     if (gen == nullptr) {
         return nullptr;
     }
@@ -341,7 +344,7 @@ paal_make_gen_in_place_window(
 
 
 static inline PyObject *
-paal_make_gen_in_place_borrowed(
+make_gen_in_place_borrowed(
     PyThreadState *tstate,
     PyObject *func,
     PyObject *self,
@@ -353,7 +356,7 @@ paal_make_gen_in_place_borrowed(
     int nlocalsplus
 ) {
     PyFunctionObject *func_obj = reinterpret_cast<PyFunctionObject *>(func);
-    PyGenObject *gen = paal_make_gen_alloc_and_init_header(
+    PyGenObject *gen = make_gen_alloc_and_init_header(
         tstate,
         func_obj,
         code,
@@ -387,7 +390,7 @@ paal_make_gen_in_place_borrowed(
 
 
 PyObject *
-paal_rt_make_gen_direct_window(
+make_gen_direct_window(
     PyThreadState *tstate,
     _PyInterpreterFrame *caller,
     _PyStackRef *window,
@@ -395,26 +398,26 @@ paal_rt_make_gen_direct_window(
     int total_args,
     PyObject *defaults,
     Py_ssize_t missing,
-    PaalCodeState *code_state
+    CodeState *code_state
 ) {
     if (
-        paal_rt_tls_disabled ||
+        tls_disabled ||
         _Py_atomic_load_ptr_acquire(&code_state->fast_gen_entry) == nullptr
     ) {
         return nullptr;
     }
-    uint64_t live_gen = _Py_atomic_load_uint64_relaxed(&paal_rt_live_generation);
+    uint64_t live_gen = _Py_atomic_load_uint64_relaxed(&live_generation);
     PyCodeObject *code = code_state->code;
     if (
         live_gen == 0 || _Py_atomic_load_uint64_relaxed(&code_state->generation) != live_gen ||
         (
             !_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) &&
-            paal_rt_monitoring_active_tstate(tstate, code)
+            monitoring_active_tstate(tstate, code)
         )
     ) {
         return nullptr;
     }
-    return paal_make_gen_in_place_window(
+    return make_gen_in_place_window(
         tstate,
         caller,
         window,
@@ -429,7 +432,7 @@ paal_rt_make_gen_direct_window(
 
 
 PyObject *
-paal_rt_make_gen_direct_borrowed(
+make_gen_direct_borrowed(
     PyThreadState *tstate,
     PyObject *func,
     PyObject *self,
@@ -437,23 +440,23 @@ paal_rt_make_gen_direct_borrowed(
     int nargs,
     PyObject *defaults,
     Py_ssize_t missing,
-    PaalCodeState *code_state
+    CodeState *code_state
 ) {
-    if (paal_rt_tls_disabled || _Py_atomic_load_ptr_acquire(&code_state->fast_gen_entry) == nullptr) {
+    if (tls_disabled || _Py_atomic_load_ptr_acquire(&code_state->fast_gen_entry) == nullptr) {
         return nullptr;
     }
-    uint64_t live_gen = _Py_atomic_load_uint64_relaxed(&paal_rt_live_generation);
+    uint64_t live_gen = _Py_atomic_load_uint64_relaxed(&live_generation);
     PyCodeObject *code = code_state->code;
     if (
         live_gen == 0 || _Py_atomic_load_uint64_relaxed(&code_state->generation) != live_gen ||
         (
             !_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) &&
-            paal_rt_monitoring_active_tstate(tstate, code)
+            monitoring_active_tstate(tstate, code)
         )
     ) {
         return nullptr;
     }
-    return paal_make_gen_in_place_borrowed(
+    return make_gen_in_place_borrowed(
         tstate,
         func,
         self,
@@ -468,16 +471,16 @@ paal_rt_make_gen_direct_borrowed(
 
 
 __attribute__((always_inline)) static inline bool
-paal_try_direct_call_plan(
+try_direct_call_plan(
     PyThreadState *tstate,
     PyObject *func,
     PyCodeObject *code,
     int total_args,
-    PaalDirectCallPlan *out
+    DirectCallPlan *out
 ) {
-    PaalCodeState *code_state = nullptr;
-    PaalJitEntry entry = nullptr;
-    if (!paal_try_direct_call_ready(tstate, code, &code_state, &entry)) {
+    CodeState *code_state = nullptr;
+    JitEntry entry = nullptr;
+    if (!try_direct_call_ready(tstate, code, &code_state, &entry)) {
         return false;
     }
     PyObject *defaults = nullptr;
@@ -497,7 +500,7 @@ paal_try_direct_call_plan(
         }
     }
     if (!matched) {
-        matched = paal_can_fast_var(
+        matched = can_fast_var(
             func,
             code,
             total_args,
@@ -521,7 +524,7 @@ paal_try_direct_call_plan(
 
 
 __attribute__((always_inline)) static inline void
-paal_fill_defaults(
+fill_defaults(
     _PyInterpreterFrame *frame,
     PyObject *defaults,
     int total_args,
@@ -535,13 +538,13 @@ paal_fill_defaults(
 
 
 __attribute__((always_inline)) static inline PyObject *
-paal_exec_direct_frame_var(
+exec_direct_frame_var(
     PyThreadState *tstate,
     _PyInterpreterFrame *frame,
     PyCodeObject *code,
-    PaalCodeState *code_state,
-    PaalJitEntry entry,
-    PaalVirtPool *pool,
+    CodeState *code_state,
+    JitEntry entry,
+    VirtPool *pool,
     int vargs_slot,
     PyObject *vargs,
     Py_ssize_t n_vargs,
@@ -549,10 +552,10 @@ paal_exec_direct_frame_var(
     PyObject *kwdict
 ) {
     if (__builtin_expect((code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0, 0)) {
-        return paal_rt_make_generator(tstate, frame);
+        return make_generator(tstate, frame);
     }
     if (__builtin_expect(frame->tlbc_index != reinterpret_cast<_PyThreadStateImpl *>(tstate)->tlbc_index, 0)) {
-        if (!paal_rt_frame_to_thread_bytecode(tstate, frame)) {
+        if (!frame_to_thread_bytecode(tstate, frame)) {
             return _PyEval_EvalFrameDefault(tstate, frame, 0);
         }
     }
@@ -561,9 +564,9 @@ paal_exec_direct_frame_var(
     frame->previous = tstate->current_frame;
     tstate->current_frame = frame;
     PyObject *result = entry(tstate, frame, code_state, _Py_ThreadId(), bytecode);
-    paal_rt_leave_recursive_py(tstate);
-    if (__builtin_expect(result == PAAL_DEOPT_SENTINEL, 0)) {
-        return paal_rt_resume_in_interpreter(tstate, frame, code_state);
+    leave_recursive_py(tstate);
+    if (__builtin_expect(result == deopt_sentinel(), 0)) {
+        return resume_in_interpreter(tstate, frame, code_state);
     }
     PyObject *drop0 = nullptr;
     PyObject *drop1 = nullptr;
@@ -578,7 +581,7 @@ paal_exec_direct_frame_var(
             frame->localsplus[kwdict_slot].bits == reinterpret_cast<uintptr_t>(kwdict) &&
             _Py_IsOwnedByCurrentThread(kwdict) && kwdict->ob_ref_local == 1 &&
             _Py_atomic_load_ssize_relaxed(&kwdict->ob_ref_shared) == 0 &&
-            PyDict_GET_SIZE(kwdict) == 0 && pool->n_dicts < PAAL_VIRT_POOL_CAP
+            PyDict_GET_SIZE(kwdict) == 0 && pool->n_dicts < VIRT_POOL_CAP
         ) {
             frame->localsplus[kwdict_slot] = PyStackRef_NULL;
             pool->empty_dicts[pool->n_dicts++] = kwdict;
@@ -591,7 +594,7 @@ paal_exec_direct_frame_var(
         ) {
             int &cnt = (n_vargs == 1) ? pool->n_tuples1 : pool->n_tuples2;
             PyObject **arr = (n_vargs == 1) ? pool->tuples1 : pool->tuples2;
-            if (cnt < PAAL_VIRT_POOL_CAP) {
+            if (cnt < VIRT_POOL_CAP) {
                 frame->localsplus[vargs_slot] = PyStackRef_NULL;
                 drop0 = PyTuple_GET_ITEM(vargs, 0);
                 PyTuple_SET_ITEM(vargs, 0, Py_None);
@@ -604,7 +607,7 @@ paal_exec_direct_frame_var(
         }
     }
     tstate->current_frame = frame->previous;
-    paal_rt_clear_and_pop_frame(tstate, frame);
+    clear_and_pop_frame(tstate, frame);
     if (drop0 != nullptr) {
         Py_DECREF(drop0);
         if (drop1 != nullptr) {
@@ -616,18 +619,18 @@ paal_exec_direct_frame_var(
 
 
 __attribute__((always_inline)) static inline PyObject *
-paal_exec_direct_frame(
+exec_direct_frame(
     PyThreadState *tstate,
     _PyInterpreterFrame *frame,
     PyCodeObject *code,
-    PaalCodeState *code_state,
-    PaalJitEntry entry
+    CodeState *code_state,
+    JitEntry entry
 ) {
     if (__builtin_expect((code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0, 0)) {
-        return paal_rt_make_generator(tstate, frame);
+        return make_generator(tstate, frame);
     }
     if (__builtin_expect(frame->tlbc_index != reinterpret_cast<_PyThreadStateImpl *>(tstate)->tlbc_index, 0)) {
-        if (!paal_rt_frame_to_thread_bytecode(tstate, frame)) {
+        if (!frame_to_thread_bytecode(tstate, frame)) {
             return _PyEval_EvalFrameDefault(tstate, frame, 0);  // frame has not started: ceval takes it whole
         }
     }
@@ -636,12 +639,12 @@ paal_exec_direct_frame(
     frame->previous = tstate->current_frame;
     tstate->current_frame = frame;
     PyObject *result = entry(tstate, frame, code_state, _Py_ThreadId(), bytecode);
-    paal_rt_leave_recursive_py(tstate);
-    if (__builtin_expect(result == PAAL_DEOPT_SENTINEL, 0)) {
-        return paal_rt_resume_in_interpreter(tstate, frame, code_state);
+    leave_recursive_py(tstate);
+    if (__builtin_expect(result == deopt_sentinel(), 0)) {
+        return resume_in_interpreter(tstate, frame, code_state);
     }
     tstate->current_frame = frame->previous;
-    paal_rt_clear_and_pop_frame(tstate, frame);
+    clear_and_pop_frame(tstate, frame);
     return result;
 }
 
@@ -651,7 +654,7 @@ paal_exec_direct_frame(
 
 // Fast direct-entry CALL on frame window [callable, self_or_null, args...], consumed on entry (docs/69, 70).
 PyObject *
-paal_rt_call_py(
+call_py(
     PyThreadState *tstate,
     _PyInterpreterFrame *caller,
     _PyStackRef *window,
@@ -673,20 +676,20 @@ paal_rt_call_py(
 
     PyObject *dunder_ref = nullptr;
     if (Py_TYPE(callable) != &PyFunction_Type && PyStackRef_IsNull(window[1])) {
-        dunder_ref = paal_resolve_dunder_call(callable);
+        dunder_ref = resolve_dunder_call(callable);
         if (dunder_ref != nullptr) {
             callable = dunder_ref;
         }
     }
 
-    if (Py_TYPE(callable) == &PyFunction_Type && paal_function_is_plain(callable)) {
+    if (Py_TYPE(callable) == &PyFunction_Type && function_is_plain(callable)) {
         PyCodeObject *code = reinterpret_cast<PyCodeObject *>(
             reinterpret_cast<PyFunctionObject *>(callable)->func_code);
         int has_self = dunder_ref != nullptr ? 1 : !PyStackRef_IsNull(window[1]);
         int total_args = oparg + has_self;
 
-        PaalDirectCallPlan plan;
-        if (paal_try_direct_call_plan(tstate, callable, code, total_args, &plan)) {
+        DirectCallPlan plan;
+        if (try_direct_call_plan(tstate, callable, code, total_args, &plan)) {
             if (dunder_ref != nullptr) {
                 window[1] = window[0];
                 window[0] = PyStackRef_FromPyObjectSteal(dunder_ref);
@@ -699,7 +702,7 @@ paal_rt_call_py(
                 !plan.fast_varkw &&
                 __builtin_expect((code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0, 0)
             ) {
-                PyObject *gen = paal_make_gen_in_place_window(
+                PyObject *gen = make_gen_in_place_window(
                     tstate,
                     caller,
                     window,
@@ -716,26 +719,26 @@ paal_rt_call_py(
 
             PyObject *vargs = nullptr;
             PyObject *kwdict = nullptr;
-            PaalVirtPool *pool = nullptr;
+            VirtPool *pool = nullptr;
             int argcount = code->co_argcount;
             Py_ssize_t n_vargs = 0;
             bool is_gen = (code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0;
 
             if (plan.fast_varargs) {
                 n_vargs = total_args > argcount ? (total_args - argcount) : 0;
-                vargs = is_gen ? PyTuple_New(n_vargs) : paal_virt_take_tuple(tstate, pool, n_vargs);
+                vargs = is_gen ? PyTuple_New(n_vargs) : virt_take_tuple(tstate, pool, n_vargs);
                 if (vargs == nullptr) {
                     PyErr_Clear();
-                    return paal_helpers_call_py(tstate, caller, window, oparg);
+                    return helpers_call_py(tstate, caller, window, oparg);
                 }
             }
 
             if (plan.fast_varkw) {
-                kwdict = is_gen ? PyDict_New() : paal_virt_take_empty_dict(tstate, pool);
+                kwdict = is_gen ? PyDict_New() : virt_take_empty_dict(tstate, pool);
                 if (kwdict == nullptr) {
                     Py_XDECREF(vargs);
                     PyErr_Clear();
-                    return paal_helpers_call_py(tstate, caller, window, oparg);
+                    return helpers_call_py(tstate, caller, window, oparg);
                 }
             }
 
@@ -743,7 +746,7 @@ paal_rt_call_py(
                 ? (argcount + (plan.fast_varargs ? 1 : 0) + (plan.fast_varkw ? 1 : 0))
                 : (total_args + static_cast<int>(plan.missing));
 
-            _PyInterpreterFrame *frame = paal_frame_push(
+            _PyInterpreterFrame *frame = frame_push(
                 tstate,
                 window[0],
                 code,
@@ -759,7 +762,7 @@ paal_rt_call_py(
                     frame->localsplus[i] = args[i];
                 }
                 if (plan.missing > 0) {
-                    paal_fill_defaults(frame, plan.defaults, total_args, plan.missing);
+                    fill_defaults(frame, plan.defaults, total_args, plan.missing);
                 }
                 int slot = argcount;
                 int vargs_slot = -1;
@@ -780,7 +783,7 @@ paal_rt_call_py(
 
                 caller->stackpointer = window;
 
-                return paal_exec_direct_frame_var(
+                return exec_direct_frame_var(
                     tstate,
                     frame,
                     code,
@@ -800,12 +803,12 @@ paal_rt_call_py(
             }
 
             if (plan.missing > 0) {
-                paal_fill_defaults(frame, plan.defaults, total_args, plan.missing);
+                fill_defaults(frame, plan.defaults, total_args, plan.missing);
             }
 
             caller->stackpointer = window;
 
-            return paal_exec_direct_frame(tstate, frame, code, plan.code_state, plan.entry);
+            return exec_direct_frame(tstate, frame, code, plan.code_state, plan.entry);
         }
 
         // Positional call to a function with kwonly defaults (and optional *args / **kwargs, e.g. json.loads).
@@ -815,12 +818,12 @@ paal_rt_call_py(
             int argcount = code->co_argcount;
 
             if (has_va || total_args <= argcount) {
-                PaalCodeState *code_state = nullptr;
-                PaalJitEntry entry = nullptr;
-                _PyStackRef bound[PAAL_MAX_BOUND];
-                bool from_default[PAAL_MAX_BOUND];
+                CodeState *code_state = nullptr;
+                JitEntry entry = nullptr;
+                _PyStackRef bound[MAX_BOUND];
+                bool from_default[MAX_BOUND];
 
-                if (paal_try_direct_call_ready(tstate, code, &code_state, &entry)) {
+                if (try_direct_call_ready(tstate, code, &code_state, &entry)) {
                     if (dunder_ref != nullptr) {
                         window[1] = window[0];
                     }
@@ -828,7 +831,7 @@ paal_rt_call_py(
                     int pos_bind = total_args < argcount ? total_args : argcount;
 
                     if (
-                        paal_bind_args(
+                        bind_args(
                             reinterpret_cast<PyFunctionObject *>(callable),
                             code,
                             args,
@@ -841,14 +844,14 @@ paal_rt_call_py(
                         int nparams = argcount + code->co_kwonlyargcount;
                         PyObject *vargs = nullptr;
                         PyObject *kwdict = nullptr;
-                        PaalVirtPool *pool = nullptr;
+                        VirtPool *pool = nullptr;
                         Py_ssize_t n_vargs = 0;
                         bool is_gen = (code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0;
                         bool alloc_ok = true;
 
                         if (has_va) {
                             n_vargs = total_args > argcount ? (total_args - argcount) : 0;
-                            vargs = is_gen ? PyTuple_New(n_vargs) : paal_virt_take_tuple(tstate, pool, n_vargs);
+                            vargs = is_gen ? PyTuple_New(n_vargs) : virt_take_tuple(tstate, pool, n_vargs);
                             if (vargs == nullptr) {
                                 PyErr_Clear();
                                 alloc_ok = false;
@@ -856,7 +859,7 @@ paal_rt_call_py(
                         }
 
                         if (alloc_ok && has_vk) {
-                            kwdict = is_gen ? PyDict_New() : paal_virt_take_empty_dict(tstate, pool);
+                            kwdict = is_gen ? PyDict_New() : virt_take_empty_dict(tstate, pool);
                             if (kwdict == nullptr) {
                                 Py_XDECREF(vargs);
                                 PyErr_Clear();
@@ -872,7 +875,7 @@ paal_rt_call_py(
 
                             int init_locals = nparams + (has_va ? 1 : 0) + (has_vk ? 1 : 0);
 
-                            _PyInterpreterFrame *frame = paal_frame_push(
+                            _PyInterpreterFrame *frame = frame_push(
                                 tstate,
                                 window[0],
                                 code,
@@ -906,7 +909,7 @@ paal_rt_call_py(
                             caller->stackpointer = window;
 
                             if (has_va || has_vk) {
-                                return paal_exec_direct_frame_var(
+                                return exec_direct_frame_var(
                                     tstate,
                                     frame,
                                     code,
@@ -921,7 +924,7 @@ paal_rt_call_py(
                                 );
                             }
 
-                            return paal_exec_direct_frame(tstate, frame, code, code_state, entry);
+                            return exec_direct_frame(tstate, frame, code, code_state, entry);
                         }
 
                         for (int j = 0; j < nparams; j++) {
@@ -962,13 +965,14 @@ paal_rt_call_py(
         }
     }
     Py_XDECREF(dunder_ref);
-    return paal_helpers_call_py(tstate, caller, window, oparg);
+    return helpers_call_py(tstate, caller, window, oparg);
 }
+RT_HELPER("paal_call_py", call_py);
 
 
 // Fast direct-entry CALL_KW on frame window [callable, self_or_null, args..., kwnames], consumed on entry.
 PyObject *
-paal_rt_call_kw_py(
+call_kw_py(
     PyThreadState *tstate,
     _PyInterpreterFrame *caller,
     _PyStackRef *window,
@@ -988,21 +992,21 @@ paal_rt_call_kw_py(
 
     PyObject *dunder_ref = nullptr;
     if (Py_TYPE(callable) != &PyFunction_Type && PyStackRef_IsNull(window[1])) {
-        dunder_ref = paal_resolve_dunder_call(callable);
+        dunder_ref = resolve_dunder_call(callable);
         if (dunder_ref != nullptr) {
             callable = dunder_ref;
         }
     }
 
-    if (Py_TYPE(callable) == &PyFunction_Type && paal_function_is_plain(callable)) {
+    if (Py_TYPE(callable) == &PyFunction_Type && function_is_plain(callable)) {
         PyCodeObject *code = reinterpret_cast<PyCodeObject *>(
             reinterpret_cast<PyFunctionObject *>(callable)->func_code);
 
         if ((code->co_flags & (CO_OPTIMIZED | CO_VARARGS | CO_VARKEYWORDS)) == CO_OPTIMIZED) {
-            PaalCodeState *code_state = nullptr;
-            PaalJitEntry entry = nullptr;
+            CodeState *code_state = nullptr;
+            JitEntry entry = nullptr;
 
-            if (paal_try_direct_call_ready(tstate, code, &code_state, &entry)) {
+            if (try_direct_call_ready(tstate, code, &code_state, &entry)) {
                 int has_self = dunder_ref != nullptr ? 1 : !PyStackRef_IsNull(window[1]);
                 if (dunder_ref != nullptr) {
                     window[1] = window[0];
@@ -1012,9 +1016,9 @@ paal_rt_call_kw_py(
                 _PyStackRef *args = window + 2 - has_self;
                 PyObject *kwnames = PyStackRef_AsPyObjectBorrow(window[2 + oparg]);
                 int nkw = static_cast<int>(PyTuple_GET_SIZE(kwnames));
-                _PyStackRef bound[PAAL_MAX_BOUND];
+                _PyStackRef bound[MAX_BOUND];
 
-                if (paal_bind_args(
+                if (bind_args(
                         reinterpret_cast<PyFunctionObject *>(callable),
                         code,
                         args,
@@ -1028,14 +1032,14 @@ paal_rt_call_kw_py(
                         dunder_ref = nullptr;
                     }
                     int nparams = code->co_argcount + code->co_kwonlyargcount;
-                    _PyInterpreterFrame *frame = paal_frame_push(
+                    _PyInterpreterFrame *frame = frame_push(
                         tstate, window[0], code, code_state->framesize, code_state->nlocalsplus, nparams, caller);
                     for (int i = 0; i < nparams; i++) {
                         frame->localsplus[i] = bound[i];
                     }
                     caller->stackpointer = window;
                     PyStackRef_XCLOSE(window[2 + oparg]);
-                    return paal_exec_direct_frame(tstate, frame, code, code_state, entry);
+                    return exec_direct_frame(tstate, frame, code, code_state, entry);
                 }
 
                 if (dunder_ref != nullptr) {
@@ -1046,20 +1050,21 @@ paal_rt_call_kw_py(
     }
 
     Py_XDECREF(dunder_ref);
-    return paal_helpers_call_kw_py(tstate, caller, window, oparg);
+    return helpers_call_kw_py(tstate, caller, window, oparg);
 }
+RT_HELPER("paal_call_kw_py", call_kw_py);
 
 
 // Helper to invoke a callee's frameless register-passing entry (`fast_frameless_entry`) from C direct-call paths
 // (`paal_rt_call_vec` / `paal_rt_call_ex`) with exact positional arguments (`0..7`), zero `_PyInterpreterFrame`,
 // and zero argument refcount churn (borrowed `self` + `items` remain alive in caller until return).
 __attribute__((always_inline)) static inline bool
-paal_try_call_frameless(
+try_call_frameless(
     PyThreadState *tstate,
     _PyInterpreterFrame *caller,
     PyObject *func,
     PyCodeObject *code,
-    const PaalDirectCallPlan &plan,
+    const DirectCallPlan &plan,
     PyObject *self,
     PyObject *const *items,
     int nargs,
@@ -1082,7 +1087,7 @@ paal_try_call_frameless(
     }
 
     if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) !=
-            _Py_atomic_load_uintptr_relaxed(&paal_rt_clean_ivers)) {
+            _Py_atomic_load_uintptr_relaxed(&clean_ivers)) {
         return false;
     }
 
@@ -1264,14 +1269,14 @@ paal_try_call_frameless(
         return false;  // FRAMELESS_DEOPT: fall through to framed path
     }
 
-    *result_out = paal_hir_frameless_finish(tstate, caller);
+    *result_out = hir_frameless_finish(tstate, caller);
     return true;
 }
 
 
 // Helper to populate frame->localsplus (and optional *args tuple / **kwargs dict) from borrowed `self` + items.
 __attribute__((always_inline)) static inline void
-paal_fill_borrowed_args(
+fill_borrowed_args(
     _PyInterpreterFrame *frame,
     PyObject *vargs,
     PyObject *kwdict,
@@ -1279,7 +1284,7 @@ paal_fill_borrowed_args(
     PyObject *self,
     PyObject *const *items,
     int nargs,
-    const PaalDirectCallPlan &plan,
+    const DirectCallPlan &plan,
     int total_args,
     bool reuse_vargs = false
 ) {
@@ -1308,7 +1313,7 @@ paal_fill_borrowed_args(
             }
 
             if (plan.missing > 0) {
-                paal_fill_defaults(frame, plan.defaults, total_args, plan.missing);
+                fill_defaults(frame, plan.defaults, total_args, plan.missing);
             }
         }
 
@@ -1330,7 +1335,7 @@ paal_fill_borrowed_args(
         }
 
         if (plan.missing > 0) {
-            paal_fill_defaults(frame, plan.defaults, total_args, plan.missing);
+            fill_defaults(frame, plan.defaults, total_args, plan.missing);
         }
     }
 }
@@ -1339,7 +1344,7 @@ paal_fill_borrowed_args(
 // Fast direct-entry call for an unpacked virtual *args buffer `vec = [callable, arg0..arg{nargs-1}]` of borrowed
 // stackrefs on the C stack (`caller->stackpointer` is already popped below the call window). Does NOT consume `vec`.
 PyObject *
-paal_rt_call_vec(PyThreadState *tstate,
+call_vec(PyThreadState *tstate,
     _PyInterpreterFrame *caller,
     _PyStackRef *vec,
     int nargs
@@ -1357,7 +1362,7 @@ paal_rt_call_vec(PyThreadState *tstate,
         }
     }
     else if (Py_TYPE(callable) != &PyFunction_Type) {
-        dunder_ref = paal_resolve_dunder_call(callable);
+        dunder_ref = resolve_dunder_call(callable);
         if (dunder_ref != nullptr) {
             self = callable;
             callable = dunder_ref;
@@ -1365,18 +1370,18 @@ paal_rt_call_vec(PyThreadState *tstate,
     }
 
     int total_args = nargs + (self != nullptr ? 1 : 0);
-    if (Py_TYPE(callable) == &PyFunction_Type && paal_function_is_plain(callable)) {
+    if (Py_TYPE(callable) == &PyFunction_Type && function_is_plain(callable)) {
         PyCodeObject *code = reinterpret_cast<PyCodeObject *>(
             reinterpret_cast<PyFunctionObject *>(callable)->func_code);
 
-        PaalDirectCallPlan plan;
-        if (paal_try_direct_call_plan(tstate, callable, code, total_args, &plan)) {
+        DirectCallPlan plan;
+        if (try_direct_call_plan(tstate, callable, code, total_args, &plan)) {
             PyObject *items[12];
             for (int i = 0; i < nargs; i++) {
                 items[i] = PyStackRef_AsPyObjectBorrow(vec[i + 1]);
             }
             PyObject *fl_res = nullptr;
-            if (paal_try_call_frameless(tstate,
+            if (try_call_frameless(tstate,
                 caller,
                 callable,
                 code,
@@ -1393,7 +1398,7 @@ paal_rt_call_vec(PyThreadState *tstate,
 
             bool is_gen = (code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0;
             if (!plan.fast_varargs && !plan.fast_varkw && __builtin_expect(is_gen, 0)) {
-                PyObject *gen = paal_make_gen_in_place_borrowed(
+                PyObject *gen = make_gen_in_place_borrowed(
                     tstate, callable, self, items, nargs, plan.defaults, plan.missing, code,
                     plan.code_state->nlocalsplus);
                 if (gen != nullptr) {
@@ -1404,13 +1409,13 @@ paal_rt_call_vec(PyThreadState *tstate,
 
             PyObject *vargs = nullptr;
             PyObject *kwdict = nullptr;
-            PaalVirtPool *pool = nullptr;
+            VirtPool *pool = nullptr;
             int argcount = code->co_argcount;
             Py_ssize_t n_vargs = 0;
 
             if (plan.fast_varargs) {
                 n_vargs = total_args > argcount ? (total_args - argcount) : 0;
-                vargs = is_gen ? PyTuple_New(n_vargs) : paal_virt_take_tuple(tstate, pool, n_vargs);
+                vargs = is_gen ? PyTuple_New(n_vargs) : virt_take_tuple(tstate, pool, n_vargs);
                 if (vargs == nullptr) {
                     Py_XDECREF(dunder_ref);
                     return nullptr;
@@ -1418,7 +1423,7 @@ paal_rt_call_vec(PyThreadState *tstate,
 
             }
             if (plan.fast_varkw) {
-                kwdict = is_gen ? PyDict_New() : paal_virt_take_empty_dict(tstate, pool);
+                kwdict = is_gen ? PyDict_New() : virt_take_empty_dict(tstate, pool);
                 if (kwdict == nullptr) {
                     Py_XDECREF(vargs);
                     Py_XDECREF(dunder_ref);
@@ -1433,11 +1438,11 @@ paal_rt_call_vec(PyThreadState *tstate,
             _PyStackRef fn_ref = dunder_ref != nullptr
                 ? PyStackRef_FromPyObjectSteal(dunder_ref)
                 : PyStackRef_FromPyObjectNew(callable);
-            _PyInterpreterFrame *frame = paal_frame_push(
+            _PyInterpreterFrame *frame = frame_push(
                 tstate, fn_ref, code, plan.code_state->framesize,
                 plan.code_state->nlocalsplus, init_locals, caller);
 
-            paal_fill_borrowed_args(
+            fill_borrowed_args(
                 frame,
                 vargs,
                 kwdict,
@@ -1452,7 +1457,7 @@ paal_rt_call_vec(PyThreadState *tstate,
             if (plan.fast_varargs || plan.fast_varkw) {
                 int vargs_slot = plan.fast_varargs ? argcount : -1;
                 int kwdict_slot = plan.fast_varkw ? (argcount + (plan.fast_varargs ? 1 : 0)) : -1;
-                return paal_exec_direct_frame_var(
+                return exec_direct_frame_var(
                     tstate,
                     frame,
                     code,
@@ -1467,7 +1472,7 @@ paal_rt_call_vec(PyThreadState *tstate,
                 );
             }
 
-            return paal_exec_direct_frame(tstate, frame, code, plan.code_state, plan.entry);
+            return exec_direct_frame(tstate, frame, code, plan.code_state, plan.entry);
         }
     }
 
@@ -1501,13 +1506,14 @@ paal_rt_call_vec(PyThreadState *tstate,
     Py_DECREF(strong_callable);
     return res;
 }
+RT_HELPER("paal_rt_call_vec", call_vec);
 
 
 // Fast direct-entry CALL_FUNCTION_EX on lent frame window [func, self_or_null, callargs, kwargs_or_null].
 // Accepts both exact tuple and thread-owned non-shared exact list `callargs` (e.g. `f(a, *rest)`), and optional
 // `window[1]` bound self from `VirtualBoundMethod` (`CallEx(bound=True)`) without allocating a `PyMethodObject`.
 PyObject *
-paal_rt_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
+call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
 {
     PyObject *func = PyStackRef_AsPyObjectBorrow(window[0]);
     PyObject *bound_self = PyStackRef_IsNull(window[1]) ? nullptr : PyStackRef_AsPyObjectBorrow(window[1]);
@@ -1549,23 +1555,23 @@ paal_rt_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
             self = reinterpret_cast<PyMethodObject *>(func)->im_self;
         }
         else if (self == nullptr && Py_TYPE(func) != &PyFunction_Type) {
-            dunder_ref = paal_resolve_dunder_call(func);
+            dunder_ref = resolve_dunder_call(func);
             if (dunder_ref != nullptr) {
                 self = func;
                 target = dunder_ref;
             }
         }
 
-        if (Py_TYPE(target) == &PyFunction_Type && paal_function_is_plain(target)) {
+        if (Py_TYPE(target) == &PyFunction_Type && function_is_plain(target)) {
             PyCodeObject *code = reinterpret_cast<PyCodeObject *>(
                 reinterpret_cast<PyFunctionObject *>(target)->func_code);
             int total_args = nargs + (self != nullptr ? 1 : 0);
 
-            PaalDirectCallPlan plan;
-            if (paal_try_direct_call_plan(tstate, target, code, total_args, &plan)) {
+            DirectCallPlan plan;
+            if (try_direct_call_plan(tstate, target, code, total_args, &plan)) {
                 if (is_exact_tuple) {
                     PyObject *fl_res = nullptr;
-                    if (paal_try_call_frameless(
+                    if (try_call_frameless(
                             tstate,
                             caller,
                             target,
@@ -1584,7 +1590,7 @@ paal_rt_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
 
                 bool is_gen = (code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0;
                 if (!plan.fast_varargs && !plan.fast_varkw && __builtin_expect(is_gen, 0)) {
-                    PyObject *gen = paal_make_gen_in_place_borrowed(
+                    PyObject *gen = make_gen_in_place_borrowed(
                         tstate,
                         target,
                         self,
@@ -1603,7 +1609,7 @@ paal_rt_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
 
                 PyObject *vargs = nullptr;
                 PyObject *kwdict = nullptr;
-                PaalVirtPool *pool = nullptr;
+                VirtPool *pool = nullptr;
                 int argcount = code->co_argcount;
                 Py_ssize_t n_vargs = 0;
                 bool reuse_callargs = false;
@@ -1616,7 +1622,7 @@ paal_rt_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
                     }
                     else {
                         n_vargs = total_args > argcount ? (total_args - argcount) : 0;
-                        vargs = is_gen ? PyTuple_New(n_vargs) : paal_virt_take_tuple(tstate, pool, n_vargs);
+                        vargs = is_gen ? PyTuple_New(n_vargs) : virt_take_tuple(tstate, pool, n_vargs);
                         if (vargs == nullptr) {
                             PyErr_Clear();
                             alloc_ok = false;
@@ -1625,7 +1631,7 @@ paal_rt_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
                 }
 
                 if (alloc_ok && plan.fast_varkw) {
-                    kwdict = is_gen ? PyDict_New() : paal_virt_take_empty_dict(tstate, pool);
+                    kwdict = is_gen ? PyDict_New() : virt_take_empty_dict(tstate, pool);
                     if (kwdict == nullptr) {
                         Py_XDECREF(vargs);
                         PyErr_Clear();
@@ -1641,7 +1647,7 @@ paal_rt_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
                         ? PyStackRef_FromPyObjectSteal(dunder_ref)
                         : PyStackRef_FromPyObjectNew(target);
 
-                    _PyInterpreterFrame *frame = paal_frame_push(
+                    _PyInterpreterFrame *frame = frame_push(
                         tstate,
                         fn_ref,
                         code,
@@ -1651,7 +1657,7 @@ paal_rt_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
                         caller
                     );
 
-                    paal_fill_borrowed_args(
+                    fill_borrowed_args(
                         frame,
                         vargs,
                         kwdict,
@@ -1667,7 +1673,7 @@ paal_rt_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
                     if (plan.fast_varargs || plan.fast_varkw) {
                         int vargs_slot = (plan.fast_varargs && !reuse_callargs) ? argcount : -1;
                         int kwdict_slot = plan.fast_varkw ? (argcount + (plan.fast_varargs ? 1 : 0)) : -1;
-                        return paal_exec_direct_frame_var(
+                        return exec_direct_frame_var(
                             tstate,
                             frame,
                             code,
@@ -1682,7 +1688,7 @@ paal_rt_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
                         );
                     }
 
-                    return paal_exec_direct_frame(
+                    return exec_direct_frame(
                         tstate,
                         frame,
                         code,
@@ -1696,7 +1702,7 @@ paal_rt_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
     }
 
     if (bound_self != nullptr) {
-        paal::PyRef method = paal::PyRef::steal(PyMethod_New(func, bound_self));
+        PyRef method = PyRef::steal(PyMethod_New(func, bound_self));
         if (!method) {
             return nullptr;
         }
@@ -1706,32 +1712,33 @@ paal_rt_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
             window[2],
             window[3],
         };
-        return paal_helpers_call_ex(tstate, caller, tmp);
+        return helpers_call_ex(tstate, caller, tmp);
     }
 
-    return paal_helpers_call_ex(tstate, caller, window);
+    return helpers_call_ex(tstate, caller, window);
 }
+RT_HELPER("paal_rt_call_ex", call_ex);
 
 
 // === Fused `ctor(map(fn, seq))` & `functools.partial` offset discovery ===
 
 
-static PyTypeObject *paal_partial_type = nullptr;
-static Py_ssize_t paal_partial_func_off = -1;
-static Py_ssize_t paal_partial_args_off = -1;
-static Py_ssize_t paal_partial_kw_off = -1;
+static PyTypeObject *partial_type = nullptr;
+static Py_ssize_t partial_func_off = -1;
+static Py_ssize_t partial_args_off = -1;
+static Py_ssize_t partial_kw_off = -1;
 
 
 static Py_ssize_t
-paal_member_obj_offset(PyTypeObject *tp, const char *name)
+member_obj_offset(PyTypeObject *tp, const char *name)
 {
-    paal::PyRef key = paal::PyRef::steal(PyUnicode_FromString(name));
+    PyRef key = PyRef::steal(PyUnicode_FromString(name));
     if (!key) {
         PyErr_Clear();
         return -1;
     }
 
-    paal::PyRef descr = paal::PyRef::steal(_PyType_LookupRef(tp, key.get()));
+    PyRef descr = PyRef::steal(_PyType_LookupRef(tp, key.get()));
     if (!descr) {
         if (PyErr_Occurred()) {
             PyErr_Clear();
@@ -1756,31 +1763,48 @@ paal_member_obj_offset(PyTypeObject *tp, const char *name)
 }
 
 
-bool
-paal_partial_setup(PyTypeObject *partial_type)
+static bool
+partial_setup(PyTypeObject *type)
 {
-    if (partial_type == nullptr) {
+    if (type == nullptr) {
         return false;
     }
-    if (_Py_atomic_load_ptr_acquire(&paal_partial_type) == partial_type) {
+    if (_Py_atomic_load_ptr_acquire(&partial_type) == type) {
         return true;
     }
-    Py_ssize_t f_off = paal_member_obj_offset(partial_type, "func");
-    Py_ssize_t a_off = paal_member_obj_offset(partial_type, "args");
-    Py_ssize_t k_off = paal_member_obj_offset(partial_type, "keywords");
+    Py_ssize_t f_off = member_obj_offset(type, "func");
+    Py_ssize_t a_off = member_obj_offset(type, "args");
+    Py_ssize_t k_off = member_obj_offset(type, "keywords");
     if (f_off <= 0 || a_off <= 0 || k_off <= 0) {
         return false;
     }
-    paal::RuntimeLockGuard guard;
-    if (paal_partial_type == nullptr) {
-        paal_partial_func_off = f_off;
-        paal_partial_args_off = a_off;
-        paal_partial_kw_off = k_off;
-        Py_INCREF(partial_type);
-        _Py_atomic_store_ptr_release(&paal_partial_type, partial_type);
+    RuntimeLockGuard guard;
+    if (partial_type == nullptr) {
+        partial_func_off = f_off;
+        partial_args_off = a_off;
+        partial_kw_off = k_off;
+        Py_INCREF(type);
+        _Py_atomic_store_ptr_release(&partial_type, type);
     }
-    return paal_partial_type == partial_type;
+    return partial_type == type;
 }
+
+
+static PyObject *
+py_partial_setup(PyObject *Py_UNUSED(module), PyObject *arg)
+{
+    if (!PyType_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "partial_setup expects a type");
+        return nullptr;
+    }
+    return PyBool_FromLong(partial_setup(reinterpret_cast<PyTypeObject *>(arg)));
+}
+RT_METHOD(
+    partial_setup,
+    py_partial_setup,
+    METH_O,
+    PyDoc_STR("Discover member offsets of functools.partial for fused CallMapCtor fast path.")
+);
 
 
 // Fused `ctor(map(fn, seq))`: `args_buf` carries 3 stackrefs [ctor, fn, seq] stolen by this helper (caller's
@@ -1789,11 +1813,11 @@ paal_partial_setup(PyTypeObject *partial_type)
 // a compiled direct-entry function, loops directly over `seq` invoking `paal_exec_direct_frame` per element without
 // allocating `map`, `list_iterator`/`tuple_iterator`, or traversing `map_next -> partial_vectorcall -> paal_eval_frame`.
 PyObject *
-paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *args_buf)
+call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *args_buf)
 {
-    paal::PyRef ctor = paal::PyRef::steal(PyStackRef_AsPyObjectSteal(args_buf[0]));
-    paal::PyRef fn_obj = paal::PyRef::steal(PyStackRef_AsPyObjectSteal(args_buf[1]));
-    paal::PyRef seq_obj = paal::PyRef::steal(PyStackRef_AsPyObjectSteal(args_buf[2]));
+    PyRef ctor = PyRef::steal(PyStackRef_AsPyObjectSteal(args_buf[0]));
+    PyRef fn_obj = PyRef::steal(PyStackRef_AsPyObjectSteal(args_buf[1]));
+    PyRef seq_obj = PyRef::steal(PyStackRef_AsPyObjectSteal(args_buf[2]));
 
     bool is_list_ctor = (ctor.get() == reinterpret_cast<PyObject *>(&PyList_Type));
     bool is_tuple_ctor = (ctor.get() == reinterpret_cast<PyObject *>(&PyTuple_Type));
@@ -1802,18 +1826,18 @@ paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
 
     if ((is_list_ctor || is_tuple_ctor) && (is_seq_tuple || is_seq_list)) {
         PyObject *inner = fn_obj.get();
-        paal::PyRef p_args_ref;
+        PyRef p_args_ref;
         PyObject *orig_p_func = nullptr;
         PyObject *orig_p_kw = nullptr;
         PyObject *const *prefix_items = nullptr;
         int n_prefix = 0;
         bool is_partial = false;
 
-        PyTypeObject *pt = static_cast<PyTypeObject *>(_Py_atomic_load_ptr_acquire(&paal_partial_type));
+        PyTypeObject *pt = static_cast<PyTypeObject *>(_Py_atomic_load_ptr_acquire(&partial_type));
         if (pt != nullptr && Py_TYPE(fn_obj.get()) == pt) {
-            PyObject *pf = *reinterpret_cast<PyObject **>(reinterpret_cast<char *>(fn_obj.get()) + paal_partial_func_off);
-            PyObject *pa = *reinterpret_cast<PyObject **>(reinterpret_cast<char *>(fn_obj.get()) + paal_partial_args_off);
-            PyObject *pk = *reinterpret_cast<PyObject **>(reinterpret_cast<char *>(fn_obj.get()) + paal_partial_kw_off);
+            PyObject *pf = *reinterpret_cast<PyObject **>(reinterpret_cast<char *>(fn_obj.get()) + partial_func_off);
+            PyObject *pa = *reinterpret_cast<PyObject **>(reinterpret_cast<char *>(fn_obj.get()) + partial_args_off);
+            PyObject *pk = *reinterpret_cast<PyObject **>(reinterpret_cast<char *>(fn_obj.get()) + partial_kw_off);
             if (
                 pf != nullptr &&
                 pa != nullptr &&
@@ -1822,7 +1846,7 @@ paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
                 (pk == nullptr || (PyDict_CheckExact(pk) && PyDict_GET_SIZE(pk) == 0))
             ) {
                 inner = pf;
-                p_args_ref = paal::PyRef::borrow(pa);
+                p_args_ref = PyRef::borrow(pa);
                 orig_p_func = pf;
                 orig_p_kw = pk;
                 prefix_items = _PyTuple_ITEMS(pa);
@@ -1833,37 +1857,37 @@ paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
 
         PyObject *target = inner;
         PyObject *self_obj = nullptr;
-        paal::PyRef dunder_ref;
+        PyRef dunder_ref;
         if (Py_TYPE(inner) == &PyMethod_Type) {
             target = reinterpret_cast<PyMethodObject *>(inner)->im_func;
             self_obj = reinterpret_cast<PyMethodObject *>(inner)->im_self;
         }
         else if (Py_TYPE(inner) != &PyFunction_Type) {
-            dunder_ref = paal::PyRef::steal(paal_resolve_dunder_call(inner));
+            dunder_ref = PyRef::steal(resolve_dunder_call(inner));
             if (dunder_ref) {
                 self_obj = inner;
                 target = dunder_ref.get();
             }
         }
 
-        if (Py_TYPE(target) == &PyFunction_Type && paal_function_is_plain(target)) {
+        if (Py_TYPE(target) == &PyFunction_Type && function_is_plain(target)) {
             PyCodeObject *code = reinterpret_cast<PyCodeObject *>(
                 reinterpret_cast<PyFunctionObject *>(target)->func_code);
             int has_self = self_obj != nullptr ? 1 : 0;
             int total_args = has_self + n_prefix + 1;
-            PaalDirectCallPlan plan;
+            DirectCallPlan plan;
             if (
-                paal_try_direct_call_plan(tstate, target, code, total_args, &plan) &&
+                try_direct_call_plan(tstate, target, code, total_args, &plan) &&
                 !plan.fast_varargs &&
                 !plan.fast_varkw &&
                 (code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) == 0
             ) {
-                paal::PyRef target_ref = paal::PyRef::borrow(target);
-                paal::PyRef self_ref = paal::PyRef::borrow(self_obj);
+                PyRef target_ref = PyRef::borrow(target);
+                PyRef self_ref = PyRef::borrow(self_obj);
                 PyObject *orig_code = reinterpret_cast<PyObject *>(code);
                 PyObject *orig_defaults = plan.defaults;
                 int init_locals = total_args + static_cast<int>(plan.missing);
-                uintptr_t clean_ivers = _Py_atomic_load_uintptr_relaxed(&paal_rt_clean_ivers);
+                uintptr_t expected_ivers = _Py_atomic_load_uintptr_relaxed(&clean_ivers);
                 bool direct_ok = true;
 
                 auto check_direct_still_ok = [&]() -> bool {
@@ -1874,8 +1898,8 @@ paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
                         _Py_atomic_load_ptr_relaxed(&plan.code_state->fast_direct_entry) != plan.entry ||
                         reinterpret_cast<PyFunctionObject *>(target)->func_code != orig_code ||
                         reinterpret_cast<PyFunctionObject *>(target)->func_defaults != orig_defaults ||
-                        !paal_function_is_plain(target) ||
-                        _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) != clean_ivers ||
+                        !function_is_plain(target) ||
+                        _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) != expected_ivers ||
                         _Py_MakeRecCheck(tstate) || tstate->py_recursion_remaining <= 0
                     ) {
                         direct_ok = false;
@@ -1883,11 +1907,11 @@ paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
                     }
                     if (is_partial) {
                         PyObject *pf = *reinterpret_cast<PyObject **>(
-                            reinterpret_cast<char *>(fn_obj.get()) + paal_partial_func_off);
+                            reinterpret_cast<char *>(fn_obj.get()) + partial_func_off);
                         PyObject *pa = *reinterpret_cast<PyObject **>(
-                            reinterpret_cast<char *>(fn_obj.get()) + paal_partial_args_off);
+                            reinterpret_cast<char *>(fn_obj.get()) + partial_args_off);
                         PyObject *pk = *reinterpret_cast<PyObject **>(
-                            reinterpret_cast<char *>(fn_obj.get()) + paal_partial_kw_off);
+                            reinterpret_cast<char *>(fn_obj.get()) + partial_kw_off);
                         if (
                             pf != orig_p_func ||
                             pa != p_args_ref.get() ||
@@ -1904,14 +1928,14 @@ paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
                 PyObject *result = nullptr;
                 if (is_seq_tuple) {
                     Py_ssize_t n = PyTuple_GET_SIZE(seq_obj.get());
-                    paal::PyRef out = paal::PyRef::steal(is_list_ctor ? PyList_New(n) : PyTuple_New(n));
+                    PyRef out = PyRef::steal(is_list_ctor ? PyList_New(n) : PyTuple_New(n));
                     if (out) {
                         bool ok = true;
                         for (Py_ssize_t i = 0; i < n; i++) {
                             PyObject *item = PyTuple_GET_ITEM(seq_obj.get(), i);
                             PyObject *val = nullptr;
                             if (i == 0 || check_direct_still_ok()) {
-                                _PyInterpreterFrame *frame = paal_frame_push(
+                                _PyInterpreterFrame *frame = frame_push(
                                     tstate,
                                     PyStackRef_FromPyObjectNew(target),
                                     code,
@@ -1929,9 +1953,9 @@ paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
                                 }
                                 frame->localsplus[slot] = PyStackRef_FromPyObjectNew(item);
                                 if (plan.missing > 0) {
-                                    paal_fill_defaults(frame, plan.defaults, total_args, plan.missing);
+                                    fill_defaults(frame, plan.defaults, total_args, plan.missing);
                                 }
-                                val = paal_exec_direct_frame(
+                                val = exec_direct_frame(
                                     tstate,
                                     frame,
                                     code,
@@ -1959,7 +1983,7 @@ paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
                     }
                 }
                 else {
-                    paal::PyRef out_list = paal::PyRef::steal(PyList_New(0));
+                    PyRef out_list = PyRef::steal(PyList_New(0));
                     if (out_list) {
                         bool ok = true;
                         for (Py_ssize_t i = 0; ; i++) {
@@ -1974,7 +1998,7 @@ paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
                             }
                             PyObject *val = nullptr;
                             if (i == 0 || check_direct_still_ok()) {
-                                _PyInterpreterFrame *frame = paal_frame_push(
+                                _PyInterpreterFrame *frame = frame_push(
                                     tstate,
                                     PyStackRef_FromPyObjectNew(target),
                                     code,
@@ -1992,9 +2016,9 @@ paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
                                 }
                                 frame->localsplus[slot] = PyStackRef_FromPyObjectSteal(item);
                                 if (plan.missing > 0) {
-                                    paal_fill_defaults(frame, plan.defaults, total_args, plan.missing);
+                                    fill_defaults(frame, plan.defaults, total_args, plan.missing);
                                 }
-                                val = paal_exec_direct_frame(tstate, frame, code, plan.code_state, plan.entry);
+                                val = exec_direct_frame(tstate, frame, code, plan.code_state, plan.entry);
                             }
                             else {
                                 val = PyObject_Vectorcall(fn_obj.get(), &item, 1, nullptr);
@@ -2024,7 +2048,7 @@ paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
         }
     }
 
-    paal::PyRef m = paal::PyRef::steal(PyObject_CallFunctionObjArgs(
+    PyRef m = PyRef::steal(PyObject_CallFunctionObjArgs(
         reinterpret_cast<PyObject *>(&PyMap_Type),
         fn_obj.get(),
         seq_obj.get(),
@@ -2035,6 +2059,7 @@ paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
     }
     return PyObject_CallOneArg(ctor.get(), m.get());
 }
+RT_HELPER("paal_rt_call_map_ctor", call_map_ctor);
 
 
 // === Direct generator resume (docs/72) ===
@@ -2047,26 +2072,26 @@ paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
 // 0: the generator yielded *out. 1: it returned *out - None when it simply ended. -1: it raised. *out is a new
 // reference in the first two. The caller holds the generator, as tp_iternext's caller does.
 int
-paal_rt_gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **out)
+gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **out)
 {
     int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
     if (
         frame_state >= FRAME_SUSPENDED_YIELD_FROM_LOCKED ||
         (frame_state == FRAME_CREATED && arg != nullptr && arg != Py_None)
     ) {
-        return PAAL_GEN_NOT_TAKEN;
+        return GEN_NOT_TAKEN;
     }
     _PyInterpreterFrame *frame = &gen->gi_iframe;
     PyCodeObject *code = _PyFrame_GetCode(frame);
-    if (paal_rt_tls_disabled) {
-        return PAAL_GEN_NOT_TAKEN;
+    if (tls_disabled) {
+        return GEN_NOT_TAKEN;
     }
-    PaalCodeState *code_state = paal_rt_find_code_state(nullptr, code);
+    CodeState *code_state = find_code_state(nullptr, code);
     if (code_state == nullptr) {
-        return PAAL_GEN_NOT_TAKEN;
+        return GEN_NOT_TAKEN;
     }
-    PaalJitEntry entry = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->fast_gen_entry));
-    uint64_t live_gen = _Py_atomic_load_uint64_relaxed(&paal_rt_live_generation);
+    JitEntry entry = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&code_state->fast_gen_entry));
+    uint64_t live_gen = _Py_atomic_load_uint64_relaxed(&live_generation);
     if (
         entry == nullptr ||
         live_gen == 0 ||
@@ -2074,17 +2099,17 @@ paal_rt_gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObj
         (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) != 0 ||
         (
             !_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) &&
-            paal_rt_monitoring_active_tstate(tstate, code)
+            monitoring_active_tstate(tstate, code)
         ) ||
         _Py_MakeRecCheck(tstate) || tstate->py_recursion_remaining <= 0 ||
-        !paal_rt_frame_on_thread_bytecode(tstate, frame)
+        !frame_on_thread_bytecode(tstate, frame)
     ) {
-        return PAAL_GEN_NOT_TAKEN;
+        return GEN_NOT_TAKEN;
     }
 
     // Claim FRAME_EXECUTING atomically before touching the generator's frame or exception state.
     if (!_Py_atomic_compare_exchange_int8(&gen->gi_frame_state, &frame_state, FRAME_EXECUTING)) {
-        return PAAL_GEN_NOT_TAKEN;
+        return GEN_NOT_TAKEN;
     }
 
     // gen_send_ex2: the value pushed, the generator's exception state linked in above the thread's, the generator
@@ -2103,16 +2128,16 @@ paal_rt_gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObj
         frame,
         code_state,
         _Py_ThreadId(),
-        paal_frame_bytecode(frame, code)
+        frame_bytecode(frame, code)
     );
-    paal_rt_leave_recursive_py(tstate);
-    if (result == PAAL_DEOPT_SENTINEL) {
-        result = paal_rt_resume_in_interpreter(tstate, frame, code_state);
+    leave_recursive_py(tstate);
+    if (result == deopt_sentinel()) {
+        result = resume_in_interpreter(tstate, frame, code_state);
     }
     else {
         tstate->current_frame = frame->previous;
-        if (reinterpret_cast<uintptr_t>(result) & PAAL_YIELD_TAG) {
-            *out = paal_rt_finish_yield_of(tstate, gen, frame, result);
+        if (reinterpret_cast<uintptr_t>(result) & YIELD_TAG) {
+            *out = finish_yield_of(tstate, gen, frame, result);
             return 0;
         }
         _PyEval_FrameClearAndPop(tstate, frame);  // (a generator's frame: CPython's own clear_gen_frame)
@@ -2126,3 +2151,6 @@ paal_rt_gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObj
     return reinterpret_cast<_PyThreadStateImpl *>(tstate)->generator_return_kind ==_PyThreadStateImpl::GENERATOR_YIELD
         ? 0 : 1;
 }
+
+
+}  // namespace rt

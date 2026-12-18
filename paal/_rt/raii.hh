@@ -6,9 +6,7 @@
 
 #include "internal/pycore_lock.h"  // PyMutex_LockFlags, _Py_LOCK_DONT_DETACH
 
-#pragma GCC visibility push(hidden)
-
-namespace paal {
+namespace rt {
 
 
 // Move-only owning smart handle for a CPython `PyObject *` reference (C++20 RAII).
@@ -136,6 +134,4 @@ private:
 };
 
 
-}  // namespace paal
-
-#pragma GCC visibility pop
+}  // namespace rt
