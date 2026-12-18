@@ -20,17 +20,3 @@ MAX_MONO_CALLOUTS: int = 1
 MAX_CONDITIONAL_CALLOUTS: int = 2
 MAX_LOOP_CALLOUTS: int = 0
 MAX_VARARGS_WRAPPER_OPS: int = 55
-
-
-__all__ = (
-    'MAX_CONDITIONAL_CALLOUTS',
-    'MAX_LOOP_CALLOUTS',
-    'MAX_MONO_CALLOUTS',
-    'MAX_UNCONDITIONAL_CALLOUTS',
-    'MAX_VARARGS_WRAPPER_OPS',
-    '_MAX_NUMBER_LOCALS',
-    'Lifter',
-    'default_control_matcher',
-    'default_instr_matcher',
-    'lift',
-)

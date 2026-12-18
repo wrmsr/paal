@@ -39,11 +39,11 @@ from .epoch import current_epoch
 from .loader import LoadError
 from .loader import _resolve_runtime_addr
 from .loader import patch_arm64_raw
-from .reloc import _KNOWN_SAFE_IMMS
 from .reloc import UncacheableError
 from .reloc import _assemble_relocatable
-from .reloc import _build_runtime_addr_map
 from .reloc import _rewrite_mir_with_patch_table
+from .reloccommon import _KNOWN_SAFE_IMMS
+from .reloccommon import _build_runtime_addr_map
 from .store import DiskCacheStore
 
 

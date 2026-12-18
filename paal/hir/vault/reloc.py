@@ -60,36 +60,14 @@ from .epoch import current_epoch
 from .keys import VariantSpec
 from .keys import code_digest
 from .mirrewrite import RelocatingLowerer
-from .mirrewrite import RelocConst
 from .mirrewrite import _assemble_relocatable
 from .mirrewrite import _build_deopt_table_spec
-from .mirrewrite import _PatchSym
-from .mirrewrite import _render_reloc_records
 from .mirrewrite import _rewrite_mir_with_patch_table
-from .reloccommon import _KNOWN_SAFE_IMMS
-from .reloccommon import HOIST_LOOP_PT_LIMIT
 from .reloccommon import UncacheableError
 from .reloccommon import _Analysis
-from .reloccommon import _build_runtime_addr_map
 from .reloccommon import _is_immortal_primitive_ref
 from .reloccommon import _sync_llpy_pinned_addrs
 from .validation import ImmortalCheck
-
-
-__all__ = [
-    'HOIST_LOOP_PT_LIMIT',
-    '_KNOWN_SAFE_IMMS',
-    'RelocConst',
-    'RelocatingLowerer',
-    'UncacheableError',
-    '_PatchSym',
-    '_analyze_graph',
-    '_assemble_relocatable',
-    '_build_runtime_addr_map',
-    '_render_reloc_records',
-    '_rewrite_mir_with_patch_table',
-    'compile_relocatable',
-]
 
 
 ##
