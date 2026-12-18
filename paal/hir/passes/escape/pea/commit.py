@@ -1564,6 +1564,7 @@ class _Committer:
         owned = {v for v in self._owned_captures if not self._is_always_alive_ref(v)}
         if not owned:
             return
+        self._idom = dominators(order)
 
         # Compute def block and backward liveness (live_in / live_out) over `owned`
         def_blk: dict[Value, Block] = {}
@@ -1597,6 +1598,12 @@ class _Committer:
         live_in: dict[Block, set[Value]] = {b: set() for b in order}
         live_out: dict[Block, set[Value]] = {b: set() for b in order}
 
+        def _resumed_block_of(st: FrameState | None) -> Block | None:
+            if st is None or st.callee is None:
+                return None
+            rblk = ta.cast(Block, st.callee.chain()[0].resumed)
+            return rblk if rblk in live_in else None
+
         changed = True
         while changed:
             changed = False
@@ -1616,6 +1623,15 @@ class _Committer:
                             if inc in owned:
                                 out_s.add(inc)
 
+                # A leaving/spliced terminator inside a spliced body (`state.callee is not None`) resumes at
+                # `outermost.resumed` on normal interpreter finish rather than exiting the outer function: keep
+                # any outer-live owned capture needed at `outermost.resumed` live through this block so it is not
+                # prematurely `Close`d before leaving (and instead rides in `term.state.drops`, where
+                # `resuming._split_drops` keeps it alive on normal resume and closes it only on `raised`/`fo_leave`).
+                ts_rblk = _resumed_block_of(term_state_of(b.term))
+                if ts_rblk is not None:
+                    out_s.update(live_in[ts_rblk])
+
                 out_s = {v for v in out_s if self._doms(def_blk[v], b)}
 
                 cur = set(out_s)
@@ -1626,6 +1642,9 @@ class _Committer:
                     if op in owned:
                         cur.discard(op)
                     cur.update(_collect_owned_uses(op.operands()))
+                    op_rblk = _resumed_block_of(op.state)
+                    if op_rblk is not None:
+                        cur.update(live_in[op_rblk])
 
                 for phi in b.phis:
                     if phi in owned:
@@ -1693,6 +1712,11 @@ class _Committer:
             for j, op in enumerate(b.ops):
                 for v in _collect_owned_uses(op.operands()):
                     last_use[v] = j
+                op_rblk = _resumed_block_of(op.state)
+                if op_rblk is not None:
+                    for v in live_in[op_rblk]:
+                        if self._doms(def_blk[v], b):
+                            last_use[v] = j
             term_uses = _collect_owned_uses(b.term.operands()) if b.term is not None else set()
 
             cur_live = set(live_in[b]) | {p for p in b.phis if p in owned}

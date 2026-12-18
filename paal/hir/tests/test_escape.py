@@ -3546,3 +3546,123 @@ def test_pea_edge_mat_locals_loop_phi_and_half_virtual_live_flag() -> None:
         assert half_virtual_tuple_diamond(_AliasTag(_TAG_D), False, False) == 'ok'
         assert half_virtual_tuple_diamond(_AliasTag(_TAG_C), True, True) == 'ok'
         assert half_virtual_tuple_diamond(_AliasTag(_TAG_A), True, True) == 'bad'
+
+
+@dc.dataclass(slots=True)
+class _SplicedLeaveInner:
+    x: int = 0
+
+
+@dc.dataclass(slots=True)
+class _SplicedLeaveOuter:
+    inner: _SplicedLeaveInner
+    tag: int = 1
+
+
+@dc.dataclass(slots=True)
+class _SplicedLeaveSameSize:
+    a: int = 123
+
+
+def test_pea_owned_capture_live_across_resuming_spliced_leave() -> None:
+    """
+    Regression test for `_close_owned_captures` backward liveness across resuming spliced exits:
+    when a synthetic owned REF phi (e.g. a virtualized dataclass materialized on two branches and joined)
+    is live across a spliced call that exits via a cold `Leave` back into `outermost.resumed`, the capture
+    MUST stay live into the cold block (riding in `state.drops` for `resuming._split_drops` to keep alive
+    on normal return and close only on `raised` / `fo_leave`), never prematurely `Close`d on entry to the
+    cold spliced block (which would double-close / UAF on resume).
+    """
+
+    def inner_cold(x: int) -> int:
+        if x == 0:
+            return len(str(x)) - 2
+        if x == -2:
+            _ = sys._getframe(2)  # noqa: SLF001
+            return 7
+        if x == -3:
+            return 999
+        if x < 0:
+            raise ValueError('boom')
+        return x
+
+    def mid_helper(x: int) -> int:
+        return inner_cold(x)
+
+    def repro_single(flag: int, ri: int, sink: list[_SplicedLeaveInner]) -> _SplicedLeaveOuter | None:
+        co = _SplicedLeaveInner()
+        if flag == 0:
+            sink.append(co)
+        elif flag == 1:
+            sink.append(co)
+        else:
+            return None
+        if inner_cold(ri) == 999:
+            return None
+        return _SplicedLeaveOuter(co, 1)
+
+    def repro_nested(flag: int, ri: int, sink: list[_SplicedLeaveInner]) -> _SplicedLeaveOuter | None:
+        co = _SplicedLeaveInner()
+        if flag == 0:
+            sink.append(co)
+        elif flag == 1:
+            sink.append(co)
+        else:
+            return None
+        if mid_helper(ri) == 999:
+            return None
+        return _SplicedLeaveOuter(co, 1)
+
+    check(repro_single, [(0, 1, []), (1, 1, []), (2, 1, [])], [(0, 0, []), (1, -3, []), (0, 5, [])])
+    check(repro_nested, [(0, 1, []), (1, 1, []), (2, 1, [])], [(0, 0, []), (1, -3, []), (0, 5, [])])
+
+    with hir_session(threshold=2, direct_entries=True):
+        s: list[_SplicedLeaveInner] = []
+        drive(repro_single, [(0, 1, s), (1, 1, s), (2, 1, s)])
+        drive(repro_nested, [(0, 1, s), (1, 1, s), (2, 1, s)])
+
+        for fn in (repro_single, repro_nested):
+            # 1. Cold resuming spliced Leave -> normal resume -> Outer(co, 1) (previously double-closed -> UAF!)
+            s.clear()
+            out = fn(0, 0, s)
+            assert out is not None
+            assert type(out.inner) is _SplicedLeaveInner
+            assert sys.getrefcount(out.inner) == 3
+            s.clear()
+            junk = [_SplicedLeaveSameSize(i) for i in range(64)]
+            assert len(junk) == 64
+            assert type(out.inner) is _SplicedLeaveInner
+            assert sys.getrefcount(out.inner) == 2
+
+            # 2. Cold resuming spliced Leave -> returns 999 -> outer early-return None (zero leak)
+            s.clear()
+            assert fn(0, -3, s) is None
+            assert len(s) == 1
+            assert sys.getrefcount(s[0]) == 2
+
+            # 3. Cold resuming spliced Leave + caller frame materialization (`fo_leave`)
+            s.clear()
+            out_fo = fn(0, -2, s)
+            assert out_fo is not None
+            assert type(out_fo.inner) is _SplicedLeaveInner
+            assert sys.getrefcount(out_fo.inner) == 3
+            s.clear()
+            junk2 = [_SplicedLeaveSameSize(i) for i in range(64)]
+            assert len(junk2) == 64
+            assert type(out_fo.inner) is _SplicedLeaveInner
+            assert sys.getrefcount(out_fo.inner) == 2
+
+            # 4. Cold resuming spliced Leave -> exception in callee (zero leak via `caller_drops`)
+            s.clear()
+            with pytest.raises(ValueError, match='boom'):
+                fn(0, -1, s)
+            assert len(s) == 1
+            assert sys.getrefcount(s[0]) == 2
+
+            # 5. Hot path (no cold leave)
+            s.clear()
+            out_hot = fn(1, 5, s)
+            assert out_hot is not None
+            assert sys.getrefcount(out_hot.inner) == 3
+            s.clear()
+            assert sys.getrefcount(out_hot.inner) == 2
