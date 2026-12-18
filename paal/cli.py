@@ -90,6 +90,16 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
         help='enable live self-acceleration of the paal compiler (only supported with --hir, not --hookless)',
     )
     parser.add_argument(
+        '--reclaim-code',
+        dest='reclaim_code',
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            'enable/disable background zero-STW reclamation of retired compiled code '
+            '(default: off unless --max-code-bytes > 0)'
+        ),
+    )
+    parser.add_argument(
         '--max-code-bytes',
         type=int,
         default=None,
@@ -127,6 +137,7 @@ def _config_from_namespace(args: argparse.Namespace) -> Config:
         threshold=args.threshold,
         compile_workers=args.compile_workers,
         self_accel=args.self_accel,
+        reclaim_code=args.reclaim_code,
         max_code_bytes=args.max_code_bytes,
     )
 
@@ -141,6 +152,8 @@ def _validate_config(cfg: Config, parser: argparse.ArgumentParser) -> None:
         parser.error('--self-accel is only supported with --hir')
     if cfg.self_accel and cfg.hookless:
         parser.error('--self-accel is not supported with --hookless')
+    if cfg.reclaim_code is False and cfg.max_code_bytes is not None and cfg.max_code_bytes > 0:
+        parser.error('--max-code-bytes > 0 requires --reclaim-code')
 
 
 def parse_config_args(

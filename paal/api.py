@@ -12,6 +12,7 @@ from .config import Config
 from .engines import DEFAULT_ENGINE
 from .engines import get_engine
 from .runtime import configure_runtime
+from .runtime import configure_runtime_reclaim
 from .runtime import get_runtime_compile_failure
 from .runtime import get_runtime_compiled_metadata
 from .runtime import shutdown_runtime
@@ -116,6 +117,7 @@ DEFAULT_COMPILE_WORKERS = 0
 DEFAULT_SELF_THRESHOLD = 1000
 DEFAULT_SELF_INTERLEAVE = 0
 DEFAULT_SELF_MAX_BYTECODE = 4096
+DEFAULT_RECLAIM_CODE = False
 DEFAULT_MAX_CODE_BYTES = 0
 
 
@@ -147,6 +149,7 @@ def install(
         self_threshold: int = DEFAULT_SELF_THRESHOLD,
         self_interleave: int = DEFAULT_SELF_INTERLEAVE,
         self_max_bytecode: int = DEFAULT_SELF_MAX_BYTECODE,
+        reclaim_code: bool | None = None,
         max_code_bytes: int = DEFAULT_MAX_CODE_BYTES,
         code_high_watermark_bytes: int = 0,
         code_low_watermark_bytes: int = 0,
@@ -177,6 +180,11 @@ def install(
         raise ValueError('code cache budget byte parameters must be >= 0')
     if code_evict_idle_s < 0:
         raise ValueError('code_evict_idle_s must be >= 0')
+    if reclaim_code is False and max_code_bytes > 0:
+        raise ValueError('max_code_bytes > 0 requires reclaim_code=True')
+    effective_reclaim_code = (
+        bool(reclaim_code) if reclaim_code is not None else (DEFAULT_RECLAIM_CODE or max_code_bytes > 0)
+    )
     evict_idle_ns = int(code_evict_idle_s * 1_000_000_000)
     # direct_entries=True (docs/80; engine='hir'): a compiled function gets an entry of its own that a compiled
     # caller calls with the call's window - the callee makes its frame, where the runtime made it and asked its eight
@@ -191,6 +199,7 @@ def install(
     if hasattr(eng, 'direct_entries'):
         setattr(eng, 'direct_entries', bool(direct_entries) and not call_stats)
     configure_runtime(engine=eng)
+    configure_runtime_reclaim(effective_reclaim_code)
     _rt.set_diagnostics(attr_misses=diag.get().attr_misses)  # (counting in a C fallback: no effect on the code)
     #
     # compile_workers=N runs N compile threads, each with a text-stage worker subprocess (docs/54): N compiles at
@@ -283,6 +292,7 @@ def install_from_config(cfg: Config) -> None:
         threshold=cfg.threshold if cfg.threshold is not None else DEFAULT_THRESHOLD,
         compile_workers=cfg.compile_workers if cfg.compile_workers is not None else DEFAULT_COMPILE_WORKERS,
         self_accel=bool(cfg.self_accel),
+        reclaim_code=cfg.reclaim_code,
         max_code_bytes=cfg.max_code_bytes if cfg.max_code_bytes is not None else DEFAULT_MAX_CODE_BYTES,
     )
 
@@ -290,6 +300,7 @@ def install_from_config(cfg: Config) -> None:
 def uninstall() -> None:
     from .runtime import _RUNTIME  # noqa: PLC0415
 
+    configure_runtime_reclaim(False)
     if _RUNTIME.self_accel:
         # Stop self-accel compile/scratch threads before tearing down the eval-frame hook so no in-flight native
         # compiler frame races with uninstall or persists into a later session with different worker settings.

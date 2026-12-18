@@ -32,8 +32,20 @@ def _require_native() -> None:
         pytest.skip('no native backend for this arch')
 
 
-def test_default_code_budget_is_disabled() -> None:
+def test_default_code_budget_and_background_reclaim_are_disabled() -> None:
     _require_native()
+    ns: dict[str, ta.Any] = {}
+    exec(
+        'def default_hot(n):\n'
+        '    s = 0\n'
+        '    for i in range(n):\n'
+        '        s += i * 5 + 2\n'
+        '    return s\n',
+        ns,
+    )
+    fn = ns['default_hot']
+
+    before = api.code_arena_stats()
     with jit_session(threshold=2):
         st = api.code_arena_stats()
         budget = st['budget']
@@ -44,6 +56,69 @@ def test_default_code_budget_is_disabled() -> None:
         assert budget['evictions'] == 0
         # Calling sweep_code_cache with budget disabled must be a safe no-op.
         assert _rt.sweep_code_cache(force=True) == []
+
+        # Tier up from hir_first -> hir: Tier-1 is retired onto the queue, and TLS tracking stays active,
+        # but background reaping must NOT sweep or reap it while reclaim_code defaults to False.
+        md = drive_to_optimized(fn, 20)
+        assert md.get('kind') == 'hir'
+        assert fn(20) == sum(i * 5 + 2 for i in range(20))
+        wait_jit_idle()
+        time.sleep(0.35)
+        mid = api.code_arena_stats()
+        assert mid['reclamation']['total_retired'] > before['reclamation']['total_retired']
+        assert mid['reclamation']['retired_pending'] >= 1
+        assert mid['reclamation']['sweeps'] == before['reclamation']['sweeps']
+        assert mid['reclamation']['total_reaped'] == before['reclamation']['total_reaped']
+
+    # Even shutdown() must not reap when background reaping was left off by default.
+    after_shutdown = api.code_arena_stats()
+    assert after_shutdown['reclamation']['sweeps'] == before['reclamation']['sweeps']
+    assert after_shutdown['reclamation']['total_reaped'] == before['reclamation']['total_reaped']
+
+    # Explicitly calling reclaim_code_memory() still works on demand.
+    rec = api.reclaim_code_memory(force_poll=True)
+    assert rec['pending'] == 0
+    assert api.code_arena_stats()['reclamation']['total_reaped'] > before['reclamation']['total_reaped']
+
+
+def test_opt_in_background_reclaim_reaps_automatically() -> None:
+    _require_native()
+    with pytest.raises(ValueError, match='reclaim_code'):
+        api.install(reclaim_code=False, max_code_bytes=1024 * 1024)
+
+    ns: dict[str, ta.Any] = {}
+    exec(
+        'def bg_hot(n):\n'
+        '    s = 0\n'
+        '    for i in range(n):\n'
+        '        s += i * 7 + 3\n'
+        '    return s\n',
+        ns,
+    )
+    fn = ns['bg_hot']
+
+    api.reclaim_code_memory(force_poll=True)
+    before = api.code_arena_stats()
+    with jit_session(threshold=2, reclaim_code=True):
+        md = drive_to_optimized(fn, 20)
+        assert md.get('kind') == 'hir'
+        assert fn(20) == sum(i * 7 + 3 for i in range(20))
+        wait_jit_idle()
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            cur = api.code_arena_stats()
+            if (
+                cur['reclamation']['retired_pending'] == 0 and
+                cur['reclamation']['total_reaped'] > before['reclamation']['total_reaped']
+            ):
+                break
+            time.sleep(0.02)
+        after = api.code_arena_stats()
+        assert after['reclamation']['retired_pending'] == 0
+        assert after['reclamation']['sweeps'] > before['reclamation']['sweeps']
+        assert after['reclamation']['total_reaped'] > before['reclamation']['total_reaped']
+        assert after['budget']['max_code_bytes'] == 0
+        assert after['budget']['evictions'] == 0
 
 
 def test_tier_up_reclaims_transient_code_and_metadata() -> None:
@@ -156,7 +231,7 @@ def test_active_frame_pins_retired_code_until_return_under_poison() -> None:
             ns,
         )
         fn = ns['blocking_fn']
-        with jit_session(threshold=2):
+        with jit_session(threshold=2, reclaim_code=True):
             drive_to_optimized(ns['get_bonus'])
             md1 = drive_to_optimized(fn, None, None, 10)
             assert md1.get('kind') == 'hir'
@@ -325,7 +400,7 @@ def test_frameless_and_generators_concurrent_reclaim_under_poison() -> None:
         drive_gens = ns['drive_gens']
         xs = list(range(16))
 
-        with jit_session(threshold=2):
+        with jit_session(threshold=2, reclaim_code=True):
             drive_to_optimized(ns['leaf'], 3)
             drive_to_optimized(ns['mid'], 3)
             drive_to_optimized(outer_fl, xs)
@@ -597,6 +672,14 @@ def test_vault_cross_process_reload_with_design_a_and_pools() -> None:
 
 def test_cli_max_code_bytes_config() -> None:
     default_parsed = cli.parse_args(['-c', 'pass'])
+    assert default_parsed.config.reclaim_code is None
     assert default_parsed.config.max_code_bytes is None
+    reclaim_parsed = cli.parse_args(['--reclaim-code', '-c', 'pass'])
+    assert reclaim_parsed.config.reclaim_code is True
+    assert reclaim_parsed.config.max_code_bytes is None
+    no_reclaim_parsed = cli.parse_args(['--no-reclaim-code', '-c', 'pass'])
+    assert no_reclaim_parsed.config.reclaim_code is False
     custom_parsed = cli.parse_args(['--max-code-bytes', '67108864', '-c', 'pass'])
     assert custom_parsed.config.max_code_bytes == 67108864
+    with pytest.raises(SystemExit):
+        cli.parse_args(['--no-reclaim-code', '--max-code-bytes', '67108864', '-c', 'pass'])

@@ -295,12 +295,20 @@ class JitRuntime:
         self._clean_runner: CleanRunner | None = None
         self._workers: int = 0  # compile threads with a text-stage worker subprocess each (install(compile_workers=))
         self._self_accel: bool = False  # live self-acceleration of compiler code on scratch threads
+        self._reclaim_code: bool = False  # opt-in background Stage 2/3 code-memory reaping & cache sweep
         self._trace_listeners: tuple[TraceListener, ...] = ()
         self._atexit_registered: bool = False
 
     @property
     def self_accel(self) -> bool:
         return self._self_accel
+
+    @property
+    def reclaim_code(self) -> bool:
+        return self._reclaim_code
+
+    def configure_reclaim(self, enabled: bool) -> None:
+        self._reclaim_code = bool(enabled)
 
     @property
     def compiles(self) -> int:
@@ -462,7 +470,7 @@ class JitRuntime:
                         swapped_at = now
                         self._swapped += _rt.swap_vectorcalls()
                         self._swaps += 1
-                    if first and (
+                    if first and self._reclaim_code and (
                         (self._compiles != last_reclaim_compiles and (now - reclaimed_at) >= 0.25) or
                         (now - reclaimed_at) >= 1.0
                     ):
@@ -482,7 +490,7 @@ class JitRuntime:
                     pass  # (as below: an allocation failing here is no reason for compiles to stop for good)
                 if taken is None:
                     idle += 1
-                    if first and idle == 2 and self._compiles != last_reclaim_compiles:
+                    if first and self._reclaim_code and idle == 2 and self._compiles != last_reclaim_compiles:
                         try:
                             reclaimed_at = time.monotonic()
                             last_reclaim_compiles = self._compiles
@@ -798,12 +806,15 @@ class JitRuntime:
             clean_runner = self._clean_runner
             self._clean_runner = None
             self._self_accel = False
+            reclaim_on_shutdown = self._reclaim_code
+            self._reclaim_code = False
         if clean_runner is not None:
             clean_runner.stop()
-        try:
-            _rt.reclaim_code_memory(force_poll=True, release_reserve=False)
-        except Exception:  # noqa: BLE001, S110
-            pass
+        if reclaim_on_shutdown:
+            try:
+                _rt.reclaim_code_memory(force_poll=True, release_reserve=False)
+            except Exception:  # noqa: BLE001, S110
+                pass
 
 
 _RUNTIME: JitRuntime = JitRuntime()
@@ -834,6 +845,10 @@ def get_runtime_compiled_metadata(code: types.CodeType) -> ta.Mapping[str, ta.An
 
 def configure_runtime(*, engine: Engine | None = None) -> None:
     _RUNTIME.configure(engine=engine)
+
+
+def configure_runtime_reclaim(enabled: bool) -> None:
+    _RUNTIME.configure_reclaim(enabled)
 
 
 def add_runtime_trace_listener(listener: TraceListener) -> None:

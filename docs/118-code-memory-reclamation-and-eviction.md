@@ -4,9 +4,12 @@
 > lifetime-segregated executable pools (`stubs`, `transient`, `optimized`), an O(log F) coalescing allocator with empty
 > 2 MB chunk `munmap`, native macOS `MAP_JIT` + per-thread hardware W^X, Linux `membarrier(SYNC_CORE)` on VA reuse,
 > Design A zero-STW safe reclamation for framed, frameless, unboxed, and generator JIT activations, full HIR Vault
-> cross-process relocation parity, and opt-in clock/second-chance eviction + hard cap (**OFF by default**,
-> `max_code_bytes=0`). Zero growth in `RT_HELPER` count (`12 <= 30`); 2,597/2,597 tests passing; 0 differing modules
-> across the 24-module CPython stdlib soak; 0 refcount leaks under `--hir-refs 8`.
+> cross-process relocation parity, and opt-in clock/second-chance eviction + hard cap. In the default configuration,
+> Stage 1 pools/`MAP_JIT` and the Stage 2 per-thread `ThreadCodeState` tracking remain active, while **both Stage 2
+> background reaping (`reclaim_code=False`) and Stage 3 eviction/hard-cap (`max_code_bytes=0`) are OFF by default**
+> (opt in via `reclaim_code=True` / `--reclaim-code`, `max_code_bytes=N` / `--max-code-bytes N`, or explicit
+> `paal.reclaim_code_memory()`). Zero growth in `RT_HELPER` count (`12 <= 30`); 2,597/2,597 tests passing; 0 differing
+> modules across the 24-module CPython stdlib soak; 0 refcount leaks under `--hir-refs 8`.
 
 ## 1. Motivation & Design Goals
 
@@ -26,7 +29,10 @@ benchmark policies:
    (M4) 64-byte packing without `mprotect` TLB shootdowns.
 2. **Stage 2 (Design A Zero-STW Safe Reclamation):** Track live JIT activations per thread without stop-the-world
    pauses, combine with CPython 3.15t QSBR grace periods, and asynchronously reap retired `(CodeMemory, metadata,
-   UnboxedTarget)` bundles as soon as no thread can still enter or return into them.
+   UnboxedTarget)` bundles as soon as no thread can still enter or return into them. The per-thread `ThreadCodeState`
+   stack and retirement queue remain active by default; background reaping is **opt-in and OFF by default**
+   (`reclaim_code=False`, enabled via `reclaim_code=True` / `--reclaim-code` or automatically when `max_code_bytes > 0`,
+   and always triggerable manually via `paal.reclaim_code_memory()`).
 3. **Stage 3 (Opt-In Budget, Clock/Second-Chance Eviction & Hard Cap):** Support bounded code caches via configurable
    high/low watermarks, idle eviction with a direct-entry second-chance probe, and compile pausing at a hard cap --
    **implemented and thoroughly tested, but OFF by default (`max_code_bytes=0`)** so long-running benchmarks are
@@ -151,9 +157,12 @@ bundles onto the global retired queue via `reclaim_retire_locked(...)`:
 Implemented in `paal/_rt/reclaim.cc`, `paal/_rt/codestate.cc`, `paal/_rt/eval.cc`, `paal/runtime.py`,
 `paal/api.py`, `paal/config.py`, and `paal/cli.py`.
 
-- **Default: OFF (`max_code_bytes=0`).** High-watermark eviction and hard-cap compile pausing are completely inactive
-  unless explicitly configured via `paal.install(max_code_bytes=...)`, `_rt.set_code_budget(...)`, or
-  `paal --max-code-bytes N`.
+- **Default: OFF (`reclaim_code=False`, `max_code_bytes=0`).** Background reaping, high-watermark eviction, and
+  hard-cap compile pausing are all inactive in the default configuration so long-running benchmarks see zero reaping or
+  eviction perturbation while the Stage 1 pools/`MAP_JIT` and Stage 2 per-thread `ThreadCodeState` tracking stay live.
+  Opt into Stage 2 background reaping alone via `paal.install(reclaim_code=True)` / `paal --reclaim-code`, or into both
+  Stage 2 reaping and Stage 3 eviction/cap via `paal.install(max_code_bytes=...)`, `_rt.set_code_budget(...)`, or
+  `paal --max-code-bytes N` (passing `reclaim_code=False` with `max_code_bytes > 0` raises `ValueError`).
 - **Live code accounting:** Every `CodeState` with active code is linked into an intrusive doubly-linked `live_list`
   tracking `active_code_bytes`, `active_deopt_bytes`, `last_used_ns`, and `cold_probe_state`.
 - **Clock / Second-Chance Sweeper (`_rt.sweep_code_cache()`):** When `max_code_bytes > 0` (defaulting
