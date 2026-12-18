@@ -9,13 +9,19 @@ import weakref
 
 
 class CodeMemory:
-    def __init__(self, size: int) -> None: ...
+    def __init__(self, size: int, pool: str = 'optimized') -> None: ...
 
     @property
     def addr(self) -> int: ...
 
     @property
     def size(self) -> int: ...
+
+    @property
+    def map_size(self) -> int: ...
+
+    @property
+    def pool(self) -> str: ...
 
     @property
     def executable(self) -> bool: ...
@@ -72,6 +78,28 @@ def drain_thread_freelists(disable: bool = False, max_wait_ms: int = 0, /) -> No
 
 
 def code_arena_stats() -> dict[str, ta.Any]: ...
+
+
+def set_poison_freed_code(enabled: bool, /) -> bool: ...
+
+
+def reclaim_code_memory(
+        *,
+        force_poll: bool = True,
+        release_reserve: bool = False,
+) -> dict[str, int]: ...
+
+
+def set_code_budget(
+        *,
+        max_code_bytes: int = 0,
+        high_watermark_bytes: int = 0,
+        low_watermark_bytes: int = 0,
+        evict_idle_ns: int = 0,
+) -> dict[str, ta.Any]: ...
+
+
+def sweep_code_cache(*, force: bool = False) -> list[types.CodeType]: ...
 
 
 ##
@@ -142,6 +170,10 @@ def install(
         self_prefixes: ta.Sequence[str] | None = None,
         self_interleave: int = 0,
         self_max_bytecode: int = 4096,
+        max_code_bytes: int = 0,
+        high_watermark_bytes: int = 0,
+        low_watermark_bytes: int = 0,
+        evict_idle_ns: int = 0,
 ) -> None: ...
 
 
@@ -233,6 +265,7 @@ def attach_code(
         tier_up_threshold: int = 0,
         run_under_monitoring: bool = False,
         dep_valid_addr: int = 0,
+        deopt_bytes: int = 0,
 ) -> None: ...
 
 

@@ -141,6 +141,16 @@ class Layout(ta.NamedTuple):
     stackref_tag_refcnt: int
     stackref_tag_bits: int
     generator_flags: int
+    tcs_fast_table_addr: int
+    tcs_fast_slots: int
+    tcs_get_slow_addr: int
+    tcs_grow_addr: int
+    tcs_tstate_offset: int
+    tcs_slots_offset: int
+    tcs_depth_offset: int
+    tcs_cap_offset: int
+    tcs_fl_depth_offset: int
+    tcs_fl_zero_epoch_offset: int
 
 
 _LAYOUT: list[Layout] = []
@@ -179,6 +189,85 @@ def has_direct_entry(code: types.CodeType) -> bool:
     )
 
 
+def _emit_tcs_get(
+        b: FunctionBuilder,
+        lay: Layout,
+        tstate: ta.Any,
+        tcs_home: ta.Any,
+        tag: str,
+        idx: ta.Any = None,
+) -> ta.Any:
+    """Resolve this thread's `ThreadCodeState *` (Design A) via the lock-free fast table or C slow path."""
+
+    if idx is None:
+        idx = b.load(b.add(tstate, lay.tstate_tlbc_index_offset), ty=Ty.L, op='loadsw')
+    b.jnz(b.cmp('cultl', idx, lay.tcs_fast_slots, ty=Ty.W), f'{tag}_tcs_fast', f'{tag}_tcs_slow')
+    b.block(f'{tag}_tcs_fast')
+    tcs_cand = b.load(b.add(b.copy(lay.tcs_fast_table_addr), b.mul(idx, 8)), op='ldarl')
+    b.jnz(b.cmp('cnel', tcs_cand, 0, ty=Ty.W), f'{tag}_tcs_chk', f'{tag}_tcs_slow')
+    b.block(f'{tag}_tcs_chk')
+    b.jnz(
+        b.cmp('ceql', b.load(b.add(tcs_cand, lay.tcs_tstate_offset), atomic='relaxed'), tstate, ty=Ty.W),
+        f'{tag}_tcs_hit',
+        f'{tag}_tcs_slow',
+    )
+    b.block(f'{tag}_tcs_hit')
+    b.store(tcs_cand, tcs_home)
+    b.jmp(f'{tag}_tcs_done')
+    b.block(f'{tag}_tcs_slow', cold=True)
+    tcs_s = check.not_none(b.call(b.copy(lay.tcs_get_slow_addr), [(Ty.L, tstate)], ty=Ty.L))
+    b.store(tcs_s, tcs_home)
+    b.jmp(f'{tag}_tcs_done')
+    b.block(f'{tag}_tcs_done')
+    return b.load(tcs_home)
+
+
+def _emit_tcs_push_code(
+        b: FunctionBuilder,
+        lay: Layout,
+        tcs: ta.Any,
+        body: ta.Any,
+        slots_home: ta.Any,
+        tag: str,
+) -> ta.Any:
+    """Push `body` onto `tcs->slots` and release-publish `tcs->depth = prev_d + 1`. Returns `prev_d`."""
+
+    depth_at = b.add(tcs, lay.tcs_depth_offset)
+    prev_d = b.load(depth_at, atomic='relaxed')
+    slots = b.load(b.add(tcs, lay.tcs_slots_offset), atomic='relaxed')
+    cap = b.load(b.add(tcs, lay.tcs_cap_offset), atomic='relaxed')
+    b.store(slots, slots_home)
+    b.jnz(b.cmp('cultl', prev_d, cap, ty=Ty.W), f'{tag}_tcs_pstore', f'{tag}_tcs_pgrow')
+    b.block(f'{tag}_tcs_pgrow', cold=True)
+    grown = check.not_none(b.call(b.copy(lay.tcs_grow_addr), [(Ty.L, tcs)], ty=Ty.L))
+    b.store(grown, slots_home)
+    b.jmp(f'{tag}_tcs_pstore')
+    b.block(f'{tag}_tcs_pstore')
+    slots2 = b.load(slots_home)
+    b.store(body, b.add(slots2, b.mul(prev_d, 8)), atomic='relaxed')
+    b.store(b.add(prev_d, 1), depth_at, op='stlrl')
+    return prev_d
+
+
+def _emit_tcs_pop_code(b: FunctionBuilder, lay: Layout, tcs: ta.Any, prev_d: ta.Any) -> None:
+    b.store(prev_d, b.add(tcs, lay.tcs_depth_offset), op='stlrl')
+
+
+def _emit_tcs_fl_enter(b: FunctionBuilder, lay: Layout, tcs: ta.Any) -> ta.Any:
+    fl_depth_at = b.add(tcs, lay.tcs_fl_depth_offset)
+    prev_d = b.load(fl_depth_at, atomic='relaxed')
+    b.store(b.add(prev_d, 1), fl_depth_at, op='stlrl')
+    return prev_d
+
+
+def _emit_tcs_fl_exit(b: FunctionBuilder, lay: Layout, tcs: ta.Any, prev_d: ta.Any) -> None:
+    ep_at = b.add(tcs, lay.tcs_fl_zero_epoch_offset)
+    ep = b.load(ep_at, atomic='relaxed')
+    is_zero = b.cmp('ceql', prev_d, 0, ty=Ty.L)
+    b.store(b.add(ep, is_zero), ep_at, op='stlrl')
+    b.store(prev_d, b.add(tcs, lay.tcs_fl_depth_offset), op='stlrl')
+
+
 class _DirectEntryBuilder:
     """Short-lived MIR builder for one direct-entry stub (`known`, `found`, `bound`, or `vec`)."""
 
@@ -208,6 +297,9 @@ class _DirectEntryBuilder:
         self.here = self.b.alloc8(8)  # a word of this code's own machine frame: where the machine stack has got to
         self.bytecode_home = self.b.alloc8(8)
         self.cursor = self.b.alloc8(8)  # (the loops over the arguments and the locals: where each has got to)
+        self.tcs_home = self.b.alloc8(8)
+        self.tcs_slots_home = self.b.alloc8(8)
+        self.fl_prev_d_home: ta.Any = None
         self.func_home: ta.Any = None
         self.self_home: ta.Any = None
         self.defaults_home: ta.Any = None
@@ -227,11 +319,13 @@ class _DirectEntryBuilder:
             self.first_def_home = self.b.alloc8(8)
             self.given_bytes_home = self.b.alloc8(8)
             self.fl_res_home = self.b.alloc8(8)
+            self.fl_prev_d_home = self.b.alloc8(8)
             self.fl_first_home = self.b.alloc8(8)
             self.fl_rest_home = self.b.alloc8(8)
 
         if self.bound:
             self.fl_res_home = self.b.alloc8(8)
+            self.fl_prev_d_home = self.b.alloc8(8)
 
         if self.found:
             self.src_args_home = self.b.alloc8(8)
@@ -323,6 +417,8 @@ class _DirectEntryBuilder:
             b.load(b.add(self.tstate, lay.tstate_eval_breaker_offset), atomic='relaxed'),
             b.load(lay.clean_ivers_addr, atomic='relaxed'),
             ty=Ty.W))
+        fl_tcs = _emit_tcs_get(b, lay, self.tstate, self.tcs_home, 'fl')
+        b.store(_emit_tcs_fl_enter(b, lay, fl_tcs), self.fl_prev_d_home)
         b.jnz(b.cmp('ceql', given, 0, ty=Ty.W), 'fl_call_0', 'fl_dispatch')
         self._emit_fl_arity_tree(given)
         for arity in range(8):
@@ -334,6 +430,7 @@ class _DirectEntryBuilder:
             b.store(fl_rb, self.fl_res_home)
             b.jmp('fl_after')
         b.block('fl_after')
+        _emit_tcs_fl_exit(b, lay, b.load(self.tcs_home), b.load(self.fl_prev_d_home))
         fl_res = b.load(self.fl_res_home)
         b.jnz(b.cmp('cugtl', fl_res, 4, ty=Ty.W), 'fl_ok', 'fl_slow')
         b.block('fl_ok')
@@ -349,6 +446,7 @@ class _DirectEntryBuilder:
     def _emit_fl_finish_found_vec(self) -> None:
         b, lay = self.b, self.lay
         b.block('fl_after')
+        _emit_tcs_fl_exit(b, lay, b.load(self.tcs_home), b.load(self.fl_prev_d_home))
         fl_res = b.load(self.fl_res_home)
         b.jnz(b.cmp('cugtl', fl_res, 4, ty=Ty.W), 'fl_ok', 'fl_slow')
         b.block('fl_ok')
@@ -405,6 +503,8 @@ class _DirectEntryBuilder:
             b.load(b.add(self.tstate, lay.tstate_eval_breaker_offset), atomic='relaxed'),
             b.load(lay.clean_ivers_addr, atomic='relaxed'),
             ty=Ty.W))
+        fl_tcs = _emit_tcs_get(b, lay, self.tstate, self.tcs_home, 'fl')
+        b.store(_emit_tcs_fl_enter(b, lay, fl_tcs), self.fl_prev_d_home)
         b.jnz(b.cmp('ceql', given, 0, ty=Ty.W), 'fl_call_0', 'fl_prep_args')
         b.block('fl_prep_args')
         fl_mself = b.load(self.self_home)
@@ -713,17 +813,21 @@ class _DirectEntryBuilder:
             body: ta.Any,
             frame: ta.Any,
             state: ta.Any,
+            index: ta.Any,
             bytecode: ta.Any,
             locals_at: ta.Any,
             locals_end: ta.Any,
             depth_at: ta.Any,
     ) -> None:
         b, lay = self.b, self.lay
+        tcs = _emit_tcs_get(b, lay, self.tstate, self.tcs_home, 'call', idx=index)
+        prev_d = _emit_tcs_push_code(b, lay, tcs, body, self.tcs_slots_home, 'call')
         result = check.not_none(b.call(
             body,
             [(Ty.L, self.tstate), (Ty.L, frame), (Ty.L, state), (Ty.L, self.tid), (Ty.L, bytecode)],
             ty=Ty.L,
         ))
+        _emit_tcs_pop_code(b, lay, tcs, prev_d)
 
         # the frame has finished running this code: its count of the Python depth first (as the runtime gives it back)
         b.store(b.add(b.load(depth_at, ty=Ty.W), 1, ty=Ty.W), depth_at, ty=Ty.W)
@@ -828,7 +932,7 @@ class _DirectEntryBuilder:
             function_ref, function, state, code, index, bytecode,
         )
         self._emit_copy_args_and_locals(function_ref, frame, args, locals_at, locals_bytes, args_bytes)
-        self._emit_call_and_epilogue(body, frame, state, bytecode, locals_at, locals_end, depth_at)
+        self._emit_call_and_epilogue(body, frame, state, index, bytecode, locals_at, locals_end, depth_at)
         self._emit_not_taken(state)
         # (reference counts in line where the block is not cold, calls behind them: as the code this is an entry of)
         return assemble(legalize(self.b.fn, self.helpers, inline_refcounts='hot'), target.arch)
@@ -912,7 +1016,7 @@ def build_stubs_uninstalled(helpers: ta.Mapping[str, int], target: Target) -> St
         starts.append(size)
         size += len(part)
 
-    mem = _rt.CodeMemory(size)
+    mem = _rt.CodeMemory(size, pool='stubs')
     for start, part in zip(starts, parts):
         mem.write(start, part)
     mem.make_executable()
@@ -976,6 +1080,7 @@ class _ResumeChecks(ta.NamedTuple):
     body: ta.Any
     depth_at: ta.Any
     depth: ta.Any
+    index: ta.Any
     bytecode: ta.Any
 
 
@@ -1036,6 +1141,7 @@ def _gen_resume_checks(
         body,
         depth_at,
         depth,
+        index,
         bytecode,
     )
 
@@ -1070,7 +1176,10 @@ def _gen_resume_call_and_yield(
         depth_at: ta.Any,
         depth: ta.Any,
         state_at: ta.Any,
+        index: ta.Any,
         bytecode: ta.Any,
+        tcs_home: ta.Any,
+        tcs_slots_home: ta.Any,
 ) -> tuple[ta.Any, ta.Any]:
     """
     Link `gen` (already atomically claimed as `FRAME_EXECUTING`) into `tstate`, run native `body`, handle the
@@ -1090,8 +1199,11 @@ def _gen_resume_call_and_yield(
     previous = b.add(frame, lay.frame_previous_offset)
     b.store(b.load(current), previous)
     b.store(frame, current)
+    tcs = _emit_tcs_get(b, lay, tstate, tcs_home, 'gen', idx=index)
+    prev_d = _emit_tcs_push_code(b, lay, tcs, body, tcs_slots_home, 'gen')
     result = check.not_none(b.call(
         body, [(Ty.L, tstate), (Ty.L, frame), (Ty.L, state), (Ty.L, tid), (Ty.L, bytecode)], ty=Ty.L))
+    _emit_tcs_pop_code(b, lay, tcs, prev_d)
     b.store(b.add(b.load(depth_at, ty=Ty.W), 1, ty=Ty.W), depth_at, ty=Ty.W)
     b.jnz(b.cmp('ceql', result, lay.deopt_sentinel, ty=Ty.W), 'ended', 'came_back')
     b.block('came_back')
@@ -1140,6 +1252,8 @@ def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     here = b.alloc8(8)
     bytecode_home = b.alloc8(8)
     yf_out = b.alloc8(8)
+    tcs_home = b.alloc8(8)
+    tcs_slots_home = b.alloc8(8)
     stub.must(b.cmp('ceql', b.load(idx_ptr), lay.stackref_null, ty=Ty.W))
     gen = b.and_(iterator, ~lay.stackref_tag_refcnt)
     stub.must(b.cmp('ceql', b.load(b.add(gen, obj.ob_type_offset)), lay.gen_type_addr, ty=Ty.W))
@@ -1172,7 +1286,7 @@ def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
         b.ret(0)
         b.block('not_yf')
 
-    frame, state, body, depth_at, depth, bytecode = _gen_resume_checks(stub, tstate, gen, here, bytecode_home)
+    frame, state, body, depth_at, depth, index, bytecode = _gen_resume_checks(stub, tstate, gen, here, bytecode_home)
     _claim_gen_executing(stub, state_at, fstate)
 
     # gen_send_ex2: None pushed onto the generator's stack
@@ -1182,7 +1296,7 @@ def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     b.store(b.add(sp, 8), sp_at)
     tid = b.load(b.add(tstate, lay.tstate_tid_offset))
     result, yielded = _gen_resume_call_and_yield(
-        b, tstate, gen, frame, state, body, tid, depth_at, depth, state_at, bytecode)
+        b, tstate, gen, frame, state, body, tid, depth_at, depth, state_at, index, bytecode, tcs_home, tcs_slots_home)
     b.ret(yielded)
 
     b.block('ended', cold=True)
@@ -1206,6 +1320,8 @@ def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     tstate, _caller_frame, receiver_sr, idx_ptr, v, out = stub.params
     here = b.alloc8(8)
     bytecode_home = b.alloc8(8)
+    tcs_home = b.alloc8(8)
+    tcs_slots_home = b.alloc8(8)
     stub.must(b.cmp('ceql', b.load(idx_ptr), lay.stackref_null, ty=Ty.W))
     gen = b.and_(receiver_sr, ~lay.stackref_tag_refcnt)
     tp = b.load(b.add(gen, obj.ob_type_offset))
@@ -1247,6 +1363,7 @@ def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
         body,
         depth_at,
         depth,
+        index,
         bytecode,
     ) = _gen_resume_checks(stub, tstate, gen, here, bytecode_home)
     _claim_gen_executing(stub, state_at, fstate)
@@ -1278,7 +1395,10 @@ def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
         depth_at,
         depth,
         state_at,
+        index,
         bytecode,
+        tcs_home,
+        tcs_slots_home,
     )
     b.store(yielded, out)
     b.ret(0)

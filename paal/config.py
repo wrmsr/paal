@@ -15,3 +15,4 @@ class Config:
     threshold: int | None = None
     compile_workers: int | None = None
     self_accel: bool | None = None
+    max_code_bytes: int | None = None

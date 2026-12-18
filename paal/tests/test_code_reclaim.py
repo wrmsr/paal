@@ -1,0 +1,602 @@
+"""
+End-to-end tests for Stages 1-4 code-memory reclamation, reuse, Design A zero-STW safety,
+opt-in budget eviction / hard-cap compile pause (OFF by default), and HIR Vault relocation.
+"""
+import gc
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import typing as ta
+import weakref
+
+import pytest
+
+from .. import _rt
+from .. import api
+from .. import cli
+from ..testing import drive_to_optimized
+from ..testing import jit_session
+from ..testing import native_backend
+from ..testing import wait_jit_idle
+
+
+##
+
+
+def _require_native() -> None:
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+
+
+def test_default_code_budget_is_disabled() -> None:
+    _require_native()
+    with jit_session(threshold=2):
+        st = api.code_arena_stats()
+        budget = st['budget']
+        assert budget['max_code_bytes'] == 0
+        assert budget['high_watermark_bytes'] == 0
+        assert budget['low_watermark_bytes'] == 0
+        assert budget['compile_paused'] is False
+        assert budget['evictions'] == 0
+        # Calling sweep_code_cache with budget disabled must be a safe no-op.
+        assert _rt.sweep_code_cache(force=True) == []
+
+
+def test_tier_up_reclaims_transient_code_and_metadata() -> None:
+    _require_native()
+    ns: dict[str, ta.Any] = {}
+    exec(
+        'def hot_sum(n):\n'
+        '    s = 0\n'
+        '    for i in range(n):\n'
+        '        s += i * 3 + 1\n'
+        '    return s\n',
+        ns,
+    )
+    fn = ns['hot_sum']
+    with jit_session(threshold=2):
+        before = api.code_arena_stats()
+        md = drive_to_optimized(fn, 20)
+        assert md.get('kind') == 'hir'
+        assert fn(20) == sum(i * 3 + 1 for i in range(20))
+
+        # Reclaim retired Tier-1 code and verify both stats and monotonic per-code retired counter.
+        rec = api.reclaim_code_memory(force_poll=True)
+        after = api.code_arena_stats()
+        assert rec['pending'] == 0
+        assert after['reclamation']['total_retired'] > before['reclamation']['total_retired']
+        assert after['reclamation']['total_reaped'] > before['reclamation']['total_reaped']
+        assert after['reclamation']['total_reaped_code_bytes'] > before['reclamation']['total_reaped_code_bytes']
+        assert after['pools']['transient']['allocs'] > before['pools']['transient']['allocs']
+        assert after['pools']['transient']['frees'] > before['pools']['transient']['frees']
+        assert after['pools']['optimized']['allocs'] > before['pools']['optimized']['allocs']
+
+        cs = api.get_code_state(fn)
+        assert cs['state'] == 'READY'
+        assert cs['has_code'] is True
+        assert cs['retired'] >= 1
+        assert cs['code_bytes'] > 0
+
+
+def test_reclamation_releases_pinned_objects_and_deopt_tables() -> None:
+    _require_native()
+
+    class _PinTarget:
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+    def _make_helper(v: int) -> ta.Callable[[int], int]:
+        box = _PinTarget(v)
+
+        def _h(x: int) -> int:
+            return x + box.v
+
+        return _h
+
+    ns: dict[str, ta.Any] = {'helper': _make_helper(10)}
+    exec(
+        'def read_g(x):\n'
+        '    return helper(x)\n',
+        ns,
+    )
+    fn = ns['read_g']
+    weak_old = weakref.ref(ns['helper'])
+
+    with jit_session(threshold=2):
+        md1 = drive_to_optimized(fn, 5)
+        assert md1.get('kind') == 'hir'
+        del md1  # drop test's local ref to v1's metadata so only the runtime's retirement queue holds it
+        assert fn(5) == 15
+
+        # Replace the watched global function `helper`: invalidates DepSet & GuardGlobal, forcing a recompile
+        # whose retirement must release the old compile's keepalive tuple and pinned reference to `old_helper`!
+        ns['helper'] = _make_helper(99)
+        for _ in range(40):
+            assert fn(5) == 104
+            wait_jit_idle()
+            if api.get_code_state(fn)['retired'] >= 2:
+                break
+        assert api.get_code_state(fn)['retired'] >= 2
+
+        # Run Design A reclamation + GC: the old compile's keepalive tuple & pins must be released!
+        for _ in range(5):
+            api.reclaim_code_memory(force_poll=True)
+            gc.collect()
+            if weak_old() is None:
+                break
+        assert weak_old() is None, 'retired compile still pinned old global function!'
+        assert api.code_arena_stats()['reclamation']['total_reaped_deopt_bytes'] > 0
+
+
+def test_active_frame_pins_retired_code_until_return_under_poison() -> None:
+    """
+    Design A crown-jewel safety test: keep v1 of a compiled function live on a thread's call stack while v2
+    supersedes and retires v1 under trap-byte poisoning. Verify v1 stays pinned while active, returns cleanly
+    with zero UAF/SIGTRAP, and is reaped immediately once it exits.
+    """
+
+    _require_native()
+    prev_poison = _rt.set_poison_freed_code(True)
+    try:
+        ns: dict[str, ta.Any] = {}
+        exec(
+            'def get_bonus():\n'
+            '    return 7\n'
+            '\n'
+            'def blocking_fn(ev_in, ev_go, x):\n'
+            '    b = get_bonus()\n'
+            '    if ev_in is not None:\n'
+            '        ev_in.set()\n'
+            '        ev_go.wait(10.0)\n'
+            '    return x + b\n',
+            ns,
+        )
+        fn = ns['blocking_fn']
+        with jit_session(threshold=2):
+            drive_to_optimized(ns['get_bonus'])
+            md1 = drive_to_optimized(fn, None, None, 10)
+            assert md1.get('kind') == 'hir'
+            assert fn(None, None, 10) == 17
+            api.reclaim_code_memory(force_poll=True)
+            assert api.code_arena_stats()['reclamation']['retired_pending'] == 0
+
+            ev_in = threading.Event()
+            ev_go = threading.Event()
+            out: list[int] = []
+
+            def _runner() -> None:
+                out.append(fn(ev_in, ev_go, 100))
+
+            t = threading.Thread(target=_runner)
+            t.start()
+            assert ev_in.wait(5.0), 'worker thread never entered native blocking_fn v1'
+            # Let worker settle inside C `ev_go.wait` (thread detached -> QSBR passes immediately!).
+            time.sleep(0.05)
+
+            # Replace `get_bonus` to invalidate blocking_fn v1's DepSet and compile v2 while v1 is STILL on stack!
+            exec('def get_bonus():\n    return 1000\n', ns)
+            for _ in range(50):
+                assert fn(None, None, 1) == 1001
+                wait_jit_idle()
+                if api.get_code_state(fn)['retired'] >= 2:
+                    break
+            assert api.get_code_state(fn)['retired'] >= 2
+
+            # Multiple aggressive sweeps MUST NOT reap v1 while `t` is inside v1!
+            for _ in range(5):
+                rec = api.reclaim_code_memory(force_poll=True)
+                assert rec['pending'] >= 1, 'v1 was prematurely reaped while active on stack!'
+
+            reaped_while_active = api.code_arena_stats()['reclamation']['total_reaped']
+
+            # Release v1: if v1 had been freed/poisoned, returning into v1 would SIGTRAP or corrupt!
+            ev_go.set()
+            t.join(timeout=10.0)
+            assert not t.is_alive()
+            assert out == [107]
+
+            # Now v1 is off the stack -> next sweep MUST reap v1 immediately!
+            rec_after = api.reclaim_code_memory(force_poll=True)
+            assert rec_after['pending'] == 0
+            assert api.code_arena_stats()['reclamation']['total_reaped'] > reaped_while_active
+    finally:
+        _rt.set_poison_freed_code(prev_poison)
+
+
+def test_deep_recursion_grows_tcs_slots_under_poison() -> None:
+    """Exceed `TCS_INLINE_CAP` (256) active framed native entries while triggering a mid-stack recompile."""
+
+    _require_native()
+    prev_poison = _rt.set_poison_freed_code(True)
+    old_limit = sys.getrecursionlimit()
+    try:
+        sys.setrecursionlimit(max(old_limit, 2000))
+        ns: dict[str, ta.Any] = {'SCALE': 1, 'TRIGGER': False}
+        exec(
+            'def rec_sum(n):\n'
+            '    s = SCALE\n'
+            '    if n <= 0:\n'
+            '        if TRIGGER:\n'
+            '            return 0\n'
+            '        return 0\n'
+            '    return s + rec_sum(n - 1)\n',
+            ns,
+        )
+        fn = ns['rec_sum']
+        with jit_session(threshold=2):
+            md = drive_to_optimized(fn, 5)
+            assert md.get('kind') == 'hir'
+            # Recurse 320 levels deep (> 256 inline cap) through direct-entry stubs.
+            assert fn(320) == 320
+
+            # Now trigger a recompile via dep invalidation while 300 frames of v1 are active on stack!
+            ev_in = threading.Event()
+            ev_go = threading.Event()
+            ns['ev_in'] = ev_in
+            ns['ev_go'] = ev_go
+            exec(
+                'def rec_wait(n):\n'
+                '    s = SCALE\n'
+                '    if n <= 0:\n'
+                '        if TRIGGER:\n'
+                '            ev_in.set()\n'
+                '            ev_go.wait(10.0)\n'
+                '        return 0\n'
+                '    return s + rec_wait(n - 1)\n',
+                ns,
+            )
+            rw = ns['rec_wait']
+            md2 = drive_to_optimized(rw, 5)
+            assert md2.get('kind') == 'hir'
+            api.reclaim_code_memory(force_poll=True)
+
+            ns['TRIGGER'] = True
+            res_box: list[int] = []
+            t = threading.Thread(target=lambda: res_box.append(rw(300)))
+            t.start()
+            assert ev_in.wait(5.0)
+            time.sleep(0.05)
+
+            ns['TRIGGER'] = False
+            ns['SCALE'] = 2
+            for _ in range(40):
+                assert rw(3) == 6
+                wait_jit_idle()
+                if api.get_code_state(rw)['retired'] >= 2:
+                    break
+            assert api.get_code_state(rw)['retired'] >= 2
+            assert api.reclaim_code_memory(force_poll=True)['pending'] >= 1
+
+            ev_go.set()
+            t.join(timeout=10.0)
+            assert not t.is_alive()
+            assert res_box == [300]
+            assert api.reclaim_code_memory(force_poll=True)['pending'] == 0
+    finally:
+        sys.setrecursionlimit(old_limit)
+        _rt.set_poison_freed_code(prev_poison)
+
+
+def test_frameless_and_generators_concurrent_reclaim_under_poison() -> None:
+    """
+    Multithreaded stress under trap-byte poisoning covering framed->frameless calls (`CallKnown`, `CallBound`,
+    `sorted(key=...)`, `map`), frameless->frameless chains, generators, `yield from`, and `sum(gen)` while
+    concurrently invalidating dependencies and sweeping code memory.
+    """
+
+    _require_native()
+    prev_poison = _rt.set_poison_freed_code(True)
+    try:
+        ns: dict[str, ta.Any] = {'K': 1}
+        exec(
+            'def leaf(x):\n'
+            '    return x * 2 + K\n'
+            '\n'
+            'def mid(x):\n'
+            '    return leaf(x) + leaf(x + 1)\n'
+            '\n'
+            'def outer_fl(xs):\n'
+            '    t = 0\n'
+            '    for x in xs:\n'
+            '        t += mid(x)\n'
+            '    return t + sum(sorted(xs, key=leaf))\n'
+            '\n'
+            'def inner_gen(n):\n'
+            '    k = K\n'
+            '    for i in range(n):\n'
+            '        yield i + k\n'
+            '\n'
+            'def deleg_gen(n):\n'
+            '    yield from inner_gen(n)\n'
+            '\n'
+            'def drive_gens(n):\n'
+            '    s1 = sum(inner_gen(n))\n'
+            '    s2 = 0\n'
+            '    for v in deleg_gen(n):\n'
+            '        s2 += v\n'
+            '    return s1 + s2\n',
+            ns,
+        )
+        outer_fl = ns['outer_fl']
+        drive_gens = ns['drive_gens']
+        xs = list(range(16))
+
+        with jit_session(threshold=2):
+            drive_to_optimized(ns['leaf'], 3)
+            drive_to_optimized(ns['mid'], 3)
+            drive_to_optimized(outer_fl, xs)
+            drive_to_optimized(drive_gens, 12)
+
+            stop = threading.Event()
+            errors: list[BaseException] = []
+
+            def _worker(tid: int) -> None:
+                try:
+                    while not stop.is_set():
+                        r1 = outer_fl(xs)
+                        r2 = drive_gens(12)
+                        assert isinstance(r1, int) and r1 > 0
+                        assert isinstance(r2, int) and r2 > 0
+                except BaseException as exc:  # noqa: BLE001
+                    errors.append(exc)
+
+            def _churn() -> None:
+                try:
+                    for step in range(1, 9):
+                        ns['K'] = step
+                        time.sleep(0.03)
+                        api.reclaim_code_memory(force_poll=True)
+                except BaseException as exc:  # noqa: BLE001
+                    errors.append(exc)
+                finally:
+                    stop.set()
+
+            workers = [threading.Thread(target=_worker, args=(i,)) for i in range(4)]
+            churner = threading.Thread(target=_churn)
+            for w in workers:
+                w.start()
+            churner.start()
+            churner.join(timeout=30.0)
+            stop.set()
+            for w in workers:
+                w.join(timeout=30.0)
+            assert not errors, errors
+
+            wait_jit_idle()
+            rec = api.reclaim_code_memory(force_poll=True)
+            assert rec['pending'] == 0
+            assert api.code_arena_stats()['reclamation']['total_reaped'] > 0
+    finally:
+        _rt.set_poison_freed_code(prev_poison)
+
+
+def test_thread_churn_recycles_tcs_cleanly() -> None:
+    _require_native()
+    ns: dict[str, ta.Any] = {}
+    exec('def sq(x):\n    return x * x + 1\n', ns)
+    fn = ns['sq']
+    with jit_session(threshold=2):
+        drive_to_optimized(fn, 7)
+
+        def _work() -> None:
+            for i in range(20):
+                assert fn(i) == i * i + 1
+
+        for _ in range(32):
+            t = threading.Thread(target=_work)
+            t.start()
+            t.join(timeout=10.0)
+        api.reclaim_code_memory(force_poll=True)
+        # Dead ThreadCodeState entries must have been unlinked on exit (only live threads remain).
+        assert api.code_arena_stats()['reclamation']['tracked_threads'] <= 8
+
+
+def test_stage3_opt_in_eviction_clock_second_chance_and_recompile() -> None:
+    _require_native()
+    ns: dict[str, ta.Any] = {}
+    fns: list[ta.Callable[[int], int]] = []
+    for i in range(12):
+        src = (
+            f'def f_{i}(n):\n'
+            f'    t = {i}\n'
+            f'    for j in range(n):\n'
+            f'        t += (j * {i + 1}) ^ (j >> 1)\n'
+            f'    return t\n'
+        )
+        exec(src, ns)
+        fns.append(ns[f'f_{i}'])
+
+    with jit_session(threshold=2):
+        for fn in fns:
+            md = drive_to_optimized(fn, 10)
+            assert md.get('kind') == 'hir'
+
+        live_bytes = api.code_arena_stats()['budget']['active_code_bytes']
+        assert live_bytes > 0
+
+        # Opt into a tight budget whose high watermark is well below current live code, with 1 ms idle threshold.
+        bcfg = _rt.set_code_budget(
+            max_code_bytes=max(4096, live_bytes * 2),
+            high_watermark_bytes=max(1024, live_bytes // 4),
+            low_watermark_bytes=max(512, live_bytes // 8),
+            evict_idle_ns=1_000_000,
+        )
+        assert bcfg['max_code_bytes'] > 0
+
+        # Sweep #1 arms the clock probe on optimized functions (no evictions yet on optimized functions).
+        ev1 = _rt.sweep_code_cache()
+        assert isinstance(ev1, list)
+
+        # Call ONLY fns[0] and fns[1] -> they earn their second chance!
+        hot0, hot1 = fns[0], fns[1]
+        assert hot0(10) == sum((j * 1) ^ (j >> 1) for j in range(10))
+        assert hot1(10) == 1 + sum((j * 2) ^ (j >> 1) for j in range(10))
+
+        # Wait past evict_idle_ns (1 ms) and run Sweep #2 -> cold functions evicted, hot0/hot1 preserved!
+        time.sleep(0.01)
+        ev2 = _rt.sweep_code_cache()
+        assert len(ev2) > 0, f'expected cold functions to be evicted; stats={api.code_arena_stats()}'
+        assert hot0.__code__ not in ev2
+        assert hot1.__code__ not in ev2
+        assert api.get_code_state(hot0)['has_code'] is True
+        assert api.get_code_state(hot1)['has_code'] is True
+
+        # Evicted cold functions must have returned to COUNTING with has_code=False, yet still work and recompile!
+        evicted_fn = next(fn for fn in fns[2:] if fn.__code__ in ev2)
+        assert api.get_code_state(evicted_fn)['state'] == 'COUNTING'
+        assert api.get_code_state(evicted_fn)['has_code'] is False
+
+        # Disable budget and verify the evicted function transparently recompiles when hot again!
+        _rt.set_code_budget(max_code_bytes=0)
+        md_re = drive_to_optimized(evicted_fn, 10)
+        assert md_re.get('kind') == 'hir'
+        assert api.get_code_state(evicted_fn)['has_code'] is True
+
+
+def test_stage3_hard_cap_pauses_and_resumes_compilation() -> None:
+    _require_native()
+    ns: dict[str, ta.Any] = {}
+    exec('def first_fn(x):\n    return x * 3 + 5\n', ns)
+    exec('def late_fn(x):\n    return x * 7 + 11\n', ns)
+    first_fn = ns['first_fn']
+    late_fn = ns['late_fn']
+
+    # Opt-in tight max_code_bytes via public paal.install() API (relative to any already-live test code).
+    base_b = (
+        api.code_arena_stats()['budget']['active_code_bytes'] +
+        api.code_arena_stats()['budget']['active_deopt_bytes']
+    )
+    cap_b = base_b + 256
+    with jit_session(
+        threshold=2,
+        max_code_bytes=cap_b,
+        code_high_watermark_bytes=base_b + 128,
+        code_low_watermark_bytes=base_b + 64,
+    ):
+        assert api.code_arena_stats()['budget']['max_code_bytes'] == cap_b
+        assert api.code_arena_stats()['budget']['compile_paused'] is False
+        # Compile `first_fn` so active bytes exceed `cap_b` -> compile_paused flips True!
+        for _ in range(15):
+            assert first_fn(4) == 17
+        wait_jit_idle()
+        assert api.get_code_state(first_fn)['has_code'] is True
+        assert api.code_arena_stats()['budget']['compile_paused'] is True
+
+        # While paused at the hard cap, `late_fn` runs cleanly in the interpreter and does NOT compile!
+        for i in range(50):
+            assert late_fn(i) == i * 7 + 11
+        wait_jit_idle()
+        assert api.get_code_state(late_fn)['state'] == 'COUNTING'
+        assert api.get_code_state(late_fn)['has_code'] is False
+
+        # Disabling the cap resumes compilation immediately!
+        _rt.set_code_budget(max_code_bytes=0)
+        assert api.code_arena_stats()['budget']['compile_paused'] is False
+        md = drive_to_optimized(late_fn, 4)
+        assert md.get('kind') == 'hir'
+        assert late_fn(4) == 39
+
+
+_VAULT_MOD_SRC = """
+def leaf(x):
+    return x * 3 + 1
+
+def caller_fl(xs):
+    t = 0
+    for x in xs:
+        t += leaf(x)
+    return t + sum(sorted(xs, key=leaf))
+
+def gen_fn(n):
+    for i in range(n):
+        yield i * 2
+
+def drive_gen(n):
+    return sum(gen_fn(n))
+"""
+
+
+_VAULT_SUBPROC = r"""
+import json, sys
+sys.path.insert(0, sys.argv[3])
+import _vault_reclaim_mod as m
+import paal
+from paal import _rt
+from paal.hir.vault import CacheConfig, register_engine
+from paal.testing import drive_to_optimized, wait_jit_idle
+
+cache_dir = sys.argv[1]
+phase = sys.argv[2]
+
+cfg = CacheConfig(cache_dir=cache_dir)
+eng = register_engine(name='hir-vault-reclaim-test', config=cfg)
+prev_p = _rt.set_poison_freed_code(True)
+try:
+    paal.install(threshold=2, engine='hir-vault-reclaim-test', direct_entries=True)
+    xs = [5, 1, 4, 2, 3]
+    if phase == 'cold':
+        drive_to_optimized(m.leaf, 3)
+        drive_to_optimized(m.caller_fl, xs)
+        drive_to_optimized(m.drive_gen, 10)
+    else:
+        for _ in range(30):
+            assert m.caller_fl(xs) == sum(x * 3 + 1 for x in xs) + sum(xs)
+            assert m.drive_gen(10) == sum(i * 2 for i in range(10))
+            wait_jit_idle()
+    assert m.caller_fl(xs) == sum(x * 3 + 1 for x in xs) + sum(xs)
+    assert m.drive_gen(10) == sum(i * 2 for i in range(10))
+    _rt.reclaim_code_memory(force_poll=True)
+    md_fl = paal.get_compiled_metadata(m.caller_fl) or {}
+    md_gn = paal.get_compiled_metadata(m.drive_gen) or {}
+    st = _rt.code_arena_stats()
+    print(json.dumps({
+        'phase': phase,
+        'fl_cache': bool(md_fl.get('from_disk_cache')),
+        'gn_cache': bool(md_gn.get('from_disk_cache')),
+        'fl_deopts': paal.get_code_state(m.caller_fl)['deopts'],
+        'gn_deopts': paal.get_code_state(m.drive_gen)['deopts'],
+        'stubs_allocs': st['pools']['stubs']['allocs'],
+        'opt_allocs': st['pools']['optimized']['allocs'],
+        'hits': eng.stats.hits,
+        'load_failures': eng.stats.load_failures,
+    }))
+finally:
+    paal.shutdown()
+    _rt.set_poison_freed_code(prev_p)
+"""
+
+
+def test_vault_cross_process_reload_with_design_a_and_pools() -> None:
+    _require_native()
+    with tempfile.TemporaryDirectory(prefix='paal_vault_reclaim_') as tmp:
+        mod_dir = os.path.join(tmp, 'src')
+        cache_dir = os.path.join(tmp, 'cache')
+        os.makedirs(mod_dir, exist_ok=True)
+        with open(os.path.join(mod_dir, '_vault_reclaim_mod.py'), 'w', encoding='utf-8') as f:
+            f.write(_VAULT_MOD_SRC)
+        env = dict(os.environ)
+        for phase in ('cold', 'warm'):
+            res = subprocess.run(  # noqa: S603
+                [sys.executable, '-W', 'ignore', '-c', _VAULT_SUBPROC, cache_dir, phase, mod_dir],
+                capture_output=True, text=True, timeout=180, check=False, env=env,
+            )
+            assert res.returncode == 0, (phase, res.returncode, res.stdout, res.stderr[-2000:])
+            info = json.loads(res.stdout.strip().splitlines()[-1])
+            assert info['stubs_allocs'] > 0
+            assert info['opt_allocs'] > 0
+            if phase == 'warm':
+                assert info['fl_cache'] is True, info
+                assert info['gn_cache'] is True, info
+                assert info['fl_deopts'] == 0, info
+                assert info['gn_deopts'] == 0, info
+
+
+def test_cli_max_code_bytes_config() -> None:
+    default_parsed = cli.parse_args(['-c', 'pass'])
+    assert default_parsed.config.max_code_bytes is None
+    custom_parsed = cli.parse_args(['--max-code-bytes', '67108864', '-c', 'pass'])
+    assert custom_parsed.config.max_code_bytes == 67108864

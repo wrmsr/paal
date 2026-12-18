@@ -149,6 +149,7 @@ class JitTrace:
                 return
             self._active = False
         remove_runtime_trace_listener(self._on_event)
+        self.meta['code_arena'] = _rt.code_arena_stats()
 
     def __enter__(self) -> ta.Self:
         return self.start()
@@ -206,6 +207,13 @@ class JitTrace:
                 'native_calls': int(state.get('native_calls', 0)),
             }
             mod = _infer_module(code, md)
+        elif kind == 'evicted':
+            ev_kwargs = {
+                'deopts': int(state.get('deopts', 0)),
+                'native_calls': int(state.get('native_calls', 0)),
+                'reason': 'evicted',
+            }
+            mod = _infer_module(code)
         else:
             ev_kwargs = {
                 'deopts': int(state.get('deopts', 0)),

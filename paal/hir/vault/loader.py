@@ -593,7 +593,7 @@ def materialize_artifact(
             pins_list.extend(record_tuple_cells)
 
         # 8. Allocate executable `CodeMemory`, patch `arm64` relocs if needed, write image, make executable!
-        mem = _rt.CodeMemory(total_size)
+        mem = _rt.CodeMemory(total_size, pool='optimized')
         if tgt.arch == 'arm64' and artifact.arm64_relocs:
             text_data = patch_arm64_text(artifact, base_addr=mem.addr)
         else:

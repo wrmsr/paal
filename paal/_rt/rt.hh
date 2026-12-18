@@ -51,8 +51,9 @@ struct CodeQueue {
 
 
 // Immutable (entry, sig) publication record for typed unboxed-int frameless entries. Allocated once per attach and
-// retained in `CodeState::retired_unboxed_targets` until the code object dies, so lock-free JIT callers reading
-// `fast_unboxed_target` with acquire semantics always observe a consistent (entry, sig) pair with zero UAF/TSan risk.
+// owned by `CodeState::owned_unboxed_target` until superseded (reclaimed via Design A QSBR + frameless zero-epoch)
+// or the code object dies, so lock-free JIT callers reading `fast_unboxed_target` with acquire semantics always
+// observe a consistent (entry, sig) pair with zero UAF/TSan risk.
 struct UnboxedTarget {
     void *entry;
     uint64_t sig;
@@ -91,15 +92,18 @@ struct CodeState {
     int tier_up_queued;
     int run_under_monitoring;
     uint32_t hookless_queued;
-    PyObject **retired_code_mem;
-    Py_ssize_t retired_code_mem_len;
-    Py_ssize_t retired_code_mem_cap;
-    PyObject **retired_metadata;
-    Py_ssize_t retired_metadata_len;
-    Py_ssize_t retired_metadata_cap;
-    UnboxedTarget **retired_unboxed_targets;
-    Py_ssize_t retired_unboxed_targets_len;
-    Py_ssize_t retired_unboxed_targets_cap;
+    UnboxedTarget *owned_unboxed_target;  // owned allocation for current compile (reclaimed on retire/free)
+    CodeState *live_prev;                 // intrusive live active-code list (Stage 3 budget & eviction)
+    CodeState *live_next;
+    int live_linked;
+    size_t active_code_bytes;
+    size_t active_deopt_bytes;
+    Py_ssize_t retired_count;             // monotonic count of retired versions (observability)
+    uint64_t last_used_ns;
+    uint8_t cold_probe_state;             // 0 = normal, 1 = armed (fast_* cleared), 2 = touched (second chance)
+    uint8_t had_frameless;                // 1 if current compile ever published a frameless or unboxed entry
+    uint8_t had_unboxed;                  // 1 if current compile ever published an unboxed entry
+    uint8_t active_pool;                  // CodePool of active code_mem
     uint32_t deopt_site_off[DEOPT_SITES];
     uint32_t deopt_site_n[DEOPT_SITES];
     void *saved_entry;          // detached entry preserved across storm/dep recompile until attach or noop restore

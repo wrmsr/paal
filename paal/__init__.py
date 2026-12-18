@@ -19,6 +19,7 @@ if _sysconfig.get_config_var('Py_GIL_DISABLED') != 1:
 
 
 from .api import (
+    code_arena_stats,
     disable_code,
     enqueue_compile_request,
     get_build_info,
@@ -30,6 +31,7 @@ from .api import (
     install_from_config,
     is_compiled,
     is_installed,
+    reclaim_code_memory,
     shutdown,
     take_compile_request,
     uninstall,

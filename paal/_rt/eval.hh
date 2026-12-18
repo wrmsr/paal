@@ -8,6 +8,7 @@
 
 #include "codestate.hh"
 #include "python.hh"
+#include "reclaim.hh"
 #include "rt.hh"
 
 #include "internal/pycore_ceval.h"        // _PyEval_FrameClearAndPop, _PyEval_EvalFrameDefault
@@ -253,7 +254,8 @@ run_native(
     // A generator function's own call (docs/61) - or a coroutine's, an async generator's: its frame runs
     // RETURN_GENERATOR - the generator made, the frame copied into it - and returns it. That is the interpreter's;
     // the native code is for the generator's frame, each time it is resumed.
-    if (_PyFrame_GetCode(frame)->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) {
+    bool is_gen = (_PyFrame_GetCode(frame)->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0;
+    if (is_gen) {
         if (frame->owner != FRAME_OWNED_BY_GENERATOR) {
             return make_generator(tstate, frame);
         }
@@ -266,6 +268,12 @@ run_native(
         if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
             return _PyEval_EvalFrameDefault(tstate, frame, 0);
         }
+    }
+
+    // Design A active-code stack push BEFORE any QSBR quiescent state following the load of `entry`.
+    ActiveCodeGuard active_guard(tstate, reinterpret_cast<void *>(entry));
+
+    if (is_gen) {
         // The generated code's loops report a quiescent state - ceval's does on every back-edge - on the
         // first back-edge of an invocation and every so many after; a generator's loop, entered anew at each resume,
         // counts from the start each time and is not made to call out for it every time round (docs/69). So the
@@ -309,6 +317,7 @@ run_native(
         _Py_ThreadId(),
         frame_bytecode(frame, _PyFrame_GetCode(frame))
     );
+    active_guard.release();
 
     // The frame has finished running native code: release its Python-depth count before anything else, as ceval's
     // return and unwind paths do (ahead of the teardown, which can run finalizers). On a deopt this is load-bearing
@@ -343,10 +352,18 @@ enter_ready(
     CodeState *code_state,
     JitEntry entry
 ) {
+    if (__builtin_expect(_Py_atomic_load_uint8_relaxed(&code_state->cold_probe_state) == 1, 0)) {
+        reclaim_touch_code_state(code_state);
+    }
     uint64_t at = _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at);
     if (at != 0 || _Py_atomic_load_int_relaxed(&state->call_stats)) {
         uint64_t calls = cs_bump(&code_state->native_calls);
-        if (at != 0 && calls >= at && _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)) {
+        if (
+            at != 0 &&
+            calls >= at &&
+            !budget_compile_paused() &&
+            _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)
+        ) {
             bool is_self = tls_self || (_Py_atomic_load_uint8_relaxed(&code_state->self_code) == 1);
             enqueue_claimed(
                 state, code_state, code, -1, true, frame, true, false, nullptr, false, is_self);

@@ -174,7 +174,7 @@ def native() -> Stubs:
         if _made is None:
             addrs = {}
             for name, code in machine_code(get_native_target().arch).items():
-                mem = _rt.CodeMemory(len(code))
+                mem = _rt.CodeMemory(len(code), pool='stubs')
                 mem.write(0, code)
                 mem.make_executable()
                 _keep.append(mem)

@@ -13,6 +13,7 @@
 #include "eval.hh"
 #include "helpers.hh"
 #include "raii.hh"
+#include "reclaim.hh"
 #include "registry.hh"
 #include "rt.hh"
 #include "virtpool.hh"
@@ -560,10 +561,12 @@ exec_direct_frame_var(
         }
     }
     _Py_CODEUNIT *bytecode = frame->instr_ptr;
+    ActiveCodeGuard active_guard(tstate, reinterpret_cast<void *>(entry));
     tstate->py_recursion_remaining--;
     frame->previous = tstate->current_frame;
     tstate->current_frame = frame;
     PyObject *result = entry(tstate, frame, code_state, _Py_ThreadId(), bytecode);
+    active_guard.release();
     leave_recursive_py(tstate);
     if (__builtin_expect(result == deopt_sentinel(), 0)) {
         return resume_in_interpreter(tstate, frame, code_state);
@@ -635,10 +638,12 @@ exec_direct_frame(
         }
     }
     _Py_CODEUNIT *bytecode = frame->instr_ptr;
+    ActiveCodeGuard active_guard(tstate, reinterpret_cast<void *>(entry));
     tstate->py_recursion_remaining--;
     frame->previous = tstate->current_frame;
     tstate->current_frame = frame;
     PyObject *result = entry(tstate, frame, code_state, _Py_ThreadId(), bytecode);
+    active_guard.release();
     leave_recursive_py(tstate);
     if (__builtin_expect(result == deopt_sentinel(), 0)) {
         return resume_in_interpreter(tstate, frame, code_state);
@@ -1103,161 +1108,164 @@ try_call_frameless(
     uintptr_t tid = _Py_ThreadId();
 
     PyObject *res = nullptr;
-    switch (total_args) {
-        case 0:
-            res = reinterpret_cast<PyObject *(*)(
-                PyThreadState *,
-                PyObject *,
-                uintptr_t
-            )>(fl)(
-                tstate,
-                func,
-                tid
-            );
-            break;
+    {
+        FramelessGuard fl_guard(tstate);
+        switch (total_args) {
+            case 0:
+                res = reinterpret_cast<PyObject *(*)(
+                    PyThreadState *,
+                    PyObject *,
+                    uintptr_t
+                )>(fl)(
+                    tstate,
+                    func,
+                    tid
+                );
+                break;
 
-        case 1:
-            res = reinterpret_cast<PyObject *(*)(
-                PyThreadState *,
-                PyObject *,
-                uintptr_t,
-                PyObject *
-            )>(fl)(
-                tstate,
-                func,
-                tid,
-                a[0]
-            );
-            break;
+            case 1:
+                res = reinterpret_cast<PyObject *(*)(
+                    PyThreadState *,
+                    PyObject *,
+                    uintptr_t,
+                    PyObject *
+                )>(fl)(
+                    tstate,
+                    func,
+                    tid,
+                    a[0]
+                );
+                break;
 
-        case 2:
-            res = reinterpret_cast<PyObject *(*)(
-                PyThreadState *,
-                PyObject *,
-                uintptr_t,
-                PyObject *,
-                PyObject *
-            )>(fl)(
-                tstate,
-                func,
-                tid,
-                a[0],
-                a[1]
-            );
-            break;
+            case 2:
+                res = reinterpret_cast<PyObject *(*)(
+                    PyThreadState *,
+                    PyObject *,
+                    uintptr_t,
+                    PyObject *,
+                    PyObject *
+                )>(fl)(
+                    tstate,
+                    func,
+                    tid,
+                    a[0],
+                    a[1]
+                );
+                break;
 
-        case 3:
-            res = reinterpret_cast<PyObject *(*)(
-                PyThreadState *,
-                PyObject *,
-                uintptr_t,
-                PyObject *,
-                PyObject *,
-                PyObject *
-            )>(fl)(
-                tstate,
-                func,
-                tid,
-                a[0],
-                a[1],
-                a[2]
-            );
-            break;
+            case 3:
+                res = reinterpret_cast<PyObject *(*)(
+                    PyThreadState *,
+                    PyObject *,
+                    uintptr_t,
+                    PyObject *,
+                    PyObject *,
+                    PyObject *
+                )>(fl)(
+                    tstate,
+                    func,
+                    tid,
+                    a[0],
+                    a[1],
+                    a[2]
+                );
+                break;
 
-        case 4:
-            res = reinterpret_cast<PyObject *(*)(
-                PyThreadState *,
-                PyObject *,
-                uintptr_t,
-                PyObject *,
-                PyObject *,
-                PyObject *,
-                PyObject *
-            )>(fl)(
-                tstate,
-                func,
-                tid,
-                a[0],
-                a[1],
-                a[2],
-                a[3]
-            );
-            break;
+            case 4:
+                res = reinterpret_cast<PyObject *(*)(
+                    PyThreadState *,
+                    PyObject *,
+                    uintptr_t,
+                    PyObject *,
+                    PyObject *,
+                    PyObject *,
+                    PyObject *
+                )>(fl)(
+                    tstate,
+                    func,
+                    tid,
+                    a[0],
+                    a[1],
+                    a[2],
+                    a[3]
+                );
+                break;
 
-        case 5:
-            res = reinterpret_cast<PyObject *(*)(
-                PyThreadState *,
-                PyObject *,
-                uintptr_t,
-                PyObject *,
-                PyObject *,
-                PyObject *,
-                PyObject *,
-                PyObject *
-            )>(fl)(
-                tstate,
-                func,
-                tid,
-                a[0],
-                a[1],
-                a[2],
-                a[3],
-                a[4]
-            );
-            break;
+            case 5:
+                res = reinterpret_cast<PyObject *(*)(
+                    PyThreadState *,
+                    PyObject *,
+                    uintptr_t,
+                    PyObject *,
+                    PyObject *,
+                    PyObject *,
+                    PyObject *,
+                    PyObject *
+                )>(fl)(
+                    tstate,
+                    func,
+                    tid,
+                    a[0],
+                    a[1],
+                    a[2],
+                    a[3],
+                    a[4]
+                );
+                break;
 
-        case 6:
-            res = reinterpret_cast<PyObject *(*)(
-                PyThreadState *,
-                PyObject *,
-                uintptr_t,
-                PyObject *,
-                PyObject *,
-                PyObject *,
-                PyObject *,
-                PyObject *,
-                PyObject *
-            )>(fl)(
-                tstate,
-                func,
-                tid,
-                a[0],
-                a[1],
-                a[2],
-                a[3],
-                a[4],
-                a[5]
-            );
-            break;
+            case 6:
+                res = reinterpret_cast<PyObject *(*)(
+                    PyThreadState *,
+                    PyObject *,
+                    uintptr_t,
+                    PyObject *,
+                    PyObject *,
+                    PyObject *,
+                    PyObject *,
+                    PyObject *,
+                    PyObject *
+                )>(fl)(
+                    tstate,
+                    func,
+                    tid,
+                    a[0],
+                    a[1],
+                    a[2],
+                    a[3],
+                    a[4],
+                    a[5]
+                );
+                break;
 
-        case 7:
-            res = reinterpret_cast<PyObject *(*)(
-                PyThreadState *,
-                PyObject *,
-                uintptr_t,
-                PyObject *,
-                PyObject *,
-                PyObject *,
-                PyObject *,
-                PyObject *,
-                PyObject *,
-                PyObject *
-            )>(fl)(
-                tstate,
-                func,
-                tid,
-                a[0],
-                a[1],
-                a[2],
-                a[3],
-                a[4],
-                a[5],
-                a[6]
-            );
-            break;
+            case 7:
+                res = reinterpret_cast<PyObject *(*)(
+                    PyThreadState *,
+                    PyObject *,
+                    uintptr_t,
+                    PyObject *,
+                    PyObject *,
+                    PyObject *,
+                    PyObject *,
+                    PyObject *,
+                    PyObject *,
+                    PyObject *
+                )>(fl)(
+                    tstate,
+                    func,
+                    tid,
+                    a[0],
+                    a[1],
+                    a[2],
+                    a[3],
+                    a[4],
+                    a[5],
+                    a[6]
+                );
+                break;
 
-        default:
-            return false;
+            default:
+                return false;
+        }
     }
 
     uintptr_t rv = reinterpret_cast<uintptr_t>(res);
@@ -2118,7 +2126,8 @@ gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **ou
     gen->gi_exc_state.previous_item = tstate->exc_info;
     tstate->exc_info = &gen->gi_exc_state;
 
-    // paal_rt_run_native, for a resume
+    // paal_rt_run_native, for a resume (push active-code guard BEFORE qsbr quiescent state)
+    ActiveCodeGuard active_guard(tstate, reinterpret_cast<void *>(entry));
     _Py_qsbr_quiescent_state(reinterpret_cast<_PyThreadStateImpl *>(tstate)->qsbr);
     tstate->py_recursion_remaining--;
     frame->previous = tstate->current_frame;
@@ -2130,6 +2139,7 @@ gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **ou
         _Py_ThreadId(),
         frame_bytecode(frame, code)
     );
+    active_guard.release();
     leave_recursive_py(tstate);
     if (result == deopt_sentinel()) {
         result = resume_in_interpreter(tstate, frame, code_state);

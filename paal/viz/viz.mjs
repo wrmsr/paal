@@ -88,6 +88,20 @@
  *   platform?: string,
  *   arch?: string,
  *   started_at_utc?: string,
+ *   code_arena?: {
+ *     used_bytes?: number,
+ *     total_bytes?: number,
+ *     reclamation?: {
+ *       total_reaped?: number,
+ *       total_reaped_code_bytes?: number,
+ *       retired_pending?: number,
+ *     },
+ *     budget?: {
+ *       evictions?: number,
+ *       max_code_bytes?: number,
+ *       compile_paused?: boolean,
+ *     },
+ *   },
  * }} JitTraceMeta
  */
 
@@ -546,7 +560,7 @@ class VizApp {
       (this.trace && this.trace.meta && this.trace.meta.arch) ||
       ''
 
-    this.kpisEl.innerHTML = [
+    const kpis = [
       '<span class="kpi">arch<b>' + esc(arch || 'n/a') + '</b></span>',
       '<span class="kpi">funcs<b>' + this.views.length + '</b></span>',
       '<span class="kpi">code<b>' + fmtBytes(totalBytes) + '</b></span>',
@@ -554,7 +568,20 @@ class VizApp {
       '<span class="kpi">typed<b>' + ratio + '</b></span>',
       '<span class="kpi">compile<b>' + compMs.toFixed(1) + 'ms</b></span>',
       '<span class="kpi">deopts<b>' + deopts + '</b></span>',
-    ].join('')
+    ]
+    const arena = this.trace && this.trace.meta && this.trace.meta.code_arena
+    if (arena) {
+      if (typeof arena.used_bytes === 'number') {
+        kpis.push('<span class="kpi">arena<b>' + fmtBytes(arena.used_bytes) + '</b></span>')
+      }
+      if (arena.reclamation && typeof arena.reclamation.total_reaped_code_bytes === 'number' && arena.reclamation.total_reaped_code_bytes > 0) {
+        kpis.push('<span class="kpi">reaped<b>' + fmtBytes(arena.reclamation.total_reaped_code_bytes) + '</b></span>')
+      }
+      if (arena.budget && typeof arena.budget.evictions === 'number' && arena.budget.evictions > 0) {
+        kpis.push('<span class="kpi">evicted<b>' + arena.budget.evictions + '</b></span>')
+      }
+    }
+    this.kpisEl.innerHTML = kpis.join('')
   }
 
   /** @returns {boolean} */

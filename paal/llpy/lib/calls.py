@@ -73,6 +73,9 @@ from ..types import u64
 from ..types import unlikely
 from .builtins import paal_for_iter_map_filter
 from .runtime import ll_code_local_monitors_active
+from .runtime import ll_tcs_get
+from .runtime import ll_tcs_pop_code
+from .runtime import ll_tcs_push_code
 from .typechecks import STR_CLASS_ADDR
 from .typechecks import paal_load_class
 
@@ -973,6 +976,8 @@ def _paal_yf_depth1_ended(
             body0: ptr = load_ptr(tmp_body, 0)
             bc0: ptr = load_ptr(tmp_bc, 0)
             tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+            tcs0: ptr = ll_tcs_get(tstate)
+            d0: u64 = ll_tcs_push_code(tcs0, body0)
             res0: ptr = call_ptr(
                 body0,
                 ptr,
@@ -982,6 +987,7 @@ def _paal_yf_depth1_ended(
                 (u64, tid),
                 (ptr, bc0),
             )
+            ll_tcs_pop_code(tcs0, d0)
             store_i32(
                 tstate,
                 TSTATE_PY_RECURSION_REMAINING_OFF,
@@ -1174,6 +1180,7 @@ def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
     store_ptr(tstate, TSTATE_CURRENT_FRAME_OFF, lframe)
     store_ptr(tstate, TSTATE_EXC_INFO_OFF, lexc)
     store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, depth - 1)
+    tcs_yf: ptr = ll_tcs_get(tstate)
 
     while True:
         # Refresh `fast_gen_entry` & eval breaker before resuming a popped parent (leaf was just validated).
@@ -1182,6 +1189,7 @@ def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
                 live_body != NULL
                 and _breaker_clean(tstate),
         ):
+            d_yf: u64 = ll_tcs_push_code(tcs_yf, live_body)
             result: ptr = call_ptr(
                 live_body,
                 ptr,
@@ -1191,6 +1199,7 @@ def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
                 (u64, tid),
                 (ptr, cur_bc),
             )
+            ll_tcs_pop_code(tcs_yf, d_yf)
             d_after: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF) + 1
             store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, d_after)
             if likely(result != ptr(DEOPT_SENTINEL) and (u64(result) & u64(YIELD_TAG)) != u64(0)):
@@ -1375,6 +1384,8 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
     sub_body: ptr = load_ptr(tmp_body, 0)
     sub_bc: ptr = load_ptr(tmp_bc, 0)
     tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+    tcs1: ptr = ll_tcs_get(tstate)
+    d1: u64 = ll_tcs_push_code(tcs1, sub_body)
     result: ptr = call_ptr(
         sub_body,
         ptr,
@@ -1384,6 +1395,7 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
         (u64, tid),
         (ptr, sub_bc),
     )
+    ll_tcs_pop_code(tcs1, d1)
     if likely(result != ptr(DEOPT_SENTINEL) and (u64(result) & u64(YIELD_TAG)) != u64(0)):
         _update_last_profiled_frame(tstate, lframe, frame0)
         _update_last_profiled_frame(tstate, frame0, orig_frame)
@@ -1461,6 +1473,8 @@ def paal_gen_next_fast(tstate: ptr, gen: ptr, tid: u64) -> ptr:
                         gcs: ptr = load_ptr(tmp_cs, 0)
                         gbody: ptr = load_ptr(tmp_body, 0)
                         gbc: ptr = load_ptr(tmp_bc, 0)
+                        tcs_gn: ptr = ll_tcs_get(tstate)
+                        d_gn: u64 = ll_tcs_push_code(tcs_gn, gbody)
                         result: ptr = call_ptr(
                             gbody,
                             ptr,
@@ -1470,6 +1484,7 @@ def paal_gen_next_fast(tstate: ptr, gen: ptr, tid: u64) -> ptr:
                             (u64, tid),
                             (ptr, gbc),
                         )
+                        ll_tcs_pop_code(tcs_gn, d_gn)
                         store_i32(
                             tstate,
                             TSTATE_PY_RECURSION_REMAINING_OFF,
@@ -1548,6 +1563,7 @@ def paal_gen_sum_int(
     gcode: ptr = ptr(load_u64(gframe, FRAME_EXECUTABLE_OFF) & u64(STACKREF_OBJ_MASK))
     gexc: ptr = gen + GEN_EXC_STATE_OFF
     yf_out: ptr = stack_alloc(8)
+    tcs_sum: ptr = ll_tcs_get(tstate)
 
     while True:
         item: ptr = NULL
@@ -1585,6 +1601,7 @@ def paal_gen_sum_int(
             store_ptr(tstate, TSTATE_CURRENT_FRAME_OFF, gframe)
             store_ptr(tstate, TSTATE_EXC_INFO_OFF, gexc)
             store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, orig_depth - 1)
+            d_sum: u64 = ll_tcs_push_code(tcs_sum, gbody)
             result: ptr = call_ptr(
                 gbody,
                 ptr,
@@ -1594,6 +1611,7 @@ def paal_gen_sum_int(
                 (u64, tid),
                 (ptr, gbc),
             )
+            ll_tcs_pop_code(tcs_sum, d_sum)
             store_i32(
                 tstate,
                 TSTATE_PY_RECURSION_REMAINING_OFF,

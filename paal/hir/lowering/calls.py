@@ -866,7 +866,25 @@ def _emit_frameless_prefix(
     if spliced_depth > 0:
         b.store(b.sub(check.not_none(cur_rem), spliced_depth, ty=Ty.W), check.not_none(depth_at), ty=Ty.W)
 
+    # Design A framed->frameless tracking: ONLY at the outermost framed->frameless boundary (`e.frameless is None`).
+    # Frameless->frameless calls emit zero tracking instructions because `fl_depth >= 1` is already held by the frame.
+    fl_tcs: MirValue | None = None
+    fl_prev_d: MirValue | None = None
+    if e.frameless is None:
+        fl_tcs = e.thread_code_state
+        fl_depth_at = b.add(fl_tcs, lay.tcs_fl_depth_offset)
+        fl_prev_d = b.load(fl_depth_at, ty=Ty.L, atomic='relaxed')
+        b.store(b.add(fl_prev_d, 1), fl_depth_at, ty=Ty.L, op='stlrl')
+
     res = check.not_none(b.call(fast_fn, cargs, ty=Ty.L))
+
+    if fl_tcs is not None and fl_prev_d is not None:
+        fl_ep_at = b.add(fl_tcs, lay.tcs_fl_zero_epoch_offset)
+        fl_ep = b.load(fl_ep_at, ty=Ty.L, atomic='relaxed')
+        fl_is_zero = b.cmp('ceql', fl_prev_d, 0, ty=Ty.L)
+        b.store(b.add(fl_ep, fl_is_zero), fl_ep_at, ty=Ty.L, op='stlrl')
+        b.store(fl_prev_d, b.add(fl_tcs, lay.tcs_fl_depth_offset), ty=Ty.L, op='stlrl')
+
     if spliced_depth > 0:
         depth_at2 = b.add(e.tstate, lay.tstate_py_recursion_remaining_offset)
         b.store(b.add(b.load(depth_at2, ty=Ty.W), spliced_depth, ty=Ty.W), depth_at2, ty=Ty.W)

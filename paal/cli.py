@@ -26,7 +26,7 @@ TargetKind: ta.TypeAlias = ta.Literal['script', 'module', 'command']
 ##
 
 
-_VALUE_OPTS = frozenset({'--threshold', '--compile-workers'})
+_VALUE_OPTS = frozenset({'--threshold', '--compile-workers', '--max-code-bytes'})
 
 
 @dc.dataclass(frozen=True, kw_only=True)
@@ -89,6 +89,12 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
         default=None,
         help='enable live self-acceleration of the paal compiler (only supported with --hir, not --hookless)',
     )
+    parser.add_argument(
+        '--max-code-bytes',
+        type=int,
+        default=None,
+        help=f'opt-in executable code cache budget in bytes (0 = unlimited, default: {api.DEFAULT_MAX_CODE_BYTES})',
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -121,6 +127,7 @@ def _config_from_namespace(args: argparse.Namespace) -> Config:
         threshold=args.threshold,
         compile_workers=args.compile_workers,
         self_accel=args.self_accel,
+        max_code_bytes=args.max_code_bytes,
     )
 
 

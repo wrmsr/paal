@@ -441,6 +441,8 @@ class JitRuntime:
         need_st_refresh = False
         st_refresh_at = 0
         swapped_at = 0.0
+        reclaimed_at = 0.0
+        last_reclaim_compiles = 0
         _WORKER_TLS.in_worker = True
         _WORKER_TLS.scratch = runner
         stage: WorkerTextStage | None = self.run_clean(WorkerTextStage) if worker else None
@@ -455,10 +457,18 @@ class JitRuntime:
                 try:
                     # a session with no hook (docs/74): the functions waiting to be given the entry get it, all of
                     # them inside one stop-the-world - here, on the first compile thread, between compiles
-                    if first and hookless.swap_due(swapped_at, now := time.monotonic()):
+                    now = time.monotonic()
+                    if first and hookless.swap_due(swapped_at, now):
                         swapped_at = now
                         self._swapped += _rt.swap_vectorcalls()
                         self._swaps += 1
+                    if first and (
+                        (self._compiles != last_reclaim_compiles and (now - reclaimed_at) >= 0.25) or
+                        (now - reclaimed_at) >= 1.0
+                    ):
+                        reclaimed_at = now
+                        last_reclaim_compiles = self._compiles
+                        self._reclaim_and_sweep()
                 except MemoryError:
                     pass  # (as below: nothing this loop does may end the thread for want of memory)
                 try:
@@ -472,6 +482,13 @@ class JitRuntime:
                     pass  # (as below: an allocation failing here is no reason for compiles to stop for good)
                 if taken is None:
                     idle += 1
+                    if first and idle == 2 and self._compiles != last_reclaim_compiles:
+                        try:
+                            reclaimed_at = time.monotonic()
+                            last_reclaim_compiles = self._compiles
+                            self._reclaim_and_sweep()
+                        except MemoryError:
+                            pass
                     if idle == _SCRATCH_IDLE_RETIRE:
                         _rt.arena_reclaim()
                     if runner.alive and idle >= _SCRATCH_IDLE_RETIRE and not stop.is_set() and self._busy == 0:
@@ -538,6 +555,25 @@ class JitRuntime:
                 stage.close()
             _rt.arena_reclaim()
             _rt.set_thread_disabled(False)
+
+    def _reclaim_and_sweep(self, *, release_reserve: bool = False) -> None:
+        def _do() -> None:
+            _rt.reclaim_code_memory(force_poll=True, release_reserve=release_reserve)
+            evicted = _rt.sweep_code_cache()
+            if evicted:
+                with self._lock:
+                    for co in evicted:
+                        self._compiled_metadata.pop(co)
+                        self._failures.pop(co)
+                if self._trace_listeners:
+                    for co in evicted:
+                        self._notify_trace('evicted', co, None)
+
+        clean_runner = self._clean_runner
+        if clean_runner is not None and clean_runner.alive:
+            clean_runner.run(_do)
+        else:
+            _do()
 
     def configure(self, *, engine: Engine | None = None) -> None:
         with self._lock:
@@ -764,6 +800,10 @@ class JitRuntime:
             self._self_accel = False
         if clean_runner is not None:
             clean_runner.stop()
+        try:
+            _rt.reclaim_code_memory(force_poll=True, release_reserve=False)
+        except Exception:  # noqa: BLE001, S110
+            pass
 
 
 _RUNTIME: JitRuntime = JitRuntime()

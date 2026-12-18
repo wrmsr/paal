@@ -36,6 +36,7 @@ from ..types import atomic_load_ptr_relaxed
 from ..types import atomic_load_u8_relaxed
 from ..types import atomic_load_u64_acquire
 from ..types import atomic_load_u64_relaxed
+from ..types import atomic_store_ptr_relaxed
 from ..types import atomic_store_ptr_release
 from ..types import atomic_store_u64_relaxed
 from ..types import atomic_store_u64_release
@@ -47,6 +48,7 @@ from ..types import decref
 from ..types import i32
 from ..types import i64
 from ..types import incref
+from ..types import likely
 from ..types import load_i8
 from ..types import load_i16
 from ..types import load_i32
@@ -169,6 +171,66 @@ OB_MUTEX_OFF: int = LL['ob_mutex_offset']
 def _st_fast_ts(tstate: ptr) -> bool_:
     st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
     return st != NULL and atomic_load_ptr_relaxed(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == st
+
+
+TSTATE_TLBC_INDEX_OFF: int = LL['tstate_tlbc_index_offset']
+TCS_FAST_TABLE_ADDR: int = LL['tcs_fast_table_addr']
+TCS_FAST_SLOTS: int = LL['tcs_fast_slots']
+TCS_GET_SLOW_ADDR: int = LL['tcs_get_slow_addr']
+TCS_GROW_ADDR: int = LL['tcs_grow_addr']
+TCS_TSTATE_OFF: int = LL['tcs_tstate_offset']
+TCS_SLOTS_OFF: int = LL['tcs_slots_offset']
+TCS_DEPTH_OFF: int = LL['tcs_depth_offset']
+TCS_CAP_OFF: int = LL['tcs_cap_offset']
+TCS_FL_DEPTH_OFF: int = LL['tcs_fl_depth_offset']
+TCS_FL_ZERO_EPOCH_OFF: int = LL['tcs_fl_zero_epoch_offset']
+
+
+# cpy: none (PAAL Design A per-thread active-code state lookup)
+@mir_inline
+def ll_tcs_get(tstate: ptr) -> ptr:
+    idx: i64 = i64(load_i32(tstate, TSTATE_TLBC_INDEX_OFF))
+    if likely(u64(idx) < u64(TCS_FAST_SLOTS)):
+        tcs: ptr = atomic_load_ptr_acquire(ptr(TCS_FAST_TABLE_ADDR) + idx * 8)
+        if likely(tcs != NULL and atomic_load_ptr_relaxed(tcs, TCS_TSTATE_OFF) == tstate):
+            return tcs
+    return call_ptr(ptr(TCS_GET_SLOW_ADDR), ptr, (ptr, tstate))
+
+
+# cpy: none (PAAL Design A framed active-code stack push)
+@mir_inline
+def ll_tcs_push_code(tcs: ptr, entry: ptr) -> u64:
+    prev_d: u64 = atomic_load_u64_relaxed(tcs, TCS_DEPTH_OFF)
+    slots: ptr = atomic_load_ptr_relaxed(tcs, TCS_SLOTS_OFF)
+    cap: u64 = atomic_load_u64_relaxed(tcs, TCS_CAP_OFF)
+    if unlikely(prev_d >= cap):
+        slots = call_ptr(ptr(TCS_GROW_ADDR), ptr, (ptr, tcs))
+    atomic_store_ptr_relaxed(slots + i64(prev_d) * 8, 0, entry)
+    atomic_store_u64_release(tcs + TCS_DEPTH_OFF, prev_d + u64(1))
+    return prev_d
+
+
+# cpy: none (PAAL Design A framed active-code stack pop)
+@mir_inline
+def ll_tcs_pop_code(tcs: ptr, prev_d: u64) -> None:
+    atomic_store_u64_release(tcs + TCS_DEPTH_OFF, prev_d)
+
+
+# cpy: none (PAAL Design A framed->frameless depth enter)
+@mir_inline
+def ll_tcs_fl_enter(tcs: ptr) -> u64:
+    prev_d: u64 = atomic_load_u64_relaxed(tcs, TCS_FL_DEPTH_OFF)
+    atomic_store_u64_release(tcs + TCS_FL_DEPTH_OFF, prev_d + u64(1))
+    return prev_d
+
+
+# cpy: none (PAAL Design A framed->frameless depth exit & zero-epoch bump)
+@mir_inline
+def ll_tcs_fl_exit(tcs: ptr, prev_d: u64) -> None:
+    if prev_d == u64(0):
+        ep: u64 = atomic_load_u64_relaxed(tcs, TCS_FL_ZERO_EPOCH_OFF)
+        atomic_store_u64_release(tcs + TCS_FL_ZERO_EPOCH_OFF, ep + u64(1))
+    atomic_store_u64_release(tcs + TCS_FL_DEPTH_OFF, prev_d)
 
 
 DEFAULT_FUNC_VC_ADDR: int = ENTRY['function_default_vectorcall_addr']

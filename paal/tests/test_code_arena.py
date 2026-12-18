@@ -183,9 +183,16 @@ else:
     first = _rt.CodeMemory(64)
 stats = _rt.code_arena_stats()
 assert stats['forced'] is False and stats['off'] is False and stats['chunks'] == 1, stats
-# page-granular allocations of the chunk, each writable until it is executable
+if stats['map_jit']:
+    assert stats['unit_bytes'] == 64
+    align_mask = 63
+    min_unit = 64
+else:
+    assert stats['unit_bytes'] >= 4096
+    align_mask = 4095
+    min_unit = 4096
 mems = [first] + [_rt.CodeMemory(64) for _ in range(31)]
-assert len({m.addr for m in mems}) == 32 and all(m.addr & 4095 == 0 for m in mems)
+assert len({m.addr for m in mems}) == 32 and all(m.addr & align_mask == 0 for m in mems)
 assert len({m.addr & ~(stats['chunk_bytes'] - 1) for m in mems}) == 1
 for i, m in enumerate(mems):
     m.write(0, code)
@@ -197,11 +204,11 @@ for i, m in enumerate(mems):  # (the others, written while their neighbours ran)
         m.make_executable()
     assert _rt.call_u64_func(m.addr) == 42
 used = _rt.code_arena_stats()['used_bytes']
-assert used >= 32 * 4096
+assert used >= 32 * min_unit
 addr = mems[7].addr
 del mems[7]
-again = _rt.CodeMemory(4096)
-assert again.addr == addr  # (first fit: the page just freed)
+again = _rt.CodeMemory(min_unit)
+assert again.addr == addr  # (coalescing free-list reuses the slot just freed)
 again.write(0, code)
 again.make_executable()
 assert _rt.call_u64_func(again.addr) == 42
@@ -226,3 +233,74 @@ def test_the_arena_without_forced_writes() -> None:
         capture_output=True, text=True, timeout=300, check=False)
     assert out.returncode == 0, (out.returncode, out.stdout, out.stderr[-2000:])
     assert out.stdout.strip() == 'ok', out.stdout
+
+
+def test_segregated_pools_coalescing_unmap_and_poisoning() -> None:
+    code = _code()
+    with pytest.raises(ValueError, match='pool'):
+        _rt.CodeMemory(64, pool='bogus')
+
+    s = _rt.CodeMemory(128, pool='stubs')
+    t = _rt.CodeMemory(128, pool='transient')
+    o = _rt.CodeMemory(128, pool='optimized')
+    assert (s.pool, t.pool, o.pool) == ('stubs', 'transient', 'optimized')
+    assert len({_chunk_of(s.addr), _chunk_of(t.addr), _chunk_of(o.addr)}) == 3
+    del s, t, o
+
+    # Coalescing: three adjacent allocations in `transient`, freed out of order, merge back into one contiguous run.
+    u = max(4096, _rt.code_arena_stats()['unit_bytes'])
+    a = _rt.CodeMemory(u * 2, pool='transient')
+    b = _rt.CodeMemory(u * 2, pool='transient')
+    c = _rt.CodeMemory(u * 2, pool='transient')
+    if b.addr == a.addr + a.map_size and c.addr == b.addr + b.map_size:
+        base_addr = a.addr
+        del a
+        del c
+        del b
+        merged = _rt.CodeMemory(u * 6, pool='transient')
+        assert merged.addr == base_addr
+        sc_before = _rt.code_arena_stats()['reclamation']['sync_core_barriers']
+        merged.write(0, code)
+        merged.make_executable()
+        if sys.platform == 'linux':
+            assert _rt.code_arena_stats()['reclamation']['sync_core_barriers'] > sc_before
+        assert _rt.call_u64_func(merged.addr) == 42
+        del merged
+    else:
+        del a, b, c
+
+    # Empty chunk unmapping: allocate 3 chunks' worth in `transient`, then drop them all -> excess chunks munmapped.
+    before_unmapped = _rt.code_arena_stats()['pools']['transient']['unmapped_chunks']
+    big_list = [_rt.CodeMemory(256 * 1024, pool='transient') for _ in range(20)]
+    del big_list
+    gc.collect()
+    after_stats = _rt.code_arena_stats()['pools']['transient']
+    assert after_stats['unmapped_chunks'] > before_unmapped
+    assert after_stats['empty_chunks'] <= 1
+    _rt.reclaim_code_memory(force_poll=True, release_reserve=True)
+    assert _rt.code_arena_stats()['pools']['transient']['empty_chunks'] == 0
+
+    # Poisoning freed code overwrites the slot with trap instructions and bumps `poisoned_frees`.
+    prev_poison = _rt.set_poison_freed_code(True)
+    try:
+        # Hold one allocation in `transient` so the chunk stays mapped and readable when inspecting poisoned bytes.
+        anchor = _rt.CodeMemory(4096, pool='transient')
+        anchor.write(0, code)
+        anchor.make_executable()
+        victim = _rt.CodeMemory(256, pool='transient')
+        victim.write(0, code)
+        victim.make_executable()
+        assert _rt.call_u64_func(victim.addr) == 42
+        vaddr = victim.addr
+        p_before = _rt.code_arena_stats()['reclamation']['poisoned_frees']
+        del victim
+        p_after = _rt.code_arena_stats()['reclamation']['poisoned_frees']
+        assert p_after > p_before
+        if _rt.code_arena_stats()['forced']:
+            expected = (
+                b'\x00\x00\x20\xd4' if _rt.get_build_info()['machine'] == 'arm64' else b'\xcc\xcc\xcc\xcc'
+            )
+            assert ct.string_at(vaddr, 4) == expected
+        del anchor
+    finally:
+        _rt.set_poison_freed_code(prev_poison)

@@ -294,7 +294,8 @@ class CachingHirEngine(HirEngine):
                 watched = runtime.runs_under_monitoring(code) if runtime is not None else False
                 deps_obj = md.get('deps')
                 dep_addr = deps_obj.addr if deps_obj is not None and deps_obj.has_deps else 0
-                _rt.attach_code(code, loaded.mem, 0, _native_keepalive(md), 0, watched, dep_addr)
+                deopt_bytes = int(md.get('deopt_table_bytes', 0))
+                _rt.attach_code(code, loaded.mem, 0, _native_keepalive(md), 0, watched, dep_addr, deopt_bytes)
                 landed = _rt.get_code_state(code)
                 md['deopts_at_compile'] = landed['deopts']
                 landed_ds = landed['deopt_sites']
@@ -357,6 +358,8 @@ class CachingHirEngine(HirEngine):
             dicts: tuple[dict, dict] | None,
     ) -> None:
         prev = runtime.get_compiled_metadata(code)
+        if prev is not None and not _rt.get_code_state(code)['has_code']:
+            prev = None
         tier = BY_KIND.get(str(prev.get('kind'))) if prev is not None else None
 
         # Fast path: cold code object -> try loading settled optimized machine code straight from disk!
@@ -701,7 +704,8 @@ class CachingHirEngine(HirEngine):
             watched = runtime.runs_under_monitoring(code)
             deps_obj = md.get('deps')
             dep_addr = deps_obj.addr if deps_obj is not None and deps_obj.has_deps else 0
-            _rt.attach_code(code, loaded_mem, 0, _native_keepalive(md), again, watched, dep_addr)
+            deopt_bytes = int(md.get('deopt_table_bytes', 0))
+            _rt.attach_code(code, loaded_mem, 0, _native_keepalive(md), again, watched, dep_addr, deopt_bytes)
             if plan.keep_deopt_base and prev is not None and 'deopts_at_compile' in prev:
                 md['deopts_at_compile'] = prev['deopts_at_compile']
                 prev_ds = prev.get('deopt_sites_at_compile', EMPTY_DICT)

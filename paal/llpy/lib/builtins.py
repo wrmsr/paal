@@ -64,6 +64,9 @@ from ..types import u8
 from ..types import u32
 from ..types import u64
 from ..types import unlikely
+from .runtime import ll_tcs_fl_enter
+from .runtime import ll_tcs_fl_exit
+from .runtime import ll_tcs_get
 
 
 ##
@@ -403,7 +406,10 @@ def _ll_call1_fast(tstate: ptr, func: ptr, tid: u64, arg: ptr) -> ptr:
                         if likely(cs != NULL):
                             fl: ptr = atomic_load_ptr_acquire(cs + CODE_STATE_FAST_FRAMELESS_OFF)
                             if likely(fl != NULL and atomic_load_ptr_acquire(cs + CODE_STATE_FAST_DIRECT_OFF) != NULL):
+                                fl_tcs: ptr = ll_tcs_get(tstate)
+                                fl_d: u64 = ll_tcs_fl_enter(fl_tcs)
                                 res: ptr = call_ptr(fl, ptr, (ptr, tstate), (ptr, func), (u64, tid), (ptr, arg))
+                                ll_tcs_fl_exit(fl_tcs, fl_d)
                                 if likely(u64(res) > u64(FRAMELESS_RESUME)):
                                     return res
 
@@ -432,6 +438,8 @@ def _ll_call1_fast(tstate: ptr, func: ptr, tid: u64, arg: ptr) -> ptr:
                                         and atomic_load_ptr_acquire(mcs + CODE_STATE_FAST_DIRECT_OFF) != NULL,
                                 ):
                                     m_self: ptr = load_ptr(func, METHOD_SELF_OFF)
+                                    mfl_tcs: ptr = ll_tcs_get(tstate)
+                                    mfl_d: u64 = ll_tcs_fl_enter(mfl_tcs)
                                     mres: ptr = call_ptr(
                                         mfl,
                                         ptr,
@@ -441,6 +449,7 @@ def _ll_call1_fast(tstate: ptr, func: ptr, tid: u64, arg: ptr) -> ptr:
                                         (ptr, m_self),
                                         (ptr, arg),
                                     )
+                                    ll_tcs_fl_exit(mfl_tcs, mfl_d)
                                     if likely(u64(mres) > u64(FRAMELESS_RESUME)):
                                         return mres
 

@@ -138,6 +138,13 @@ class Emitter(Abstract):
 
     @property
     @abc.abstractmethod
+    def thread_code_state(self) -> MirValue:
+        """This thread's `ThreadCodeState *` for Design A frameless tracking (framed functions only)."""
+
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
     def arch(self) -> str:
         """Target architecture name ('amd64' or 'arm64') for architecture-specific inline MIR."""
 

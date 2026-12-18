@@ -8,6 +8,7 @@
 #include "codestate.hh"
 #include "eval.hh"
 #include "raii.hh"
+#include "reclaim.hh"
 #include "registry.hh"
 #include "rt.hh"
 
@@ -283,6 +284,9 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
             ) {
                 entry = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
                 if (entry != nullptr) {
+                    if (__builtin_expect(_Py_atomic_load_uint8_relaxed(&code_state->cold_probe_state) == 1, 0)) {
+                        reclaim_touch_code_state(code_state);
+                    }
                     // Tier-up: a feedback-compiled function that has now run hot is re-queued for a specialized
                     // recompile. We keep running the (correct) baseline native code meanwhile.
                     uint64_t at = _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at);
@@ -291,6 +295,7 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
                         if (
                             at != 0 &&
                             calls >= at &&
+                            !budget_compile_paused() &&
                             _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)
                         ) {
                             cs_refresh_fast(code_state);
@@ -308,6 +313,7 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
                         uint64_t n = cs_bump(&code_state->counter);
                         if (
                             n >= _Py_atomic_load_uint64_relaxed(&state->self_threshold) &&
+                            !budget_compile_paused() &&
                             cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
                         ) {
                             enqueue_first = true;
@@ -318,6 +324,7 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
                     uint64_t n = cs_bump(&code_state->counter);
                     if (
                         n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
+                        !budget_compile_paused() &&
                         cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
                     ) {
                         enqueue_first = true;
@@ -403,6 +410,7 @@ eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
                 uint64_t n = cs_bump(&code_state->counter);
                 if (
                     n >= _Py_atomic_load_uint64_relaxed(&state->self_threshold) &&
+                    !budget_compile_paused() &&
                     cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
                 ) {
                     enqueue_claimed(
@@ -415,6 +423,7 @@ eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
             uint64_t n = cs_bump(&code_state->counter);
             if (
                 n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
+                !budget_compile_paused() &&
                 cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
             ) {
                 enqueue_claimed(state, code_state, code, CODE_COUNTING, false, frame);
@@ -526,6 +535,7 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
         uint64_t n = cs_bump(&code_state->counter);
         if (
             n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
+            !budget_compile_paused() &&
             cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
         ) {
             enqueue_claimed(state, code_state, code, CODE_COUNTING, false, frame);

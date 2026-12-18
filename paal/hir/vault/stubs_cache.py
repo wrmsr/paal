@@ -256,7 +256,7 @@ def materialize_stub_bundle(
         starts.append(size)
         size += p.pt_offset + 8 * len(p.patch_slots)
 
-    mem = _rt.CodeMemory(size)
+    mem = _rt.CodeMemory(size, pool='stubs')
     for start, p in zip(starts, bundle.parts):
         # Resolve patch table words
         pt_words: list[int] = []
@@ -453,7 +453,7 @@ def _materialize_ll_part(part: CachedStubPart, helpers: SymbolTable, arch: str) 
             raise LoadError(f'unsupported ll stub slot {s!r}')
 
     total = part.pt_offset + 8 * len(pt_words)
-    mem = _rt.CodeMemory(total)
+    mem = _rt.CodeMemory(total, pool='stubs')
     text = part.text
     if arch == 'arm64' and part.arm64_relocs:
         text = patch_arm64_raw(text, base_addr=mem.addr, pt_offset=part.pt_offset, arm64_relocs=part.arm64_relocs)

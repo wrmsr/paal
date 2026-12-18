@@ -140,7 +140,7 @@ def compile_code(
     except UnsupportedError as e:
         return CompileFailure(reason=e.reason, detail=e.detail, instructions=format_instructions(code))
 
-    mem = _rt.CodeMemory(len(gen.machine))
+    mem = _rt.CodeMemory(len(gen.machine), pool='transient')
     mem.write(0, gen.machine)
     mem.make_executable()
     return CompiledCode(mem, {

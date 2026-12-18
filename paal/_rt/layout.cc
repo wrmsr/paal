@@ -16,6 +16,7 @@
 #include "helpers.hh"
 #include "plans.hh"
 #include "raii.hh"
+#include "reclaim.hh"
 #include "registry.hh"
 #include "rt.hh"
 #include "structs.hh"
@@ -904,6 +905,17 @@ py_get_ll_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LL("arena_slab_owner_tid_offset", offsetof(ArenaSlab, owner_tid));
     RT_LL("arena_alloc_slow_addr", reinterpret_cast<uintptr_t>(arena_alloc_raw_slow));
     RT_LL("arena_obj_dealloc_finish_addr", reinterpret_cast<uintptr_t>(arena_obj_dealloc_finish));
+    // Design A per-thread active-code & frameless tracking (reclaim.hh)
+    RT_LL("tcs_fast_table_addr", reinterpret_cast<uintptr_t>(tcs_fast_table_addr()));
+    RT_LL("tcs_fast_slots", TCS_FAST_SLOTS);
+    RT_LL("tcs_get_slow_addr", reinterpret_cast<uintptr_t>(tcs_get_or_init_slow));
+    RT_LL("tcs_grow_addr", reinterpret_cast<uintptr_t>(tcs_grow_slots));
+    RT_LL("tcs_tstate_offset", offsetof(ThreadCodeState, tstate));
+    RT_LL("tcs_slots_offset", offsetof(ThreadCodeState, slots));
+    RT_LL("tcs_depth_offset", offsetof(ThreadCodeState, depth));
+    RT_LL("tcs_cap_offset", offsetof(ThreadCodeState, cap));
+    RT_LL("tcs_fl_depth_offset", offsetof(ThreadCodeState, fl_depth));
+    RT_LL("tcs_fl_zero_epoch_offset", offsetof(ThreadCodeState, fl_zero_epoch));
 #undef RT_LL_S
 #undef RT_LL
     return d.release();
@@ -1186,6 +1198,17 @@ py_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("stackref_tag_refcnt", Py_TAG_REFCNT);
     RT_LAYOUT("stackref_tag_bits", Py_TAG_BITS);
     RT_LAYOUT("generator_flags", CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR);
+    // Design A per-thread active-code & frameless tracking (reclaim.hh)
+    RT_LAYOUT("tcs_fast_table_addr", reinterpret_cast<uintptr_t>(tcs_fast_table_addr()));
+    RT_LAYOUT("tcs_fast_slots", TCS_FAST_SLOTS);
+    RT_LAYOUT("tcs_get_slow_addr", reinterpret_cast<uintptr_t>(tcs_get_or_init_slow));
+    RT_LAYOUT("tcs_grow_addr", reinterpret_cast<uintptr_t>(tcs_grow_slots));
+    RT_LAYOUT("tcs_tstate_offset", offsetof(ThreadCodeState, tstate));
+    RT_LAYOUT("tcs_slots_offset", offsetof(ThreadCodeState, slots));
+    RT_LAYOUT("tcs_depth_offset", offsetof(ThreadCodeState, depth));
+    RT_LAYOUT("tcs_cap_offset", offsetof(ThreadCodeState, cap));
+    RT_LAYOUT("tcs_fl_depth_offset", offsetof(ThreadCodeState, fl_depth));
+    RT_LAYOUT("tcs_fl_zero_epoch_offset", offsetof(ThreadCodeState, fl_zero_epoch));
 #undef RT_LAYOUT
     return d.release();
 }

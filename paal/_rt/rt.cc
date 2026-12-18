@@ -34,6 +34,7 @@
 #include "eval.hh"
 #include "noted_types.hh"
 #include "raii.hh"
+#include "reclaim.hh"
 #include "registry.hh"
 #include "rt.hh"
 #include "words.hh"
@@ -80,6 +81,10 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
         const_cast<char *>("self_prefixes"),
         const_cast<char *>("self_interleave"),
         const_cast<char *>("self_max_bytecode"),
+        const_cast<char *>("max_code_bytes"),
+        const_cast<char *>("high_watermark_bytes"),
+        const_cast<char *>("low_watermark_bytes"),
+        const_cast<char *>("evict_idle_ns"),
         nullptr,
     };
     unsigned long long threshold = 10;
@@ -92,10 +97,14 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
     PyObject *self_prefixes_obj = nullptr;
     int self_interleave = 0;
     unsigned long long self_max_bytecode = 4096;
+    unsigned long long max_code_bytes = 0;
+    unsigned long long high_watermark_bytes = 0;
+    unsigned long long low_watermark_bytes = 0;
+    unsigned long long evict_idle_ns = 0;
     if (!PyArg_ParseTupleAndKeywords(
         args,
         kwargs,
-        "|KpppOLKOiK:install",
+        "|KpppOLKOiKKKKK:install",
         kwlist,
         &threshold,
         &call_stats,
@@ -106,7 +115,11 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
         &self_threshold,
         &self_prefixes_obj,
         &self_interleave,
-        &self_max_bytecode
+        &self_max_bytecode,
+        &max_code_bytes,
+        &high_watermark_bytes,
+        &low_watermark_bytes,
+        &evict_idle_ns
     )) {
         return nullptr;
     }
@@ -191,6 +204,12 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
         active_states = state;
     }
     free_self_prefixes(old_self_prefixes);
+    budget_configure(
+        static_cast<uint64_t>(max_code_bytes),
+        static_cast<uint64_t>(high_watermark_bytes),
+        static_cast<uint64_t>(low_watermark_bytes),
+        static_cast<uint64_t>(evict_idle_ns)
+    );
 
     // publish for the hook's lock-free path (after every field above is set)
     // (the word generated code compares a code state's generation with before entering its code directly: no
@@ -284,6 +303,7 @@ py_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
     }
     free_self_prefixes(old_self_prefixes);
     release_detached_queues(detached);
+    budget_configure(0, 0, 0, 0);
     noted_types_settle();  // (docs/63: no compile thread is left to; the registry must not keep a type)
 
     state->previous_eval_frame = nullptr;
@@ -554,6 +574,9 @@ py_get_code_state(PyObject *module, PyObject *arg)
     int has_direct = 0;
     PyRef failure_reason;
     Py_ssize_t retired = 0;
+    int has_code = 0;
+    Py_ssize_t code_bytes = 0;
+    Py_ssize_t deopt_bytes = 0;
     uint32_t site_off[DEOPT_SITES];
     uint32_t site_n[DEOPT_SITES];
 
@@ -570,8 +593,10 @@ py_get_code_state(PyObject *module, PyObject *arg)
         has_direct = code_state != nullptr && _Py_atomic_load_ptr_relaxed(&code_state->direct) != nullptr;
         failure_reason = PyRef::borrow(
             code_state != nullptr && code_state->failure_reason != nullptr ? code_state->failure_reason : Py_None);
-        // superseded compiles kept until the code object dies (a frame may still run them; docs/49)
-        retired = code_state != nullptr ? code_state->retired_metadata_len : 0;
+        retired = code_state != nullptr ? code_state->retired_count : 0;
+        has_code = (code_state != nullptr && code_state->code_mem != nullptr) ? 1 : 0;
+        code_bytes = code_state != nullptr ? static_cast<Py_ssize_t>(code_state->active_code_bytes) : 0;
+        deopt_bytes = code_state != nullptr ? static_cast<Py_ssize_t>(code_state->active_deopt_bytes) : 0;
         for (int i = 0; i < DEOPT_SITES; i++) {
             site_off[i] = code_state != nullptr
                 ? _Py_atomic_load_uint32_relaxed(&code_state->deopt_site_off[i]) : UINT32_MAX;
@@ -594,7 +619,7 @@ py_get_code_state(PyObject *module, PyObject *arg)
         }
     }
     return Py_BuildValue(
-        "{s:K,s:K,s:K,s:K,s:O,s:O,s:s,s:O,s:n,s:O}",
+        "{s:K,s:K,s:K,s:K,s:O,s:O,s:s,s:O,s:n,s:O,s:O,s:n,s:n}",
         "counter", static_cast<unsigned long long>(counter),
         "native_calls", static_cast<unsigned long long>(native_calls),
         "deopts", static_cast<unsigned long long>(deopts),
@@ -604,7 +629,10 @@ py_get_code_state(PyObject *module, PyObject *arg)
         "state", code_status_name(status),
         "failure_reason", failure_reason.get(),
         "retired", retired,
-        "deopt_sites", sites.get()
+        "deopt_sites", sites.get(),
+        "has_code", has_code ? Py_True : Py_False,
+        "code_bytes", code_bytes,
+        "deopt_bytes", deopt_bytes
     );
 }
 RT_METHOD(
@@ -704,6 +732,9 @@ py_set_frameless_entry(PyObject *module, PyObject *args)
         Py_RETURN_FALSE;
     }
     void *ptr = reinterpret_cast<void *>(static_cast<uintptr_t>(addr));
+    if (ptr != nullptr) {
+        code_state->had_frameless = 1;
+    }
     if (_Py_atomic_load_ptr_acquire(&code_state->entry) == nullptr &&
             _Py_atomic_load_ptr_acquire(&code_state->saved_entry) != nullptr) {
         code_state->saved_frameless = ptr;
@@ -768,41 +799,45 @@ py_set_unboxed_entry(PyObject *module, PyObject *args)
     if (!PyArg_ParseTuple(args, "O!KK:set_unboxed_entry", &PyCode_Type, &code_obj, &addr, &sig)) {
         return nullptr;
     }
-    RuntimeLockGuard guard;
-    CodeState *code_state = find_code_state(state, reinterpret_cast<PyCodeObject *>(code_obj));
-    if (code_state == nullptr || !state->installed || cs_status(code_state) != CODE_READY) {
-        Py_RETURN_FALSE;
-    }
-    UnboxedTarget *tgt = nullptr;
-    if (addr != 0 && sig != 0) {
-        if (code_state->retired_unboxed_targets_len == code_state->retired_unboxed_targets_cap) {
-            Py_ssize_t new_cap =
-                code_state->retired_unboxed_targets_cap ? code_state->retired_unboxed_targets_cap * 2 : 4;
-            UnboxedTarget **grown = static_cast<UnboxedTarget **>(PyMem_RawRealloc(
-                code_state->retired_unboxed_targets,
-                static_cast<size_t>(new_cap) * sizeof(UnboxedTarget *)
-            ));
-            if (grown == nullptr) {
-                return PyErr_NoMemory();
+    UnboxedTarget *old_ub = nullptr;
+    bool ok = false;
+    {
+        RuntimeLockGuard guard;
+        CodeState *code_state = find_code_state(state, reinterpret_cast<PyCodeObject *>(code_obj));
+        if (code_state != nullptr && state->installed && cs_status(code_state) == CODE_READY) {
+            UnboxedTarget *tgt = nullptr;
+            if (addr != 0 && sig != 0) {
+                tgt = static_cast<UnboxedTarget *>(PyMem_RawMalloc(sizeof(*tgt)));
+                if (tgt == nullptr) {
+                    return PyErr_NoMemory();
+                }
+                tgt->entry = reinterpret_cast<void *>(static_cast<uintptr_t>(addr));
+                tgt->sig = static_cast<uint64_t>(sig);
+                code_state->had_frameless = 1;
+                code_state->had_unboxed = 1;
             }
-            code_state->retired_unboxed_targets = grown;
-            code_state->retired_unboxed_targets_cap = new_cap;
+            old_ub = code_state->owned_unboxed_target;
+            code_state->owned_unboxed_target = tgt;
+            if (_Py_atomic_load_ptr_acquire(&code_state->entry) == nullptr &&
+                    _Py_atomic_load_ptr_acquire(&code_state->saved_entry) != nullptr) {
+                code_state->saved_unboxed_target = tgt;
+            }
+            else {
+                _Py_atomic_store_ptr_release(&code_state->unboxed_target, tgt);
+                cs_refresh_fast(code_state);
+            }
+            ok = true;
         }
-        tgt = static_cast<UnboxedTarget *>(PyMem_RawMalloc(sizeof(*tgt)));
-        if (tgt == nullptr) {
-            return PyErr_NoMemory();
-        }
-        tgt->entry = reinterpret_cast<void *>(static_cast<uintptr_t>(addr));
-        tgt->sig = static_cast<uint64_t>(sig);
-        code_state->retired_unboxed_targets[code_state->retired_unboxed_targets_len++] = tgt;
     }
-    if (_Py_atomic_load_ptr_acquire(&code_state->entry) == nullptr &&
-            _Py_atomic_load_ptr_acquire(&code_state->saved_entry) != nullptr) {
-        code_state->saved_unboxed_target = tgt;
+    if (old_ub != nullptr) {
+        RetiredCompile retired;
+        retired.unboxed_target = old_ub;
+        retired.has_frameless = true;
+        retired.has_unboxed = true;
+        reclaim_enqueue(retired);
     }
-    else {
-        _Py_atomic_store_ptr_release(&code_state->unboxed_target, tgt);
-        cs_refresh_fast(code_state);
+    if (!ok) {
+        Py_RETURN_FALSE;
     }
     Py_RETURN_TRUE;
 }
@@ -910,28 +945,59 @@ py_disable_code(PyObject *module, PyObject *arg)
     }
     PyCodeObject *code = reinterpret_cast<PyCodeObject *>(arg);
 
-    RuntimeLockGuard guard;
-    CodeState *code_state = get_or_create_code_state(state, code);
-    if (code_state == nullptr) {
-        return nullptr;
+    RetiredCompile retired;
+    bool has_retired = false;
+    {
+        RuntimeLockGuard guard;
+        CodeState *code_state = get_or_create_code_state(state, code);
+        if (code_state == nullptr) {
+            return nullptr;
+        }
+        if (code_state->code_mem != nullptr) {
+            CodeMemory *old_cm = reinterpret_cast<CodeMemory *>(code_state->code_mem);
+            retired.code_mem = code_state->code_mem;
+            retired.metadata = code_state->metadata;
+            retired.unboxed_target = code_state->owned_unboxed_target;
+            retired.addr_start = reinterpret_cast<uintptr_t>(old_cm->addr);
+            retired.addr_end = retired.addr_start + old_cm->size;
+            retired.code_bytes = old_cm->map_size;
+            retired.deopt_bytes = code_state->active_deopt_bytes;
+            retired.has_frameless = (code_state->had_frameless != 0);
+            retired.has_unboxed = (code_state->had_unboxed != 0);
+            code_state->code_mem = nullptr;
+            code_state->metadata = nullptr;
+            code_state->owned_unboxed_target = nullptr;
+            code_state->had_frameless = 0;
+            code_state->had_unboxed = 0;
+            code_state->retired_count++;
+            live_list_unlink(code_state);
+            has_retired = true;
+        }
+        cs_set_status(code_state, CODE_DISABLED);
+        _Py_atomic_store_uint8_release(&code_state->cold_probe_state, 0);
+        _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
+        code_state->saved_direct = nullptr;
+        code_state->saved_frameless = nullptr;
+        code_state->saved_unboxed_target = nullptr;
+        _Py_atomic_store_ptr_release(&code_state->active_dep_valid, nullptr);
+        _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
+        _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
+        _Py_atomic_store_uint64_relaxed(
+            &code_state->deopt_window_base,
+            _Py_atomic_load_uint64_relaxed(&code_state->deopts)
+        );
+        _Py_atomic_store_int64_relaxed(&code_state->last_storm_ns, 0);
+        _Py_atomic_store_uint32_relaxed(&code_state->storm_recompiles, 0);
+        code_state->detached_for_storm = 0;
+        _Py_atomic_store_ptr_release(&code_state->direct, nullptr);
+        _Py_atomic_store_ptr_release(&code_state->frameless, nullptr);
+        _Py_atomic_store_ptr_release(&code_state->unboxed_target, nullptr);
+        _Py_atomic_store_ptr_release(&code_state->entry, nullptr);
+        cs_refresh_fast(code_state);
     }
-    cs_set_status(code_state, CODE_DISABLED);
-    _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
-    code_state->saved_direct = nullptr;
-    code_state->saved_frameless = nullptr;
-    code_state->saved_unboxed_target = nullptr;
-    _Py_atomic_store_ptr_release(&code_state->active_dep_valid, nullptr);
-    _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
-    _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
-    _Py_atomic_store_uint64_relaxed(
-        &code_state->deopt_window_base,
-        _Py_atomic_load_uint64_relaxed(&code_state->deopts)
-    );
-    _Py_atomic_store_int64_relaxed(&code_state->last_storm_ns, 0);
-    _Py_atomic_store_uint32_relaxed(&code_state->storm_recompiles, 0);
-    code_state->detached_for_storm = 0;
-    _Py_atomic_store_ptr_release(&code_state->entry, nullptr);
-    cs_refresh_fast(code_state);
+    if (has_retired) {
+        reclaim_enqueue(retired);
+    }
     Py_RETURN_NONE;
 }
 RT_METHOD(
@@ -1316,31 +1382,63 @@ py_mark_failed(PyObject *module, PyObject *args)
 
     PyCodeObject *code = reinterpret_cast<PyCodeObject *>(code_obj);
 
-    RuntimeLockGuard guard;
-    CodeState *code_state = get_or_create_code_state(state, code);
-    if (code_state == nullptr) {
-        return nullptr;
-    }
+    RetiredCompile retired;
+    bool has_retired = false;
+    {
+        RuntimeLockGuard guard;
+        CodeState *code_state = get_or_create_code_state(state, code);
+        if (code_state == nullptr) {
+            return nullptr;
+        }
 
-    Py_INCREF(reason);
-    Py_XSETREF(code_state->failure_reason, reason);
-    cs_set_status(code_state, CODE_FAILED);
-    _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
-    code_state->saved_direct = nullptr;
-    code_state->saved_frameless = nullptr;
-    code_state->saved_unboxed_target = nullptr;
-    _Py_atomic_store_ptr_release(&code_state->active_dep_valid, nullptr);
-    _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
-    _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
-    _Py_atomic_store_uint64_relaxed(
-        &code_state->deopt_window_base,
-        _Py_atomic_load_uint64_relaxed(&code_state->deopts)
-    );
-    _Py_atomic_store_int64_relaxed(&code_state->last_storm_ns, 0);
-    _Py_atomic_store_uint32_relaxed(&code_state->storm_recompiles, 0);
-    code_state->detached_for_storm = 0;
-    _Py_atomic_store_ptr_release(&code_state->entry, nullptr);
-    cs_refresh_fast(code_state);
+        if (code_state->code_mem != nullptr) {
+            CodeMemory *old_cm = reinterpret_cast<CodeMemory *>(code_state->code_mem);
+            retired.code_mem = code_state->code_mem;
+            retired.metadata = code_state->metadata;
+            retired.unboxed_target = code_state->owned_unboxed_target;
+            retired.addr_start = reinterpret_cast<uintptr_t>(old_cm->addr);
+            retired.addr_end = retired.addr_start + old_cm->size;
+            retired.code_bytes = old_cm->map_size;
+            retired.deopt_bytes = code_state->active_deopt_bytes;
+            retired.has_frameless = (code_state->had_frameless != 0);
+            retired.has_unboxed = (code_state->had_unboxed != 0);
+            code_state->code_mem = nullptr;
+            code_state->metadata = nullptr;
+            code_state->owned_unboxed_target = nullptr;
+            code_state->had_frameless = 0;
+            code_state->had_unboxed = 0;
+            code_state->retired_count++;
+            live_list_unlink(code_state);
+            has_retired = true;
+        }
+
+        Py_INCREF(reason);
+        Py_XSETREF(code_state->failure_reason, reason);
+        cs_set_status(code_state, CODE_FAILED);
+        _Py_atomic_store_uint8_release(&code_state->cold_probe_state, 0);
+        _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
+        code_state->saved_direct = nullptr;
+        code_state->saved_frameless = nullptr;
+        code_state->saved_unboxed_target = nullptr;
+        _Py_atomic_store_ptr_release(&code_state->active_dep_valid, nullptr);
+        _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
+        _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
+        _Py_atomic_store_uint64_relaxed(
+            &code_state->deopt_window_base,
+            _Py_atomic_load_uint64_relaxed(&code_state->deopts)
+        );
+        _Py_atomic_store_int64_relaxed(&code_state->last_storm_ns, 0);
+        _Py_atomic_store_uint32_relaxed(&code_state->storm_recompiles, 0);
+        code_state->detached_for_storm = 0;
+        _Py_atomic_store_ptr_release(&code_state->direct, nullptr);
+        _Py_atomic_store_ptr_release(&code_state->frameless, nullptr);
+        _Py_atomic_store_ptr_release(&code_state->unboxed_target, nullptr);
+        _Py_atomic_store_ptr_release(&code_state->entry, nullptr);
+        cs_refresh_fast(code_state);
+    }
+    if (has_retired) {
+        reclaim_enqueue(retired);
+    }
     Py_RETURN_NONE;
 }
 RT_METHOD(
@@ -1366,16 +1464,18 @@ py_attach_code(PyObject *module, PyObject *args)
     unsigned long long tier_up_threshold = 0;
     int run_under_monitoring = 0;
     unsigned long long dep_valid_addr = 0;
+    unsigned long long deopt_bytes = 0;
     if (!PyArg_ParseTuple(
         args,
-        "OOK|OKpK:attach_code",
+        "OOK|OKpKK:attach_code",
         &code_obj,
         &mem_obj,
         &entry_offset,
         &metadata,
         &tier_up_threshold,
         &run_under_monitoring,
-        &dep_valid_addr
+        &dep_valid_addr,
+        &deopt_bytes
     )) {
         return nullptr;
     }
@@ -1401,93 +1501,92 @@ py_attach_code(PyObject *module, PyObject *args)
     PyCodeObject *code = reinterpret_cast<PyCodeObject *>(code_obj);
     void *entry = static_cast<char *>(mem->addr) + static_cast<size_t>(entry_offset);
 
-    RuntimeLockGuard guard;
-    CodeState *code_state = get_or_create_code_state(state, code);
-    if (code_state == nullptr) {
-        return nullptr;
-    }
-    if (code_state->code_mem != nullptr) {
-        // A re-attach (tier-up, or the bounded re-tier - docs/33 - so this can happen more than once). Retire the old
-        // code + metadata rather than freeing them: a concurrent call on another thread may still be executing the old
-        // native code (and writing to the feedback buffer its metadata holds). Every superseded generation is chained
-        // in raw C retirement arrays (zero GC-tracked PyList allocations on the JIT thread), retained until the code
-        // object dies, when no frame can be running any of them.
-        if (code_state->retired_code_mem_len == code_state->retired_code_mem_cap) {
-            Py_ssize_t new_cap = code_state->retired_code_mem_cap ? code_state->retired_code_mem_cap * 2 : 4;
-            PyObject **grown = static_cast<PyObject **>(
-                PyMem_RawRealloc(code_state->retired_code_mem, static_cast<size_t>(new_cap) * sizeof(PyObject *)));
-            if (grown == nullptr) {
-                return PyErr_NoMemory();
-            }
-            code_state->retired_code_mem = grown;
-            code_state->retired_code_mem_cap = new_cap;
+    RetiredCompile retired;
+    bool has_retired = false;
+    {
+        RuntimeLockGuard guard;
+        CodeState *code_state = get_or_create_code_state(state, code);
+        if (code_state == nullptr) {
+            return nullptr;
         }
-        if (code_state->retired_metadata_len == code_state->retired_metadata_cap) {
-            Py_ssize_t new_cap = code_state->retired_metadata_cap ? code_state->retired_metadata_cap * 2 : 4;
-            PyObject **grown = static_cast<PyObject **>(PyMem_RawRealloc(
-                code_state->retired_metadata,
-                static_cast<size_t>(new_cap) * sizeof(PyObject *)
-            ));
-            if (grown == nullptr) {
-                return PyErr_NoMemory();
-            }
-            code_state->retired_metadata = grown;
-            code_state->retired_metadata_cap = new_cap;
+        if (code_state->code_mem != nullptr) {
+            // A re-attach (tier-up, bounded re-tier, storm, dep invalidation, or fresh session): move the superseded
+            // (code_mem, metadata, owned_unboxed_target) bundle to Design A deferred reclamation once rt_lock drops.
+            CodeMemory *old_cm = reinterpret_cast<CodeMemory *>(code_state->code_mem);
+            retired.code_mem = code_state->code_mem;
+            retired.metadata = code_state->metadata;
+            retired.unboxed_target = code_state->owned_unboxed_target;
+            retired.addr_start = reinterpret_cast<uintptr_t>(old_cm->addr);
+            retired.addr_end = retired.addr_start + old_cm->size;
+            retired.code_bytes = old_cm->map_size;
+            retired.deopt_bytes = code_state->active_deopt_bytes;
+            retired.has_frameless = (code_state->had_frameless != 0);
+            retired.has_unboxed = (code_state->had_unboxed != 0);
+            code_state->code_mem = nullptr;
+            code_state->metadata = nullptr;
+            code_state->owned_unboxed_target = nullptr;
+            code_state->retired_count++;
+            has_retired = true;
         }
-        // Transfer existing strong references from code_state into the retirement arrays.
-        code_state->retired_code_mem[code_state->retired_code_mem_len++] = code_state->code_mem;
-        code_state->retired_metadata[code_state->retired_metadata_len++] = code_state->metadata;
-        code_state->code_mem = nullptr;
-        code_state->metadata = nullptr;
+
+        Py_INCREF(mem_obj);
+        Py_INCREF(metadata);
+        code_state->code_mem = mem_obj;
+        code_state->metadata = metadata;
+        code_state->had_frameless = 0;
+        code_state->had_unboxed = 0;
+        code_state->active_pool = mem->pool;
+        _Py_atomic_store_uint8_release(&code_state->cold_probe_state, 0);
+        _Py_atomic_store_uint64_relaxed(&code_state->last_used_ns, reclaim_now_ns());
+        Py_CLEAR(code_state->failure_reason);
+        // arm tier-up: recompile-with-specialization once native_calls climbs by `tier_up_threshold` from here
+        // (0 = never, e.g. the specialized recompile itself, which must not re-tier).
+        _Py_atomic_store_uint64_relaxed(
+            &code_state->tier_up_at,
+            tier_up_threshold ? _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + tier_up_threshold : 0
+        );
+        _Py_atomic_store_int_relaxed(&code_state->run_under_monitoring, run_under_monitoring);
+        // (the direct entry was the replaced code's own: the engine gives this code its own, if it makes one)
+        bool was_storm_detached =
+            (_Py_atomic_load_ptr_acquire(&code_state->saved_entry) != nullptr && code_state->detached_for_storm != 0);
+        _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
+        code_state->saved_direct = nullptr;
+        code_state->saved_frameless = nullptr;
+        code_state->saved_unboxed_target = nullptr;
+        code_state->detached_for_storm = 0;
+        _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
+        uint64_t cur_deopts = _Py_atomic_load_uint64_relaxed(&code_state->deopts);
+        _Py_atomic_store_uint64_relaxed(&code_state->deopts_at_attach, cur_deopts);
+        _Py_atomic_store_uint64_relaxed(&code_state->deopt_window_base, cur_deopts);
+        _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
+        if (was_storm_detached) {
+            uint32_t sr = _Py_atomic_load_uint32_relaxed(&code_state->storm_recompiles);
+            if (sr < 16) {
+                _Py_atomic_store_uint32_relaxed(&code_state->storm_recompiles, sr + 1);
+            }
+        }
+        _Py_atomic_store_ptr_release(
+            &code_state->active_dep_valid,
+            reinterpret_cast<uint64_t *>(static_cast<uintptr_t>(dep_valid_addr)));
+        _Py_atomic_store_ptr_release(&code_state->direct, nullptr);
+        _Py_atomic_store_ptr_release(&code_state->frameless, nullptr);
+        _Py_atomic_store_ptr_release(&code_state->unboxed_target, nullptr);
+        // publish: entry before status (release), so a lock-free reader that sees READY sees this entry or a newer one
+        _Py_atomic_store_ptr_release(&code_state->entry, entry);
+        if (!_Py_atomic_load_int_acquire(&state->installed)) {
+            // Attached outside any active session (e.g. before install(), after an earlier session shut down): stamp
+            // UINT64_MAX (matching state->generation == 0 before the first install) so an upcoming install(fresh=True)
+            // adopts this newly attached code instead of discarding it as belonging to the prior uninstalled engine.
+            _Py_atomic_store_uint64_relaxed(&code_state->generation, UINT64_MAX);
+        }
+        cs_set_status(code_state, CODE_READY);
+        cs_refresh_fast(code_state);
+        live_list_update(code_state, mem->map_size, static_cast<size_t>(deopt_bytes));
     }
 
-    Py_INCREF(mem_obj);
-    Py_INCREF(metadata);
-    code_state->code_mem = mem_obj;
-    code_state->metadata = metadata;
-    Py_CLEAR(code_state->failure_reason);
-    // arm tier-up: recompile-with-specialization once native_calls climbs by `tier_up_threshold` from here (0 = never,
-    // e.g. the specialized recompile itself, which must not re-tier).
-    _Py_atomic_store_uint64_relaxed(
-        &code_state->tier_up_at,
-        tier_up_threshold ? _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + tier_up_threshold : 0
-    );
-    _Py_atomic_store_int_relaxed(&code_state->run_under_monitoring, run_under_monitoring);
-    // (the direct entry was the replaced code's own: the engine gives this code its own, if it makes one)
-    bool was_storm_detached =
-        (_Py_atomic_load_ptr_acquire(&code_state->saved_entry) != nullptr && code_state->detached_for_storm != 0);
-    _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
-    code_state->saved_direct = nullptr;
-    code_state->saved_frameless = nullptr;
-    code_state->saved_unboxed_target = nullptr;
-    code_state->detached_for_storm = 0;
-    _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
-    uint64_t cur_deopts = _Py_atomic_load_uint64_relaxed(&code_state->deopts);
-    _Py_atomic_store_uint64_relaxed(&code_state->deopts_at_attach, cur_deopts);
-    _Py_atomic_store_uint64_relaxed(&code_state->deopt_window_base, cur_deopts);
-    _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
-    if (was_storm_detached) {
-        uint32_t sr = _Py_atomic_load_uint32_relaxed(&code_state->storm_recompiles);
-        if (sr < 16) {
-            _Py_atomic_store_uint32_relaxed(&code_state->storm_recompiles, sr + 1);
-        }
+    if (has_retired) {
+        reclaim_enqueue(retired);
     }
-    _Py_atomic_store_ptr_release(
-        &code_state->active_dep_valid,
-        reinterpret_cast<uint64_t *>(static_cast<uintptr_t>(dep_valid_addr)));
-    _Py_atomic_store_ptr_release(&code_state->direct, nullptr);
-    _Py_atomic_store_ptr_release(&code_state->frameless, nullptr);
-    _Py_atomic_store_ptr_release(&code_state->unboxed_target, nullptr);
-    // publish: entry before status (release), so a lock-free reader that sees READY sees this entry or a newer one
-    _Py_atomic_store_ptr_release(&code_state->entry, entry);
-    if (!_Py_atomic_load_int_acquire(&state->installed)) {
-        // Attached outside any active session (e.g. before install(), after an earlier session shut down): stamp
-        // UINT64_MAX (matching state->generation == 0 before the first install) so an upcoming install(fresh=True)
-        // adopts this newly attached code instead of discarding it as belonging to the prior uninstalled engine.
-        _Py_atomic_store_uint64_relaxed(&code_state->generation, UINT64_MAX);
-    }
-    cs_set_status(code_state, CODE_READY);
-    cs_refresh_fast(code_state);
 
     Py_RETURN_NONE;
 }
@@ -1763,6 +1862,7 @@ rt_exec(PyObject *module)
     state->next_active = nullptr;
 
     arena_init();
+    reclaim_init();
 
     state->code_memory_type = reinterpret_cast<PyTypeObject *>(PyType_FromModuleAndSpec(
         module,

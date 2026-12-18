@@ -209,6 +209,8 @@ class HirEngine:
             dicts: tuple[dict, dict] | None,
     ) -> None:
         prev = runtime.get_compiled_metadata(code)
+        if prev is not None and not _rt.get_code_state(code)['has_code']:
+            prev = None
         tier = BY_KIND.get(str(prev.get('kind'))) if prev is not None else None
         plan: Plan | None
         if prev is None or tier is None:
@@ -1516,7 +1518,8 @@ class HirEngine:
         watched = runtime.runs_under_monitoring(code)
         deps_obj = md.get('deps')
         dep_addr = deps_obj.addr if deps_obj is not None and deps_obj.has_deps else 0
-        _rt.attach_code(code, compiled_mem, 0, _native_keepalive(md), again, watched, dep_addr)
+        deopt_bytes = int(md.get('deopt_table_bytes', 0))
+        _rt.attach_code(code, compiled_mem, 0, _native_keepalive(md), again, watched, dep_addr, deopt_bytes)
         if not (plan.keep_deopt_base and prev is not None and 'deopts_at_compile' in prev):
             # Re-stamp deopt baseline AFTER attach_code so in-flight deopts from the retired version do not count
             # against the freshly attached code.

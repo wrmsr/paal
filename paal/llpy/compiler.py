@@ -2025,7 +2025,7 @@ def compile_stub(
     code = assemble(mir_fn, arch=a, via_text=via_text, fast=fast)
     stub_name = name or fn.__name__
 
-    mem = _rt.CodeMemory(len(code))
+    mem = _rt.CodeMemory(len(code), pool='stubs')
     mem.write(0, code)
     mem.make_executable()
     return CompiledStub(name=stub_name, addr=mem.addr, size=len(code), mem=mem)

@@ -13,6 +13,7 @@
 #include "codestate.hh"
 #include "eval.hh"
 #include "raii.hh"
+#include "reclaim.hh"
 #include "registry.hh"
 #include "rt.hh"
 
@@ -158,21 +159,11 @@ free_code_state(void *ptr)
         return;
     }
     fast_list_unlink(code_state);
+    live_list_unlink(code_state);
     Py_XDECREF(code_state->failure_reason);
     Py_XDECREF(code_state->code_mem);
-    for (Py_ssize_t i = 0; i < code_state->retired_code_mem_len; i++) {
-        Py_XDECREF(code_state->retired_code_mem[i]);
-    }
-    PyMem_RawFree(code_state->retired_code_mem);
     Py_XDECREF(code_state->metadata);
-    for (Py_ssize_t i = 0; i < code_state->retired_metadata_len; i++) {
-        Py_XDECREF(code_state->retired_metadata[i]);
-    }
-    PyMem_RawFree(code_state->retired_metadata);
-    for (Py_ssize_t i = 0; i < code_state->retired_unboxed_targets_len; i++) {
-        PyMem_RawFree(code_state->retired_unboxed_targets[i]);
-    }
-    PyMem_RawFree(code_state->retired_unboxed_targets);
+    PyMem_RawFree(code_state->owned_unboxed_target);
     PyMem_RawFree(code_state);
 }
 
@@ -205,7 +196,11 @@ cs_refresh_fast(CodeState *cs)
     void *frameless = _Py_atomic_load_ptr_acquire(&cs->frameless);
     void *unboxed = _Py_atomic_load_ptr_acquire(&cs->unboxed_target);
     uint64_t tier_up_at = _Py_atomic_load_uint64_relaxed(&cs->tier_up_at);
-    bool ok = (live != 0 && gen == live && status == CODE_READY && entry != nullptr && tier_up_at == 0);
+    uint8_t cold_probe = _Py_atomic_load_uint8_relaxed(&cs->cold_probe_state);
+    bool ok = (
+        live != 0 && gen == live && status == CODE_READY && entry != nullptr &&
+        tier_up_at == 0 && cold_probe != 1
+    );
     void *fg = ok ? entry : nullptr;
     void *fd = (ok && direct != nullptr) ? entry : nullptr;
     void *ff = (ok && frameless != nullptr) ? frameless : nullptr;
@@ -375,15 +370,18 @@ get_or_create_code_state(RtState *state, PyCodeObject *code)
     code_state->tier_up_queued = 0;
     _Py_atomic_store_int_relaxed(&code_state->run_under_monitoring, 0);
     code_state->hookless_queued = 0;
-    code_state->retired_code_mem = nullptr;
-    code_state->retired_code_mem_len = 0;
-    code_state->retired_code_mem_cap = 0;
-    code_state->retired_metadata = nullptr;
-    code_state->retired_metadata_len = 0;
-    code_state->retired_metadata_cap = 0;
-    code_state->retired_unboxed_targets = nullptr;
-    code_state->retired_unboxed_targets_len = 0;
-    code_state->retired_unboxed_targets_cap = 0;
+    code_state->owned_unboxed_target = nullptr;
+    code_state->live_prev = nullptr;
+    code_state->live_next = nullptr;
+    code_state->live_linked = 0;
+    code_state->active_code_bytes = 0;
+    code_state->active_deopt_bytes = 0;
+    code_state->retired_count = 0;
+    code_state->last_used_ns = 0;
+    code_state->cold_probe_state = 0;
+    code_state->had_frameless = 0;
+    code_state->had_unboxed = 0;
+    code_state->active_pool = 0;
     for (int i = 0; i < DEOPT_SITES; i++) {
         code_state->deopt_site_off[i] = UINT32_MAX;
         code_state->deopt_site_n[i] = 0;

@@ -1005,7 +1005,7 @@ def _collect_reprofilable_sites(graph: Graph, made: Inputs) -> tuple[int, ...]:
     return tuple(reprof) if reprof else ()
 
 
-def _pack_code_memory(gen: Generated) -> tuple[_rt.CodeMemory, int | None, int | None, int]:
+def _pack_code_memory(gen: Generated, *, pool: str = 'optimized') -> tuple[_rt.CodeMemory, int | None, int | None, int]:
     fl_off: int | None = None
     ub_off: int | None = None
     total_sz = len(gen.machine)
@@ -1015,7 +1015,7 @@ def _pack_code_memory(gen: Generated) -> tuple[_rt.CodeMemory, int | None, int |
     if gen.unboxed_machine is not None:
         ub_off = -(-total_sz // 16) * 16
         total_sz = ub_off + len(gen.unboxed_machine)
-    mem = _rt.CodeMemory(total_sz)
+    mem = _rt.CodeMemory(total_sz, pool=pool)
     mem.write(0, gen.machine)
     if fl_off is not None and gen.frameless_machine is not None:
         mem.write(fl_off, gen.frameless_machine)
@@ -1113,7 +1113,8 @@ def compile_code(
     )
 
     frame_guards, site_leaves, int_binary_sites, bitop_int_sites, inline_attr_sites = _collect_leave_sites(gen.graph)
-    mem, fl_off, ub_off, code_bytes = _pack_code_memory(gen)
+    pool = 'optimized' if tier.speculates else 'transient'
+    mem, fl_off, ub_off, code_bytes = _pack_code_memory(gen, pool=pool)
     reprofilable_sites = _collect_reprofilable_sites(gen.graph, made)
     pins, deferred_tuples = _collect_pins(gen.graph, gen.deferred_tuples)
 

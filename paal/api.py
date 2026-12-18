@@ -40,6 +40,14 @@ def get_build_info() -> dict[str, ta.Any]:
     return _rt.get_build_info()
 
 
+def code_arena_stats() -> dict[str, ta.Any]:
+    return _rt.code_arena_stats()
+
+
+def reclaim_code_memory(*, force_poll: bool = True, release_reserve: bool = False) -> dict[str, int]:
+    return _rt.reclaim_code_memory(force_poll=force_poll, release_reserve=release_reserve)
+
+
 def get_code_state(obj: ta.Any) -> dict[str, ta.Any]:
     return _rt.get_code_state(_as_code(obj))
 
@@ -108,6 +116,7 @@ DEFAULT_COMPILE_WORKERS = 0
 DEFAULT_SELF_THRESHOLD = 1000
 DEFAULT_SELF_INTERLEAVE = 0
 DEFAULT_SELF_MAX_BYTECODE = 4096
+DEFAULT_MAX_CODE_BYTES = 0
 
 
 def _self_accel_prefixes() -> tuple[str, ...]:
@@ -138,6 +147,10 @@ def install(
         self_threshold: int = DEFAULT_SELF_THRESHOLD,
         self_interleave: int = DEFAULT_SELF_INTERLEAVE,
         self_max_bytecode: int = DEFAULT_SELF_MAX_BYTECODE,
+        max_code_bytes: int = DEFAULT_MAX_CODE_BYTES,
+        code_high_watermark_bytes: int = 0,
+        code_low_watermark_bytes: int = 0,
+        code_evict_idle_s: float = 0.0,
 ) -> None:
     # call_stats=True counts every native call in get_code_state()['native_calls'] (tests use it to prove code ran
     # native). Off by default: a per-call store to shared state costs scaling under free threading.
@@ -160,6 +173,11 @@ def install(
         raise ValueError('self_accel=True is not supported with hookless=True')
     if self_max_bytecode < 0:
         raise ValueError('self_max_bytecode must be >= 0')
+    if max_code_bytes < 0 or code_high_watermark_bytes < 0 or code_low_watermark_bytes < 0:
+        raise ValueError('code cache budget byte parameters must be >= 0')
+    if code_evict_idle_s < 0:
+        raise ValueError('code_evict_idle_s must be >= 0')
+    evict_idle_ns = int(code_evict_idle_s * 1_000_000_000)
     # direct_entries=True (docs/80; engine='hir'): a compiled function gets an entry of its own that a compiled
     # caller calls with the call's window - the callee makes its frame, where the runtime made it and asked its eight
     # questions first. Not with call_stats, which counts every call.
@@ -213,6 +231,10 @@ def install(
                     fresh=fresh,
                     hookless=True,
                     monitoring_disable=sys.monitoring.DISABLE,
+                    max_code_bytes=max_code_bytes,
+                    high_watermark_bytes=code_high_watermark_bytes,
+                    low_watermark_bytes=code_low_watermark_bytes,
+                    evict_idle_ns=evict_idle_ns,
                 )
                 if _rt.entry_mode() != 'vectorcall':
                     raise RuntimeError(
@@ -233,6 +255,10 @@ def install(
                     self_prefixes=_self_accel_prefixes() if self_accel else None,
                     self_interleave=self_interleave if self_accel else 0,
                     self_max_bytecode=self_max_bytecode,
+                    max_code_bytes=max_code_bytes,
+                    high_watermark_bytes=code_high_watermark_bytes,
+                    low_watermark_bytes=code_low_watermark_bytes,
+                    evict_idle_ns=evict_idle_ns,
                 )
                 if _rt.entry_mode() != 'hook':
                     raise RuntimeError(
@@ -257,6 +283,7 @@ def install_from_config(cfg: Config) -> None:
         threshold=cfg.threshold if cfg.threshold is not None else DEFAULT_THRESHOLD,
         compile_workers=cfg.compile_workers if cfg.compile_workers is not None else DEFAULT_COMPILE_WORKERS,
         self_accel=bool(cfg.self_accel),
+        max_code_bytes=cfg.max_code_bytes if cfg.max_code_bytes is not None else DEFAULT_MAX_CODE_BYTES,
     )
 
 

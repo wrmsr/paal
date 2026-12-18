@@ -65,6 +65,8 @@ from ..ir.ops import BackEdge
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxInt
 from ..ir.ops import BytesConcat
+from ..ir.ops import CallBound
+from ..ir.ops import CallKnown
 from ..ir.ops import Const
 from ..ir.ops import ConstInt
 from ..ir.ops import FloatBinary
@@ -359,6 +361,8 @@ class Lowerer(Emitter):
         self._entry_ivers: Temp | None = None
         # a word where the runtime leaves what a SEND came back with (lower(), where the graph has one)
         self._send_home: Temp | None = None
+        self._tcs_home: Temp | None = None
+        self._tcs_val: Temp | None = None
         self._array_lock_buf: Temp | None = None
         self._array_lock_count: int = 0
         self._array_cache_buf: Temp | None = None
@@ -694,6 +698,10 @@ class Lowerer(Emitter):
     @property
     def tid(self) -> MirValue:
         return self._b.tid
+
+    @property
+    def thread_code_state(self) -> MirValue:
+        return check.not_none(self._tcs_val)
 
     @property
     def arch(self) -> str:
@@ -2443,6 +2451,18 @@ class Lowerer(Emitter):
             self._resumed_home = b.alloc8(8)
             b.store(MirConst(0), self._resumed_home, ty=Ty.L)
 
+        if self._fl is None and any(
+            (isinstance(op, CallKnown) and (op.await_coro or (op.unboxed_sig and op.rep is Rep.INT) or (
+                self._direct_entries and op.exact and not op.is_generator and op.self_known and not op.observed
+            ))) or
+            (isinstance(op, CallBound) and ((op.unboxed_sig and op.rep is Rep.INT) or (
+                self._direct_entries and not op.ctor and not op.observed
+            )))
+            for block in order
+            for op in block.ops
+        ):
+            self._tcs_home = b.alloc8(8)
+
     def _emit_entry_guards_and_arrays(self) -> None:
         b = self._b
         if self._fl is not None:
@@ -2482,6 +2502,42 @@ class Lowerer(Emitter):
                     self._hand_over(self._graph.decoded.instrs[0])
 
                 b.block(deps_ok)
+
+            if self._tcs_home is not None:
+                # Resolve `ThreadCodeState *` ONCE in the framed entry block so framed->frameless call sites inside
+                # hot loops stay branch-free and call-free (Design A frameless tracking).
+                tcs_fast, tcs_chk, tcs_hit, tcs_slow, tcs_done = (
+                    self._cont(), self._cont(), self._cont(), self._cont(cold=True), self._cont(),
+                )
+                tlbc_idx = b.load(b.add(self._tstate, _LL['tstate_tlbc_index_offset']), ty=Ty.L, op='loadsw')
+                b.jnz(b.cmp('cultl', tlbc_idx, _LL['tcs_fast_slots'], ty=Ty.W), tcs_fast, tcs_slow)
+                b.block(tcs_fast)
+                tcs_cand = b.load(
+                    b.add(b.copy(_LL['tcs_fast_table_addr']), b.mul(tlbc_idx, 8)),
+                    ty=Ty.L,
+                    op='ldarl',
+                )
+                b.jnz(b.cmp('cnel', tcs_cand, 0, ty=Ty.W), tcs_chk, tcs_slow)
+                b.block(tcs_chk)
+                b.jnz(
+                    b.cmp(
+                        'ceql',
+                        b.load(b.add(tcs_cand, _LL['tcs_tstate_offset']), ty=Ty.L, atomic='relaxed'),
+                        self._tstate,
+                        ty=Ty.W,
+                    ),
+                    tcs_hit,
+                    tcs_slow,
+                )
+                b.block(tcs_hit)
+                b.store(tcs_cand, self._tcs_home, ty=Ty.L)
+                b.jmp(tcs_done)
+                b.block(tcs_slow, cold=True)
+                tcs_s = check.not_none(b.call(b.copy(_LL['tcs_get_slow_addr']), [(Ty.L, self._tstate)], ty=Ty.L))
+                b.store(tcs_s, self._tcs_home, ty=Ty.L)
+                b.jmp(tcs_done)
+                b.block(tcs_done)
+                self._tcs_val = b.load(self._tcs_home, ty=Ty.L)
 
         for slot in range(self._array_lock_count):
             b.store(0, self.array_lock_slot(slot), ty=Ty.L)
