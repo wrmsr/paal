@@ -77,7 +77,7 @@ def _fl_list_clear(ctx: FramelessBuiltinCtx, op: CallBuiltin) -> MirValue:
     b = e.b
     rc_clr = check.not_none(b.call(
         e.helper('ll_list_clear_nofin'),
-        [(Ty.L, e.obj(op.args[1])), (Ty.L, e.tid)],
+        [(Ty.L, e.obj(op.args[1])), (Ty.L, e.tstate), (Ty.L, e.tid)],
         ty=Ty.W,
     ))
     clr_ok = e.cont()
@@ -355,7 +355,7 @@ def _fr_list_clear(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
     b = e.b
     rc_clr_f = check.not_none(b.call(
         e.helper('ll_list_clear'),
-        [(Ty.L, e.obj(op.args[1])), (Ty.L, e.tid)],
+        [(Ty.L, e.obj(op.args[1])), (Ty.L, e.tstate), (Ty.L, e.tid)],
         ty=Ty.W,
     ))
     clr_ok_f = e.cont()

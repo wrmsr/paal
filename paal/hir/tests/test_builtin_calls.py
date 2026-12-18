@@ -7,6 +7,7 @@ own function otherwise: called with the frame in order, since an `__instancechec
 error.
 """
 import abc
+import threading
 import types
 import typing as ta
 from unittest import mock
@@ -588,6 +589,12 @@ def test_frameless_list_clear_and_finalizer_bailout() -> None:
     """Layer 6: `list.clear()` lifts to frameless `CallBuiltin list_clear` (`ll_list_clear_nofin`) with safe bailout."""
 
     from ... import _rt  # noqa: PLC0415
+    from ...utils import dataclasses as pdc  # noqa: PLC0415
+
+    @pdc.dataclass(slots=True)
+    @pdc.class_options(no_gc=True, unboxed=True)
+    class Pod:
+        x: int = pdc.field(default=0) | pdc.field_options(unboxed='i32')
 
     def clear_lists(a: list, b: list) -> int:
         n = len(a) + len(b)
@@ -618,13 +625,37 @@ def test_frameless_list_clear_and_finalizer_bailout() -> None:
         assert 'CallBuiltin list_clear ' in g and 'Generic ' not in g, g
         assert _rt.state_frameless_status(_rt.code_state_addr(clear_lists.__code__)) == 1
 
-        # Hot frameless path: zero deopts on empty, builtin, and multi-ref lists.
+        # Hot frameless path: zero deopts on empty, builtin, multi-ref, and POD struct lists (including worker threads
+        # where the POD heap type is owned by the main thread).
         d0 = _rt.get_code_state(clear_lists.__code__)['deopts']
         for _ in range(32):
             xs = [1, 2, ext, 'x']
             ys = [ext, ext]
             assert clear_lists(xs, ys) == 6
             assert xs == [] and ys == []
+            ps = [Pod(1), Pod(2), Pod(3)]
+            qs = [Pod(4)]
+            assert clear_lists(ps, qs) == 4
+            assert ps == [] and qs == []
+
+        w_errs: list[BaseException] = []
+
+        def _clear_pods_worker() -> None:
+            try:
+                for _ in range(32):
+                    ps = [Pod(i) for i in range(6)]
+                    qs = [Pod(99)]
+                    assert clear_lists(ps, qs) == 7
+                    assert ps == [] and qs == []
+            except BaseException as exc:  # noqa: BLE001
+                w_errs.append(exc)
+
+        workers = [threading.Thread(target=_clear_pods_worker) for _ in range(2)]
+        for t in workers:
+            t.start()
+        for t in workers:
+            t.join()
+        assert not w_errs, w_errs[0]
         assert _rt.get_code_state(clear_lists.__code__)['deopts'] == d0
 
         # Cold finalizer bailout including duplicate `[f, f]` (no external ref) must resume cleanly and fire `__del__`.

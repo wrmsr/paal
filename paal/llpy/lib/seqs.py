@@ -16,6 +16,7 @@ from ..compiler import StubRegistry
 from ..layouts import LL
 from ..layouts import LONG
 from ..layouts import OBJ
+from ..layouts import ROTE
 from ..layouts import PyBuffer
 from ..layouts import PyBytes
 from ..layouts import PyDict
@@ -146,6 +147,9 @@ EMPTY_STR_ADDR: int = id('')
 EMPTY_BYTES_ADDR: int = id(b'')
 EMPTY_TUPLE_ADDR: int = id(())
 TPFLAGS_HAVE_GC: int = LL['tpflags_have_gc']
+TPFLAGS_HEAPTYPE: int = ROTE['tpflags_heaptype']
+TSTATE_REFCOUNTS_SIZE_OFF: int = LL['tstate_refcounts_size_offset']
+HEAPTYPE_UNIQUE_ID_OFF: int = LL['heaptype_unique_id_offset']
 
 BYTES_SVAL_OFF: int = LL['bytes_sval_offset']
 PY_SSIZE_T_MAX: int = (1 << 63) - 1
@@ -1610,7 +1614,7 @@ def _is_list_clear_nofin_tp(tp: ptr) -> bool_:
 
 # cpy: Objects/listobject.c:list_clear_impl, Objects/listobject.c:free_list_items
 @mir_fn
-def ll_list_clear_nofin(lst: ptr, tid: u64) -> i32:
+def ll_list_clear_nofin(lst: ptr, tstate: ptr, tid: u64) -> i32:
     """
     Frameless-safe `list.clear()` fast path: returns 0 if `lst` was cleared without executing any Python finalizer,
     or 1 leaving `lst` untouched (with all refcounts restored) if the caller must fall back to `PyList_Clear` / deopt.
@@ -1644,6 +1648,7 @@ def ll_list_clear_nofin(lst: ptr, tid: u64) -> i32:
         return i32(0)
 
     n: i64 = l_obj.ob_size
+    rc_size: u64 = u64(load_i64(tstate, TSTATE_REFCOUNTS_SIZE_OFF))
     has_nofin: i32 = i32(0)
     i: i64 = 0
     while i < n:
@@ -1660,8 +1665,14 @@ def ll_list_clear_nofin(lst: ptr, tid: u64) -> i32:
                     if t.tp_dealloc == STRUCT_DEALLOC_POD_ADDR and t.tp_finalize == NULL:
                         tp_o = PyObj(tp)
                         tp_loc: u32 = tp_o.ob_ref_local
+                        rc_idx: u64 = (
+                            u64(load_i64(tp, HEAPTYPE_UNIQUE_ID_OFF) - 1)
+                            if (t.tp_flags & u64(TPFLAGS_HEAPTYPE)) != u64(0)
+                            else u64(0xFFFFFFFFFFFFFFFF)
+                        )
                         if not (
-                                tp_loc == u32(IMMORTAL_LOCAL)
+                                rc_idx < rc_size
+                                or tp_loc == u32(IMMORTAL_LOCAL)
                                 or (tp_o.ob_tid == tid and u64(tp_loc) > u64(n) and tp_o.ob_ref_shared == 0)
                         ):
                             break
@@ -1715,8 +1726,8 @@ def ll_list_clear_nofin(lst: ptr, tid: u64) -> i32:
 
 # cpy: Objects/listobject.c:PyList_Clear
 @mir_fn
-def ll_list_clear(lst: ptr, tid: u64) -> i32:
-    if likely(ll_list_clear_nofin(lst, tid) == i32(0)):
+def ll_list_clear(lst: ptr, tstate: ptr, tid: u64) -> i32:
+    if likely(ll_list_clear_nofin(lst, tstate, tid) == i32(0)):
         return i32(0)
     return cpy.PyList_Clear(lst)
 

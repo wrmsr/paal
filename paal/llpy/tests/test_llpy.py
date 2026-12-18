@@ -4,6 +4,7 @@ import ctypes as ct
 import math
 import operator
 import sys
+import threading
 import typing as ta
 import weakref
 
@@ -1315,27 +1316,30 @@ def test_ll_list_clear_nofin_edge_cases() -> None:
     def _addr(name: str) -> int:
         return check.not_none(reg.resolve_addr(name, syms))
 
-    clear_nofin = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.c_uint64)(_addr('ll_list_clear_nofin'))
-    clear_full = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.c_uint64)(_addr('ll_list_clear'))
+    clear_nofin = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.c_void_p, ct.c_uint64)(_addr('ll_list_clear_nofin'))
+    clear_full = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.c_void_p, ct.c_uint64)(_addr('ll_list_clear'))
+    ct.pythonapi.PyThreadState_Get.restype = ct.c_void_p
+    tstate = ct.pythonapi.PyThreadState_Get()
+    ob_tid_off = _rt.get_object_layout()['ob_tid_offset']
     # Fetch current thread's `ob_tid` from a freshly allocated local object.
     probe_obj = object()
-    tid = ct.c_uint64.from_address(id(probe_obj) + _rt.get_object_layout()['ob_tid_offset']).value
+    tid = ct.c_uint64.from_address(id(probe_obj) + ob_tid_off).value
 
     # 1. Empty list (`ob_item == NULL`): succeeds immediately with 0.
     empty: list[object] = []
-    assert clear_nofin(empty, tid) == 0
+    assert clear_nofin(empty, tstate, tid) == 0
     assert empty == []
 
     # 2. Builtin nofin elements: succeeds with 0 and clears cleanly.
     builtins_lst: list[object] = [1, 10**12, 3.5, 'hello_' + 'world', b'xyz', bytearray(b'ab'), True, None, range(5)]
-    assert clear_nofin(builtins_lst, tid) == 0
+    assert clear_nofin(builtins_lst, tstate, tid) == 0
     assert builtins_lst == []
 
     # 3. Multi-ref custom objects (held externally, `ob_ref_local >= 2`): succeeds with 0 and decrefs accurately.
     ext_a, ext_b, ext_c = object(), object(), object()
     rc_a, rc_b, rc_c = sys.getrefcount(ext_a), sys.getrefcount(ext_b), sys.getrefcount(ext_c)
     multi = [ext_a, ext_b, ext_c, ext_a]
-    assert clear_nofin(multi, tid) == 0
+    assert clear_nofin(multi, tstate, tid) == 0
     assert multi == []
     assert (sys.getrefcount(ext_a), sys.getrefcount(ext_b), sys.getrefcount(ext_c)) == (rc_a, rc_b, rc_c)
 
@@ -1354,38 +1358,58 @@ def test_ll_list_clear_nofin_edge_cases() -> None:
     x_dup = Tracked(42)
     dup_lst = [ext_a, x_dup, x_dup]
     del x_dup
-    assert clear_nofin(dup_lst, tid) == 1
+    assert clear_nofin(dup_lst, tstate, tid) == 1
     assert len(dup_lst) == 3 and dup_lst[0] is ext_a and dup_lst[1] is dup_lst[2]
     assert del_log == []
     assert sys.getrefcount(ext_a) == rc_a + 1  # tentative decref on index 0 restored!
     # Full `ll_list_clear` falls back to `PyList_Clear`, clearing `dup_lst` and firing `__del__` exactly once.
-    assert clear_full(dup_lst, tid) == 0
+    assert clear_full(dup_lst, tstate, tid) == 0
     assert dup_lst == []
     assert del_log == [42]
     assert sys.getrefcount(ext_a) == rc_a
 
     # 5. Single-ref finalizer object: bails returning 1, list untouched.
     single_lst = [Tracked(7)]
-    assert clear_nofin(single_lst, tid) == 1
+    assert clear_nofin(single_lst, tstate, tid) == 1
     assert len(single_lst) == 1 and del_log == [42]
-    assert clear_full(single_lst, tid) == 0
+    assert clear_full(single_lst, tstate, tid) == 0
     assert single_lst == [] and del_log == [42, 7]
 
     # 6. Self-referential list (`lst.append(lst)`): `ob_ref_local >= 2` -> clears cleanly with 0!
     cyc: list[object] = []
     cyc.append(cyc)
-    assert clear_nofin(cyc, tid) == 0
+    assert clear_nofin(cyc, tstate, tid) == 0
     assert cyc == []
 
-    # 7. POD `@dc.no_gc` struct instances + non-list bailout (`tuple` returns 1).
+    # 7. POD `@dc.no_gc` struct instances on main thread AND foreign worker thread (`tp.ob_tid != worker_tid`,
+    #    exercising per-thread `tstate->refcounts` slot check) + non-list bailout (`tuple` returns 1).
     @pdc.dataclass(slots=True)
     @pdc.class_options(no_gc=True, unboxed=True)
     class Pod:
         x: int = pdc.field(default=0) | pdc.field_options(unboxed='i32')
 
     pod_lst = [Pod(i) for i in range(4)]
-    assert clear_nofin(pod_lst, tid) in (0, 1)
-    if pod_lst:
-        assert clear_full(pod_lst, tid) == 0
+    assert clear_nofin(pod_lst, tstate, tid) == 0
     assert pod_lst == []
-    assert clear_nofin((1, 2, 3), tid) == 1
+
+    worker_err: list[BaseException] = []
+
+    def _worker() -> None:
+        try:
+            w_tstate = ct.pythonapi.PyThreadState_Get()
+            w_probe = object()
+            w_tid = ct.c_uint64.from_address(id(w_probe) + ob_tid_off).value
+            tp_tid = ct.c_uint64.from_address(id(Pod) + ob_tid_off).value
+            assert tp_tid != w_tid
+            w_lst = [Pod(i) for i in range(8)]
+            assert clear_nofin(w_lst, w_tstate, w_tid) == 0
+            assert w_lst == []
+        except BaseException as exc:  # noqa: BLE001
+            worker_err.append(exc)
+
+    th = threading.Thread(target=_worker)
+    th.start()
+    th.join()
+    assert not worker_err, worker_err[0]
+
+    assert clear_nofin((1, 2, 3), tstate, tid) == 1
