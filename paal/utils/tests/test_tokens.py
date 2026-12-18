@@ -36,8 +36,8 @@ def _check_source(text):
         assert t.src == text[t.start:t.end] == s.segment(t)
         pos = t.end
         if t.src:
-            start = starts[t.line - 1]
-            assert start <= t.start < starts[t.line]
+            start = starts[t.line - 1]  # type: ignore
+            assert start <= t.start < starts[t.line]  # type: ignore
             assert t.offset == (t.line, len(text[start:t.start].encode()))
     assert pos == len(text)
 
@@ -168,7 +168,7 @@ def test_dense_lines_for_attribute_comments():
     lines = tks.split_lines_dense(s.tokens)
     assert lines[2] == []
     assert tks.split_lines(s.tokens) == [line for line in lines if line]
-    field = s.tree.body[0].body[-1]
+    field = s.tree.body[0].body[-1]  # type: ignore
     before, current = lines[field.lineno - 2:field.lineno]
     assert [t.src for t in tks.ignore_ws(before, keep={'COMMENT'}, drop_nl=True)] == ['# field']
     assert [t.src for t in current if t.name == 'COMMENT'] == ['# inline']
@@ -183,11 +183,11 @@ def test_filter_and_match_prefix():
     code = tks.ignore_ws_(ts, drop_nl=True)
     pat = [('NAME', None), ('OP', '='), 'ta', (None, '.'), ('NAME', ('TypeVar', 'NewType'))]
     it = iter(code)
-    assert tks.match_toks(it, pat)
+    assert tks.match_toks(it, pat)  # type: ignore
     assert next(it).src == '('
-    assert not tks.match_toks(code, pat, full=True)
-    assert tks.match_toks(code[:5], pat, full=True)
-    assert not tks.match_toks(code[:4], pat)
+    assert not tks.match_toks(code, pat, full=True)  # type: ignore
+    assert tks.match_toks(code[:5], pat, full=True)  # type: ignore
+    assert not tks.match_toks(code[:4], pat)  # type: ignore
     assert not tks.match_toks(code, [('OP', None)])
     assert not tks.match_toks(code, [('NAME', 'U')])
     with pytest.raises(TypeError):
@@ -266,7 +266,7 @@ def test_rfind_string_parts_in_slices():
 def test_rewrite_only_docstring():
     text = 'def f():\r\n\tR"""old\r\n\tpath\\name"""  # old\r\n\treturn "old"'
     s = tks.Source(text)
-    doc = s.tree.body[0].body[0].value
+    doc = s.tree.body[0].body[0].value  # type: ignore
     prefix, quote, body = tks.split_string_literal(s.segment(doc))
     replacement = prefix + quote + body.replace('old', 'new') + quote
     assert s.rewrite([(doc, replacement)]) == text.replace('old', 'new', 1)
@@ -275,7 +275,7 @@ def test_rewrite_only_docstring():
 def test_relative_import_preserves_alias_comments_and_indentation():
     text = 'if ta.TYPE_CHECKING:\r\n    from  root.mod import (\n        Foo as Bar,  # reason\n    )\n'
     s = tks.Source(text)
-    imp = s.tree.body[0].body[0]
+    imp = s.tree.body[0].body[0]  # type: ignore
     ts = tks.ignore_ws_(s.tokens_for(imp), drop_nl=True)
     assert tks.match_toks(ts, ['from', 'root', '.', 'mod', 'import'])
     assert s.rewrite([(s.span(ts[1], ts[3]), '..mod')]) == text.replace('root.mod', '..mod')
@@ -285,16 +285,16 @@ def test_remove_multiline_import_and_rewrite_call():
     s = tks.Source('#!python\nfrom local import (\r\n    api,  # inline\r\n)\r\n\r\nok = api( 1 )  # keep')
     imp, stmt = s.tree.body
     out = s.rewrite([
-        (stmt.value.args[0], '42'),
+        (stmt.value.args[0], '42'),  # type: ignore
         (s.span(imp, whole_lines=True), ''),
-        (stmt.value.func, 'new_api'),
+        (stmt.value.func, 'new_api'),  # type: ignore
     ])
     assert out == '#!python\n\r\nok = new_api( 42 )  # keep'
 
 
 def test_mixed_targets_and_byte_columns():
     s = tks.Source('π = old( "old", old )  # old\r\n')
-    call = s.tree.body[0].value
+    call = s.tree.body[0].value  # type: ignore
     func, = s.tokens_for(call.func)
     assert func.start == 4
     assert func.offset == tks.Offset(1, 5)
@@ -358,14 +358,14 @@ def test_reversed_range():
 
 @pytest.mark.parametrize('text', ['a', 'π', '𐐀'])
 def test_invalid_ast_byte_boundary(text):
-    node = ast.parse('abc').body[0].value
+    node = ast.parse('abc').body[0].value  # type: ignore
     with pytest.raises(ValueError):  # noqa
         tks.Source(text).span(node)
 
 
 def test_reject_bare_tuple_as_target():
     with pytest.raises(TypeError):
-        tks.Source('abc').span((0, 1))
+        tks.Source('abc').span((0, 1))  # type: ignore
 
 
 ##
@@ -385,7 +385,7 @@ def test_rewrite_bytes(encoding, name, eol):
     s = tks.Source.from_bytes(data)
     assert s.rewrite_bytes([]) == data
     assert tks.join_toks(s.tokens).encode(s.encoding) == data
-    assert s.rewrite_bytes([(s.tree.body[0].value.func, 'longer')]) == data.replace(b'old', b'longer')
+    assert s.rewrite_bytes([(s.tree.body[0].value.func, 'longer')]) == data.replace(b'old', b'longer')  # type: ignore
 
 
 def test_encoding_errors():
@@ -395,4 +395,4 @@ def test_encoding_errors():
         tks.Source.from_bytes(b'# coding: utf-7\ns = "+AEE-"')  # Re-encoding would silently change the spelling.
     s = tks.Source.from_bytes(b'# coding: ascii\nx = 1')
     with pytest.raises(UnicodeEncodeError):
-        s.rewrite_bytes([(s.tree.body[0].targets[0], 'π')])
+        s.rewrite_bytes([(s.tree.body[0].targets[0], 'π')])  # type: ignore
