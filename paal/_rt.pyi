@@ -546,3 +546,62 @@ def refresh_st_head(worker_count: int, /) -> bool: ...
 
 
 def set_workers_busy(busy: bool, /) -> None: ...
+
+
+##
+# concurrent gc probes (internal, consumed only by paal.gc)
+
+
+def gc_measure_stw(iters: int = 20, /) -> dict[str, ta.Any]: ...
+
+
+def gc_snapshot(
+        sample_user_type: type | None = None,
+        deque_type: type | None = None,
+        include_cycles: bool = True,
+        max_foreign: int = 20,
+        /,
+) -> dict[str, ta.Any]: ...
+
+
+def gc_bench_pin(
+        root: ta.Any,
+        mode: str,
+        sample_user_type: type | None = None,
+        batch_qsbr: int = 64,
+        /,
+) -> dict[str, int]: ...
+
+
+def gc_inspect_refstate(objs: list[ta.Any], /) -> dict[str, int]: ...
+
+
+def gc_bench_mutator_refops(objs: list[ta.Any], rounds: int, /) -> dict[str, int]: ...
+
+
+def gc_qsbr_stats(stw: bool = False, /) -> dict[str, int]: ...
+
+
+def gc_qsbr_hold(hold_ms: float, /) -> dict[str, int]: ...
+
+
+def gc_symbol_recon() -> dict[str, int]: ...
+
+
+def gc_concurrent_mark(
+        root: ta.Any = None,
+        sample_user_type: type | None = None,
+        deque_type: type | None = None,
+        batch_qsbr: int = 64,
+        verify_stw: bool = False,
+        /,
+) -> dict[str, ta.Any]: ...
+
+
+def gc_collect(
+        sample_user_type: type | None = None,
+        deque_type: type | None = None,
+        batch_qsbr: int = 64,
+        force_visit_objects: bool = False,
+        /,
+) -> dict[str, ta.Any]: ...
