@@ -138,8 +138,9 @@ make check
 
 ## Documentation
 
-- **`docs/00-00-START-HERE--READ-THIS-FIRST-INSTEAD-OF-THE-80-DOCS-BELOW.md`** — Compacted architectural overview and
-  history covering dev logs 00–99; read this first, followed by numbered docs `100+` in `docs/`.
+- **`docs/00-00-START-HERE--READ-THIS-FIRST-INSTEAD-OF-THE-DOCS-BELOW.md`** — Compacted architectural overview and
+  history covering dev logs 00–121; read this first, followed by any newer numbered docs (`122+`) not yet summarized in
+  it.
 - **`DEVELOPING.md`** — Container setup, PGO+LTO interpreter requirement, build/test/soak/benchmarking commands, and
   cross-arch (`arm64` / macOS) workflows.
 - **`CAVEATS.md`** — Known observable differences between `paal` and plain CPython.
