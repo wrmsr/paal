@@ -238,7 +238,13 @@ class Corpus:
         return chosen.case
 
 
-def render_repro_script(case: FuzzCase, mode_name: str, *, summary: str = '') -> str:
+def render_repro_script(
+        case: FuzzCase,
+        mode_name: str,
+        *,
+        summary: str = '',
+        run_forcing: bool = False,
+) -> str:
     """Render a self-contained, directly runnable Python reproducer script for a finding."""
 
     case_json = json.dumps(case.to_dict(), indent=2)
@@ -254,6 +260,7 @@ def render_repro_script(case: FuzzCase, mode_name: str, *, summary: str = '') ->
         f'Run with: ./python <this_file>\n'
         f'"""\n'
     )
+    forcing_kw = ', run_forcing=True' if run_forcing else ''
     body = f"""import json
 import sys
 
@@ -297,7 +304,7 @@ def main() -> int:
         tap = EngineTap(mode)
         tap.install()
         try:
-            got = execute_case(case, tap, expected=ref.phases)
+            got = execute_case(case, tap, expected=ref.phases{forcing_kw})
         finally:
             tap.shutdown()
 
@@ -405,7 +412,12 @@ class FindingStore:
         with open(os.path.join(fdir, 'finding.json'), 'w') as f:
             json.dump(finding.to_dict(), f, indent=2)
         with open(os.path.join(fdir, 'repro.py'), 'w') as f:
-            f.write(render_repro_script(finding.case, finding.mode, summary=finding.summary))
+            f.write(render_repro_script(
+                finding.case,
+                finding.mode,
+                summary=finding.summary,
+                run_forcing=(finding.failure_kind == 'forcing_mismatch'),
+            ))
         if finding.case.source:
             with open(os.path.join(fdir, 'source.py'), 'w') as f:
                 f.write(finding.case.source)
@@ -427,7 +439,12 @@ class FindingStore:
             json.dump(minimized.to_dict(), f, indent=2)
         repro_path = os.path.join(fdir, 'minimized.py')
         with open(repro_path, 'w') as f:
-            f.write(render_repro_script(minimized, mode_name, summary=summary))
+            f.write(render_repro_script(
+                minimized,
+                mode_name,
+                summary=summary,
+                run_forcing=summary.startswith('forced '),
+            ))
         if minimized.source:
             with open(os.path.join(fdir, 'minimized_source.py'), 'w') as f:
                 f.write(minimized.source)

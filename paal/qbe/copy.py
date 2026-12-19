@@ -140,16 +140,34 @@ def usewidthle(fn: Fn, r: Ref, w: int) -> bool:
     return _visit(fn, r, w, _uwl)
 
 
-def _dwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
+_DWL_INF = 1 << 30
+
+
+def _dwl(
+        fn: Fn,
+        r: Ref,
+        w: int,
+        depth: int,
+        active_depth: dict[int, int],
+        pass_w: dict[int, int],
+        fail_w: dict[int, int],
+) -> int:
     if (v := is_con_bits(fn, r)) is not None and bitwidth(v) <= w:
-        return True
+        return _DWL_INF
     if w <= 0:
-        return False
+        return 0
     if rtype(r) != RTMP:
-        return False
-    t = fn.tmp[ref_val(r)]
+        return 0
+    rv = ref_val(r)
+    pw = pass_w.get(rv)
+    if pw is not None and pw <= w:
+        return _DWL_INF
+    fw = fail_w.get(rv)
+    if fw is not None and fw >= w:
+        return 0
+    t = fn.tmp[rv]
     if t.cls not in (KW, KL):
-        return False
+        return 0
     bits = 64 if t.cls == KL else 32
 
     if t.def_ is None:
@@ -163,56 +181,96 @@ def _dwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
         check(p is not None)
         p = nn(p)
         if p.visit and p.visit <= w:
-            return True
-        prev = p.visit
+            return active_depth[rv]
+        prev_visit = p.visit
+        prev_depth = active_depth.get(rv, 0)
+        my_depth = depth + 1
         p.visit = w
-        ok = all(_dwl(fn, p.arg[n], w, seen) for n in range(p.narg))
-        p.visit = prev
-        return ok
+        active_depth[rv] = my_depth
+        min_d = _DWL_INF
+        ok = True
+        for n in range(p.narg):
+            d = _dwl(fn, p.arg[n], w, my_depth, active_depth, pass_w, fail_w)
+            if not d:
+                ok = False
+                break
+            if d < min_d:
+                min_d = d
+        p.visit = prev_visit
+        if prev_depth:
+            active_depth[rv] = prev_depth
+        else:
+            del active_depth[rv]
+        if not ok:
+            if fw is None or w > fw:
+                fail_w[rv] = w
+            return 0
+        if min_d > depth:
+            if pw is None or w < pw:
+                pass_w[rv] = w
+            return _DWL_INF
+        return min_d
 
     i = t.def_
+    res = 0
     if i.op == O.copy:
-        return _dwl(fn, i.arg0, w, seen)
-
-    if i.op in (O.shr, O.sar):
+        res = _dwl(fn, i.arg0, w, depth, active_depth, pass_w, fail_w)
+    elif i.op in (O.shr, O.sar):
+        nw = w
         if (v := is_con_bits(fn, i.arg1)) is not None and 0 < v < bits:
             if i.op == O.shr and w + v >= bits:
-                return True
-
-            if w < bits:
-                if i.op == O.sar:
-                    w = min(bits - 1, w + v)
-                else:
-                    w = min(bits, w + v)
-
-        return _dwl(fn, i.arg0, w, seen)
-
-    if ISCMP[i.op][0]:
-        return w >= 1
-    if i.op == O.loadub:
-        return w >= 8
-    if i.op == O.loaduh:
-        return w >= 16
-    if i.op == O.loaduw:
-        return w >= 32
-    if i.op == O.and_:
-        return _dwl(fn, i.arg0, w, seen) or _dwl(fn, i.arg1, w, seen)
-    if i.op in (O.or_, O.xor):
-        return _dwl(fn, i.arg0, w, seen) and _dwl(fn, i.arg1, w, seen)
-
-    if (e := _EXT_OF[i.op]) is not None:
+                res = _DWL_INF
+            else:
+                if nw < bits:
+                    if i.op == O.sar:
+                        nw = min(bits - 1, nw + v)
+                    else:
+                        nw = min(bits, nw + v)
+                res = _dwl(fn, i.arg0, nw, depth, active_depth, pass_w, fail_w)
+        else:
+            res = _dwl(fn, i.arg0, nw, depth, active_depth, pass_w, fail_w)
+    elif ISCMP[i.op][0]:
+        res = _DWL_INF if w >= 1 else 0
+    elif i.op == O.loadub:
+        res = _DWL_INF if w >= 8 else 0
+    elif i.op == O.loaduh:
+        res = _DWL_INF if w >= 16 else 0
+    elif i.op == O.loaduw:
+        res = _DWL_INF if w >= 32 else 0
+    elif i.op == O.and_:
+        d0 = _dwl(fn, i.arg0, w, depth, active_depth, pass_w, fail_w)
+        if d0:
+            res = d0
+        else:
+            res = _dwl(fn, i.arg1, w, depth, active_depth, pass_w, fail_w)
+    elif i.op in (O.or_, O.xor):
+        d0 = _dwl(fn, i.arg0, w, depth, active_depth, pass_w, fail_w)
+        if d0:
+            d1 = _dwl(fn, i.arg1, w, depth, active_depth, pass_w, fail_w)
+            if d1:
+                res = d0 if d0 < d1 else d1
+    elif (e := _EXT_OF[i.op]) is not None:
         if e.zext and e.usew <= w:
-            return True
-        w = min(w, e.nopw)
-        return _dwl(fn, i.arg0, w, seen)
+            res = _DWL_INF
+        else:
+            nw = min(w, e.nopw)
+            res = _dwl(fn, i.arg0, nw, depth, active_depth, pass_w, fail_w)
 
-    return False
+    if not res:
+        if fw is None or w > fw:
+            fail_w[rv] = w
+        return 0
+    if res > depth:
+        if pw is None or w < pw:
+            pass_w[rv] = w
+        return _DWL_INF
+    return res
 
 
 def defwidthle(fn: Fn, r: Ref, w: int) -> bool:
     """Is the ref narrower than w bits."""
 
-    return _visit(fn, r, w, _dwl)
+    return bool(_dwl(fn, r, w, 0, {}, {}, {}))
 
 
 def _isw1(fn: Fn, r: Ref) -> bool:

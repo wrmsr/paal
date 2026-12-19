@@ -115,7 +115,7 @@ def _activate() -> None:
         return
     mode = os.environ.get('PAAL_PYPERF_MODE', 'inprocess')
     if mode == 'command_child':
-        importlib.import_module('paal.tools.bench_pyperf').activate_command_child()
+        importlib.import_module('paal.tools.bench.bench_pyperf').activate_command_child()
         return
 
     if mode == 'cinderx_command_child':
@@ -163,7 +163,7 @@ def _activate() -> None:
     orig_create_bench = inproc_cls.create_bench
 
     def patched_create_bench(self: ta.Any) -> ta.Any:
-        bp = importlib.import_module('paal.tools.bench_pyperf')
+        bp = importlib.import_module('paal.tools.bench.bench_pyperf')
         return bp.run_inprocess_bench(self, orig_create_bench, cfg)
 
     inproc_cls.create_bench = patched_create_bench

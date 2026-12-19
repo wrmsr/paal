@@ -47,7 +47,16 @@ def _all_profile_names() -> tuple[str, ...]:
 def _cmd_run(args: argparse.Namespace) -> int:
     modes: list[str] = []
     if args.all_modes:
-        modes = ['hir', 'rote', 'hir-hookless', 'hir-nodirect', 'hir-selfaccel']
+        modes = [
+            'hir',
+            'rote',
+            'hir-hookless',
+            'hir-nodirect',
+            'hir-selfaccel',
+            'hir-reclaim',
+            'hir-sync',
+            'hir-gc',
+        ]
     else:
         for raw in args.modes.split(','):
             tok = raw.strip()
@@ -59,6 +68,14 @@ def _cmd_run(args: argparse.Namespace) -> int:
             modes.append('hir-nodirect')
         if args.self_accel and 'hir-selfaccel' not in modes:
             modes.append('hir-selfaccel')
+        if args.reclaim and 'hir-reclaim' not in modes:
+            modes.append('hir-reclaim')
+        if args.sync_debug and 'hir-sync' not in modes:
+            modes.append('hir-sync')
+        if args.concurrent_gc and 'hir-gc' not in modes:
+            modes.append('hir-gc')
+        if args.reclaim_vault and 'hir-reclaim-vault' not in modes:
+            modes.append('hir-reclaim-vault')
 
     profiles = tuple(p.strip() for p in args.profiles.split(',') if p.strip()) if args.profiles else ()
     cfg = RunConfig(
@@ -263,6 +280,10 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument('--hookless', action='store_true', help='add hir-hookless mode')
     r.add_argument('--no-direct', action='store_true', help='add hir-nodirect mode')
     r.add_argument('--self-accel', action='store_true', help='add hir-selfaccel mode')
+    r.add_argument('--reclaim', action='store_true', help='add hir-reclaim mode (reclamation + tight eviction budget)')
+    r.add_argument('--sync-debug', action='store_true', help='add hir-sync mode (DebugConfig(sync=True))')
+    r.add_argument('--concurrent-gc', action='store_true', help='add hir-gc mode (interleaved paal.gc.collect)')
+    r.add_argument('--reclaim-vault', action='store_true', help='add hir-reclaim-vault 2-process mode')
     r.add_argument('--vault', action='store_true', help='add 2-process hir-vault cross-ASLR reload mode')
     r.add_argument('--forcing', action='store_true', help='run Forcing(leave/side) + observed sweep on all HIR cases')
     r.add_argument('--cross-arch', action='store_true', help='also assemble HIR targets for arm64')

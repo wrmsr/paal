@@ -175,6 +175,7 @@ class PeaContext:
         # Per-block exit state and recorded effects (replaced cleanly when a loop body re-iterates).
         self.in_states: dict[Block, VirtualState] = {}
         self.out_states: dict[Block, VirtualState] = {}
+        self.edge_out_states: dict[tuple[Block, Block], VirtualState] = {}
         self.block_folds: dict[Block, list[FoldOp]] = {}
         self.block_mats: dict[Block, list[MatRequest]] = {}
         self.block_snaps: dict[Block, list[SnapshotReq]] = {}
@@ -446,7 +447,33 @@ class PeaContext:
             self._alloc_to_vid[op] = vid
         return vid
 
+    def edge_out_state(self, pred: Block, target: Block) -> VirtualState:
+        """
+        Return the mutable exit state along edge `pred -> target`.
+
+        When `pred` has multiple successors, edge materializations commit into a split `pea_edge` block that dominates
+        only `target`'s incoming arm from `pred` (never sibling successors of `pred`), so isolate edge mutations in a
+        per-edge clone of `out_states[pred]`.
+        """
+
+        if len(pred.successors()) <= 1:
+            return self.out_states[pred]
+        key = (pred, target)
+        st = self.edge_out_states.get(key)
+        if st is None:
+            st = self.out_states[pred].clone()
+            self.edge_out_states[key] = st
+        return st
+
+    def edge_out_state_ro(self, pred: Block, target: Block) -> VirtualState:
+        """Read-only view of exit state along `pred -> target` (preferring any isolated per-edge clone)."""
+
+        return self.edge_out_states.get((pred, target), self.out_states[pred])
+
     def reset_block(self, blk: Block) -> None:
+        if self.edge_out_states:
+            for key in [k for k in self.edge_out_states if k[0] is blk or k[1] is blk]:
+                self.edge_out_states.pop(key, None)
         old_caps = self.block_captures.get(blk)
         if old_caps:
             for c_vid, _, _, _, cap_v in old_caps:

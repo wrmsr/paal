@@ -178,6 +178,7 @@ def _build_bc_cfg(rng: random.Random, seed: int) -> dict[str, ta.Any]:
         AsmInstr('LOAD_FAST', 3),
         AsmInstr('LOAD_SMALL_INT', 1),
         AsmInstr('BINARY_OP', 1),  # fuel & 1
+        AsmInstr('TO_BOOL'),
         AsmInstr('POP_JUMP_IF_FALSE', target='L_B', ext_prefix=_maybe_ext(rng, 0.3)),
         AsmInstr('JUMP_BACKWARD', target='L_A', ext_prefix=_maybe_ext(rng, 0.5)),
     ])

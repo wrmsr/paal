@@ -396,6 +396,7 @@ class GuardUnshadowed(Op):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class Landing:
     """
     Where a read that finds its attribute absent goes on, instead of raising AttributeError: the read stands under

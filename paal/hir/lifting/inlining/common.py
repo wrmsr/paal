@@ -415,7 +415,7 @@ class LifterSnapshot:
     ops_mark: int
     pins_mark: int
     blocks_mark: int
-    taken_mark: set[tuple[types.CodeType, int]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    taken_mark: set[tuple[int, int]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 @dc.dataclass(slots=True)
@@ -428,8 +428,8 @@ class SplitSnapshot:
     ops_mark: int
     pins_mark: int
     blocks_mark: int
-    saved_null_done: tuple[types.CodeType, int] | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
-    saved_taken: set[tuple[types.CodeType, int]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    saved_null_done: tuple[int, int] | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
+    saved_taken: set[tuple[int, int]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     saved_spliced: set[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     saved_held_back: int
 

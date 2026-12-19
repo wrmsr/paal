@@ -370,6 +370,10 @@ def test_scratch_runner_lifecycle_deferred_and_retirement() -> None:
     assert first_tid != main_tid
 
 
+_BUILD_INFO = _rt.get_build_info()
+_SAN = bool(_BUILD_INFO['tsan'] or _BUILD_INFO['asan'])
+
+
 def test_import_paal_spawns_no_background_threads() -> None:
     code = (
         'import threading, paal, paal.clean, paal.runtime, '
@@ -380,7 +384,7 @@ def test_import_paal_spawns_no_background_threads() -> None:
         [sys.executable, '-W', 'ignore', '-c', code],
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=180 if _SAN else 30,
         check=False,
     )
     assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
@@ -829,7 +833,7 @@ def test_zero_scratch_segment_leaks_and_zero_freelist_contamination(mode: str) -
         [sys.executable, '-W', 'ignore', '-c', _LEAK_REGRESSION_DRIVER, mode],
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=540 if _SAN else 180,
         check=False,
     )
     assert res.returncode == 0, (res.returncode, res.stdout[-500:], res.stderr[-2000:])

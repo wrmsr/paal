@@ -230,6 +230,9 @@ void
 release_detached_queues(CodeQueue detached[4]);
 
 bool
+sync_eval_event_pending();
+
+bool
 invoke_sync_callback(PyObject *sync_cb);
 
 bool

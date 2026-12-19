@@ -269,3 +269,43 @@ def get_t2(st: VirtualState, v: Value) -> tuple[VId, Value, Value] | None:
         return None
 
     return vid, r0, r1
+
+
+def escape_folded_args(
+        ctx: PeaStepCtx,
+        op: Op,
+        vals: ta.Sequence[Value],
+        kept_vids: tuple[VId, ...],
+) -> list[Value] | None:
+    """
+    Escape every surviving operand passed into a rewritten op (e.g. `DictLookupTuple2`, `TupleEqual`, `TupleCompare`)
+    while ensuring all `kept_vids` remain virtual. Returns resolved operand values (substituting materialized
+    placeholders for escaped virtual objects) or `None` if folding must bail.
+    """
+
+    st = ctx.st
+    blk = ctx.blk
+    a = ctx.analyzer
+    out: list[Value] = []
+    for v in vals:
+        if v in st.aliases:
+            av = st.aliases[v]
+            if av in kept_vids:
+                return None
+            ctx.stepper._escape_at_op(av, blk, op, st)  # noqa: SLF001
+            ost = st.objects.get(av)
+            if ost is None or ost.kind != 'escaped' or ost.mat_val is None:
+                a.never_virtual_vids.add(av)
+                return None
+            out.append(ost.mat_val)
+        elif v in st.nullables:
+            a.never_virtual_vids.add(st.nullables[v].vid)
+            return None
+        else:
+            out.append(v)
+
+    for kvid in kept_vids:
+        kost = st.objects.get(kvid)
+        if kost is None or kost.kind not in ('virtual', 'half_virtual'):
+            return None
+    return out

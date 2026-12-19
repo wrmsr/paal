@@ -216,7 +216,7 @@ class WorkerHandle:
                 with open(path, errors='replace') as f:
                     txt = f.read()
                 if txt.strip():
-                    parts.append(f'--- {os.path.basename(path)} ---\n{txt[:6000]}')
+                    parts.append(f'--- {os.path.basename(path)} ---\n{txt[:24000]}')
             except OSError:
                 pass
         return '\n'.join(parts)

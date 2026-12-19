@@ -51,6 +51,26 @@ _PROTECTED_FUNC_NAMES: frozenset[str] = frozenset({
 _EDGE_INTS: tuple[int, ...] = (
     0, 1, -1, -5, 255, 256, 1024, 1025, 2147483647, 576460752303423487, 576460752303423488,
 )
+_NON_NULL_TOP_OPS: frozenset[str] = frozenset({
+    'LOAD_FAST',
+    'LOAD_FAST_BORROW',
+    'LOAD_FAST_CHECK',
+    'LOAD_FAST_LOAD_FAST',
+    'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
+    'LOAD_CONST',
+    'LOAD_SMALL_INT',
+    'LOAD_COMMON_CONSTANT',
+    'BINARY_OP',
+    'COMPARE_OP',
+    'UNARY_NEGATIVE',
+    'UNARY_INVERT',
+    'UNARY_NOT',
+    'TO_BOOL',
+    'BUILD_TUPLE',
+    'BUILD_LIST',
+    'BUILD_MAP',
+    'BUILD_SET',
+})
 
 
 ##
@@ -262,12 +282,21 @@ def _mutate_asm_spec(spec: AsmFuncSpec, kind: str, rng: random.Random) -> AsmFun
             if d is None or rng.random() >= 0.18:
                 continue
             gadget: list[AsmItem] = []
+            prev_it = items[idx - 1] if idx > 0 else None
+            top_non_null = isinstance(prev_it, AsmInstr) and prev_it.op in _NON_NULL_TOP_OPS
             if d >= 2 and rng.random() < 0.5:
                 gadget = [AsmInstr('SWAP', 2), AsmInstr('SWAP', 2)]
-            elif d >= 1:
+            elif d >= 1 and top_non_null:
+                # CPython 3.15 `TARGET(COPY)` asserts `!PyStackRef_IsNull(bottom)`, so never COPY `PUSH_NULL` or
+                # `GET_ITER`/`FOR_ITER`'s `index_or_null` slot.
                 gadget = [AsmInstr('COPY', 1), AsmInstr('POP_TOP')]
             else:
-                gadget = [AsmInstr('LOAD_COMMON_CONSTANT', 7), AsmInstr('POP_TOP')]
+                gadget = [
+                    AsmInstr('LOAD_COMMON_CONSTANT', 7),
+                    AsmInstr('COPY', 1),
+                    AsmInstr('POP_TOP'),
+                    AsmInstr('POP_TOP'),
+                ]
             insertions.append((idx, gadget))
         for idx, gadget in reversed(insertions[:6]):
             items[idx:idx] = gadget

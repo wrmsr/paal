@@ -74,7 +74,7 @@ def _build_builtin_ml_maps() -> tuple[dict[int, object], dict[int, int]]:
 
     ml_to_obj: dict[int, object] = {}
     obj_to_ml: dict[int, int] = {}
-    for val in builtins.__dict__.values():
+    for val in dict.copy(builtins.__dict__).values():
         if type(val) is types.BuiltinFunctionType:
             ml = _read_word(id(val) + _OBJ.cfunction_ml_offset)
             if ml:

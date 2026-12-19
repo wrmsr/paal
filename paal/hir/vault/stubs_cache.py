@@ -468,7 +468,7 @@ def _build_ll_stub_part(
     # (which does not exist on Darwin/BSD): any process-specific pointer (`*_ADDR`, heap tables, interned strings,
     # exception classes) is always routed through `$__pt` and NEVER whitelisted as a literal immediate.
     mod_name = fn.__module__
-    for gname, gval in fn.__globals__.items():
+    for gname, gval in dict.copy(fn.__globals__).items():
         if type(gval) is int:
             if gname.endswith('_HASH') or (abs(gval) > 0x10000 and gval not in _KNOWN_SAFE_IMMS):
                 addr_map.setdefault(gval, RuntimeAddrSlot(f'mod_const:{mod_name}:{gname}', tag_or=0))

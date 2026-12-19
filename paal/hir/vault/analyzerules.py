@@ -670,7 +670,7 @@ def _an_call_builtin(ctx: AnalyzeCtx, op: CallBuiltin) -> None:
         import builtins as _bi  # noqa: PLC0415
         import weakref as _wr  # noqa: PLC0415
 
-        for bcand in (*_bi.__dict__.values(), _wr.ref, object.__init__, list.sort, list.clear):
+        for bcand in (*dict.copy(_bi.__dict__).values(), _wr.ref, object.__init__, list.sort, list.clear):
             if id(bcand) == op.func_addr:
                 bobj = bcand
                 break

@@ -92,8 +92,8 @@ def _safe_type_qualname(cls: type) -> str | None:
     return q if type(q) is str else None
 
 
-def _safe_type_dict(cls: type) -> ta.Mapping[str, object]:
-    return ta.cast('ta.Mapping[str, object]', _TYPE_DICT.__get__(cls))
+def _safe_type_dict(cls: type) -> types.MappingProxyType[str, object]:
+    return ta.cast('types.MappingProxyType[str, object]', _TYPE_DICT.__get__(cls))
 
 
 def _safe_type_mro(cls: type) -> tuple[type, ...]:
@@ -202,7 +202,7 @@ def _build_singletons() -> tuple[dict[str, object], dict[int, str]]:
         items.append(('types.UnionType', _UNION_TYPE))
 
     # Common builtins by name.
-    for bname, bval in builtins.__dict__.items():
+    for bname, bval in dict.copy(builtins.__dict__).items():
         if bname.startswith('__') and bname.endswith('__'):
             continue
         if type(bval) in (types.BuiltinFunctionType, type):
@@ -985,13 +985,13 @@ class RefSymbolizer:
             if type(fname) is str:
                 mref = self.hint_dict(gdict)
                 if isinstance(mref, (ModuleDictRef, OwnGlobalsDictRef)):
-                    for v in gdict.values():
+                    for v in dict.copy(gdict).values():
                         if not issubclass(type(v), type):
                             continue
-                        td = _safe_type_dict(ta.cast(type, v))
-                        if fname not in td:
+                        td_snap = _safe_type_dict(ta.cast(type, v)).copy()
+                        if fname not in td_snap:
                             continue
-                        raw = td[fname]
+                        raw = td_snap[fname]
                         for unwrap in ('', 'classmethod', 'staticmethod', 'fget', 'fset', 'cached_property'):
                             try:
                                 if _unwrap_descriptor(raw, unwrap) is fn:
@@ -1022,7 +1022,7 @@ class RefSymbolizer:
 
                 elif issubclass(vtp, type):
                     td = _safe_type_dict(ta.cast(type, val))
-                    for mv in td.values():
+                    for mv in td.copy().values():
                         for unwrap in ('', 'classmethod', 'staticmethod', 'fget', 'fset', 'cached_property'):
                             try:
                                 raw = _unwrap_descriptor(mv, unwrap)
@@ -1106,7 +1106,7 @@ class RefSymbolizer:
         except SymbolizeError:
             return None
 
-        for mname, mval in mmap.items():
+        for mname, mval in dict.copy(mmap).items():
             if mval is obj and type(mname) is str:
                 cand = TypeAttrRef(cls_ref, mname)
                 if self._verify(cand, obj):
@@ -1141,7 +1141,7 @@ class RefSymbolizer:
                             owner_ref = OwnGlobalAttrRef(k, from_builtins=False)
 
                         if owner_ref is not None:
-                            for ak, av in _safe_type_dict(ta.cast(type, v)).items():
+                            for ak, av in _safe_type_dict(ta.cast(type, v)).copy().items():
                                 if type(ak) is str and id(av) not in SINGLETON_BY_ID:
                                     idx.setdefault(id(av), TypeAttrRef(owner_ref, ak))
 
@@ -1157,7 +1157,7 @@ class RefSymbolizer:
 
                                 if issubclass(type(mv), type):
                                     mcls_ref = ModuleAttrRef(mname, mk)
-                                    for ak, av in _safe_type_dict(ta.cast(type, mv)).items():
+                                    for ak, av in _safe_type_dict(ta.cast(type, mv)).copy().items():
                                         if type(ak) is str and id(av) not in SINGLETON_BY_ID:
                                             idx.setdefault(id(av), TypeAttrRef(mcls_ref, ak))
 
@@ -1171,7 +1171,7 @@ class RefSymbolizer:
         if dref is None:
             return None
 
-        for k, v in d.items():
+        for k, v in dict.copy(d).items():
             if v is obj and type(k) is str:
                 if isinstance(dref, ModuleDictRef):
                     cand: ObjRef = ModuleAttrRef(dref.module, k)

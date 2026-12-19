@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import typing as ta
@@ -9,8 +10,10 @@ from .. import CodeReclaimConfig
 from .. import Config
 from .. import DebugConfig
 from .. import InstallConfig
+from .. import _rt
 from .. import api
 from .. import cli
+from ..testing import native_backend
 from ..utils import dataclasses as dc
 from ..utils import debug as debug_utils
 from ..utils import marshal as msh
@@ -19,13 +22,17 @@ from ..utils import marshal as msh
 ##
 
 
+_BUILD_INFO = _rt.get_build_info()
+_SUBPROC_TIMEOUT = 300 if (_BUILD_INFO['tsan'] or _BUILD_INFO['asan']) else 60
+
+
 def _run_py(code: str) -> dict[str, ta.Any]:
     res = subprocess.run(
         [sys.executable, '-c', code],
         capture_output=True,
         text=True,
         check=False,
-        timeout=60,
+        timeout=_SUBPROC_TIMEOUT,
     )
     assert res.returncode == 0, f'rc={res.returncode}\nstdout:\n{res.stdout}\nstderr:\n{res.stderr}'
     return json.loads(res.stdout.strip())
@@ -536,3 +543,91 @@ print(json.dumps({
     assert out['sm_compiled'] is True
     assert out['sm_native'] > 0
     assert out['vals_ok'] is True
+
+
+def test_sync_mode_exits_cleanly_without_explicit_shutdown() -> None:
+    """Process exit under DebugConfig(sync=True) without explicit paal.shutdown() must not trigger _drain_sync."""
+
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+
+    env = dict(os.environ)
+    env.pop('PAAL_CONFIG', None)
+    code = """
+import paal
+paal.install(threshold=1, debug=paal.DebugConfig(sync=True))
+G = 5
+def f(x):
+    return x + G
+for i in range(6):
+    assert f(i) == i + 5
+# Intentionally exit without calling paal.shutdown()
+"""
+    proc = subprocess.run(
+        [sys.executable, '-c', code],
+        capture_output=True,
+        text=True,
+        timeout=_SUBPROC_TIMEOUT,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0, f'rc={proc.returncode}\nstderr:\n{proc.stderr}'
+    assert 'Exception ignored' not in proc.stderr, proc.stderr
+    assert 'Traceback' not in proc.stderr, proc.stderr
+
+
+def test_sync_mode_defers_compile_when_signal_pending() -> None:
+    """
+    DebugConfig(sync=True) must not invoke the inline compiler on a frame entry that already has a pending
+    signal/async exception on tstate->eval_breaker, or the inline compiler consumes SIGINT before the target frame
+    runs (caught by test_generators.SignalAndYieldFromTest.test_raise_and_yield_from).
+    """
+
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+
+    out = _run_py("""
+import json
+import paal
+
+try:
+    import _testcapi
+except ImportError:
+    _testcapi = None
+
+if _testcapi is None or not hasattr(_testcapi, 'raise_SIGINT_then_send_None'):
+    print(json.dumps({'skipped': True}))
+else:
+    def gen1():
+        return (yield from gen2())
+
+    def gen2():
+        try:
+            yield
+        except KeyboardInterrupt:
+            return 'PASSED'
+        else:
+            return 'FAILED'
+
+    paal.install(threshold=2, debug=paal.DebugConfig(sync=True))
+    results = []
+    try:
+        for _ in range(5):
+            g = gen1()
+            g.send(None)
+            try:
+                _testcapi.raise_SIGINT_then_send_None(g)
+            except StopIteration as exc:
+                results.append(exc.value)
+            except BaseException as exc:
+                results.append(f'UNEXPECTED:{type(exc).__name__}')
+    finally:
+        compiled = (paal.is_compiled(gen1), paal.is_compiled(gen2))
+        paal.shutdown()
+
+    print(json.dumps({'skipped': False, 'results': results, 'compiled': list(compiled)}))
+""")
+    if out['skipped']:
+        pytest.skip('_testcapi.raise_SIGINT_then_send_None unavailable')
+    assert out['results'] == ['PASSED'] * 5
+    assert any(out['compiled'])

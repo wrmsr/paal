@@ -103,3 +103,80 @@ export function l $f(l %cond, l %a, l %b) {
     # 32-bit `shr` by 32 masks count mod 32 (= 0), so it does not narrow `%a`.
     assert not qcopy.defwidthle(fn, by_name['sh32'], 1)
     cfg.free_fn(fn)
+
+
+def test_defwidthle_is_linear_on_phi_and_bitwise_dags_and_sound_on_nested_cycles():
+    """
+    `defwidthle` must not blow up exponentially on phi or bitwise (`or`/`xor`) DAGs, and must not cache a
+    speculative cycle-dependent `True` across a sibling branch when the outer cycle phi fails.
+    """
+
+    import io
+
+    from .. import copy as qcopy
+    from .. import parse
+    from .. import ssa
+    from .. import util
+    from ..amd64.targ import t_amd64_sysv
+
+    # 1. 40-stage diamond phi DAG (2^40 paths without memoization) + 32-stage `or` DAG.
+    lines = ['export function l $dag(l %c, l %a) {', '@b0', '    %p0 =l copy %a']
+    for k in range(40):
+        lines.extend([
+            f'    jnz %c, @t{k}, @e{k}',
+            f'@t{k}',
+            f'    %u{k} =l or %p{k}, 1',
+            f'    jmp @j{k}',
+            f'@e{k}',
+            f'    %v{k} =l or %p{k}, 2',
+            f'    jmp @j{k}',
+            f'@j{k}',
+            f'    %p{k + 1} =l phi @t{k} %u{k}, @e{k} %v{k}',
+        ])
+    lines.append('    %d0 =l copy %p40')
+    for k in range(32):
+        lines.append(f'    %d{k + 1} =l or %d{k}, %d{k}')
+    lines.extend(['    ret %d32', '}'])
+    dag_il = '\n'.join(lines) + '\n'
+
+    ctx = util.Context()
+    util.set_target(ctx, t_amd64_sysv())
+    fns: list[Fn] = []
+    parse.parse(ctx, io.StringIO(dag_il), '-', lambda _: None, lambda _: None, fns.append)
+    fn = fns[0]
+    cfg.fill_cfg(fn)
+    ssa.fill_use(fn)
+    by_name = {t.name: TMP(idx) for idx, t in enumerate(fn.tmp) if t.name}
+    assert not qcopy.defwidthle(fn, by_name['d32'], 8)
+    cfg.free_fn(fn)
+
+    # 2. Nested cycle soundness: `p1` (outer) fails on `%wide`, while `p2` (inner) loops back to `p1`.
+    # Sibling `or` branch checks `p2` directly: `p2` must NOT have been cached as True when `p1` failed!
+    cyc_il = """
+export function l $cyc(l %c, l %wide) {
+@start
+    jmp @h1
+@h1
+    %p1 =l phi @start %wide, @b2 %p2
+    jnz %c, @h2, @exit
+@h2
+    %p2 =l phi @h1 %p1, @b2 %p2
+    jnz %c, @b2, @done
+@b2
+    jnz %c, @h1, @h2
+@done
+    %res =l and %p1, %p2
+    ret %res
+@exit
+    ret 0
+}
+"""
+    fns2: list[Fn] = []
+    parse.parse(ctx, io.StringIO(cyc_il), '-', lambda _: None, lambda _: None, fns2.append)
+    fn2 = fns2[0]
+    cfg.fill_cfg(fn2)
+    ssa.fill_use(fn2)
+    by_name2 = {t.name: TMP(idx) for idx, t in enumerate(fn2.tmp) if t.name}
+    assert not qcopy.defwidthle(fn2, by_name2['res'], 8)
+    assert not qcopy.defwidthle(fn2, by_name2['p2'], 8)
+    cfg.free_fn(fn2)

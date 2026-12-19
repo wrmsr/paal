@@ -159,8 +159,11 @@ def drive_to_optimized(
 
     from .api import get_default_engine  # noqa: PLC0415
     from .engines import DEFAULT_ENGINE  # noqa: PLC0415
+    from .runtime import _RUNTIME  # noqa: PLC0415
 
-    return _drive_engine(fn, args, get_default_engine() or DEFAULT_ENGINE, _default_timeout(timeout))
+    raw = _RUNTIME.last_session_engine or get_default_engine() or DEFAULT_ENGINE
+    engine = 'rote' if raw == 'rote' else 'hir'
+    return _drive_engine(fn, args, engine, _default_timeout(timeout))
 
 
 def _drive_engine(
@@ -169,8 +172,13 @@ def _drive_engine(
         engine: str,
         timeout: float,
 ) -> ta.Mapping[str, ta.Any]:
+    from . import _rt  # noqa: PLC0415
     from . import get_compile_failure  # noqa: PLC0415
     from . import get_compiled_metadata  # noqa: PLC0415
+
+    # Keep `_drive_engine` itself interpreted so it never wastes time compiling itself and, in hookless mode,
+    # calling `fn(*args)` goes through CPython's `PY_START` callback so `fn->vectorcall` gets queued for swap.
+    _rt.disable_code(_drive_engine.__code__)
 
     deadline = time.monotonic() + timeout
     rounds = 0
@@ -180,6 +188,8 @@ def _drive_engine(
         refused = engine == 'hir' and get_compile_failure(fn) is not None
         kinds = (engine, 'hir_first') if refused else (engine,)
         if md is not None and md.get('kind') in kinds and rounds >= 3:
+            if _rt.entry_mode() == 'vectorcall' and _rt.pending_swaps() > 0:
+                _rt.swap_vectorcalls()
             return md
         if time.monotonic() > deadline:
             raise AssertionError(f'{getattr(fn, "__name__", fn)} never compiled under the {engine} engine: {md}')
@@ -189,6 +199,8 @@ def _drive_engine(
             except Exception:  # noqa: BLE001, S110
                 pass
         wait_jit_idle(timeout=max(0.1, deadline - time.monotonic()))
+        if _rt.entry_mode() == 'vectorcall' and _rt.pending_swaps() > 0:
+            _rt.swap_vectorcalls()
         if md is not None and md.get('kind') in kinds:
             rounds += 1
 

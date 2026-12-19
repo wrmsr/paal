@@ -28,6 +28,11 @@ from ..testing import wait_jit_idle
 ##
 
 
+_BUILD_INFO = _rt.get_build_info()
+_SAN = bool(_BUILD_INFO['tsan'] or _BUILD_INFO['asan'])
+_WAIT_S = 180.0 if _SAN else 30.0
+
+
 def _require_native() -> None:
     if not native_backend():
         pytest.skip('no native backend for this arch')
@@ -47,14 +52,14 @@ def test_default_code_budget_and_background_reclaim_are_disabled() -> None:
     fn = ns['default_hot']
 
     before = api.code_arena_stats()
-    with jit_session(threshold=2):
+    with jit_session(threshold=2, engine='hir'):
         st = api.code_arena_stats()
         budget = st['budget']
         assert budget['max_code_bytes'] == 0
         assert budget['high_watermark_bytes'] == 0
         assert budget['low_watermark_bytes'] == 0
         assert budget['compile_paused'] is False
-        assert budget['evictions'] == 0
+        assert budget['evictions'] == before['budget']['evictions']
         # Calling sweep_code_cache with budget disabled must be a safe no-op.
         assert _rt.sweep_code_cache(force=True) == []
 
@@ -100,7 +105,7 @@ def test_opt_in_background_reclaim_reaps_automatically() -> None:
 
     api.reclaim_code_memory(force_poll=True)
     before = api.code_arena_stats()
-    with jit_session(threshold=2, reclaim=CodeReclaimConfig(enabled=True)):
+    with jit_session(threshold=2, engine='hir', reclaim=CodeReclaimConfig(enabled=True)):
         md = drive_to_optimized(fn, 20)
         assert md.get('kind') == 'hir'
         assert fn(20) == sum(i * 7 + 3 for i in range(20))
@@ -119,7 +124,7 @@ def test_opt_in_background_reclaim_reaps_automatically() -> None:
         assert after['reclamation']['sweeps'] > before['reclamation']['sweeps']
         assert after['reclamation']['total_reaped'] > before['reclamation']['total_reaped']
         assert after['budget']['max_code_bytes'] == 0
-        assert after['budget']['evictions'] == 0
+        assert after['budget']['evictions'] == before['budget']['evictions']
 
 
 def test_tier_up_reclaims_transient_code_and_metadata() -> None:
@@ -134,7 +139,7 @@ def test_tier_up_reclaims_transient_code_and_metadata() -> None:
         ns,
     )
     fn = ns['hot_sum']
-    with jit_session(threshold=2):
+    with jit_session(threshold=2, engine='hir'):
         before = api.code_arena_stats()
         md = drive_to_optimized(fn, 20)
         assert md.get('kind') == 'hir'
@@ -182,7 +187,7 @@ def test_reclamation_releases_pinned_objects_and_deopt_tables() -> None:
     fn = ns['read_g']
     weak_old = weakref.ref(ns['helper'])
 
-    with jit_session(threshold=2):
+    with jit_session(threshold=2, engine='hir'):
         md1 = drive_to_optimized(fn, 5)
         assert md1.get('kind') == 'hir'
         del md1  # drop test's local ref to v1's metadata so only the runtime's retirement queue holds it
@@ -227,12 +232,12 @@ def test_active_frame_pins_retired_code_until_return_under_poison() -> None:
             '    b = get_bonus()\n'
             '    if ev_in is not None:\n'
             '        ev_in.set()\n'
-            '        ev_go.wait(10.0)\n'
+            f'        ev_go.wait({_WAIT_S})\n'
             '    return x + b\n',
             ns,
         )
         fn = ns['blocking_fn']
-        with jit_session(threshold=2, reclaim=CodeReclaimConfig(enabled=True)):
+        with jit_session(threshold=2, engine='hir', reclaim=CodeReclaimConfig(enabled=True)):
             drive_to_optimized(ns['get_bonus'])
             md1 = drive_to_optimized(fn, None, None, 10)
             assert md1.get('kind') == 'hir'
@@ -249,29 +254,31 @@ def test_active_frame_pins_retired_code_until_return_under_poison() -> None:
 
             t = threading.Thread(target=_runner)
             t.start()
-            assert ev_in.wait(5.0), 'worker thread never entered native blocking_fn v1'
-            # Let worker settle inside C `ev_go.wait` (thread detached -> QSBR passes immediately!).
-            time.sleep(0.05)
+            try:
+                assert ev_in.wait(_WAIT_S), 'worker thread never entered native blocking_fn v1'
+                # Let worker settle inside C `ev_go.wait` (thread detached -> QSBR passes immediately!).
+                time.sleep(0.05)
 
-            # Replace `get_bonus` to invalidate blocking_fn v1's DepSet and compile v2 while v1 is STILL on stack!
-            exec('def get_bonus():\n    return 1000\n', ns)
-            for _ in range(50):
-                assert fn(None, None, 1) == 1001
-                wait_jit_idle()
-                if api.get_code_state(fn)['retired'] >= 2:
-                    break
-            assert api.get_code_state(fn)['retired'] >= 2
+                # Replace `get_bonus` to invalidate blocking_fn v1's DepSet and compile v2 while v1 is STILL on stack!
+                exec('def get_bonus():\n    return 1000\n', ns)
+                for _ in range(50):
+                    assert fn(None, None, 1) == 1001
+                    wait_jit_idle()
+                    if api.get_code_state(fn)['retired'] >= 2:
+                        break
+                assert api.get_code_state(fn)['retired'] >= 2
+                assert t.is_alive(), 'worker thread exited before v2 finished compiling'
 
-            # Multiple aggressive sweeps MUST NOT reap v1 while `t` is inside v1!
-            for _ in range(5):
-                rec = api.reclaim_code_memory(force_poll=True)
-                assert rec['pending'] >= 1, 'v1 was prematurely reaped while active on stack!'
+                # Multiple aggressive sweeps MUST NOT reap v1 while `t` is inside v1!
+                for _ in range(5):
+                    rec = api.reclaim_code_memory(force_poll=True)
+                    assert rec['pending'] >= 1, 'v1 was prematurely reaped while active on stack!'
 
-            reaped_while_active = api.code_arena_stats()['reclamation']['total_reaped']
-
-            # Release v1: if v1 had been freed/poisoned, returning into v1 would SIGTRAP or corrupt!
-            ev_go.set()
-            t.join(timeout=10.0)
+                reaped_while_active = api.code_arena_stats()['reclamation']['total_reaped']
+            finally:
+                # Release v1: if v1 had been freed/poisoned, returning into v1 would SIGTRAP or corrupt!
+                ev_go.set()
+                t.join(timeout=_WAIT_S)
             assert not t.is_alive()
             assert out == [107]
 
@@ -303,7 +310,7 @@ def test_deep_recursion_grows_tcs_slots_under_poison() -> None:
             ns,
         )
         fn = ns['rec_sum']
-        with jit_session(threshold=2):
+        with jit_session(threshold=2, engine='hir'):
             md = drive_to_optimized(fn, 5)
             assert md.get('kind') == 'hir'
             # Recurse 320 levels deep (> 256 inline cap) through direct-entry stubs.
@@ -320,7 +327,7 @@ def test_deep_recursion_grows_tcs_slots_under_poison() -> None:
                 '    if n <= 0:\n'
                 '        if TRIGGER:\n'
                 '            ev_in.set()\n'
-                '            ev_go.wait(10.0)\n'
+                f'            ev_go.wait({_WAIT_S})\n'
                 '        return 0\n'
                 '    return s + rec_wait(n - 1)\n',
                 ns,
@@ -334,21 +341,23 @@ def test_deep_recursion_grows_tcs_slots_under_poison() -> None:
             res_box: list[int] = []
             t = threading.Thread(target=lambda: res_box.append(rw(300)))
             t.start()
-            assert ev_in.wait(5.0)
-            time.sleep(0.05)
+            try:
+                assert ev_in.wait(_WAIT_S)
+                time.sleep(0.05)
 
-            ns['TRIGGER'] = False
-            ns['SCALE'] = 2
-            for _ in range(40):
-                assert rw(3) == 6
-                wait_jit_idle()
-                if api.get_code_state(rw)['retired'] >= 2:
-                    break
-            assert api.get_code_state(rw)['retired'] >= 2
-            assert api.reclaim_code_memory(force_poll=True)['pending'] >= 1
-
-            ev_go.set()
-            t.join(timeout=10.0)
+                ns['TRIGGER'] = False
+                ns['SCALE'] = 2
+                for _ in range(40):
+                    assert rw(3) == 6
+                    wait_jit_idle()
+                    if api.get_code_state(rw)['retired'] >= 2:
+                        break
+                assert api.get_code_state(rw)['retired'] >= 2
+                assert t.is_alive(), 'worker thread exited before rec_wait v2 finished compiling'
+                assert api.reclaim_code_memory(force_poll=True)['pending'] >= 1
+            finally:
+                ev_go.set()
+                t.join(timeout=_WAIT_S)
             assert not t.is_alive()
             assert res_box == [300]
             assert api.reclaim_code_memory(force_poll=True)['pending'] == 0
@@ -486,7 +495,7 @@ def test_stage3_opt_in_eviction_clock_second_chance_and_recompile() -> None:
         exec(src, ns)
         fns.append(ns[f'f_{i}'])
 
-    with jit_session(threshold=2):
+    with jit_session(threshold=2, engine='hir'):
         for fn in fns:
             md = drive_to_optimized(fn, 10)
             assert md.get('kind') == 'hir'
@@ -516,8 +525,8 @@ def test_stage3_opt_in_eviction_clock_second_chance_and_recompile() -> None:
         time.sleep(0.01)
         ev2 = _rt.sweep_code_cache()
         assert len(ev2) > 0, f'expected cold functions to be evicted; stats={api.code_arena_stats()}'
-        assert hot0.__code__ not in ev2
-        assert hot1.__code__ not in ev2
+        assert not any(c is hot0.__code__ for c in ev2)
+        assert not any(c is hot1.__code__ for c in ev2)
         assert api.get_code_state(hot0)['has_code'] is True
         assert api.get_code_state(hot1)['has_code'] is True
 
@@ -549,10 +558,12 @@ def test_stage3_hard_cap_pauses_and_resumes_compilation() -> None:
     cap_b = base_b + 256
     with jit_session(
         threshold=2,
+        engine='hir',
         reclaim=CodeReclaimConfig(
             max_code_bytes=cap_b,
             high_watermark_bytes=base_b + 128,
             low_watermark_bytes=base_b + 64,
+            evict_idle_s=3600.0,
         ),
     ):
         assert api.code_arena_stats()['budget']['max_code_bytes'] == cap_b
@@ -657,10 +668,11 @@ def test_vault_cross_process_reload_with_design_a_and_pools() -> None:
         with open(os.path.join(mod_dir, '_vault_reclaim_mod.py'), 'w', encoding='utf-8') as f:
             f.write(_VAULT_MOD_SRC)
         env = dict(os.environ)
+        vault_timeout = 540 if _SAN else int(180 * max(1.0, float(os.environ.get('A64_PATIENCE', '1'))))
         for phase in ('cold', 'warm'):
             res = subprocess.run(  # noqa: S603
                 [sys.executable, '-W', 'ignore', '-c', _VAULT_SUBPROC, cache_dir, phase, mod_dir],
-                capture_output=True, text=True, timeout=180, check=False, env=env,
+                capture_output=True, text=True, timeout=vault_timeout, check=False, env=env,
             )
             assert res.returncode == 0, (phase, res.returncode, res.stdout, res.stderr[-2000:])
             info = json.loads(res.stdout.strip().splitlines()[-1])

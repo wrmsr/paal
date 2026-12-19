@@ -968,7 +968,7 @@ def collect_module_codes(
             if warm_dataclasses:
                 _try_preseed_dataclass_keys(cls)
             td = type.__dict__['__dict__'].__get__(cls)
-            for val in td.values():
+            for val in td.copy().values():
                 vtp = type(val)
                 if vtp is types.FunctionType:
                     visit_func(val)

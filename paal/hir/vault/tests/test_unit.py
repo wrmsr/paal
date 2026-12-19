@@ -540,3 +540,64 @@ def test_refs_canonical_primitives_and_fallback_priority() -> None:
             )
     finally:
         sys.modules.pop(mod_name, None)
+
+
+def test_seed_hints_and_symbolizer_tolerate_concurrent_dict_mutations() -> None:
+    """
+    Regression test for free-threaded dict-resize races in Vault seeding / symbolization and lifter super-owner lookup
+    (caught by Fuzz Campaign G `hir-vault --threads` at `analyzeseed.py:_seed_class_and_global_hints`).
+    """
+
+    import builtins
+    import sys
+    import threading
+
+    from ...lifting.plans import _super_owner
+    from ..analyzeseed import _seed_class_and_global_hints
+
+    mod_name = '_paal_vault_test_mt_dict_race'
+    mod = types.ModuleType(mod_name)
+    mod.__file__ = '<paal_vault_test_mt_dict_race>'
+
+    class DynCls:
+        def keep(self) -> int:
+            return 1
+
+    DynCls.__module__ = mod_name
+    mod.__dict__['DynCls'] = DynCls
+    mod.__dict__['keep_fn'] = DynCls.keep
+    sys.modules[mod_name] = mod
+
+    stop = threading.Event()
+    errors: list[BaseException] = []
+
+    def mutator() -> None:
+        i = 0
+        try:
+            while not stop.is_set():
+                mod.__dict__[f'g_{i % 64}'] = i
+                mod.__dict__.pop(f'g_{(i - 16) % 64}', None)
+                setattr(DynCls, f'a_{i % 64}', i)
+                if hasattr(DynCls, f'a_{(i - 16) % 64}'):
+                    delattr(DynCls, f'a_{(i - 16) % 64}')
+                i += 1
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    t = threading.Thread(target=mutator)
+    t.start()
+    try:
+        bdict = builtins.__dict__
+        code = DynCls.keep.__code__
+        for _ in range(150):
+            sym = RefSymbolizer(code, own_globals=mod.__dict__, own_builtins=bdict)
+            _seed_class_and_global_hints((DynCls,), mod.__dict__, (code,), sym)
+            sym._find_in_dict(mod.__dict__, DynCls.keep)  # noqa: SLF001
+            sym._symbolize_code(code)  # noqa: SLF001
+            assert _super_owner(DynCls, code, None) is DynCls
+    finally:
+        stop.set()
+        t.join(timeout=10.0)
+        sys.modules.pop(mod_name, None)
+
+    assert not errors, errors

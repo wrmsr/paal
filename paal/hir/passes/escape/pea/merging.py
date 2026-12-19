@@ -544,7 +544,7 @@ def merge_predecessors(
     """Merge abstract states from `live_preds` into a unified `VirtualState` at `blk`."""
 
     merged = VirtualState()
-    pred_states = [ana.out_states[p] for p in live_preds]
+    pred_states = [ana.edge_out_state(p, blk) for p in live_preds]
 
     for ps in pred_states:
         merged.slot_has_real.update(ps.slot_has_real)

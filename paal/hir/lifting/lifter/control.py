@@ -356,7 +356,10 @@ class ControlLifter:
             ctx.materialize_stack()
             ctx.emit(BackEdge(instr=last, state=ctx.frame_state(last)))
             if ctx.observed:
-                ctx.forget()
+                # `BackEdge` uses `call_out_aside` on its cold periodic path and does not sync operand stack slots on
+                # its fast path; forget locals/types (which a signal handler could mutate via `f_locals`) while keeping
+                # the live SSA operand stack intact.
+                ctx.forget(keep_stack=True)
 
         return Jump(
             target=self._joins.edge(ctx.cur, block.successors[0], ctx.state, two_way=False),

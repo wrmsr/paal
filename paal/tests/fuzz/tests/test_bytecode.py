@@ -185,3 +185,68 @@ def test_malformed_bytecode_fails_closed():
         code = build_malformed_code(case.bytecode_spec)
         err = check_malformed_code(code)
         assert err is None, (seed, case.bytecode_spec.get('variant'), err)
+
+
+def test_get_code_bytes_survives_raw_instrumented_and_executor_opcodes():
+    """
+    Regression: `paal/_rt/layout.cc:safe_base_code_unit` must not dereference NULL `_co_monitoring`/`co_executors` or
+    trip CPython `--with-assertions` `assert(inst.op.code < MIN_SPECIALIZED_OPCODE)` when reading malformed `CodeType`
+    objects containing raw instrumented, `ENTER_EXECUTOR`, `TRACE_RECORD`, or unused specialized opcode bytes.
+    """
+
+    def _base() -> int:
+        return 1
+
+    for raw_op in (225, 233, 237, 253, 254, 255):
+        code = _base.__code__.replace(co_code=bytes([raw_op, 0]))
+        err = check_malformed_code(code)
+        assert err is None, (raw_op, err)
+
+
+def test_observed_back_edge_preserves_operand_stack_across_jump_backward():
+    """
+    Regression (fuzz Campaign F `hir_forcing_mismatch_209954c7a721`): `BackEdge` uses `call_out_aside` on its cold
+    periodic path and does not spill operand stack slots to the frame on its fast path. Under `observed=True`,
+    `term_jump` must forget locals/types (`keep_stack=True`) without emitting `LoadStack` reads after `BackEdge`.
+    """
+
+    from ....hir.testing import check as hir_check  # noqa: PLC0415
+
+    spec = AsmFuncSpec(
+        name='stack_back_edge',
+        argnames=('a', 'b', 'n'),
+        varnames=('a', 'b', 'n'),
+        consts=(0, 1, 2, 3),
+        names=(),
+        items=(
+            AsmInstr('RESUME', 0),
+            AsmInstr('LOAD_FAST', 0),
+            AsmInstr('LOAD_SMALL_INT', 3),
+            AsmInstr('BINARY_OP', 0),
+            AsmInstr('LOAD_FAST', 1),
+            AsmInstr('LOAD_SMALL_INT', 4),
+            AsmInstr('BINARY_OP', 0),
+            AsmInstr('LOAD_FAST', 0),
+            AsmInstr('LOAD_SMALL_INT', 5),
+            AsmInstr('BINARY_OP', 0),
+            AsmLabel('L_LOOP'),
+            AsmInstr('LOAD_FAST', 2),
+            AsmInstr('LOAD_SMALL_INT', 0),
+            AsmInstr('COMPARE_OP', 148),  # >
+            AsmInstr('TO_BOOL'),
+            AsmInstr('POP_JUMP_IF_FALSE', target='L_END'),
+            AsmInstr('LOAD_FAST', 2),
+            AsmInstr('LOAD_SMALL_INT', 1),
+            AsmInstr('BINARY_OP', 10),  # -
+            AsmInstr('STORE_FAST', 2),
+            AsmInstr('LOAD_FAST', 1),
+            AsmInstr('BINARY_OP', 0),  # top += b
+            AsmInstr('SWAP', 3),       # rotate operand stack before JUMP_BACKWARD!
+            AsmInstr('JUMP_BACKWARD', target='L_LOOP'),
+            AsmLabel('L_END'),
+            AsmInstr('BUILD_TUPLE', 3),
+            AsmInstr('RETURN_VALUE'),
+        ),
+    )
+    fn = types.FunctionType(assemble_function(spec, verify=True), {})
+    hir_check(fn, [(3, 5, 6), (7, 2, 5)], [(0, 1, 0), (10, -3, 9), (10**20, 7, 4)])

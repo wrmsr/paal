@@ -40,6 +40,8 @@ def run_module_chaos(
         n_threads: int = 4,
         duration_s: float = 0.4,
         disable_chaos_thread: ta.Callable[[], None] | None = None,
+        reclaim_fn: ta.Callable[[], None] | None = None,
+        concurrent_gc_fn: ta.Callable[[bool], str | None] | None = None,
 ) -> str | None:
     """
     Exercise `mod` concurrently under `n_threads` worker threads + 1 chaos perturbation thread for `duration_s`.
@@ -100,8 +102,17 @@ def run_module_chaos(
                     except ValueError:
                         owns_tool = False
                 elif r < 0.45:
-                    gc.collect(0)
-                elif r < 0.65 and callable(mutate_state) and mutate_phases > 0:
+                    if concurrent_gc_fn is not None and rng.random() < 0.7:
+                        gc_err = concurrent_gc_fn(rng.random() < 0.35)
+                        if gc_err is not None:
+                            with err_lock:
+                                if len(unexpected) < 8:
+                                    unexpected.append(f'chaos-gc: {gc_err}')
+                    else:
+                        gc.collect(0)
+                elif r < 0.55 and reclaim_fn is not None:
+                    reclaim_fn()
+                elif r < 0.70 and callable(mutate_state) and mutate_phases > 0:
                     try:
                         mutate_state(rng.randrange(mutate_phases))
                     except _EXPECTED_RACY_EXCS:

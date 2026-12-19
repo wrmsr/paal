@@ -17,6 +17,7 @@
 #include "registry.hh"
 #include "rt.hh"
 
+#include "internal/pycore_ceval.h"
 #include "internal/pycore_lock.h"
 #include "internal/pycore_runtime_structs.h"
 
@@ -961,6 +962,18 @@ release_detached_queues(CodeQueue detached[4])
 // frame be abandoned unrun: it owns its arguments). And the exception state is left as it was found - a frame being
 // resumed by gen.throw() arrives with its exception set, which a MemoryError raised here would have replaced.
 bool
+sync_eval_event_pending()
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (tstate == nullptr) {
+        return false;
+    }
+    constexpr uintptr_t defer_mask = _PY_SIGNALS_PENDING_BIT | _PY_ASYNC_EXCEPTION_BIT;
+    return (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & defer_mask) != 0;
+}
+
+
+bool
 invoke_sync_callback(PyObject *sync_cb)
 {
     if (sync_cb == nullptr || tls_disabled) {
@@ -991,7 +1004,7 @@ invoke_sync_callback(PyObject *sync_cb)
 bool
 drain_sync_pending(RtState *state)
 {
-    if (_Py_atomic_load_int_acquire(&state->sync_pending) == 0 || tls_disabled) {
+    if (_Py_atomic_load_int_acquire(&state->sync_pending) == 0 || tls_disabled || sync_eval_event_pending()) {
         return true;
     }
 
@@ -1059,7 +1072,7 @@ enqueue_claimed(
                 cs_detach_for_recompile_locked(code_state, for_storm);
             }
             if (rc == 0 && state->sync_callback != nullptr) {
-                if (allow_sync && !tls_disabled) {
+                if (allow_sync && !tls_disabled && !sync_eval_event_pending()) {
                     sync_cb = Py_NewRef(state->sync_callback);
                 }
                 else {

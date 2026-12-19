@@ -3666,3 +3666,188 @@ def test_pea_owned_capture_live_across_resuming_spliced_leave() -> None:
             assert sys.getrefcount(out_hot.inner) == 3
             s.clear()
             assert sys.getrefcount(out_hot.inner) == 2
+
+
+class _DefaultBox:
+    __slots__ = ('tag', 'val')
+
+    def __init__(self, tag: str, val: int) -> None:
+        self.tag = tag
+        self.val = val
+
+
+def test_pea_critical_edge_mat_does_not_leak_to_sibling_branch() -> None:
+    """
+    Regression (html5lib HTMLTokenizer.consumeEntity): an edge materialization on a critical edge `b4 -> pea_edge ->
+    loop_hdr` must isolate its mutated state from `out_states[b4]` so sibling successor `b4 -> b5` does not inherit a
+    `mat_val` defined in the non-dominating `pea_edge` block.
+    """
+
+    class _Stream:
+        def __init__(self, chars: list[str]) -> None:
+            self._chars = chars
+            self._i = 0
+
+        def char(self) -> str:
+            if self._i >= len(self._chars):
+                return ''
+            c = self._chars[self._i]
+            self._i += 1
+            return c
+
+    def consume_like(stream: _Stream, flag: bool) -> str:
+        c = stream.char()
+        if not c:
+            return ''
+        buf = [c]
+        if buf[-1] == '#':
+            is_hex = False
+            buf.append(stream.char())
+            if buf[-1] in ('x', 'X'):
+                is_hex = True
+            return ('hex:' if is_hex else 'dec:') + ''.join(buf)
+        else:
+            while buf[-1] != '' and len(buf) < 4:
+                nxt = stream.char()
+                if nxt == ';':
+                    break
+                buf.append(nxt)
+                if flag and len(buf) == 3:
+                    return 'early:' + ''.join(buf)
+            return 'named:' + ''.join(buf)
+
+    check(
+        consume_like,
+        [
+            lambda: (_Stream(['#', 'x', 'a']), False),
+            lambda: (_Stream(['#', '1', '2']), False),
+            lambda: (_Stream(['a', 'm', 'p', ';']), False),
+            lambda: (_Stream(['l', 't', ';']), True),
+        ],
+        [
+            lambda: (_Stream([]), False),
+            lambda: (_Stream(['a', 'b', 'c', 'd']), True),
+        ],
+    )
+
+
+def test_pea_tuple2_lookup_and_compare_escape_virtual_operands() -> None:
+    """
+    Regression (sphinx Config.__getattr__ / get_translation.<locals>.gettext): PEA's `tuple2_dict`, `tuple2_eq`, and
+    `tuple2_cmp` folds must escape surviving operands (e.g. a virtual default object `d.get((k0, k1), DefaultBox())`,
+    virtual dict, or comparison rhs) and resolve them to materialized placeholders rather than referencing deleted ops.
+    """
+
+    cache: dict[tuple[str, str], _DefaultBox] = {
+        ('en', 'core'): _DefaultBox('hit', 42),
+    }
+
+    def get_with_virtual_default(a: str, b: str, n: int) -> tuple[str, int]:
+        obj = cache.get((a, b), _DefaultBox('miss', n + 1))
+        return obj.tag, obj.val
+
+    def lookup_on_virtual_dict(k0: str, k1: str, hit: bool) -> tuple[bool, int]:
+        d: dict[tuple[str, str], int] = {('x', 'y'): 7}
+        if hit:
+            return (k0, k1) in d, d[(k0, k1)]
+        return (k0, k1) in d, d.get((k0, k1), 99)
+
+    def compare_with_virtual_other(a: int, b: int, c: int) -> tuple[bool, bool]:
+        other = (a, b, c)
+        eq = (a, b) == other
+        lt = (a, b) < other
+        return eq, lt
+
+    check(
+        get_with_virtual_default,
+        [('en', 'core', 1), ('fr', 'core', 5), ('en', 'core', 9), ('de', 'ext', 11)],
+        [('jp', 'misc', 0)],
+    )
+    check(
+        lookup_on_virtual_dict,
+        [('x', 'y', True), ('x', 'z', False), ('x', 'y', False)],
+        [('a', 'b', False)],
+    )
+    check(
+        compare_with_virtual_other,
+        [(1, 2, 3), (2, 1, 0), (1, 2, 0)],
+        [(0, 0, 0)],
+    )
+
+
+def test_pea_aborted_resumed_cut_cascades_non_dominating_mat() -> None:
+    """
+    Regression (fuzz Campaign A `mut:ast(wrap_return_list)`): when a speculative `ResumedCut` for a spliced callee's
+    return tuple is aborted in `finalize.py`, its hot block no longer dominates `b_join`, so any outer virtual
+    container holding a hot-arm SSA value must cascade-abort rather than emitting a non-dominating `BuildTuple`.
+    """
+
+    def make_pair(a: int, b: int) -> tuple[int, int, tuple[bool, bool]]:
+        t = (a < b, a == b)
+        return (a + 1, b + 2, t)
+
+    def caller_wrap(n: int) -> tuple[int, tuple[int, int, tuple[bool, bool]], int]:
+        r = make_pair(n, n + 1)
+        return [(n, r, n * 2), 0][0]  # type: ignore[return-value]
+
+    check(
+        caller_wrap,
+        [(0,), (1,), (2,), (5,)],
+        [(-3,), (100,)],
+    )
+
+
+def test_pea_virtual_arg_exposed_across_non_cut_resumed_not_clobbered() -> None:
+    """
+    Regression (fuzz Campaign A `hir_mismatch_8c6eb4f032b1`): a pre-existing virtual mutable object passed into a
+    spliced callee whose cold/guard exit resumes at a non-cut `Resumed` block must abort virtualization if used
+    after `Resumed`; otherwise the resumed Python callee can mutate the materialized object (e.g. via a cold branch
+    or guard-miss fallback) and native code after `Resumed` would silently clobber it with the stale virtual state.
+    """
+
+    class _Cell:
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+    class _AltCell:
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+    def maybe_append(obj: ta.Any, bag: list[int]) -> int:
+        v = obj.x
+        if v == 99:
+            bag.append(v)
+        return v
+
+    def direct_arg(obj: ta.Any) -> tuple[int, list[int]]:
+        bag: list[int] = []
+        r = maybe_append(obj, bag)
+        return r, bag
+
+    def nested_arg(obj: ta.Any) -> tuple[int, list[int]]:
+        bag: list[int] = []
+        wrap = [bag]
+        r = maybe_append(obj, wrap[0])
+        return r, bag
+
+    def loop_carried_arg(objs: list[ta.Any]) -> list[int]:
+        bag: list[int] = []
+        for obj in objs:
+            maybe_append(obj, bag)
+        return bag
+
+    check(
+        direct_arg,
+        [(_Cell(1),), (_Cell(2),), (_Cell(3),)],
+        [(_Cell(99),), (_AltCell(99),), (_AltCell(5),)],
+    )
+    check(
+        nested_arg,
+        [(_Cell(1),), (_Cell(2),), (_Cell(3),)],
+        [(_Cell(99),), (_AltCell(99),), (_AltCell(5),)],
+    )
+    check(
+        loop_carried_arg,
+        [([_Cell(1), _Cell(2)],), ([_Cell(3), _Cell(4)],)],
+        [([_Cell(1), _AltCell(99), _Cell(2)],), ([_Cell(99)],)],
+    )

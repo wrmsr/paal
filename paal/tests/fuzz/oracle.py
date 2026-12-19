@@ -464,6 +464,19 @@ def execute_case(
                         tap.wait_targets_or_idle(primary_targets, timeout=15.0)
                         if rnd >= 1 and all(tap.is_target_settled(t) for t in primary_targets):
                             break
+                if tap.mode.reclaim_code:
+                    tap.trigger_reclaim(force_evict=False)
+                if tap.mode.concurrent_gc:
+                    gc_err = tap.trigger_concurrent_gc(force_visit_objects=False)
+                    if gc_err is not None:
+                        return EngineResult(
+                            case_id=case.case_id,
+                            mode=tap.mode.name,
+                            ok=False,
+                            failure_kind='gc_error',
+                            failure_detail=gc_err,
+                            elapsed_ms=(time.monotonic() - started) * 1000.0,
+                        )
 
             # Phase 2: Steady-state typical outcomes.
             typical_out = _run_all_steps(run_typical, typical_steps, tap=tap)
@@ -480,6 +493,19 @@ def execute_case(
                     finally:
                         tap.set_thread_disabled(True)
                     tap.wait_targets_or_idle(primary_targets, timeout=10.0)
+                    if tap.mode.reclaim_code:
+                        tap.trigger_reclaim(force_evict=True)
+                    if tap.mode.concurrent_gc:
+                        gc_err = tap.trigger_concurrent_gc(force_visit_objects=True)
+                        if gc_err is not None:
+                            return EngineResult(
+                                case_id=case.case_id,
+                                mode=tap.mode.name,
+                                ok=False,
+                                failure_kind='gc_error',
+                                failure_detail=gc_err,
+                                elapsed_ms=(time.monotonic() - started) * 1000.0,
+                            )
                 post_adv_out = _run_all_steps(run_typical, typical_steps, tap=tap)
             else:
                 adv_out = ()
@@ -525,6 +551,33 @@ def execute_case(
                 refcount_deltas=rc_deltas,
                 weakrefs_alive=wr_alive,
             )
+
+            if tap.is_jit and tap.mode.reclaim_code:
+                tap.trigger_reclaim(force_evict=True)
+            if tap.is_jit and tap.mode.concurrent_gc:
+                gc_err = tap.trigger_concurrent_gc(force_visit_objects=False)
+                if gc_err is not None:
+                    return EngineResult(
+                        case_id=case.case_id,
+                        mode=tap.mode.name,
+                        ok=False,
+                        failure_kind='gc_error',
+                        failure_detail=gc_err,
+                        phases=phases,
+                        elapsed_ms=(time.monotonic() - started) * 1000.0,
+                    )
+
+            repr_err = tap.check_compact_reprs(primary_targets)
+            if repr_err is not None:
+                return EngineResult(
+                    case_id=case.case_id,
+                    mode=tap.mode.name,
+                    ok=False,
+                    failure_kind='repr_error',
+                    failure_detail=repr_err,
+                    phases=phases,
+                    elapsed_ms=(time.monotonic() - started) * 1000.0,
+                )
 
             # Check internal engine errors before differential comparison.
             if tap.is_jit:
@@ -639,6 +692,16 @@ def execute_case(
                     mod,
                     seed=case.seed,
                     disable_chaos_thread=lambda: tap.set_thread_disabled(True),
+                    reclaim_fn=(
+                        (lambda: tap.trigger_reclaim(force_evict=True))
+                        if tap.mode.reclaim_code
+                        else None
+                    ),
+                    concurrent_gc_fn=(
+                        (lambda fvo: tap.trigger_concurrent_gc(force_visit_objects=fvo))
+                        if tap.mode.concurrent_gc
+                        else None
+                    ),
                 )
                 if ch_err is not None:
                     return EngineResult(

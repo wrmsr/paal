@@ -235,6 +235,13 @@ KNOWN: ta.Mapping[str, str] = frozendict({
         for cls in ('DisTests', 'DisWithFileTests')
     },
     **{
+        f'{meth} (test.test_dis.{cls}.{meth})':
+            'asserts RESUME_CHECK in dis(fn, adaptive=True): under --hookless, sys.monitoring instruments entry '
+            'opcodes as INSTRUMENTED_RESUME'
+        for cls in ('DisTests', 'DisWithFileTests')
+        for meth in ('test_call_specialize', 'test_load_attr_specialize', 'test_super_instructions')
+    },
+    **{
         f'test_reentrancy (test.test_queue.{cls}.test_reentrancy)':
             'its __del__ and its loop each take the next number and put it, and it expects them out in order: a '
             'collection on the compile thread runs the __del__ beside the loop (CAVEATS.md; x/finalizerthread.py: '
@@ -265,6 +272,10 @@ class Settings(ta.NamedTuple):
     engine: str | None = None  # another engine (paal.engines) than the built-in one
     hookless: bool = False  # ... installed with no eval-frame hook (paal.hookless)
     direct_entries: bool | None = None  # ... compiled functions entered directly (None: engine default)
+    reclaim_code: bool = False  # ... opt-in Stage 2/3 code memory reclamation & eviction
+    max_code_bytes: int = 0  # ... opt-in Stage 3 code cache budget cap in bytes (0: unlimited)
+    self_accel: bool = False  # ... opt-in live self-acceleration on scratch threads
+    sync_debug: bool = False  # ... interactive single-threaded DebugConfig(sync=True) mode
 
 
 QUICK = Settings()
@@ -332,8 +343,22 @@ def _run_rounds(module: str, jit: bool, settings: Settings = Settings()) -> dict
     if jit:
         from ..api import install  # noqa: PLC0415
         from ..api import shutdown  # noqa: PLC0415
+        from ..config import CodeReclaimConfig  # noqa: PLC0415
+        from ..config import DebugConfig  # noqa: PLC0415
         from ..runtime import _RUNTIME  # noqa: PLC0415
         from ..testing import wait_jit_idle  # noqa: PLC0415
+
+        reclaim_cfg: CodeReclaimConfig | None = None
+        if settings.reclaim_code or settings.max_code_bytes > 0:
+            max_b = settings.max_code_bytes
+            reclaim_cfg = CodeReclaimConfig(
+                enabled=True,
+                max_code_bytes=max_b if max_b > 0 else None,
+                high_watermark_bytes=(max_b * 3) // 4 if max_b > 0 else None,
+                low_watermark_bytes=max_b // 2 if max_b > 0 else None,
+                evict_idle_s=0.1 if max_b > 0 else None,
+            )
+        debug_cfg = DebugConfig(sync=True) if settings.sync_debug else None
 
         install(
             threshold=settings.threshold,
@@ -341,6 +366,9 @@ def _run_rounds(module: str, jit: bool, settings: Settings = Settings()) -> dict
             compile_workers=settings.compile_workers,
             hookless=settings.hookless,
             direct_entries=settings.direct_entries,
+            self_accel=settings.self_accel,
+            reclaim=reclaim_cfg,
+            debug=debug_cfg,
         )
         if settings.hookless:
             # With no hook the interpreter's frames are counted by sys.monitoring, and CPython instruments a code
@@ -405,6 +433,7 @@ def _child(module: str, mode: str, timeout_s: float, settings: Settings = Settin
             proc = subprocess.run(
                 [sys.executable, '-X', 'faulthandler', '-m', __spec__.name,  # noqa
                  '--child', module, mode, json.dumps(settings)],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 timeout=timeout_s,
@@ -478,10 +507,11 @@ def soak(
     differing = known = 0
     results: dict[str, dict[str, dict[str, ta.Any]]] = {m: {} for m in modules}
     with cf.ThreadPoolExecutor(max_workers=jobs or os.cpu_count() or 8) as pool:
-        # (the runs under the JIT first: they are the long ones)
+        # (pair each module's JIT and plain runs so completed modules stream live rather than buffering all plain runs
+        # behind the entire JIT queue; plain runs are much shorter so slots immediately move on to the next JIT run)
         futures = {
             pool.submit(_child, m, mode, timeout_s, settings): (m, mode)
-            for mode in ('jit', 'plain') for m in modules
+            for m in modules for mode in ('jit', 'plain')
         }
         for done in cf.as_completed(futures):
             m, mode = futures[done]
@@ -498,6 +528,12 @@ def soak(
     if settings.engine is not None:
         how += f', the {settings.engine} engine' + (' with no hook' if settings.hookless else '')
         how += ', direct entries' if settings.direct_entries else ''
+    if settings.reclaim_code or settings.max_code_bytes > 0:
+        how += f', reclaim(max={settings.max_code_bytes})'
+    if settings.self_accel:
+        how += ', self-accel'
+    if settings.sync_debug:
+        how += ', sync'
     print(
         f'{len(modules)} modules, {differing} differing' + (f' ({known} known)' if known else '') +
         f', {minutes:.1f} min ({how})',
@@ -533,6 +569,15 @@ def _main(argv: list[str]) -> None:
             opts['hookless'] = True
         elif a == '--direct-entries':
             opts['direct_entries'] = True
+        elif a == '--reclaim':
+            opts['reclaim_code'] = True
+        elif a == '--max-code-bytes':
+            opts['reclaim_code'] = True
+            opts['max_code_bytes'] = int(next(it))
+        elif a == '--self-accel':
+            opts['self_accel'] = True
+        elif a == '--sync':
+            opts['sync_debug'] = True
         elif a.startswith('-'):
             raise SystemExit(__doc__)
         else:

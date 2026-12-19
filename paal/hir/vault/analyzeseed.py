@@ -152,7 +152,7 @@ def _seed_class_and_global_hints(
             continue
 
         td = type.__dict__['__dict__'].__get__(tcls)
-        for aname, aval in td.items():
+        for aname, aval in td.copy().items():
             if type(aname) is not str:
                 continue
             sym.add_hint(aval, TypeAttrRef(cls_ref, aname))
@@ -179,7 +179,7 @@ def _seed_class_and_global_hints(
                     sym.hint_function(od['func'])
 
     if own_globals is not None:
-        for val in own_globals.values():
+        for val in dict.copy(own_globals).values():
             if type(val) is types.FunctionType:
                 sym.hint_function(val)
 
@@ -189,12 +189,12 @@ def _seed_class_and_global_hints(
                 if type(mod) is not types.ModuleType or type(mod.__dict__) is not dict:
                     continue
                 if getattr(mod, '__file__', None) == kept.co_filename:
-                    for val in mod.__dict__.values():
+                    for val in dict.copy(mod.__dict__).values():
                         if type(val) is types.FunctionType and val.__code__ is kept:
                             sym.hint_function(val)
                             break
                         if issubclass(type(val), type):
-                            for mv in type.__dict__['__dict__'].__get__(val).values():
+                            for mv in type.__dict__['__dict__'].__get__(val).copy().values():
                                 if type(mv) is types.FunctionType and mv.__code__ is kept:
                                     sym.hint_function(mv)
                                     break

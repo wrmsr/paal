@@ -717,10 +717,10 @@ def _process_dataclass__9167ec0de2b283831a32783f9eed0ce35cb3ec96():
     installer_sha1='7a10d3c045092d567e6d0c9e69c6a6cb5ff59955',
     spec_keys=(
         (
-            "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
-            ", False, False), ((('offset', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
-            "lse), (('block', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), Fals"
-            "e), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, True, True, False, True, False, True, False, None, False, False, False,"
+            " False, False), ((('offset', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('block', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False"
+            "), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -7924,11 +7924,11 @@ def _process_dataclass__b47a4f5bcaa885396d7aa1ff37a4c8fd4d9bccc5():
     installer_sha1='cd09332f14edee68366f0180f95c00d3bc6bacd9',
     spec_keys=(
         (
-            "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
-            ", False, False), ((('entry', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sh"
-            "ort'), (('level', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('las"
-            "ti', True, True, None, True, False, None, False, None), 'instance', 'missing', 'or_none')), False), ((Fals"
-            "e,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, True, True, False, True, False, True, False, None, False, False, False,"
+            " False, False), ((('entry', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sho"
+            "rt'), (('level', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('last"
+            "i', True, True, None, True, False, None, False, None), 'instance', 'missing', 'or_none')), False), ((False"
+            ",), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(

@@ -1330,6 +1330,8 @@ class ProfileRegistry:
 
 
 def default_profile_registry() -> ProfileRegistry:
+    from .extprofiles import EXTRA_SOURCE_PROFILES
+
     reg = ProfileRegistry()
     reg.register(ArithProfile(), weight=1.0)
     reg.register(OopProfile(), weight=1.4)
@@ -1338,6 +1340,8 @@ def default_profile_registry() -> ProfileRegistry:
     reg.register(ControlProfile(), weight=1.2)
     reg.register(GeneratorsProfile(), weight=1.1)
     reg.register(KitchenSinkProfile(), weight=1.8)
+    for prof, weight in EXTRA_SOURCE_PROFILES:
+        reg.register(prof, weight=weight)
     return reg
 
 

@@ -22,6 +22,10 @@ class EngineMode:
     self_accel: bool = False
     vault: bool = False
     malformed_only: bool = False
+    reclaim_code: bool = False
+    max_code_bytes: int = 0
+    sync_debug: bool = False
+    concurrent_gc: bool = False
     threshold: int = 2
     compile_workers: int = 0
     forcing: bool = False
@@ -48,6 +52,37 @@ HIR_SELFACCEL_MODE = EngineMode(
     threshold=2,
 )
 HIR_VAULT_MODE = EngineMode(name='hir-vault', engine='hir', direct_entries=True, vault=True, threshold=2)
+HIR_RECLAIM_MODE = EngineMode(
+    name='hir-reclaim',
+    engine='hir',
+    direct_entries=True,
+    reclaim_code=True,
+    max_code_bytes=512 * 1024,
+    threshold=2,
+)
+HIR_RECLAIM_VAULT_MODE = EngineMode(
+    name='hir-reclaim-vault',
+    engine='hir',
+    direct_entries=True,
+    reclaim_code=True,
+    max_code_bytes=512 * 1024,
+    vault=True,
+    threshold=2,
+)
+HIR_SYNC_MODE = EngineMode(
+    name='hir-sync',
+    engine='hir',
+    direct_entries=True,
+    sync_debug=True,
+    threshold=2,
+)
+HIR_GC_MODE = EngineMode(
+    name='hir-gc',
+    engine='hir',
+    direct_entries=True,
+    concurrent_gc=True,
+    threshold=2,
+)
 # rote relies on CPython's adaptive specialization warming inline caches before compilation; threshold=25 gives each
 # fresh code object ~24 interpreted runs before rote compiles it.
 ROTE_MODE = EngineMode(name='rote', engine='rote', direct_entries=False, threshold=25)
@@ -68,6 +103,10 @@ BUILTIN_MODES: ta.Mapping[str, EngineMode] = frozendict({
         HIR_HOOKLESS_MODE,
         HIR_SELFACCEL_MODE,
         HIR_VAULT_MODE,
+        HIR_RECLAIM_MODE,
+        HIR_RECLAIM_VAULT_MODE,
+        HIR_SYNC_MODE,
+        HIR_GC_MODE,
         ROTE_MODE,
         MALFORMED_MODE,
     )
@@ -88,9 +127,9 @@ def resolve_mode(
     if base.engine == 'hir' and not base.malformed_only:
         return dc.replace(
             base,
-            forcing=forcing and not base.hookless and not base.vault,
+            forcing=forcing and not base.hookless and not base.vault and not base.sync_debug,
             cross_arch=cross_arch and not base.vault,
-            threads=threads,
+            threads=threads and not base.sync_debug,
         )
     if base.engine == 'rote':
         return dc.replace(base, threads=threads)

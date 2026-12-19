@@ -186,6 +186,8 @@ class EngineTap:
         if not self.is_jit:
             return
         from ... import install as paal_install
+        from ...config import CodeReclaimConfig
+        from ...config import DebugConfig
         from ...engines import get_engine
 
         eng_name = self._mode.engine
@@ -201,6 +203,23 @@ class EngineTap:
             vault_mod.register_engine(cfg, name=eng_name)
             self._registered_engine_name = eng_name
 
+        reclaim_cfg: CodeReclaimConfig | None = None
+        if self._mode.reclaim_code:
+            max_b = self._mode.max_code_bytes
+            hi_b = (max_b * 3) // 4 if max_b > 0 else None
+            lo_b = max_b // 2 if max_b > 0 else None
+            reclaim_cfg = CodeReclaimConfig(
+                enabled=True,
+                max_code_bytes=max_b if max_b > 0 else None,
+                high_watermark_bytes=hi_b,
+                low_watermark_bytes=lo_b,
+                evict_idle_s=0.05 if max_b > 0 else None,
+            )
+
+        debug_cfg: DebugConfig | None = None
+        if self._mode.sync_debug:
+            debug_cfg = DebugConfig(sync=True, raise_on_error=True)
+
         paal_install(
             threshold=self._mode.threshold,
             engine=eng_name,
@@ -208,6 +227,8 @@ class EngineTap:
             direct_entries=self._mode.direct_entries if self._mode.engine == 'hir' else False,
             compile_workers=self._mode.compile_workers,
             self_accel=self._mode.self_accel,
+            reclaim=reclaim_cfg,
+            debug=debug_cfg,
         )
         self._installed = True
         try:
@@ -295,6 +316,51 @@ class EngineTap:
             _rt.set_thread_disabled(disabled)
         except Exception:  # noqa: BLE001, S110
             pass
+
+    def trigger_reclaim(self, *, force_evict: bool = False) -> None:
+        if not self._installed or not self._mode.reclaim_code:
+            return
+        try:
+            from ... import _rt
+            from ... import reclaim_code_memory
+
+            if force_evict and self._mode.max_code_bytes > 0:
+                _rt.sweep_code_cache(force=True)
+            reclaim_code_memory(force_poll=True)
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+    def trigger_concurrent_gc(self, *, force_visit_objects: bool = False) -> str | None:
+        if not self._mode.concurrent_gc:
+            return None
+        try:
+            gc_mod = importlib.import_module('paal.gc')
+            res = gc_mod.collect(force_visit_objects=force_visit_objects)
+            if not res.reentrant_skipped and res.collected < 0:
+                return f'invalid paal.gc.collect() result: {res}'
+            return None
+        except Exception as e:  # noqa: BLE001
+            return f'paal.gc.collect() failed: {type(e).__name__}: {e}'
+
+    def check_compact_reprs(self, targets: ta.Sequence[ta.Any], *, max_chars: int = 256_000) -> str | None:
+        if not self._installed or not self._mode.sync_debug:
+            return None
+        from ... import get_compiled_metadata
+
+        for fn in targets[:4]:
+            code = fn if isinstance(fn, types.CodeType) else getattr(fn, '__code__', None)
+            if not isinstance(code, types.CodeType):
+                continue
+            md = get_compiled_metadata(code)
+            if md is None:
+                continue
+            try:
+                s = repr(md)
+            except Exception as e:  # noqa: BLE001
+                return f'repr(compiled_metadata) raised on {code.co_qualname}: {type(e).__name__}: {e}'
+            if len(s) > max_chars:
+                return f'repr(compiled_metadata) blew up ({len(s)} chars > {max_chars}) on {code.co_qualname}'
+        return None
 
     def is_target_settled(self, fn: ta.Any) -> bool:
         if not self._installed:

@@ -46,6 +46,7 @@ from .stepcommon import PeaStepCtx
 from .stepcommon import PeaStepResult
 from .stepcommon import const_int_val
 from .stepcommon import emit_dict_default_fold
+from .stepcommon import escape_folded_args
 from .stepcommon import get_t2
 from .stepcommon import get_virtual_for_write
 
@@ -311,16 +312,19 @@ def _step_dict_item(ctx: PeaStepCtx, op: DictItem) -> PeaStepResult | None:
         t = get_t2(st, op.args[1])
         if t is not None and op.args[0] is not op.args[1]:
             vid, r0, r1 = t
-            ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
-            a.block_folds[blk].append(FoldOp(
-                block=blk,
-                op=op,
-                kind='tuple2_dict',
-                vid=vid,
-                extra=('item', op.args[0], r0, r1, None, op.frozen, False),
-            ))
-            a.folded_vids.add(vid)
-            return HANDLED
+            esc = escape_folded_args(ctx, op, (op.args[0], r0, r1), (vid,))
+            if esc is not None:
+                edct, er0, er1 = esc
+                ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
+                a.block_folds[blk].append(FoldOp(
+                    block=blk,
+                    op=op,
+                    kind='tuple2_dict',
+                    vid=vid,
+                    extra=('item', edct, er0, er1, None, op.frozen, False),
+                ))
+                a.folded_vids.add(vid)
+                return HANDLED
 
     return None
 
@@ -364,16 +368,19 @@ def _step_dict_get(ctx: PeaStepCtx, op: DictGet) -> PeaStepResult | None:
     t = get_t2(st, op.args[1])
     if t is not None and op.args[0] is not op.args[1] and op.args[2] is not op.args[1]:
         vid, r0, r1 = t
-        ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
-        a.block_folds[blk].append(FoldOp(
-            block=blk,
-            op=op,
-            kind='tuple2_dict',
-            vid=vid,
-            extra=('get', op.args[0], r0, r1, op.args[2], op.frozen, False),
-        ))
-        a.folded_vids.add(vid)
-        return HANDLED
+        esc = escape_folded_args(ctx, op, (op.args[0], r0, r1, op.args[2]), (vid,))
+        if esc is not None:
+            edct, er0, er1, edflt = esc
+            ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
+            a.block_folds[blk].append(FoldOp(
+                block=blk,
+                op=op,
+                kind='tuple2_dict',
+                vid=vid,
+                extra=('get', edct, er0, er1, edflt, op.frozen, False),
+            ))
+            a.folded_vids.add(vid)
+            return HANDLED
 
     return None
 
@@ -799,12 +806,15 @@ def _step_tuple_equal(ctx: PeaStepCtx, op: TupleEqual) -> PeaStepResult | None:
     if (t0 is not None) != (t1 is not None):
         vid, r0, r1 = t0 if t0 is not None else check.not_none(t1)
         other = op.args[1] if t0 is not None else op.args[0]
-        ctx.stepper._record_state_snapshot(ctx.blk, op, st)  # noqa: SLF001
-        ctx.analyzer.block_folds[ctx.blk].append(
-            FoldOp(block=ctx.blk, op=op, kind='tuple2_eq', vid=vid, extra=(r0, r1, other)),
-        )
-        ctx.analyzer.folded_vids.add(vid)
-        return HANDLED
+        esc = escape_folded_args(ctx, op, (r0, r1, other), (vid,))
+        if esc is not None:
+            er0, er1, eother = esc
+            ctx.stepper._record_state_snapshot(ctx.blk, op, st)  # noqa: SLF001
+            ctx.analyzer.block_folds[ctx.blk].append(
+                FoldOp(block=ctx.blk, op=op, kind='tuple2_eq', vid=vid, extra=(er0, er1, eother)),
+            )
+            ctx.analyzer.folded_vids.add(vid)
+            return HANDLED
     return None
 
 
@@ -822,38 +832,46 @@ def _step_tuple_compare(ctx: PeaStepCtx, op: TupleCompare) -> PeaStepResult | No
     if t0 is not None and t1 is not None and op.args[0] is not op.args[1]:
         v0, a0, a1 = t0
         v1, b0, b1 = t1
-        ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
-        a.block_folds[blk].append(FoldOp(
-            block=blk,
-            op=op,
-            kind='tuple2_cmp',
-            vid=v0,
-            extra=(2, 2, [a0, a1, b0, b1]),
-        ))
-        a.folded_vids.add(v0)
-        a.folded_vids.add(v1)
-        return HANDLED
+        esc = escape_folded_args(ctx, op, (a0, a1, b0, b1), (v0, v1))
+        if esc is not None:
+            ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
+            a.block_folds[blk].append(FoldOp(
+                block=blk,
+                op=op,
+                kind='tuple2_cmp',
+                vid=v0,
+                extra=(2, 2, esc),
+            ))
+            a.folded_vids.add(v0)
+            a.folded_vids.add(v1)
+            return HANDLED
 
     if (t0 is not None) != (t1 is not None):
         if t0 is not None:
             vid, r0, r1 = t0
+            esc = escape_folded_args(ctx, op, (r0, r1, op.args[1]), (vid,))
+            if esc is None:
+                return None
             ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
             a.block_folds[blk].append(FoldOp(
                 block=blk,
                 op=op,
                 kind='tuple2_cmp',
                 vid=vid,
-                extra=(2, 0, [r0, r1, op.args[1]]),
+                extra=(2, 0, esc),
             ))
         else:
             vid, r0, r1 = check.not_none(t1)
+            esc = escape_folded_args(ctx, op, (op.args[0], r0, r1), (vid,))
+            if esc is None:
+                return None
             ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
             a.block_folds[blk].append(FoldOp(
                 block=blk,
                 op=op,
                 kind='tuple2_cmp',
                 vid=vid,
-                extra=(0, 2, [op.args[0], r0, r1]),
+                extra=(0, 2, esc),
             ))
         a.folded_vids.add(vid)
         return HANDLED

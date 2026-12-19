@@ -173,7 +173,7 @@ def _cls_candidate_attrs(cls: type, graph_names: ta.Sequence[str]) -> list[str]:
             for s in slots:
                 add(s)
 
-        for k, v in td.items():
+        for k, v in td.copy().items():
             add(k)
             if type(v) is types.FunctionType:
                 for nm in v.__code__.co_names:

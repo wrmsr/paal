@@ -68,7 +68,7 @@ def _materialize_phi_arm_on_edge(
         *,
         base: VirtualState | None = None,
 ) -> None:
-    pst = ana.out_states[pred]
+    pst = ana.edge_out_state(pred, hdr)
     ost = pst.objects.get(vid)
     if ost is not None and ost.kind == 'virtual':
         bound_locs = tuple(sorted(li for li, lb in pst.locals_.items() if lb.vid == vid))
@@ -139,7 +139,7 @@ def _materialize_forced_header_escapes(
     for phi in list(lm.forced_escape_phis):
         for ep in live_entries:
             inc_ep = phi.incoming[pred_idx_h[ep]]
-            evid_f = ana.out_states[ep].aliases.get(inc_ep)
+            evid_f = ana.edge_out_state_ro(ep, hdr).aliases.get(inc_ep)
             if evid_f is not None:
                 _materialize_phi_arm_on_edge(ana, step, hdr, phi, ep, inc_ep, evid_f, base=base)
 
@@ -176,9 +176,10 @@ def _build_rebound_local_phis(
             inc: list[tuple[Block, Value]] = []
             for ep in live_entries:
                 if init_slot is not None:
-                    ep_lb = ana.out_states[ep].locals_.get(lidx)
+                    ep_st = ana.edge_out_state_ro(ep, hdr)
+                    ep_lb = ep_st.locals_.get(lidx)
                     ep_val = (
-                        ana.out_states[ep].objects[ep_lb.vid].fields[fk].val  # type: ignore[index]
+                        ep_st.objects[ep_lb.vid].fields[fk].val  # type: ignore[index]
                         if (ep_lb is not None and ep_lb.vid is not None) else init_slot.val
                     )
                     inc.append((ep, ep_val))
@@ -255,7 +256,7 @@ def _build_loop_ir_phi_bindings(
                 key=str,
             )
             e_inc0 = phi.incoming[pred_idx_h[live_entries[0]]]
-            evid0 = ana.out_states[live_entries[0]].aliases.get(e_inc0)
+            evid0 = ana.edge_out_state_ro(live_entries[0], hdr).aliases.get(e_inc0)
             eost0 = base.objects.get(evid0) if evid0 is not None else None
             if fkeys_p and eost0 is not None and eost0.fields is not None:
                 new_fields_p: dict[FieldKey, FieldSlot] = {}
@@ -267,8 +268,10 @@ def _build_loop_ir_phi_bindings(
                         (
                             ep,
                             check.not_none(
-                                ana.out_states[ep].objects[
-                                    check.not_none(ana.out_states[ep].aliases.get(phi.incoming[pred_idx_h[ep]]))
+                                ana.edge_out_state_ro(ep, hdr).objects[
+                                    check.not_none(
+                                        ana.edge_out_state_ro(ep, hdr).aliases.get(phi.incoming[pred_idx_h[ep]]),
+                                    )
                                 ].fields,
                             )[fk].val,
                         )
@@ -301,7 +304,10 @@ def _build_loop_ir_phi_bindings(
                 hdr_phi_phis[phi] = (syn_vid_p, p_phis)
             continue
 
-        entry_vids_phi = [ana.out_states[ep].aliases.get(phi.incoming[pred_idx_h[ep]]) for ep in live_entries]
+        entry_vids_phi = [
+            ana.edge_out_state_ro(ep, hdr).aliases.get(phi.incoming[pred_idx_h[ep]])
+            for ep in live_entries
+        ]
         if all(v is not None and v == entry_vids_phi[0] for v in entry_vids_phi):
             evid_o = check.not_none(entry_vids_phi[0])
             eost_o = base.objects.get(evid_o)
@@ -310,7 +316,7 @@ def _build_loop_ir_phi_bindings(
                 hdr_opt_phis[phi] = evid_o
             elif eost_o is not None and eost_o.kind == 'escaped' and eost_o.mat_val is not None:
                 for ep in live_entries:
-                    ep_ost = ana.out_states[ep].objects.get(evid_o)
+                    ep_ost = ana.edge_out_state_ro(ep, hdr).objects.get(evid_o)
                     if ep_ost is not None and ep_ost.mat_val is not None:
                         inc_o = phi.incoming[pred_idx_h[ep]]
                         ana.block_phi_rewrites[hdr].append(
@@ -902,19 +908,24 @@ def analyze_loop(ana: PeaContext, step: _Stepper, lm: LoopMeta) -> None:
             len(ana.block_mats.get(ep, ())),
             len(ana.block_phis.get(ep, ())),
             ana.out_states[ep].clone() if ep in ana.out_states else None,
+            ana.edge_out_states[(ep, hdr)].clone() if (ep, hdr) in ana.edge_out_states else None,
         )
         for ep in lm.entry_preds
     }
 
     max_iters = ana.config.max_loop_iters or MAX_LOOP_ITERS
     for iteration in range(max_iters):
-        for ep, (nm, np_, ost_ep) in entry_snap.items():
+        for ep, (nm, np_, ost_ep, eost_ep) in entry_snap.items():
             if ep in ana.block_mats:
                 del ana.block_mats[ep][nm:]
             if ep in ana.block_phis:
                 del ana.block_phis[ep][np_:]
             if ost_ep is not None:
                 ana.out_states[ep] = ost_ep.clone()
+            if eost_ep is not None:
+                ana.edge_out_states[(ep, hdr)] = eost_ep.clone()
+            else:
+                ana.edge_out_states.pop((ep, hdr), None)
 
         for b in sorted_body:
             ana.reset_block(b)

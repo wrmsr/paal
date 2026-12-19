@@ -12,6 +12,7 @@ import dataclasses as dc
 import dis
 import math
 import opcode
+import sysconfig
 import types
 import typing as ta
 
@@ -25,6 +26,12 @@ _CACHES: ta.Mapping[str, int] = getattr(opcode, '_inline_cache_entries', {})
 _HAS_JREL: frozenset[int] = frozenset(opcode.hasjrel)
 _EXTENDED_ARG: int = _OPMAP['EXTENDED_ARG']
 _CACHE_OP: int = _OPMAP['CACHE']
+# CPython 3.15 `--with-assertions` / `Py_DEBUG` asserts `assert(oparg)` inside `TARGET(EXTENDED_ARG)`, so
+# redundant `EXTENDED_ARG 0` words abort CPython `ceval` itself on assertion builds.
+_CPYTHON_ASSERTIONS: bool = bool(
+    sysconfig.get_config_var('Py_DEBUG') or
+    '--with-assertions' in str(sysconfig.get_config_var('CONFIG_ARGS') or ''),
+)
 
 _BACKWARD_JUMPS: frozenset[str] = frozenset({
     'JUMP_BACKWARD',
@@ -581,7 +588,7 @@ def assemble_function(spec: AsmFuncSpec, *, verify: bool = True, filename: str =
 
     # Iterative layout relaxation for EXTENDED_ARG widths on relative jumps.
     ext_counts = [
-        _ext_words_needed(ins.arg if ins.target is None else 0, ins.ext_prefix)
+        _ext_words_needed(ins.arg if ins.target is None else 0, 0 if _CPYTHON_ASSERTIONS else ins.ext_prefix)
         for ins in instrs
     ]
 
@@ -616,7 +623,7 @@ def assemble_function(spec: AsmFuncSpec, *, verify: bool = True, filename: str =
             else:
                 arg = ins.arg
             resolved_args[i] = arg
-            need = _ext_words_needed(arg, ins.ext_prefix)
+            need = _ext_words_needed(arg, 0 if _CPYTHON_ASSERTIONS else ins.ext_prefix)
             if need != ext_counts[i]:
                 ext_counts[i] = need
                 changed = True

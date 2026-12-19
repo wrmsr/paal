@@ -13,10 +13,14 @@ from ..bytecodeasm import AsmInstr
 from ..cli import main as cli_main
 from ..coordinator import FuzzCoordinator
 from ..models import CEVAL_MODE
+from ..models import HIR_GC_MODE
 from ..models import HIR_HOOKLESS_MODE
 from ..models import HIR_MODE
 from ..models import HIR_NODIRECT_MODE
+from ..models import HIR_RECLAIM_MODE
+from ..models import HIR_RECLAIM_VAULT_MODE
 from ..models import HIR_SELFACCEL_MODE
+from ..models import HIR_SYNC_MODE
 from ..models import HIR_VAULT_MODE
 from ..models import BytecodeMutationSpec
 from ..models import FuzzCase
@@ -199,3 +203,73 @@ def test_full_campaign_mixing_source_bytecode_mutations_and_malformed(tmp_path):
         json.dump(sample.to_dict(), f)
     assert cli_main(['replay', cfile, '--mode', 'hir', '--refcount-calls', '2']) == 0
     assert os.path.isfile(os.path.join(out_dir, 'stats.json'))
+
+
+def test_extended_modes_reclaim_sync_gc_and_new_profiles():
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+
+    # Verify all 6 new source profiles match ceval under HIR and exercise reclaim/sync/gc/reclaim-vault modes.
+    for prof_name in ('refcounts_pea', 'deopt_vm', 'py315_containers', 'gc_cycles', 'code_churn', 'py315_modern'):
+        case = generate_source_case(17, profile=prof_name)
+        ref, ref_err = run_standalone(case, CEVAL_MODE, refcount_calls=4)
+        assert ref.ok and ref.phases is not None, (prof_name, ref, ref_err)
+        got, got_err = run_standalone(case, HIR_MODE, expected=ref.phases, refcount_calls=4, timeout_s=60.0)
+        assert got.ok, (prof_name, got.failure_kind, got.failure_detail, got_err)
+
+    # Exercise hir-reclaim (with threads), hir-sync, hir-gc (with threads), and hir-reclaim-vault.
+    churn_case = generate_source_case(19, profile='code_churn')
+    churn_ref, _ = run_standalone(churn_case, CEVAL_MODE, refcount_calls=4)
+    assert churn_ref.ok and churn_ref.phases is not None
+
+    reclaim_mt = resolve_mode(HIR_RECLAIM_MODE.name, threads=True)
+    got_r, err_r = run_standalone(churn_case, reclaim_mt, expected=churn_ref.phases, refcount_calls=4, timeout_s=90.0)
+    assert got_r.ok, (got_r.failure_kind, got_r.failure_detail, err_r)
+
+    got_s, err_s = run_standalone(
+        churn_case,
+        HIR_SYNC_MODE,
+        expected=churn_ref.phases,
+        refcount_calls=4,
+        timeout_s=90.0,
+    )
+    assert got_s.ok, (got_s.failure_kind, got_s.failure_detail, err_s)
+
+    gc_case = generate_source_case(21, profile='gc_cycles')
+    gc_ref, _ = run_standalone(gc_case, CEVAL_MODE, refcount_calls=4)
+    assert gc_ref.ok and gc_ref.phases is not None
+    gc_mt = resolve_mode(HIR_GC_MODE.name, threads=True)
+    got_g, err_g = run_standalone(gc_case, gc_mt, expected=gc_ref.phases, refcount_calls=4, timeout_s=90.0)
+    assert got_g.ok, (got_g.failure_kind, got_g.failure_detail, err_g)
+
+    pea_case = generate_source_case(23, profile='refcounts_pea')
+    pea_ref, _ = run_standalone(pea_case, CEVAL_MODE, refcount_calls=4)
+    assert pea_ref.ok and pea_ref.phases is not None
+    got_rv, err_rv = run_vault_roundtrip(
+        pea_case,
+        HIR_RECLAIM_VAULT_MODE,
+        expected=pea_ref.phases,
+        refcount_calls=4,
+        timeout_s=90.0,
+    )
+    assert got_rv.ok, (got_rv.failure_kind, got_rv.failure_detail, err_rv)
+
+
+def test_lifter_handles_unhashable_code_consts():
+    """Regression (fuzz Campaign E): `CodeType` with unhashable `co_consts` must not crash `lifter` via `hash(code)`."""
+
+    from paal.hir.runtime.compiling import Inputs
+    from paal.hir.runtime.compiling import build_graph
+    from paal.hir.runtime.tiers import OPTIMIZING
+    from paal.tests.fuzz.taps import check_malformed_code
+
+    def sample(x: int) -> int:
+        return x + 1
+
+    bad_code = sample.__code__.replace(co_consts=(*sample.__code__.co_consts, []))
+    with pytest.raises(TypeError):
+        hash(bad_code)
+
+    graph = build_graph(bad_code, Inputs(tier=OPTIMIZING))
+    assert len(graph.blocks) >= 1
+    assert check_malformed_code(bad_code) is None

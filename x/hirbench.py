@@ -110,6 +110,8 @@ def main() -> None:
     workloads = bench.SUITES[suite]
     if args[1:]:
         workloads = {name: w for name, w in workloads.items() if name in args[1:]}
+    elif suite == 'real':
+        workloads = {name: w for name, w in workloads.items() if name not in bench.DEFAULT_EXCLUDED_REAL_WORKLOADS}
     own_process = suite in bench._OWN_PROCESS
     if one is not None:
         ns = column(one, workloads, own_process=own_process, wait_s=wait_s)

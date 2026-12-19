@@ -839,6 +839,12 @@ class JitRuntime:
             dbg = debug if debug is not None else DebugConfig()
             self._debug = dbg
 
+            if not self._atexit_registered:
+                # Stop compile threads and uninstall hooks/sync callbacks before CPython 3.15t's _Py_Finalize tears
+                # down module dicts or hangs daemon threads while they may hold internal locks (e.g. types.mutex).
+                self._atexit_registered = True
+                atexit.register(self._shutdown_at_exit)
+
             if dbg.sync:
                 self._stop_event = threading.Event()
                 self._workers = 0
@@ -889,17 +895,15 @@ class JitRuntime:
                 for ev in ready_events:
                     ev.wait(timeout=5.0)
                 _rt.refresh_st_head(n)
-                if not self._atexit_registered:
-                    # Stop compile threads before CPython 3.15t's _Py_Finalize hangs daemon threads while they may
-                    # hold internal locks (e.g. types.mutex across types_stop_world in apply_type_slot_updates).
-                    self._atexit_registered = True
-                    atexit.register(self._shutdown_at_exit)
             finally:
                 _rt.set_thread_disabled(False)
 
     def _shutdown_at_exit(self) -> None:
         try:
             self.shutdown()
+            if _rt.is_installed():
+                self.hookless_session.end()
+                _rt.uninstall()
         except Exception:  # noqa: BLE001, S110
             pass
 

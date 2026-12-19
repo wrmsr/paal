@@ -1226,6 +1226,52 @@ RT_METHOD(
 // Every copy of a code object's bytecode: the code object's own (co_code_adaptive), then each thread's (co_tlbc) -
 // as bytes, read while their threads may be specializing them (a reader gets some mix of before and after, which is
 // all the rote engine's snapshot asks: it decides what to compile a fast path for, not what the fast path trusts).
+static _Py_CODEUNIT
+safe_base_code_unit(PyCodeObject *co, Py_ssize_t i)
+{
+    // Atomically inspect the raw code unit before delegating to `_Py_GetBaseCodeUnit`: untrusted/malformed synthetic
+    // `CodeType` objects can embed raw `ENTER_EXECUTOR` / `INSTRUMENTED_*` bytes (with `co_executors` or
+    // `_co_monitoring` NULL -> SIGSEGV inside `_Py_GetBaseCodeUnit`) or reserved/undefined specialized opcodes
+    // (tripping `assert(inst.op.code < MIN_SPECIALIZED_OPCODE)` on `--with-assertions` builds).
+    const _Py_CODEUNIT *src = _PyCode_CODE(co) + i;
+    _Py_CODEUNIT raw;
+    raw.cache = _Py_atomic_load_uint16_relaxed(reinterpret_cast<const uint16_t *>(src));
+    uint8_t op = raw.op.code;
+    if (op < MIN_INSTRUMENTED_OPCODE) {
+        uint8_t deopt = _PyOpcode_Deopt[op];
+        if (deopt < MIN_SPECIALIZED_OPCODE) {
+            raw.op.code = deopt;
+        }
+        return raw;
+    }
+    if (op == ENTER_EXECUTOR) {
+        _PyExecutorArray *execs = static_cast<_PyExecutorArray *>(
+            _Py_atomic_load_ptr_acquire(&co->co_executors)
+        );
+        if (execs == nullptr || raw.op.arg >= execs->size || execs->executors[raw.op.arg] == nullptr) {
+            return raw;
+        }
+        return _Py_GetBaseCodeUnit(co, static_cast<int>(i));
+    }
+    if (op > INSTRUMENTED_LINE) {
+        return raw;
+    }
+    _PyCoMonitoringData *mon = static_cast<_PyCoMonitoringData *>(
+        _Py_atomic_load_ptr_acquire(&co->_co_monitoring)
+    );
+    if (mon == nullptr) {
+        return raw;
+    }
+    if (op == INSTRUMENTED_LINE && mon->lines == nullptr) {
+        return raw;
+    }
+    if (op == INSTRUMENTED_INSTRUCTION && mon->per_instruction_opcodes == nullptr) {
+        return raw;
+    }
+    return _Py_GetBaseCodeUnit(co, static_cast<int>(i));
+}
+
+
 static void
 copy_opcodes_atomic(PyCodeObject *co, char *dst, const char *src, Py_ssize_t len)
 {
@@ -1236,7 +1282,7 @@ copy_opcodes_atomic(PyCodeObject *co, char *dst, const char *src, Py_ssize_t len
     _Py_CODEUNIT *d = reinterpret_cast<_Py_CODEUNIT *>(dst);
     for (Py_ssize_t i = 0; i < len; i++) {
         uint8_t op = _Py_atomic_load_uint8_relaxed(&s[i].op.code);
-        uint8_t base = _Py_GetBaseCodeUnit(co, static_cast<int>(i)).op.code;
+        uint8_t base = safe_base_code_unit(co, i).op.code;
         int caches = _PyOpcode_Caches[base];
         d[i].op.code = op;
         d[i].op.arg = s[i].op.arg;
@@ -1281,7 +1327,7 @@ code_get_code_atomic(PyCodeObject *co)
     }
     _Py_CODEUNIT *dst = reinterpret_cast<_Py_CODEUNIT *>(PyBytes_AS_STRING(b.get()));
     for (Py_ssize_t i = 0; i < len; i++) {
-        _Py_CODEUNIT inst = _Py_GetBaseCodeUnit(co, static_cast<int>(i));
+        _Py_CODEUNIT inst = safe_base_code_unit(co, i);
         int caches = _PyOpcode_Caches[inst.op.code];
         dst[i] = inst;
         for (int j = 1; j <= caches && i + j < len; j++) {

@@ -34,6 +34,7 @@ from .stepcommon import HANDLED
 from .stepcommon import PeaStepCtx
 from .stepcommon import PeaStepResult
 from .stepcommon import cls_always_truthy
+from .stepcommon import escape_folded_args
 from .stepcommon import get_t2
 from .stepcommon import is_const_none
 from .stepcommon import note_post_capture_nofin
@@ -234,16 +235,19 @@ def _step_contains(ctx: PeaStepCtx, op: Contains) -> PeaStepResult | None:
         t = get_t2(st, op.args[0])
         if t is not None and op.args[1] is not op.args[0]:
             vid, r0, r1 = t
-            ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
-            a.block_folds[blk].append(FoldOp(
-                block=blk,
-                op=op,
-                kind='tuple2_dict',
-                vid=vid,
-                extra=('contains', op.args[1], r0, r1, None, op.kind is frozendict, op.negate),
-            ))
-            a.folded_vids.add(vid)
-            return HANDLED
+            esc = escape_folded_args(ctx, op, (op.args[1], r0, r1), (vid,))
+            if esc is not None:
+                edct, er0, er1 = esc
+                ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
+                a.block_folds[blk].append(FoldOp(
+                    block=blk,
+                    op=op,
+                    kind='tuple2_dict',
+                    vid=vid,
+                    extra=('contains', edct, er0, er1, None, op.kind is frozendict, op.negate),
+                ))
+                a.folded_vids.add(vid)
+                return HANDLED
 
     return None
 

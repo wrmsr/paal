@@ -198,6 +198,7 @@ class Send(Term):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True)
 class ResumePoint:
     offset: int  # the bytecode offset the frame's instr_ptr is at
     block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)

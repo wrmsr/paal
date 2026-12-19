@@ -222,11 +222,11 @@ class _LiftState:
     state: State = dc.field(default=None) | dc.field_options(repr_fn='short')  # type: ignore[assignment]
     sites_of: DecodedCode | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     sites: dict[int, tuple[DecodedBlock, int]] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
-    null_done: tuple[types.CodeType, int] | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    null_done: tuple[int, int] | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     resumed: bool = False
     await_end: DecodedInstr | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     await_done: bool = False
-    taken: set[tuple[types.CodeType, int]] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
+    taken: set[tuple[int, int]] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
     fresh_varkw_dicts: set[Value] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
     local_funcs: dict[Value, tuple[types.CodeType, tuple[Value, ...] | None]] = (
         dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
@@ -377,19 +377,19 @@ class LiftContext(Lifting):
         self._st.at = value
 
     @property
-    def taken(self) -> set[tuple[types.CodeType, int]]:
+    def taken(self) -> set[tuple[int, int]]:
         return self._st.taken
 
     @taken.setter
-    def taken(self, value: set[tuple[types.CodeType, int]]) -> None:
+    def taken(self, value: set[tuple[int, int]]) -> None:
         self._st.taken = value
 
     @property
-    def null_done(self) -> tuple[types.CodeType, int] | None:
+    def null_done(self) -> tuple[int, int] | None:
         return self._st.null_done
 
     @null_done.setter
-    def null_done(self, value: tuple[types.CodeType, int] | None) -> None:
+    def null_done(self, value: tuple[int, int] | None) -> None:
         self._st.null_done = value
 
     @property
@@ -747,10 +747,10 @@ class LiftContext(Lifting):
         return st.stack[-depth].value
 
     def take(self, instr: DecodedInstr) -> None:
-        self._st.taken.add((self._st.code, instr.offset))
+        self._st.taken.add((id(self._st.code), instr.offset))
 
     def skip(self, instr: DecodedInstr) -> None:
-        self._st.null_done = (self._st.code, instr.offset)
+        self._st.null_done = (id(self._st.code), instr.offset)
 
     def next_in_block(self, instr: DecodedInstr) -> DecodedInstr | None:
         site = self.site(instr)
@@ -1265,17 +1265,27 @@ class LiftContext(Lifting):
         st.locals = [None] * len(st.locals)
         return True
 
-    def forget(self, *, block: Block | None = None, state: State | None = None) -> None:
-        """Nothing is known of the frame but what it holds: every local, and every stack entry, is read again."""
+    def forget(
+            self,
+            *,
+            block: Block | None = None,
+            state: State | None = None,
+            keep_stack: bool = False,
+    ) -> None:
+        """
+        Nothing is known of the frame but what it holds: every local, and (unless `keep_stack` is set, e.g. after a
+        `BackEdge` whose fast path does not spill operand stack slots to the frame) every stack entry, is read again.
+        """
 
         st = state if state is not None else self._st.state
         st.locals = [None] * len(st.locals)
         st.live.clear()
         st.needs_frame_guard_mask = 0
-        st.stack = [
-            Entry(self.emit_at(LoadStack(depth=depth), block=block), owned=True)
-            for depth in range(len(st.stack))
-        ]
+        if not keep_stack:
+            st.stack = [
+                Entry(self.emit_at(LoadStack(depth=depth), block=block), owned=True)
+                for depth in range(len(st.stack))
+            ]
         st.clear_types()
 
     def after(self, instr: DecodedInstr) -> DecodedInstr:

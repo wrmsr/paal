@@ -79,7 +79,7 @@ PAAL_COLUMNS: tuple[str, ...] = ('ceval', 'rote', 'hir hookless', 'hir direct')
 EXTERNAL_COLUMNS: tuple[str, ...] = ('cinderx', 'pypy', 'graalpy')
 COLUMNS: tuple[str, ...] = (*PAAL_COLUMNS, *EXTERNAL_COLUMNS)
 
-_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 _BENCH_ROOT = os.path.join(_REPO_ROOT, 'ref', 'pyperformance', 'pyperformance', 'data-files', 'benchmarks')
 _MANIFEST_PATH = os.path.join(_BENCH_ROOT, 'MANIFEST')
 _DEFAULT_VENV = os.path.join(_REPO_ROOT, '.venv-pyperf')

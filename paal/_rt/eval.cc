@@ -584,6 +584,9 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
     }
 
     if (status == CODE_READY) {
+        if (__builtin_expect(_Py_atomic_load_uint8_relaxed(&code_state->cold_probe_state) == 1, 0)) {
+            reclaim_touch_code_state(code_state);
+        }
         // Generators/coroutines/async generators are resumed by gen_send_ex2 (or compiled FOR_ITER/SEND stubs),
         // never through function->vectorcall, and module/class bodies have no function object at all: disable PY_START
         // so the interpreter stops firing callbacks on every call.
@@ -630,15 +633,20 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
                 if (added) {
                     _Py_atomic_add_uint32(&code_state->hookless_queued, 1);
                     if (__builtin_expect(_Py_atomic_load_int_relaxed(&sync_mode) != 0, 0)) {
-                        PyObject *sync_cb = nullptr;
-                        {
-                            RuntimeLockGuard guard;
-                            if (state->installed && state->sync_callback != nullptr) {
-                                sync_cb = Py_NewRef(state->sync_callback);
-                            }
+                        if (sync_eval_event_pending()) {
+                            _Py_atomic_store_int_release(&state->sync_pending, 1);
                         }
-                        if (sync_cb != nullptr && !invoke_sync_callback(sync_cb)) {
-                            return nullptr;
+                        else {
+                            PyObject *sync_cb = nullptr;
+                            {
+                                RuntimeLockGuard guard;
+                                if (state->installed && state->sync_callback != nullptr) {
+                                    sync_cb = Py_NewRef(state->sync_callback);
+                                }
+                            }
+                            if (sync_cb != nullptr && !invoke_sync_callback(sync_cb)) {
+                                return nullptr;
+                            }
                         }
                     }
                 }

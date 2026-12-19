@@ -23,9 +23,12 @@ from ..common import term_state_of
 from .effects import FoldOp
 from .effects import MatRequest
 from .effects import PeaPlan
+from .effects import ResumedCut
 from .effects import SnapshotReq
 from .effects import SyntheticPhi
 from .model import AllocDesc
+from .model import FieldKey
+from .model import FieldSlot
 from .model import ObjectDesc
 from .model import VId
 
@@ -35,6 +38,19 @@ if ta.TYPE_CHECKING:
 
 
 ##
+
+
+def _iter_fold_extra_values(extra: ta.Any) -> ta.Iterator[Value]:
+    if isinstance(extra, Value):
+        yield extra
+    elif isinstance(extra, (tuple, list)):
+        for item in extra:
+            if isinstance(item, Value):
+                yield item
+            elif isinstance(item, (tuple, list)):
+                for sub in item:
+                    if isinstance(sub, Value):
+                        yield sub
 
 
 class _PlanFinalizer:
@@ -280,7 +296,10 @@ class _PlanFinalizer:
                         changed = True
 
             for fo in ana.block_folds.get(b, ()):
-                if fo.vid is not None and fo.vid in self.active and self._val_has_dead_ph(fo.val):
+                if fo.vid is not None and fo.vid in self.active and (
+                    self._val_has_dead_ph(fo.val) or
+                    any(self._val_has_dead_ph(ev) for ev in _iter_fold_extra_values(fo.extra))
+                ):
                     if self._abort(fo.vid):
                         changed = True
 
@@ -387,32 +406,139 @@ class _PlanFinalizer:
                     if rsv in del_val_owner and self._abort(del_val_owner[rsv]):
                         changed = True
 
-        # Verify pre-existing virtual objects live across a non-cut `Resumed` block are not mutated inside the splice.
+        # Verify pre-existing virtual objects live across a non-cut `Resumed` block are neither mutated inside the
+        # splice nor exposed to the resumed Python callee (which can mutate or capture identity via cold/guard exits).
+        exposed_at_resumed = self._resumed_exposed_vids()
         for rblk, rvid in ana.vid_at_resumed:
             if rvid not in self.active or rblk in active_cut_preds or isinstance(rblk.term, Leave):
                 continue
             mut_blks = ana.vid_mutated_blocks.get(rvid)
-            if not mut_blks or not any(not ana.doms(mb, rblk) for mb in mut_blks):
+            mutated_in_splice = bool(mut_blks and any(not ana.doms(mb, rblk) for mb in mut_blks))
+            exposed_in_splice = rvid in exposed_at_resumed.get(rblk, ())
+            if not mutated_in_splice and not exposed_in_splice:
                 continue
 
+            def_blk = ana.vid_def_block.get(rvid, ana.descs[rvid].alloc_block)
             reach_r: set[Block] = {rblk}
             work_r: list[Block] = [rblk]
+            reached_def_blk = rblk is def_blk
             while work_r:
                 cb = work_r.pop()
                 for sb in cb.successors():
+                    if sb is def_blk:
+                        reached_def_blk = True
+                        continue
                     if sb not in reach_r:
                         reach_r.add(sb)
                         work_r.append(sb)
 
-            if self._vid_used_after_resumed(rvid, reach_r, active_cut_preds):
+            if self._vid_used_after_resumed(rvid, def_blk, reached_def_blk, reach_r, active_cut_preds):
                 if self._abort(rvid, root=True):
                     changed = True
 
         return changed
 
+    def _resumed_exposed_vids(self) -> dict[Block, set[VId]]:
+        """
+        Return `{rblk: {vid, ...}}` for virtual objects passed into a spliced call (via the caller's call window or
+        any spliced `CalleeFrame`'s locals/stack/ctor_inst, including transitively nested virtuals) whose guard or
+        cold exit can resume native execution at `rblk`.
+        """
+
+        ana = self._a
+        exposed: dict[Block, set[VId]] = {}
+        for b in ana.order:
+            for sn in ana.block_snaps.get(b, ()):
+                eff_st = (
+                    sn.rewind_state
+                    if sn.rewind_state is not None else
+                    (sn.op.state if sn.op is not None else term_state_of(sn.block.term))
+                )
+                if eff_st is None or eff_st.callee is None:
+                    continue
+                chain = eff_st.callee.chain()
+                outermost = chain[0]
+                rblk = outermost.resumed
+                if not isinstance(rblk, Block):
+                    continue
+
+                base = max(0, len(eff_st.stack) - outermost.window)
+                cand_vals: list[Value] = [e.value for e in eff_st.stack[base:]]
+                for cf in chain:
+                    for lv in cf.locals:
+                        if lv is not None:
+                            cand_vals.append(lv)
+                    for ce in cf.stack:
+                        cand_vals.append(ce.value)
+                    if cf.ctor_inst is not None:
+                        cand_vals.append(cf.ctor_inst)
+
+                out_set = exposed.setdefault(rblk, set())
+                work: list[tuple[VId, dict[FieldKey, FieldSlot]]] = []
+                for cv in cand_vals:
+                    if cv in sn.value_snaps:
+                        svid, sfields = sn.value_snaps[cv]
+                        if svid not in out_set:
+                            out_set.add(svid)
+                            work.append((svid, sfields))
+                    elif cv in sn.nullable_snaps:
+                        svid, _is_none, sfields = sn.nullable_snaps[cv]
+                        if svid not in out_set:
+                            out_set.add(svid)
+                            work.append((svid, sfields))
+                while work:
+                    _pvid, flds = work.pop()
+                    for sl in flds.values():
+                        cvid = sl.vid
+                        if cvid is not None and cvid not in out_set:
+                            out_set.add(cvid)
+                            nf = sn.nested_fields.get(cvid)
+                            if nf is not None:
+                                work.append((cvid, nf))
+        return exposed
+
+    def _vid_live_across_edge(self, rvid: VId, pred: Block, succ: Block) -> bool:
+        ana = self._a
+        if pred not in ana.out_states:
+            return False
+        out_st = ana.edge_out_state_ro(pred, succ)
+        seen: set[VId] = set()
+        work: list[VId] = []
+
+        def add_v(vid: VId | None) -> None:
+            if vid is not None and vid not in seen:
+                seen.add(vid)
+                work.append(vid)
+
+        for lb in out_st.locals_.values():
+            add_v(lb.vid)
+            if lb.nullable is not None:
+                add_v(lb.nullable.vid)
+
+        if pred in succ.preds:
+            p_idx = succ.preds.index(pred)
+            for phi in succ.phis:
+                inc = phi.incoming[p_idx]
+                add_v(out_st.aliases.get(inc))
+                ne = out_st.nullables.get(inc)
+                if ne is not None:
+                    add_v(ne.vid)
+
+        while work:
+            cur = work.pop()
+            if cur == rvid:
+                return True
+            ost = out_st.objects.get(cur)
+            if ost is not None and ost.fields is not None:
+                for sl in ost.fields.values():
+                    add_v(sl.vid)
+        return False
+
     def _vid_used_after_resumed(
             self,
             rvid: VId,
+            def_blk: Block,
+            reached_def_blk: bool,
             reach_r: set[Block],
             active_cut_preds: set[Block],
     ) -> bool:
@@ -422,10 +548,16 @@ class _PlanFinalizer:
                 continue
             if any(mr.vid == rvid for mr in ana.block_mats.get(rb, ())):
                 return True
+            if any(lem.vid == rvid for lem in ana.block_exit_mats.get(rb, ())):
+                return True
             if any(
                 fo.vid == rvid and not isinstance(fo.op, (Close, Release))
                 for fo in ana.block_folds.get(rb, ())
             ):
+                return True
+            if any(rvid in src_vids for _, src_vids in ana.block_merge_couplings.get(rb, ())):
+                return True
+            if any(pr_vid == rvid for pr_vid, _, _, _, _ in ana.block_phi_rewrites.get(rb, ())):
                 return True
             for sn_r in ana.block_snaps.get(rb, ()):
                 if sn_r.rewind_state is not None:
@@ -437,6 +569,47 @@ class _PlanFinalizer:
                     rvid in sn_r.nested_fields
                 ):
                     return True
+            for sb in rb.successors():
+                if (
+                    ((sb in ana.loops_raw and rb in ana.loops_raw[sb]) or sb is def_blk) and
+                    self._vid_live_across_edge(rvid, rb, sb)
+                ):
+                    return True
+
+        # If `def_blk` itself is re-entered from `reach_r` (e.g. a loop whose header is `def_blk`), check any use
+        # strictly before `alloc_op` (later ops in `def_blk` observe the newly allocated next-iteration instance).
+        if reached_def_blk and def_blk not in reach_r and def_blk not in active_cut_preds:
+            if any(rvid in src_vids for _, src_vids in ana.block_merge_couplings.get(def_blk, ())):
+                return True
+            if any(pr_vid == rvid for pr_vid, _, _, _, _ in ana.block_phi_rewrites.get(def_blk, ())):
+                return True
+            desc = ana.descs[rvid]
+            alloc_idx = ana.op_idx.get(desc.alloc_op) if desc.alloc_block is def_blk else None
+            if alloc_idx is not None:
+                for mr in ana.block_mats.get(def_blk, ()):
+                    if (
+                        mr.vid == rvid and
+                        mr.before_op is not None and
+                        ana.op_idx.get(mr.before_op, alloc_idx) < alloc_idx
+                    ):
+                        return True
+                for fo in ana.block_folds.get(def_blk, ()):
+                    if (
+                        fo.vid == rvid and
+                        not isinstance(fo.op, (Close, Release)) and
+                        ana.op_idx.get(fo.op, alloc_idx) < alloc_idx
+                    ):
+                        return True
+                for sn_r in ana.block_snaps.get(def_blk, ()):
+                    if sn_r.rewind_state is not None or sn_r.op is None:
+                        continue
+                    if ana.op_idx.get(sn_r.op, alloc_idx) < alloc_idx and (
+                        any(v_s == rvid for v_s, _ in sn_r.value_snaps.values()) or
+                        any(v_p == rvid for v_p, _, _ in sn_r.pending_locals.values()) or
+                        any(v_n == rvid for v_n, _, _ in sn_r.nullable_snaps.values()) or
+                        rvid in sn_r.nested_fields
+                    ):
+                        return True
         return False
 
     def _check_non_slot_and_snap_fields(
@@ -615,6 +788,13 @@ class _PlanFinalizer:
                 if self._check_kept_op_refs(op, del_val_owner, stripped_rel_args, rewritten_arg_pairs, snap_by_op):
                     changed = True
 
+            for fo in ana.block_folds.get(b, ()):
+                if fo.vid is None or fo.vid not in self.active:
+                    continue
+                for ev in _iter_fold_extra_values(fo.extra):
+                    if ev in del_val_owner and self._abort(del_val_owner[ev]):
+                        changed = True
+
             term = b.term
             if term is not None:
                 if b not in active_term_rewrites:
@@ -667,11 +847,120 @@ class _PlanFinalizer:
 
         return changed
 
+    def _val_doms_at(self, v: Value | None, use_blk: Block, active_cuts: list[ResumedCut]) -> bool:
+        if v is None:
+            return True
+        ana = self._a
+        db = ana.def_block.get(v)
+        if db is None or ana.doms(db, use_blk):
+            return True
+        for cut in active_cuts:
+            if (
+                len(cut.b_join.preds) == 2 and
+                ana.doms(cut.b_join, use_blk) and
+                ana.doms(db, cut.b_join.preds[cut.hot_idx])
+            ):
+                return True
+        return False
+
+    def _check_aborted_resumed_cut_dominance(self) -> bool:
+        """
+        If any speculative `ResumedCut` was aborted, its hot predecessor no longer dominates `cut.b_join`. Abort any
+        active `vid` whose recorded effects at `use_blk` reference an SSA value that no longer dominates `use_blk`
+        (cascading cleanly to `analyze_graph`'s next round without the aborted cut).
+        """
+
+        ana = self._a
+        if not ana.resumed_cuts:
+            return False
+        active_cuts: list[ResumedCut] = []
+        has_aborted = False
+        for cut in ana.resumed_cuts.values():
+            if cut.vid in self.active:
+                active_cuts.append(cut)
+            else:
+                has_aborted = True
+        if not has_aborted:
+            return False
+
+        changed = False
+        for b in ana.order:
+            for mr in ana.block_mats.get(b, ()):
+                if mr.vid in self.active and any(
+                    not self._val_doms_at(sl.val, b, active_cuts)
+                    for sl in mr.fields.values()
+                ):
+                    if self._abort(mr.vid):
+                        changed = True
+
+            for fo in ana.block_folds.get(b, ()):
+                if fo.vid is not None and fo.vid in self.active and (
+                    not self._val_doms_at(fo.val, b, active_cuts) or
+                    any(not self._val_doms_at(ev, b, active_cuts) for ev in _iter_fold_extra_values(fo.extra))
+                ):
+                    if self._abort(fo.vid):
+                        changed = True
+
+            for lem in ana.block_exit_mats.get(b, ()):
+                if lem.vid in self.active and (
+                    not self._val_doms_at(lem.live_flag, b, active_cuts) or
+                    any(not self._val_doms_at(sl.val, b, active_cuts) for sl in lem.fields.values())
+                ):
+                    if self._abort(lem.vid):
+                        changed = True
+
+            for cap_vid, _, _, raw_v, _ in ana.block_captures.get(b, ()):
+                if cap_vid in self.active and not self._val_doms_at(raw_v, b, active_cuts):
+                    if self._abort(cap_vid):
+                        changed = True
+
+            for rw_vid, _, _, nv in ana.block_arg_rewrites.get(b, ()):
+                if rw_vid is not None and rw_vid in self.active and not self._val_doms_at(nv, b, active_cuts):
+                    if self._abort(rw_vid):
+                        changed = True
+
+            for t_vid, _, nv, _ in ana.block_term_rewrites.get(b, ()):
+                if t_vid is not None and t_vid in self.active and not self._val_doms_at(nv, b, active_cuts):
+                    if self._abort(t_vid):
+                        changed = True
+
+            for sn in ana.block_snaps.get(b, ()):
+                for v_s, flds in sn.value_snaps.values():
+                    if v_s in self.active and any(
+                        not self._val_doms_at(sl.val, b, active_cuts) for sl in flds.values()
+                    ):
+                        if self._abort(v_s):
+                            changed = True
+                for v_p, flds, lf in sn.pending_locals.values():
+                    if v_p in self.active and (
+                        not self._val_doms_at(lf, b, active_cuts) or
+                        any(not self._val_doms_at(sl.val, b, active_cuts) for sl in flds.values())
+                    ):
+                        if self._abort(v_p):
+                            changed = True
+                for v_n, is_n, flds in sn.nullable_snaps.values():
+                    if v_n in self.active and (
+                        not self._val_doms_at(is_n, b, active_cuts) or
+                        any(not self._val_doms_at(sl.val, b, active_cuts) for sl in flds.values())
+                    ):
+                        if self._abort(v_n):
+                            changed = True
+                for v_nf, flds in sn.nested_fields.items():
+                    if v_nf in self.active and any(
+                        not self._val_doms_at(sl.val, b, active_cuts) for sl in flds.values()
+                    ):
+                        if self._abort(v_nf):
+                            changed = True
+
+        return changed
+
     def _propagate_aborts(self) -> None:
         ana = self._a
         changed = True
         while changed:
             changed = self._propagate_couplings_and_placeholders()
+            if self._check_aborted_resumed_cut_dominance():
+                changed = True
 
             rewritten_arg_pairs: set[tuple[Op, int]] = {
                 (rw_op, ai)

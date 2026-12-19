@@ -249,14 +249,15 @@ class Lifter:
     def lift_instr(self, instr: DecodedInstr) -> None:
         ctx = self._ctx
         name = instr.opinfo.name
+        code_id = id(ctx.code)
         if ctx.null_done is not None:
             done, ctx.null_done = ctx.null_done, None
-            if done != (ctx.code, instr.offset) or name != 'PUSH_NULL':
+            if done != (code_id, instr.offset) or name != 'PUSH_NULL':
                 raise HirUnsupportedError('fused', f'{name} at {instr.offset} follows a read that took its PUSH_NULL')
             return
 
-        if (ctx.code, instr.offset) in ctx.taken:
-            ctx.taken.discard((ctx.code, instr.offset))
+        if (code_id, instr.offset) in ctx.taken:
+            ctx.taken.discard((code_id, instr.offset))
             return
 
         if self._recorder is not None:

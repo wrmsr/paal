@@ -442,7 +442,7 @@ def _super_owner(cls: type, code: types.CodeType, explicit_owner: type | None) -
     mro = cls.__mro__
     if explicit_owner is not None:
         return explicit_owner if explicit_owner in mro else None
-    return next((k for k in mro if any(_owns_code(v, code) for v in k.__dict__.values())), None)
+    return next((k for k in mro if any(_owns_code(v, code) for v in k.__dict__.copy().values())), None)
 
 
 def plan_super(

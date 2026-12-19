@@ -666,7 +666,7 @@ class _Stepper:
         materialized_locals: set[int] = set()
 
         for p in preds:
-            pst = self._a.out_states[p]
+            pst = self._a.edge_out_state(p, target_blk)
             post = pst.objects.get(vid)
             if post is None:
                 self._a.never_virtual_vids.add(vid)
@@ -820,7 +820,11 @@ class _Stepper:
                 snap_fields[fk] = slot.clone()
 
         ph = make_placeholder(Rep.REF, ost.desc.cls)
-        self._a.def_block[ph] = blk
+        self._a.def_block[ph] = (
+            edge_target
+            if (is_edge_mat and edge_target is not None and len(blk.successors()) > 1) else
+            blk
+        )
         req = MatRequest(
             vid=vid,
             block=blk,
