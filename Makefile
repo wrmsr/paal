@@ -65,6 +65,10 @@ dep-updates: venv
 dep-freeze: venv
 	${PYTHON} -m pip freeze > requirements-frz.txt
 
+.PHONY: dep-tree
+dep-tree: venv
+	${PYTHON} -m paal.tools.pipdeptree
+
 
 ### Build
 
@@ -359,3 +363,38 @@ stamp-dist: venv
 	${PYTHON} -m paal.tools.stampdist \
 		-d dist \
 		'paal.__about__:__revision__=$$REV'
+
+
+### Publish
+
+LOCAL_VERSION:=$$(${PYTHON} -c 'from paal import __about__; print(__about__.__version__)')
+PYPI_VERSION:=$$(${PYTHON} -m omdev.tools.pip lookup-latest-version omcore)
+
+.PHONY: versions
+versions: venv
+	echo "PyPI version: ${PYPI_VERSION}"
+	echo "Local version: ${LOCAL_VERSION}"
+
+.PHONY: publish
+publish: package test-install
+	ls -al dist/*
+
+	if [[ $$(git status --porcelain=v1 2>/dev/null) ]] ; then \
+		echo 'Uncommitted changes' ; \
+		exit 1 ; \
+	fi
+
+	${MAKE} versions
+	read -p "Press enter to publish"
+
+	find dist -maxdepth 1 -type f -print0 | xargs -n1 -P4 -0 ${PYTHON} -m twine upload
+
+	${MAKE} _post-publish
+
+.PHONY: _post-publish
+_post-publish:
+	# FIXME: enable *after* nuking big files from history
+	# git tag -a "v${LOCAL_VERSION}" -m "v${LOCAL_VERSION}"
+
+	${PYTHON} -m paal.tools.bumpversion -w paal/__about__.py
+	${MAKE} gen
