@@ -391,17 +391,18 @@ def _alloc_runtime_parts(
     return site_words, site_word_addrs, subtype_table_addrs, body_cells, deps
 
 
-class _MaterializedPart(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+class _MaterializedPart:
     """Materialized runtime structures and patch table for one secondary entry (frameless or unboxed)."""
 
-    site_words: SiteWords | None
-    body_cells: GlobalCacheCells | None
-    deps: DepSet | None
-    deopt_rw: _rt.RawWords | None
-    pt_buf: bytearray
+    site_words: SiteWords | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    body_cells: GlobalCacheCells | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    deps: DepSet | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    deopt_rw: _rt.RawWords | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    pt_buf: bytearray = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     offset: int
     end_offset: int
-    keepalive: tuple[object, ...]
+    keepalive: tuple[object, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 def _validate_artifact_header(

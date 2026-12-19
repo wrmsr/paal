@@ -29,7 +29,7 @@ class IdentityKeyDict(ta.MutableMapping[K, V]):
         return list(self.items())
 
     def __repr__(self) -> str:
-        return f'{self.__class__.__name__}(_dict={self._dict!r})'
+        return f'{self.__class__.__name__}<len={len(self._dict)}>'
 
     def __setitem__(self, k: K, v: V) -> None:
         self._dict[id(k)] = (k, v)
@@ -67,7 +67,7 @@ class IdentitySet(ta.MutableSet[T]):
         return list(self)
 
     def __repr__(self) -> str:
-        return f'{self.__class__.__name__}(_dict={self._dict!r})'
+        return f'{self.__class__.__name__}<len={len(self._dict)}>'
 
     def add(self, item: T) -> None:
         self._dict[id(item)] = item

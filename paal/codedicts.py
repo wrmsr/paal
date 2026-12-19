@@ -16,6 +16,8 @@ import types
 import typing as ta
 import weakref
 
+from .utils import dataclasses as dc
+
 
 ##
 
@@ -43,11 +45,12 @@ class _DictsRef(weakref.ref):
         pass
 
 
-class CodeDicts(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+class CodeDicts:
     """The globals and builtins a code object's functions run in, as last noted (docs/63)."""
 
-    globals: dict
-    builtins: dict
+    globals: dict = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    builtins: dict = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     several: bool  # functions of the code have been seen running in more than this one pair
 
 

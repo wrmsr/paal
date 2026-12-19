@@ -513,13 +513,18 @@ class HoistInvariants(Pass):
             if entry is None or entry.instr.offset in graph.despecialized:
                 continue
 
-            non_null, imm_types, tuple_lens, guarded_types, guarded_vsets = entry_facts(
+            ef = entry_facts(
                 graph,
                 idom,
                 pre,
                 deleted_locals,
                 matcher=fact_matcher,
             )
+            non_null = ef.non_null
+            imm_types = ef.imm_types
+            tuple_lens = ef.tuple_lens
+            guarded_types = ef.guarded_types
+            guarded_vsets = ef.guarded_vsets
             back_edge_blks = [b for b in body if header in b.successors()]
             nc_ok, back_edges = (False, []) if graph.observed else is_non_clobbering_loop(body)
             frame_safe_ok = nc_ok

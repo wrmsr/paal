@@ -129,7 +129,9 @@ class CacheStats:
         }
 
 
-class _ScratchRelocData(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(default_repr_fn='short')
+class _ScratchRelocData:
     """Scratch-thread output from single-pass relocatable compilation."""
 
     artifact: ta.Any
@@ -141,17 +143,24 @@ class _ScratchRelocData(ta.NamedTuple):
     waited_for: set[types.CodeType]
 
 
-class _CleanRelocData(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+class _CleanRelocData:
     """Clean-heap committed payload for single-pass relocatable compilation."""
 
-    mem: _rt.CodeMemory
-    md: dict[str, ta.Any]
-    site_plans: ta.Any
-    callees: ta.Mapping[types.CodeType, ProfileStore]
-    callee_big_ints: ta.Mapping[types.CodeType, tuple[int, ...]]
-    callee_despecialized: ta.Mapping[types.CodeType, tuple[int, ...]]
-    callee_managed_dict: ta.Mapping[types.CodeType, tuple[int, ...]]
-    waited_for: tuple[types.CodeType, ...]
+    mem: _rt.CodeMemory = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    md: dict[str, ta.Any] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    site_plans: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    callees: ta.Mapping[types.CodeType, ProfileStore] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    callee_big_ints: ta.Mapping[types.CodeType, tuple[int, ...]] = dc.field(
+        metadata=dc.field_options(repr_fn='short').metadata,
+    )
+    callee_despecialized: ta.Mapping[types.CodeType, tuple[int, ...]] = dc.field(
+        metadata=dc.field_options(repr_fn='short').metadata,
+    )
+    callee_managed_dict: ta.Mapping[types.CodeType, tuple[int, ...]] = dc.field(
+        metadata=dc.field_options(repr_fn='short').metadata,
+    )
+    waited_for: tuple[types.CodeType, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     elapsed: float
     saved_ok: bool
     save_dt: float

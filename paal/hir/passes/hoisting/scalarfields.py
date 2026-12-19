@@ -497,7 +497,7 @@ def cache_loop_scalar_fields(graph: Graph, *, fact_matcher: CompiledMatcher | No
         if any(where.get(v) in body or v not in where for v in entry.values()):
             continue
 
-        _, _, _, guarded_types, _ = entry_facts(graph, idom, pre, matcher=fact_matcher)
+        guarded_types = entry_facts(graph, idom, pre, matcher=fact_matcher).guarded_types
 
         loads_by_key: dict[tuple[Value, int], list[tuple[Block, LoadField, Op, Op, list[Op]]]] = {}
         stores_by_off: dict[int, list[tuple[Block, StoreField]]] = {}

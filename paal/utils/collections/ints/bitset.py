@@ -337,6 +337,8 @@ class BitIntSet:
                 w &= w - 1
 
     def __repr__(self) -> str:
+        if (n := len(self)) > 16:
+            return f'BitIntSet<len={n}>'
         return f'BitIntSet({self.to_list()!r})'
 
 
@@ -1991,4 +1993,6 @@ class SparseBitIntSet:
             i += 2
 
     def __repr__(self) -> str:
+        if (n := len(self)) > 16:
+            return f'SparseBitIntSet<len={n}>'
         return f'SparseBitIntSet({self.to_list()!r})'

@@ -1,6 +1,7 @@
 """Declarative dominator-chain entry-fact propagation rules for `HoistInvariants`."""
 import typing as ta
 
+from ....utils import dataclasses as dc
 from ...ir.graphs import NON_CLOBBERING_TERM_SET
 from ...ir.graphs import Block
 from ...ir.graphs import Graph
@@ -32,7 +33,9 @@ from ..guards import is_non_clobbering
 ##
 
 
-class EntryFacts(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(default_repr_fn='short')
+class EntryFacts:
     non_null: set[Value]
     imm_types: dict[Value, type]
     tuple_lens: dict[Value, int]

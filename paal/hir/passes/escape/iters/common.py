@@ -1,7 +1,7 @@
 """Shared iterator-use validation, pair-unpack planning, loop-phi simplification, and rewrite helpers."""
-import dataclasses as dc
 import typing as ta
 
+from .....utils import dataclasses as dc
 from ....ir.graphs import STATE_TERM_TYPES
 from ....ir.graphs import Block
 from ....ir.graphs import ForIter
@@ -54,6 +54,7 @@ from ..common import same_phi_obj
 
 
 @dc.dataclass(slots=True)
+@dc.class_options(default_repr_fn='short')
 class IterUseScan:
     for_iters: list[ForIter]
     arg_kill_ops: list[Op]
@@ -224,6 +225,7 @@ def scan_iter_uses(
 
 
 @dc.dataclass(slots=True)
+@dc.class_options(default_repr_fn='short')
 class PairUnpackPlan:
     body: Block
     pair_op: LoadStack

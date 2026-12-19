@@ -108,4 +108,6 @@ class IntList:
         return list(self._data)
 
     def __repr__(self) -> str:
+        if (n := len(self._data)) > 16:
+            return f'IntList<len={n}>'
         return f'IntList({list(self._data)!r})'

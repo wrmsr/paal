@@ -25,6 +25,7 @@ from ..mir.backend import comments_enabled
 from ..symbols import SymbolTable
 from ..targets import Target
 from ..targets import get_native_target
+from ..utils import dataclasses as dc
 from . import dsl
 from . import stubs as _stubs
 from . import uops  # noqa: F401  (the emitters register themselves)
@@ -68,7 +69,9 @@ class _Hook:
         return env
 
 
-class Generated(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(default_repr_fn='short')
+class Generated:
     """A code object's machine code for a target, and what went into it."""
 
     machine: bytes

@@ -395,7 +395,8 @@ class GuardUnshadowed(Op):
         )
 
 
-class Landing(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+class Landing:
     """
     Where a read that finds its attribute absent goes on, instead of raising AttributeError: the read stands under
     `except AttributeError:` with a body that cannot see the exception (paal.sites.handlers), so the raise, the
@@ -404,9 +405,11 @@ class Landing(ta.NamedTuple):
     and None where the new one would be. No exception is ever made.
     """
 
-    entry: ta.Any  # the block (ir.graphs.Block) gone on with: one entered from the frame, a successor of Dispatch
+    # the block (ir.graphs.Block) gone on with: one entered from the frame, a successor of Dispatch
+    entry: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     level: int  # the handler's stack depth
-    lasti: int | None  # the read's own bytecode offset, where the handler wants it below the exception
+    # the read's own bytecode offset, where the handler wants it below the exception
+    lasti: int | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)

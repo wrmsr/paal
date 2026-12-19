@@ -144,19 +144,22 @@ class HirError(ta.NamedTuple):
     traceback: str
 
 
-class _CompilePrep(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+class _CompilePrep:
     """Prepared compile inputs built before entering the scratch thread."""
 
-    store: ProfileStore
-    miss_store: ProfileStore | None
-    base_made: Inputs
+    store: ProfileStore = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    miss_store: ProfileStore | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    base_made: Inputs = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     hinted: bool
-    hints_snap: ta.Mapping[int, ta.Any] | None
-    pre_snaps: dict[int, bytes] | None
+    hints_snap: ta.Mapping[int, ta.Any] | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    pre_snaps: dict[int, bytes] | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     began: float
 
 
-class _ScratchCompileData(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(default_repr_fn='short')
+class _ScratchCompileData:
     """Scratch-heap compile result handed to `_commit_compile_result` on the clean thread."""
 
     compiled: CompiledCode
@@ -169,7 +172,9 @@ class _ScratchCompileData(ta.NamedTuple):
     report: CompileReport | None
 
 
-class _CleanCompileData(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(default_repr_fn='short')
+class _CleanCompileData:
     """Clean-heap committed compile payload ready for metadata population and code attachment."""
 
     mem: _rt.CodeMemory

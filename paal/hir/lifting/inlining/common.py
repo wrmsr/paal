@@ -348,7 +348,9 @@ COMMON_CONSTANTS: tuple[object, ...] = tuple(opcode._common_constants)  # type: 
 ##
 
 
-class Exit(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(default_repr_fn='short')
+class Exit:
     """One way out of a spliced body: where it returns."""
 
     block: Block    # the block it has got to

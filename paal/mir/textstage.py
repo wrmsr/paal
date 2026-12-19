@@ -29,6 +29,7 @@ import threading
 import typing as ta
 
 from ..config import CONFIG_ENV_VAR
+from ..utils import dataclasses as dc
 
 
 if ta.TYPE_CHECKING:
@@ -38,7 +39,9 @@ if ta.TYPE_CHECKING:
 ##
 
 
-class TextStageResult(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(default_repr_fn='short')
+class TextStageResult:
     data: bytes          # the .text bytes, no relocations
     asm: str | None      # the assembly text, when asked for (diagnostics)
     stackmaps: dict[int, tuple[tuple[int, int, int], ...]] | None = None

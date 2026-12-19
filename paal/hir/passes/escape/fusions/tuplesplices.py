@@ -1,8 +1,8 @@
 """Tuple rebuild elision and `BuildList -> ListToTuple` / `TupleConcat` -> `TupleSplice` fusion rules."""
-import dataclasses as dc
 import typing as ta
 
 from .....utils import check
+from .....utils import dataclasses as dc
 from .....utils.cached import locked_cached_nullary
 from ....ir.graphs import Block
 from ....ir.ops import BoolNot
@@ -219,6 +219,7 @@ def _extract_splice_parts(op: TupleSlice | TupleSplice) -> list[tuple[int, tuple
 
 
 @dc.dataclass(slots=True)
+@dc.class_options(default_repr_fn='short')
 class _TupleSplicePlan:
     parts: list[tuple[int, tuple[Value, ...]]]
     kept_plan: list[tuple[Op, tuple[Value, ...] | None]]

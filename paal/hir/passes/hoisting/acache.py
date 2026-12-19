@@ -1,8 +1,8 @@
 """Reloadable stack-resident `ArrayCache` hoisting for clobbering loops."""
 import array
-import dataclasses as dc
 import typing as ta
 
+from ....utils import dataclasses as dc
 from ...ir.graphs import Block
 from ...ir.graphs import Branch
 from ...ir.graphs import ForIter
@@ -84,15 +84,19 @@ _AcacheFieldCand: ta.TypeAlias = tuple[Block, LoadField, Op, list[Release], list
 @dc.dataclass(slots=True)
 class _AcachePlan:
     base_slot: int
-    slot_of_key: dict[_AcacheKey, int]
-    slot_entry_by_slot: dict[int, tuple[int, Value, type | None, int, int]]
-    cached_field_offs: set[int]
-    direct_cands: dict[_AcacheKey, list[Op]]
-    field_cands: dict[_AcacheKey, list[_AcacheFieldCand]]
-    planned_slot: dict[Op, int]
-    del_ops: set[Op]
-    strip_rel_tail: dict[Op, set[Value]]
-    strip_drop_vals: set[Value]
+    slot_of_key: dict[_AcacheKey, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    slot_entry_by_slot: dict[int, tuple[int, Value, type | None, int, int]] = dc.field(
+        metadata=dc.field_options(repr_fn='short').metadata,
+    )
+    cached_field_offs: set[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    direct_cands: dict[_AcacheKey, list[Op]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    field_cands: dict[_AcacheKey, list[_AcacheFieldCand]] = dc.field(
+        metadata=dc.field_options(repr_fn='short').metadata,
+    )
+    planned_slot: dict[Op, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    del_ops: set[Op] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    strip_rel_tail: dict[Op, set[Value]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    strip_drop_vals: set[Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 def _state_only_drops(state: FrameState, v: Value) -> bool:

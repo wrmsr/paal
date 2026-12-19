@@ -275,4 +275,6 @@ class HashIntSet:
                 yield keys[i]
 
     def __repr__(self) -> str:
+        if (n := len(self)) > 16:
+            return f'HashIntSet<len={n}>'
         return f'HashIntSet({self.to_list()!r})'

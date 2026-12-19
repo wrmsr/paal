@@ -209,7 +209,7 @@ def find_attr_literal(text: str, *, attr: str) -> ast.Constant:
 @dc.dataclass(frozen=True, slots=True)
 class SetAttrResult:
     old_value: str | None
-    src: bytes
+    src: bytes = dc.field(repr=False)
 
 
 class SourceAttrSetter:
@@ -337,7 +337,8 @@ _WHEEL_RECORD_PAT = re.compile(r'[^/]+\.dist-info/RECORD')
 class _ZipEntry:
     name: str
     central_fields: tuple[ta.Any, ...]
-    central_variable: bytes  # The name, extra field and comment, as stored.
+    # The name, extra field and comment, as stored.
+    central_variable: bytes = dc.field(repr=False)
 
     @property
     def local_offset(self) -> int:
@@ -346,7 +347,7 @@ class _ZipEntry:
 
 @dc.dataclass(frozen=True, slots=True)
 class _RepackedZipMember:
-    local_record: bytes
+    local_record: bytes = dc.field(repr=False)
     crc: int
     compressed_size: int
     size: int
@@ -602,8 +603,9 @@ _TAR_CHECKSUM_LAYOUTS: ta.Sequence[bytes] = (b'%06o\0 ', b'%07o\0', b'%06o \0', 
 
 @dc.dataclass(frozen=True, slots=True)
 class _GzipFile:
-    header: bytes  # Kept verbatim, through any extra field, name, comment and header checksum.
-    payload: bytes
+    # Kept verbatim, through any extra field, name, comment and header checksum.
+    header: bytes = dc.field(repr=False)
+    payload: bytes = dc.field(repr=False)
 
 
 def _make_gzip_trailer(payload: bytes) -> bytes:
@@ -823,7 +825,8 @@ class AttrStamp:
 @dc.dataclass(frozen=True, slots=True)
 class DistStampResult:
     attr_stamps: ta.Sequence[AttrStamp]
-    new_blob: bytes | None = None  # None if the dist is fine as it is.
+    # None if the dist is fine as it is.
+    new_blob: bytes | None = dc.field(default=None, repr=False)
 
 
 class DistStamper:

@@ -197,9 +197,10 @@ class Send(Term):
             self.yielded = new
 
 
-class ResumePoint(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+class ResumePoint:
     offset: int  # the bytecode offset the frame's instr_ptr is at
-    block: Block
+    block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)

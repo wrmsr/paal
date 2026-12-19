@@ -36,6 +36,7 @@ from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Temp
 from ...mir.nodes import Value as MirValue
 from ...utils import check
+from ...utils import dataclasses as dc
 from ..ir.ops import BackEdge
 from ..ir.states import FrameState
 from .entries import FOR_ITER_STUB
@@ -58,24 +59,28 @@ KINDS: ta.Mapping[type, str] = frozendict({
 })
 
 
-class Step(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+class Step:
     """One FOR_ITER, as the lowering hands it over."""
 
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     depth: int                 # the operand stack's depth with the iterator on it
     exhausted: str             # the labels each way
     body: str
-    exhausted_at: DecodedInstr  # ... and where the interpreter goes on each way, if it must
-    body_at: DecodedInstr
-    kind: str | None           # 'list', 'tuple', 'range', 'generator'; None: not known
+    # ... and where the interpreter goes on each way, if it must
+    exhausted_at: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    body_at: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    # 'list', 'tuple', 'range', 'generator'; None: not known
+    kind: str | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
     raised: str                # where to go when the step has raised (the frame as it is here)
-    flush: ta.Callable[[], None] | None  # writes pending locals back; None: there are none (an observed graph)
+    # writes pending locals back; None: there are none (an observed graph)
+    flush: ta.Callable[[], None] | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     # in-body FOR_ITER: iterator directly from SSA, next item written to alloca, generic path lazily pushes callee chain
-    iter_ref: MirValue | None = None
-    idx_slot: MirValue | None = None
-    next_slot: MirValue | None = None
-    callee_generic: ta.Callable[[MirValue], None] | None = None
-    state: FrameState | None = None
+    iter_ref: MirValue | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    idx_slot: MirValue | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    next_slot: MirValue | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    callee_generic: ta.Callable[[MirValue], None] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    state: FrameState | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 
 def _list_virtual(

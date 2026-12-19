@@ -86,6 +86,12 @@ class RecordCtor(ta.NamedTuple):
     field_names: frozenset[str] = frozenset()
     init_fn: ta.Any = None
 
+    def __repr__(self) -> str:
+        return (
+            f'RecordCtor(kind={self.kind!r}, nfields={self.nfields!r}, '
+            f'version={self.version!r}, type_addr=0x{self.type_addr:x})'
+        )
+
 
 class CCall(ta.NamedTuple):
     """A CALL of a C callable made directly from generated code (docs/54)."""

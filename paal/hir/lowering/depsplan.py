@@ -2,6 +2,7 @@
 import types
 import typing as ta
 
+from ...utils import dataclasses as dc
 from ..ir.graphs import Block
 from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
@@ -27,7 +28,9 @@ from .deps import new_depset
 ##
 
 
-class DepsPlan(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(default_repr_fn='short')
+class DepsPlan:
     deps: DepSet
     watched_ops: set[Op]
     check_deps_before: set[Op]

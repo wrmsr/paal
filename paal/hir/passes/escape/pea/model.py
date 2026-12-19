@@ -8,12 +8,12 @@ Designed around an extensible `ObjectDesc` hierarchy:
 - `ListDesc`: bounded mutable lists from `BuildList`.
 - `DictDesc`: bounded constant-pure-key mutable dicts from `BuildEmptyDict` / `BuildDict`.
 """
-import dataclasses
 import typing as ta
 
 from ..... import _rt
 from .....bytecode.decoding import DecodedInstr
 from .....sites.caches import RecordCtor
+from .....utils import dataclasses as dc
 from ....ir.graphs import Block
 from ....ir.ops import AllocInstance
 from ....ir.ops import BoxBool
@@ -72,7 +72,7 @@ def canon_dict_key(v: Value) -> tuple[str, ta.Any] | None:
     return None
 
 
-@dataclasses.dataclass(slots=True)
+@dc.dataclass(slots=True)
 class FieldSlot:
     """
     Abstract contents of one field/element inside a virtual object.
@@ -88,13 +88,13 @@ class FieldSlot:
     `meta`: descriptor-specific metadata (e.g. `(attr, slot_flag)` for `AllocDesc` fields or `attr` for members).
     """
 
-    val: Value
-    vid: VId | None = None
+    val: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    vid: VId | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     owned: bool = False
     needs_dup: bool = False
     stolen_from_alloc: bool = False
-    boxed_from: Op | None = None
-    meta: ta.Any = None
+    boxed_from: Op | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    meta: ta.Any = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     def clone(self) -> FieldSlot:
         return FieldSlot(
@@ -108,13 +108,13 @@ class FieldSlot:
         )
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
+@dc.dataclass(frozen=True, slots=True)
 class ObjectDesc:
     """Abstract descriptor for one virtualizable allocation kind."""
 
     cls: type
-    alloc_op: Op
-    alloc_block: Block
+    alloc_op: Op = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    alloc_block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
     @property
     def version(self) -> int:
@@ -128,12 +128,12 @@ class ObjectDesc:
         raise NotImplementedError
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
+@dc.dataclass(frozen=True, slots=True)
 class AllocDesc(ObjectDesc):
     """Descriptor for `AllocInstance(cls, version)` (no arena arg, no `__del__`, no `__weakref__`)."""
 
     type_version: int
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
     @property
     def version(self) -> int:
@@ -143,18 +143,18 @@ class AllocDesc(ObjectDesc):
         return ('alloc', self.cls, self.type_version)
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
+@dc.dataclass(frozen=True, slots=True)
 class RecordDesc(ObjectDesc):
     """Descriptor for pure `CallRecord(ctor=RecordCtor(kind='dataclass'))`."""
 
-    ctor: RecordCtor
-    cls_val: Value
-    null_val: Value
-    init_fn: ta.Any
+    ctor: RecordCtor = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    cls_val: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    null_val: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    init_fn: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     init_ver: int
-    cell_obj: ta.Any
-    cell_want: ta.Any
-    offset_to_idx: ta.Mapping[int, int]
+    cell_obj: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    cell_want: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    offset_to_idx: ta.Mapping[int, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     nfields: int
 
     @property
@@ -169,7 +169,7 @@ class RecordDesc(ObjectDesc):
         return ('record', self.cls, self.ctor.version, self.nfields)
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
+@dc.dataclass(frozen=True, slots=True)
 class TupleDesc(ObjectDesc):
     """Descriptor for `BuildTuple` of fixed arity `size`."""
 
@@ -183,7 +183,7 @@ class TupleDesc(ObjectDesc):
         return ('tuple', self.size)
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
+@dc.dataclass(frozen=True, slots=True)
 class ListDesc(ObjectDesc):
     """Descriptor for bounded mutable `list` from `BuildList` (tracks length `0..MAX_VIRTUAL_LIST_LEN`)."""
 
@@ -193,7 +193,7 @@ class ListDesc(ObjectDesc):
         return ('list',)
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
+@dc.dataclass(frozen=True, slots=True)
 class DictDesc(ObjectDesc):
     """Descriptor for bounded mutable `dict` from `BuildEmptyDict` / `BuildDict` (pure constant keys)."""
 
@@ -365,7 +365,7 @@ def make_field_slot(
     return FieldSlot(val=arg, owned=True, needs_dup=True, meta=meta)
 
 
-@dataclasses.dataclass(slots=True)
+@dc.dataclass(slots=True)
 class ObjState:
     """
     Lattice state of one tracked object `vid` at a program point:
@@ -377,13 +377,13 @@ class ObjState:
     """
 
     vid: VId
-    desc: ObjectDesc
+    desc: ObjectDesc = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     kind: ta.Literal['virtual', 'half_virtual', 'escaped']
-    fields: dict[FieldKey, FieldSlot] | None
-    mat_val: Value | None = None
+    fields: dict[FieldKey, FieldSlot] | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    mat_val: Value | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     # For `half_virtual`: blocks/edges where `vid` is still virtual vs already materialized
     # (used if a later op writes or escapes a `half_virtual` object).
-    merge_block: Block | None = None
+    merge_block: Block | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     edge_states: dict[
         Block,
         tuple[
@@ -391,14 +391,14 @@ class ObjState:
             Value | None,
             dict[FieldKey, FieldSlot] | None,
         ],
-    ] | None = None  # noqa: E501
+    ] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     # For `AllocDesc`: whether we are still inside a clean, rewindable pre-init/ctor-init window.
     init_rewind_clean: bool = False
     # True if this object has been externally mutated or cannot be read virtually.
     clobbered: bool = False
     # Live owned SSA aliases of this virtual object (e.g. `alloc_op`, deleted `Dup`s, owned `SwapLocal`/reads).
     # Tracks exact refcount token multiplicity so materialization never under-counts live references.
-    live_refs: set[Value] = dataclasses.field(default_factory=set)
+    live_refs: set[Value] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
 
     def clone(self) -> ObjState:
         return ObjState(
@@ -415,27 +415,27 @@ class ObjState:
         )
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
+@dc.dataclass(frozen=True, slots=True)
 class NullableEntry:
     """
     Tagged union `None | Virtual(vid)` created at a CFG merge of `Const(None)` and `Virtual(vid)`.
     `is_none` is a `Rep.BOOL` SSA value (`True` when `None`, `False` when `Virtual(vid)`).
     """
 
-    is_none: Value
+    is_none: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     vid: VId
-    none_val: Value
-    merge_block: Block
+    none_val: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    merge_block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
-@dataclasses.dataclass(slots=True)
+@dc.dataclass(slots=True)
 class LocalBinding:
     """Abstract binding of frame local `index`."""
 
-    vid: VId | None = None
-    nullable: NullableEntry | None = None
-    live_flag: Value | None = None
-    store_op: Op | None = None
+    vid: VId | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    nullable: NullableEntry | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    live_flag: Value | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    store_op: Op | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     def clone(self) -> LocalBinding:
         return LocalBinding(
@@ -446,27 +446,28 @@ class LocalBinding:
         )
 
 
-@dataclasses.dataclass(slots=True)
+@dc.dataclass(slots=True)
+@dc.class_options(default_repr_fn='short')
 class VirtualState:
     """Per-program-point abstract state for the forward RPO analysis."""
 
-    objects: dict[VId, ObjState] = dataclasses.field(default_factory=dict)
-    aliases: dict[Value, VId] = dataclasses.field(default_factory=dict)
-    nullables: dict[Value, NullableEntry] = dataclasses.field(default_factory=dict)
-    locals_: dict[int, LocalBinding] = dataclasses.field(default_factory=dict)
+    objects: dict[VId, ObjState] = dc.field(default_factory=dict)
+    aliases: dict[Value, VId] = dc.field(default_factory=dict)
+    nullables: dict[Value, NullableEntry] = dc.field(default_factory=dict)
+    locals_: dict[int, LocalBinding] = dc.field(default_factory=dict)
     # Locals whose real frame slot may currently hold a live non-virtual Python object.
-    slot_has_real: set[int] = dataclasses.field(default_factory=set)
+    slot_has_real: set[int] = dc.field(default_factory=set)
     # Scalar values unwrapped from `LoadField` of an unboxed virtual field (for direct `Unbox*` folding):
     # maps `LoadField`/`TupleItem` -> `(raw_scalar, owning_vid)`.
-    unboxed_loads: dict[Value, tuple[Value, VId]] = dataclasses.field(default_factory=dict)
+    unboxed_loads: dict[Value, tuple[Value, VId]] = dc.field(default_factory=dict)
     # Known constant/unboxed values produced by folded ops (e.g. `IsNone` -> `is_none` bool):
     # maps `orig_op` -> `(folded_val, owning_vid)`.
-    folded_vals: dict[Value, tuple[Value, VId]] = dataclasses.field(default_factory=dict)
+    folded_vals: dict[Value, tuple[Value, VId]] = dc.field(default_factory=dict)
     # Underlying field value for folded REF reads (for no-finalizer provenance tracking without rewriting uses).
-    read_origin: dict[Value, Value] = dataclasses.field(default_factory=dict)
+    read_origin: dict[Value, Value] = dc.field(default_factory=dict)
     # Folded `SwapLocal` / `StoreField(keeps=True)` / `StoreListInt` / `StoreDictItem` ops whose old value was
     # NULL/virtual (strip Close/Release without ever aliasing the live object or triggering `release_dtors`!).
-    null_markers: dict[Value, VId] = dataclasses.field(default_factory=dict)
+    null_markers: dict[Value, VId] = dc.field(default_factory=dict)
     # Pending slots from a folded `UnpackList` awaiting its immediately following `UnpackItem [k]` ops in the same
     # block: `(vid, [slot_{n-1}, ..., slot_0])` matching `UnpackList`'s reverse scratch order.
     pending_unpack: tuple[VId, list[FieldSlot]] | None = None

@@ -6,9 +6,9 @@ Keeping analysis side-effect-free on the IR graph lets us:
 2. Run speculative loop-header fixpoint iterations without ever having to roll back partial graph edits, and
 3. Audit every graph mutation in one clean commit pass.
 """
-import dataclasses
 import typing as ta
 
+from .....utils import dataclasses as dc
 from ....ir.graphs import Block
 from ....ir.ops import Op
 from ....ir.reps import Rep
@@ -24,26 +24,31 @@ from .model import VId
 ##
 
 
-@dataclasses.dataclass(slots=True)
+@dc.dataclass(slots=True)
 class MatRequest:
     """
     Request to materialize virtual object `vid` at a specific program point (before `before_op` or end of `block`).
     """
 
     vid: VId
-    block: Block
-    before_op: Op | None  # None => at end of `block`, before terminator
-    fields: dict[FieldKey, FieldSlot]
-    state: FrameState | None
-    placeholder: Value  # Synthetic placeholder Value replaced by the materialized op during commit
+    block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    # None => at end of `block`, before terminator
+    before_op: Op | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    fields: dict[FieldKey, FieldSlot] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    state: FrameState | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    # Synthetic placeholder Value replaced by the materialized op during commit
+    placeholder: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     into_locals: tuple[int, ...] = ()  # If non-empty, store materialized object into these frame locals too
     is_edge_mat: bool = False  # True if inserted on an incoming edge of a CFG merge
-    edge_target: Block | None = None  # Target block when `is_edge_mat=True` (for critical-edge splitting!)
-    mat_snap: SnapshotReq | None = None  # Patched snapshot for `state` so no deleted virtual SSA values leak
+    # Target block when `is_edge_mat=True` (for critical-edge splitting!)
+    edge_target: Block | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    # Patched snapshot for `state` so no deleted virtual SSA values leak
+    mat_snap: SnapshotReq | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     is_nested_mat: bool = False  # True if materialized recursively as a nested field of a parent `MatRequest`
 
 
-@dataclasses.dataclass(slots=True)
+@dc.dataclass(slots=True)
+@dc.class_options(default_repr_fn='short')
 class SnapshotReq:
     """Request to patch `op.state` (or `block.term.state`) with virtual snapshots (`VirtualRecord`/`VirtualTuple`)."""
 
@@ -54,27 +59,27 @@ class SnapshotReq:
     # Pending local snapshots: local_idx -> (vid, snapshot fields, optional live_flag)
     pending_locals: dict[int, tuple[VId, dict[FieldKey, FieldSlot], Value | None]]
     # Nullable SSA value snapshots (`Virtual | Const(None)`): orig_val -> (vid, is_none_bool, snapshot fields)
-    nullable_snaps: dict[Value, tuple[VId, Value, dict[FieldKey, FieldSlot]]] = dataclasses.field(default_factory=dict)
+    nullable_snaps: dict[Value, tuple[VId, Value, dict[FieldKey, FieldSlot]]] = dc.field(default_factory=dict)
     # Nested virtual objects referenced by `value_snaps` / `pending_locals` (vid -> snapshot fields)
-    nested_fields: dict[VId, dict[FieldKey, FieldSlot]] = dataclasses.field(default_factory=dict)
+    nested_fields: dict[VId, dict[FieldKey, FieldSlot]] = dc.field(default_factory=dict)
     # Escaped/folded SSA value replacements in `op.state` (e.g. deleted alloc op -> materialized placeholder)
-    escaped_val_repl: dict[Value, Value] = dataclasses.field(default_factory=dict)
-    escaped_val_vids: dict[Value, VId] = dataclasses.field(default_factory=dict)
+    escaped_val_repl: dict[Value, Value] = dc.field(default_factory=dict)
+    escaped_val_vids: dict[Value, VId] = dc.field(default_factory=dict)
     # If set, rewind `op.state` to `rewind_state` (for clean pre-init ops inside spliced `__init__`)
     rewind_state: FrameState | None = None
     # Extra owned SSA refs to add to `state.drops` if top-level/same-callee
-    extra_drops: list[Value] = dataclasses.field(default_factory=list)
+    extra_drops: list[Value] = dc.field(default_factory=list)
     # Virtual SSA values to strip from `state.drops` (mapped to their owning VId so aborted vids are never stripped!)
-    strip_drops: set[Value] = dataclasses.field(default_factory=set)
-    strip_drop_vids: dict[Value, VId] = dataclasses.field(default_factory=dict)
+    strip_drops: set[Value] = dc.field(default_factory=set)
+    strip_drop_vids: dict[Value, VId] = dc.field(default_factory=dict)
 
 
-@dataclasses.dataclass(slots=True)
+@dc.dataclass(slots=True)
 class FoldOp:
     """Replace an op with a folded value, scalar load, box, dup, or tuple2 specialized op."""
 
-    block: Block
-    op: Op
+    block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    op: Op = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     kind: ta.Literal[
         'replace_val',      # Replace `op` with `val` (Const, Phi, unboxed scalar, etc.) and delete `op`
         'const_bool',       # Replace `op` with `ConstBool(const_val)`
@@ -95,15 +100,15 @@ class FoldOp:
         'tuple2_dict',      # Rewrite `DictGet`/`DictItem`/`Contains` on virtual 2-tuple -> `DictLookupTuple2`
         'materialize_local',  # Emit `MaterializeLocal` for a pending virtual local
     ]
-    vid: VId | None = None
-    val: Value | None = None
-    const_val: ta.Any = None
-    strip_args: set[Value] = dataclasses.field(default_factory=set)
-    strip_arg_vids: dict[Value, VId] = dataclasses.field(default_factory=dict)
-    extra: ta.Any = None
+    vid: VId | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    val: Value | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    const_val: ta.Any = dc.field(default=None) | dc.field_options(repr_fn='short')
+    strip_args: set[Value] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
+    strip_arg_vids: dict[Value, VId] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    extra: ta.Any = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 
-@dataclasses.dataclass(slots=True)
+@dc.dataclass(slots=True)
 class SyntheticPhi:
     """
     A `Phi` synthesized during analysis (for diamond field merges, nullable tags, or loop-header fields).
@@ -111,17 +116,19 @@ class SyntheticPhi:
     (with critical edges split automatically).
     """
 
-    block: Block
+    block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     rep: Rep
-    type: type | None
-    incoming: list[tuple[Block, Value]]  # (pred_block, value_from_pred)
-    placeholder: Value
-    vid: VId | None = None  # Owning virtual object (so we skip emitting if `vid` is dropped!)
+    type: type | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
+    # (pred_block, value_from_pred)
+    incoming: list[tuple[Block, Value]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    placeholder: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    # Owning virtual object (so we skip emitting if `vid` is dropped!)
+    vid: VId | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     is_loop_phi: bool = False
-    resolved: Phi | None = None
+    resolved: Phi | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 
-@dataclasses.dataclass(slots=True)
+@dc.dataclass(slots=True)
 class ResumedCut:
     """
     Redirect a cold spliced-call/ctor `Resumed` block `p_cold` at a 2-pred merge `b_join` so `p_cold` leaves
@@ -130,63 +137,64 @@ class ResumedCut:
 
     vid: VId
     mode: ta.Literal['cut', 'join_leave', 'join_leave_after_release', 'is_none_branch', 'sink_tuple_unpack']
-    b_join: Block
+    b_join: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     hot_idx: int
-    p_cold: Block
-    join_phi: Phi
+    p_cold: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    join_phi: Phi = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     cut_idx: int
-    leave_op: Op | None = None
-    prefix_ops: tuple[Op, ...] = ()
-    extra: ta.Any = None
+    leave_op: Op | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    prefix_ops: tuple[Op, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
+    extra: ta.Any = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 
-@dataclasses.dataclass(slots=True)
+@dc.dataclass(slots=True)
 class LocalExitMat:
     """Materialize virtual object `vid` into frame local `local_idx` before exiting block `block`."""
 
     vid: VId
-    block: Block
+    block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     local_idx: int
-    fields: dict[FieldKey, FieldSlot]
-    live_flag: Value | None = None
+    fields: dict[FieldKey, FieldSlot] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    live_flag: Value | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 
-@dataclasses.dataclass(slots=True)
+@dc.dataclass(slots=True)
+@dc.class_options(default_repr_fn='short')
 class PeaPlan:
     """Complete analysis output passed to `commit.py`."""
 
-    descs: dict[VId, ObjectDesc] = dataclasses.field(default_factory=dict)
+    descs: dict[VId, ObjectDesc] = dc.field(default_factory=dict)
     # VIds that are profitable to commit (either eliminated on >=1 path or folded meaningful ops)
-    active_vids: set[VId] = dataclasses.field(default_factory=set)
+    active_vids: set[VId] = dc.field(default_factory=set)
     # VIds that were completely dropped (escaped immediately with zero win)
-    aborted_vids: set[VId] = dataclasses.field(default_factory=set)
+    aborted_vids: set[VId] = dc.field(default_factory=set)
     # VIds rejected on their own merits before cascaded abort propagation
-    root_aborted_vids: set[VId] = dataclasses.field(default_factory=set)
+    root_aborted_vids: set[VId] = dc.field(default_factory=set)
     # Synthetic Phis created by analysis
-    synth_phis: list[SyntheticPhi] = dataclasses.field(default_factory=list)
+    synth_phis: list[SyntheticPhi] = dc.field(default_factory=list)
     # Materialization sites
-    mat_requests: list[MatRequest] = dataclasses.field(default_factory=list)
+    mat_requests: list[MatRequest] = dc.field(default_factory=list)
     # Op-level folds / deletes / rewrites
-    folds: list[FoldOp] = dataclasses.field(default_factory=list)
+    folds: list[FoldOp] = dc.field(default_factory=list)
     # Cold FrameState snapshot patches
-    snapshots: list[SnapshotReq] = dataclasses.field(default_factory=list)
+    snapshots: list[SnapshotReq] = dc.field(default_factory=list)
     # Resumed-block cuts
-    resumed_cuts: list[ResumedCut] = dataclasses.field(default_factory=list)
+    resumed_cuts: list[ResumedCut] = dc.field(default_factory=list)
     # Live-local exit materializations
-    local_exit_mats: list[LocalExitMat] = dataclasses.field(default_factory=list)
+    local_exit_mats: list[LocalExitMat] = dc.field(default_factory=list)
     # Per-VId owned REF fields that need Dup at capture + Close/Release on virtual death or overwrite
-    field_captures: list[tuple[VId, Block, Op, Value, Value]] = dataclasses.field(default_factory=list)
+    field_captures: list[tuple[VId, Block, Op, Value, Value]] = dc.field(default_factory=list)
     # Explicit virtual-death releases: (vid, block, before_op_or_None, owned_val, quiet_hint)
-    field_releases: list[tuple[VId, Block, Op | None, Value, bool]] = dataclasses.field(default_factory=list)
+    field_releases: list[tuple[VId, Block, Op | None, Value, bool]] = dc.field(default_factory=list)
     # Unwrapped BoxInt/BoxFloat/BoxBool ops whose boxing may become dead
-    unwrapped_boxes: dict[VId, list[tuple[Block, Op]]] = dataclasses.field(default_factory=dict)
+    unwrapped_boxes: dict[VId, list[tuple[Block, Op]]] = dc.field(default_factory=dict)
     # `load_scalar_box` ops whose ref was stolen by an active virtual object (must close if Box* survives)
-    stolen_scalar_box_loads: set[Op] = dataclasses.field(default_factory=set)
+    stolen_scalar_box_loads: set[Op] = dc.field(default_factory=set)
     # Operand rewrites when an op/term/phi consumes an escaped/folded virtual value
-    op_arg_rewrites: list[tuple[VId | None, Op, int, Value]] = dataclasses.field(default_factory=list)
-    term_val_rewrites: list[tuple[VId | None, Block, Value, bool | None]] = dataclasses.field(default_factory=list)
-    phi_inc_rewrites: list[tuple[VId, Phi, Block, Value, bool]] = dataclasses.field(default_factory=list)
+    op_arg_rewrites: list[tuple[VId | None, Op, int, Value]] = dc.field(default_factory=list)
+    term_val_rewrites: list[tuple[VId | None, Block, Value, bool | None]] = dc.field(default_factory=list)
+    phi_inc_rewrites: list[tuple[VId, Phi, Block, Value, bool]] = dc.field(default_factory=list)
     # Original IR Phis completely replaced by virtual aliases or NullableEntry
-    dead_ir_phis: list[tuple[VId, Block, Phi]] = dataclasses.field(default_factory=list)
+    dead_ir_phis: list[tuple[VId, Block, Phi]] = dc.field(default_factory=list)
     # Map synthetic placeholder Value -> origin (SyntheticPhi or MatRequest)
-    placeholders: dict[Value, SyntheticPhi | MatRequest] = dataclasses.field(default_factory=dict)
+    placeholders: dict[Value, SyntheticPhi | MatRequest] = dc.field(default_factory=dict)

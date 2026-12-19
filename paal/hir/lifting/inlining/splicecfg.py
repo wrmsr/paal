@@ -72,13 +72,14 @@ if ta.TYPE_CHECKING:
 ##
 
 
-class _BranchCond(ta.NamedTuple):
-    cond: Value
+@dc.dataclass(frozen=True, slots=True)
+class _BranchCond:
+    cond: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     ways: tuple[str, str]
-    given_up: Value | None
-    close_on_hot: Value | None
-    cold_way: int | None
-    pre_state: FrameState | None
+    given_up: Value | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    close_on_hot: Value | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    cold_way: int | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
+    pre_state: FrameState | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 def resumes_at(lf: LiftContext, block: Block) -> bool:
@@ -940,7 +941,12 @@ class _CfgSplicer:
         branch_info = self._eval_branch_cond(last, taken, fall, st, resumable)
         if branch_info is None:
             return
-        cond, ways, given_up, close_on_hot, cold_way, pre_state = branch_info
+        cond = branch_info.cond
+        ways = branch_info.ways
+        given_up = branch_info.given_up
+        close_on_hot = branch_info.close_on_hot
+        cold_way = branch_info.cold_way
+        pre_state = branch_info.pre_state
 
         lf = self._lf
         source = lf.cur

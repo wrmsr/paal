@@ -18,6 +18,7 @@ from ...sites.caches import BuiltinCall
 from ...sites.caches import CCall
 from ...sites.caches import KnownCall
 from ...sites.caches import RecordCtor
+from ...utils import dataclasses as dc
 
 
 ##
@@ -552,7 +553,9 @@ def plan_delete_via_object(cls: type, name: str) -> DeletePlan | None:
 ##
 
 
-class CallPlans(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(default_repr_fn='short')
+class CallPlans:
     """
     What the planners every engine shares (paal.sites.calls) made of a function's CALLs, by the instruction's
     offset: the sites that settled on one function, on a C callable, on a builtin whose work is one step, on an
@@ -572,11 +575,23 @@ class CallPlans(ta.NamedTuple):
     # class's `__new__` goes through
     records: ta.Mapping[int, tuple[RecordCtor, int]] = frozendict()
 
+    def adopt_clean(self) -> CallPlans:
+        if not (self.known or self.c or self.builtin or self.dunder or self.records):
+            return NO_CALL_PLANS
+        return CallPlans(
+            clone_clean(self.known),
+            clone_clean(self.c),
+            clone_clean(self.builtin),
+            clone_clean(self.dunder),
+            clone_clean(self.records),
+        )
+
 
 NO_CALL_PLANS = CallPlans(EMPTY_DICT, EMPTY_DICT, EMPTY_DICT, EMPTY_DICT, EMPTY_DICT)
 
 
-class SitePlans(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+class SitePlans:
     """
     What is planned of a function's instructions before it is lifted (runtime.compiling.plan_sites), and kept with
     the code made from it: its calls, and the one pair of globals and builtins dicts the code is compiled for, by
@@ -584,9 +599,9 @@ class SitePlans(ta.NamedTuple):
     word, and the entry checks that the frame runs with that pair). `keepalive`: what the plans name by address.
     """
 
-    calls: CallPlans
-    watch_dicts: tuple[int, int] | None
-    keepalive: ta.Sequence[object]
+    calls: CallPlans = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    watch_dicts: tuple[int, int] | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
+    keepalive: ta.Sequence[object] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
     def adopt_clean(self) -> SitePlans:
         cp = self.calls

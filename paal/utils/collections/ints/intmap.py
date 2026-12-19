@@ -312,6 +312,8 @@ class IntIntMap:
         return self.keys()
 
     def __repr__(self) -> str:
+        if (n := len(self)) > 16:
+            return f'IntIntMap<len={n}>'
         return f'IntIntMap({list(self.items())!r})'
 
 
@@ -562,4 +564,6 @@ class IntMap(ta.Generic[V]):
         return self.keys()
 
     def __repr__(self) -> str:
+        if (n := len(self)) > 16:
+            return f'IntMap<len={n}>'
         return f'IntMap({list(self.items())!r})'

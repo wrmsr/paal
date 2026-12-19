@@ -19,6 +19,7 @@ from ..bytecode.codeattrs import has_freevars
 from ..bytecode.decoding import DecodedCode
 from ..feedback import CALLEE_OPS
 from ..feedback import Readout
+from ..utils import dataclasses as dc
 from .caches import RecordCtor
 
 
@@ -98,11 +99,12 @@ def _namedtuple_new(cls: type) -> types.FunctionType | None:
     return fn
 
 
-class _FieldStore(ta.NamedTuple):
+@dc.dataclass(frozen=True, slots=True)
+class _FieldStore:
     # one store of a recognized __init__: the field, and its value - an argument (its index) or a code constant
     field: str
     arg: int
-    const: object = None
+    const: object = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 
 def _called_as_type(cls: type) -> bool:
