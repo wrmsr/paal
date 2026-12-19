@@ -183,23 +183,29 @@ def _is_backed_write_val(
             continue
         seen_v.add(cur)
         cur = strip_dup(cur)
+
         if cur in scalar_no_fin or isinstance(cur, (Const, Null, BoxBool)):
             continue
+
         if isinstance(cur, LoadLocal) and cur.index < argcount and cur.index not in writes_by_local:
             continue
+
         if isinstance(cur, (TupleItem, LoadTupleItem)):
             if cur.args:
                 stack_v.append(cur.args[0])
                 continue
             return False
+
         if isinstance(cur, ReadGlobal):
             if not generic:
                 continue
             return False
+
         if (fi_info := for_iter_seq_loads.get(cur)) is not None:
             if fi_info[0] == 'tuple' or not list_mut:
                 continue
             return False
+
         if isinstance(cur, Item):
             if cur.kind is tuple:
                 if cur.args:
@@ -209,10 +215,12 @@ def _is_backed_write_val(
             if not list_mut:
                 continue
             return False
+
         if isinstance(cur, (DictItem, DictGet)):
             if not dict_mut:
                 continue
             return False
+
         if (
                 isinstance(cur, LoadField) and
                 cur.landing is None and
@@ -222,9 +230,11 @@ def _is_backed_write_val(
             if not del_field and cur.offset not in mut_fields:
                 continue
             return False
+
         if isinstance(cur, Phi):
             stack_v.extend(cur.incoming)
             continue
+
         return False
     return True
 

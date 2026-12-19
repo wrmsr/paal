@@ -1,14 +1,18 @@
 import inspect
 import shlex
-
-from .cached import cached_nullary
+import sys
 
 
 ##
 
 
-@cached_nullary
 def is_debugger_attached() -> bool:
+    if sys.gettrace() is not None:
+        return True
+
+    if sys.monitoring.get_tool(sys.monitoring.DEBUGGER_ID) is not None:
+        return True
+
     return any(frame[1].endswith(('pydevd.py', 'pydevd_runpy.py')) for frame in inspect.stack())
 
 

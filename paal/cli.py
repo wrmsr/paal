@@ -15,7 +15,9 @@ import types
 import typing as ta
 
 from . import api
-from .config import Config
+from .config import CodeReclaimConfig
+from .config import DebugConfig
+from .config import InstallConfig
 from .engines import DEFAULT_ENGINE
 from .utils import dataclasses as dc
 
@@ -25,6 +27,8 @@ TargetKind: ta.TypeAlias = ta.Literal['script', 'module', 'command']
 
 ##
 
+
+_ROOT_PKG = __name__.partition('.')[0]
 
 _VALUE_OPTS = frozenset({'--threshold', '--compile-workers', '--max-code-bytes'})
 
@@ -38,7 +42,7 @@ class Target:
 
 @dc.dataclass(frozen=True, kw_only=True)
 class ParsedArgs:
-    config: Config
+    config: InstallConfig
     target: Target
 
 
@@ -87,7 +91,31 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
         '--self-accel',
         action='store_true',
         default=None,
-        help='enable live self-acceleration of the paal compiler (only supported with --hir, not --hookless)',
+        help='enable live self-acceleration of the compiler (only supported with --hir, not --hookless)',
+    )
+    parser.add_argument(
+        '--debug-sync',
+        action='store_true',
+        default=False,
+        help='compile synchronously on the calling thread with zero background threads',
+    )
+    parser.add_argument(
+        '--debug-raise-on-error',
+        action='store_true',
+        default=False,
+        help='propagate internal compiler exceptions instead of swallowing them',
+    )
+    parser.add_argument(
+        '--debug-compile-under-monitoring',
+        action='store_true',
+        default=False,
+        help='allow compiling functions while a debugger or profiler is active',
+    )
+    parser.add_argument(
+        '--debug-run-under-monitoring',
+        action='store_true',
+        default=False,
+        help='allow running compiled code while a debugger or profiler is active',
     )
     parser.add_argument(
         '--reclaim-code',
@@ -109,9 +137,9 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog='python -m paal',
-        usage='%(prog)s [paal options] (-m MODULE | -c CODE | SCRIPT) [args ...]',
-        description='Run a Python script, module, or command string with the paal JIT installed.',
+        prog=f'python -m {_ROOT_PKG}',
+        usage='%(prog)s [options] (-m MODULE | -c CODE | SCRIPT) [args ...]',
+        description='Run a Python script, module, or command string with the JIT installed.',
     )
     _add_config_args(parser)
     parser.add_argument(
@@ -129,20 +157,39 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _config_from_namespace(args: argparse.Namespace) -> Config:
-    return Config(
+def _config_from_namespace(args: argparse.Namespace) -> InstallConfig:
+    debug: DebugConfig | None = None
+    if (
+        args.debug_sync or
+        args.debug_raise_on_error or
+        args.debug_compile_under_monitoring or
+        args.debug_run_under_monitoring
+    ):
+        debug = DebugConfig(
+            sync=bool(args.debug_sync),
+            raise_on_error=bool(args.debug_raise_on_error),
+            compile_under_monitoring=bool(args.debug_compile_under_monitoring),
+            run_under_monitoring=bool(args.debug_run_under_monitoring),
+        )
+    reclaim: CodeReclaimConfig | None = None
+    if args.reclaim_code is not None or args.max_code_bytes is not None:
+        reclaim = CodeReclaimConfig(
+            enabled=args.reclaim_code,
+            max_code_bytes=args.max_code_bytes,
+        )
+    return InstallConfig(
         engine=args.engine,
         hookless=args.hookless,
         direct_entries=args.direct_entries,
         threshold=args.threshold,
         compile_workers=args.compile_workers,
         self_accel=args.self_accel,
-        reclaim_code=args.reclaim_code,
-        max_code_bytes=args.max_code_bytes,
+        reclaim=reclaim,
+        debug=debug,
     )
 
 
-def _validate_config(cfg: Config, parser: argparse.ArgumentParser) -> None:
+def _validate_config(cfg: InstallConfig, parser: argparse.ArgumentParser) -> None:
     engine = cfg.engine or DEFAULT_ENGINE
     if cfg.hookless and engine != 'hir':
         parser.error('--hookless is only supported with --hir')
@@ -152,14 +199,28 @@ def _validate_config(cfg: Config, parser: argparse.ArgumentParser) -> None:
         parser.error('--self-accel is only supported with --hir')
     if cfg.self_accel and cfg.hookless:
         parser.error('--self-accel is not supported with --hookless')
-    if cfg.reclaim_code is False and cfg.max_code_bytes is not None and cfg.max_code_bytes > 0:
-        parser.error('--max-code-bytes > 0 requires --reclaim-code')
+    if cfg.reclaim is not None:
+        if (
+                cfg.reclaim.enabled is False and
+                cfg.reclaim.max_code_bytes is not None and
+                cfg.reclaim.max_code_bytes > 0
+        ):
+            parser.error('--max-code-bytes > 0 requires --reclaim-code')
+        effective_reclaim = (
+            bool(cfg.reclaim.enabled)
+            if cfg.reclaim.enabled is not None
+            else bool(cfg.reclaim.max_code_bytes is not None and cfg.reclaim.max_code_bytes > 0)
+        )
+        if effective_reclaim and cfg.debug is not None and cfg.debug.sync:
+            parser.error('--reclaim-code / --max-code-bytes is not supported with --debug-sync')
+    if cfg.self_accel and cfg.debug is not None and cfg.debug.sync:
+        parser.error('--self-accel is not supported with --debug-sync')
 
 
 def parse_config_args(
         argv: ta.Sequence[str],
         parser: argparse.ArgumentParser | None = None,
-) -> Config:
+) -> InstallConfig:
     if parser is None:
         parser = _build_parser()
     args = parser.parse_args(argv)

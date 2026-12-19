@@ -193,7 +193,7 @@ def _store_member(e: Emitter, op: StoreMember) -> MirValue | None:
 @lowers(LoadClass)
 def _load_class(e: Emitter, op: LoadClass) -> MirValue | None:
     b = e.b
-    cls = check.not_none(b.call(e.helper('paal_load_class'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L))
+    cls = check.not_none(b.call(e.helper('ll_load_class'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L))
     e.must(b.cmp('cnel', cls, 0, ty=Ty.W), check.not_none(op.state))
     return b.sr_steal(cls)
 

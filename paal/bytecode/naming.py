@@ -8,6 +8,9 @@ from .codeattrs import code_instructions
 ##
 
 
+SYM_PREFIX = 'jit_'
+
+
 def _ident(text: str) -> str:
     # text as an identifier fragment: alphanumerics kept, any run of anything else one underscore
     return '_'.join(part for part in ''.join(c if c.isalnum() else ' ' for c in text).split())
@@ -16,11 +19,11 @@ def _ident(text: str) -> str:
 def sym_name(code: types.CodeType, tier: str) -> str:
     """
     The emitted function's symbol, for grepping a dump (docs/47): the tier, the qualname, the file's stem and the first
-    line - `paal_opt_Vec_scale__ray_L17`. Not unique, not parsed back; it names the asm label and nothing else.
+    line - `jit_opt_Vec_scale__ray_L17`. Not unique, not parsed back; it names the asm label and nothing else.
     """
 
     stem = os.path.splitext(os.path.basename(code.co_filename))[0]
-    return f'paal_{tier}_{_ident(code.co_qualname) or "code"}__{_ident(stem) or "src"}_L{code.co_firstlineno}'
+    return f'{SYM_PREFIX}{tier}_{_ident(code.co_qualname) or "code"}__{_ident(stem) or "src"}_L{code.co_firstlineno}'
 
 
 def bytecode_notes(code: types.CodeType) -> dict[int, str]:

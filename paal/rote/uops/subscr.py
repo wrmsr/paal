@@ -3,7 +3,7 @@ The subscript forms of BINARY_OP - a list, a tuple or a str indexed by a small i
 slice, a dict by anything - and STORE_SUBSCR's: into a list at such an index, into a dict.
 
 Lists and dicts are other threads' to change while these run. A list is read the way _PyList_GetItemRef reads one
-without its lock, and written under the lock in the runtime's paal_store_subscr_list_int; a dict through the calls
+without its lock, and written under the lock in the runtime's ll_store_subscr_list_int; a dict through the calls
 ceval makes.
 """
 from ...mir.nodes import Ty
@@ -154,14 +154,14 @@ def _binary_op_subscr_dict(s: Site) -> None:
 
 @uop('_STORE_SUBSCR_LIST_INT')
 def _store_subscr_list_int(s: Site) -> None:
-    # (value, list_st, sub_st -- ls, ss): paal_store_subscr_list_int (handles negative indices; trailing pops close)
+    # (value, list_st, sub_st -- ls, ss): ll_store_subscr_list_int (handles negative indices; trailing pops close)
     sub = s.peek(0)
     list_st = s.peek(1)
     value = s.peek(2)
     i = compact_signed(s, 0)
     frame_in_order(s)
     stored = s.lo.call(
-        'paal_store_subscr_list_int', [(Ty.L, s.obj(list_st)), (Ty.L, i), (Ty.L, s.obj(value))], ty=Ty.W)
+        'll_store_subscr_list_int', [(Ty.L, s.obj(list_st)), (Ty.L, i), (Ty.L, s.obj(value))], ty=Ty.W)
     s.exit_unless(stored)
     s.pop()
     s.pop()

@@ -151,8 +151,9 @@ class WorkerTextStage:
         env['PYTHONPATH'] = os.pathsep.join(p for p in sys.path if p) + (
             os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
         self.starts += 1
+        worker_mod = f'{__name__.rpartition(".")[0]}.worker'
         return subprocess.Popen(  # noqa: S603
-            [sys.executable, '-m', 'paal.mir.worker'],
+            [sys.executable, '-m', worker_mod],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=None,  # the worker's stderr is ours: qbe's own diagnostics, if any, land where they always did

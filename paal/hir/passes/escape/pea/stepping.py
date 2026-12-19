@@ -40,6 +40,7 @@ from ..common import is_pending_safe_call
 from ..common import state_has_ctor_inst
 from ..common import term_state_of
 from ..common import val_guaranteed_nofin
+from .context import make_placeholder
 from .effects import FoldOp
 from .effects import MatRequest
 from .effects import SnapshotReq
@@ -62,24 +63,18 @@ from .steprules import default_pea_step_matcher
 
 
 if ta.TYPE_CHECKING:
-    from .analysis import _Analyzer
+    from .context import PeaContext
 
 
 ##
 
 
-def make_placeholder(rep: Rep, typ: type | None = None) -> Value:
-    """Create a unique lightweight synthetic SSA placeholder value (never added to `graph` until commit)."""
-
-    return Value(rep=rep, type=typ)
-
-
 class _Stepper:
-    """Intra-block stepping, folding, materialization, and snapshot helper collaborating with `_Analyzer`."""
+    """Intra-block stepping, folding, materialization, and snapshot helper pointing downward to `PeaContext`."""
 
     def __init__(
             self,
-            analyzer: _Analyzer,
+            analyzer: PeaContext,
             *,
             rules: RuleSet[PeaStepCtx, PeaStepResult] | None = None,
             matcher: CompiledMatcher[PeaStepCtx, PeaStepResult] | None = None,

@@ -28,7 +28,7 @@ eval breaker is still what it was when *it* was entered (lowering.calls) - a fra
 callees natively for as long as the instrumentation version has not moved since.
 
 The frame is real, linked and current while the body runs: what the body calls, a traceback, the collector, see what
-they would have. A body that leaves hands its frame to the interpreter as ever (paal_hir_direct_deopt), and the
+they would have. A body that leaves hands its frame to the interpreter as ever (hir_direct_deopt), and the
 interpreter's result is the call's.
 
 Beside it, a stub for one of the runtime's functions - a loop's step over a generator: below.
@@ -80,7 +80,7 @@ class Layout(ta.NamedTuple):
     function_builtins_offset: int
     function_vectorcall_offset: int
     function_default_vectorcall_addr: int
-    function_paal_vectorcall_addr: int
+    function_rt_vectorcall_addr: int
     tlbc_size_offset: int
     tlbc_entries_offset: int
     code_state_status_offset: int
@@ -397,7 +397,7 @@ class _DirectEntryBuilder:
         vectorcall = b.load(b.add(function, lay.function_vectorcall_offset), atomic='relaxed')
         b.jnz(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), 'plain', 'given')
         b.block('given', cold=True)
-        self._must(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W))
+        self._must(b.cmp('ceql', vectorcall, lay.function_rt_vectorcall_addr, ty=Ty.W))
         b.jmp('plain')
         b.block('plain')
         return body
@@ -439,7 +439,7 @@ class _DirectEntryBuilder:
         b.jnz(b.cmp('ceql', fl_res, 2, ty=Ty.W), 'args_checked', 'fl_resume')
         b.block('fl_resume', cold=True)
         b.ret(check.not_none(b.call(
-            b.copy(self.helpers['paal_hir_frameless_finish']), [(Ty.L, self.tstate), (Ty.L, self.caller)], ty=Ty.L)))
+            b.copy(self.helpers['hir_frameless_finish']), [(Ty.L, self.tstate), (Ty.L, self.caller)], ty=Ty.L)))
         b.block('args_checked')
         return b.add(self.window, 8)
 
@@ -461,7 +461,7 @@ class _DirectEntryBuilder:
         if self.found:
             b.store(self.window, b.add(self.caller, lay.frame_stackpointer_offset))
         fl_r2 = check.not_none(b.call(
-            b.copy(self.helpers['paal_hir_frameless_finish']), [(Ty.L, self.tstate), (Ty.L, self.caller)], ty=Ty.L))
+            b.copy(self.helpers['hir_frameless_finish']), [(Ty.L, self.tstate), (Ty.L, self.caller)], ty=Ty.L))
         if self.vec:
             b.ret(fl_r2)
         else:
@@ -871,13 +871,13 @@ class _DirectEntryBuilder:
         b.ret(result)
 
         b.block('runtime_clears', cold=True)
-        b.call(b.copy(self.helpers['paal_hir_direct_leave']), [(Ty.L, self.tstate), (Ty.L, frame)], ty=None)
+        b.call(b.copy(self.helpers['hir_direct_leave']), [(Ty.L, self.tstate), (Ty.L, frame)], ty=None)
         b.ret(result)
 
         b.block('left', cold=True)
         # the code handed the frame to the interpreter, which finishes it and owns it from here
         b.ret(check.not_none(b.call(
-            b.copy(self.helpers['paal_hir_direct_deopt']),
+            b.copy(self.helpers['hir_direct_deopt']),
             [(Ty.L, self.tstate), (Ty.L, frame), (Ty.L, state)],
             ty=Ty.L,
         )))
@@ -888,19 +888,19 @@ class _DirectEntryBuilder:
         # the runtime's function, with what this was called with
         if self.found:
             b.ret(check.not_none(b.call(
-                b.copy(self.helpers['paal_call_py']),
+                b.copy(self.helpers['rt_call_py']),
                 [(Ty.L, self.tstate), (Ty.L, self.caller), (Ty.L, self.window), (Ty.L, self.params['oparg'])],
                 ty=Ty.L,
             )))
         elif self.vec:
             b.ret(check.not_none(b.call(
-                b.copy(self.helpers['paal_rt_call_vec']),
+                b.copy(self.helpers['rt_call_vec']),
                 [(Ty.L, self.tstate), (Ty.L, self.caller), (Ty.L, self.window), (Ty.L, self.params['oparg'])],
                 ty=Ty.L,
             )))
         elif self.bound:
             b.ret(check.not_none(b.call(
-                b.copy(self.helpers['paal_call_bound']),
+                b.copy(self.helpers['ll_call_bound']),
                 [
                     (Ty.L, self.tstate),
                     (Ty.L, self.caller),
@@ -912,7 +912,7 @@ class _DirectEntryBuilder:
             )))
         else:
             b.ret(check.not_none(b.call(
-                b.copy(self.helpers['paal_call_known']),
+                b.copy(self.helpers['ll_call_known']),
                 [
                     (Ty.L, self.tstate),
                     (Ty.L, self.caller),
@@ -923,19 +923,27 @@ class _DirectEntryBuilder:
                 ty=Ty.L,
             )))
 
-    def build(self, target: Target) -> bytes:
+    def build_mir(self) -> ta.Any:
         function_ref, function, state = self._emit_resolve_callable()
         body = self._emit_check_fast_direct_and_vc(function, state)
         args = self._emit_args_check(function, state)
         code, index, bytecode = self._emit_monitors_and_bytecode(state)
         frame, locals_at, locals_end, locals_bytes, args_bytes, depth_at = self._emit_alloc_and_init_frame(
-            function_ref, function, state, code, index, bytecode,
+            function_ref,
+            function,
+            state,
+            code,
+            index,
+            bytecode,
         )
         self._emit_copy_args_and_locals(function_ref, frame, args, locals_at, locals_bytes, args_bytes)
         self._emit_call_and_epilogue(body, frame, state, index, bytecode, locals_at, locals_end, depth_at)
         self._emit_not_taken(state)
         # (reference counts in line where the block is not cold, calls behind them: as the code this is an entry of)
-        return assemble(legalize(self.b.fn, self.helpers, inline_refcounts='hot'), target.arch)
+        return legalize(self.b.fn, self.helpers, inline_refcounts='hot')
+
+    def build(self, target: Target) -> bytes:
+        return assemble(self.build_mir(), target.arch)
 
 
 def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -> bytes:
@@ -943,11 +951,11 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
     The direct entry's machine code, in one of the three places it stands in - one of each for the process, for
     every code that can be entered this way (`has_direct_entry`):
 
-        `known` - paal_call_known(tstate, caller, window, oparg, state), and tid
+        `known` - ll_call_known(tstate, caller, window, oparg, state), and tid
             at a site that has found the callable to be a function running that code with exact positional args;
-        `found` - paal_call_py(tstate, caller, window, oparg), and tid
+        `found` - rt_call_py(tstate, caller, window, oparg), and tid
             at a dynamic CALL site: unwraps PyMethod_Type, finds code state, supports exact args + trailing defaults;
-        `bound` - paal_call_bound(tstate, caller, bound_buf, nparams, state), and tid
+        `bound` - ll_call_bound(tstate, caller, bound_buf, nparams, state), and tid
             at a compile-time bound site (CALL_KW, defaults, kwonly, heap ctors): `bound_buf` holds `[func, args...]`
             on the C stack and `caller->stackpointer` is already popped below the original window.
     """
@@ -958,7 +966,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
 ##
 # The stub: one of the runtime's functions, as generated code that finds the generator's compiled code itself.
 #
-# A loop over a generator steps it through the runtime's generic step (paal_for_iter -> paal_rt_gen_resume), which
+# A loop over a generator steps it through the runtime's generic step (ll_for_iter -> paal_rt_gen_resume), which
 # asks everything again in C behind two prologues. The stub stands where that function stood - the same arguments,
 # the same contract - and for a generator whose code is compiled does the work in line; anything else, and every
 # "no" before anything is touched, is the runtime's function, called with what the stub was called with.
@@ -976,26 +984,40 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
 
 
 # the names the entries and the stubs go by among a compile's helpers, where it has them
-CALL_KNOWN = 'paal_hir_call_known'
-CALL_FOUND = 'paal_hir_call_found'
-CALL_BOUND = 'paal_hir_call_bound'
-CALL_VEC = 'paal_hir_call_vec'
-FOR_ITER_STUB = 'paal_hir_for_iter_stub'
-SEND_STUB = 'paal_hir_send_stub'
+CALL_KNOWN = 'hir_call_known'
+CALL_FOUND = 'hir_call_found'
+CALL_BOUND = 'hir_call_bound'
+CALL_VEC = 'hir_call_vec'
+FOR_ITER_STUB = 'hir_for_iter_stub'
+SEND_STUB = 'hir_send_stub'
 
 
 class Stubs(ta.NamedTuple):
     mem: ta.Any    # the code memory they are in
-    known: int     # the direct entry in paal_call_known's place (_direct_entry)
-    found: int     # ... in paal_call_py's place: function/bound-method, defaults, code's state found
-    bound: int     # ... in paal_call_bound's place: compile-time bound [func, args...] on C stack
-    vec: int       # ... in paal_rt_call_vec's place: dynamic borrowed [callable, args...] on C stack
-    for_iter: int  # paal_for_iter's place: a generator resumed
-    send: int      # paal_send's place: a generator resumed by SEND / yield from
+    known: int     # the direct entry in ll_call_known's place (_direct_entry)
+    found: int     # ... in rt_call_py's place: function/bound-method, defaults, code's state found
+    bound: int     # ... in ll_call_bound's place: compile-time bound [func, args...] on C stack
+    vec: int       # ... in rt_call_vec's place: dynamic borrowed [callable, args...] on C stack
+    for_iter: int  # ll_for_iter's place: a generator resumed
+    send: int      # ll_send's place: a generator resumed by SEND / yield from
 
 
 _STUBS: list[Stubs] = []
 _STUBS_LOCK = threading.Lock()
+
+
+def build_stub_mirs(helpers: ta.Mapping[str, int], target: Target) -> tuple[tuple[str, ta.Any], ...]:
+    """Build legalized MIR for all 6 process-wide entry & generator stubs without assembling."""
+
+    _ = target
+    return (
+        ('known', _DirectEntryBuilder(helpers, 'known').build_mir()),
+        ('found', _DirectEntryBuilder(helpers, 'found').build_mir()),
+        ('bound', _DirectEntryBuilder(helpers, 'bound').build_mir()),
+        ('vec', _DirectEntryBuilder(helpers, 'vec').build_mir()),
+        ('for_iter', _for_iter_stub_mir(helpers)),
+        ('send', _send_stub_mir(helpers)),
+    )
 
 
 def build_stubs_uninstalled(helpers: ta.Mapping[str, int], target: Target) -> Stubs:
@@ -1067,11 +1089,14 @@ class _Stub:
         self.must(b.cmp('cnel', state, 0, ty=Ty.W))
         return state
 
-    def finish(self, helpers: ta.Mapping[str, int], target: Target, general: str) -> bytes:
+    def finish_mir(self, helpers: ta.Mapping[str, int], general: str) -> ta.Any:
         b = self.b
         b.block('general', cold=True)
         b.ret(check.not_none(b.call(b.copy(helpers[general]), [(Ty.L, p) for p in self.params], ty=self.ret)))
-        return assemble(legalize(b.fn, helpers, inline_refcounts='hot'), target.arch)
+        return legalize(b.fn, helpers, inline_refcounts='hot')
+
+    def finish(self, helpers: ta.Mapping[str, int], target: Target, general: str) -> bytes:
+        return assemble(self.finish_mir(helpers, general), target.arch)
 
 
 class _ResumeChecks(ta.NamedTuple):
@@ -1238,9 +1263,9 @@ def _gen_resume_call_and_yield(
     return result, b.and_(result, ~(lay.yield_tag | lay.yield_from_tag))
 
 
-def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
+def _for_iter_stub_mir(helpers: ta.Mapping[str, int]) -> ta.Any:
     """
-    paal_for_iter(tstate, frame, iter, idx_ptr), for a generator whose code is compiled: resumed here (ceval's
+    ll_for_iter(tstate, frame, iter, idx_ptr), for a generator whose code is compiled: resumed here (ceval's
     FOR_ITER_GEN; the runtime's paal_rt_gen_resume, its conditions and its order) - the next value, or NULL: with
     the generator's exception set, or with none where it has ended.
     """
@@ -1262,7 +1287,7 @@ def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     fstate = b.load(state_at, ty=Ty.W, op='loadub')
     stub.must(b.cmp('cultw', fstate, lay.frame_suspended_yield_from_locked, ty=Ty.W))
     try:
-        yf_step_addr: int | None = helpers['paal_yf_step']
+        yf_step_addr: int | None = helpers['ll_yf_step']
     except (KeyError, AttributeError):
         yf_step_addr = None
 
@@ -1296,22 +1321,40 @@ def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     b.store(b.add(sp, 8), sp_at)
     tid = b.load(b.add(tstate, lay.tstate_tid_offset))
     result, yielded = _gen_resume_call_and_yield(
-        b, tstate, gen, frame, state, body, tid, depth_at, depth, state_at, index, bytecode, tcs_home, tcs_slots_home)
+        b,
+        tstate,
+        gen,
+        frame,
+        state,
+        body,
+        tid,
+        depth_at,
+        depth,
+        state_at,
+        index,
+        bytecode,
+        tcs_home,
+        tcs_slots_home,
+    )
     b.ret(yielded)
 
     b.block('ended', cold=True)
     b.ret(check.not_none(b.call(
-        b.copy(helpers['paal_hir_gen_ended']), [(Ty.L, tstate), (Ty.L, gen), (Ty.L, state), (Ty.L, result)],
+        b.copy(helpers['hir_gen_ended']), [(Ty.L, tstate), (Ty.L, gen), (Ty.L, state), (Ty.L, result)],
         ty=Ty.L)))
-    return stub.finish(helpers, target, 'paal_for_iter')
+    return stub.finish_mir(helpers, 'll_for_iter')
 
 
-def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
+def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
+    return assemble(_for_iter_stub_mir(helpers), target.arch)
+
+
+def _send_stub_mir(helpers: ta.Mapping[str, int]) -> ta.Any:
     """
-    paal_send(tstate, frame, receiver_sr, idx_ptr, v, out) -> int, for a generator or coroutine whose code is
+    ll_send(tstate, frame, receiver_sr, idx_ptr, v, out) -> int, for a generator or coroutine whose code is
     compiled (`yield from` / `await` / SEND): resumed in line with a zero-refcount fast path when `v` is `None`;
-    returns 0 on yield (`*out` set), or calls `paal_hir_send_ended` on return/raise/deopt, or falls through to
-    `paal_send` on any precondition miss.
+    returns 0 on yield (`*out` set), or calls `hir_send_ended` on return/raise/deopt, or falls through to
+    `ll_send` on any precondition miss.
     """
 
     lay, obj = layout(), object_layout()
@@ -1338,7 +1381,7 @@ def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     is_created = b.cmp('ceqw', fstate, lay.frame_created, ty=Ty.W)
     stub.must(b.cmp('ceqw', b.and_(is_created, is_not_none, ty=Ty.W), 0, ty=Ty.W))
     try:
-        yf_step_addr: int | None = helpers['paal_yf_step']
+        yf_step_addr: int | None = helpers['ll_yf_step']
     except (KeyError, AttributeError):
         yf_step_addr = None
 
@@ -1405,7 +1448,11 @@ def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
 
     b.block('ended', cold=True)
     b.ret(check.not_none(b.call(
-        b.copy(helpers['paal_hir_send_ended']),
+        b.copy(helpers['hir_send_ended']),
         [(Ty.L, tstate), (Ty.L, gen), (Ty.L, state), (Ty.L, result), (Ty.L, out)],
         ty=Ty.W)))
-    return stub.finish(helpers, target, 'paal_send')
+    return stub.finish_mir(helpers, 'll_send')
+
+
+def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
+    return assemble(_send_stub_mir(helpers), target.arch)

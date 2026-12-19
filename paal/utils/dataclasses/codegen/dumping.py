@@ -217,12 +217,13 @@ def dump_package_subprocess(
 ) -> DumperOutput:
     """Dump a single package in an isolated child interpreter process."""
 
-    with tempfile.TemporaryDirectory(prefix='paal_dc_codegen_') as tmp_dir:
+    with tempfile.TemporaryDirectory(prefix='dc_codegen_') as tmp_dir:
         out_path = os.path.join(tmp_dir, 'output.json')
+        dump_mod = f'{__name__.rpartition(".")[0]}.dumping'
         cmd = [
             sys.executable,
             '-m',
-            'paal.utils.dataclasses.codegen.dumping',
+            dump_mod,
             '--pkg-name',
             pkg.pkg_name,
             '--pkg-dir',

@@ -639,7 +639,7 @@ def test_call_found_vec_and_ex_frameless_dispatch() -> None:
         assert ns['call_ex_tup'](ns['pure3'], (2, 3, 4)) == 234
         assert ns['call_ex_tup'](ns['var_sum'], (4, 5, 6)) == 13
         assert ns['call_ex_tup'](box.add2, (2, 3)) == 15
-        # Verify frameless deopt & exception propagation through CALL_FOUND, CALL_VEC, and paal_rt_call_ex.
+        # Verify frameless deopt & exception propagation through CALL_FOUND, CALL_VEC, and rt_call_ex.
         assert ns['call_dynamic'](box.add2, 2.5, 3) == 15.5
         assert ns['call_vec'](ns['pure3'], 2.5, 3, 4) == 284.0
         assert ns['call_ex_tup'](ns['pure3'], (2.5, 3, 4)) == 284.0

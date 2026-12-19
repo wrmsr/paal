@@ -517,7 +517,11 @@ class HoistInvariants(Pass):
                 continue
 
             non_null, imm_types, tuple_lens, guarded_types, guarded_vsets = entry_facts(
-                graph, idom, pre, deleted_locals, matcher=fact_matcher,
+                graph,
+                idom,
+                pre,
+                deleted_locals,
+                matcher=fact_matcher,
             )
             back_edge_blks = [b for b in body if header in b.successors()]
             nc_ok, back_edges = (False, []) if graph.observed else is_non_clobbering_loop(body)
@@ -530,7 +534,15 @@ class HoistInvariants(Pass):
             used_nc_hoist = False
             if frame_safe_ok:
                 ll_repl, ll_hoisted = _hoist_invariant_load_locals(
-                    graph, body, pre, idom, index, deleted_locals, non_null, where, made,
+                    graph,
+                    body,
+                    pre,
+                    idom,
+                    index,
+                    deleted_locals,
+                    non_null,
+                    where,
+                    made,
                 )
                 if ll_hoisted:
                     used_nc_hoist = True

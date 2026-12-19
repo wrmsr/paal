@@ -190,7 +190,15 @@ def _pack_fields_to_scratch(
             b.store(val, dst, ty=Ty.W, op=sop)
         elif kind in ('i64', 'u64'):
             _pack_int64_field(
-                e, buf, dst, kind, arg_op, checked=checked, big_endian=f.big_endian, nfields=nfields, state=state,
+                e,
+                buf,
+                dst,
+                kind,
+                arg_op,
+                checked=checked,
+                big_endian=f.big_endian,
+                nfields=nfields,
+                state=state,
             )
         elif kind == 'f64':
             fval = e.val(arg_op)

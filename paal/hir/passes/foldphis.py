@@ -360,7 +360,12 @@ def thread_const_is_same_phis(graph: Graph, order: list[Block], resumed: set[Blo
             continue
 
         steps, ladder_blks, ladder_cmps, default_blk = _collect_is_same_ladder(
-            b, phi, first[3], protected, dead_ladders, resumed,
+            b,
+            phi,
+            first[3],
+            protected,
+            dead_ladders,
+            resumed,
         )
         exit_pairs: list[tuple[Block, Block]] = [(s[0], s[3]) for s in steps]
         exit_pairs.append((steps[-1][0], default_blk))

@@ -85,6 +85,7 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
         const_cast<char *>("high_watermark_bytes"),
         const_cast<char *>("low_watermark_bytes"),
         const_cast<char *>("evict_idle_ns"),
+        const_cast<char *>("sync_callback"),
         nullptr,
     };
     unsigned long long threshold = 10;
@@ -101,10 +102,11 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
     unsigned long long high_watermark_bytes = 0;
     unsigned long long low_watermark_bytes = 0;
     unsigned long long evict_idle_ns = 0;
+    PyObject *sync_callback = nullptr;
     if (!PyArg_ParseTupleAndKeywords(
         args,
         kwargs,
-        "|KpppOLKOiKKKKK:install",
+        "|KpppOLKOiKKKKKO:install",
         kwlist,
         &threshold,
         &call_stats,
@@ -119,8 +121,16 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
         &max_code_bytes,
         &high_watermark_bytes,
         &low_watermark_bytes,
-        &evict_idle_ns
+        &evict_idle_ns,
+        &sync_callback
     )) {
+        return nullptr;
+    }
+    if (sync_callback == Py_None) {
+        sync_callback = nullptr;
+    }
+    if (sync_callback != nullptr && !PyCallable_Check(sync_callback)) {
+        PyErr_SetString(PyExc_TypeError, "sync_callback must be callable or None");
         return nullptr;
     }
     if (threshold == 0) {
@@ -180,6 +190,7 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
 
     uint64_t gen;
     void *old_self_prefixes = nullptr;
+    PyObject *old_sync_cb = nullptr;
     {
         RuntimeLockGuard guard;
         _Py_atomic_store_ptr_relaxed(&state->interp, interp);
@@ -191,6 +202,10 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
         state->self_tier_up_streak = 0;
         state->self_user_streak = 0;
         old_self_prefixes = swap_self_prefixes_locked(state, parsed_self_prefixes);
+        old_sync_cb = state->sync_callback;
+        state->sync_callback = Py_XNewRef(sync_callback);
+        _Py_atomic_store_int_release(&state->sync_pending, 0);
+        _Py_atomic_store_int_release(&sync_mode, sync_callback != nullptr ? 1 : 0);
         _Py_atomic_store_int64_relaxed(&state->storm_window_ns, static_cast<int64_t>(storm_window_ns));
         _Py_atomic_store_int_relaxed(&state->call_stats, call_stats);
         _Py_atomic_store_int_relaxed(&state->hookless, hookless);
@@ -203,6 +218,7 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
         state->next_active = active_states;
         active_states = state;
     }
+    Py_XDECREF(old_sync_cb);
     free_self_prefixes(old_self_prefixes);
     budget_configure(
         static_cast<uint64_t>(max_code_bytes),
@@ -282,11 +298,16 @@ py_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
 
     CodeQueue detached[4];
     void *old_self_prefixes = nullptr;
+    PyObject *old_sync_cb = nullptr;
     {
         RuntimeLockGuard guard;
         _Py_atomic_store_int_release(&state->installed, 0);
         _Py_atomic_store_ptr_relaxed(&state->interp, nullptr);
         old_self_prefixes = swap_self_prefixes_locked(state, nullptr);
+        old_sync_cb = state->sync_callback;
+        state->sync_callback = nullptr;
+        _Py_atomic_store_int_release(&state->sync_pending, 0);
+        _Py_atomic_store_int_release(&sync_mode, 0);
         fast_list_clear_all();
         RtState **link = &active_states;
         while (*link != nullptr) {
@@ -301,6 +322,7 @@ py_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
         // States (including any left QUEUED with the now-released queue) are no longer enumerable - they live on their
         // code objects' co_extra. A future re-install bumps the generation, so each resets to COUNTING on next access.
     }
+    Py_XDECREF(old_sync_cb);
     free_self_prefixes(old_self_prefixes);
     release_detached_queues(detached);
     budget_configure(0, 0, 0, 0);
@@ -643,7 +665,7 @@ RT_METHOD(
 );
 
 
-// The address of a code object's PaalCodeState, creating it when the code has none yet (docs/54): the state hangs
+// The address of a code object's RtCodeState, creating it when the code has none yet (docs/54): the state hangs
 // off the code's co_extra and lives as long as the code, which the plan that bakes the address pins.
 static PyObject *
 py_code_state_addr(PyObject *module, PyObject *arg)
@@ -675,7 +697,7 @@ RT_METHOD(
 
 
 // A code's direct entry (docs/80), as the engine that made it says: the address of generated code a compiled caller
-// calls with the call's window (see PaalCodeState.direct), or 0 to take it away. Only for a code that is READY.
+// calls with the call's window (see RtCodeState.direct), or 0 to take it away. Only for a code that is READY.
 static PyObject *
 py_set_direct_entry(PyObject *module, PyObject *args)
 {
@@ -753,7 +775,7 @@ RT_METHOD(
 );
 
 
-// Quick lock-free probe of a pinned PaalCodeState's frameless readiness:
+// Quick lock-free probe of a pinned RtCodeState's frameless readiness:
 //  1: has a live fast_frameless_entry
 // -1: already compiled at optimizing tier (READY, tier_up_at == 0) without a frameless entry
 //  0: not yet settled (counting, queued, or first-tier)
@@ -849,7 +871,7 @@ RT_METHOD(
 );
 
 
-// Quick lock-free probe of a pinned PaalCodeState's typed unboxed-int frameless readiness:
+// Quick lock-free probe of a pinned RtCodeState's typed unboxed-int frameless readiness:
 // >0: live signature `sig` of `fast_unboxed_target`
 // -1: already compiled at optimizing tier (READY, tier_up_at == 0) without an unboxed entry
 //  0: not yet settled (counting, queued, or first-tier)
@@ -1021,15 +1043,24 @@ py_enqueue_compile_request(PyObject *module, PyObject *arg)
     }
     PyCodeObject *code = reinterpret_cast<PyCodeObject *>(arg);
 
-    RuntimeLockGuard guard;
-    CodeState *code_state = get_or_create_code_state(state, code);
-    if (code_state == nullptr) {
-        return nullptr;
+    PyObject *sync_cb = nullptr;
+    {
+        RuntimeLockGuard guard;
+        CodeState *code_state = get_or_create_code_state(state, code);
+        if (code_state == nullptr) {
+            return nullptr;
+        }
+        if (!cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)) {
+            Py_RETURN_FALSE;
+        }
+        if (enqueue_code_locked(state, nullptr, code, false, nullptr) < 0) {
+            return nullptr;
+        }
+        if (state->installed && state->sync_callback != nullptr && !tls_disabled) {
+            sync_cb = Py_NewRef(state->sync_callback);
+        }
     }
-    if (!cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)) {
-        Py_RETURN_FALSE;
-    }
-    if (enqueue_code_locked(state, nullptr, code, false, nullptr) < 0) {
+    if (sync_cb != nullptr && !invoke_sync_callback(sync_cb)) {
         return nullptr;
     }
     Py_RETURN_TRUE;
@@ -1118,15 +1149,24 @@ py_request_tier_up(PyObject *module, PyObject *arg)
         return nullptr;
     }
     PyCodeObject *code = reinterpret_cast<PyCodeObject *>(arg);
-    RuntimeLockGuard guard;
-    CodeState *code_state = find_code_state(state, code);
-    if (code_state == nullptr || !state->installed || cs_status(code_state) != CODE_READY) {
-        Py_RETURN_FALSE;
+    PyObject *sync_cb = nullptr;
+    {
+        RuntimeLockGuard guard;
+        CodeState *code_state = find_code_state(state, code);
+        if (code_state == nullptr || !state->installed || cs_status(code_state) != CODE_READY) {
+            Py_RETURN_FALSE;
+        }
+        _Py_atomic_store_uint64_relaxed(&code_state->tier_up_at, 0);
+        cs_refresh_fast(code_state);
+        bool is_self = (_Py_atomic_load_uint8_relaxed(&code_state->self_code) == 1);
+        if (enqueue_code_locked(state, code_state, code, true, nullptr, true, is_self) < 0) {
+            return nullptr;
+        }
+        if (state->sync_callback != nullptr && !tls_disabled) {
+            sync_cb = Py_NewRef(state->sync_callback);
+        }
     }
-    _Py_atomic_store_uint64_relaxed(&code_state->tier_up_at, 0);
-    cs_refresh_fast(code_state);
-    bool is_self = (_Py_atomic_load_uint8_relaxed(&code_state->self_code) == 1);
-    if (enqueue_code_locked(state, code_state, code, true, nullptr, true, is_self) < 0) {
+    if (sync_cb != nullptr && !invoke_sync_callback(sync_cb)) {
         return nullptr;
     }
     Py_RETURN_TRUE;
@@ -1951,6 +1991,7 @@ rt_traverse(PyObject *module, visitproc visit, void *arg)
     Py_VISIT(state->arena_init_str);
     Py_VISIT(state->monitoring_disable);
     Py_VISIT(state->swap_pending);
+    Py_VISIT(state->sync_callback);
 
     return 0;
 }
@@ -1966,12 +2007,18 @@ rt_clear(PyObject *module)
 
     CodeQueue detached[4];
     void *old_self_prefixes = nullptr;
+    PyObject *old_sync_cb = nullptr;
     {
         RuntimeLockGuard guard;
         old_self_prefixes = swap_self_prefixes_locked(state, nullptr);
+        old_sync_cb = state->sync_callback;
+        state->sync_callback = nullptr;
+        _Py_atomic_store_int_release(&state->sync_pending, 0);
+        _Py_atomic_store_int_release(&sync_mode, 0);
         detach_compile_queues(state, detached);
         // Per-code states are reaped by the co_extra freefunc when their code objects are collected, not here.
     }
+    Py_XDECREF(old_sync_cb);
     free_self_prefixes(old_self_prefixes);
     release_detached_queues(detached);
     Py_CLEAR(state->code_memory_type);

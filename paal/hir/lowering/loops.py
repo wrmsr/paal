@@ -209,7 +209,7 @@ def for_iter(e: Emitter, step: Step) -> None:
         if step.flush is not None:
             step.flush()
         b.set_instr_ptr(step.instr.offset)
-        helper = FOR_ITER_STUB if step.kind in ('generator', None) and e.has_helper(FOR_ITER_STUB) else 'paal_for_iter'
+        helper = FOR_ITER_STUB if step.kind in ('generator', None) and e.has_helper(FOR_ITER_STUB) else 'll_for_iter'
         next_o = check.not_none(b.call(
             e.helper(helper),
             [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.L, iter_ref), (Ty.L, idx_slot)],
@@ -223,7 +223,7 @@ def for_iter(e: Emitter, step: Step) -> None:
         b.jmp(has_next)
         b.block(no_next)
         # (NULL: the iterator is exhausted - or it raised, told apart by whether an exception is set)
-        err = check.not_none(b.call(e.helper('paal_err_occurred'), [(Ty.L, e.tstate)], ty=Ty.L))
+        err = check.not_none(b.call(e.helper('ll_err_occurred'), [(Ty.L, e.tstate)], ty=Ty.L))
         gone = e.cont()
         b.jnz_nonnull(err, step.raised, gone)
         b.block(gone)
@@ -327,44 +327,53 @@ def _viter_list_step(
         _OBJ.gc_bits_shared, ty=Ty.W)
     readable, slow = e.cont(), e.cont(cold=True)
     b.jnz(b.or_(owned, shared_bit, ty=Ty.W), readable, slow)
+
     b.block(readable)
     in_size = e.cont()
     size = b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
     b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), in_size, done)
+
     b.block(in_size)
     items = b.load(b.add(seq_obj, _OBJ.list_items_offset), ty=Ty.L, op='ldarl')
     has_items = e.cont()
     b.jnz_nonnull(items, has_items, done)
+
     b.block(has_items)
     in_cap = e.cont()
     cap = b.load(b.sub(items, 8), ty=Ty.L)
     b.jnz(b.cmp('cultl', idx, cap, ty=Ty.W), in_cap, done)
+
     b.block(in_cap)
     item_addr = b.add(items, b.mul(idx, 8))
     obj = b.load(item_addr, ty=Ty.L, op='ldarl')
     has_obj = e.cont()
     b.jnz_nonnull(obj, has_obj, slow)
+
     b.block(has_obj)
     ref = b.sr_try_new_compare(item_addr, obj)
     took = e.cont()
     b.jnz_nonnull(ref, took, slow)
+
     b.block(took)
     if enum_idx_home is not None:
         b.store(idx, enum_idx_home, ty=Ty.L)
     b.store(b.sub(idx, 1) if reverse else b.add(idx, 1), idx_home, ty=Ty.L)
     b.store(ref, next_slot, ty=Ty.L)
     b.jmp(body)
+
     b.block(slow, cold=True)
     slow_item = check.not_none(b.call(
-        e.helper('paal_list_viter_next'), [(Ty.L, seq_obj), (Ty.L, idx)], ty=Ty.L))
+        e.helper('ll_list_viter_next'), [(Ty.L, seq_obj), (Ty.L, idx)], ty=Ty.L))
     slow_got = e.cont(cold=True)
     b.jnz_nonnull(slow_item, slow_got, done)
+
     b.block(slow_got, cold=True)
     if enum_idx_home is not None:
         b.store(idx, enum_idx_home, ty=Ty.L)
     b.store(b.sub(idx, 1) if reverse else b.add(idx, 1), idx_home, ty=Ty.L)
     b.store(b.sr_steal(slow_item), next_slot, ty=Ty.L)
     b.jmp(body)
+
     b.block(done)
     b.store(-1, idx_home, ty=Ty.L)
     b.jmp(exhausted)
@@ -459,18 +468,23 @@ def _viter_array_int_step(
     chk_hd = e.cont()
     mtx = b.load(b.add(seq_obj, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub', atomic='relaxed')
     b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), chk_st, slow)
+
     b.block(chk_st)
     st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L, op='ldarl')
     b.jnz(b.cmp('cnel', st, 0, ty=Ty.W), chk_hd, chk_uniq)
+
     b.block(chk_hd)
     hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L, atomic='relaxed')
     b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), chk_sz, chk_uniq)
+
     b.block(chk_uniq)
     tid = b.load(b.add(seq_obj, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed')
     b.jnz(b.cmp('ceql', tid, e.tid, ty=Ty.W), chk_loc, slow)
+
     b.block(chk_loc)
     loc = b.load_u32(b.add(seq_obj, _OBJ.ob_ref_local_offset), atomic='relaxed')
     b.jnz(b.cmp('ceqw', loc, 1, ty=Ty.W), chk_sh, slow)
+
     b.block(chk_sh)
     sh = b.load(b.add(seq_obj, _OBJ.ob_ref_shared_offset), ty=Ty.L, atomic='relaxed')
     b.jnz(b.cmp('ceql', sh, 0, ty=Ty.W), chk_sz, slow)
@@ -484,6 +498,7 @@ def _viter_array_int_step(
     descr = b.load(b.add(seq_obj, _ARR.ob_descr_offset), ty=Ty.L)
     tc = b.load(b.add(descr, _ARR.descr_typecode_offset), ty=Ty.W, op='loadub')
     b.jnz(b.cmp('ceqw', tc, ord('I'), ty=Ty.W), fast_u32, chk_q)
+
     b.block(chk_q)
     if _ARR.sizeof_c_long == 8:
         b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), fast_q, chk_l)
@@ -491,8 +506,10 @@ def _viter_array_int_step(
         b.jnz(b.cmp('ceqw', tc, ord('l'), ty=Ty.W), fast_q, chk_u8)
     else:
         b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), fast_q, chk_u8)
+
     b.block(chk_u8)
     b.jnz(b.cmp('ceqw', tc, ord('B'), ty=Ty.W), fast_u8, chk_i)
+
     b.block(chk_i)
     b.jnz(b.cmp('ceqw', tc, ord('i'), ty=Ty.W), fast_i, slow)
 
@@ -1111,7 +1128,7 @@ _TYPES: ta.Mapping[str, ta.Callable[[], int]] = {
 def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
     # The built-in tier's (docs/40, docs/41), on this engine's frame. Three tests, three branches: the breaker is
     # the version when nothing is pending - one compare for "pending or moved" - and the count's own. The full
-    # check is the runtime's (paal_check_periodic: the quiescent state is a release store): on the first trip of
+    # check is the runtime's (ll_check_periodic: the quiescent state is a release store): on the first trip of
     # an invocation and every PERIODIC_EVERY after, or at once when the breaker says so.
     b = e.b
     state = check.not_none(op.state)
@@ -1157,7 +1174,7 @@ def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
         # an event, monitoring, or invalidated dep requires handover.
         leave_lbl = e.leave(state)
         went = check.not_none(b.call(
-            e.helper('paal_check_periodic_no_python'),
+            e.helper('ll_check_periodic_no_python'),
             [(Ty.L, e.tstate), (Ty.L, e.frame)],
             ty=Ty.L,
         ))
@@ -1174,7 +1191,7 @@ def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
     made = e.call_out_aside(instr, state)
 
     # 0: the pending work raised; 2: monitoring now wants this frame's events; 1: go on
-    went = check.not_none(b.call(e.helper('paal_check_periodic'), [(Ty.L, e.tstate), (Ty.L, e.frame)], ty=Ty.L))
+    went = check.not_none(b.call(e.helper('ll_check_periodic'), [(Ty.L, e.tstate), (Ty.L, e.frame)], ty=Ty.L))
     checked, hand_over, go_on = e.cont(cold=True), e.cont(cold=True), e.cont(cold=True)
     b.jnz_nonnull(went, checked, e.raised(instr, state))
     b.block(checked, cold=True)

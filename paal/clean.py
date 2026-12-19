@@ -330,7 +330,7 @@ class ScratchRunner:
     def __init__(
             self,
             *,
-            name: str = 'paal-scratch',
+            name: str = 'jit-scratch',
             run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
     ) -> None:
         super().__init__()
@@ -547,7 +547,7 @@ class CleanRunner:
         '_err',
     )
 
-    def __init__(self, *, name: str = 'paal-clean') -> None:
+    def __init__(self, *, name: str = 'jit-clean') -> None:
         super().__init__()
 
         self._name = name

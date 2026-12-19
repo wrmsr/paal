@@ -1,13 +1,13 @@
 # ruff: noqa: S101, S102
 """
 Tests for M9:
-- Pure memoryview len() in paal_fast_len (normal, 0-D scalar, released ValueError),
+- Pure memoryview len() in ll_fast_len (normal, 0-D scalar, released ValueError),
 - CALL_FOUND bound-method unwrap (PyMethod_Type) and trailing positional defaults direct entry,
 - Direct entries for functions with kwonlyargcount > 0 (safe against dynamic positional CALL TypeError),
 - CallBound compile-time binding for un-spliced CALL_KW, CALL with defaults/kwonly, and heap constructors
   (normal, __init__ raising, __init__ returning non-None, kwdefaults mutation, inside spliced bodies, deep recursion),
-- CallEx(virtual=True) zero-alloc *args/**kwargs forwarding (`paal_rt_call_vec`) and CallEx(virtual=False)
-  (`paal_rt_call_ex`) across functions, bound methods, C callables, classes, non-tuple iterables, and exceptions.
+- CallEx(virtual=True) zero-alloc *args/**kwargs forwarding (`rt_call_vec`) and CallEx(virtual=False)
+  (`rt_call_ex`) across functions, bound methods, C callables, classes, non-tuple iterables, and exceptions.
 """
 import types
 import typing as ta
@@ -266,7 +266,7 @@ def test_m9_shapes_direct_entries_and_zero_deopts() -> None:
         g_df = graph_of(ns['call_dyn_forward'])
         assert ' in dyn_forward_body@' in g_df and 'CallEx' in g_df and 'virtual 2' in g_df, g_df
 
-        # 5. Deep recursion via CALL_BOUND crosses stack-chunk boundary cleanly (exercises paal_call_bound fallback).
+        # 5. Deep recursion via CALL_BOUND crosses stack-chunk boundary cleanly (exercises ll_call_bound fallback).
         drive(ns['recurse_kw'], [(5,), (10,)])
         assert ns['recurse_kw'](300) == 300
 

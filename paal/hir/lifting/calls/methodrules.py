@@ -15,6 +15,7 @@ from ...matching import RuleBuilder
 from ...matching import RuleSet
 from ...matching import define_matcher
 from ...matching import in_pat
+from ..inlining.common import LiftInstrFn
 from .builtinops import BuiltinOpEmitters
 
 
@@ -27,6 +28,7 @@ class BuiltinCallSite(ta.NamedTuple):
     obj: object
     instr: DecodedInstr
     nargs: int
+    lift_instr: LiftInstrFn
 
 
 ##
@@ -41,57 +43,57 @@ _rb = RuleBuilder[BuiltinOpEmitters, bool](
 
 @_rb.on_key(object.__init__, attrs={'nargs': 0}, group='object')
 def _m_object_init(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
-    return ctx.object_init(site.instr)
+    return ctx.containers.object_init(site.instr)
 
 
 @_rb.on_key(list.append, attrs={'nargs': 1}, group='list')
 def _m_list_append(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
-    return ctx.list_append(site.instr)
+    return ctx.containers.list_append(site.instr)
 
 
 @_rb.on_key(list.extend, attrs={'nargs': 1}, group='list')
 def _m_list_extend(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
-    return ctx.list_extend(site.instr)
+    return ctx.containers.list_extend(site.instr)
 
 
 @_rb.on_key(array.array.append, attrs={'nargs': 1}, group='array')
 def _m_array_append(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
-    return ctx.array_append(site.instr)
+    return ctx.containers.array_append(site.instr)
 
 
 @_rb.on_key(array.array.pop, attrs={'nargs': 0}, group='array')
 def _m_array_pop(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
-    return ctx.array_pop(site.instr)
+    return ctx.containers.array_pop(site.instr)
 
 
 @_rb.on_key(dict.get, attrs={'nargs': in_pat(1, 2)}, group='dict')
 def _m_dict_get(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
-    return ctx.dict_get(site.instr, frozen=False)
+    return ctx.containers.dict_get(site.instr, frozen=False)
 
 
 @_rb.on_key(frozendict.get, attrs={'nargs': in_pat(1, 2)}, group='dict')
 def _m_frozendict_get(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
-    return ctx.dict_get(site.instr, frozen=True)
+    return ctx.containers.dict_get(site.instr, frozen=True)
 
 
 @_rb.on_key(dict.pop, attrs={'nargs': in_pat(1, 2)}, group='dict')
 def _m_dict_pop(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
-    return ctx.dict_pop(site.instr)
+    return ctx.containers.dict_pop(site.instr)
 
 
 @_rb.on_key(set.isdisjoint, frozenset.isdisjoint, attrs={'nargs': 1}, group='set')
 def _m_set_isdisjoint(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
-    return ctx.set_isdisjoint(site.instr)
+    return ctx.containers.set_isdisjoint(site.instr)
 
 
 @_rb.on_key(set.add, attrs={'nargs': 1}, group='set')
 def _m_set_add(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
-    return ctx.set_mut(site.instr, is_add=True)
+    return ctx.containers.set_mut(site.instr, is_add=True)
 
 
 @_rb.on_key(set.discard, attrs={'nargs': 1}, group='set')
 def _m_set_discard(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
-    return ctx.set_mut(site.instr, is_add=False)
+    return ctx.containers.set_mut(site.instr, is_add=False)
 
 
 @_rb.on_key(int.bit_length, attrs={'nargs': 0}, group='int')

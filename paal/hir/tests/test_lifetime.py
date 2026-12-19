@@ -306,3 +306,197 @@ def test_sentinel_refcount_stable_across_repeated_hir_compiles_with_gc_disabled(
     finally:
         if enabled:
             gc.enable()
+
+
+def test_lowerer_and_collaborators_acyclic_with_gc_disabled():
+    from ... import _rt  # noqa: PLC0415
+    from ...symbols import SymbolTable  # noqa: PLC0415
+    from ..lowering.mirlowering import Lowerer  # noqa: PLC0415
+    from ..runtime.compiling import build_graph  # noqa: PLC0415
+
+    def add_loop(n: int) -> int:
+        acc = 0
+        for i in range(n):
+            acc += i
+        return acc
+
+    with hir_session(threshold=2):
+        drive(add_loop, [(5,)])
+        prof = record(add_loop, [(5,)])
+
+    made = Inputs(
+        tier=OPTIMIZING,
+        profile=prof,
+        dicts=(add_loop.__globals__, add_loop.__builtins__),  # type: ignore[attr-defined,unused-ignore]
+    )
+
+    refs: list[weakref.ref[ta.Any]] = []
+
+    def lower_and_drop(*, frameless: bool) -> None:
+        g = build_graph(add_loop.__code__, made)
+        helpers = SymbolTable(_rt.get_helper_addrs())
+        lo = Lowerer(
+            g,
+            add_loop.__code__,
+            helpers=helpers,
+            name='test_acyclic_fl' if frameless else 'test_acyclic',
+            frameless=frameless,
+        )
+        ir = lo.lower()
+        refs.append(weakref.ref(lo))
+        refs.append(weakref.ref(lo.ctx))
+        refs.append(weakref.ref(lo.resuming))
+        refs.append(weakref.ref(lo.deopt_emit))
+        if lo.frameless is not None:
+            refs.append(weakref.ref(lo.frameless))
+        ir.dispose()
+        g.dispose()
+        # No `lo.dispose()` exists or is called: every lowering collaborator must free by refcounting alone.
+
+    gc.collect()
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        lower_and_drop(frameless=False)
+        lower_and_drop(frameless=True)
+        assert len(refs) == 9
+        assert all(r() is None for r in refs)
+    finally:
+        if enabled:
+            gc.enable()
+
+
+def test_lifter_and_collaborators_acyclic_with_gc_disabled():
+    from ... import _rt  # noqa: PLC0415
+    from ...bytecode.decoding import decode  # noqa: PLC0415
+    from ...codeinfo import CodeInfo  # noqa: PLC0415
+    from ..lifting.lifter import Lifter  # noqa: PLC0415
+    from ..profiling.kinds.operand_types import OperandTypes  # noqa: PLC0415
+    from ..profiling.profile import EmptyProfile  # noqa: PLC0415
+    from ..profiling.recording import Recording  # noqa: PLC0415
+    from ..profiling.store import ProfileStore  # noqa: PLC0415
+
+    class _Box:
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+        def bump(self, k: int) -> int:
+            return self.x + k
+
+    def callee(b: _Box, n: int) -> int:
+        acc = 0
+        for i in range(n):
+            acc += b.bump(i)
+        return acc
+
+    def caller(n: int) -> int:
+        b = _Box(3)
+        return callee(b, n) + len((1, 2))
+
+    code = caller.__code__
+    decoded = decode(code)
+    nlocalsplus = CodeInfo.from_raw(_rt.get_code_info(code)).nlocalsplus
+    refs: list[weakref.ref[ta.Any]] = []
+
+    def lift_and_drop(*, with_recording: bool) -> None:
+        rec = Recording(probes=(OperandTypes(),), store=ProfileStore()) if with_recording else None
+        lf = Lifter(
+            code,
+            decoded,
+            nlocalsplus=nlocalsplus,
+            profile=EmptyProfile(),
+            dicts=(caller.__globals__, caller.__builtins__),  # type: ignore[attr-defined,unused-ignore]
+            watched=True,
+            recording=rec,
+        )
+        g = lf.lift()
+        refs.append(weakref.ref(lf))
+        refs.append(weakref.ref(lf.ctx))
+        refs.append(weakref.ref(lf.leaves))
+        refs.append(weakref.ref(lf.attributes))
+        refs.append(weakref.ref(lf.attributes._special))  # noqa: SLF001
+        refs.append(weakref.ref(lf.attributes._stores))  # noqa: SLF001
+        refs.append(weakref.ref(lf.builtins))
+        refs.append(weakref.ref(lf.calls))
+        refs.append(weakref.ref(lf.calls._ops))  # noqa: SLF001
+        refs.append(weakref.ref(lf.calls._ops.containers))  # noqa: SLF001
+        refs.append(weakref.ref(lf.arith))
+        refs.append(weakref.ref(lf.containers))
+        refs.append(weakref.ref(lf.inliner))
+        refs.append(weakref.ref(lf._arrays))  # noqa: SLF001
+        refs.append(weakref.ref(lf._joins))  # noqa: SLF001
+        refs.append(weakref.ref(lf._splicer))  # noqa: SLF001
+        refs.append(weakref.ref(lf._control))  # noqa: SLF001
+        if lf._recorder is not None:  # noqa: SLF001
+            refs.append(weakref.ref(lf._recorder))  # noqa: SLF001
+        g.dispose()
+        # No `lf.dispose()` exists or is called: every lifting collaborator must free by refcounting alone.
+
+    gc.collect()
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        lift_and_drop(with_recording=False)
+        lift_and_drop(with_recording=True)
+        assert len(refs) == 35
+        assert all(r() is None for r in refs)
+    finally:
+        if enabled:
+            gc.enable()
+
+
+def test_pea_analyzer_and_stepper_acyclic_with_gc_disabled():
+    """
+    `pea._Analyzer`, `PeaContext`, `_Stepper`, and `LoopMeta` form a strict downward DAG with zero reference cycles
+    and zero manual cycle-breaking (`del ana.step._a`). With cyclic GC disabled, dropping `_Analyzer` and its
+    graph must immediately reclaim every PEA collaborator by refcounting alone.
+    """
+
+    from ..passes.escape.pea.analysis import _Analyzer  # noqa: PLC0415
+
+    class _Point:
+        __slots__ = ('x', 'y')
+
+        def __init__(self, x: int, y: int) -> None:
+            self.x = x
+            self.y = y
+
+    def sum_points(n: int) -> int:
+        acc = 0
+        for i in range(n):
+            p = _Point(i, i + 1)
+            acc += p.x + p.y
+        return acc
+
+    with hir_session(threshold=2):
+        drive(sum_points, [(5,)])
+        prof = record(sum_points, [(5,)])
+
+    made = Inputs(
+        tier=OPTIMIZING,
+        profile=prof,
+        dicts=(sum_points.__globals__, sum_points.__builtins__),  # type: ignore[attr-defined,unused-ignore]
+    )
+
+    refs: list[weakref.ref[ta.Any]] = []
+
+    def analyze_and_drop() -> None:
+        g = build_graph(sum_points.__code__, made)
+        ana = _Analyzer(g)
+        plan = ana.run()
+        refs.append(weakref.ref(ana))
+        refs.append(weakref.ref(ana.ctx))
+        refs.append(weakref.ref(ana.step))
+        del plan
+        g.dispose()
+
+    gc.collect()
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        analyze_and_drop()
+        assert len(refs) == 3
+        assert all(r() is None for r in refs)
+    finally:
+        if enabled:
+            gc.enable()

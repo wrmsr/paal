@@ -36,7 +36,7 @@ def test_symbol_table_prefers_helper_table_then_ctypes() -> None:
     st = SymbolTable(_rt.get_helper_addrs())
 
     # a real _rt shim comes straight from the helper table
-    assert st['paal_call_py'] == _rt.get_helper_addrs()['paal_call_py']
+    assert st['rt_call_py'] == _rt.get_helper_addrs()['rt_call_py']
 
     # a plain CPython export is resolved on demand via ctypes and memoized back into the table
     assert 'PyObject_Format' not in _rt.get_helper_addrs()
@@ -47,5 +47,5 @@ def test_symbol_table_prefers_helper_table_then_ctypes() -> None:
 def test_the_migrated_shims_are_gone_from_the_runtime() -> None:
     # the trivial passthrough shims were deleted from helpers.cc; generated code now calls the CPython symbol directly
     helpers = _rt.get_helper_addrs()
-    for gone in ('paal_format', 'paal_negative', 'paal_invert', 'paal_get_iter', '_PyEval_BinaryOps'):
+    for gone in ('paal_format', 'paal_negative', 'paal_invert', 'll_get_iter', '_PyEval_BinaryOps'):
         assert gone not in helpers, gone

@@ -355,7 +355,7 @@ global_watch_refill_in(PyObject *globals, PyObject *builtins, PyObject *name, Gl
     }
     _Py_atomic_store_uint64_relaxed(&cell->watch_throttle, ((((uint64_t)1 << exp) - 1) << 8) | exp);
 }
-RT_HELPER("paal_global_watch_refill_in", global_watch_refill_in);
+RT_HELPER("rt_global_watch_refill_in", global_watch_refill_in);
 
 
 // A block of cells for the generated code of one compile (docs/55): zeroed, owned by the compiled metadata, and

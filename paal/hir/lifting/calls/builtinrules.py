@@ -31,12 +31,12 @@ _rb = RuleBuilder[BuiltinOpEmitters, bool](
 
 @_rb.on_key(object.__setattr__, attrs={'nargs': 3}, group='object')
 def _p_object_setattr(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
-    return ctx.object_setattr(site.instr)
+    return ctx.containers.object_setattr(site.instr)
 
 
 @_rb.on_key(object.__delattr__, attrs={'nargs': 2}, group='object')
 def _p_object_delattr(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
-    return ctx.object_delattr(site.instr)
+    return ctx.containers.object_delattr(site.instr)
 
 
 @_rb.on_key(bool, attrs={'nargs': 1}, group='ctor')
@@ -51,7 +51,7 @@ def _p_identity_ctor(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
 
 @_rb.on_key(list, dict, set, tuple, attrs={'nargs': 0}, group='ctor')
 def _p_empty_container(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
-    return ctx.empty_container(site.obj)  # type: ignore[arg-type]
+    return ctx.containers.empty_container(site.obj)  # type: ignore[arg-type]
 
 
 @_rb.on_key(math.sqrt, attrs={'nargs': 1}, group='math')
@@ -111,7 +111,7 @@ def _p_issubclass(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
 
 @_rb.on_key(len, attrs={'nargs': 1}, group='container')
 def _p_len(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
-    return ctx.len_of(site.instr)
+    return ctx.containers.len_of(site.instr, site.lift_instr)
 
 
 @_rb.on_key(int.from_bytes, attrs={'nargs': in_pat(1, 2)}, group='int')
@@ -126,7 +126,7 @@ def _p_weakref_new(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
 
 @_rb.on_key(builtins.getattr, attrs={'nargs': 2}, group='object')
 def _p_getattr(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
-    return ctx.getattr_method(site.instr)
+    return ctx.containers.getattr_method(site.instr)
 
 
 @_rb.on_key(abc.get_cache_token, attrs={'nargs': 0}, group='abc')

@@ -48,18 +48,19 @@ from ..tracking import Inline
 from ..tracking import NotInlinedError
 from ..tracking import State
 from .common import COMPACT_LIMIT
-from .common import MAX_INLINE_INSTRS
 from .common import BodyArrival
 from .common import BodyJoin
+from .common import LiftInstrFn
 from .common import install_callee_env
 from .common import restore_lifter_outer
 from .common import rollback_lifter
 from .common import save_lifter_state
-from .splicing import lift_body_instr
+from .splicecfg import lift_body_instr
 
 
 if ta.TYPE_CHECKING:
-    from ..lifter import Lifter
+    from ..lifter.context import LiftContext
+    from ..lifter.joins import JoinAndLoopLifter
 
 
 ##
@@ -81,7 +82,7 @@ class _GenexprPlan:
 
 
 def _detect_genexpr_source(
-        lf: Lifter,
+        lf: LiftContext,
         gen_code: types.CodeType,
         get_iter_ins: DecodedInstr,
         src_val: Value,
@@ -112,6 +113,8 @@ def _collect_genexpr_body(
         for_lbl: str,
         ex_lbl: str,
         body_lbl: str,
+        *,
+        max_instrs: int,
 ) -> list[DecodedBlock] | None:
     seen_b: set[str] = {for_lbl, ex_lbl, body_lbl}
     post_b: list[DecodedBlock] = []
@@ -145,7 +148,7 @@ def _collect_genexpr_body(
             post_b.append(blk_b)
 
     post_b.reverse()
-    if sum(len(b.instrs) for b in post_b) > MAX_INLINE_INSTRS:
+    if sum(len(b.instrs) for b in post_b) > max_instrs:
         return None
 
     for b_chk in post_b:
@@ -158,7 +161,7 @@ def _collect_genexpr_body(
     return post_b
 
 
-def _validate_genexpr_shape(lf: Lifter, gen_code: types.CodeType, src_val: Value) -> _GenexprPlan | None:
+def _validate_genexpr_shape(lf: LiftContext, gen_code: types.CodeType, src_val: Value) -> _GenexprPlan | None:
     """
     Decode and validate CPython 3.15 single-loop `<genexpr>` shape:
       entry: [COPY_FREE_VARS?, LOAD_FAST[_BORROW] 0, GET_ITER 0, RETURN_GENERATOR]
@@ -166,7 +169,7 @@ def _validate_genexpr_shape(lf: Lifter, gen_code: types.CodeType, src_val: Value
     """
 
     try:
-        decoded = decode(gen_code, refuse_instrumented=True)
+        decoded = decode(gen_code, refuse_instrumented=not lf.allow_instrumented)
     except UnsupportedError:
         return None
 
@@ -216,7 +219,13 @@ def _validate_genexpr_shape(lf: Lifter, gen_code: types.CodeType, src_val: Value
     if not ex_blk.instrs or ex_blk.instrs[-1].opinfo.name != 'RETURN_VALUE':
         return None
 
-    body_order = _collect_genexpr_body(by_lbl, for_lbl, ex_lbl, body_lbl)
+    body_order = _collect_genexpr_body(
+        by_lbl,
+        for_lbl,
+        ex_lbl,
+        body_lbl,
+        max_instrs=lf.inlining.max_inline_instrs,
+    )
     if body_order is None:
         return None
 
@@ -249,8 +258,10 @@ class _GenexprFuser:
         '_call0_state',
         '_cells',
         '_gen_code',
+        '_joins',
         '_latch_in',
         '_lf',
+        '_lift_instr',
         '_plan',
         '_reducer',
         '_release_ins',
@@ -262,7 +273,8 @@ class _GenexprFuser:
 
     def __init__(
             self,
-            lf: Lifter,
+            lf: LiftContext,
+            joins: JoinAndLoopLifter,
             plan: _GenexprPlan,
             call0_ins: DecodedInstr,
             release_ins: DecodedInstr,
@@ -271,10 +283,13 @@ class _GenexprFuser:
             cells: tuple[Value, ...] | None,
             src_val: Value,
             *,
+            lift_instr: LiftInstrFn,
             window: int,
             branch_targets: tuple[str, str] | None,
     ) -> None:
         self._lf = lf
+        self._joins = joins
+        self._lift_instr = lift_instr
         self._plan = plan
         self._call0_ins = call0_ins
         self._release_ins = release_ins
@@ -651,13 +666,13 @@ class _GenexprFuser:
 
             lf.cur, lf.state, lf.inline = hb, st_cur, ctx_cur
             for ins_b in bb.instrs[:-1]:
-                if not lift_body_instr(lf, ins_b):
+                if not lift_body_instr(lf, ins_b, lift_instr=self._lift_instr):
                     raise NotInlinedError('genexpr body instr left')
 
             last_b = bb.instrs[-1]
             ctrl_b = last_b.opinfo.control
             if ctrl_b == 'next':
-                if not lift_body_instr(lf, last_b):
+                if not lift_body_instr(lf, last_b, lift_instr=self._lift_instr):
                     raise NotInlinedError('genexpr body last left')
                 hb_now = lf.cur
                 hb_now.term = lf.arena.alloc(
@@ -747,9 +762,9 @@ class _GenexprFuser:
         lf.release_at(
             self._release_ins,
             [e.value for e in ops_win if e.owned and e.value.rep is Rep.REF],
-            then=lf._by_label[target_lbl].instrs[0],  # noqa: SLF001
+            then=lf.by_label[target_lbl].instrs[0],
         )
-        target = lf._edge(lf.cur, target_lbl, after, two_way=False)  # noqa: SLF001
+        target = self._joins.edge(lf.cur, target_lbl, after, two_way=False)
         lf.cur.term = lf.arena.alloc(Jump, target=target)
 
     def try_emit(self, sum_rep: Rep) -> bool:
@@ -774,7 +789,14 @@ class _GenexprFuser:
                 elem_entry = Entry(item_v, owned=True)
 
             ctx = Inline(
-                call0_state, 0, 1, func=None, local_cells=self._cells, in_loop=True, resumed=None, window=4,
+                call0_state,
+                0,
+                1,
+                func=None,
+                local_cells=self._cells,
+                in_loop=True,
+                resumed=None,
+                window=4,
             )
             inner_init = State(
                 [elem_entry],
@@ -788,7 +810,12 @@ class _GenexprFuser:
 
             self._walk_body(call0_state, sum_rep, inner_init, ctx, body_entry)
             done_blk, res_val = self._emit_latch_and_join(
-                call0_state, sum_rep, hdr, idx_phi, step_v, exhausted_blk,
+                call0_state,
+                sum_rep,
+                hdr,
+                idx_phi,
+                step_v,
+                exhausted_blk,
             )
         except _RetryFloatError:
             rollback_lifter(lf, snap)
@@ -824,7 +851,8 @@ class _GenexprFuser:
 
 
 def _fuse_genexpr_core(
-        lf: Lifter,
+        lf: LiftContext,
+        joins: JoinAndLoopLifter,
         call0_ins: DecodedInstr,
         release_ins: DecodedInstr,
         reducer: object,
@@ -832,6 +860,7 @@ def _fuse_genexpr_core(
         cells: tuple[Value, ...] | None,
         src_val: Value,
         *,
+        lift_instr: LiftInstrFn,
         window: int,
         branch_targets: tuple[str, str] | None,
 ) -> bool:
@@ -840,8 +869,18 @@ def _fuse_genexpr_core(
         return False
 
     fuser = _GenexprFuser(
-        lf, plan, call0_ins, release_ins, reducer, gen_code, cells, src_val,
-        window=window, branch_targets=branch_targets,
+        lf,
+        joins,
+        plan,
+        call0_ins,
+        release_ins,
+        reducer,
+        gen_code,
+        cells,
+        src_val,
+        lift_instr=lift_instr,
+        window=window,
+        branch_targets=branch_targets,
     )
     try:
         return fuser.try_emit(Rep.INT)
@@ -853,11 +892,14 @@ def _fuse_genexpr_core(
 
 
 def try_fuse_any_all_genexpr(
-        lf: Lifter,
+        lf: LiftContext,
+        joins: JoinAndLoopLifter,
         call0_ins: DecodedInstr,
         reducer: object,
         ex_lbl: str,
         short_lbl: str,
+        *,
+        lift_instr: LiftInstrFn,
 ) -> bool:
     """
     Fuse CPython 3.15's bytecode-inlined `any(<genexpr>)` / `all(<genexpr>)` (`CALL 0 -> PUSH_NULL -> FOR_ITER ->
@@ -881,18 +923,27 @@ def try_fuse_any_all_genexpr(
         return False
     return _fuse_genexpr_core(
         lf,
+        joins,
         call0_ins,
         call0_ins,
         reducer,
         gen_code,
         cells,
         src_val,
+        lift_instr=lift_instr,
         window=2,
         branch_targets=(ex_lbl, short_lbl),
     )
 
 
-def try_fuse_genexpr(lf: Lifter, call0_ins: DecodedInstr, call1_ins: DecodedInstr) -> bool:
+def try_fuse_genexpr(
+        lf: LiftContext,
+        joins: JoinAndLoopLifter,
+        call0_ins: DecodedInstr,
+        call1_ins: DecodedInstr,
+        *,
+        lift_instr: LiftInstrFn,
+) -> bool:
     """
     Fuse `sum(expr for x in iterable)`, `any(...)`, and `all(...)` over a pure, single-loop generator
     expression (`MAKE_FUNCTION <genexpr> -> <iterable> -> CALL 0 -> CALL 1`) into a direct unboxed loop with
@@ -921,12 +972,14 @@ def try_fuse_genexpr(lf: Lifter, call0_ins: DecodedInstr, call1_ins: DecodedInst
         return False
     return _fuse_genexpr_core(
         lf,
+        joins,
         call0_ins,
         call1_ins,
         reducer_v.obj,
         gen_code,
         cells,
         src_val,
+        lift_instr=lift_instr,
         window=4,
         branch_targets=None,
     )

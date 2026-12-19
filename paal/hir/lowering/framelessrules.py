@@ -136,7 +136,7 @@ def _fa_call_builtin(ctx: FramelessAllowCtx, op: CallBuiltin) -> bool:
 
 
 def _fa_isinstance(ctx: FramelessAllowCtx, op: IsInstance | IsInstanceKnown) -> bool:
-    # Frameless cannot invoke `paal_isinstance` to populate paal's process-wide `ABC_YES`/`ABC_NO` cache, so a
+    # Frameless cannot invoke `ll_isinstance` to populate paal's process-wide `ABC_YES`/`ABC_NO` cache, so a
     # cold ABC cache (vault reload, fresh type, or `ABC.register()`) would otherwise deopt 100% of calls forever.
     return not op.abc_cached
 

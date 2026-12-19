@@ -466,7 +466,7 @@ def test_call_vec_direct_entry_and_unprofiled_callee_retier(direct: bool) -> Non
             call_via_forward(target_fn, -1)
         with pytest.raises(RuntimeError, match='neg_meth'):
             call_via_forward(obj.meth, -1)
-        # Non-function fallback via paal_rt_call_vec (builtin `abs`)
+        # Non-function fallback via rt_call_vec (builtin `abs`)
         assert call_via_forward(abs, -42) == 42
         # Frame inspection inside CALL_VEC callee sees `forward`
         drive(inspect_frame, [(1,)])

@@ -322,7 +322,7 @@ def outer(o):
         assert ' in read_x@' in graph_of(outer)
 
         # Calling `outer(q)` misses inside the spliced body of `read_x` after `o.seen = 1` (`callee.done == True`).
-        # Cold miss recording updates `read_x`'s ProfileStore, `paal_hir_note_resume` notifies `read_x`, `read_x`
+        # Cold miss recording updates `read_x`'s ProfileStore, `hir_note_resume` notifies `read_x`, `read_x`
         # upgrades to a 2-way PIC and wakes `outer` via `_splicers`, keeping `read_x` spliced with zero despec.
         for _ in range(20):
             for _ in range(40):

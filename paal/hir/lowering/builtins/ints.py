@@ -64,7 +64,7 @@ def _unbox_int_index(e: Emitter, op: UnboxIntIndex) -> MirValue | None:
         unbox, check_sub = e.cont(), e.cont(cold=True)
         b.jnz(b.cmp('ceql', tp, LONG['int_type_addr'], ty=Ty.W), unbox, check_sub)
         b.block(check_sub, cold=True)
-        ok = check.not_none(b.call(e.helper('paal_is_plain_int_index'), [(Ty.L, tp)], ty=Ty.W))
+        ok = check.not_none(b.call(e.helper('ll_is_plain_int_index'), [(Ty.L, tp)], ty=Ty.W))
         e.must(ok, state)
         b.jmp(unbox)
         b.block(unbox)
@@ -133,7 +133,7 @@ def _int_bit_length(e: Emitter, op: IntBitLength) -> MirValue | None:
     if op.unboxed:
         return check.not_none(emit_ll(e, _ll_i64_bit_length, [(e.val(op.args[0]), LL_MTYPES['i64'])]))
 
-    res = check.not_none(b.call(e.helper('paal_int_bit_length'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L))
+    res = check.not_none(b.call(e.helper('ll_int_bit_length'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L))
     e.must(b.cmp('csgel', res, 0, ty=Ty.W), check.not_none(op.state))
     return res
 
@@ -144,7 +144,7 @@ def _int_bit_count(e: Emitter, op: IntBitCount) -> MirValue | None:
     if op.unboxed:
         return check.not_none(emit_ll(e, _ll_i64_bit_count, [(e.val(op.args[0]), LL_MTYPES['i64'])]))
 
-    res = check.not_none(b.call(e.helper('paal_int_bit_count'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L))
+    res = check.not_none(b.call(e.helper('ll_int_bit_count'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L))
     e.must(b.cmp('csgel', res, 0, ty=Ty.W), check.not_none(op.state))
     return res
 
@@ -265,7 +265,7 @@ def _int_compare_obj(e: Emitter, op: IntCompareObj) -> MirValue | None:
 def _make_gen1(e: Emitter, op: MakeGen1) -> MirValue | None:
     b = e.b
     gen = check.not_none(b.call(
-        e.helper('paal_make_gen1'),
+        e.helper('ll_make_gen1'),
         [(Ty.L, e.tstate), (Ty.L, b.copy(id(op.func))), (Ty.L, e.obj(op.args[0])), (Ty.L, b.copy(op.state_addr))],
         ty=Ty.L,
     ))
@@ -279,7 +279,7 @@ def _set_func_attr(e: Emitter, op: SetFuncAttr) -> MirValue | None:
     func, attr = op.args
     stolen = b.sr_as_obj_steal(steal_ref(e, attr, op.owned))
     b.call(
-        e.helper('paal_set_function_attribute'),
+        e.helper('ll_set_function_attribute'),
         [(Ty.L, e.obj(func)), (Ty.W, MirConst(op.oparg)), (Ty.L, stolen)],
         ty=None,
     )

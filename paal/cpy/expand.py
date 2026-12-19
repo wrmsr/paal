@@ -455,7 +455,10 @@ class Expander:
         local_addr = self.addr(obj, self.lay.ob_ref_local_offset)
         local = self.load(local_addr, Ty.W, 'loaduw', atomic='relaxed')
         self.count_inline(
-            obj, tid, local, closing=False,
+            obj,
+            tid,
+            local,
+            closing=False,
             fast=lambda: self.store(self.bin(Add, local, 1, Ty.W), local_addr, Ty.W, atomic='relaxed'),
             # another thread's: the shared add
             slow=lambda: self.call('Py_IncRef', [obj]),
@@ -469,7 +472,10 @@ class Expander:
         local = self.load(local_addr, Ty.W, 'loaduw', atomic='relaxed')
         tstate = self._tstate_param
         self.count_inline(
-            obj, tid, local, closing=True,
+            obj,
+            tid,
+            local,
+            closing=True,
             fast=lambda: self.store(self.bin(Sub, local, 1, Ty.W), local_addr, Ty.W, atomic='relaxed'),
             # another thread's (the shared decrement), or the last local reference (the merge, which may deallocate -
             # fast-paths float/int freelist recycling via `tstate->freelists` without __tls_get_addr)
@@ -484,7 +490,11 @@ class Expander:
 
     def run(self) -> Function:
         out = Function(
-            self._fn.name, self._fn.ret, list(self._fn.params), meta=dict(self._fn.meta), arena=self._arena,
+            self._fn.name,
+            self._fn.ret,
+            list(self._fn.params),
+            meta=dict(self._fn.meta),
+            arena=self._arena,
         )
         # Track which expanded sub-blocks belong to each original block so incoming Phi predecessor labels stay exact
         # whenever a Macro expansion splits a predecessor block.
@@ -608,7 +618,7 @@ def _sr_dup(e: Expander, m: Macro) -> None:
         e.copy(_dst(m), ref)
         return
     if not e.inline_refcounts and e.tag(ref) is Tag.UNKNOWN:
-        e.call('paal_sr_dup', [ref], _dst(m))
+        e.call('ll_sr_dup', [ref], _dst(m))
         return
     e.copy(_dst(m), ref)
     e.if_tag_clear(ref, lambda: e.incref(ref, tid))  # an untagged ref's bits are the object pointer
@@ -620,7 +630,7 @@ def _sr_new(e: Expander, m: Macro) -> None:
     # layout states (asserted).
     obj, tid = m.args
     if not e.inline_refcounts:
-        e.call('paal_sr_new', [obj], _dst(m))
+        e.call('ll_sr_new', [obj], _dst(m))
         return
     lay = e.lay
     if lay.stackref_tag_refcnt != 1:  # pragma: no cover - a layout change on a pin bump
@@ -655,7 +665,7 @@ def _sr_try_new_compare(e: Expander, m: Macro) -> None:
 
         def cold() -> Value:  # another thread's: the shared add and re-check
             d = e.tmp()
-            e.call('paal_try_incref_compare', [src, obj], d)
+            e.call('rt_try_incref_compare', [src, obj], d)
             return d
 
         def not_owned() -> Value:
@@ -698,7 +708,7 @@ def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
     e.jmp(cont)
     e.open(cold, cold=True)
     d = e.tmp()
-    e.call('paal_try_incref_compare_strong', [src, obj, owner_arg], d)
+    e.call('rt_try_incref_compare_strong', [src, obj, owner_arg], d)
     cold_lbl = e.cur.label
     e.jmp(cont)
     e.open(cont, cold=hot)
@@ -708,7 +718,7 @@ def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
 def _sr_try_new_compare_strong_branch(e: Expander, m: Macro, ok: str, miss: str) -> None:
     """
     Fused `dst = SrTryNewCompareStrong(src, obj, tid[, owner]); jnz (dst != 0), ok, miss`:
-    `paal_try_incref_compare_strong` returns either `obj` or 0, and `obj` is already known non-null, so the hot
+    `rt_try_incref_compare_strong` returns either `obj` or 0, and `obj` is already known non-null, so the hot
     immortal and mortal-owned paths jump/fall directly into `ok` with ZERO `dst != 0` test and ZERO phi; only the cold
     cross-thread helper checks its return value against 0.
     """
@@ -733,7 +743,7 @@ def _sr_try_new_compare_strong_branch(e: Expander, m: Macro, ok: str, miss: str)
     e.jmp(ok)
     e.open(cold, cold=True)
     d = e.tmp()
-    e.call('paal_try_incref_compare_strong', [src, obj, owner_arg], d)
+    e.call('rt_try_incref_compare_strong', [src, obj, owner_arg], d)
     e.jnz(e.cmp('cnel', d, 0), ok, miss)
 
 
@@ -757,7 +767,7 @@ def _sr_as_obj_steal(e: Expander, m: Macro) -> None:
         e.copy(dst, e.const(known))  # (Py_NewRef of an immortal: the object)
         return
     if not e.inline_refcounts and e.tag(ref) is Tag.UNKNOWN:
-        e.call('paal_sr_as_object_steal', [ref], dst)
+        e.call('ll_sr_as_object_steal', [ref], dst)
         return
     e.emit(e.arena.alloc(And, dst, Ty.L, ref, e.const(e.lay.stackref_obj_mask)))
     e.if_tag_set(ref, lambda: e.incref(dst, tid))
@@ -769,7 +779,7 @@ def _sr_close(e: Expander, m: Macro) -> None:
     if e.immortal_const(ref) is not None:
         return
     if not e.inline_refcounts and e.tag(ref) is Tag.UNKNOWN:
-        e.call('paal_sr_close', [ref])
+        e.call('ll_sr_close', [ref])
         return
     e.if_tag_clear(ref, lambda: e.decref(ref, tid))
 
@@ -798,7 +808,7 @@ def _sr_close_fast(e: Expander, m: Macro) -> None:
             def mortal() -> Value:
                 def shared() -> Value:
                     d = e.tmp()
-                    e.call('paal_close_shared_quiet', [ref], d)
+                    e.call('rt_close_shared_quiet', [ref], d)
                     return d
 
                 # (another thread's object is the rare one of these, and the only one with a call in it: out of
@@ -857,7 +867,7 @@ def _sr_close_fast_branch(e: Expander, m: Macro, undone: str, done: str) -> None
     e.jmp(done)
     e.open(shared, cold=True)
     d = e.tmp()
-    e.call('paal_close_shared_quiet', [ref], d)
+    e.call('rt_close_shared_quiet', [ref], d)
     e.jnz(d, undone, done)
 
 
@@ -939,5 +949,9 @@ def expand(
     """
 
     return Expander(
-        fn, syms, tag_states(fn), inline_refcounts=inline_refcounts, keep_frame_stores=keep_frame_stores,
+        fn,
+        syms,
+        tag_states(fn),
+        inline_refcounts=inline_refcounts,
+        keep_frame_stores=keep_frame_stores,
     ).run()

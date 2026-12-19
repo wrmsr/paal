@@ -38,7 +38,7 @@ from ...utils import dataclasses as dc
 from ..lifting.subtypes import collect_subtype_versions
 from ..lifting.subtypes import populate_version_table
 from ..lifting.subtypes import versions_fit_mask
-from ..lowering import mirlowering as _mirlowering
+from ..lowering.context import OOM_MESSAGE
 from ..lowering.deoptvm import DeoptTableBuilder
 from ..lowering.deps import DepSet
 from ..lowering.entries import CALL_BOUND
@@ -97,8 +97,40 @@ class LoadedCode:
     artifact: CachedArtifact
 
 
-_LIVE_HELPERS_LOCK = threading.Lock()
-_LIVE_HELPERS_CACHE: dict[tuple[str, bool, str, bool], SymbolTable] = {}
+class LiveHelpersCache:
+    """Instance-owned thread-safe cache of live `SymbolTable`s for vault artifact materialization."""
+
+    def __init__(self) -> None:
+        super().__init__()
+
+        self._lock = threading.Lock()
+        self._cache: dict[tuple[str, bool, str, bool], SymbolTable] = {}
+
+    def get(
+            self,
+            tgt: Target,
+            *,
+            direct_entries: bool,
+            store: ta.Any = None,
+            read_only: bool = False,
+    ) -> SymbolTable:
+        store_key = getattr(store, 'epoch_dir', '') if store is not None else ''
+        key = (tgt.arch, direct_entries, store_key, bool(read_only))
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached
+
+        with self._lock:
+            cached = self._cache.get(key)
+            if cached is not None:
+                return cached
+            helpers = _build_live_helpers(tgt, direct_entries=direct_entries, store=store, read_only=read_only)
+            self._cache[key] = helpers
+            return helpers
+
+    def clear(self) -> None:
+        with self._lock:
+            self._cache.clear()
 
 
 def _build_live_helpers(
@@ -108,35 +140,24 @@ def _build_live_helpers(
         store: ta.Any = None,
         read_only: bool = False,
 ) -> SymbolTable:
-    store_key = getattr(store, 'epoch_dir', '') if store is not None else ''
-    key = (tgt.arch, direct_entries, store_key, bool(read_only))
-    cached = _LIVE_HELPERS_CACHE.get(key)
-    if cached is not None:
-        return cached
+    helpers: SymbolTable
+    if store is not None:
+        from .stubs_cache import CachingSymbolTable  # noqa: PLC0415
 
-    with _LIVE_HELPERS_LOCK:
-        cached = _LIVE_HELPERS_CACHE.get(key)
-        if cached is not None:
-            return cached
-        helpers: SymbolTable
-        if store is not None:
-            from .stubs_cache import CachingSymbolTable  # noqa: PLC0415
+        helpers = CachingSymbolTable(_rt.get_helper_addrs(), store=store, target=tgt, read_only=read_only)
+    else:
+        helpers = SymbolTable(_rt.get_helper_addrs())
 
-            helpers = CachingSymbolTable(_rt.get_helper_addrs(), store=store, target=tgt, read_only=read_only)
-        else:
-            helpers = SymbolTable(_rt.get_helper_addrs())
+    if direct_entries:
+        entries = entry_stubs(helpers, tgt)
+        helpers[CALL_KNOWN] = entries.known
+        helpers[CALL_FOUND] = entries.found
+        helpers[CALL_BOUND] = entries.bound
+        helpers[CALL_VEC] = entries.vec
+        helpers[FOR_ITER_STUB] = entries.for_iter
+        helpers[SEND_STUB] = entries.send
 
-        if direct_entries:
-            entries = entry_stubs(helpers, tgt)
-            helpers[CALL_KNOWN] = entries.known
-            helpers[CALL_FOUND] = entries.found
-            helpers[CALL_BOUND] = entries.bound
-            helpers[CALL_VEC] = entries.vec
-            helpers[FOR_ITER_STUB] = entries.for_iter
-            helpers[SEND_STUB] = entries.send
-
-        _LIVE_HELPERS_CACHE[key] = helpers
-        return helpers
+    return helpers
 
 
 def _resolve_runtime_addr(slot: RuntimeAddrSlot) -> int:  # noqa: PLR0911
@@ -146,7 +167,7 @@ def _resolve_runtime_addr(slot: RuntimeAddrSlot) -> int:  # noqa: PLR0911
         return DEOPT_SENTINEL | slot.tag_or
 
     if k == 'oom_message':
-        return ct.addressof(_mirlowering._OOM_MESSAGE) | slot.tag_or  # noqa: SLF001
+        return ct.addressof(OOM_MESSAGE) | slot.tag_or
 
     if k == 'abc_counter':
         addr = _rt.abc_counter_addr()
@@ -304,7 +325,7 @@ def _alloc_runtime_parts(
             alloc=_rt.global_cells_alloc,
             release=_rt.global_cells_release,
         )
-        refill = _WATCH_REFILL(helpers['paal_global_watch_refill_in'])
+        refill = _WATCH_REFILL(helpers['rt_global_watch_refill_in'])
         for idx, bspec in enumerate(body_cell_specs):
             gdict = resolve_ref(bspec.globals_ref, ctx)
             bdict = resolve_ref(bspec.builtins_ref, ctx)
@@ -370,6 +391,229 @@ def _alloc_runtime_parts(
     return site_words, site_word_addrs, subtype_table_addrs, body_cells, deps
 
 
+class _MaterializedPart(ta.NamedTuple):
+    """Materialized runtime structures and patch table for one secondary entry (frameless or unboxed)."""
+
+    site_words: SiteWords | None
+    body_cells: GlobalCacheCells | None
+    deps: DepSet | None
+    deopt_rw: _rt.RawWords | None
+    pt_buf: bytearray
+    offset: int
+    end_offset: int
+    keepalive: tuple[object, ...]
+
+
+def _validate_artifact_header(
+        artifact: CachedArtifact,
+        code: types.CodeType,
+        tgt: Target,
+        *,
+        direct_entries: bool,
+        verify_epoch: bool,
+        expected_digest: bytes | None,
+) -> None:
+    if verify_epoch and artifact.epoch != current_epoch():
+        raise LoadError(f'epoch mismatch: {artifact.epoch} != {current_epoch()}')
+    if artifact.variant.arch != tgt.arch:
+        raise LoadError(f'arch mismatch: {artifact.variant.arch} != {tgt.arch}')
+
+    actual_digest = expected_digest if expected_digest is not None else code_digest(code)
+    if artifact.code_digest != actual_digest:
+        raise LoadError('code digest mismatch')
+    if artifact.variant.direct_entries and not direct_entries:
+        raise LoadError('artifact requires direct_entries=True')
+
+    live_mode = _rt.entry_mode() or 'eval_frame'
+    if artifact.variant.entry_mode != live_mode:
+        raise LoadError(f'entry_mode mismatch: {artifact.variant.entry_mode} != {live_mode}')
+
+
+def _replan_records(
+        records: ta.Sequence[ta.Any],
+        ctx: ResolveContext,
+        extra_pins: list[object],
+        record_tuple_cells: list[GlobalCacheCells],
+) -> list[tuple[RecordCtor, GlobalCacheCells | None]]:
+    live_records: list[tuple[RecordCtor, GlobalCacheCells | None]] = []
+    for rspec in records:
+        cls = resolve_ref(rspec.cls_ref, ctx)
+        if not issubclass(type(cls), type):
+            raise LoadError('RecordSpec cls is not a type')
+
+        planned = replan_single_record_ctor(ta.cast(type, cls), rspec.nfields, rspec.kind)
+        if planned is None:
+            raise LoadError(f'replan_single_record_ctor failed for {cls}')
+
+        ctor, keep, tcells = planned
+        extra_pins.extend(keep)
+        if tcells is not None:
+            record_tuple_cells.append(tcells)
+        live_records.append((ctor, tcells))
+
+    return live_records
+
+
+def _materialize_secondary_part(
+        part: ta.Any,
+        *,
+        prev_total: int,
+        ctx: ResolveContext,
+        helpers: SymbolTable,
+        live_records: ta.Sequence[tuple[RecordCtor, GlobalCacheCells | None]],
+        extra_pins: list[object],
+        active_deps: list[DepSet],
+) -> _MaterializedPart:
+    p_site_words, p_sw_addrs, p_st_addrs, p_body_cells, p_deps = _alloc_runtime_parts(
+        site_word_specs=part.site_words,
+        subtype_table_specs=part.subtype_tables,
+        body_cell_specs=part.body_cells,
+        dep_globals=part.dep_globals,
+        dep_types=part.dep_types,
+        dep_funcs=part.dep_funcs,
+        ctx=ctx,
+        helpers=helpers,
+        extra_pins=extra_pins,
+    )
+    if p_deps is not None:
+        active_deps.append(p_deps)
+
+    p_deopt_rw = _materialize_deopt_table(
+        part.deopt_table,
+        ctx=ctx,
+        helpers=helpers,
+        site_word_addrs=p_sw_addrs,
+        subtype_table_addrs=p_st_addrs,
+        body_cells=p_body_cells,
+        deps=p_deps,
+        live_records=live_records,
+        extra_pins=extra_pins,
+    )
+    p_deopt_addr = p_deopt_rw.addr if p_deopt_rw is not None else 0
+    p_pt_buf = _pack_patch_table(
+        part.patch_slots,
+        ctx=ctx,
+        helpers=helpers,
+        site_word_addrs=p_sw_addrs,
+        subtype_table_addrs=p_st_addrs,
+        body_cells=p_body_cells,
+        deps=p_deps,
+        live_records=live_records,
+        extra_pins=extra_pins,
+        deopt_table_addr=p_deopt_addr,
+    )
+
+    p_off = -(-prev_total // 16) * 16
+    p_end = p_off + part.pt_offset + len(p_pt_buf)
+    p_keep = tuple(x for x in (p_body_cells, p_site_words, p_deps, p_deopt_rw) if x is not None)
+    return _MaterializedPart(
+        site_words=p_site_words,
+        body_cells=p_body_cells,
+        deps=p_deps,
+        deopt_rw=p_deopt_rw,
+        pt_buf=p_pt_buf,
+        offset=p_off,
+        end_offset=p_end,
+        keepalive=p_keep,
+    )
+
+
+def _write_secondary_part_image(
+        mem: _rt.CodeMemory,
+        part: ta.Any,
+        mat: _MaterializedPart,
+        *,
+        arch: str,
+        label: str,
+) -> None:
+    if arch == 'arm64' and part.arm64_relocs:
+        text = patch_arm64_raw(
+            part.text_bytes,
+            base_addr=mem.addr + mat.offset,
+            pt_offset=part.pt_offset,
+            arm64_relocs=part.arm64_relocs,
+        )
+    else:
+        text = part.text_bytes
+
+    if len(text) != part.pt_offset:
+        raise LoadError(f'{label} text_data size mismatch: {len(text)} != {part.pt_offset}')
+    mem.write(mat.offset, text + bytes(mat.pt_buf))
+
+
+def _build_loaded_metadata(
+        artifact: CachedArtifact,
+        code: types.CodeType,
+        *,
+        total_size: int,
+        deopt_table_bytes: int,
+        profile_store: ProfileStore | None,
+        body_cells: GlobalCacheCells | None,
+        site_words: SiteWords | None,
+        deopt_rw: _rt.RawWords | None,
+        deps: DepSet | None,
+        pins: tuple[object, ...],
+        fl_mat: _MaterializedPart | None,
+        ub_mat: _MaterializedPart | None,
+) -> dict[str, ta.Any]:
+    hm = artifact.hir_meta
+    store = profile_store if profile_store is not None else ProfileStore()
+    return {
+        'kind': hm.kind,
+        'tier': hm.tier,
+        'records_into': None,
+        'qualname': code.co_qualname,
+        'code_bytes': total_size,
+        'deopt_table_bytes': deopt_table_bytes,
+        'typed': hm.typed,
+        'generic': hm.generic,
+        'leaves': hm.leaves,
+        'sides': hm.sides,
+        'has_loop': hm.has_loop,
+        'observed': hm.observed,
+        'held_back': hm.held_back,
+        'settled': hm.settled,
+        'use_deps': hm.use_deps,
+        'dep_invalidations': 0,
+        'retiers': 0,
+        'storms': 0,
+        'reprofile_sites': (),
+        'reprofiles': 0,
+        'reprofile_snap': (),
+        'reprofile_int_sites': (),
+        'reprofile_attr_sites': (),
+        'hints': None,
+        'profile': store,
+        'callee_profiles': {},
+        'callee_big_ints': {},
+        'callee_despecialized': {},
+        'callee_managed_dict': {},
+        'site_plans': None,
+        'frame_guards': hm.frame_guards,
+        'site_leaves': hm.site_leaves,
+        'int_binary_sites': hm.int_binary_sites,
+        'bitop_int_sites': hm.bitop_int_sites,
+        'inline_attr_sites': hm.inline_attr_sites,
+        'despecialized': hm.despecialized,
+        'spliced_sites': hm.spliced_sites,
+        'quiet_sites': hm.quiet_sites,
+        'big_int_sites': hm.big_int_sites,
+        'managed_dict_sites': hm.managed_dict_sites,
+        'reprofilable_sites': hm.reprofilable_sites,
+        'body_cells': body_cells,
+        'site_words': site_words,
+        'deopt_table': deopt_rw,
+        'deps': deps,
+        'pins': pins,
+        'frameless_offset': fl_mat.offset if fl_mat is not None else None,
+        'frameless_keepalive': fl_mat.keepalive if fl_mat is not None else (),
+        'unboxed_offset': ub_mat.offset if ub_mat is not None else None,
+        'unboxed_sig': artifact.unboxed_sig if ub_mat is not None else 0,
+        'unboxed_keepalive': ub_mat.keepalive if ub_mat is not None else (),
+        'from_disk_cache': True,
+    }
+
+
 def materialize_artifact(
         artifact: CachedArtifact,
         code: types.CodeType,
@@ -383,47 +627,48 @@ def materialize_artifact(
         expected_digest: bytes | None = None,
         cache_store: ta.Any = None,
         read_only: bool = False,
-) -> LoadedCode:  # noqa: C901, PLR0912, PLR0915
+        helpers_cache: LiveHelpersCache | None = None,
+) -> LoadedCode:
     """Validate and materialize `artifact` for `code` into executable `_rt.CodeMemory` + metadata."""
 
     tgt = target if target is not None else get_native_target()
-    if verify_epoch and artifact.epoch != current_epoch():
-        raise LoadError(f'epoch mismatch: {artifact.epoch} != {current_epoch()}')
-    if artifact.variant.arch != tgt.arch:
-        raise LoadError(f'arch mismatch: {artifact.variant.arch} != {tgt.arch}')
-    actual_digest = expected_digest if expected_digest is not None else code_digest(code)
-    if artifact.code_digest != actual_digest:
-        raise LoadError('code digest mismatch')
-    if artifact.variant.direct_entries and not direct_entries:
-        raise LoadError('artifact requires direct_entries=True')
-    live_mode = _rt.entry_mode() or 'eval_frame'
-    if artifact.variant.entry_mode != live_mode:
-        raise LoadError(f'entry_mode mismatch: {artifact.variant.entry_mode} != {live_mode}')
+    _validate_artifact_header(
+        artifact,
+        code,
+        tgt,
+        direct_entries=direct_entries,
+        verify_epoch=verify_epoch,
+        expected_digest=expected_digest,
+    )
 
     ctx = ResolveContext(code, own_globals=own_globals, own_builtins=own_builtins)
 
-    # 1. Validate all OpenJ9-style assumptions BEFORE allocating any native resources!
+    # 1. Validate all assumptions BEFORE allocating any native resources.
     try:
         validate_all(artifact.validations, ctx)
     except ValidationError as e:
         raise LoadError(str(e)) from e
 
     # Track native allocations so any error releases them cleanly.
-    deps: DepSet | None = None
-    body_cells: GlobalCacheCells | None = None
-    fl_deps: DepSet | None = None
-    fl_body_cells: GlobalCacheCells | None = None
-    fl_site_words: SiteWords | None = None
-    ub_deps: DepSet | None = None
-    ub_body_cells: GlobalCacheCells | None = None
-    ub_site_words: SiteWords | None = None
+    active_deps: list[DepSet] = []
     record_tuple_cells: list[GlobalCacheCells] = []
     extra_pins: list[object] = []
 
     try:
-        helpers = _build_live_helpers(
-            tgt, direct_entries=artifact.variant.direct_entries, store=cache_store, read_only=read_only,
-        )
+        if helpers_cache is not None:
+            helpers = helpers_cache.get(
+                tgt,
+                direct_entries=artifact.variant.direct_entries,
+                store=cache_store,
+                read_only=read_only,
+            )
+        else:
+            helpers = _build_live_helpers(
+                tgt,
+                direct_entries=artifact.variant.direct_entries,
+                store=cache_store,
+                read_only=read_only,
+            )
 
         # 2-4. Allocate fresh `SiteWords`, subtype tables, `body_cells`, and `DepSet` watchers for the normal body.
         site_words, site_word_addrs, subtype_table_addrs, body_cells, deps = _alloc_runtime_parts(
@@ -437,23 +682,13 @@ def materialize_artifact(
             helpers=helpers,
             extra_pins=extra_pins,
         )
+        if deps is not None:
+            active_deps.append(deps)
 
         # 5. Replan every `RecordSpec` (fresh `stores` arrays and NamedTuple `GlobalCacheCells`).
-        live_records: list[tuple[RecordCtor, GlobalCacheCells | None]] = []
-        for rspec in artifact.records:
-            cls = resolve_ref(rspec.cls_ref, ctx)
-            if not issubclass(type(cls), type):
-                raise LoadError('RecordSpec cls is not a type')
-            planned = replan_single_record_ctor(ta.cast(type, cls), rspec.nfields, rspec.kind)
-            if planned is None:
-                raise LoadError(f'replan_single_record_ctor failed for {cls}')
-            ctor, keep, tcells = planned
-            extra_pins.extend(keep)
-            if tcells is not None:
-                record_tuple_cells.append(tcells)
-            live_records.append((ctor, tcells))
+        live_records = _replan_records(artifact.records, ctx, extra_pins, record_tuple_cells)
 
-        # 6. Materialize normal deopt mini-VM table (if present) and resolve every `PatchSlot` into its 64-bit word!
+        # 6. Materialize normal deopt mini-VM table and resolve every `PatchSlot` into its 64-bit word.
         deopt_rw = _materialize_deopt_table(
             artifact.deopt_table,
             ctx=ctx,
@@ -467,7 +702,6 @@ def materialize_artifact(
         )
         deopt_table_bytes = deopt_rw.nwords * 8 if deopt_rw is not None else 0
         deopt_addr = deopt_rw.addr if deopt_rw is not None else 0
-
         pt_buf = _pack_patch_table(
             artifact.patch_slots,
             ctx=ctx,
@@ -480,238 +714,89 @@ def materialize_artifact(
             extra_pins=extra_pins,
             deopt_table_addr=deopt_addr,
         )
+        total_size = artifact.pt_offset + len(pt_buf)
 
-        # 6b. Optional secondary frameless entry (`fast_frameless_entry`).
+        # 6b-6c. Optional secondary frameless & tertiary unboxed-int entries.
         fl_part = artifact.frameless
-        fl_pt_buf: bytearray | None = None
-        fl_off: int | None = None
-        fl_keep: tuple[object, ...] = ()
-        normal_total = artifact.pt_offset + len(pt_buf)
+        fl_mat: _MaterializedPart | None = None
         if fl_part is not None:
-            fl_site_words, fl_sw_addrs, fl_st_addrs, fl_body_cells, fl_deps = _alloc_runtime_parts(
-                site_word_specs=fl_part.site_words,
-                subtype_table_specs=fl_part.subtype_tables,
-                body_cell_specs=fl_part.body_cells,
-                dep_globals=fl_part.dep_globals,
-                dep_types=fl_part.dep_types,
-                dep_funcs=fl_part.dep_funcs,
+            fl_mat = _materialize_secondary_part(
+                fl_part,
+                prev_total=total_size,
                 ctx=ctx,
                 helpers=helpers,
-                extra_pins=extra_pins,
-            )
-            fl_deopt_rw = _materialize_deopt_table(
-                fl_part.deopt_table,
-                ctx=ctx,
-                helpers=helpers,
-                site_word_addrs=fl_sw_addrs,
-                subtype_table_addrs=fl_st_addrs,
-                body_cells=fl_body_cells,
-                deps=fl_deps,
                 live_records=live_records,
                 extra_pins=extra_pins,
+                active_deps=active_deps,
             )
-            if fl_deopt_rw is not None:
-                deopt_table_bytes += fl_deopt_rw.nwords * 8
-            fl_deopt_addr = fl_deopt_rw.addr if fl_deopt_rw is not None else 0
+            if fl_mat.deopt_rw is not None:
+                deopt_table_bytes += fl_mat.deopt_rw.nwords * 8
+            total_size = fl_mat.end_offset
 
-            fl_pt_buf = _pack_patch_table(
-                fl_part.patch_slots,
-                ctx=ctx,
-                helpers=helpers,
-                site_word_addrs=fl_sw_addrs,
-                subtype_table_addrs=fl_st_addrs,
-                body_cells=fl_body_cells,
-                deps=fl_deps,
-                live_records=live_records,
-                extra_pins=extra_pins,
-                deopt_table_addr=fl_deopt_addr,
-            )
-
-            fl_off = -(-normal_total // 16) * 16
-            fl_total = fl_part.pt_offset + len(fl_pt_buf)
-            total_size = fl_off + fl_total
-            fl_keep = tuple(x for x in (fl_body_cells, fl_site_words, fl_deps, fl_deopt_rw) if x is not None)
-        else:
-            total_size = normal_total
-
-        # 6c. Optional tertiary typed unboxed-int frameless entry (`fast_unboxed_target`).
         ub_part = artifact.unboxed
-        ub_pt_buf: bytearray | None = None
-        ub_off: int | None = None
-        ub_keep: tuple[object, ...] = ()
+        ub_mat: _MaterializedPart | None = None
         if ub_part is not None and artifact.unboxed_sig:
-            ub_site_words, ub_sw_addrs, ub_st_addrs, ub_body_cells, ub_deps = _alloc_runtime_parts(
-                site_word_specs=ub_part.site_words,
-                subtype_table_specs=ub_part.subtype_tables,
-                body_cell_specs=ub_part.body_cells,
-                dep_globals=ub_part.dep_globals,
-                dep_types=ub_part.dep_types,
-                dep_funcs=ub_part.dep_funcs,
+            ub_mat = _materialize_secondary_part(
+                ub_part,
+                prev_total=total_size,
                 ctx=ctx,
                 helpers=helpers,
-                extra_pins=extra_pins,
-            )
-            ub_deopt_rw = _materialize_deopt_table(
-                ub_part.deopt_table,
-                ctx=ctx,
-                helpers=helpers,
-                site_word_addrs=ub_sw_addrs,
-                subtype_table_addrs=ub_st_addrs,
-                body_cells=ub_body_cells,
-                deps=ub_deps,
                 live_records=live_records,
                 extra_pins=extra_pins,
+                active_deps=active_deps,
             )
-            if ub_deopt_rw is not None:
-                deopt_table_bytes += ub_deopt_rw.nwords * 8
-            ub_deopt_addr = ub_deopt_rw.addr if ub_deopt_rw is not None else 0
+            if ub_mat.deopt_rw is not None:
+                deopt_table_bytes += ub_mat.deopt_rw.nwords * 8
+            total_size = ub_mat.end_offset
 
-            ub_pt_buf = _pack_patch_table(
-                ub_part.patch_slots,
-                ctx=ctx,
-                helpers=helpers,
-                site_word_addrs=ub_sw_addrs,
-                subtype_table_addrs=ub_st_addrs,
-                body_cells=ub_body_cells,
-                deps=ub_deps,
-                live_records=live_records,
-                extra_pins=extra_pins,
-                deopt_table_addr=ub_deopt_addr,
-            )
-
-            ub_off = -(-total_size // 16) * 16
-            ub_total = ub_part.pt_offset + len(ub_pt_buf)
-            total_size = ub_off + ub_total
-            ub_keep = tuple(x for x in (ub_body_cells, ub_site_words, ub_deps, ub_deopt_rw) if x is not None)
-
-        # 7. Resolve explicit pins (ensuring every object referenced by address stays alive with the code!).
-        pins_list: list[object] = []
-        for pref in artifact.pin_refs:
-            pins_list.append(resolve_ref(pref, ctx))
+        # 7. Resolve explicit pins (ensuring every object referenced by address stays alive with the code).
+        pins_list: list[object] = [resolve_ref(pref, ctx) for pref in artifact.pin_refs]
         pins_list.extend(extra_pins)
         if record_tuple_cells:
             pins_list.extend(record_tuple_cells)
 
-        # 8. Allocate executable `CodeMemory`, patch `arm64` relocs if needed, write image, make executable!
+        # 8. Allocate executable `CodeMemory`, patch `arm64` relocs if needed, write image, make executable.
         mem = _rt.CodeMemory(total_size, pool='optimized')
-        if tgt.arch == 'arm64' and artifact.arm64_relocs:
-            text_data = patch_arm64_text(artifact, base_addr=mem.addr)
-        else:
-            text_data = artifact.text_bytes
-
+        text_data = (
+            patch_arm64_text(artifact, base_addr=mem.addr)
+            if (tgt.arch == 'arm64' and artifact.arm64_relocs) else
+            artifact.text_bytes
+        )
         if len(text_data) != artifact.pt_offset:
             raise LoadError(f'text_data size mismatch: {len(text_data)} != {artifact.pt_offset}')
         mem.write(0, text_data + bytes(pt_buf))
-        if fl_part is not None and fl_off is not None and fl_pt_buf is not None:
-            if tgt.arch == 'arm64' and fl_part.arm64_relocs:
-                fl_text = patch_arm64_raw(
-                    fl_part.text_bytes,
-                    base_addr=mem.addr + fl_off,
-                    pt_offset=fl_part.pt_offset,
-                    arm64_relocs=fl_part.arm64_relocs,
-                )
-            else:
-                fl_text = fl_part.text_bytes
 
-            if len(fl_text) != fl_part.pt_offset:
-                raise LoadError(f'frameless text_data size mismatch: {len(fl_text)} != {fl_part.pt_offset}')
-            mem.write(fl_off, fl_text + bytes(fl_pt_buf))
-        if ub_part is not None and ub_off is not None and ub_pt_buf is not None:
-            if tgt.arch == 'arm64' and ub_part.arm64_relocs:
-                ub_text = patch_arm64_raw(
-                    ub_part.text_bytes,
-                    base_addr=mem.addr + ub_off,
-                    pt_offset=ub_part.pt_offset,
-                    arm64_relocs=ub_part.arm64_relocs,
-                )
-            else:
-                ub_text = ub_part.text_bytes
-
-            if len(ub_text) != ub_part.pt_offset:
-                raise LoadError(f'unboxed text_data size mismatch: {len(ub_text)} != {ub_part.pt_offset}')
-            mem.write(ub_off, ub_text + bytes(ub_pt_buf))
-
+        if fl_part is not None and fl_mat is not None:
+            _write_secondary_part_image(mem, fl_part, fl_mat, arch=tgt.arch, label='frameless')
+        if ub_part is not None and ub_mat is not None:
+            _write_secondary_part_image(mem, ub_part, ub_mat, arch=tgt.arch, label='unboxed')
         mem.make_executable()
 
         # Re-check DepSet validity right before publishing so a concurrent mutation during load cannot slip through.
-        if deps is not None and not deps.is_valid():
-            raise LoadError('DepSet invalidated concurrently during load')
-        if fl_deps is not None and not fl_deps.is_valid():
-            raise LoadError('frameless DepSet invalidated concurrently during load')
-        if ub_deps is not None and not ub_deps.is_valid():
-            raise LoadError('unboxed DepSet invalidated concurrently during load')
+        for dep in active_deps:
+            if not dep.is_valid():
+                raise LoadError('DepSet invalidated concurrently during load')
 
-        # 9. Assemble `HirEngine`-compatible metadata dictionary!
-        hm = artifact.hir_meta
-        store = profile_store if profile_store is not None else ProfileStore()
-
-        md: dict[str, ta.Any] = {
-            'kind': hm.kind,
-            'tier': hm.tier,
-            'records_into': None,
-            'qualname': code.co_qualname,
-            'code_bytes': total_size,
-            'deopt_table_bytes': deopt_table_bytes,
-            'typed': hm.typed,
-            'generic': hm.generic,
-            'leaves': hm.leaves,
-            'sides': hm.sides,
-            'has_loop': hm.has_loop,
-            'observed': hm.observed,
-            'held_back': hm.held_back,
-            'settled': hm.settled,
-            'use_deps': hm.use_deps,
-            'dep_invalidations': 0,
-            'retiers': 0,
-            'storms': 0,
-            'reprofile_sites': (),
-            'reprofiles': 0,
-            'reprofile_snap': (),
-            'reprofile_int_sites': (),
-            'reprofile_attr_sites': (),
-            'hints': None,
-            'profile': store,
-            'callee_profiles': {},
-            'callee_big_ints': {},
-            'callee_despecialized': {},
-            'callee_managed_dict': {},
-            'site_plans': None,
-            'frame_guards': hm.frame_guards,
-            'site_leaves': hm.site_leaves,
-            'int_binary_sites': hm.int_binary_sites,
-            'bitop_int_sites': hm.bitop_int_sites,
-            'inline_attr_sites': hm.inline_attr_sites,
-            'despecialized': hm.despecialized,
-            'spliced_sites': hm.spliced_sites,
-            'quiet_sites': hm.quiet_sites,
-            'big_int_sites': hm.big_int_sites,
-            'managed_dict_sites': hm.managed_dict_sites,
-            'reprofilable_sites': hm.reprofilable_sites,
-            'body_cells': body_cells,
-            'site_words': site_words,
-            'deopt_table': deopt_rw,
-            'deps': deps,
-            'pins': tuple(pins_list),
-            'frameless_offset': fl_off,
-            'frameless_keepalive': fl_keep,
-            'unboxed_offset': ub_off,
-            'unboxed_sig': artifact.unboxed_sig if ub_off is not None else 0,
-            'unboxed_keepalive': ub_keep,
-            'from_disk_cache': True,
-        }
-
+        # 9. Assemble `HirEngine`-compatible metadata dictionary.
+        md = _build_loaded_metadata(
+            artifact,
+            code,
+            total_size=total_size,
+            deopt_table_bytes=deopt_table_bytes,
+            profile_store=profile_store,
+            body_cells=body_cells,
+            site_words=site_words,
+            deopt_rw=deopt_rw,
+            deps=deps,
+            pins=tuple(pins_list),
+            fl_mat=fl_mat,
+            ub_mat=ub_mat,
+        )
         return LoadedCode(mem=mem, metadata=md, artifact=artifact)
 
     except Exception as e:
-        if deps is not None:
-            deps.release()
-        if fl_deps is not None:
-            fl_deps.release()
-        if ub_deps is not None:
-            ub_deps.release()
-        body_cells = None
-        fl_body_cells = None
-        ub_body_cells = None
+        for dep in active_deps:
+            dep.release()
         record_tuple_cells.clear()
         if isinstance(e, LoadError):
             raise

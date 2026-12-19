@@ -1230,7 +1230,7 @@ def test_layer1_dict_copy_set_resize_array_q_u64_invert_and_leaf_isinstance() ->
     - Inlined `DictItem` inside a callee `try/except KeyError` (hit + miss, zero deopts).
     - Leaf-class exact `isinstance` fast path: dynamic subclassing after compilation + custom `__class__` proxy.
     - `array('q')` hoisted `ArrayBuf`/`ArrayLen`/`ArrayIntItem`/`StoreArrayInt` + inline `len(array)` +
-      out-of-compact-range `array('q')` fallback + `u64 & ~u64` with bit 63 set in `paal_int_bitop`.
+      out-of-compact-range `array('q')` fallback + `u64 & ~u64` with bit 63 set in `ll_int_bitop`.
     """
 
     import array as _array  # noqa: PLC0415
@@ -1361,7 +1361,7 @@ def test_layer1_dict_copy_set_resize_array_q_u64_invert_and_leaf_isinstance() ->
         assert or_words_q(big_dst, big_src) == 1
         assert list(big_dst) == [(1 << 61) | 7, (-(1 << 62)) | 1]
 
-        # 6. u64 & ~u64 with bit 63 set in paal_int_bitop
+        # 6. u64 & ~u64 with bit 63 set in ll_int_bitop
         mask63 = 1 << 63
         full64 = (1 << 64) - 1
         drive(bit_and_not_u64, [(full64, mask63), (mask63 | 0xFF, 0x0F)])

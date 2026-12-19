@@ -189,7 +189,7 @@ OP_INFOS = [
         semantic_uop='_LOAD_CONST',
         recipe=(
             LeafCall(
-                sym='paal_frame_const',
+                sym='ll_frame_const',
                 args=(
                     Frame(),
                     Oparg(),
@@ -219,7 +219,7 @@ OP_INFOS = [
         semantic_uop='_LOAD_SMALL_INT',
         recipe=(
             LeafCall(
-                sym='paal_small_int',
+                sym='ll_small_int',
                 args=(
                     Oparg(),
                 ),
@@ -382,7 +382,7 @@ OP_INFOS = [
                 out='value_o',
             ),
             LeafCall(
-                sym='paal_unary_not',
+                sym='ll_unary_not',
                 args=(
                     Ref(
                         name='value_o',
@@ -666,7 +666,7 @@ OP_INFOS = [
         recipe=(
             BuildContainer(
                 out='list',
-                shim='paal_build_list',
+                shim='ll_build_list',
             ),
         ),
     ),
@@ -692,7 +692,7 @@ OP_INFOS = [
         recipe=(
             BuildContainer(
                 out='tup',
-                shim='paal_build_tuple',
+                shim='ll_build_tuple',
             ),
         ),
     ),
@@ -718,7 +718,7 @@ OP_INFOS = [
         recipe=(
             BuildContainer(
                 out='set',
-                shim='paal_build_set',
+                shim='ll_build_set',
             ),
         ),
     ),
@@ -744,7 +744,7 @@ OP_INFOS = [
         recipe=(
             BuildContainer(
                 out='map',
-                shim='paal_build_map',
+                shim='ll_build_map',
             ),
         ),
     ),
@@ -770,7 +770,7 @@ OP_INFOS = [
         recipe=(
             BuildContainer(
                 out='slice',
-                shim='paal_build_slice_obj',
+                shim='ll_build_slice_obj',
             ),
         ),
     ),
@@ -804,7 +804,7 @@ OP_INFOS = [
                 out='v_o',
             ),
             LeafCall(
-                sym='paal_setitem',
+                sym='ll_setitem',
                 args=(
                     Ref(
                         name='container_o',
@@ -957,7 +957,7 @@ OP_INFOS = [
         semantic_uop='_LOAD_GLOBAL',
         recipe=(
             LeafCall(
-                sym='paal_load_global',
+                sym='ll_load_global',
                 args=(
                     Tstate(),
                     Frame(),
@@ -997,7 +997,7 @@ OP_INFOS = [
                 out='owner_o',
             ),
             LeafCall(
-                sym='paal_getattr',
+                sym='ll_getattr',
                 args=(
                     Tstate(),
                     Frame(),
@@ -1233,7 +1233,7 @@ OP_INFOS = [
         semantic_uop='_JUMP_BACKWARD_NO_INTERRUPT',
         recipe=(
             LeafCall(
-                sym='paal_check_periodic',
+                sym='ll_check_periodic',
                 args=(
                     Tstate(),
                 ),
@@ -1456,7 +1456,7 @@ OP_INFOS = [
                 out='v_o',
             ),
             LeafCallInt(
-                sym='paal_set_add',
+                sym='ll_set_add',
                 args=(
                     Ref(
                         name='set_o',
@@ -1571,7 +1571,7 @@ OP_INFOS = [
                 out='iterable_o',
             ),
             LeafCallInt(
-                sym='paal_list_extend',
+                sym='ll_list_extend',
                 args=(
                     Tstate(),
                     Ref(
@@ -1676,7 +1676,7 @@ OP_INFOS = [
                 out='update_o',
             ),
             LeafCallInt(
-                sym='paal_dict_update',
+                sym='ll_dict_update',
                 args=(
                     Tstate(),
                     Ref(
@@ -1739,7 +1739,7 @@ OP_INFOS = [
                 out='update_o',
             ),
             LeafCallInt(
-                sym='paal_dict_merge',
+                sym='ll_dict_merge',
                 args=(
                     Tstate(),
                     Ref(
@@ -1946,7 +1946,7 @@ OP_INFOS = [
                 out='iterable_o',
             ),
             LeafCall(
-                sym='paal_get_awaitable',
+                sym='ll_get_awaitable',
                 args=(
                     Ref(
                         name='iterable_o',
@@ -1987,7 +1987,7 @@ OP_INFOS = [
                 out='obj_o',
             ),
             LeafCall(
-                sym='paal_get_aiter',
+                sym='ll_get_aiter',
                 args=(
                     Ref(
                         name='obj_o',
@@ -2028,7 +2028,7 @@ OP_INFOS = [
                 out='aiter_o',
             ),
             LeafCall(
-                sym='paal_get_anext',
+                sym='ll_get_anext',
                 args=(
                     Ref(
                         name='aiter_o',
@@ -2111,7 +2111,7 @@ OP_INFOS = [
                 out='right_o',
             ),
             LeafCall(
-                sym='paal_check_exc_match',
+                sym='ll_check_exc_match',
                 args=(
                     Tstate(),
                     Ref(
@@ -2153,7 +2153,7 @@ OP_INFOS = [
                 out='exc_o',
             ),
             LeafCall(
-                sym='paal_pop_except',
+                sym='ll_pop_except',
                 args=(
                     Tstate(),
                     Ref(
@@ -2262,7 +2262,7 @@ OP_INFOS = [
         semantic_uop='_LOAD_COMMON_CONSTANT',
         recipe=(
             LeafCall(
-                sym='paal_common_constant',
+                sym='ll_common_constant',
                 args=(
                     Tstate(),
                     Oparg(),
@@ -2293,7 +2293,7 @@ OP_INFOS = [
         semantic_uop='_STORE_ATTR',
         recipe=(
             LeafCall(
-                sym='paal_frame_name',
+                sym='ll_frame_name',
                 args=(
                     Frame(),
                     Oparg(),
@@ -2349,7 +2349,7 @@ OP_INFOS = [
         semantic_uop='_DELETE_ATTR',
         recipe=(
             LeafCall(
-                sym='paal_frame_name',
+                sym='ll_frame_name',
                 args=(
                     Frame(),
                     Oparg(),
@@ -2444,7 +2444,7 @@ OP_INFOS = [
                 out='v_o',
             ),
             LeafCallInt(
-                sym='paal_store_global',
+                sym='ll_store_global',
                 args=(
                     Frame(),
                     Oparg(),
@@ -2476,7 +2476,7 @@ OP_INFOS = [
         semantic_uop='_LOAD_NAME',
         recipe=(
             LeafCall(
-                sym='paal_load_name',
+                sym='ll_load_name',
                 args=(
                     Tstate(),
                     Frame(),
@@ -2511,7 +2511,7 @@ OP_INFOS = [
                 out='v_o',
             ),
             LeafCallInt(
-                sym='paal_store_name',
+                sym='ll_store_name',
                 args=(
                     Tstate(),
                     Frame(),
@@ -2542,7 +2542,7 @@ OP_INFOS = [
         semantic_uop='_DELETE_NAME',
         recipe=(
             LeafCallInt(
-                sym='paal_delete_name',
+                sym='ll_delete_name',
                 args=(
                     Tstate(),
                     Frame(),
@@ -2569,7 +2569,7 @@ OP_INFOS = [
         semantic_uop='_LOAD_LOCALS',
         recipe=(
             LeafCall(
-                sym='paal_load_locals',
+                sym='ll_load_locals',
                 args=(
                     Tstate(),
                     Frame(),
@@ -2605,7 +2605,7 @@ OP_INFOS = [
                 out='mapping_o',
             ),
             LeafCall(
-                sym='paal_load_from_dict_or_globals',
+                sym='ll_load_from_dict_or_globals',
                 args=(
                     Tstate(),
                     Frame(),
@@ -2648,7 +2648,7 @@ OP_INFOS = [
                 out='class_dict_o',
             ),
             LeafCall(
-                sym='paal_load_from_dict_or_deref',
+                sym='ll_load_from_dict_or_deref',
                 args=(
                     Tstate(),
                     Frame(),
@@ -2705,7 +2705,7 @@ OP_INFOS = [
                 out='self_o',
             ),
             LeafCall(
-                sym='paal_load_super_attr',
+                sym='ll_load_super_attr',
                 args=(
                     Tstate(),
                     Frame(),
@@ -2768,7 +2768,7 @@ OP_INFOS = [
                 out='level_o',
             ),
             LeafCall(
-                sym='paal_import_name',
+                sym='ll_import_name',
                 args=(
                     Tstate(),
                     Frame(),
@@ -2818,7 +2818,7 @@ OP_INFOS = [
                 out='from_o',
             ),
             LeafCall(
-                sym='paal_import_from',
+                sym='ll_import_from',
                 args=(
                     Tstate(),
                     Frame(),
@@ -2868,7 +2868,7 @@ OP_INFOS = [
                 out='stop_o',
             ),
             LeafCall(
-                sym='paal_binary_slice',
+                sym='ll_binary_slice',
                 args=(
                     Ref(
                         name='container_o',
@@ -2933,7 +2933,7 @@ OP_INFOS = [
                 out='v_o',
             ),
             LeafCallInt(
-                sym='paal_store_slice',
+                sym='ll_store_slice',
                 args=(
                     Ref(
                         name='container_o',
@@ -2987,7 +2987,7 @@ OP_INFOS = [
                 out='value_o',
             ),
             LeafCall(
-                sym='paal_call_intrinsic_1',
+                sym='ll_call_intrinsic_1',
                 args=(
                     Tstate(),
                     Oparg(),
@@ -3077,7 +3077,7 @@ OP_INFOS = [
                 out='value_o',
             ),
             LeafCall(
-                sym='paal_format_simple',
+                sym='ll_format_simple',
                 args=(
                     Ref(
                         name='value_o',
@@ -3117,7 +3117,7 @@ OP_INFOS = [
                 out='value_o',
             ),
             LeafCall(
-                sym='paal_convert_value',
+                sym='ll_convert_value',
                 args=(
                     Oparg(),
                     Ref(
@@ -3158,7 +3158,7 @@ OP_INFOS = [
         recipe=(
             BuildContainer(
                 out='str',
-                shim='paal_build_string',
+                shim='ll_build_string',
             ),
         ),
     ),
@@ -3203,7 +3203,7 @@ OP_INFOS = [
         semantic_uop='_MAKE_CELL',
         recipe=(
             LeafCallInt(
-                sym='paal_make_cell',
+                sym='ll_make_cell',
                 args=(
                     Frame(),
                     Oparg(),
@@ -3227,7 +3227,7 @@ OP_INFOS = [
         semantic_uop='_COPY_FREE_VARS',
         recipe=(
             LeafCall(
-                sym='paal_copy_free_vars',
+                sym='ll_copy_free_vars',
                 args=(
                     Frame(),
                     Oparg(),
@@ -3253,7 +3253,7 @@ OP_INFOS = [
         semantic_uop='_LOAD_DEREF',
         recipe=(
             LeafCall(
-                sym='paal_load_deref',
+                sym='ll_load_deref',
                 args=(
                     Tstate(),
                     Frame(),
@@ -3288,7 +3288,7 @@ OP_INFOS = [
                 out='v_o',
             ),
             LeafCall(
-                sym='paal_store_deref',
+                sym='ll_store_deref',
                 args=(
                     Frame(),
                     Oparg(),
@@ -3326,7 +3326,7 @@ OP_INFOS = [
                 out='codeobj_o',
             ),
             LeafCall(
-                sym='paal_make_function',
+                sym='ll_make_function',
                 args=(
                     Frame(),
                     Ref(

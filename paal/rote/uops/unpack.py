@@ -38,11 +38,11 @@ def _unpack_sequence_tuple(s: Site) -> None:
 
 @uop('_UNPACK_SEQUENCE_LIST')
 def _unpack_sequence_list(s: Site) -> None:
-    # (seq -- values[oparg]): the runtime's paal_unpack_list reads the list under its lock, taken without waiting, and
-    # writes the references where they go - the frame's slots from the list's own up; 0 when it could not have the
-    # lock or the list is of another size, and then it has written nothing
+    # (seq -- values[oparg]): ll_unpack_list_locked reads the list under its lock, taken without waiting, and writes the
+    # references where they go - the frame's slots from the list's own up; 0 when it could not have the lock or the list
+    # is of another size, and then it has written nothing
     seq = s.peek()
-    unpacked = s.lo.call('paal_unpack_list', [(Ty.L, s.obj(seq)), (Ty.L, s.oparg), (Ty.L, s.slot_addr())], ty=Ty.W)
+    unpacked = s.lo.call('ll_unpack_list_locked', [(Ty.L, s.obj(seq)), (Ty.L, s.oparg), (Ty.L, s.slot_addr())], ty=Ty.W)
     s.exit_unless(unpacked)
     s.pop()
     for _ in range(s.oparg):

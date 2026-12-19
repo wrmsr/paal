@@ -243,7 +243,7 @@ def emit_float_binary(
     One float operation on two doubles, exactly as float's own slot computes it (docs/48). Division misses on
     a zero divisor (+0.0 or -0.0, as float_div tests it) so that the interpreter raises; power fast-paths
     common constant exponents (0.5, -0.5, -1.5, 2.0, -1.0, 3.0) with inline hardware sqrtd/mul/div and
-    falls back to paal_float_pow otherwise. A miss goes to `miss`, nothing taken.
+    falls back to ll_float_pow otherwise. A miss goes to `miss`, nothing taken.
     """
 
     b = e.b
@@ -309,7 +309,7 @@ def emit_float_binary(
         b.block(fin)
         return res
 
-    res = check.not_none(b.call(e.helper('paal_float_pow'), [(Ty.D, left), (Ty.D, right)], ty=Ty.D))
+    res = check.not_none(b.call(e.helper('ll_float_pow'), [(Ty.D, left), (Ty.D, right)], ty=Ty.D))
     b.jnz(b.cmp('cod', res, res, ty=Ty.W), ok, miss)  # (ordered: not NaN)
     b.block(ok)
     return res

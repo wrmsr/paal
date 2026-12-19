@@ -44,17 +44,17 @@ hir_note_resume(
     }
     uint32_t offset = static_cast<uint32_t>(
         (caller->instr_ptr - frame_bytecode(caller, caller_code)) * sizeof(_Py_CODEUNIT));
-    note_deopt(tstate, state, caller_state, caller_code, caller, offset);
+    note_deopt(tstate, state, caller_state, caller_code, caller, offset, false);
     if (
         callee_state != nullptr &&
         callee_state != caller_state &&
         callee_state->code != nullptr &&
         cs_status(callee_state) == CODE_READY
     ) {
-        note_deopt(tstate, state, callee_state, callee_state->code, nullptr, callee_offset);
+        note_deopt(tstate, state, callee_state, callee_state->code, nullptr, callee_offset, false);
     }
 }
-RT_HELPER("paal_hir_note_resume", hir_note_resume);
+RT_HELPER("hir_note_resume", hir_note_resume);
 
 
 // === Lazy spliced-callee frame push / leave / finish ===
@@ -346,7 +346,7 @@ hir_push_callee(
     tstate->current_frame = frame;
     return frame;
 }
-RT_HELPER("paal_hir_push_callee", hir_push_callee);
+RT_HELPER("hir_push_callee", hir_push_callee);
 
 
 // Fast-path teardown of a lazily materialized callee frame chain (`callee` down to `caller`, exclusive) after an
@@ -420,7 +420,7 @@ hir_leave_callee(
     }
     return 0;
 }
-RT_HELPER("paal_hir_leave_callee", hir_leave_callee);
+RT_HELPER("hir_leave_callee", hir_leave_callee);
 
 
 // Cold-path completion of a lazily materialized callee frame chain (`callee` down to `caller`, exclusive) in the
@@ -466,7 +466,7 @@ hir_own_pushed(
         }
     }
 }
-RT_HELPER("paal_hir_own_pushed", hir_own_pushed);
+RT_HELPER("hir_own_pushed", hir_own_pushed);
 
 
 PyObject *
@@ -565,7 +565,7 @@ hir_finish_pushed(
     }
     return result;
 }
-RT_HELPER("paal_hir_finish_pushed", hir_finish_pushed);
+RT_HELPER("hir_finish_pushed", hir_finish_pushed);
 
 
 // === Frameless register-passing lazy deopt stack ===
@@ -573,7 +573,7 @@ RT_HELPER("paal_hir_finish_pushed", hir_finish_pushed);
 
 // Cold-path lazy frame materialization stack for frameless register-passing entries (`fast_frameless_entry`).
 // Untouched on the hot path; only pushed when a frameless function deopts, raises, or triggers a non-quiet Release
-// finalizer, then popped & evaluated by `paal_hir_frameless_finish` on the outermost framed caller.
+// finalizer, then popped & evaluated by `hir_frameless_finish` on the outermost framed caller.
 struct SavedFrameless {
     PyObject *func = nullptr;
     uint64_t shape = 0;
@@ -615,7 +615,7 @@ hir_frameless_push_deopt(
     }
     tls_frameless_deopt.push_back(std::move(sf));
 }
-RT_HELPER("paal_hir_frameless_push_deopt", hir_frameless_push_deopt);
+RT_HELPER("hir_frameless_push_deopt", hir_frameless_push_deopt);
 
 
 PyObject *
@@ -700,13 +700,13 @@ hir_frameless_finish(
             if (leaf_cs != nullptr) {
                 uint32_t offset = static_cast<uint32_t>(
                     (prev->instr_ptr - frame_bytecode(prev, leaf_code)) * sizeof(_Py_CODEUNIT));
-                note_deopt(tstate, state, leaf_cs, leaf_code, prev, offset);
+                note_deopt(tstate, state, leaf_cs, leaf_code, prev, offset, false);
             }
         }
     }
     return hir_finish_pushed(tstate, caller, prev, HIR_NO_RESULT, 0, next_offs.data(), 0);
 }
-RT_HELPER("paal_hir_frameless_finish", hir_frameless_finish);
+RT_HELPER("hir_frameless_finish", hir_frameless_finish);
 
 
 // === Direct entries & generator / send ending helpers (docs/80) ===
@@ -717,7 +717,7 @@ hir_direct_deopt(PyThreadState *tstate, _PyInterpreterFrame *frame, CodeState *c
 {
     return resume_in_interpreter(tstate, frame, code_state);
 }
-RT_HELPER("paal_hir_direct_deopt", hir_direct_deopt);
+RT_HELPER("hir_direct_deopt", hir_direct_deopt);
 
 
 static void
@@ -725,7 +725,7 @@ hir_direct_leave(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     clear_and_pop_frame(tstate, frame);
 }
-RT_HELPER("paal_hir_direct_leave", hir_direct_leave);
+RT_HELPER("hir_direct_leave", hir_direct_leave);
 
 
 // hir's FOR_ITER stub (lowering.entries) resumed a generator's compiled code, and it came back with anything but
@@ -751,7 +751,7 @@ hir_gen_ended(PyThreadState *tstate, PyGenObject *gen, CodeState *code_state, Py
     Py_DECREF(result);
     return nullptr;
 }
-RT_HELPER("paal_hir_gen_ended", hir_gen_ended);
+RT_HELPER("hir_gen_ended", hir_gen_ended);
 
 
 // hir's SEND stub (lowering.entries) resumed a generator's compiled code and it returned, raised, or deopted:
@@ -779,7 +779,7 @@ hir_send_ended(
     return reinterpret_cast<_PyThreadStateImpl *>(tstate)->generator_return_kind == _PyThreadStateImpl::GENERATOR_YIELD
         ? 0 : 1;
 }
-RT_HELPER("paal_hir_send_ended", hir_send_ended);
+RT_HELPER("hir_send_ended", hir_send_ended);
 
 
 }  // namespace rt

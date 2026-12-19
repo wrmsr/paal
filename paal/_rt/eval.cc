@@ -153,7 +153,11 @@ resume_in_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame, CodeSta
     // the site (docs/53): the frame's instr_ptr is the instruction the interpreter resumes at - the one that deopted
     uint32_t offset = static_cast<uint32_t>(
         (frame->instr_ptr - frame_bytecode(frame, code)) * sizeof(_Py_CODEUNIT));
-    note_deopt(tstate, nullptr, entry_code_state, code, frame, offset);
+    if (!note_deopt(tstate, nullptr, entry_code_state, code, frame, offset)) {
+        tstate->current_frame = frame->previous;
+        clear_and_pop_frame(tstate, frame);
+        return nullptr;
+    }
     // The JIT bailed to the interpreter: it materialized the frame (localsplus, stackpointer, instr_ptr at the
     // resume offset) and returned this sentinel instead of a value. Hand the frame to the default evaluator,
     // which resumes it from instr_ptr and owns its lifecycle from here (teardown on both return and exception),
@@ -343,13 +347,31 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
     // (docs/63). (The transition was claimed above, so no one else queues this code meanwhile.)
     if (enqueue_tier_up) {
         bool is_self = tls_self || (_Py_atomic_load_uint8_relaxed(&entry_code_state->self_code) == 1);
-        enqueue_claimed(
-            state, entry_code_state, code, -1, true, frame, true, false, nullptr, false, is_self);
+        if (!enqueue_claimed(
+            state, entry_code_state, code, -1, true, frame, true, false, nullptr, false, is_self)) {
+            _PyEval_FrameClearAndPop(tstate, frame);
+            return nullptr;
+        }
+        if (__builtin_expect(_Py_atomic_load_int_relaxed(&sync_mode) != 0, 0)) {
+            entry = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&entry_code_state->entry));
+        }
     }
     if (enqueue_first) {
         bool is_self = tls_self;
-        enqueue_claimed(
-            state, entry_code_state, code, CODE_COUNTING, false, frame, false, false, nullptr, false, is_self);
+        if (!enqueue_claimed(
+            state, entry_code_state, code, CODE_COUNTING, false, frame, false, false, nullptr, false, is_self)) {
+            _PyEval_FrameClearAndPop(tstate, frame);
+            return nullptr;
+        }
+    }
+    if (state != nullptr && __builtin_expect(_Py_atomic_load_int_relaxed(&state->sync_pending) != 0, 0)) {
+        if (!drain_sync_pending(state)) {
+            _PyEval_FrameClearAndPop(tstate, frame);
+            return nullptr;
+        }
+        if (entry != nullptr && entry_code_state != nullptr) {
+            entry = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&entry_code_state->entry));
+        }
     }
 
     if (entry != nullptr) {
@@ -392,6 +414,13 @@ eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
         }
     }
 
+    if (__builtin_expect(_Py_atomic_load_int_relaxed(&state->sync_pending) != 0, 0)) {
+        if (!drain_sync_pending(state)) {
+            _PyEval_FrameClearAndPop(tstate, frame);
+            return nullptr;
+        }
+    }
+
     int status = cs_status(code_state);
     if (status == CODE_READY) {
         if (throwflag == 0 && (_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) || !monitored)) {
@@ -413,9 +442,12 @@ eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
                     !budget_compile_paused() &&
                     cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
                 ) {
-                    enqueue_claimed(
+                    if (!enqueue_claimed(
                         state, code_state, code, CODE_COUNTING, false, frame,
-                        false, false, nullptr, false, true);
+                        false, false, nullptr, false, true)) {
+                        _PyEval_FrameClearAndPop(tstate, frame);
+                        return nullptr;
+                    }
                 }
             }
         }
@@ -426,7 +458,10 @@ eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
                 !budget_compile_paused() &&
                 cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
             ) {
-                enqueue_claimed(state, code_state, code, CODE_COUNTING, false, frame);
+                if (!enqueue_claimed(state, code_state, code, CODE_COUNTING, false, frame)) {
+                    _PyEval_FrameClearAndPop(tstate, frame);
+                    return nullptr;
+                }
             }
         }
     }
@@ -538,13 +573,17 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
             !budget_compile_paused() &&
             cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
         ) {
-            enqueue_claimed(state, code_state, code, CODE_COUNTING, false, frame);
+            if (!enqueue_claimed(state, code_state, code, CODE_COUNTING, false, frame)) {
+                return nullptr;
+            }
+            status = cs_status(code_state);
         }
     }
     else if (status == CODE_QUEUED) {
         cs_bump(&code_state->counter);
     }
-    else if (status == CODE_READY) {
+
+    if (status == CODE_READY) {
         // Generators/coroutines/async generators are resumed by gen_send_ex2 (or compiled FOR_ITER/SEND stubs),
         // never through function->vectorcall, and module/class bodies have no function object at all: disable PY_START
         // so the interpreter stops firing callbacks on every call.
@@ -590,11 +629,23 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
                 }
                 if (added) {
                     _Py_atomic_add_uint32(&code_state->hookless_queued, 1);
+                    if (__builtin_expect(_Py_atomic_load_int_relaxed(&sync_mode) != 0, 0)) {
+                        PyObject *sync_cb = nullptr;
+                        {
+                            RuntimeLockGuard guard;
+                            if (state->installed && state->sync_callback != nullptr) {
+                                sync_cb = Py_NewRef(state->sync_callback);
+                            }
+                        }
+                        if (sync_cb != nullptr && !invoke_sync_callback(sync_cb)) {
+                            return nullptr;
+                        }
+                    }
                 }
             }
         }
     }
-    else if (state->monitoring_disable != nullptr) {
+    else if (status != CODE_COUNTING && status != CODE_QUEUED && state->monitoring_disable != nullptr) {
         return Py_NewRef(state->monitoring_disable);
     }
     Py_RETURN_NONE;

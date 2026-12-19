@@ -547,7 +547,7 @@ def test_top_level_closure_getattr_call_ex_bound() -> None:
         assert disp(t2, 7) == 27
         # Non-empty kwargs -> GuardEmptyDict deopt (no leaked VirtualBoundMethod)
         assert disp(t1, 5, y=9) == 24
-        # >8 positional args -> paal_rt_call_ex bound_self fallback via PyMethod_New + paal_helpers_call_ex
+        # >8 positional args -> rt_call_ex bound_self fallback via PyMethod_New + paal_helpers_call_ex
         assert disp(t1, 'sum_many', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10) == 65
         assert disp(t1, 'sum_many', 1, 2, bonus=100) == 113
         # Exception inside resolved method -> exact unwind & traceback

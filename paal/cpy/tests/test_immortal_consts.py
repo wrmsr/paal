@@ -25,8 +25,8 @@ from ..pipeline import legalize
 
 
 _SYMS = {name: 0x1000 + i * 16 for i, name in enumerate((
-    'Py_IncRef', 'Py_DecRef', 'paal_sr_dup', 'paal_sr_new', 'paal_sr_close', 'paal_sr_as_object_steal',
-    'paal_try_incref_compare', 'paal_try_incref_compare_strong',
+    'Py_IncRef', 'Py_DecRef', 'll_sr_dup', 'll_sr_new', 'll_sr_close', 'll_sr_as_object_steal',
+    'rt_try_incref_compare', 'rt_try_incref_compare_strong',
 ))}
 
 

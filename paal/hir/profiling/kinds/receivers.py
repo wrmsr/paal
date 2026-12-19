@@ -65,14 +65,14 @@ class Receivers(Probe[Receiver]):
         return MAX_RECEIVERS
 
     def record(self, e: Emitter, seen: ta.Sequence[Value], words: int) -> None:
-        # Delegate directly to `paal_profile_owner` / `paal_profile_seen_six` (0 extra CFG blocks in `hir_first`).
+        # Delegate directly to `ll_profile_owner` / `ll_profile_seen_six` (0 extra CFG blocks in `hir_first`).
         b = e.b
         owner = seen[0]
         w = b.copy(words)
         if known_type(owner) is None:
-            b.call(e.helper('paal_profile_owner'), [(Ty.L, w), (Ty.L, e.obj(owner))], ty=None)
+            b.call(e.helper('ll_profile_owner'), [(Ty.L, w), (Ty.L, e.obj(owner))], ty=None)
         else:
-            b.call(e.helper('paal_profile_seen_six'), [(Ty.L, w), (Ty.L, type_of(e, owner))], ty=None)
+            b.call(e.helper('ll_profile_seen_six'), [(Ty.L, w), (Ty.L, type_of(e, owner))], ty=None)
 
     def read(self, words: ta.Sequence[int], look: Lookup) -> Receiver:
         raw: list[int] = []

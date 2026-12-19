@@ -42,6 +42,7 @@ extern RtState *active_states;
 extern uint64_t live_generation;
 extern Py_ssize_t extra_index;
 extern uint64_t generation_counter;
+extern int sync_mode;
 
 // Non-zero (`== interp->threads.head`) only when the current interpreter has zero user background threads
 // besides the main thread and zero compile workers are currently running Python. Checked in llpy inline fast paths
@@ -228,7 +229,13 @@ detach_compile_queues(RtState *state, CodeQueue detached[4]);
 void
 release_detached_queues(CodeQueue detached[4]);
 
-void
+bool
+invoke_sync_callback(PyObject *sync_cb);
+
+bool
+drain_sync_pending(RtState *state);
+
+bool
 enqueue_claimed(
     RtState *state,
     CodeState *code_state,
@@ -240,17 +247,19 @@ enqueue_claimed(
     bool detach_entry = false,
     void *expected_entry = nullptr,
     bool for_storm = false,
-    bool is_self = false
+    bool is_self = false,
+    bool allow_sync = true
 );
 
-void
+bool
 note_deopt(
     PyThreadState *tstate,
     RtState *state,
     CodeState *code_state,
     PyCodeObject *code,
     _PyInterpreterFrame *frame,
-    uint32_t offset
+    uint32_t offset,
+    bool allow_sync = true
 );
 
 

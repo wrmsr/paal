@@ -50,7 +50,7 @@ from ..runtime.compiling import Inputs
 from ..runtime.compiling import build_graph
 from ..runtime.compiling import inline_refcounts_for
 from ..runtime.compiling import sym_name
-from .analyzerules import analyze_graph as _analyze_graph
+from .analyzeseed import analyze_graph as _analyze_graph
 from .artifact import CachedArtifact
 from .artifact import FramelessPart
 from .artifact import HelperSlot
@@ -234,17 +234,15 @@ def _compile_secondary_part(
         part_ir: MirFunction | None = part_lowerer.lower()
         part_sw = tuple(part_lowerer.site_word_specs)
         part_st = tuple(part_lowerer.subtype_table_specs)
-        part_bc = tuple(part_lowerer._body_cell_specs)  # noqa: SLF001
-        part_dg = tuple(part_lowerer._watched_globals_specs)  # noqa: SLF001
-        part_dt = tuple(part_lowerer._watched_types_specs)  # noqa: SLF001
-        part_df = tuple(part_lowerer._watched_funcs_specs)  # noqa: SLF001
+        part_bc = tuple(part_lowerer.body_cell_specs)
+        part_dg = tuple(part_lowerer.watched_globals_specs)
+        part_dt = tuple(part_lowerer.watched_types_specs)
+        part_df = tuple(part_lowerer.watched_funcs_specs)
         if part_lowerer.deps.has_deps:
             part_lowerer.deps.release()
         part_lowerer.body_cells = None
     except (UnsupportedError, UncacheableError):
         return None
-    finally:
-        part_lowerer.dispose()
 
     if part_ir is None:
         return None
@@ -463,23 +461,20 @@ def compile_relocatable(
             analysis=analysis,
         )
 
-        try:
-            ir = lowerer.lower()
-            _filter_immortal_meta(ir, analysis)
-            leaves = lowerer.leaves
-            sides = lowerer.sides
-            site_word_specs = tuple(lowerer.site_word_specs)
-            subtype_table_specs = tuple(lowerer.subtype_table_specs)
-            body_cell_specs = tuple(lowerer._body_cell_specs)  # noqa: SLF001
-            dep_globals = tuple(lowerer._watched_globals_specs)  # noqa: SLF001
-            dep_types = tuple(lowerer._watched_types_specs)  # noqa: SLF001
-            dep_funcs = tuple(lowerer._watched_funcs_specs)  # noqa: SLF001
-            has_deps = lowerer.deps.has_deps
-            if lowerer.deps.has_deps:
-                lowerer.deps.release()
-            lowerer.body_cells = None
-        finally:
-            lowerer.dispose()
+        ir = lowerer.lower()
+        _filter_immortal_meta(ir, analysis)
+        leaves = lowerer.leaves
+        sides = lowerer.sides
+        site_word_specs = tuple(lowerer.site_word_specs)
+        subtype_table_specs = tuple(lowerer.subtype_table_specs)
+        body_cell_specs = tuple(lowerer.body_cell_specs)
+        dep_globals = tuple(lowerer.watched_globals_specs)
+        dep_types = tuple(lowerer.watched_types_specs)
+        dep_funcs = tuple(lowerer.watched_funcs_specs)
+        has_deps = lowerer.deps.has_deps
+        if lowerer.deps.has_deps:
+            lowerer.deps.release()
+        lowerer.body_cells = None
 
         mir: MirFunction | None = None
         rewritten_mir: MirFunction | None = None

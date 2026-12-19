@@ -4,7 +4,7 @@ state machines that keep "the one thing seen here, or that there were several" i
 
 A word starts at 0 (nothing seen), takes the first value seen, and is SEVERAL once another has been. In line there
 is only the test that the word already holds what is seen now - one load, one compare, a branch not taken. A word
-that changes does so in the runtime (paal._rt: paal_profile_seen and its kin - shared by every site, so a site is
+that changes does so in the runtime (paal._rt: ll_profile_seen and its kin - shared by every site, so a site is
 a few instructions), once or twice in its life; and nothing writes a word that would not change, so a site many
 threads run does not have them trading its cache line for nothing.
 """
@@ -160,7 +160,7 @@ def record_operand_seen(e: Emitter, word: int, v: Value) -> None:
     """
     Record an operand's type (plus `BIG_INT` when exact `int` values reach >= 3 digits / >= 2**60, and
     `IMPURE_TUPLE` when exact `tuple` values contain non-pure-key elements).
-    Static values record at compile time; dynamic objects call `paal_profile_seen_operand` with zero extra CFG blocks.
+    Static values record at compile time; dynamic objects call `ll_profile_seen_operand` with zero extra CFG blocks.
     """
 
     known = static_type(v)
@@ -179,7 +179,7 @@ def record_operand_seen(e: Emitter, word: int, v: Value) -> None:
         return
 
     b = e.b
-    b.call(e.helper('paal_profile_seen_operand'), [(Ty.L, b.copy(word)), (Ty.L, e.obj(v))], ty=None)
+    b.call(e.helper('ll_profile_seen_operand'), [(Ty.L, b.copy(word)), (Ty.L, e.obj(v))], ty=None)
 
 
 def check_rep(v: Value) -> Rep:
@@ -202,7 +202,7 @@ def one_or_several(e: Emitter, word: int, value: MirValue, *, a_type: bool) -> N
     The one-word machine, on the word at address `word`: nothing seen -> `value`; `value` again -> as it is;
     anything else -> SEVERAL. `a_type`: the value is a type's address (marked or not), noted as it is first kept.
     In line, the test that the word holds `value` already; out of line, that it is SEVERAL already; and the
-    runtime for a word that changes (paal_profile_seen) - once or twice in its life.
+    runtime for a word that changes (ll_profile_seen) - once or twice in its life.
     """
 
     b = e.b
@@ -215,6 +215,6 @@ def one_or_several(e: Emitter, word: int, value: MirValue, *, a_type: bool) -> N
     changes = e.cont()
     b.jnz(b.cmp('ceql', cur, SEVERAL, ty=Ty.W), done, changes)
     b.block(changes)
-    b.call(e.helper('paal_profile_seen'), [(Ty.L, w), (Ty.L, value), (Ty.L, MirConst(int(a_type)))], ty=None)
+    b.call(e.helper('ll_profile_seen'), [(Ty.L, w), (Ty.L, value), (Ty.L, MirConst(int(a_type)))], ty=None)
     b.jmp(done)
     b.block(done)

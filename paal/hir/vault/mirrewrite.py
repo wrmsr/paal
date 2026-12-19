@@ -141,19 +141,15 @@ def _tag_inst_versions(inst: Inst, ver_map: ta.Mapping[int, PatchSlot], op: Op) 
 class RelocatingLowerer(Lowerer):
     """Thin subclass of `Lowerer` capturing `site_words`, `IntToFloat` floats, and per-op version provenance."""
 
-    @property
-    def relocating(self) -> bool:
-        return True
-
     def __init__(self, *args: ta.Any, analysis: _Analysis, **kwargs: ta.Any) -> None:
         self._analysis = analysis
         self.site_word_specs: list[SiteWordsSpec] = []
         self.subtype_table_specs: list[SubtypeTableSpec] = []
-        self._watched_globals_specs: list[DepGlobalSpec] = []
-        self._watched_types_specs: list[DepTypeSpec] = []
-        self._watched_funcs_specs: list[DepFuncSpec] = []
-        self._body_cell_specs: list[BodyCellSpec] = []
-        super().__init__(*args, **kwargs)
+        self.watched_globals_specs: list[DepGlobalSpec] = []
+        self.watched_types_specs: list[DepTypeSpec] = []
+        self.watched_funcs_specs: list[DepFuncSpec] = []
+        self.body_cell_specs: list[BodyCellSpec] = []
+        super().__init__(*args, relocating=True, **kwargs)
         self._capture_post_init_structures()
 
     def _capture_post_init_structures(self) -> None:
@@ -163,9 +159,9 @@ class RelocatingLowerer(Lowerer):
         if self.deps.has_deps:
             daddr = self.deps.addr
             an.addr_map[daddr] = DepSetSlot(0)
-            for blk in self._graph.reachable():
+            for blk in self.graph.reachable():
                 for op in blk.ops:
-                    if op not in self._watched_ops:
+                    if op not in self.watched_ops:
                         continue
 
                     if isinstance(op, GuardGlobal):
@@ -173,8 +169,8 @@ class RelocatingLowerer(Lowerer):
                         bref = an.sym.symbolize(op.builtins)
                         oref = an.sym.symbolize(op.obj)
                         spec = DepGlobalSpec(gref, bref, op.global_name, oref)
-                        if spec not in self._watched_globals_specs:
-                            self._watched_globals_specs.append(spec)
+                        if spec not in self.watched_globals_specs:
+                            self.watched_globals_specs.append(spec)
 
                     elif isinstance(op, GuardClassVersion):
                         cls_obj = op.args[0].obj if (op.args and isinstance(op.args[0], Const)) else None
@@ -182,39 +178,39 @@ class RelocatingLowerer(Lowerer):
                             raise UncacheableError('dep_type_no_cls')
                         cref = an.sym.symbolize(cls_obj)
                         tspec = DepTypeSpec(cref)
-                        if tspec not in self._watched_types_specs:
-                            self._watched_types_specs.append(tspec)
+                        if tspec not in self.watched_types_specs:
+                            self.watched_types_specs.append(tspec)
 
                     elif isinstance(op, GuardFunction):
                         fref = an.sym.symbolize(op.func)
                         fspec = DepFuncSpec(fref, op.own)
-                        if fspec not in self._watched_funcs_specs:
-                            self._watched_funcs_specs.append(fspec)
+                        if fspec not in self.watched_funcs_specs:
+                            self.watched_funcs_specs.append(fspec)
 
                     elif isinstance(op, CallKnown) and op.args and isinstance(op.args[0], Const):
                         fref = an.sym.symbolize(op.args[0].obj)
                         fspec = DepFuncSpec(fref, own=True)
-                        if fspec not in self._watched_funcs_specs:
-                            self._watched_funcs_specs.append(fspec)
+                        if fspec not in self.watched_funcs_specs:
+                            self.watched_funcs_specs.append(fspec)
 
         # Capture body_cells (`GlobalCacheCells`) in exact allocation order.
         if self.body_cells is not None:
-            order = self._graph.reachable()
+            order = self.graph.reachable()
             cell_guards = [
                 op for blk in order for op in blk.ops
-                if isinstance(op, (GuardGlobal, ReadGlobal)) and op not in self._watched_ops
+                if isinstance(op, (GuardGlobal, ReadGlobal)) and op not in self.watched_ops
             ]
             for idx, guard in enumerate(cell_guards):
-                caddr = self._body_cell[guard]
+                caddr = self.body_cell[guard]
                 an.addr_map[caddr] = BodyCellSlot(idx, addend=0)
                 an.addr_map[caddr + _WATCHED_WORD] = BodyCellSlot(idx, addend=_WATCHED_WORD)
                 gref = an.sym.symbolize(guard.globals)
                 bref = an.sym.symbolize(guard.builtins)
                 if isinstance(guard, GuardGlobal):
                     oref = an.sym.symbolize(guard.obj)
-                    self._body_cell_specs.append(BodyCellSpec(gref, bref, guard.global_name, True, oref))
+                    self.body_cell_specs.append(BodyCellSpec(gref, bref, guard.global_name, True, oref))
                 else:
-                    self._body_cell_specs.append(BodyCellSpec(gref, bref, guard.global_name, False, None))
+                    self.body_cell_specs.append(BodyCellSpec(gref, bref, guard.global_name, False, None))
 
     def site_words(self, count: int = 1, initial: int = 0) -> int:
         idx = len(self.site_word_specs)
@@ -235,7 +231,7 @@ class RelocatingLowerer(Lowerer):
             op.mask,
             op.extra_checks,
         )
-        existing = self._subtype_tables.get(key)
+        existing = self.subtype_tables.get(key)
         if existing is not None:
             return existing
         addr = super().subtype_table(op)
@@ -257,22 +253,22 @@ class RelocatingLowerer(Lowerer):
         return addr
 
     def _op(self, op: Op) -> None:
-        pins_before = len(self._graph.pins)
+        pins_before = len(self.graph.pins)
         ver_map = self._analysis.op_version_slots.get(id(op))
-        blk_before = len(self._b.fn.blocks) - 1
-        inst_before = len(self._b.fn.blocks[blk_before].insts)
+        blk_before = len(self.b.fn.blocks) - 1
+        inst_before = len(self.b.fn.blocks[blk_before].insts)
         super()._op(op)
 
         # Capture newly pinned float from `IntToFloat(ConstInt(v))`.
-        if isinstance(op, IntToFloat) and len(self._graph.pins) > pins_before:
-            for new_p in self._graph.pins[pins_before:]:
+        if isinstance(op, IntToFloat) and len(self.graph.pins) > pins_before:
+            for new_p in self.graph.pins[pins_before:]:
                 if type(new_p) is float:
                     bits = int.from_bytes(struct.pack('<d', new_p), 'little')
                     self._analysis.addr_map[id(new_p) + _FLOAT['fval_offset']] = FloatBitsSlot(bits)
 
         # Tag version immediates emitted by this exact op.
         if ver_map:
-            blocks = self._b.fn.blocks
+            blocks = self.b.fn.blocks
             for bi in range(blk_before, len(blocks)):
                 blk = blocks[bi]
                 start = inst_before if bi == blk_before else 0
@@ -580,11 +576,11 @@ def _collect_packed_shape_temps(
 ) -> tuple[set[str], set[str]]:
     push_callee_slots = {
         idx for idx, s in enumerate(slots)
-        if isinstance(s, HelperSlot) and s.name == 'paal_hir_push_callee'
+        if isinstance(s, HelperSlot) and s.name == 'hir_push_callee'
     }
     fl_push_slots = {
         idx for idx, s in enumerate(slots)
-        if isinstance(s, HelperSlot) and s.name == 'paal_hir_frameless_push_deopt'
+        if isinstance(s, HelperSlot) and s.name == 'hir_frameless_push_deopt'
     }
     push_callee_temps: set[str] = set()
     fl_push_temps: set[str] = set()
@@ -816,7 +812,12 @@ def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]
                 c_t = cold_target(inst.ctx, inst.ctx_sym, inst.ctx_off, inst.ctx_indirect)
                 dst_cm = _qbe_il.Def(inst.dst.name, _qbe_il.Cls.L) if inst.dst is not None else None
                 out.append(_qbe_il.ColdMap(
-                    inst.site_id, h_t, c_t, tuple(get_val(v) for v in inst.vals), is_ret=False, dst=dst_cm,
+                    inst.site_id,
+                    h_t,
+                    c_t,
+                    tuple(get_val(v) for v in inst.vals),
+                    is_ret=False,
+                    dst=dst_cm,
                 ))
             else:
                 raise TypeError(inst)
@@ -831,7 +832,12 @@ def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]
             h_t = cold_target(term.handler, term.handler_sym, term.handler_off, term.handler_indirect)
             c_t = cold_target(term.ctx, term.ctx_sym, term.ctx_off, term.ctx_indirect)
             out.append(_qbe_il.ColdMap(
-                term.site_id, h_t, c_t, tuple(get_val(v) for v in term.vals), is_ret=True, dst=None,
+                term.site_id,
+                h_t,
+                c_t,
+                tuple(get_val(v) for v in term.vals),
+                is_ret=True,
+                dst=None,
             ))
         else:
             raise TypeError(term)

@@ -1,8 +1,8 @@
 """
 Pure-Python MIR intrinsics for exact `int` arithmetic, bitwise ops, comparisons, bit_length/bit_count, and index checks.
 
-Replaces `paal_int_bitop`, `paal_int_arith`, `paal_int_unary`, `paal_int_cmp`, `paal_int_bit_length`,
-`paal_int_bit_count`, `paal_i64_bit_length`, `paal_i64_bit_count`, and `paal_is_plain_int_index` from `helpers.cc`.
+Replaces `ll_int_bitop`, `ll_int_arith`, `ll_int_unary`, `ll_int_cmp`, `ll_int_bit_length`,
+`ll_int_bit_count`, `paal_i64_bit_length`, `paal_i64_bit_count`, and `ll_is_plain_int_index` from `helpers.cc`.
 """
 from ...utils import check
 from ..compiler import StubRegistry
@@ -38,7 +38,7 @@ from ..types import unlikely
 
 
 LONG_SHIFT: int = LL['long_shift']
-check.state(LONG_SHIFT == 30, 'paal.llpy.lib.ints expects 30-bit PyLong digits')
+check.state(LONG_SHIFT == 30, 'ints stub module expects 30-bit PyLong digits')
 
 LONG_NON_SIZE_BITS: int = LL['long_non_size_bits']
 LONG_SIGN_MASK: int = LONG['sign_mask']
@@ -314,7 +314,7 @@ def is_plain_int_cmp_obj(x: ptr) -> bool_:
 # cpy: Objects/abstract.c:_PyNumber_Index, Objects/longobject.c:long_long
 # cpy: Include/cpython/object.h:PyNumberMethods
 @mir_fn
-def paal_is_plain_int_index(tp: ptr) -> i32:
+def ll_is_plain_int_index(tp: ptr) -> i32:
     if tp == INT_TYPE_ADDR:
         return 1
     t = PyType(tp)
@@ -328,7 +328,7 @@ def paal_is_plain_int_index(tp: ptr) -> i32:
 
 # cpy: Objects/longobject.c:int_bit_length_impl
 @mir_fn
-def paal_int_bit_length(a: ptr) -> i64:
+def ll_int_bit_length(a: ptr) -> i64:
     tp: ptr = PyObj(a).ob_type
     if unlikely(tp != INT_TYPE_ADDR and tp != BOOL_TYPE_ADDR):
         return -1
@@ -345,7 +345,7 @@ def paal_int_bit_length(a: ptr) -> i64:
 
 # cpy: Objects/longobject.c:int_bit_count_impl
 @mir_fn
-def paal_int_bit_count(a: ptr) -> i64:
+def ll_int_bit_count(a: ptr) -> i64:
     tp: ptr = PyObj(a).ob_type
     if unlikely(tp != INT_TYPE_ADDR and tp != BOOL_TYPE_ADDR):
         return -1
@@ -364,7 +364,7 @@ def paal_int_bit_count(a: ptr) -> i64:
 
 # cpy: Objects/longobject.c:long_neg, Objects/longobject.c:long_abs, Objects/longobject.c:long_invert
 @mir_fn
-def paal_int_unary(kind: i32, a: ptr) -> ptr:
+def ll_int_unary(kind: i32, a: ptr) -> ptr:
     if unlikely(PyObj(a).ob_type != INT_TYPE_ADDR):
         return NULL
     buf: ptr = stack_alloc(8)
@@ -400,7 +400,7 @@ def paal_int_unary(kind: i32, a: ptr) -> ptr:
 
 # cpy: Objects/longobject.c:long_richcompare, Objects/object.c:PyObject_RichCompare
 @mir_fn
-def paal_int_cmp(op: i32, a: ptr, b: ptr) -> i32:
+def ll_int_cmp(op: i32, a: ptr, b: ptr) -> i32:
     if unlikely(not is_plain_int_cmp_obj(a) or not is_plain_int_cmp_obj(b)):
         return -1
     buf_a: ptr = stack_alloc(8)
@@ -456,7 +456,7 @@ def paal_int_cmp(op: i32, a: ptr, b: ptr) -> i32:
 # cpy: Objects/longobject.c:long_add, Objects/longobject.c:long_sub, Objects/longobject.c:long_mul
 # cpy: Objects/longobject.c:long_div, Objects/longobject.c:long_mod, Objects/longobject.c:long_true_divide
 @mir_fn
-def paal_int_arith(kind: i32, a: ptr, b: ptr) -> ptr:
+def ll_int_arith(kind: i32, a: ptr, b: ptr) -> ptr:
     if unlikely(PyObj(a).ob_type != INT_TYPE_ADDR or PyObj(b).ob_type != INT_TYPE_ADDR):
         return NULL
     buf_a: ptr = stack_alloc(8)
@@ -545,7 +545,7 @@ def paal_int_arith(kind: i32, a: ptr, b: ptr) -> ptr:
 # cpy: Objects/longobject.c:long_and, Objects/longobject.c:long_or, Objects/longobject.c:long_xor
 # cpy: Objects/longobject.c:long_lshift_method, Objects/longobject.c:long_rshift
 @mir_fn
-def paal_int_bitop(kind: i32, a: ptr, b: ptr) -> ptr:
+def ll_int_bitop(kind: i32, a: ptr, b: ptr) -> ptr:
     if unlikely(PyObj(a).ob_type != INT_TYPE_ADDR or PyObj(b).ob_type != INT_TYPE_ADDR):
         return NULL
     buf_a: ptr = stack_alloc(8)
@@ -726,19 +726,19 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_unbox_int_wide', ll_unbox_int_wide)
     reg.register('ll_unbox_number_wide', ll_unbox_number_wide)
     reg.register('ll_mul_s59_checked', ll_mul_s59_checked)
-    reg.register('paal_is_plain_int_index', paal_is_plain_int_index)
-    reg.register('paal_int_bit_length', paal_int_bit_length)
-    reg.register('paal_int_bit_count', paal_int_bit_count)
-    reg.register('paal_int_unary', paal_int_unary)
-    reg.register('paal_int_cmp', paal_int_cmp)
-    reg.register('paal_int_arith', paal_int_arith)
-    reg.register('paal_int_bitop', paal_int_bitop)
+    reg.register('ll_is_plain_int_index', ll_is_plain_int_index)
+    reg.register('ll_int_bit_length', ll_int_bit_length)
+    reg.register('ll_int_bit_count', ll_int_bit_count)
+    reg.register('ll_int_unary', ll_int_unary)
+    reg.register('ll_int_cmp', ll_int_cmp)
+    reg.register('ll_int_arith', ll_int_arith)
+    reg.register('ll_int_bitop', ll_int_bitop)
 
     for op_name, kind in (('neg', 0), ('invert', 1)):
-        reg.register(f'll_int_unary_{op_name}', paal_int_unary, spec={'kind': kind})
+        reg.register(f'll_int_unary_{op_name}', ll_int_unary, spec={'kind': kind})
     for cmp_name, op in (('lt', 0), ('le', 1), ('eq', 2), ('ne', 3), ('gt', 4), ('ge', 5)):
-        reg.register(f'll_int_cmp_{cmp_name}', paal_int_cmp, spec={'op': op})
+        reg.register(f'll_int_cmp_{cmp_name}', ll_int_cmp, spec={'op': op})
     for arith_name, kind in (('add', 0), ('sub', 1), ('mul', 2), ('floordiv', 3), ('mod', 4)):
-        reg.register(f'll_int_arith_{arith_name}', paal_int_arith, spec={'kind': kind})
+        reg.register(f'll_int_arith_{arith_name}', ll_int_arith, spec={'kind': kind})
     for bit_name, kind in (('and', 0), ('or', 1), ('xor', 2), ('lshift', 3), ('rshift', 4)):
-        reg.register(f'll_int_bitop_{bit_name}', paal_int_bitop, spec={'kind': kind})
+        reg.register(f'll_int_bitop_{bit_name}', ll_int_bitop, spec={'kind': kind})

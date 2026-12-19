@@ -174,6 +174,7 @@ def install(
         high_watermark_bytes: int = 0,
         low_watermark_bytes: int = 0,
         evict_idle_ns: int = 0,
+        sync_callback: ta.Callable[[], None] | None = None,
 ) -> None: ...
 
 

@@ -1163,7 +1163,16 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
             stopped = False
             for j in range(i_m + 1, len(b_m.ops)):
                 rc = _scan_dead_mat_op(
-                    b_m.ops[j], b_m, False, b_m, idx, idom, vr_refs, vr_ref_locals, state_ops, back_edges_to_mark,
+                    b_m.ops[j],
+                    b_m,
+                    False,
+                    b_m,
+                    idx,
+                    idom,
+                    vr_refs,
+                    vr_ref_locals,
+                    state_ops,
+                    back_edges_to_mark,
                 )
                 if rc < 0:
                     ok = False
@@ -1192,7 +1201,16 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
                 nb_stopped = False
                 for op in nb.ops:
                     rc = _scan_dead_mat_op(
-                        op, nb, True, b_m, idx, idom, vr_refs, vr_ref_locals, state_ops, back_edges_to_mark,
+                        op,
+                        nb,
+                        True,
+                        b_m,
+                        idx,
+                        idom,
+                        vr_refs,
+                        vr_ref_locals,
+                        state_ops,
+                        back_edges_to_mark,
                     )
                     if rc < 0:
                         ok = False

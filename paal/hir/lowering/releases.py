@@ -15,6 +15,7 @@ from ..ir.states import FrameState
 
 
 if ta.TYPE_CHECKING:
+    from .context import LowerContext
     from .mirlowering import Lowerer
 
 
@@ -26,7 +27,7 @@ _LL = _rt.get_ll_layout()
 
 
 def emit_close_if_nofin(
-        lo: Lowerer,
+        ctx: LowerContext,
         ref: MirValue,
         slow: str,
         cont: str,
@@ -40,14 +41,14 @@ def emit_close_if_nofin(
     falling through to `slow` only if a destructor might run Python.
     """
 
-    b = lo.b
-    check_nofin = lo.cont(cold=True)
+    b = ctx.b
+    check_nofin = ctx.cont(cold=True)
     b.jnz(b.sr_close_fast(ref), check_nofin, cont)
     b.block(check_nofin, cold=True)
-    if lo._is_compact and not lo._fast and val_type is float:  # noqa: SLF001
+    if ctx.is_compact and not ctx.fast and val_type is float:
         # Direct MIR for `try_close_float_freelist_inline`: avoids `emit_inline`/`ast.parse` on every Release.
-        call_nofin = lo.cont(cold=True)
-        chk_tid, chk_loc, chk_sh, chk_tr, chk_fl, push_fl = (lo.cont(cold=True) for _ in range(6))
+        call_nofin = ctx.cont(cold=True)
+        chk_tid, chk_loc, chk_sh, chk_tr, chk_fl, push_fl = (ctx.cont(cold=True) for _ in range(6))
         obj = b.sr_as_obj_borrow(ref)
         tp = b.load(b.add(obj, _OBJ.ob_type_offset), ty=Ty.L)
         b.jnz(b.cmp('ceql', tp, _LL['float_type_addr'], ty=Ty.W), chk_tid, call_nofin)
@@ -64,7 +65,7 @@ def emit_close_if_nofin(
         tr = b.load(MirConst(_LL['ref_tracer_func_addr']), ty=Ty.L)
         b.jnz(b.cmp('ceql', tr, 0, ty=Ty.W), chk_fl, call_nofin)
         b.block(chk_fl, cold=True)
-        fl = b.add(lo.tstate, _LL['tstate_freelists_floats_offset'])
+        fl = b.add(ctx.tstate, _LL['tstate_freelists_floats_offset'])
         sz = b.load(b.add(fl, _LL['freelist_size_offset']), ty=Ty.L)
         b.jnz(b.cmp('cultl', sz, _LL['floats_maxfreelist'], ty=Ty.W), push_fl, call_nofin)
         b.block(push_fl, cold=True)
@@ -75,8 +76,8 @@ def emit_close_if_nofin(
         b.jmp(cont)
         b.block(call_nofin, cold=True)
     need_leave = check.not_none(b.call(
-        lo.helper('ll_close_sr_if_nofin'),
-        [(Ty.L, ref), (Ty.L, lo.tstate), (Ty.L, b.tid)],
+        ctx.helper('ll_close_sr_if_nofin'),
+        [(Ty.L, ref), (Ty.L, ctx.tstate), (Ty.L, b.tid)],
         ty=Ty.W,
     ))
     b.jnz(need_leave, slow, cont)
@@ -88,7 +89,7 @@ def _release_compact(lo: Lowerer, op: Release, state: FrameState, ref: MirValue)
     # only close + check `frame->frame_obj` when a destructor might actually run Python (avoiding
     # false deopts when `frame->frame_obj` was already materialized earlier, e.g. StopAsyncIteration).
     b = lo.b
-    lo._sync(state)  # noqa: SLF001
+    lo.sync(state)
     b.set_instr_ptr(op.at.offset)
     need = check.not_none(b.call(
         lo.helper('ll_close_sr_if_nofin'),
@@ -99,8 +100,8 @@ def _release_compact(lo: Lowerer, op: Release, state: FrameState, ref: MirValue)
     cont = lo.cont()
     b.jnz(need, slow, cont)
     b.block(slow, cold=True)
-    if lo._use_deopt_vm:  # noqa: SLF001
-        lo._deopt_emit.emit_framed_release_compact_slow(op, state, cont)  # noqa: SLF001
+    if lo.use_deopt_vm:
+        lo.deopt_emit.emit_framed_release_compact_slow(op, state, cont)
     else:
         left = lo.cont(cold=True)
         b.sr_xclose(ref)
@@ -132,14 +133,15 @@ def _release_quiet(
     if leave or lo.sides == lo.force_side:
         b.jmp(slow)
     else:
-        emit_close_if_nofin(lo, ref, slow, cont, val_type=op.args[0].type)
+        emit_close_if_nofin(lo.ctx, ref, slow, cont, val_type=op.args[0].type)
 
     lo.sides += 1
     b.block(slow, cold=True)
-    if lo._use_deopt_vm:  # noqa: SLF001
-        lo._deopt_emit.emit_framed_release_quiet(op, state)  # noqa: SLF001
+    if lo.use_deopt_vm:
+        lo.deopt_emit.emit_framed_release_quiet(op, state)
         b.block(cont)
         return
+
     lo.emit_unlock_all_array_locks()
     lo.begin_virt_cache()
     try:
@@ -148,16 +150,16 @@ def _release_quiet(
             slot = lo.nlp + depth
             if lo.held.get(slot) == entry:
                 continue
-            lo._store_viter_slot(slot, entry, lo.frame_form(entry, objects))  # noqa: SLF001
+            lo.store_viter_slot(slot, entry, lo.frame_form(entry, objects))
     finally:
         lo.end_virt_cache()
 
-    lo._set_sp(len(state.stack))  # noqa: SLF001
+    lo.set_frame_sp(len(state.stack))
     b.set_instr_ptr(op.at.offset)
     lo.materialize_viter_slots(state, sliced_only=True)
     b.sr_xclose(ref)
     lo.materialize_viter_slots(state)
-    lo._close_owned_vrs(state)  # noqa: SLF001
+    lo.close_owned_vrs(state)
     for v in state.drops:
         b.sr_xclose(lo.val(v))
     for other in op.args[1:]:
@@ -181,7 +183,7 @@ def _release_slow(
     if leave or lo.sides == lo.force_side:
         b.jmp(slow)
     else:
-        emit_close_if_nofin(lo, ref, slow, cont, val_type=op.args[0].type)
+        emit_close_if_nofin(lo.ctx, ref, slow, cont, val_type=op.args[0].type)
 
     lo.sides += 1
 
@@ -189,10 +191,11 @@ def _release_slow(
     # interpreter would have it - pending locals given their objects, the operand stack in its slots (a machine
     # number as an object made for the occasion), the instruction the one being run.
     b.block(slow, cold=True)
-    if lo._use_deopt_vm:  # noqa: SLF001
-        lo._deopt_emit.emit_framed_release_slow(op, state, cont, leave=leave)  # noqa: SLF001
+    if lo.use_deopt_vm:
+        lo.deopt_emit.emit_framed_release_slow(op, state, cont, leave=leave)
         b.block(cont)
         return
+
     lo.begin_virt_cache()
     try:
         objects = lo.flush(state)
@@ -212,7 +215,7 @@ def _release_slow(
     finally:
         lo.end_virt_cache()
 
-    lo._set_sp(len(state.stack))  # noqa: SLF001
+    lo.set_frame_sp(len(state.stack))
     b.set_instr_ptr(op.at.offset)
     left = lo.cont(cold=True)
     back = lo.cont(cold=True)
@@ -227,7 +230,7 @@ def _release_slow(
     b.block(left, cold=True)
     lo.emit_unlock_all_array_locks()
     lo.materialize_viter_slots(state)
-    lo._close_owned_vrs(state)  # noqa: SLF001
+    lo.close_owned_vrs(state)
     for v in state.drops:
         b.sr_xclose(lo.val(v))
     for other in op.args[1:]:
@@ -254,7 +257,7 @@ def emit_release(lo: Lowerer, op: Release, *, leave: bool) -> None:
         if leave or lo.sides == lo.force_side:
             b.jmp(slow)
         else:
-            emit_close_if_nofin(lo, ref, slow, cont, val_type=op.args[0].type)
+            emit_close_if_nofin(lo.ctx, ref, slow, cont, val_type=op.args[0].type)
 
         lo.sides += 1
         b.block(slow, cold=True)
@@ -269,18 +272,18 @@ def emit_release(lo: Lowerer, op: Release, *, leave: bool) -> None:
         return
 
     if state.callee is not None:
-        lo._resuming.release_in_body(op, leave=leave)  # noqa: SLF001
+        lo.resuming.release_in_body(op, leave=leave)
         return
 
     ref = lo.val(op.args[0])
     if op.observed:
         # the frame in order first, whatever the reference is to; then it is given up, and the code goes on
-        lo._sync(state)  # noqa: SLF001
+        lo.sync(state)
         b.set_instr_ptr(op.at.offset)
         b.sr_xclose(ref)
         if leave:
             lo.emit_unlock_all_array_locks()
-            lo._close_owned_vrs(state)  # noqa: SLF001
+            lo.close_owned_vrs(state)
             for v in state.drops:
                 b.sr_xclose(lo.val(v))
             for other in op.args[1:]:
@@ -291,7 +294,7 @@ def emit_release(lo: Lowerer, op: Release, *, leave: bool) -> None:
         return
 
     if (
-        lo._fast and  # noqa: SLF001
+        lo.fast and
         not leave and
         lo.force_side is None and
         not lo.deps.has_deps and

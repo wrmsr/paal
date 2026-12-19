@@ -3,7 +3,7 @@
 PEP 814 `frozendict` and PEP 661 `sentinel` support and optimizations under HIR:
 - Pure C `Length`, `Truth`, `DictItem(frozen=True)` (+ `KeyError` landing elision), `DictGet(frozen=True)`,
   `Contains(kind=frozendict)`, `frozendict.{keys,values,items,copy}`, and lock-free `VirtualDictIter(frozen=True)`
-  including mid-loop deopt materialization (`paal_make_dict_iter_steal`) and split-table `frozendict(obj.__dict__)`.
+  including mid-loop deopt materialization (`ll_make_dict_iter_steal`) and split-table `frozendict(obj.__dict__)`.
 - Subclass soundness (`class SubFD(frozendict)` with overridden dunders/methods).
 - Cross-call / cross-mutation CSE (`ForwardLoads`) and LICM (`HoistInvariants`) for immutable `frozendict`.
 - Multi-threaded concurrent reads & iteration on combined and split-table `frozendict`s.
@@ -201,7 +201,7 @@ def iter_items_deopt_mid(d):
         assert 'VirtualDictIter frozen items' in graph_of(ns['iter_items'])
         assert 'DictIterVal' in graph_of(ns['iter_items'])
 
-        # Empty, general-key, and split-table frozendicts (split-table exercises deopt -> paal_make_dict_iter_steal!)
+        # Empty, general-key, and split-table frozendicts (split-table exercises deopt -> ll_make_dict_iter_steal!)
         for fd_x, exp_k, exp_v, exp_i in (
             (fd_empty, [], 0, []),
             (fd_gen, [10, 20, 30], 6, [(10, 1), (20, 2), (30, 3)]),

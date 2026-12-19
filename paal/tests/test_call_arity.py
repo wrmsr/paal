@@ -1,5 +1,5 @@
 """
-Calls of every arity through jitted CALL / CALL_KW (docs/39). paal_call converts the argument window with
+Calls of every arity through jitted CALL / CALL_KW (docs/39). ll_call converts the argument window with
 _PyObjectArray_FromStackRefArray, which writes up to MAX_STACKREF_SCRATCH (10) entries into the caller's scratch and
 mallocs past that; a too-small scratch overran the C stack at 6-10 arguments, and freeing the malloc'd array at the
 wrong address corrupted the heap at 11+. Each case runs native many times, comparing with the interpreter.

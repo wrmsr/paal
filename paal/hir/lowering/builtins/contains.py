@@ -96,7 +96,7 @@ def _contains_str_const_mask(
             b.jmp(done)
 
     b.block(slow, cold=True)
-    rc = check.not_none(b.call(e.helper('paal_contains_str'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
+    rc = check.not_none(b.call(e.helper('ll_contains_str'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
     b.store(b.cmp('ceqw' if op.negate else 'cnew', rc, 0, ty=Ty.W), home, ty=Ty.W)
     b.jmp(done)
     b.block(done)
@@ -353,7 +353,7 @@ def _contains(e: Emitter, op: Contains) -> MirValue | None:
     if op.kind is str:
         if isinstance(haystack_v, Const) and type(haystack_v.obj) is str:
             return _contains_str_const_mask(e, op, needle, haystack, haystack_v.obj)
-        rc = check.not_none(b.call(e.helper('paal_contains_str'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
+        rc = check.not_none(b.call(e.helper('ll_contains_str'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
         return b.cmp('ceqw' if op.negate else 'cnew', rc, 0, ty=Ty.W)
 
     if op.kind in (set, frozenset):

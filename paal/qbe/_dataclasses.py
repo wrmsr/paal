@@ -29,7 +29,7 @@ IMPLEMENTATION_KEY = '5363e76b6d2b4a063620d51576d343c0c23bacdff0a92af006598bf2a0
 
 
 @_register(
-    installer_sha1='c8279d51874a0ef0bf72668475a931dcd1c660a5',
+    installer_sha1='8830383aab5971911bd20d627e19b0399e1d3792',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
@@ -43,20 +43,20 @@ IMPLEMENTATION_KEY = '5363e76b6d2b4a063620d51576d343c0c23bacdff0a92af006598bf2a0
         ('paal.qbe.amd64.types', 'Amd64Op'),
     ),
 )
-def _process_dataclass__c8279d51874a0ef0bf72668475a931dcd1c660a5():
+def _process_dataclass__8830383aab5971911bd20d627e19b0399e1d3792():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__lflag__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__nmem__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__zflag__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__lflag__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__nmem__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__zflag__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -72,30 +72,30 @@ def _process_dataclass__c8279d51874a0ef0bf72668475a931dcd1c660a5():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('nmem', 'zflag', 'lflag'))
+        __dc_gen__frozen_field_names__ = frozenset(('nmem', 'zflag', 'lflag'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __hash__(self):
             return hash((
@@ -104,19 +104,19 @@ def _process_dataclass__c8279d51874a0ef0bf72668475a931dcd1c660a5():
                 self.lflag,
             ))
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
 
         def __init__(
             self,
-            nmem=__paal_dataclass__init__default__nmem__,
-            zflag=__paal_dataclass__init__default__zflag__,
-            lflag=__paal_dataclass__init__default__lflag__,
+            nmem=__dc_gen__init__default__nmem__,
+            zflag=__dc_gen__init__default__zflag__,
+            lflag=__dc_gen__init__default__lflag__,
         ):
-            __paal_dataclass__object_setattr__(self, 'nmem', nmem)
-            __paal_dataclass__object_setattr__(self, 'zflag', zflag)
-            __paal_dataclass__object_setattr__(self, 'lflag', lflag)
+            __dc_gen__object_setattr__(self, 'nmem', nmem)
+            __dc_gen__object_setattr__(self, 'zflag', zflag)
+            __dc_gen__object_setattr__(self, 'lflag', lflag)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -130,7 +130,7 @@ def _process_dataclass__c8279d51874a0ef0bf72668475a931dcd1c660a5():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -140,13 +140,13 @@ def _process_dataclass__c8279d51874a0ef0bf72668475a931dcd1c660a5():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='573cc1aa52e1e416b5e14d346f1692790ecdb52b',
+    installer_sha1='ec3adecec92a3ff417a108ba49651a0ea23d40e8',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
@@ -165,19 +165,19 @@ def _process_dataclass__c8279d51874a0ef0bf72668475a931dcd1c660a5():
         ('paal.qbe.arm64.pair', 'MemPair'),
     ),
 )
-def _process_dataclass__573cc1aa52e1e416b5e14d346f1692790ecdb52b():
+def _process_dataclass__ec3adecec92a3ff417a108ba49651a0ea23d40e8():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__is_slot__ = __paal_dataclass__spec__.fields[6].default
-        __paal_dataclass__init__default__is_spill__ = __paal_dataclass__spec__.fields[7].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__is_slot__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__is_spill__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -198,30 +198,30 @@ def _process_dataclass__573cc1aa52e1e416b5e14d346f1692790ecdb52b():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('is_store', 'cls', 'r1', 'r2', 'base', 'off', 'is_slot', 'is_spill'))
+        __dc_gen__frozen_field_names__ = frozenset(('is_store', 'cls', 'r1', 'r2', 'base', 'off', 'is_slot', 'is_spill'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __hash__(self):
             return hash((
@@ -235,7 +235,7 @@ def _process_dataclass__573cc1aa52e1e416b5e14d346f1692790ecdb52b():
                 self.is_spill,
             ))
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
 
         def __init__(
             self,
@@ -245,19 +245,19 @@ def _process_dataclass__573cc1aa52e1e416b5e14d346f1692790ecdb52b():
             r2,
             base,
             off,
-            is_slot=__paal_dataclass__init__default__is_slot__,
-            is_spill=__paal_dataclass__init__default__is_spill__,
+            is_slot=__dc_gen__init__default__is_slot__,
+            is_spill=__dc_gen__init__default__is_spill__,
         ):
-            __paal_dataclass__object_setattr__(self, 'is_store', is_store)
-            __paal_dataclass__object_setattr__(self, 'cls', cls)
-            __paal_dataclass__object_setattr__(self, 'r1', r1)
-            __paal_dataclass__object_setattr__(self, 'r2', r2)
-            __paal_dataclass__object_setattr__(self, 'base', base)
-            __paal_dataclass__object_setattr__(self, 'off', off)
-            __paal_dataclass__object_setattr__(self, 'is_slot', is_slot)
-            __paal_dataclass__object_setattr__(self, 'is_spill', is_spill)
+            __dc_gen__object_setattr__(self, 'is_store', is_store)
+            __dc_gen__object_setattr__(self, 'cls', cls)
+            __dc_gen__object_setattr__(self, 'r1', r1)
+            __dc_gen__object_setattr__(self, 'r2', r2)
+            __dc_gen__object_setattr__(self, 'base', base)
+            __dc_gen__object_setattr__(self, 'off', off)
+            __dc_gen__object_setattr__(self, 'is_slot', is_slot)
+            __dc_gen__object_setattr__(self, 'is_spill', is_spill)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -276,7 +276,7 @@ def _process_dataclass__573cc1aa52e1e416b5e14d346f1692790ecdb52b():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -291,13 +291,13 @@ def _process_dataclass__573cc1aa52e1e416b5e14d346f1692790ecdb52b():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='afbe5e9bf3bea0f6617afac9f79b2405badd276a',
+    installer_sha1='b1dc0fd0d19fa643d17555995008bb26ad5e343b',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, True, False, False, False"
@@ -312,19 +312,19 @@ def _process_dataclass__573cc1aa52e1e416b5e14d346f1692790ecdb52b():
         ('paal.qbe.cfg', '_Jmp'),
     ),
 )
-def _process_dataclass__afbe5e9bf3bea0f6617afac9f79b2405badd276a():
+def _process_dataclass__b1dc0fd0d19fa643d17555995008bb26ad5e343b():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__arg__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__s1__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__s2__ = __paal_dataclass__spec__.fields[3].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__arg__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__s1__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__s2__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -341,23 +341,23 @@ def _process_dataclass__afbe5e9bf3bea0f6617afac9f79b2405badd276a():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', None, 'replace')
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
 
         def __init__(
             self,
-            type=__paal_dataclass__init__default__type__,
-            arg=__paal_dataclass__init__default__arg__,
-            s1=__paal_dataclass__init__default__s1__,
-            s2=__paal_dataclass__init__default__s2__,
+            type=__dc_gen__init__default__type__,
+            arg=__dc_gen__init__default__arg__,
+            s1=__dc_gen__init__default__s1__,
+            s2=__dc_gen__init__default__s2__,
         ):
             self.type = type
             self.arg = arg
             self.s1 = s1
             self.s2 = s2
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -372,7 +372,7 @@ def _process_dataclass__afbe5e9bf3bea0f6617afac9f79b2405badd276a():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -383,13 +383,13 @@ def _process_dataclass__afbe5e9bf3bea0f6617afac9f79b2405badd276a():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='f874ab229c1eb4fcbb15936dc97d687f1f34b047',
+    installer_sha1='ee0c8201d2ba6e59dbbf712ffc44e035576b720e',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
@@ -403,17 +403,17 @@ def _process_dataclass__afbe5e9bf3bea0f6617afac9f79b2405badd276a():
         ('paal.qbe.copy', '_Ext'),
     ),
 )
-def _process_dataclass__f874ab229c1eb4fcbb15936dc97d687f1f34b047():
+def _process_dataclass__ee0c8201d2ba6e59dbbf712ffc44e035576b720e():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -429,30 +429,30 @@ def _process_dataclass__f874ab229c1eb4fcbb15936dc97d687f1f34b047():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('zext', 'nopw', 'usew'))
+        __dc_gen__frozen_field_names__ = frozenset(('zext', 'nopw', 'usew'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __hash__(self):
             return hash((
@@ -461,7 +461,7 @@ def _process_dataclass__f874ab229c1eb4fcbb15936dc97d687f1f34b047():
                 self.usew,
             ))
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
 
         def __init__(
             self,
@@ -469,11 +469,11 @@ def _process_dataclass__f874ab229c1eb4fcbb15936dc97d687f1f34b047():
             nopw,
             usew,
         ):
-            __paal_dataclass__object_setattr__(self, 'zext', zext)
-            __paal_dataclass__object_setattr__(self, 'nopw', nopw)
-            __paal_dataclass__object_setattr__(self, 'usew', usew)
+            __dc_gen__object_setattr__(self, 'zext', zext)
+            __dc_gen__object_setattr__(self, 'nopw', nopw)
+            __dc_gen__object_setattr__(self, 'usew', usew)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -487,7 +487,7 @@ def _process_dataclass__f874ab229c1eb4fcbb15936dc97d687f1f34b047():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -497,13 +497,13 @@ def _process_dataclass__f874ab229c1eb4fcbb15936dc97d687f1f34b047():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='9d7d0bc5a0057290a2e20548d46f48442d6718ec',
+    installer_sha1='692e525317c71c148d75c150f1e594c3c5f638d4',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
@@ -521,16 +521,16 @@ def _process_dataclass__f874ab229c1eb4fcbb15936dc97d687f1f34b047():
         ('paal.qbe.emit', 'ColdTramp'),
     ),
 )
-def _process_dataclass__9d7d0bc5a0057290a2e20548d46f48442d6718ec():
+def _process_dataclass__692e525317c71c148d75c150f1e594c3c5f638d4():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__uses_fpr__ = __paal_dataclass__spec__.fields[6].default
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__uses_fpr__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -550,9 +550,9 @@ def _process_dataclass__9d7d0bc5a0057290a2e20548d46f48442d6718ec():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', None, 'replace')
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
 
         def __init__(
             self,
@@ -562,7 +562,7 @@ def _process_dataclass__9d7d0bc5a0057290a2e20548d46f48442d6718ec():
             handler_indirect,
             ctx,
             ctx_indirect,
-            uses_fpr=__paal_dataclass__init__default__uses_fpr__,
+            uses_fpr=__dc_gen__init__default__uses_fpr__,
         ):
             self.tid = tid
             self.is_ret = is_ret
@@ -572,7 +572,7 @@ def _process_dataclass__9d7d0bc5a0057290a2e20548d46f48442d6718ec():
             self.ctx_indirect = ctx_indirect
             self.uses_fpr = uses_fpr
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -590,7 +590,7 @@ def _process_dataclass__9d7d0bc5a0057290a2e20548d46f48442d6718ec():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -604,13 +604,13 @@ def _process_dataclass__9d7d0bc5a0057290a2e20548d46f48442d6718ec():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='52162a6c37fa98948f79217c1f4feb2fb78f9492',
+    installer_sha1='918801433038adc7d5f4e64aa2b8457dc22a6aeb',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
@@ -623,15 +623,15 @@ def _process_dataclass__9d7d0bc5a0057290a2e20548d46f48442d6718ec():
         ('paal.qbe.emit', '_Asmbits'),
     ),
 )
-def _process_dataclass__52162a6c37fa98948f79217c1f4feb2fb78f9492():
+def _process_dataclass__918801433038adc7d5f4e64aa2b8457dc22a6aeb():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -646,9 +646,9 @@ def _process_dataclass__52162a6c37fa98948f79217c1f4feb2fb78f9492():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', None, 'replace')
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
 
         def __init__(
             self,
@@ -658,7 +658,7 @@ def _process_dataclass__52162a6c37fa98948f79217c1f4feb2fb78f9492():
             self.n = n
             self.size = size
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -671,7 +671,7 @@ def _process_dataclass__52162a6c37fa98948f79217c1f4feb2fb78f9492():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -680,13 +680,13 @@ def _process_dataclass__52162a6c37fa98948f79217c1f4feb2fb78f9492():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='58a4be4945e74a89662c7e993650567183b8f794',
+    installer_sha1='9d4bcacd5e111b0e159ccf7e8f0ea137639776b9',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, 'auto', False, False, Fal"
@@ -730,16 +730,16 @@ def _process_dataclass__52162a6c37fa98948f79217c1f4feb2fb78f9492():
         ('paal.qbe.live', '_DenseLive'),
     ),
 )
-def _process_dataclass__58a4be4945e74a89662c7e993650567183b8f794():
+def _process_dataclass__9d4bcacd5e111b0e159ccf7e8f0ea137639776b9():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__has_f__ = __paal_dataclass__spec__.fields[36].default
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__has_f__ = __dc_gen__spec__.fields[36].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -789,9 +789,9 @@ def _process_dataclass__58a4be4945e74a89662c7e993650567183b8f794():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', None, 'replace')
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
 
         def __init__(
             self,
@@ -831,7 +831,7 @@ def _process_dataclass__58a4be4945e74a89662c7e993650567183b8f794():
             nrglob,
             nrsave0,
             nrsave1,
-            has_f=__paal_dataclass__init__default__has_f__,
+            has_f=__dc_gen__init__default__has_f__,
         ):
             self.tmp = tmp
             self.mem = mem
@@ -871,7 +871,7 @@ def _process_dataclass__58a4be4945e74a89662c7e993650567183b8f794():
             self.nrsave1 = nrsave1
             self.has_f = has_f
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -919,7 +919,7 @@ def _process_dataclass__58a4be4945e74a89662c7e993650567183b8f794():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -963,13 +963,13 @@ def _process_dataclass__58a4be4945e74a89662c7e993650567183b8f794():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='aca0660a4e90f2360da007257611933bf0f2b173',
+    installer_sha1='f2fdafec03c4758e0f356a60d79154746bdfab00',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, 'auto', False, False, Fal"
@@ -1011,16 +1011,16 @@ def _process_dataclass__58a4be4945e74a89662c7e993650567183b8f794():
         ('paal.qbe.live', '_SparseLive'),
     ),
 )
-def _process_dataclass__aca0660a4e90f2360da007257611933bf0f2b173():
+def _process_dataclass__f2fdafec03c4758e0f356a60d79154746bdfab00():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__has_f__ = __paal_dataclass__spec__.fields[33].default
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__has_f__ = __dc_gen__spec__.fields[33].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -1067,9 +1067,9 @@ def _process_dataclass__aca0660a4e90f2360da007257611933bf0f2b173():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', None, 'replace')
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
 
         def __init__(
             self,
@@ -1106,7 +1106,7 @@ def _process_dataclass__aca0660a4e90f2360da007257611933bf0f2b173():
             nrglob,
             nrsave0,
             nrsave1,
-            has_f=__paal_dataclass__init__default__has_f__,
+            has_f=__dc_gen__init__default__has_f__,
         ):
             self.tmp = tmp
             self.mem = mem
@@ -1143,7 +1143,7 @@ def _process_dataclass__aca0660a4e90f2360da007257611933bf0f2b173():
             self.nrsave1 = nrsave1
             self.has_f = has_f
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1188,7 +1188,7 @@ def _process_dataclass__aca0660a4e90f2360da007257611933bf0f2b173():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1229,13 +1229,13 @@ def _process_dataclass__aca0660a4e90f2360da007257611933bf0f2b173():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='1e4bfa4482ee88bb2ac67ac150b5a2ef4ed85d2b',
+    installer_sha1='4b464f99802e9971248d3bab5a6c08697c77367e',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
@@ -1253,22 +1253,22 @@ def _process_dataclass__aca0660a4e90f2360da007257611933bf0f2b173():
         ('paal.qbe.load', '_Insert'),
     ),
 )
-def _process_dataclass__1e4bfa4482ee88bb2ac67ac150b5a2ef4ed85d2b():
+def _process_dataclass__4b464f99802e9971248d3bab5a6c08697c77367e():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__bid__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__ins__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__isphi__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__num__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__off__ = __paal_dataclass__spec__.fields[3].default
-        __paal_dataclass__init__default__phi_m__ = __paal_dataclass__spec__.fields[5].default
-        __paal_dataclass__init__default__phi_p__ = __paal_dataclass__spec__.fields[6].default
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__bid__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__ins__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__isphi__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__num__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__off__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__phi_m__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__phi_p__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -1288,19 +1288,19 @@ def _process_dataclass__1e4bfa4482ee88bb2ac67ac150b5a2ef4ed85d2b():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', None, 'replace')
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
 
         def __init__(
             self,
-            isphi=__paal_dataclass__init__default__isphi__,
-            num=__paal_dataclass__init__default__num__,
-            bid=__paal_dataclass__init__default__bid__,
-            off=__paal_dataclass__init__default__off__,
-            ins=__paal_dataclass__init__default__ins__,
-            phi_m=__paal_dataclass__init__default__phi_m__,
-            phi_p=__paal_dataclass__init__default__phi_p__,
+            isphi=__dc_gen__init__default__isphi__,
+            num=__dc_gen__init__default__num__,
+            bid=__dc_gen__init__default__bid__,
+            off=__dc_gen__init__default__off__,
+            ins=__dc_gen__init__default__ins__,
+            phi_m=__dc_gen__init__default__phi_m__,
+            phi_p=__dc_gen__init__default__phi_p__,
         ):
             self.isphi = isphi
             self.num = num
@@ -1310,7 +1310,7 @@ def _process_dataclass__1e4bfa4482ee88bb2ac67ac150b5a2ef4ed85d2b():
             self.phi_m = phi_m
             self.phi_p = phi_p
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1328,7 +1328,7 @@ def _process_dataclass__1e4bfa4482ee88bb2ac67ac150b5a2ef4ed85d2b():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1342,13 +1342,13 @@ def _process_dataclass__1e4bfa4482ee88bb2ac67ac150b5a2ef4ed85d2b():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='55d5784e88a97b47914afa0d34d5f7b726172771',
+    installer_sha1='afda1bc340d7625bdf9b5294333a7d0c52f4f12d',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
@@ -1362,18 +1362,18 @@ def _process_dataclass__1e4bfa4482ee88bb2ac67ac150b5a2ef4ed85d2b():
         ('paal.qbe.load', '_Loc'),
     ),
 )
-def _process_dataclass__55d5784e88a97b47914afa0d34d5f7b726172771():
+def _process_dataclass__afda1bc340d7625bdf9b5294333a7d0c52f4f12d():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__blk__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__off__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__blk__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__off__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -1389,21 +1389,21 @@ def _process_dataclass__55d5784e88a97b47914afa0d34d5f7b726172771():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', None, 'replace')
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
 
         def __init__(
             self,
-            type=__paal_dataclass__init__default__type__,
-            off=__paal_dataclass__init__default__off__,
-            blk=__paal_dataclass__init__default__blk__,
+            type=__dc_gen__init__default__type__,
+            off=__dc_gen__init__default__off__,
+            blk=__dc_gen__init__default__blk__,
         ):
             self.type = type
             self.off = off
             self.blk = blk
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1417,7 +1417,7 @@ def _process_dataclass__55d5784e88a97b47914afa0d34d5f7b726172771():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1427,13 +1427,13 @@ def _process_dataclass__55d5784e88a97b47914afa0d34d5f7b726172771():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='54a682786ffe52efb30f4bfa307521b4afda5bc2',
+    installer_sha1='c98e0df890f7500185ac2ea2ca5f7c844eac3c70',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
@@ -1448,19 +1448,19 @@ def _process_dataclass__55d5784e88a97b47914afa0d34d5f7b726172771():
         ('paal.qbe.load', '_Slice'),
     ),
 )
-def _process_dataclass__54a682786ffe52efb30f4bfa307521b4afda5bc2():
+def _process_dataclass__c98e0df890f7500185ac2ea2ca5f7c844eac3c70():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__cls__ = __paal_dataclass__spec__.fields[3].default
-        __paal_dataclass__init__default__off__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__ref__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__sz__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__cls__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__off__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__ref__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__sz__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -1477,23 +1477,23 @@ def _process_dataclass__54a682786ffe52efb30f4bfa307521b4afda5bc2():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', None, 'replace')
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
 
         def __init__(
             self,
-            ref=__paal_dataclass__init__default__ref__,
-            off=__paal_dataclass__init__default__off__,
-            sz=__paal_dataclass__init__default__sz__,
-            cls=__paal_dataclass__init__default__cls__,
+            ref=__dc_gen__init__default__ref__,
+            off=__dc_gen__init__default__off__,
+            sz=__dc_gen__init__default__sz__,
+            cls=__dc_gen__init__default__cls__,
         ):
             self.ref = ref
             self.off = off
             self.sz = sz
             self.cls = cls
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1508,7 +1508,7 @@ def _process_dataclass__54a682786ffe52efb30f4bfa307521b4afda5bc2():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1519,13 +1519,13 @@ def _process_dataclass__54a682786ffe52efb30f4bfa307521b4afda5bc2():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='fe94808135089165aeb8f48ecd79d6ddc81a7069',
+    installer_sha1='630af94b39865315afde0a9e6956d2c71f36422b',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, True, False, False, False"
@@ -1538,17 +1538,17 @@ def _process_dataclass__54a682786ffe52efb30f4bfa307521b4afda5bc2():
         ('paal.qbe.mem', '_Range'),
     ),
 )
-def _process_dataclass__fe94808135089165aeb8f48ecd79d6ddc81a7069():
+def _process_dataclass__630af94b39865315afde0a9e6956d2c71f36422b():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__a__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__b__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__a__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__b__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -1563,19 +1563,19 @@ def _process_dataclass__fe94808135089165aeb8f48ecd79d6ddc81a7069():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', None, 'replace')
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
 
         def __init__(
             self,
-            a=__paal_dataclass__init__default__a__,
-            b=__paal_dataclass__init__default__b__,
+            a=__dc_gen__init__default__a__,
+            b=__dc_gen__init__default__b__,
         ):
             self.a = a
             self.b = b
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1588,7 +1588,7 @@ def _process_dataclass__fe94808135089165aeb8f48ecd79d6ddc81a7069():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1597,13 +1597,13 @@ def _process_dataclass__fe94808135089165aeb8f48ecd79d6ddc81a7069():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='caf0407d13ef2fd0a59686f3ef2d5ebccd18649b',
+    installer_sha1='28eabd98764433fdf054da05e8c29fd3ceee2e9b',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, False, True, False, False, False, None, False, False, Fal"
@@ -1621,43 +1621,43 @@ def _process_dataclass__fe94808135089165aeb8f48ecd79d6ddc81a7069():
         ('paal.qbe.mem', '_Slot'),
     ),
 )
-def _process_dataclass__caf0407d13ef2fd0a59686f3ef2d5ebccd18649b():
+def _process_dataclass__28eabd98764433fdf054da05e8c29fd3ceee2e9b():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__l__ = __paal_dataclass__spec__.fields[3].default
-        __paal_dataclass__init__default__m__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__s__ = __paal_dataclass__spec__.fields[5].default
-        __paal_dataclass__init__default__sz__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__t__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__factory__r__ = __paal_dataclass__spec__.fields[4].default_factory
-        __paal_dataclass__init__factory__st__ = __paal_dataclass__spec__.fields[6].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__l__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__m__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__s__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__sz__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__t__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__factory__r__ = __dc_gen__spec__.fields[4].default_factory
+        __dc_gen__init__factory__st__ = __dc_gen__spec__.fields[6].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
-            t=__paal_dataclass__init__default__t__,
-            sz=__paal_dataclass__init__default__sz__,
-            m=__paal_dataclass__init__default__m__,
-            l=__paal_dataclass__init__default__l__,
-            r=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            s=__paal_dataclass__init__default__s__,
-            st=__paal_dataclass__HAS_DEFAULT_FACTORY__,
+            t=__dc_gen__init__default__t__,
+            sz=__dc_gen__init__default__sz__,
+            m=__dc_gen__init__default__m__,
+            l=__dc_gen__init__default__l__,
+            r=__dc_gen__HAS_DEFAULT_FACTORY__,
+            s=__dc_gen__init__default__s__,
+            st=__dc_gen__HAS_DEFAULT_FACTORY__,
         ):
             self.t = t
             self.sz = sz
             self.m = m
             self.l = l
-            self.r = __paal_dataclass__init__factory__r__() if r is __paal_dataclass__HAS_DEFAULT_FACTORY__ else r
+            self.r = __dc_gen__init__factory__r__() if r is __dc_gen__HAS_DEFAULT_FACTORY__ else r
             self.s = s
-            self.st = __paal_dataclass__init__factory__st__() if st is __paal_dataclass__HAS_DEFAULT_FACTORY__ else st
+            self.st = __dc_gen__init__factory__st__() if st is __dc_gen__HAS_DEFAULT_FACTORY__ else st
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1675,7 +1675,7 @@ def _process_dataclass__caf0407d13ef2fd0a59686f3ef2d5ebccd18649b():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1689,13 +1689,13 @@ def _process_dataclass__caf0407d13ef2fd0a59686f3ef2d5ebccd18649b():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='aa2b9c1cd46cc6a470eb2d56cbaf5dba9d271ce0',
+    installer_sha1='5061df89ad92f95392318740857191149e6387d8',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, True, False, False, False"
@@ -1709,18 +1709,18 @@ def _process_dataclass__caf0407d13ef2fd0a59686f3ef2d5ebccd18649b():
         ('paal.qbe.mem', '_Store'),
     ),
 )
-def _process_dataclass__aa2b9c1cd46cc6a470eb2d56cbaf5dba9d271ce0():
+def _process_dataclass__5061df89ad92f95392318740857191149e6387d8():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__i__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__i1__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__ip__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__i__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__i1__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__ip__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -1736,21 +1736,21 @@ def _process_dataclass__aa2b9c1cd46cc6a470eb2d56cbaf5dba9d271ce0():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', None, 'replace')
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
 
         def __init__(
             self,
-            ip=__paal_dataclass__init__default__ip__,
-            i=__paal_dataclass__init__default__i__,
-            i1=__paal_dataclass__init__default__i1__,
+            ip=__dc_gen__init__default__ip__,
+            i=__dc_gen__init__default__i__,
+            i1=__dc_gen__init__default__i1__,
         ):
             self.ip = ip
             self.i = i
             self.i1 = i1
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1764,7 +1764,7 @@ def _process_dataclass__aa2b9c1cd46cc6a470eb2d56cbaf5dba9d271ce0():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1774,13 +1774,13 @@ def _process_dataclass__aa2b9c1cd46cc6a470eb2d56cbaf5dba9d271ce0():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='328279b11b4bbd2b8e274c0d9e00dc8eaa029b8f',
+    installer_sha1='11087008ca5f56c845b6af574136bad15477b6c4',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, True, False, False, False"
@@ -1794,18 +1794,18 @@ def _process_dataclass__aa2b9c1cd46cc6a470eb2d56cbaf5dba9d271ce0():
         ('paal.qbe.rega', '_Pm'),
     ),
 )
-def _process_dataclass__328279b11b4bbd2b8e274c0d9e00dc8eaa029b8f():
+def _process_dataclass__11087008ca5f56c845b6af574136bad15477b6c4():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__cls__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__dst__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__src__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__cls__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__dst__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__src__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -1821,21 +1821,21 @@ def _process_dataclass__328279b11b4bbd2b8e274c0d9e00dc8eaa029b8f():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', None, 'replace')
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
 
         def __init__(
             self,
-            src=__paal_dataclass__init__default__src__,
-            dst=__paal_dataclass__init__default__dst__,
-            cls=__paal_dataclass__init__default__cls__,
+            src=__dc_gen__init__default__src__,
+            dst=__dc_gen__init__default__dst__,
+            cls=__dc_gen__init__default__cls__,
         ):
             self.src = src
             self.dst = dst
             self.cls = cls
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1849,7 +1849,7 @@ def _process_dataclass__328279b11b4bbd2b8e274c0d9e00dc8eaa029b8f():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1859,13 +1859,13 @@ def _process_dataclass__328279b11b4bbd2b8e274c0d9e00dc8eaa029b8f():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='5a4039a371869ed1eb776ce2cb4ae02629a3a2a3',
+    installer_sha1='8ac93d264896ee318fa332e805b40b7909d38eb9',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, True, False, False, False"
@@ -1885,20 +1885,20 @@ def _process_dataclass__328279b11b4bbd2b8e274c0d9e00dc8eaa029b8f():
         ('paal.qbe.rega', '_RMap'),
     ),
 )
-def _process_dataclass__5a4039a371869ed1eb776ce2cb4ae02629a3a2a3():
+def _process_dataclass__8ac93d264896ee318fa332e805b40b7909d38eb9():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__n__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__rmask_hi__ = __paal_dataclass__spec__.fields[8].default
-        __paal_dataclass__init__default__rmask_lo__ = __paal_dataclass__spec__.fields[7].default
-        __paal_dataclass__init__default__wmask_hi__ = __paal_dataclass__spec__.fields[6].default
-        __paal_dataclass__init__default__wmask_lo__ = __paal_dataclass__spec__.fields[5].default
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__n__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__rmask_hi__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__rmask_lo__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__wmask_hi__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__wmask_lo__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -1920,9 +1920,9 @@ def _process_dataclass__5a4039a371869ed1eb776ce2cb4ae02629a3a2a3():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', None, 'replace')
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
 
         def __init__(
             self,
@@ -1930,11 +1930,11 @@ def _process_dataclass__5a4039a371869ed1eb776ce2cb4ae02629a3a2a3():
             ts,
             rt,
             w,
-            n=__paal_dataclass__init__default__n__,
-            wmask_lo=__paal_dataclass__init__default__wmask_lo__,
-            wmask_hi=__paal_dataclass__init__default__wmask_hi__,
-            rmask_lo=__paal_dataclass__init__default__rmask_lo__,
-            rmask_hi=__paal_dataclass__init__default__rmask_hi__,
+            n=__dc_gen__init__default__n__,
+            wmask_lo=__dc_gen__init__default__wmask_lo__,
+            wmask_hi=__dc_gen__init__default__wmask_hi__,
+            rmask_lo=__dc_gen__init__default__rmask_lo__,
+            rmask_hi=__dc_gen__init__default__rmask_hi__,
         ):
             self.reg = reg
             self.ts = ts
@@ -1946,7 +1946,7 @@ def _process_dataclass__5a4039a371869ed1eb776ce2cb4ae02629a3a2a3():
             self.rmask_lo = rmask_lo
             self.rmask_hi = rmask_hi
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1966,7 +1966,7 @@ def _process_dataclass__5a4039a371869ed1eb776ce2cb4ae02629a3a2a3():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1982,13 +1982,13 @@ def _process_dataclass__5a4039a371869ed1eb776ce2cb4ae02629a3a2a3():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='b8dc62b1635127ae5f521a768cf3b0af45971656',
+    installer_sha1='5d97410beb131e785f899fa0aae0907a03e2368c',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, True, False, False, False"
@@ -2032,37 +2032,37 @@ def _process_dataclass__5a4039a371869ed1eb776ce2cb4ae02629a3a2a3():
         ('paal.qbe.rega', '_Rega'),
     ),
 )
-def _process_dataclass__b8dc62b1635127ae5f521a768cf3b0af45971656():
+def _process_dataclass__5d97410beb131e785f899fa0aae0907a03e2368c():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default___fn__ = __paal_dataclass__spec__.fields[35].default
-        __paal_dataclass__init__default___fpr0__ = __paal_dataclass__spec__.fields[27].default
-        __paal_dataclass__init__default___fpr1__ = __paal_dataclass__spec__.fields[28].default
-        __paal_dataclass__init__default___fpr_hi__ = __paal_dataclass__spec__.fields[33].default
-        __paal_dataclass__init__default___fpr_lo__ = __paal_dataclass__spec__.fields[32].default
-        __paal_dataclass__init__default___fpr_mask__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__default___gpr0__ = __paal_dataclass__spec__.fields[25].default
-        __paal_dataclass__init__default___gpr1__ = __paal_dataclass__spec__.fields[26].default
-        __paal_dataclass__init__default___gpr_hi__ = __paal_dataclass__spec__.fields[31].default
-        __paal_dataclass__init__default___gpr_lo__ = __paal_dataclass__spec__.fields[30].default
-        __paal_dataclass__init__default___gpr_mask__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default___loop__ = __paal_dataclass__spec__.fields[22].default
-        __paal_dataclass__init__default___npm__ = __paal_dataclass__spec__.fields[19].default
-        __paal_dataclass__init__default___nreg__ = __paal_dataclass__spec__.fields[29].default
-        __paal_dataclass__init__default___pm_k__ = __paal_dataclass__spec__.fields[20].default
-        __paal_dataclass__init__default___regu_hi__ = __paal_dataclass__spec__.fields[18].default
-        __paal_dataclass__init__default___regu_lo__ = __paal_dataclass__spec__.fields[17].default
-        __paal_dataclass__init__default___rsave_mask__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default___snap_pos__ = __paal_dataclass__spec__.fields[21].default
-        __paal_dataclass__init__default___stblk__ = __paal_dataclass__spec__.fields[24].default
-        __paal_dataclass__init__default___stmov__ = __paal_dataclass__spec__.fields[23].default
-        __paal_dataclass__init__default___two_addr__ = __paal_dataclass__spec__.fields[34].default
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default___fn__ = __dc_gen__spec__.fields[35].default
+        __dc_gen__init__default___fpr0__ = __dc_gen__spec__.fields[27].default
+        __dc_gen__init__default___fpr1__ = __dc_gen__spec__.fields[28].default
+        __dc_gen__init__default___fpr_hi__ = __dc_gen__spec__.fields[33].default
+        __dc_gen__init__default___fpr_lo__ = __dc_gen__spec__.fields[32].default
+        __dc_gen__init__default___fpr_mask__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default___gpr0__ = __dc_gen__spec__.fields[25].default
+        __dc_gen__init__default___gpr1__ = __dc_gen__spec__.fields[26].default
+        __dc_gen__init__default___gpr_hi__ = __dc_gen__spec__.fields[31].default
+        __dc_gen__init__default___gpr_lo__ = __dc_gen__spec__.fields[30].default
+        __dc_gen__init__default___gpr_mask__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default___loop__ = __dc_gen__spec__.fields[22].default
+        __dc_gen__init__default___npm__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default___nreg__ = __dc_gen__spec__.fields[29].default
+        __dc_gen__init__default___pm_k__ = __dc_gen__spec__.fields[20].default
+        __dc_gen__init__default___regu_hi__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default___regu_lo__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default___rsave_mask__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default___snap_pos__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default___stblk__ = __dc_gen__spec__.fields[24].default
+        __dc_gen__init__default___stmov__ = __dc_gen__spec__.fields[23].default
+        __dc_gen__init__default___two_addr__ = __dc_gen__spec__.fields[34].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -2111,9 +2111,9 @@ def _process_dataclass__b8dc62b1635127ae5f521a768cf3b0af45971656():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', None, 'replace')
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
 
         def __init__(
             self,
@@ -2131,28 +2131,28 @@ def _process_dataclass__b8dc62b1635127ae5f521a768cf3b0af45971656():
             _rl_buf,
             _snap_ts,
             _snap_rs,
-            _rsave_mask=__paal_dataclass__init__default___rsave_mask__,
-            _gpr_mask=__paal_dataclass__init__default___gpr_mask__,
-            _fpr_mask=__paal_dataclass__init__default___fpr_mask__,
-            _regu_lo=__paal_dataclass__init__default___regu_lo__,
-            _regu_hi=__paal_dataclass__init__default___regu_hi__,
-            _npm=__paal_dataclass__init__default___npm__,
-            _pm_k=__paal_dataclass__init__default___pm_k__,
-            _snap_pos=__paal_dataclass__init__default___snap_pos__,
-            _loop=__paal_dataclass__init__default___loop__,
-            _stmov=__paal_dataclass__init__default___stmov__,
-            _stblk=__paal_dataclass__init__default___stblk__,
-            _gpr0=__paal_dataclass__init__default___gpr0__,
-            _gpr1=__paal_dataclass__init__default___gpr1__,
-            _fpr0=__paal_dataclass__init__default___fpr0__,
-            _fpr1=__paal_dataclass__init__default___fpr1__,
-            _nreg=__paal_dataclass__init__default___nreg__,
-            _gpr_lo=__paal_dataclass__init__default___gpr_lo__,
-            _gpr_hi=__paal_dataclass__init__default___gpr_hi__,
-            _fpr_lo=__paal_dataclass__init__default___fpr_lo__,
-            _fpr_hi=__paal_dataclass__init__default___fpr_hi__,
-            _two_addr=__paal_dataclass__init__default___two_addr__,
-            _fn=__paal_dataclass__init__default___fn__,
+            _rsave_mask=__dc_gen__init__default___rsave_mask__,
+            _gpr_mask=__dc_gen__init__default___gpr_mask__,
+            _fpr_mask=__dc_gen__init__default___fpr_mask__,
+            _regu_lo=__dc_gen__init__default___regu_lo__,
+            _regu_hi=__dc_gen__init__default___regu_hi__,
+            _npm=__dc_gen__init__default___npm__,
+            _pm_k=__dc_gen__init__default___pm_k__,
+            _snap_pos=__dc_gen__init__default___snap_pos__,
+            _loop=__dc_gen__init__default___loop__,
+            _stmov=__dc_gen__init__default___stmov__,
+            _stblk=__dc_gen__init__default___stblk__,
+            _gpr0=__dc_gen__init__default___gpr0__,
+            _gpr1=__dc_gen__init__default___gpr1__,
+            _fpr0=__dc_gen__init__default___fpr0__,
+            _fpr1=__dc_gen__init__default___fpr1__,
+            _nreg=__dc_gen__init__default___nreg__,
+            _gpr_lo=__dc_gen__init__default___gpr_lo__,
+            _gpr_hi=__dc_gen__init__default___gpr_hi__,
+            _fpr_lo=__dc_gen__init__default___fpr_lo__,
+            _fpr_hi=__dc_gen__init__default___fpr_hi__,
+            _two_addr=__dc_gen__init__default___two_addr__,
+            _fn=__dc_gen__init__default___fn__,
         ):
             self._ctx = _ctx
             self._tmp = _tmp
@@ -2191,7 +2191,7 @@ def _process_dataclass__b8dc62b1635127ae5f521a768cf3b0af45971656():
             self._two_addr = _two_addr
             self._fn = _fn
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -2238,7 +2238,7 @@ def _process_dataclass__b8dc62b1635127ae5f521a768cf3b0af45971656():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -2281,13 +2281,13 @@ def _process_dataclass__b8dc62b1635127ae5f521a768cf3b0af45971656():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='eab37c14112b6a08fd1bf06ac396f3cfa966fdfd',
+    installer_sha1='87ac91823a71e1d8491376404cbb6003276d2445',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, True, False, False, False"
@@ -2302,19 +2302,19 @@ def _process_dataclass__b8dc62b1635127ae5f521a768cf3b0af45971656():
         ('paal.qbe.rega', '_SavedMap'),
     ),
 )
-def _process_dataclass__eab37c14112b6a08fd1bf06ac396f3cfa966fdfd():
+def _process_dataclass__87ac91823a71e1d8491376404cbb6003276d2445():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__n__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__off__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__rmask_hi__ = __paal_dataclass__spec__.fields[3].default
-        __paal_dataclass__init__default__rmask_lo__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__n__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__off__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__rmask_hi__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__rmask_lo__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -2331,23 +2331,23 @@ def _process_dataclass__eab37c14112b6a08fd1bf06ac396f3cfa966fdfd():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', None, 'replace')
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
 
         def __init__(
             self,
-            off=__paal_dataclass__init__default__off__,
-            n=__paal_dataclass__init__default__n__,
-            rmask_lo=__paal_dataclass__init__default__rmask_lo__,
-            rmask_hi=__paal_dataclass__init__default__rmask_hi__,
+            off=__dc_gen__init__default__off__,
+            n=__dc_gen__init__default__n__,
+            rmask_lo=__dc_gen__init__default__rmask_lo__,
+            rmask_hi=__dc_gen__init__default__rmask_hi__,
         ):
             self.off = off
             self.n = n
             self.rmask_lo = rmask_lo
             self.rmask_hi = rmask_hi
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -2362,7 +2362,7 @@ def _process_dataclass__eab37c14112b6a08fd1bf06ac396f3cfa966fdfd():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -2373,13 +2373,13 @@ def _process_dataclass__eab37c14112b6a08fd1bf06ac396f3cfa966fdfd():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='664c84edebc109b0c0c5b5e412fab0473b195fd5',
+    installer_sha1='8325fba554f6ed54391bab0498cd5a9048090a3a',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
@@ -2392,18 +2392,18 @@ def _process_dataclass__eab37c14112b6a08fd1bf06ac396f3cfa966fdfd():
         ('paal.qbe.rv64.targ', 'Rv64Op'),
     ),
 )
-def _process_dataclass__664c84edebc109b0c0c5b5e412fab0473b195fd5():
+def _process_dataclass__8325fba554f6ed54391bab0498cd5a9048090a3a():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__imm__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__imm__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -2417,45 +2417,45 @@ def _process_dataclass__664c84edebc109b0c0c5b5e412fab0473b195fd5():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('imm',))
+        __dc_gen__frozen_field_names__ = frozenset(('imm',))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __hash__(self):
             return hash((
                 self.imm,
             ))
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
 
         def __init__(
             self,
-            imm=__paal_dataclass__init__default__imm__,
+            imm=__dc_gen__init__default__imm__,
         ):
-            __paal_dataclass__object_setattr__(self, 'imm', imm)
+            __dc_gen__object_setattr__(self, 'imm', imm)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -2467,7 +2467,7 @@ def _process_dataclass__664c84edebc109b0c0c5b5e412fab0473b195fd5():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -2475,13 +2475,13 @@ def _process_dataclass__664c84edebc109b0c0c5b5e412fab0473b195fd5():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='079b46d8c240ff8ae8f86cdc51ca7874a402d367',
+    installer_sha1='17879d020e4de9063e7f29bd4b95e34cda76196c',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, None, False, False, False"
@@ -2495,16 +2495,16 @@ def _process_dataclass__664c84edebc109b0c0c5b5e412fab0473b195fd5():
         ('paal.qbe.ssa', '_Name'),
     ),
 )
-def _process_dataclass__079b46d8c240ff8ae8f86cdc51ca7874a402d367():
+def _process_dataclass__17879d020e4de9063e7f29bd4b95e34cda76196c():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__up__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__up__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -2520,21 +2520,21 @@ def _process_dataclass__079b46d8c240ff8ae8f86cdc51ca7874a402d367():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', None, 'replace')
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
 
         def __init__(
             self,
             r,
             b,
-            up=__paal_dataclass__init__default__up__,
+            up=__dc_gen__init__default__up__,
         ):
             self.r = r
             self.b = b
             self.up = up
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -2548,7 +2548,7 @@ def _process_dataclass__079b46d8c240ff8ae8f86cdc51ca7874a402d367():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -2558,13 +2558,13 @@ def _process_dataclass__079b46d8c240ff8ae8f86cdc51ca7874a402d367():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='b684b4600b9b7fae4001bda3fb1b296586919e91',
+    installer_sha1='6d2eaf6729408a57b362425c0e26c562f021cb2e',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, True, False, False, False"
@@ -2599,42 +2599,42 @@ def _process_dataclass__079b46d8c240ff8ae8f86cdc51ca7874a402d367():
         ('paal.qbe.stack', '_WideState'),
     ),
 )
-def _process_dataclass__b684b4600b9b7fae4001bda3fb1b296586919e91():
+def _process_dataclass__6d2eaf6729408a57b362425c0e26c562f021cb2e():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__ew__ = __paal_dataclass__spec__.fields[3].default
-        __paal_dataclass__init__default__first_slot__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__fn_slot__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__nw__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__tail_mask1__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__tail_mask2__ = __paal_dataclass__spec__.fields[5].default
-        __paal_dataclass__init__factory__all_ops__ = __paal_dataclass__spec__.fields[17].default_factory
-        __paal_dataclass__init__factory__blk_jmp__ = __paal_dataclass__spec__.fields[18].default_factory
-        __paal_dataclass__init__factory__busy_w__ = __paal_dataclass__spec__.fields[21].default_factory
-        __paal_dataclass__init__factory__cold_sites__ = __paal_dataclass__spec__.fields[6].default_factory
-        __paal_dataclass__init__factory__colored_w__ = __paal_dataclass__spec__.fields[19].default_factory
-        __paal_dataclass__init__factory__idx_arr__ = __paal_dataclass__spec__.fields[8].default_factory
-        __paal_dataclass__init__factory__interf_w__ = __paal_dataclass__spec__.fields[13].default_factory
-        __paal_dataclass__init__factory__kill_w__ = __paal_dataclass__spec__.fields[12].default_factory
-        __paal_dataclass__init__factory__live_w__ = __paal_dataclass__spec__.fields[14].default_factory
-        __paal_dataclass__init__factory__loc_arr__ = __paal_dataclass__spec__.fields[25].default_factory
-        __paal_dataclass__init__factory__mem__ = __paal_dataclass__spec__.fields[7].default_factory
-        __paal_dataclass__init__factory__placed_pos__ = __paal_dataclass__spec__.fields[20].default_factory
-        __paal_dataclass__init__factory__pos_bit1__ = __paal_dataclass__spec__.fields[23].default_factory
-        __paal_dataclass__init__factory__pos_bit2__ = __paal_dataclass__spec__.fields[24].default_factory
-        __paal_dataclass__init__factory__pos_wi__ = __paal_dataclass__spec__.fields[22].default_factory
-        __paal_dataclass__init__factory__slot_bit__ = __paal_dataclass__spec__.fields[16].default_factory
-        __paal_dataclass__init__factory__slot_wi__ = __paal_dataclass__spec__.fields[15].default_factory
-        __paal_dataclass__init__factory__use_w__ = __paal_dataclass__spec__.fields[11].default_factory
-        __paal_dataclass__init__factory__used_arr__ = __paal_dataclass__spec__.fields[10].default_factory
-        __paal_dataclass__init__factory__widths_arr__ = __paal_dataclass__spec__.fields[9].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__ew__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__first_slot__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__fn_slot__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__nw__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__tail_mask1__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__tail_mask2__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__factory__all_ops__ = __dc_gen__spec__.fields[17].default_factory
+        __dc_gen__init__factory__blk_jmp__ = __dc_gen__spec__.fields[18].default_factory
+        __dc_gen__init__factory__busy_w__ = __dc_gen__spec__.fields[21].default_factory
+        __dc_gen__init__factory__cold_sites__ = __dc_gen__spec__.fields[6].default_factory
+        __dc_gen__init__factory__colored_w__ = __dc_gen__spec__.fields[19].default_factory
+        __dc_gen__init__factory__idx_arr__ = __dc_gen__spec__.fields[8].default_factory
+        __dc_gen__init__factory__interf_w__ = __dc_gen__spec__.fields[13].default_factory
+        __dc_gen__init__factory__kill_w__ = __dc_gen__spec__.fields[12].default_factory
+        __dc_gen__init__factory__live_w__ = __dc_gen__spec__.fields[14].default_factory
+        __dc_gen__init__factory__loc_arr__ = __dc_gen__spec__.fields[25].default_factory
+        __dc_gen__init__factory__mem__ = __dc_gen__spec__.fields[7].default_factory
+        __dc_gen__init__factory__placed_pos__ = __dc_gen__spec__.fields[20].default_factory
+        __dc_gen__init__factory__pos_bit1__ = __dc_gen__spec__.fields[23].default_factory
+        __dc_gen__init__factory__pos_bit2__ = __dc_gen__spec__.fields[24].default_factory
+        __dc_gen__init__factory__pos_wi__ = __dc_gen__spec__.fields[22].default_factory
+        __dc_gen__init__factory__slot_bit__ = __dc_gen__spec__.fields[16].default_factory
+        __dc_gen__init__factory__slot_wi__ = __dc_gen__spec__.fields[15].default_factory
+        __dc_gen__init__factory__use_w__ = __dc_gen__spec__.fields[11].default_factory
+        __dc_gen__init__factory__used_arr__ = __dc_gen__spec__.fields[10].default_factory
+        __dc_gen__init__factory__widths_arr__ = __dc_gen__spec__.fields[9].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -2673,38 +2673,38 @@ def _process_dataclass__b684b4600b9b7fae4001bda3fb1b296586919e91():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', None, 'replace')
+        __dc_gen__set_cls_attr__(__class__, '__hash__', None, 'replace')
 
         def __init__(
             self,
-            first_slot=__paal_dataclass__init__default__first_slot__,
-            fn_slot=__paal_dataclass__init__default__fn_slot__,
-            nw=__paal_dataclass__init__default__nw__,
-            ew=__paal_dataclass__init__default__ew__,
-            tail_mask1=__paal_dataclass__init__default__tail_mask1__,
-            tail_mask2=__paal_dataclass__init__default__tail_mask2__,
-            cold_sites=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            mem=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            idx_arr=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            widths_arr=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            used_arr=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            use_w=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            kill_w=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            interf_w=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            live_w=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            slot_wi=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            slot_bit=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            all_ops=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            blk_jmp=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            colored_w=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            placed_pos=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            busy_w=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            pos_wi=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            pos_bit1=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            pos_bit2=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            loc_arr=__paal_dataclass__HAS_DEFAULT_FACTORY__,
+            first_slot=__dc_gen__init__default__first_slot__,
+            fn_slot=__dc_gen__init__default__fn_slot__,
+            nw=__dc_gen__init__default__nw__,
+            ew=__dc_gen__init__default__ew__,
+            tail_mask1=__dc_gen__init__default__tail_mask1__,
+            tail_mask2=__dc_gen__init__default__tail_mask2__,
+            cold_sites=__dc_gen__HAS_DEFAULT_FACTORY__,
+            mem=__dc_gen__HAS_DEFAULT_FACTORY__,
+            idx_arr=__dc_gen__HAS_DEFAULT_FACTORY__,
+            widths_arr=__dc_gen__HAS_DEFAULT_FACTORY__,
+            used_arr=__dc_gen__HAS_DEFAULT_FACTORY__,
+            use_w=__dc_gen__HAS_DEFAULT_FACTORY__,
+            kill_w=__dc_gen__HAS_DEFAULT_FACTORY__,
+            interf_w=__dc_gen__HAS_DEFAULT_FACTORY__,
+            live_w=__dc_gen__HAS_DEFAULT_FACTORY__,
+            slot_wi=__dc_gen__HAS_DEFAULT_FACTORY__,
+            slot_bit=__dc_gen__HAS_DEFAULT_FACTORY__,
+            all_ops=__dc_gen__HAS_DEFAULT_FACTORY__,
+            blk_jmp=__dc_gen__HAS_DEFAULT_FACTORY__,
+            colored_w=__dc_gen__HAS_DEFAULT_FACTORY__,
+            placed_pos=__dc_gen__HAS_DEFAULT_FACTORY__,
+            busy_w=__dc_gen__HAS_DEFAULT_FACTORY__,
+            pos_wi=__dc_gen__HAS_DEFAULT_FACTORY__,
+            pos_bit1=__dc_gen__HAS_DEFAULT_FACTORY__,
+            pos_bit2=__dc_gen__HAS_DEFAULT_FACTORY__,
+            loc_arr=__dc_gen__HAS_DEFAULT_FACTORY__,
         ):
             self.first_slot = first_slot
             self.fn_slot = fn_slot
@@ -2712,28 +2712,28 @@ def _process_dataclass__b684b4600b9b7fae4001bda3fb1b296586919e91():
             self.ew = ew
             self.tail_mask1 = tail_mask1
             self.tail_mask2 = tail_mask2
-            self.cold_sites = __paal_dataclass__init__factory__cold_sites__() if cold_sites is __paal_dataclass__HAS_DEFAULT_FACTORY__ else cold_sites
-            self.mem = __paal_dataclass__init__factory__mem__() if mem is __paal_dataclass__HAS_DEFAULT_FACTORY__ else mem
-            self.idx_arr = __paal_dataclass__init__factory__idx_arr__() if idx_arr is __paal_dataclass__HAS_DEFAULT_FACTORY__ else idx_arr
-            self.widths_arr = __paal_dataclass__init__factory__widths_arr__() if widths_arr is __paal_dataclass__HAS_DEFAULT_FACTORY__ else widths_arr
-            self.used_arr = __paal_dataclass__init__factory__used_arr__() if used_arr is __paal_dataclass__HAS_DEFAULT_FACTORY__ else used_arr
-            self.use_w = __paal_dataclass__init__factory__use_w__() if use_w is __paal_dataclass__HAS_DEFAULT_FACTORY__ else use_w
-            self.kill_w = __paal_dataclass__init__factory__kill_w__() if kill_w is __paal_dataclass__HAS_DEFAULT_FACTORY__ else kill_w
-            self.interf_w = __paal_dataclass__init__factory__interf_w__() if interf_w is __paal_dataclass__HAS_DEFAULT_FACTORY__ else interf_w
-            self.live_w = __paal_dataclass__init__factory__live_w__() if live_w is __paal_dataclass__HAS_DEFAULT_FACTORY__ else live_w
-            self.slot_wi = __paal_dataclass__init__factory__slot_wi__() if slot_wi is __paal_dataclass__HAS_DEFAULT_FACTORY__ else slot_wi
-            self.slot_bit = __paal_dataclass__init__factory__slot_bit__() if slot_bit is __paal_dataclass__HAS_DEFAULT_FACTORY__ else slot_bit
-            self.all_ops = __paal_dataclass__init__factory__all_ops__() if all_ops is __paal_dataclass__HAS_DEFAULT_FACTORY__ else all_ops
-            self.blk_jmp = __paal_dataclass__init__factory__blk_jmp__() if blk_jmp is __paal_dataclass__HAS_DEFAULT_FACTORY__ else blk_jmp
-            self.colored_w = __paal_dataclass__init__factory__colored_w__() if colored_w is __paal_dataclass__HAS_DEFAULT_FACTORY__ else colored_w
-            self.placed_pos = __paal_dataclass__init__factory__placed_pos__() if placed_pos is __paal_dataclass__HAS_DEFAULT_FACTORY__ else placed_pos
-            self.busy_w = __paal_dataclass__init__factory__busy_w__() if busy_w is __paal_dataclass__HAS_DEFAULT_FACTORY__ else busy_w
-            self.pos_wi = __paal_dataclass__init__factory__pos_wi__() if pos_wi is __paal_dataclass__HAS_DEFAULT_FACTORY__ else pos_wi
-            self.pos_bit1 = __paal_dataclass__init__factory__pos_bit1__() if pos_bit1 is __paal_dataclass__HAS_DEFAULT_FACTORY__ else pos_bit1
-            self.pos_bit2 = __paal_dataclass__init__factory__pos_bit2__() if pos_bit2 is __paal_dataclass__HAS_DEFAULT_FACTORY__ else pos_bit2
-            self.loc_arr = __paal_dataclass__init__factory__loc_arr__() if loc_arr is __paal_dataclass__HAS_DEFAULT_FACTORY__ else loc_arr
+            self.cold_sites = __dc_gen__init__factory__cold_sites__() if cold_sites is __dc_gen__HAS_DEFAULT_FACTORY__ else cold_sites
+            self.mem = __dc_gen__init__factory__mem__() if mem is __dc_gen__HAS_DEFAULT_FACTORY__ else mem
+            self.idx_arr = __dc_gen__init__factory__idx_arr__() if idx_arr is __dc_gen__HAS_DEFAULT_FACTORY__ else idx_arr
+            self.widths_arr = __dc_gen__init__factory__widths_arr__() if widths_arr is __dc_gen__HAS_DEFAULT_FACTORY__ else widths_arr
+            self.used_arr = __dc_gen__init__factory__used_arr__() if used_arr is __dc_gen__HAS_DEFAULT_FACTORY__ else used_arr
+            self.use_w = __dc_gen__init__factory__use_w__() if use_w is __dc_gen__HAS_DEFAULT_FACTORY__ else use_w
+            self.kill_w = __dc_gen__init__factory__kill_w__() if kill_w is __dc_gen__HAS_DEFAULT_FACTORY__ else kill_w
+            self.interf_w = __dc_gen__init__factory__interf_w__() if interf_w is __dc_gen__HAS_DEFAULT_FACTORY__ else interf_w
+            self.live_w = __dc_gen__init__factory__live_w__() if live_w is __dc_gen__HAS_DEFAULT_FACTORY__ else live_w
+            self.slot_wi = __dc_gen__init__factory__slot_wi__() if slot_wi is __dc_gen__HAS_DEFAULT_FACTORY__ else slot_wi
+            self.slot_bit = __dc_gen__init__factory__slot_bit__() if slot_bit is __dc_gen__HAS_DEFAULT_FACTORY__ else slot_bit
+            self.all_ops = __dc_gen__init__factory__all_ops__() if all_ops is __dc_gen__HAS_DEFAULT_FACTORY__ else all_ops
+            self.blk_jmp = __dc_gen__init__factory__blk_jmp__() if blk_jmp is __dc_gen__HAS_DEFAULT_FACTORY__ else blk_jmp
+            self.colored_w = __dc_gen__init__factory__colored_w__() if colored_w is __dc_gen__HAS_DEFAULT_FACTORY__ else colored_w
+            self.placed_pos = __dc_gen__init__factory__placed_pos__() if placed_pos is __dc_gen__HAS_DEFAULT_FACTORY__ else placed_pos
+            self.busy_w = __dc_gen__init__factory__busy_w__() if busy_w is __dc_gen__HAS_DEFAULT_FACTORY__ else busy_w
+            self.pos_wi = __dc_gen__init__factory__pos_wi__() if pos_wi is __dc_gen__HAS_DEFAULT_FACTORY__ else pos_wi
+            self.pos_bit1 = __dc_gen__init__factory__pos_bit1__() if pos_bit1 is __dc_gen__HAS_DEFAULT_FACTORY__ else pos_bit1
+            self.pos_bit2 = __dc_gen__init__factory__pos_bit2__() if pos_bit2 is __dc_gen__HAS_DEFAULT_FACTORY__ else pos_bit2
+            self.loc_arr = __dc_gen__init__factory__loc_arr__() if loc_arr is __dc_gen__HAS_DEFAULT_FACTORY__ else loc_arr
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -2770,7 +2770,7 @@ def _process_dataclass__b684b4600b9b7fae4001bda3fb1b296586919e91():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -2803,6 +2803,6 @@ def _process_dataclass__b684b4600b9b7fae4001bda3fb1b296586919e91():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass

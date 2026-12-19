@@ -60,7 +60,8 @@ from .constants import _Join
 
 
 if ta.TYPE_CHECKING:
-    from .core import Lifter
+    from .arrays import ArrayTypeInferrer
+    from .context import LiftContext
 
 
 ##
@@ -127,9 +128,10 @@ class _LocalJoinInfo:
 class JoinAndLoopLifter:
     """Loop local-number scanning, CFG edges, phi construction, and inlined-body joins."""
 
-    def __init__(self, lifter: Lifter) -> None:
+    def __init__(self, ctx: LiftContext, arrays: ArrayTypeInferrer) -> None:
         super().__init__()
-        self._lf = lifter
+        self._ctx = ctx
+        self._arrays = arrays
 
     # loop numeric inference
 
@@ -231,13 +233,13 @@ class JoinAndLoopLifter:
 
         if len(code_bytes(code)) > 96:
             return None
+        ctx = self._ctx
         try:
-            dec = decode(code, refuse_instrumented=True)
+            dec = decode(code, refuse_instrumented=not ctx.allow_instrumented)
         except UnsupportedError:
             return None
 
-        lf = self._lf
-        cprof = lf._profiles(code) if lf._profiles is not None else None  # noqa: SLF001
+        cprof = ctx.profiles(code) if ctx.profiles is not None else None
         c_big: ta.Container[int] = getattr(cprof, 'big_ints', ()) if cprof is not None else ()
         c_despec: ta.Container[int] = getattr(cprof, 'despecialized', ()) if cprof is not None else ()
         instrs = sorted(dec.instrs, key=lambda i: i.offset)
@@ -261,11 +263,11 @@ class JoinAndLoopLifter:
     def number_fed(self, store: DecodedInstr) -> Rep | None:
         """What kind of machine number the instruction laid out before a store leaves, going by the profile."""
 
-        lf = self._lf
-        at = lf._at[store.offset]  # noqa: SLF001
+        ctx = self._ctx
+        at = ctx.at[store.offset]
         if at == 0:
             return None
-        prev = lf._ordered[at - 1]  # noqa: SLF001
+        prev = ctx.ordered[at - 1]
         pname = prev.opinfo.name
         if pname == 'LOAD_SMALL_INT':
             return Rep.INT
@@ -274,7 +276,7 @@ class JoinAndLoopLifter:
             return Rep.INT if type(_COMMON_CONSTANTS[prev.oparg]) is int else None
 
         if pname == 'LOAD_CONST':
-            c = lf._code.co_consts[prev.oparg]  # noqa: SLF001
+            c = ctx.code.co_consts[prev.oparg]
             if type(c) is int and -_COMPACT_LIMIT < c < _COMPACT_LIMIT:
                 return Rep.INT
             if type(c) is float:
@@ -282,9 +284,9 @@ class JoinAndLoopLifter:
             return None
 
         if pname == 'UNARY_NEGATIVE':
-            if prev.offset in lf._big_ints:  # noqa: SLF001
+            if prev.offset in ctx.big_ints:
                 return None
-            seen_u = lf._profile.operand_types(prev.offset)  # noqa: SLF001
+            seen_u = ctx.profile.operand_types(prev.offset)
             if seen_u == (int,):
                 return Rep.INT
             if seen_u == (float,):
@@ -292,9 +294,9 @@ class JoinAndLoopLifter:
             return None
 
         if pname == 'LOAD_ATTR' and not (prev.oparg & 1):
-            recv = lf._profile.read(Receivers, prev.offset)  # noqa: SLF001
+            recv = ctx.profile.read(Receivers, prev.offset)
             if recv is not None and recv.one is not None:
-                attr_name = sys.intern(lf._code.co_names[prev.oparg >> 1])  # noqa: SLF001
+                attr_name = sys.intern(ctx.code.co_names[prev.oparg >> 1])
                 pm = _rt.plan_member_attr(recv.one, attr_name)
                 if pm is not None:
                     mkind = pm[2]
@@ -308,34 +310,34 @@ class JoinAndLoopLifter:
             return None
 
         if pname == 'CALL':
-            bplan = lf._calls._plans.builtin.get(prev.offset)  # noqa: SLF001
+            bplan = ctx.call_plans.builtin.get(prev.offset)
             if bplan is not None and bplan.kind == 'len':
                 return Rep.INT
-            cal = lf._profile.read(Callees, prev.offset)  # noqa: SLF001
+            cal = ctx.profile.read(Callees, prev.offset)
             if cal is not None and cal.kind == 'function' and cal.code is not None:
                 return self.code_returns_rep(cal.code)
             return None
 
         if pname != 'BINARY_OP':
             return None
-        if prev.offset in lf._big_ints or lf._profile.operand_big_int(prev.offset):  # noqa: SLF001
+        if prev.offset in ctx.big_ints or ctx.profile.operand_big_int(prev.offset):
             return None
 
         if prev.oparg == SUBSCR:
-            seen = lf._profile.operand_types(prev.offset)  # noqa: SLF001
+            seen = ctx.profile.operand_types(prev.offset)
             if seen is not None and len(seen) == 2 and seen[0] is _array.array and seen[1] is int:
-                return Rep.INT if lf.array_elem_kind(prev) is int else Rep.FLOAT
+                return Rep.INT if self._arrays.array_elem_kind(prev) is int else Rep.FLOAT
             return None
 
         op = _ARITH.get(prev.oparg)
         if op is None:
             if _INT_ONLY_OPS.get(prev.oparg) is not None:
-                seen = lf._profile.operand_types(prev.offset)  # noqa: SLF001
+                seen = ctx.profile.operand_types(prev.offset)
                 if seen is not None and len(seen) == 2 and seen[0] is int and seen[1] is int:
                     return Rep.INT
             return None
 
-        seen = lf._profile.operand_types(prev.offset)  # noqa: SLF001
+        seen = ctx.profile.operand_types(prev.offset)
         if seen is None or len(seen) != 2:
             return None
 
@@ -344,7 +346,7 @@ class JoinAndLoopLifter:
                 return Rep.FLOAT
             return Rep.INT if op in _INT_ARITH else None
 
-        nums = lf._profile.operand_numbers(prev.offset)  # noqa: SLF001
+        nums = ctx.profile.operand_numbers(prev.offset)
         if (
                 nums is not None and
                 len(nums) == 2 and
@@ -357,16 +359,16 @@ class JoinAndLoopLifter:
         return None
 
     def _is_unprofiled_int_recurrence(self, idx: int, at_i: int, prev_ins: DecodedInstr) -> bool:
-        lf = self._lf
+        ctx = self._ctx
         if (
                 prev_ins.opinfo.name != 'BINARY_OP' or
-                prev_ins.offset in lf._big_ints or  # noqa: SLF001
-                lf._profile.operand_big_int(prev_ins.offset) or  # noqa: SLF001
+                prev_ins.offset in ctx.big_ints or
+                ctx.profile.operand_big_int(prev_ins.offset) or
                 at_i < 3
         ):
             return False
 
-        ot_seen = lf._profile.read(OperandTypes, prev_ins.offset)  # noqa: SLF001
+        ot_seen = ctx.profile.read(OperandTypes, prev_ins.offset)
         if not (
                 ot_seen is None or
                 (
@@ -377,14 +379,14 @@ class JoinAndLoopLifter:
         ):
             return False
 
-        prev2 = lf._ordered[at_i - 2]  # noqa: SLF001
-        prev3 = lf._ordered[at_i - 3]  # noqa: SLF001
+        prev2 = ctx.ordered[at_i - 2]
+        prev3 = ctx.ordered[at_i - 3]
         rhs_int = (
             prev2.opinfo.name == 'LOAD_SMALL_INT' or
             (
                 prev2.opinfo.name == 'LOAD_CONST' and
-                type(lf._code.co_consts[prev2.oparg]) is int and  # noqa: SLF001
-                -_COMPACT_LIMIT < lf._code.co_consts[prev2.oparg] < _COMPACT_LIMIT  # noqa: SLF001
+                type(ctx.code.co_consts[prev2.oparg]) is int and
+                -_COMPACT_LIMIT < ctx.code.co_consts[prev2.oparg] < _COMPACT_LIMIT
             )
         )
         lhs_same = (
@@ -401,7 +403,7 @@ class JoinAndLoopLifter:
         )
 
     def _analyze_loop_body(self, header: str, body: set[str]) -> None:
-        lf = self._lf
+        ctx = self._ctx
         found: dict[int, Rep | None] = {}
         arith_fed: set[int] = set()
         conflicts: set[int] = set()
@@ -428,19 +430,16 @@ class JoinAndLoopLifter:
                 if is_arith:
                     arith_fed.add(index)
             else:
-                # Unknown store (e.g. `pos, esc = parse_escape(...)`): keep a `BINARY_OP` / `UNARY_NEGATIVE`
-                # numeric loop counter unboxed (`_number_of` unboxes the cold incoming edge once); otherwise
-                # leave `None` so constant-only mixed stores don't over-speculate.
                 found.setdefault(index, None)
 
         for label in body:
-            for instr in lf._by_label[label].instrs:  # noqa: SLF001
+            for instr in ctx.by_label[label].instrs:
                 name = instr.opinfo.name
                 if name in _STORES:
                     idx = _STORES[name](instr.oparg)
                     fed = self.number_fed(instr)
-                    at_i = lf._at[instr.offset]  # noqa: SLF001
-                    prev_ins = lf._ordered[at_i - 1] if at_i > 0 else None  # noqa: SLF001
+                    at_i = ctx.at[instr.offset]
+                    prev_ins = ctx.ordered[at_i - 1] if at_i > 0 else None
                     prev_name = prev_ins.opinfo.name if prev_ins is not None else ''
                     if fed is None and prev_ins is not None and self._is_unprofiled_int_recurrence(idx, at_i, prev_ins):
                         fed = Rep.INT
@@ -454,41 +453,35 @@ class JoinAndLoopLifter:
                     if name == 'STORE_FAST_STORE_FAST':
                         idx2 = instr.oparg & 15
                         seen_unknown.add(idx2)
-                        note(idx2, None)  # (the second value down: nothing is read off for it)
+                        note(idx2, None)
 
                 elif name in _SLOT_WRITERS:
                     note_conflict(instr.oparg)
 
                 elif name in _LOCAL_WRITERS:
-                    for index in range(lf._nlocalsplus):  # noqa: SLF001
+                    for index in range(ctx.nlocalsplus):
                         note_conflict(index)
 
-        # Drop speculative unboxing for locals that had unknown stores unless actively fed by arithmetic
-        # (or when speculation is off).
         for idx in seen_unknown:
-            if not lf._speculates or idx not in arith_fed:  # noqa: SLF001
+            if not ctx.speculates or idx not in arith_fed:
                 found[idx] = None
 
-        if lf._observed or any(  # noqa: SLF001
-                lf._by_label[label].instrs[-1].opinfo.control == 'yield' or  # noqa: SLF001
-                label in lf._handlers or  # noqa: SLF001
-                label in lf._landing_entries or  # noqa: SLF001
-                any(lbl == label for lbl, _, _ in lf._landings.values())  # noqa: SLF001
+        if ctx.observed or any(
+                ctx.by_label[label].instrs[-1].opinfo.control == 'yield' or
+                label in ctx.handlers or
+                label in ctx.landing_entries or
+                any(lbl == label for lbl, _, _ in ctx.landings.values())
                 for label in body
         ):
-            # The loop is left and come back into - a generator's, at a yield; any, at a handler. Its first
-            # block is no longer the one way in, and what was known before the loop is not known where it is
-            # come back into. No local is taken to be on the way back what it was on the way in: each is a
-            # phi, or read from the frame.
-            lf._loop_reentered.add(header)  # noqa: SLF001
-            for index in range(lf._nlocalsplus):  # noqa: SLF001
+            ctx.loop_reentered.add(header)
+            for index in range(ctx.nlocalsplus):
                 found.setdefault(index, None)
 
-        if lf._by_label[header].instrs[0].offset in lf._despecialized:  # noqa: SLF001
-            found = dict.fromkeys(found)  # (stored to in the loop, and that is all that is said of each)
-        lf._loops[header] = found  # noqa: SLF001
-        lf._loop_unprofiled_ints[header] = unprof_int  # noqa: SLF001
-        lf._loop_members[header] = frozenset(body)  # noqa: SLF001
+        if ctx.by_label[header].instrs[0].offset in ctx.despecialized:
+            found = dict.fromkeys(found)
+        ctx.loops[header] = found
+        ctx.loop_unprofiled_ints[header] = unprof_int
+        ctx.loop_members[header] = frozenset(body)
 
     def scan_loops(self, order: list[DecodedBlock]) -> None:
         """
@@ -496,16 +489,16 @@ class JoinAndLoopLifter:
         source without passing through that block.
         """
 
-        lf = self._lf
+        ctx = self._ctx
         position = {b.label: at for at, b in enumerate(order)}
         preds: dict[str, list[str]] = {}
         for b in order:
-            for s in lf._control.ways(b):  # noqa: SLF001
+            for s in ctx.block_ways(b):
                 preds.setdefault(s, []).append(b.label)
 
         members: dict[str, set[str]] = {}
         for b in order:
-            for s in lf._control.ways(b):  # noqa: SLF001
+            for s in ctx.block_ways(b):
                 if position[s] > position[b.label]:
                     continue
                 body = members.setdefault(s, {s})
@@ -520,8 +513,8 @@ class JoinAndLoopLifter:
         for header, body in members.items():
             self._analyze_loop_body(header, body)
 
-        lf._loop_number_locals = frozenset(  # noqa: SLF001
-            index for found in lf._loops.values() for index, rep in found.items() if rep is not None  # noqa: SLF001
+        ctx.loop_number_locals = frozenset(
+            index for found in ctx.loops.values() for index, rep in found.items() if rep is not None
         )
 
     # inlined-body meet
@@ -533,8 +526,8 @@ class JoinAndLoopLifter:
         there.
         """
 
-        lf = self._lf
-        ar = lf._arena  # noqa: SLF001
+        ctx = self._ctx
+        ar = ctx.arena
         first = ends[0][1]
         mask = 0
         for _, s in ends:
@@ -562,7 +555,7 @@ class JoinAndLoopLifter:
 
             for end, s in ends:
                 if is_pending(s.locals[index]):
-                    lf._materialize_local(index, block=end, state=s)  # noqa: SLF001
+                    ctx.materialize_local(index, block=end, state=s)
 
             st.locals.append(None)
             st.needs_frame_guard_mask &= ~(1 << index)
@@ -583,8 +576,8 @@ class JoinAndLoopLifter:
             st: State,
             depth: int,
     ) -> None:
-        lf = self._lf
-        ar = lf._arena  # noqa: SLF001
+        ctx = self._ctx
+        ar = ctx.arena
         entries = [s.stack[depth] for _, s in ends]
         head = entries[0]
         if all(e.value is head.value and e.owned == head.owned and e.local == head.local for e in entries):
@@ -600,23 +593,23 @@ class JoinAndLoopLifter:
                     for e in entries
                 )
         ):
-            st.stack.append(Entry(lf._emit(ar.alloc(  # noqa: SLF001
+            st.stack.append(Entry(ctx.emit_at(ar.alloc(
                 Const, obj=head.value.obj, type=head.value.type,
             ), block=block)))
             return
 
         if isinstance(head.value, Null) and all(isinstance(e.value, Null) and e.local is None for e in entries):
-            st.stack.append(Entry(lf._emit(ar.alloc(Null), block=block)))  # noqa: SLF001
+            st.stack.append(Entry(ctx.emit_at(ar.alloc(Null), block=block)))
             return
 
         reps = {e.value.rep for e in entries}
-        phi = ta.cast(Phi, lf._graph.add(ar.alloc(Phi, rep=Rep.REF)))  # noqa: SLF001
+        phi = ta.cast(Phi, ctx.graph.add(ar.alloc(Phi, rep=Rep.REF)))
         if len(reps) == 1 and head.value.rep is not Rep.REF and all(e.local is None for e in entries):
             phi.rep = head.value.rep
             phi.incoming = [e.value for e in entries]
             st.stack.append(Entry(phi))
         else:
-            phi.incoming = [lf._owned(e, block=end, state=s) for (end, s), e in zip(ends, entries)]  # noqa: SLF001
+            phi.incoming = [ctx.owned(e, block=end, state=s) for (end, s), e in zip(ends, entries)]
             st.stack.append(Entry(phi, owned=True))
 
         kinds = {v.type for v in phi.incoming}
@@ -651,25 +644,25 @@ class JoinAndLoopLifter:
         done to them to be the phis' is done there.
         """
 
-        lf = self._lf
-        target = lf._blocks[label]  # noqa: SLF001
-        if lf._preds[label] == 1:  # noqa: SLF001
-            lf._entry_states[label] = state  # noqa: SLF001
+        ctx = self._ctx
+        target = ctx.blocks[label]
+        if ctx.preds[label] == 1:
+            ctx.entry_states[label] = state
             target.preds = [source]
             return target
 
-        join = lf._joins.setdefault(label, _Join())  # noqa: SLF001
+        join = ctx.joins.setdefault(label, _Join())
         if two_way:
-            edge = lf._graph.new_block('edge')  # noqa: SLF001
+            edge = ctx.graph.new_block('edge')
             edge.preds = [source]
             edge.loop = source.loop
-            edge.term = lf._arena.alloc(Jump, target=target)  # noqa: SLF001
+            edge.term = ctx.arena.alloc(Jump, target=target)
         else:
             edge = source
 
         arrival = _Arrival(edge, state.copy())
         join.arrivals.append(arrival)
-        if join.opened:  # a back edge: the block is lifted, its phis are waiting for this
+        if join.opened:
             self.feed(label, join, arrival)
         return edge if two_way else target
 
@@ -680,8 +673,8 @@ class JoinAndLoopLifter:
         interpreter enters the block instead.
         """
 
-        lf = self._lf
-        ar = lf._arena  # noqa: SLF001
+        ctx = self._ctx
+        ar = ctx.arena
         st, blk = arrival.state, arrival.block
         cur = st.locals[index]
         if isinstance(cur, Value) and cur.rep is rep and index not in st.live:
@@ -689,13 +682,13 @@ class JoinAndLoopLifter:
 
         if is_pending(cur):
             flagged = index in st.live
-            cur = lf._materialize_local(index, block=blk, state=st)  # noqa: SLF001
+            cur = ctx.materialize_local(index, block=blk, state=st)
             if flagged:
-                cur = None  # (what the slot holds, if anything)
+                cur = None
 
         maybe_null = not isinstance(cur, Value)
         if not isinstance(cur, Value):
-            cur = st.locals[index] = lf._emit(ar.alloc(LoadLocal, index=index), block=blk)  # noqa: SLF001
+            cur = st.locals[index] = ctx.emit_at(ar.alloc(LoadLocal, index=index), block=blk)
         twins = st.ints if rep is Rep.INT else st.floats
         twin = twins.get(cur)
         if twin is not None:
@@ -707,13 +700,13 @@ class JoinAndLoopLifter:
                 type(cur.obj) is int and
                 -_COMPACT_LIMIT < cur.obj < _COMPACT_LIMIT
         ):
-            twin = lf._emit(ar.alloc(ConstInt, value=cur.obj), block=blk)  # noqa: SLF001
+            twin = ctx.emit_at(ar.alloc(ConstInt, value=cur.obj), block=blk)
         elif rep is Rep.FLOAT and isinstance(cur, Const) and type(cur.obj) is float:
-            twin = lf._emit(ar.alloc(ConstFloat, obj=cur.obj), block=blk)  # noqa: SLF001
+            twin = ctx.emit_at(ar.alloc(ConstFloat, obj=cur.obj), block=blk)
         else:
             unbox = UnboxInt if rep is Rep.INT else UnboxFloat
-            twin = lf._emit(  # noqa: SLF001
-                unbox(args=[cur], state=lf._frame_state(first, st), maybe_null=maybe_null),  # noqa: SLF001
+            twin = ctx.emit_at(
+                unbox(args=[cur], state=ctx.frame_state_at(first, st), maybe_null=maybe_null),
                 block=blk,
             )
 
@@ -721,16 +714,15 @@ class JoinAndLoopLifter:
         return twin
 
     def feed(self, label: str, join: _Join, arrival: _Arrival) -> None:
-        lf = self._lf
-        ar = lf._arena  # noqa: SLF001
-        target = lf._blocks[label]  # noqa: SLF001
-        first = lf._by_label[label].instrs[0]  # noqa: SLF001
+        ctx = self._ctx
+        ar = ctx.arena
+        target = ctx.blocks[label]
+        first = ctx.by_label[label].instrs[0]
         st, blk = arrival.state, arrival.block
         target.preds.append(blk)
         for at, phi in enumerate(join.stack_phis):
             if phi is not None and phi.rep is Rep.REF:
-                # one phi for the entry, whoever brings it: an object, the stack's own
-                st.stack[at] = Entry(lf._owned(st.stack[at], block=blk, state=st), owned=True)  # noqa: SLF001
+                st.stack[at] = Entry(ctx.owned(st.stack[at], block=blk, state=st), owned=True)
 
         for phi, entry in zip(join.stack_phis, st.stack):
             if phi is not None:
@@ -739,14 +731,10 @@ class JoinAndLoopLifter:
         incoming: dict[int, Value] = {}
         flags: dict[int, Value] = {}
 
-        # Locals the block was lifted taking to be what they were on the way in - nothing in the loop stores to
-        # them - which this way round has forgotten, or read again: Python ran on it, and nothing was asked then
-        # (`_forget_locals`). Asked here, once for the trip: with no frame object, nothing wrote them, and each is
-        # in its slot what the block takes it to be.
         reread = {
             index
             for index, want in enumerate(join.entry_locals)
-            if lf._rereads and  # noqa: SLF001
+            if ctx.rereads and
             index not in join.local_phis and
             (
                 (isinstance(want, (Value, Unbound)) and st.locals[index] is None) or
@@ -760,7 +748,7 @@ class JoinAndLoopLifter:
         }
         if reread or st.needs_frame_guard_mask:
             st.needs_frame_guard_mask = 0
-            lf._guard_frame(first, block=blk, state=st)  # noqa: SLF001
+            ctx.guard_frame(first, block=blk, state=st)
 
         for index, want in enumerate(join.entry_locals):
             local_phi = join.local_phis.get(index)
@@ -772,41 +760,37 @@ class JoinAndLoopLifter:
                     incoming[index] = self.number_of(index, rep, arrival, first)
 
                 elif cur is None or isinstance(cur, (Unbound, Safe)):
-                    # no value this way in, or one the slot has: the number means nothing, and the flag says so
-                    incoming[index] = lf._emit(  # noqa: SLF001
+                    incoming[index] = ctx.emit_at(
                         ar.alloc(ConstInt, value=0) if rep is Rep.INT else ar.alloc(ConstFloat, obj=_ZERO),
                         block=blk,
                     )
-                    flags[index] = lf._emit(ar.alloc(ConstBool, value=False), block=blk)  # noqa: SLF001
+                    flags[index] = ctx.emit_at(ar.alloc(ConstBool, value=False), block=blk)
 
                 elif isinstance(cur, Value) and cur.rep is rep:
                     incoming[index] = cur
-                    flags[index] = st.live.get(index) or lf.emit_at(ar.alloc(ConstBool, value=True), block=blk)
+                    flags[index] = st.live.get(index) or ctx.emit_at(ar.alloc(ConstBool, value=True), block=blk)
 
                 else:
                     incoming[index] = self.number_of(index, rep, arrival, first)
-                    flags[index] = lf._emit(ar.alloc(ConstBool, value=True), block=blk)  # noqa: SLF001
+                    flags[index] = ctx.emit_at(ar.alloc(ConstBool, value=True), block=blk)
 
             elif isinstance(want, Safe):
                 if is_pending(cur):
-                    lf._materialize_local(index, block=blk, state=st)  # noqa: SLF001
+                    ctx.materialize_local(index, block=blk, state=st)
                 elif not st.droppable(cur):
-                    # the loop stored something not known to be a number: asked, here
-                    asked = lf._loops.get(label, {}).get(index)  # noqa: SLF001
+                    asked = ctx.loops.get(label, {}).get(index)
                     if asked is None:
                         raise HirUnsupportedError('join', f'local {index} into {label}')
                     self.number_of(index, asked, arrival, first)
 
             elif local_phi is not None:
                 if is_pending(cur):
-                    cur = lf._materialize_local(index, block=blk, state=st)  # noqa: SLF001
+                    cur = ctx.materialize_local(index, block=blk, state=st)
                 if not isinstance(cur, Value):
-                    cur = lf._emit(ar.alloc(LoadLocal, index=index), block=blk)  # noqa: SLF001
+                    cur = ctx.emit_at(ar.alloc(LoadLocal, index=index), block=blk)
                 incoming[index] = cur
 
             elif isinstance(want, Value):
-                # the block has the local as one value whichever way it is entered: what this edge brings is that
-                # value still (its object made, perhaps) - the loop, by `_loops`, stores nothing to it
                 if (
                         isinstance(cur, Value) and
                         cur is not want and
@@ -817,7 +801,7 @@ class JoinAndLoopLifter:
                     raise HirUnsupportedError('join', f'local {index} into {label} is {cur.name}, was {want.name}')
 
             elif is_pending(cur):
-                lf._materialize_local(index, block=blk, state=st)  # noqa: SLF001
+                ctx.materialize_local(index, block=blk, state=st)
 
         for index, local_phi in join.local_phis.items():
             local_phi.incoming.append(incoming[index])
@@ -901,11 +885,10 @@ class JoinAndLoopLifter:
             pred_cands: list[int],
             stack_borrowed: set[int],
     ) -> set[int]:
-        lf = self._lf
-        # Find which locals are actually read anywhere in the loop body so dead setup locals spill first.
+        ctx = self._ctx
         loop_reads: set[int] = set()
-        for lbl in lf._loop_members.get(label, ()):  # noqa: SLF001
-            for ins in lf._by_label[lbl].instrs:  # noqa: SLF001
+        for lbl in ctx.loop_members.get(label, ()):
+            for ins in ctx.by_label[lbl].instrs:
                 nm = ins.opinfo.name
                 if nm in ('LOAD_FAST', 'LOAD_FAST_BORROW', 'LOAD_FAST_CHECK', 'LOAD_FAST_AND_CLEAR'):
                     loop_reads.add(ins.oparg)
@@ -915,8 +898,6 @@ class JoinAndLoopLifter:
                 elif nm == 'STORE_FAST_LOAD_FAST':
                     loop_reads.add(ins.oparg & 0xF)
 
-        # Reserve budget for: (1) stack-borrowed invariant pending locals, (2) loop-stored numbers,
-        # (3) invariant pending locals read inside the loop, (4) remaining invariant pending locals.
         pinned_inv = [i for i in inv_pending if i in stack_borrowed]
         free_inv_used = [i for i in inv_pending if i not in stack_borrowed and i in loop_reads]
         free_inv_dead = [i for i in inv_pending if i not in stack_borrowed and i not in loop_reads]
@@ -932,10 +913,10 @@ class JoinAndLoopLifter:
     def open_join(self, block: DecodedBlock) -> State:
         """The state a block where several edges meet is entered with: phis, fed by the edges recorded so far."""
 
-        lf = self._lf
-        join = lf._joins[block.label]  # noqa: SLF001
-        target = lf._blocks[block.label]  # noqa: SLF001
-        looping = block.label in lf._loops  # noqa: SLF001
+        ctx = self._ctx
+        join = ctx.joins[block.label]
+        target = ctx.blocks[block.label]
+        looping = block.label in ctx.loops
         if not looping and len(join.arrivals) == 1:
             a = join.arrivals[0]
             target.preds = [a.block]
@@ -943,14 +924,13 @@ class JoinAndLoopLifter:
             return a.state.copy()
 
         first = join.arrivals[0].state
-        stores = lf._loops.get(block.label, {}) if looping else {}  # noqa: SLF001
-        unprof_ints = lf._loop_unprofiled_ints.get(block.label, ()) if looping else ()  # noqa: SLF001
+        stores = ctx.loops.get(block.label, {}) if looping else {}
+        unprof_ints = ctx.loop_unprofiled_ints.get(block.label, ()) if looping else ()
         st = State(
             [],
             [],
             {k: v for k, v in first.ints.items() if all(a.state.ints.get(k) is v for a in join.arrivals)},
             {k: v for k, v in first.floats.items() if all(a.state.floats.get(k) is v for a in join.arrivals)},
-            # (where a loop comes back: only IMMUTABLE_TYPES survive, since nothing can change them)
             {
                 k: v for k, v in first.types.items()
                 if (v.cls in IMMUTABLE_TYPES if looping else True) and
@@ -959,21 +939,15 @@ class JoinAndLoopLifter:
         )
 
         def phi_of(rep: Rep) -> Phi:
-            phi = ta.cast(Phi, lf._graph.add(lf._arena.alloc(Phi, rep=rep)))  # noqa: SLF001
+            phi = ta.cast(Phi, ctx.graph.add(ctx.arena.alloc(Phi, rep=rep)))
             target.phis.append(phi)
-            lf._phi_home[phi] = block.label  # noqa: SLF001
+            ctx.phi_home[phi] = block.label
             return phi
 
         for depth in range(len(first.stack)):
-            # a machine number every way in brings as one stays one (not where a loop comes back: what it brings is
-            # not known yet, nor a borrow of a pending local: the local's object is one thing); anything else meets
-            # as an owned object
             entries = [a.state.stack[depth] for a in join.arrivals]
             same = entries[0].value
             if not looping and isinstance(same, (Const, Null)) and all(e.value is same for e in entries):
-                # One constant, whichever way in: it stays that. `f(a if c else b)` - the callable and the nothing
-                # beside it lie on the stack across the branch, and a call that finds a phi where its callable is
-                # can be nothing but the general call.
                 join.stack_phis.append(None)
                 st.stack.append(dc.replace(entries[0]))
                 continue
@@ -984,9 +958,6 @@ class JoinAndLoopLifter:
             join.stack_phis.append(phi)
             st.stack.append(Entry(phi, owned=phi.rep is Rep.REF))
 
-        # Classify locals before assigning the `_MAX_NUMBER_LOCALS` budget so loops prioritize locals actually
-        # modified inside the loop over dead/invariant pending locals from earlier in the function (which are
-        # materialized once on the loop entry edge via `feed` when the budget is exceeded).
         n_locals = len(first.locals)
         local_infos: list[_LocalJoinInfo] = []
         pred_cands: list[int] = []
@@ -1010,20 +981,19 @@ class JoinAndLoopLifter:
         spill_inv: set[int] = set()
         if (
                 looping and
-                lf._inline is None and  # noqa: SLF001
+                ctx.inline is None and
                 len(pred_cands) + len(inv_pending) + len(merge_pending) > _MAX_NUMBER_LOCALS
         ):
             spill_inv = self._select_loop_spills(block.label, inv_pending, pred_cands, stack_borrowed)
 
-        numbers = 0  # the locals that are machine numbers in the block, so far (_MAX_NUMBER_LOCALS)
+        numbers = 0
         for index, info in enumerate(local_infos):
             local: Local
             if info.same_local:
                 if index in spill_inv:
-                    # Materialized once on entry edge by `feed` so loop-modified locals keep unboxed slots.
                     local = None
                 else:
-                    local = info.vals[0]  # (where a loop comes back: nothing in the loop stores to it)
+                    local = info.vals[0]
                     if info.lives[0] is not None:
                         st.live[index] = info.lives[0]
 
@@ -1034,11 +1004,9 @@ class JoinAndLoopLifter:
 
             elif (
                     not looping and
-                    lf._rereads and  # noqa: SLF001
+                    ctx.rereads and
                     all(isinstance(v, LoadLocal) and v.index == index for v in info.vals)
             ):
-                # (each way in read the slot again, after Python ran on it: the slot is what the block has - a
-                # phi of the readings would carry each to the meeting for a use that may not come)
                 local = None
 
             elif info.predicted is not None and (info.bound or info.droppable) and numbers < _MAX_NUMBER_LOCALS:

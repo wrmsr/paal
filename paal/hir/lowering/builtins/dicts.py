@@ -453,7 +453,14 @@ def _dict_pop(e: Emitter, op: DictPop) -> MirValue | None:
     key_v = op.args[1]
     kh = const_key_hash(e, key_v)
     val = call_keyed_helper(
-        e, 'll_dict_pop_pure', e.obj(op.args[0]), key_v, e.obj(key_v), op.key_type, extra_args=[(Ty.L, def_arg)], kh=kh,
+        e,
+        'll_dict_pop_pure',
+        e.obj(op.args[0]),
+        key_v,
+        e.obj(key_v),
+        op.key_type,
+        extra_args=[(Ty.L, def_arg)],
+        kh=kh,
     )
     e.must(e.b.cmp('cnel', val, 0, ty=Ty.W), check.not_none(op.state))
     return e.b.sr_steal(val)
@@ -512,7 +519,7 @@ def _build_dict(e: Emitter, op: BuildDict) -> MirValue | None:
     for i, arg in enumerate(op.args):
         b.store(b.sr_borrow(e.val(arg)), b.add(e.scratch, 8 * i), ty=Ty.L)
     made = check.not_none(b.call(
-        e.helper('paal_build_map'), [(Ty.L, e.scratch), (Ty.W, MirConst(n_pairs))], ty=Ty.L,
+        e.helper('ll_build_map'), [(Ty.L, e.scratch), (Ty.W, MirConst(n_pairs))], ty=Ty.L,
     ))
     for arg, is_owned in zip(op.args, op.owned, strict=True):
         if is_owned:

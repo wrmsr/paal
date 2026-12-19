@@ -53,7 +53,7 @@ def _compile_mir(fn, arch: str, monkeypatch: pytest.MonkeyPatch, *, comments: bo
         name=sym_name(code, made.tier.kind),
         notes=bytecode_notes(code) if comments else None,
         header=(
-            f'paal {made.tier.kind} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({arch})'
+            f'jit {made.tier.kind} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({arch})'
         ) if comments else None,
         site_plans=made.site_plans,
     )
@@ -104,14 +104,14 @@ def test_the_il_and_asm_are_annotated(monkeypatch: pytest.MonkeyPatch) -> None:
         for _ in range(60):
             ns['leaf'](1)
         bench._wait(work, kind='hir', arg=[1, 2, 3])  # noqa: SLF001
-        assert sym_name(work.__code__, 'hir') == 'paal_hir_work__notes_demo_L3'
+        assert sym_name(work.__code__, 'hir') == 'jit_hir_work__notes_demo_L3'
         for arch, marker in (('amd64', '#'), ('arm64', '//')):
             mir = _compile_mir(work, arch, monkeypatch, comments=True)
             il = render_function(mir)
-            assert il.startswith('function l $paal_hir_work__notes_demo_L3(')
-            assert f'# paal hir work  /somewhere/notes_demo.py:3  ({arch})' in il
+            assert il.startswith('function l $jit_hir_work__notes_demo_L3(')
+            assert f'# jit hir work  /somewhere/notes_demo.py:3  ({arch})' in il
             assert 'FOR_ITER' in il
-            assert '\t# paal_' in il
+            assert ('\t# ll_' in il) or ('\t# rt_' in il) or ('\t# hir_' in il)
             asm = qbe_to_asm(il, arch, comments=True)
-            assert f'\t{marker} paal hir work' in asm
-            assert 'paal hir work' not in qbe_to_asm(il, arch)
+            assert f'\t{marker} jit hir work' in asm
+            assert 'jit hir work' not in qbe_to_asm(il, arch)

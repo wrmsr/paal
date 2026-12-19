@@ -22,13 +22,16 @@ from ..tracking import NotInlinedError
 from ..tracking import State
 from ..tracking import fixed_type
 from .common import CMETHOD_TYPE_ADDR
+from .common import LiftInstrFn
 from .common import copy_inline
 from .common import rollback_split
 from .common import save_split_state
 
 
 if ta.TYPE_CHECKING:
-    from ..lifter import Lifter
+    from ..calls import CallRules
+    from ..lifter.context import LiftContext
+    from ..lifter.joins import JoinAndLoopLifter
 
 
 ##
@@ -55,11 +58,14 @@ def is_dispatchable_callable(fn: object, *, kw: bool = False) -> bool:
 
 
 def call_polymorphic(
-        lf: Lifter,
+        lf: LiftContext,
+        joins: JoinAndLoopLifter,
+        calls: CallRules,
         instr: DecodedInstr,
         *,
-        call_fn: ta.Callable[[DecodedInstr], bool],
-        call_kw_fn: ta.Callable[[DecodedInstr], bool],
+        call_fn: ta.Callable[[DecodedInstr, LiftInstrFn], bool],
+        call_kw_fn: ta.Callable[[DecodedInstr, LiftInstrFn], bool],
+        lift_instr: LiftInstrFn,
         kw: bool = False,
 ) -> bool:
     """
@@ -101,8 +107,8 @@ def call_polymorphic(
         lf.pin(target)
         st.stack[-n_in] = Entry(lf.emit_at(lf.arena.alloc(Const, obj=target, type=fixed_type(target))))
         if kw:
-            return call_kw_fn(instr) or lf.calls.call_kw(instr)
-        return lf.calls.builtin(instr) or call_fn(instr) or lf.calls.call(instr)
+            return call_kw_fn(instr, lift_instr) or calls.call_kw(instr)
+        return calls.builtin(instr, lift_instr) or call_fn(instr, lift_instr) or calls.call(instr, lift_instr)
 
     if len(unique_fns) < 2 or not any(is_dispatchable_callable(fn, kw=kw) for fn in unique_fns):
         return False
@@ -128,16 +134,17 @@ def call_polymorphic(
                     arm_st.types[matches[0][0]] = matches[0][1]
 
             if kw:
-                return call_kw_fn(instr) or lf.calls.call_kw(instr)
-            return lf.calls.builtin(instr) or call_fn(instr) or lf.calls.call(instr)
+                return call_kw_fn(instr, lift_instr) or calls.call_kw(instr)
+            return calls.builtin(instr, lift_instr) or call_fn(instr, lift_instr) or calls.call(instr, lift_instr)
 
         arms.append((make_cond if i < last_i else None, run_arm, f'call poly {i + 1}'))
 
-    return split_polymorphic(lf, arms, join_note='call poly join')
+    return split_polymorphic(lf, joins, arms, join_note='call poly join')
 
 
 def _finish_split_join(
-        lf: Lifter,
+        lf: LiftContext,
+        joins: JoinAndLoopLifter,
         start: Block,
         base_inline: Inline | None,
         ends: list[tuple[Block, State, Inline | None]],
@@ -148,7 +155,7 @@ def _finish_split_join(
     lf.cur = join_blk
     if base_inline is None:
         lf.inline = None
-        lf.state = lf.meet(join_blk, [(b, s) for b, s, _ in ends])
+        lf.state = joins.meet(join_blk, [(b, s) for b, s, _ in ends])
     else:
         lf.state, lf.inline = meet_inline(
             lf,
@@ -158,7 +165,8 @@ def _finish_split_join(
 
 
 def split_polymorphic(
-        lf: Lifter,
+        lf: LiftContext,
+        joins: JoinAndLoopLifter,
         arms: ta.Sequence[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]],
         *,
         join_note: str = 'poly join',
@@ -206,14 +214,15 @@ def split_polymorphic(
         if any(len(s.stack) != depth for _, s, _ in ends):
             return rollback_split(lf, snap)
 
-        _finish_split_join(lf, start, base_inline, ends, join_note)
+        _finish_split_join(lf, joins, start, base_inline, ends, join_note)
         return True
     except (NotInlinedError, HirUnsupportedError):
         return rollback_split(lf, snap)
 
 
 def split_conjunction(
-        lf: Lifter,
+        lf: LiftContext,
+        joins: JoinAndLoopLifter,
         make_conds: ta.Sequence[ta.Callable[[], Value]],
         arm_all_true: ta.Callable[[], bool],
         arm_otherwise: ta.Callable[[], bool],
@@ -268,7 +277,7 @@ def split_conjunction(
         if len(ends[0][1].stack) != len(ends[1][1].stack):
             return rollback_split(lf, snap)
 
-        _finish_split_join(lf, start, base_inline, ends, join_note)
+        _finish_split_join(lf, joins, start, base_inline, ends, join_note)
         return True
     except (NotInlinedError, HirUnsupportedError):
         return rollback_split(lf, snap)
@@ -278,7 +287,7 @@ def split_conjunction(
 
 
 def _meet_inline_deferred(
-        lf: Lifter,
+        lf: LiftContext,
         block: Block,
         ends: ta.Sequence[tuple[Block, State, Inline]],
         ctx: Inline,
@@ -299,7 +308,7 @@ def _meet_inline_deferred(
 
 
 def _meet_inline_locals(
-        lf: Lifter,
+        lf: LiftContext,
         block: Block,
         ends: ta.Sequence[tuple[Block, State, Inline]],
         st: State,
@@ -355,7 +364,7 @@ def _meet_inline_locals(
 
 
 def _meet_inline_stack(
-        lf: Lifter,
+        lf: LiftContext,
         block: Block,
         ends: ta.Sequence[tuple[Block, State, Inline]],
         st: State,
@@ -410,7 +419,7 @@ def _meet_inline_stack(
 
 
 def meet_inline(
-        lf: Lifter,
+        lf: LiftContext,
         block: Block,
         ends: ta.Sequence[tuple[Block, State, Inline]],
 ) -> tuple[State, Inline]:

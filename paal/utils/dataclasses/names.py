@@ -10,7 +10,7 @@ import typing as ta
 ##
 # Single centralized prefix for all non-stdlib attributes and generated identifiers.
 
-IDENT_PREFIX = '__paal_dataclass__'
+IDENT_PREFIX = '__dc_gen__'
 
 
 ##

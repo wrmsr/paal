@@ -1,7 +1,7 @@
 """
 Pure-Python MIR intrinsics for `isinstance`, `issubclass`, `owner.__class__`, and the ABC / `_SpecialGenericAlias` /
-plain-class inline caches (`paal_load_class`, `paal_isinstance`, `paal_isinstance_remembered`, `paal_issubclass`,
-`paal_issubclass_remembered`, `paal_isinstance_site4`, `ll_isinstance_abc_site`).
+plain-class inline caches (`ll_load_class`, `ll_isinstance`, `ll_isinstance_remembered`, `ll_issubclass`,
+`ll_issubclass_remembered`, `ll_isinstance_site4`, `ll_isinstance_abc_site`).
 
 Cache tables live in module-pinned ctypes buffers owned directly by Python; `paal/_rt/helpers.cc` retains only the
 one-time `paal_abc_setup` / `paal_sga_setup` handshake populating `PaalAbcSgaState`.
@@ -274,7 +274,7 @@ def _ll_sga_unwrap(item: ptr) -> ptr:
             slot: ptr = values + DICTVALUES_VALUES_OFF + origin_idx * 8
             origin: ptr = atomic_load_ptr_acquire(slot)
             if origin != NULL:
-                got: ptr = rt.paal_try_incref_compare_strong(slot, origin, item)
+                got: ptr = rt.rt_try_incref_compare_strong(slot, origin, item)
                 if got != NULL:
                     if _is_type_obj(got):
                         return got
@@ -294,7 +294,7 @@ def _ll_sga_unwrap(item: ptr) -> ptr:
     dict_raw: ptr = atomic_load_ptr_acquire(dict_slot)
     if dict_raw == NULL:
         return NULL
-    dict_obj: ptr = rt.paal_try_incref_compare_strong(dict_slot, dict_raw, item)
+    dict_obj: ptr = rt.rt_try_incref_compare_strong(dict_slot, dict_raw, item)
     if dict_obj == NULL:
         return NULL
     if PyObj(dict_obj).ob_type != ptr(DICT_TYPE_ADDR):
@@ -420,7 +420,7 @@ def _ll_abc_instance(inst: ptr, cls: ptr) -> i32:
 
 # cpy: Objects/typeobject.c:object_get_class, Objects/object.c:PyObject_GenericGetAttr
 @mir_fn
-def paal_load_class(owner: ptr) -> ptr:
+def ll_load_class(owner: ptr) -> ptr:
     tp: ptr = PyObj(owner).ob_type
     if _plain_class_cached(tp):
         cpy.Py_IncRef(tp)
@@ -435,7 +435,7 @@ def paal_load_class(owner: ptr) -> ptr:
 # cpy: Objects/abstract.c:PyObject_IsInstance, Objects/abstract.c:object_recursive_isinstance
 # cpy: Objects/typeobject.c:PyType_IsSubtype
 @mir_fn
-def paal_isinstance(inst: ptr, cls: ptr) -> i32:
+def ll_isinstance(inst: ptr, cls: ptr) -> i32:
     tp: ptr = PyObj(inst).ob_type
     if PyObj(cls).ob_type == ptr(TUPLE_TYPE_ADDR):
         tup = PyTuple(cls)
@@ -518,7 +518,7 @@ def paal_isinstance(inst: ptr, cls: ptr) -> i32:
 # cpy: Objects/abstract.c:PyObject_IsInstance, Modules/_abc.c:_abc__abc_instancecheck_impl
 # cpy: Objects/typeobject.c:PyType_IsSubtype
 @mir_fn
-def paal_isinstance_remembered(inst: ptr, cls: ptr) -> i32:
+def ll_isinstance_remembered(inst: ptr, cls: ptr) -> i32:
     tp: ptr = PyObj(inst).ob_type
     one_slot: ptr = stack_alloc(8)
     store_ptr(one_slot, 0, cls)
@@ -577,7 +577,7 @@ def paal_isinstance_remembered(inst: ptr, cls: ptr) -> i32:
 # cpy: Objects/abstract.c:PyObject_IsSubclass, Modules/_abc.c:_abc__abc_subclasscheck_impl
 # cpy: Objects/typeobject.c:PyType_IsSubtype
 @mir_fn
-def paal_issubclass_remembered(derived: ptr, cls: ptr) -> i32:
+def ll_issubclass_remembered(derived: ptr, cls: ptr) -> i32:
     if not _is_type_obj(derived):
         return -1
     one_slot: ptr = stack_alloc(8)
@@ -628,7 +628,7 @@ def paal_issubclass_remembered(derived: ptr, cls: ptr) -> i32:
 # cpy: Objects/abstract.c:PyObject_IsSubclass, Objects/abstract.c:abstract_issubclass
 # cpy: Objects/typeobject.c:PyType_IsSubtype
 @mir_fn
-def paal_issubclass(derived: ptr, cls: ptr) -> i32:
+def ll_issubclass(derived: ptr, cls: ptr) -> i32:
     is_tp: bool_ = _is_type_obj(derived)
     unwrapped: ptr = stub_call(_ll_sga_unwrap, cls) if is_tp else NULL
     target: ptr = unwrapped if unwrapped != NULL else cls
@@ -671,7 +671,7 @@ def paal_issubclass(derived: ptr, cls: ptr) -> i32:
 # cpy: Objects/abstract.c:PyObject_IsInstance, Objects/typeobject.c:PyType_IsSubtype
 # cpy: Include/cpython/object.h:PyTypeObject
 @mir_fn
-def paal_isinstance_pair_cache(inst: ptr, cls: ptr) -> i32:
+def ll_isinstance_pair_cache(inst: ptr, cls: ptr) -> i32:
     """
     Cold miss path for single non-leaf plain-class `isinstance(inst, cls)`: validates and caches
     `(tp_version_tag << 32) | cls_version_tag` into the lock-free 1024-entry `INST_YES`/`INST_NO` tables.
@@ -689,7 +689,7 @@ def paal_isinstance_pair_cache(inst: ptr, cls: ptr) -> i32:
             cpy.PyUnstable_Type_AssignVersionTag(cls)
             cv = PyType(cls).tp_version_tag
 
-    known: i32 = stub_call(paal_isinstance_remembered, inst, cls)
+    known: i32 = stub_call(ll_isinstance_remembered, inst, cls)
     if known < 0 or PyObj(cls).ob_type != ptr(TYPE_TYPE_ADDR) or tv == u32(0) or cv == u32(0):
         return known
 
@@ -707,10 +707,10 @@ def paal_isinstance_pair_cache(inst: ptr, cls: ptr) -> i32:
 # cpy: Objects/abstract.c:PyObject_IsInstance, Objects/typeobject.c:PyType_IsSubtype
 # cpy: Include/object.h:_object
 @mir_fn
-def paal_isinstance_site4(inst: ptr, cls: ptr, words: ptr) -> i32:
+def ll_isinstance_site4(inst: ptr, cls: ptr, words: ptr) -> i32:
     tp: ptr = PyObj(inst).ob_type
     version: u32 = PyType(tp).tp_version_tag
-    known: i32 = stub_call(paal_isinstance_remembered, inst, cls)
+    known: i32 = stub_call(ll_isinstance_remembered, inst, cls)
     if known < 0 or version == u32(0):
         return known
 
@@ -744,7 +744,7 @@ def ll_isinstance_abc_site(inst: ptr, cls: ptr, words: ptr, counter: ptr) -> i32
     tok0: u64 = atomic_load_u64_acquire(counter) if counter != NULL else u64(0)
     tp: ptr = PyObj(inst).ob_type
     version: u32 = PyType(tp).tp_version_tag
-    known: i32 = stub_call(paal_isinstance_remembered, inst, cls)
+    known: i32 = stub_call(ll_isinstance_remembered, inst, cls)
     if (
             known < 0
             or version == u32(0)
@@ -781,13 +781,13 @@ def ll_type_name(cls: ptr, qualname: i32) -> ptr:
 
 def register(reg: StubRegistry) -> None:
     for fn in (
-            paal_load_class,
-            paal_isinstance,
-            paal_isinstance_remembered,
-            paal_issubclass,
-            paal_issubclass_remembered,
-            paal_isinstance_pair_cache,
-            paal_isinstance_site4,
+            ll_load_class,
+            ll_isinstance,
+            ll_isinstance_remembered,
+            ll_issubclass,
+            ll_issubclass_remembered,
+            ll_isinstance_pair_cache,
+            ll_isinstance_site4,
             ll_isinstance_abc_site,
             ll_type_name,
     ):

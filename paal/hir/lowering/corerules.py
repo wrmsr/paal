@@ -80,6 +80,7 @@ from ..matching import CompiledMatcher
 from ..matching import RuleBuilder
 from ..matching import RuleSet
 from ..matching import define_matcher
+from .context import RefillSpec
 from .entries import layout as entry_layout
 from .mirlowering import _FLOAT
 from .mirlowering import _FLOAT_COMPARES
@@ -91,7 +92,6 @@ from .mirlowering import _TYPE
 from .mirlowering import _WATCHED_WORD
 from .mirlowering import _ZERO_FLOAT
 from .mirlowering import Lowerer
-from .mirlowering import _Refill
 from .rules import RULES
 from .rules import SKIP_OUT
 from .rules import LowerResult
@@ -109,7 +109,7 @@ _locals = RuleBuilder[Lowerer, LowerResult](name='lower_locals')
 
 @_locals.on(group='locals')
 def _lower_load_local(lo: Lowerer, op: LoadLocal) -> LowerResult:
-    fl = lo._fl  # noqa: SLF001
+    fl = lo.frameless
     if fl is not None:
         if fl.is_unboxed_load(op):
             return fl.arg_params[op.index]
@@ -119,16 +119,16 @@ def _lower_load_local(lo: Lowerer, op: LoadLocal) -> LowerResult:
 
 @_locals.on(group='locals')
 def _lower_load_stack(lo: Lowerer, op: LoadStack) -> LowerResult:
-    slot = lo._nlp + op.depth  # noqa: SLF001
+    slot = lo.nlp + op.depth
     out = lo.b.load(lo.stack_slot(op.depth), ty=Ty.L)
-    if lo._fl is None:  # noqa: SLF001
+    if lo.frameless is None:
         lo.held[slot] = StackEntry(op, True)
     return out
 
 
 @_locals.on(group='locals')
 def _lower_store_local(lo: Lowerer, op: StoreLocal) -> LowerResult | None:
-    lo._store_local(op)  # noqa: SLF001
+    lo.emit_store_local(op)
     return None
 
 
@@ -143,12 +143,12 @@ def _lower_swap_local(lo: Lowerer, op: SwapLocal) -> LowerResult:
 @_locals.on(group='locals')
 def _lower_materialize_local(lo: Lowerer, op: MaterializeLocal) -> LowerResult | None:
     if is_virtual_composite(op.args[0]):
-        return lo._materialize_vr(  # noqa: SLF001
+        return lo.materialize_vr(
             op.index,
             op.args[0],
             lo.val(op.args[1]) if len(op.args) > 1 else None,
         )
-    return lo._materialize(  # noqa: SLF001
+    return lo.materialize_local(
         op.index,
         lo.val(op.args[0]),
         check.not_none(op.args[0].rep),
@@ -206,7 +206,7 @@ def _lower_close(lo: Lowerer, op: Close) -> LowerResult | None:
 
 @_refs.on(group='refs')
 def _lower_release(lo: Lowerer, op: Release) -> LowerResult | None:
-    lo._release(op, leave=lo._forced_leave)  # noqa: SLF001
+    lo.emit_release(op, leave=lo.forced_leave)
     return None
 
 
@@ -218,20 +218,20 @@ _box = RuleBuilder[Lowerer, LowerResult](name='lower_box')
 
 @_box.on(group='box')
 def _lower_unbox_int(lo: Lowerer, op: UnboxInt) -> LowerResult:
-    fl = lo._fl  # noqa: SLF001
+    fl = lo.frameless
     if fl is not None and fl.is_unboxed_load(op.args[0]):
         return fl.arg_params[op.args[0].index]
-    return lo._unbox_int(op)  # noqa: SLF001
+    return lo.unbox_int(op)
 
 
 @_box.on(group='box')
 def _lower_unbox_float(lo: Lowerer, op: UnboxFloat) -> LowerResult:
     state = check.not_none(op.state)
     miss = lo.leave(state)
-    lo._present(op, miss)  # noqa: SLF001
+    lo.present(op, miss)
     obj = lo.obj(op.args[0])
-    rec_miss = lo._miss_leave(state, op.args[0], obj, miss)  # noqa: SLF001
-    lo._guard_type(obj, _FLOAT['float_type_addr'], rec_miss)  # noqa: SLF001
+    rec_miss = lo.miss_leave(state, op.args[0], obj, miss)
+    lo.guard_type(obj, _FLOAT['float_type_addr'], rec_miss)
     return lo.b.load(lo.b.add(obj, _FLOAT['fval_offset']), ty=Ty.D)
 
 
@@ -275,7 +275,7 @@ def _lower_int_to_float(lo: Lowerer, op: IntToFloat) -> LowerResult:
             b.jmp(lo.leave(check.not_none(op.state)))
             b.block(lo.cont())
         fobj = float(arg.value)
-        lo._graph.pins.append(fobj)  # noqa: SLF001
+        lo.graph.pins.append(fobj)
         return b.load(id(fobj) + _FLOAT['fval_offset'], ty=Ty.D)
     val = lo.val(arg)
     if op.exact:
@@ -321,14 +321,14 @@ _arith = RuleBuilder[Lowerer, LowerResult](name='lower_arith')
 
 @_arith.on(group='arith')
 def _lower_int_binary(lo: Lowerer, op: IntBinary) -> LowerResult:
-    return lo._int_binary(op)  # noqa: SLF001
+    return lo.emit_int_binary(op)
 
 
 @_arith.on(group='arith')
 def _lower_float_binary(lo: Lowerer, op: FloatBinary) -> LowerResult:
     miss = lo.leave(check.not_none(op.state)) if op.op in ('div', 'pow') else ''
     const_r = op.args[1].obj if isinstance(op.args[1], ConstFloat) else None
-    return lo._float_binary(op.op, lo.val(op.args[0]), lo.val(op.args[1]), miss, const_right=const_r)  # noqa: SLF001
+    return lo.emit_float_binary(op.op, lo.val(op.args[0]), lo.val(op.args[1]), miss, const_right=const_r)
 
 
 @_arith.on(group='arith')
@@ -408,7 +408,7 @@ _guards = RuleBuilder[Lowerer, LowerResult](name='lower_guards')
 
 @_guards.on(group='guards')
 def _lower_guard_type(lo: Lowerer, op: GuardType) -> LowerResult | None:
-    fl = lo._fl  # noqa: SLF001
+    fl = lo.frameless
     if fl is not None and op.cls is int and fl.is_unboxed_load(op.args[0]):
         return SKIP_OUT
 
@@ -424,10 +424,10 @@ def _lower_guard_type(lo: Lowerer, op: GuardType) -> LowerResult | None:
     tp = b.load(b.add(obj, _TYPE['ob_type_offset']), ty=Ty.L)
     state = check.not_none(op.state)
     if op.cls in IMMUTABLE_TYPES or (op.cls.__flags__ & _IMMUTABLETYPE) or lo.is_watched(op):
-        lo._must_recording(b.cmp('ceql', tp, id(op.cls), ty=Ty.W), op.args[0], obj, state)  # noqa: SLF001
+        lo.must_recording(b.cmp('ceql', tp, id(op.cls), ty=Ty.W), op.args[0], obj, state)
     else:
         version = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
-        lo._must_recording(b.cmp('ceqw', version, op.version, ty=Ty.W), op.args[0], obj, state)  # noqa: SLF001
+        lo.must_recording(b.cmp('ceqw', version, op.version, ty=Ty.W), op.args[0], obj, state)
     return None
 
 
@@ -464,13 +464,13 @@ def _lower_guard_unshadowed(lo: Lowerer, op: GuardUnshadowed) -> LowerResult | N
 
 @_guards.on(group='guards')
 def _lower_load_field(lo: Lowerer, op: LoadField) -> LowerResult:
-    return lo._load_field(op)  # noqa: SLF001
+    return lo.emit_load_field(op)
 
 
 @_guards.on(group='guards')
 def _lower_guard_is(lo: Lowerer, op: GuardIs) -> LowerResult | None:
     obj = lo.obj(op.args[0])
-    lo._must_recording(  # noqa: SLF001
+    lo.must_recording(
         lo.b.cmp('ceql', obj, id(op.obj), ty=Ty.W), op.args[0], obj, check.not_none(op.state))
     return None
 
@@ -480,12 +480,12 @@ def _lower_guard_global(lo: Lowerer, op: GuardGlobal) -> LowerResult | None:
     if lo.is_watched(op):
         return SKIP_OUT
     b = lo.b
-    cell = lo._body_cell[op]  # noqa: SLF001
+    cell = lo.body_cell[op]
     word = b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L, op='ldarl')
     same = lo.cont()
-    miss = lo._leave(  # noqa: SLF001
+    miss = lo.leave(
         check.not_none(op.state),
-        _Refill(id(op.globals), id(op.builtins), id(op.global_name), cell),
+        RefillSpec(id(op.globals), id(op.builtins), id(op.global_name), cell),
     )
     b.jnz(b.cmp('ceql', b.and_(word, -4), id(op.obj), ty=Ty.W), same, miss)
     b.block(same)
@@ -494,7 +494,7 @@ def _lower_guard_global(lo: Lowerer, op: GuardGlobal) -> LowerResult | None:
 
 @_guards.on(group='guards')
 def _lower_read_global(lo: Lowerer, op: ReadGlobal) -> LowerResult:
-    return lo._read_global(op)  # noqa: SLF001
+    return lo.emit_read_global(op)
 
 
 @_guards.on(group='guards')
@@ -502,7 +502,7 @@ def _lower_guard_function(lo: Lowerer, op: GuardFunction) -> LowerResult | None:
     b = lo.b
     state = check.not_none(op.state)
     if lo.is_watched(op):
-        if op in lo._skip_mon_ops:  # noqa: SLF001
+        if op in lo.skip_mon_ops:
             return SKIP_OUT
 
         lay = entry_layout()
@@ -511,7 +511,7 @@ def _lower_guard_function(lo: Lowerer, op: GuardFunction) -> LowerResult | None:
             vc_ok, vc_ours = lo.cont(), lo.cont(cold=True)
             b.jnz(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), vc_ok, vc_ours)
             b.block(vc_ours, cold=True)
-            lo.must(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W), state)
+            lo.must(b.cmp('ceql', vectorcall, lay.function_rt_vectorcall_addr, ty=Ty.W), state)
             b.jmp(vc_ok)
             b.block(vc_ok)
         else:
@@ -546,7 +546,7 @@ def _lower_guard_function(lo: Lowerer, op: GuardFunction) -> LowerResult | None:
             id(op.kwdefaults) if op.kwdefaults is not None else 0, ty=Ty.W), state)
         vectorcall = b.load(b.copy(func_at + lay.function_vectorcall_offset), ty=Ty.L, atomic='relaxed')
         ours, made_with = lo.cont(), lo.cont()
-        b.jnz(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W), ours, made_with)
+        b.jnz(b.cmp('ceql', vectorcall, lay.function_rt_vectorcall_addr, ty=Ty.W), ours, made_with)
         b.block(made_with)
         lo.must(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), state)
         b.jmp(ours)
@@ -567,7 +567,7 @@ def _lower_guard_function(lo: Lowerer, op: GuardFunction) -> LowerResult | None:
 
 @_guards.on(group='guards')
 def _lower_guard_no_frame_object(lo: Lowerer, op: GuardNoFrameObject) -> LowerResult | None:
-    if lo._fl is None:  # noqa: SLF001
+    if lo.frameless is None:
         b = lo.b
         frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
         none = lo.cont()
@@ -585,9 +585,9 @@ _iters = RuleBuilder[Lowerer, LowerResult](name='lower_iters')
 @_iters.on(group='iters')
 def _lower_resumed(lo: Lowerer, op: Resumed) -> LowerResult:
     b = lo.b
-    if lo._fl is not None:  # noqa: SLF001
+    if lo.frameless is not None:
         return b.sr_null()
-    out = b.sr_steal(b.load(check.not_none(lo._resumed_home), ty=Ty.L))  # noqa: SLF001
+    out = b.sr_steal(b.load(check.not_none(lo.resumed_home), ty=Ty.L))
     if op.observed:
         lo.left(op.depth, op, out)
     return out
@@ -605,22 +605,22 @@ def _lower_get_iter(lo: Lowerer, op: GetIter) -> LowerResult:
 
 @_iters.on(group='iters')
 def _lower_iter_item(lo: Lowerer, op: IterItem) -> LowerResult:
-    return lo.b.load(check.not_none(lo._iter_home), ty=Ty.L)  # noqa: SLF001
+    return lo.b.load(check.not_none(lo.iter_home), ty=Ty.L)
 
 
 @_iters.on(group='iters')
 def _lower_enum_idx(lo: Lowerer, op: EnumIdx) -> LowerResult:
-    return lo.b.load(check.not_none(lo._enum_idx_home), ty=Ty.L)  # noqa: SLF001
+    return lo.b.load(check.not_none(lo.viter.enum_idx_home), ty=Ty.L)
 
 
 @_iters.on(group='iters')
 def _lower_dict_iter_val(lo: Lowerer, op: DictIterVal) -> LowerResult:
-    return lo.b.load(check.not_none(lo._dict_val_home), ty=Ty.L)  # noqa: SLF001
+    return lo.b.load(check.not_none(lo.viter.dict_val_home), ty=Ty.L)
 
 
 @_iters.on(group='iters')
 def _lower_range_idx(lo: Lowerer, op: RangeIdx) -> LowerResult:
-    return lo.b.load(check.not_none(lo._range_idx_home), ty=Ty.L)  # noqa: SLF001
+    return lo.b.load(check.not_none(lo.viter.range_idx_home), ty=Ty.L)
 
 
 _virtuals = RuleBuilder[Lowerer, LowerResult](name='lower_virtuals')
@@ -644,9 +644,9 @@ def _lower_virtual_noop(
 @_virtuals.on(group='virtuals')
 def _lower_virtual_seq_iter(lo: Lowerer, op: VirtualSeqIter) -> LowerResult:
     b = lo.b
-    vidx = lo._viter_idx[op]  # noqa: SLF001
+    vidx = lo.viter.idx[op]
     if op.sliced:
-        vend = lo._viter_end[op]  # noqa: SLF001
+        vend = lo.viter.end[op]
         sz = b.load(b.add(lo.obj(op.args[0]), _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
 
         if op.none_mask & 1:
@@ -707,20 +707,20 @@ def _lower_virtual_seq_iter(lo: Lowerer, op: VirtualSeqIter) -> LowerResult:
 
 @_virtuals.on(group='virtuals')
 def _lower_virtual_enum_iter(lo: Lowerer, op: VirtualEnumIter) -> LowerResult:
-    lo.b.store(MirConst(0), lo._viter_idx[op], ty=Ty.L)  # noqa: SLF001
+    lo.b.store(MirConst(0), lo.viter.idx[op], ty=Ty.L)
     return lo.val(op.args[0])
 
 
 @_virtuals.on(group='virtuals')
 def _lower_virtual_tuple_iter(lo: Lowerer, op: VirtualTupleIter) -> LowerResult:
     init_idx = len(op.args) - 1 if op.reverse else 0
-    lo.b.store(MirConst(init_idx), lo._viter_idx[op], ty=Ty.L)  # noqa: SLF001
+    lo.b.store(MirConst(init_idx), lo.viter.idx[op], ty=Ty.L)
     return lo.const(None)
 
 
 @_virtuals.on(group='virtuals')
 def _lower_virtual_range_iter(lo: Lowerer, op: VirtualRangeIter) -> LowerResult:
-    return lo._virtual_range_iter(op)  # noqa: SLF001
+    return lo.emit_virtual_range_iter(op)
 
 
 @_virtuals.on(group='virtuals')
@@ -728,9 +728,9 @@ def _lower_virtual_dict_iter(lo: Lowerer, op: VirtualDictIter) -> LowerResult:
     b = lo.b
     d_obj = lo.obj(op.args[0])
     used = b.load(b.add(d_obj, _OBJ.dict_used_offset), ty=Ty.L)
-    b.store(MirConst(0), lo._vdict_pos[op], ty=Ty.L)  # noqa: SLF001
-    b.store(used, lo._vdict_used[op], ty=Ty.L)  # noqa: SLF001
-    b.store(used, lo._vdict_rem[op], ty=Ty.L)  # noqa: SLF001
+    b.store(MirConst(0), lo.viter.dict_pos[op], ty=Ty.L)
+    b.store(used, lo.viter.dict_used[op], ty=Ty.L)
+    b.store(used, lo.viter.dict_rem[op], ty=Ty.L)
     return SKIP_OUT
 
 
@@ -739,9 +739,9 @@ def _lower_virtual_set_iter(lo: Lowerer, op: VirtualSetIter) -> LowerResult:
     b = lo.b
     s_obj = lo.obj(op.args[0])
     used = b.load(b.add(s_obj, _OBJ.set_used_offset), ty=Ty.L)
-    b.store(MirConst(0), lo._vset_pos[op], ty=Ty.L)  # noqa: SLF001
-    b.store(used, lo._vset_used[op], ty=Ty.L)  # noqa: SLF001
-    b.store(used, lo._vset_rem[op], ty=Ty.L)  # noqa: SLF001
+    b.store(MirConst(0), lo.viter.set_pos[op], ty=Ty.L)
+    b.store(used, lo.viter.set_used[op], ty=Ty.L)
+    b.store(used, lo.viter.set_rem[op], ty=Ty.L)
     return SKIP_OUT
 
 
@@ -753,7 +753,7 @@ _generic = RuleBuilder[Lowerer, LowerResult](name='lower_generic')
 
 @_generic.on(group='generic')
 def _lower_generic(lo: Lowerer, op: Generic) -> LowerResult | None:
-    return lo._generic(op)  # noqa: SLF001
+    return lo.emit_generic(op)
 
 
 # Public composable RuleSets & cached lock-free dispatch table

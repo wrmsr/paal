@@ -1,7 +1,7 @@
 // Compact bytecode mini-VM for cold HIR deopt, resuming, release, and frameless exits (docs/114).
 //
 // Invoked from QBE's generic `O.coldmap` (`coldexit` / `coldmap`) shared trampolines as:
-//     uint64_t paal_hir_deopt_vm(const void *table_ptr, const uint8_t *fp, const uint64_t *reg_save, uint32_t site_id)
+//     uint64_t hir_deopt_vm(const void *table_ptr, const uint8_t *fp, const uint64_t *reg_save, uint32_t site_id)
 //
 // All pointer-bearing constants live exclusively in `consts[]` at the front of the flat table buffer; `sites[]`,
 // `locs[]`, and `code[]` contain only indices and immediates so Vault artifacts can serialize them verbatim and
@@ -1432,7 +1432,7 @@ hir_deopt_vm(
 
     Py_FatalError("paal: deopt VM fell off end of bytecode without OP_RETURN");
 }
-RT_HELPER("paal_hir_deopt_vm", hir_deopt_vm);
+RT_HELPER("hir_deopt_vm", hir_deopt_vm);
 
 
 }  // namespace rt

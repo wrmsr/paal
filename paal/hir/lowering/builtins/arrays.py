@@ -692,7 +692,7 @@ def _array_double_item_buf(
     fval = b.load(b.add(buf, b.shl(idx, 3)), ty=Ty.D)
     b.jmp(done)
     b.block(slow, cold=True)
-    sval = _emit_slow_get_scalar(e, 'paal_array_get_double', arr, idx, state, Ty.D, check_type=op.check_type)
+    sval = _emit_slow_get_scalar(e, 'll_array_get_double', arr, idx, state, Ty.D, check_type=op.check_type)
     slow_blk = check.not_none(b.cur_block).label
     b.jmp(done)
     b.block(done)
@@ -740,7 +740,7 @@ def _array_double_item(e: Emitter, op: ArrayDoubleItem) -> MirValue | None:
         b.block(fail_unlock, cold=True)
         _emit_array_release_inline(e, arr, did_lock, slow, cold=True)
         b.block(slow, cold=True)
-        sval = _emit_slow_get_scalar(e, 'paal_array_get_double', arr, idx, state, Ty.D)
+        sval = _emit_slow_get_scalar(e, 'll_array_get_double', arr, idx, state, Ty.D)
         slow_blk = check.not_none(b.cur_block).label
         b.jmp(done)
         b.block(done)
@@ -748,7 +748,7 @@ def _array_double_item(e: Emitter, op: ArrayDoubleItem) -> MirValue | None:
         b.emit(MirPhi(out, Ty.D, ((ok_done, fval), (slow_blk, sval))))
         return out
 
-    return _emit_slow_get_scalar(e, 'paal_array_get_double', arr, idx, state, Ty.D)
+    return _emit_slow_get_scalar(e, 'll_array_get_double', arr, idx, state, Ty.D)
 
 
 @lowers(StoreArrayDouble)
@@ -794,7 +794,7 @@ def _store_array_double(e: Emitter, op: StoreArrayDouble) -> MirValue | None:
         b.store(val, b.add(buf, b.shl(idx, 3)), ty=Ty.D)
         b.jmp(done)
         b.block(slow, cold=True)
-        _emit_slow_set_scalar(e, 'paal_array_set_double', arr, idx, val, Ty.D, state, check_type=op.check_type)
+        _emit_slow_set_scalar(e, 'll_array_set_double', arr, idx, val, Ty.D, state, check_type=op.check_type)
         b.jmp(done)
         b.block(done)
         return None
@@ -817,12 +817,12 @@ def _store_array_double(e: Emitter, op: StoreArrayDouble) -> MirValue | None:
         b.block(fail_unlock, cold=True)
         _emit_array_release_inline(e, arr, did_lock, slow, cold=True)
         b.block(slow, cold=True)
-        _emit_slow_set_scalar(e, 'paal_array_set_double', arr, idx, val, Ty.D, state)
+        _emit_slow_set_scalar(e, 'll_array_set_double', arr, idx, val, Ty.D, state)
         b.jmp(done)
         b.block(done)
         return None
 
-    _emit_slow_set_scalar(e, 'paal_array_set_double', arr, idx, val, Ty.D, state)
+    _emit_slow_set_scalar(e, 'll_array_set_double', arr, idx, val, Ty.D, state)
     return None
 
 
@@ -882,7 +882,7 @@ def _array_int_item_buf(
         b.block(fast)
         ival = _emit_load_int_elem(e, buf, idx, fmt, done, slow)
         b.block(slow, cold=True)
-        sval = _emit_slow_get_scalar(e, 'paal_array_get_int', arr, idx, state, Ty.L, check_type=op.check_type)
+        sval = _emit_slow_get_scalar(e, 'll_array_get_int', arr, idx, state, Ty.L, check_type=op.check_type)
         slow_blk = check.not_none(b.cur_block).label
         b.jmp(done)
         b.block(done)
@@ -912,7 +912,7 @@ def _array_int_item_buf(
         ival_u8 = _emit_load_int_elem(e, b.and_(buf, -4), idx, 'B', done, slow)
 
         b.block(slow, cold=True)
-        sval = _emit_slow_get_scalar(e, 'paal_array_get_int', arr, idx, state, Ty.L, check_type=op.check_type)
+        sval = _emit_slow_get_scalar(e, 'll_array_get_int', arr, idx, state, Ty.L, check_type=op.check_type)
         slow_blk = check.not_none(b.cur_block).label
         b.jmp(done)
         b.block(done)
@@ -929,7 +929,7 @@ def _array_int_item_buf(
     b.block(fast)
     ival = _emit_load_int_elem(e, buf, idx, 'i', done, slow)
     b.block(slow, cold=True)
-    sval = _emit_slow_get_scalar(e, 'paal_array_get_int', arr, idx, state, Ty.L, check_type=op.check_type)
+    sval = _emit_slow_get_scalar(e, 'll_array_get_int', arr, idx, state, Ty.L, check_type=op.check_type)
     slow_blk = check.not_none(b.cur_block).label
     b.jmp(done)
     b.block(done)
@@ -966,7 +966,7 @@ def _array_int_item_inline(
         b.block(fail_unlock, cold=True)
         _emit_array_release_inline(e, arr, did_lock, slow, cold=True)
         b.block(slow, cold=True)
-        sval = _emit_slow_get_scalar(e, 'paal_array_get_int', arr, idx, state, Ty.L)
+        sval = _emit_slow_get_scalar(e, 'll_array_get_int', arr, idx, state, Ty.L)
         slow_blk = check.not_none(b.cur_block).label
         b.jmp(done)
         b.block(done)
@@ -1008,7 +1008,7 @@ def _array_int_item_inline(
     b.block(fail_unlock, cold=True)
     _emit_array_release_inline(e, arr, did_lock, slow, cold=True)
     b.block(slow, cold=True)
-    sval = _emit_slow_get_scalar(e, 'paal_array_get_int', arr, idx, state, Ty.L)
+    sval = _emit_slow_get_scalar(e, 'll_array_get_int', arr, idx, state, Ty.L)
     slow_blk = check.not_none(b.cur_block).label
     b.jmp(done)
     b.block(done)
@@ -1043,7 +1043,7 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
     if ARR.valid and ARR.sizeof_c_int == 4:
         return _array_int_item_inline(e, arr, idx, fmt, state)
 
-    return _emit_slow_get_scalar(e, 'paal_array_get_int', arr, idx, state, Ty.L)
+    return _emit_slow_get_scalar(e, 'll_array_get_int', arr, idx, state, Ty.L)
 
 
 ##
@@ -1118,7 +1118,7 @@ def _store_array_int_buf(
         _emit_store_int_elem(e, buf, idx, val, fmt)
         b.jmp(done)
         b.block(slow, cold=True)
-        _emit_slow_set_scalar(e, 'paal_array_set_int', arr, idx, val, Ty.L, state, check_type=op.check_type)
+        _emit_slow_set_scalar(e, 'll_array_set_int', arr, idx, val, Ty.L, state, check_type=op.check_type)
         b.jmp(done)
         b.block(done)
         return
@@ -1166,7 +1166,7 @@ def _store_array_int_buf(
         b.jmp(done)
 
         b.block(slow, cold=True)
-        _emit_slow_set_scalar(e, 'paal_array_set_int', arr, idx, val, Ty.L, state, check_type=op.check_type)
+        _emit_slow_set_scalar(e, 'll_array_set_int', arr, idx, val, Ty.L, state, check_type=op.check_type)
         b.jmp(done)
         b.block(done)
         return
@@ -1179,7 +1179,7 @@ def _store_array_int_buf(
     _emit_store_int_elem(e, buf, idx, val, 'i')
     b.jmp(done)
     b.block(slow, cold=True)
-    _emit_slow_set_scalar(e, 'paal_array_set_int', arr, idx, val, Ty.L, state, check_type=op.check_type)
+    _emit_slow_set_scalar(e, 'll_array_set_int', arr, idx, val, Ty.L, state, check_type=op.check_type)
     b.jmp(done)
     b.block(done)
 
@@ -1221,7 +1221,7 @@ def _store_array_int_inline(
         b.block(fail_unlock, cold=True)
         _emit_array_release_inline(e, arr, did_lock, slow, cold=True)
         b.block(slow, cold=True)
-        _emit_slow_set_scalar(e, 'paal_array_set_int', arr, idx, val, Ty.L, state)
+        _emit_slow_set_scalar(e, 'll_array_set_int', arr, idx, val, Ty.L, state)
         b.jmp(done)
         b.block(done)
         return
@@ -1276,7 +1276,7 @@ def _store_array_int_inline(
     b.block(fail_unlock, cold=True)
     _emit_array_release_inline(e, arr, did_lock, slow, cold=True)
     b.block(slow, cold=True)
-    _emit_slow_set_scalar(e, 'paal_array_set_int', arr, idx, val, Ty.L, state)
+    _emit_slow_set_scalar(e, 'll_array_set_int', arr, idx, val, Ty.L, state)
     b.jmp(done)
     b.block(done)
 
@@ -1311,7 +1311,7 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
         _store_array_int_inline(e, op, arr, idx, val, fmt, state)
         return None
 
-    _emit_slow_set_scalar(e, 'paal_array_set_int', arr, idx, val, Ty.L, state)
+    _emit_slow_set_scalar(e, 'll_array_set_int', arr, idx, val, Ty.L, state)
     return None
 
 

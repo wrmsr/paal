@@ -150,7 +150,7 @@ def _set_isdisjoint(e: Emitter, op: SetIsDisjoint) -> MirValue | None:
 def _build_empty_set(e: Emitter, op: BuildEmptySet) -> MirValue | None:
     b = e.b
     made = check.not_none(b.call(
-        e.helper('paal_build_set'), [(Ty.L, MirConst(0)), (Ty.W, MirConst(0))], ty=Ty.L,
+        e.helper('ll_build_set'), [(Ty.L, MirConst(0)), (Ty.W, MirConst(0))], ty=Ty.L,
     ))
     ok = e.cont()
     b.jnz_nonnull(made, ok, e.oom())

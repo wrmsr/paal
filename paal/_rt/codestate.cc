@@ -33,11 +33,12 @@ uintptr_t st_head = 0;
 uintptr_t st_expected_head = 0;
 Py_ssize_t st_worker_count = 0;
 
-// A per-code-object slot (co_extra) holds this code's PaalCodeState - the PEP 523 companion mechanism for hanging JIT
+// A per-code-object slot (co_extra) holds this code's RtCodeState - the PEP 523 companion mechanism for hanging JIT
 // data off a code object with no co_consts pollution and no side registry. The index is registered once per process;
 // the freefunc below reaps the state when the code object is collected. `generation` distinguishes install sessions.
 Py_ssize_t extra_index = -1;
 uint64_t generation_counter = 0;
+int sync_mode = 0;
 
 
 // === Runtime lock & active session list ===
@@ -148,7 +149,7 @@ fast_list_clear_all()
 // === Per-code co_extra state ===
 
 
-// The freefunc registered with the co_extra index: reap a code's PaalCodeState when the code object is collected. Runs
+// The freefunc registered with the co_extra index: reap a code's RtCodeState when the code object is collected. Runs
 // on whatever thread drops the code's last reference; the code is being torn down, so nothing else references its state
 // concurrently and no runtime lock is needed. `code` is borrowed (do not decref); we own code_mem/metadata/reason.
 static void
@@ -201,7 +202,7 @@ cs_refresh_fast(CodeState *cs)
         live != 0 && gen == live && status == CODE_READY && entry != nullptr &&
         tier_up_at == 0 && cold_probe != 1
     );
-    void *fg = ok ? entry : nullptr;
+    void *fg = (ok && !_Py_atomic_load_int_relaxed(&sync_mode)) ? entry : nullptr;
     void *fd = (ok && direct != nullptr) ? entry : nullptr;
     void *ff = (ok && frameless != nullptr) ? frameless : nullptr;
     void *fu = (ok && unboxed != nullptr) ? unboxed : nullptr;
@@ -959,7 +960,63 @@ release_detached_queues(CodeQueue detached[4])
 // compile is no reason for a call to raise MemoryError where the interpreter would have run the function (nor may the
 // frame be abandoned unrun: it owns its arguments). And the exception state is left as it was found - a frame being
 // resumed by gen.throw() arrives with its exception set, which a MemoryError raised here would have replaced.
-void
+bool
+invoke_sync_callback(PyObject *sync_cb)
+{
+    if (sync_cb == nullptr || tls_disabled) {
+        Py_XDECREF(sync_cb);
+        return true;
+    }
+
+    PyObject *saved_exc = PyErr_GetRaisedException();
+    bool prev_disabled = tls_disabled;
+    tls_disabled = true;
+    PyObject *res = PyObject_CallNoArgs(sync_cb);
+    tls_disabled = prev_disabled;
+    Py_DECREF(sync_cb);
+
+    if (res == nullptr) {
+        Py_XDECREF(saved_exc);
+        return false;
+    }
+
+    Py_DECREF(res);
+    if (saved_exc != nullptr) {
+        PyErr_SetRaisedException(saved_exc);
+    }
+    return true;
+}
+
+
+bool
+drain_sync_pending(RtState *state)
+{
+    if (_Py_atomic_load_int_acquire(&state->sync_pending) == 0 || tls_disabled) {
+        return true;
+    }
+
+    PyObject *sync_cb = nullptr;
+    {
+        RuntimeLockGuard guard;
+        if (
+            state->installed &&
+            state->sync_callback != nullptr &&
+            _Py_atomic_load_int_relaxed(&state->sync_pending) != 0
+        ) {
+            _Py_atomic_store_int_release(&state->sync_pending, 0);
+            sync_cb = Py_NewRef(state->sync_callback);
+        }
+    }
+
+    if (sync_cb == nullptr) {
+        return true;
+    }
+
+    return invoke_sync_callback(sync_cb);
+}
+
+
+bool
 enqueue_claimed(
     RtState *state,
     CodeState *code_state,
@@ -971,10 +1028,12 @@ enqueue_claimed(
     bool detach_entry,
     void *expected_entry,
     bool for_storm,
-    bool is_self
+    bool is_self,
+    bool allow_sync
 ) {
     RequestOrigin origin = origin_of_frame(frame);  // (addresses only, while an exception is set)
     PyObject *resumed_with = PyErr_GetRaisedException();
+    PyObject *sync_cb = nullptr;
     int rc = 0;
     {
         RuntimeLockGuard guard;
@@ -999,6 +1058,14 @@ enqueue_claimed(
             ) {
                 cs_detach_for_recompile_locked(code_state, for_storm);
             }
+            if (rc == 0 && state->sync_callback != nullptr) {
+                if (allow_sync && !tls_disabled) {
+                    sync_cb = Py_NewRef(state->sync_callback);
+                }
+                else {
+                    _Py_atomic_store_int_release(&state->sync_pending, 1);
+                }
+            }
         }
         if ((rc < 0 || !state->installed) && revert_status >= 0) {
             cs_set_status(code_state, revert_status);
@@ -1010,17 +1077,22 @@ enqueue_claimed(
         PyErr_Clear();
     }
     PyErr_SetRaisedException(resumed_with);
+    if (sync_cb != nullptr) {
+        return invoke_sync_callback(sync_cb);
+    }
+    return true;
 }
 
 
-void
+bool
 note_deopt(
     PyThreadState *tstate,
     RtState *state,
     CodeState *code_state,
     PyCodeObject *code,
     _PyInterpreterFrame *frame,
-    uint32_t offset
+    uint32_t offset,
+    bool allow_sync
 ) {
     void *observed_entry = _Py_atomic_load_ptr_acquire(&code_state->entry);
     uint64_t deopts = cs_bump(&code_state->deopts);
@@ -1041,13 +1113,13 @@ note_deopt(
     uint32_t storm_cnt = _Py_atomic_load_uint32_relaxed(&code_state->storm_recompiles);
     uint32_t shift = storm_cnt >= 8 ? (storm_cnt - 7 > 3 ? 3u : storm_cnt - 7) : 0u;
     if (!dep_invalid && !is_deopt_storm(delta, shift)) {
-        return;
+        return true;
     }
 
     if (state == nullptr) {
         state = find_active_state(tstate->interp);
         if (state == nullptr) {
-            return;
+            return true;
         }
     }
 
@@ -1065,7 +1137,7 @@ note_deopt(
                 if (last_s != 0 && (now - last_s) > DEOPT_COOLDOWN_NS) {
                     _Py_atomic_store_uint32_relaxed(&code_state->storm_recompiles, 0);
                 }
-                return;
+                return true;
             }
             if (last_s != 0 && (now - last_s) > DEOPT_COOLDOWN_NS) {
                 _Py_atomic_store_uint32_relaxed(&code_state->storm_recompiles, 0);
@@ -1084,7 +1156,7 @@ note_deopt(
     int qstate = _Py_atomic_load_int_acquire(&code_state->tier_up_queued);
     if (qstate != TIER_UP_IDLE) {
         if (!should_detach || observed_entry == nullptr) {
-            return;
+            return true;
         }
         RuntimeLockGuard guard;
         if (
@@ -1100,14 +1172,14 @@ note_deopt(
                 }
             }
         }
-        return;
+        return true;
     }
 
     if (observed_entry == nullptr) {
-        return;
+        return true;
     }
     bool is_self = tls_self || (_Py_atomic_load_uint8_relaxed(&code_state->self_code) == 1);
-    enqueue_claimed(
+    return enqueue_claimed(
         state,
         code_state,
         code,
@@ -1118,7 +1190,8 @@ note_deopt(
         should_detach,
         observed_entry,
         for_storm,
-        is_self
+        is_self,
+        allow_sync
     );
 }
 

@@ -8,14 +8,19 @@ from ...matching import RuleBuilder
 from ...matching import RuleSet
 from ...matching import define_matcher
 from ..errors import HirUnsupportedError
+from ..inlining.common import LiftInstrFn
 
 
 if ta.TYPE_CHECKING:
     from .control import ControlLifter
 
-    _TermCtx: ta.TypeAlias = tuple[ControlLifter, DecodedBlock]
+    _TermCtx: ta.TypeAlias = tuple[ControlLifter, DecodedBlock, LiftInstrFn]
 else:
-    _TermCtx: ta.TypeAlias = tuple[ta.Any, DecodedBlock]
+    _TermCtx: ta.TypeAlias = tuple[ta.Any, DecodedBlock, ta.Any]
+
+
+##
+
 
 _rb: RuleBuilder[_TermCtx, Term] = RuleBuilder(
     name='lifter_control',
@@ -26,7 +31,7 @@ _rb: RuleBuilder[_TermCtx, Term] = RuleBuilder(
 
 @_rb.on_key('next')
 def _r_next(ctx: _TermCtx, last: DecodedInstr) -> Term:
-    return ctx[0].term_next(ctx[1], last)
+    return ctx[0].term_next(ctx[1], last, ctx[2])
 
 
 @_rb.on_key('jump')

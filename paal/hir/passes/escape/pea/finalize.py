@@ -31,7 +31,7 @@ from .model import VId
 
 
 if ta.TYPE_CHECKING:
-    from .analysis import _Analyzer
+    from .context import PeaContext
 
 
 ##
@@ -40,7 +40,7 @@ if ta.TYPE_CHECKING:
 class _PlanFinalizer:
     """Short-lived collaborator that prunes unprofitable `VId`s, runs abort propagation, and builds `PeaPlan`."""
 
-    def __init__(self, ana: _Analyzer) -> None:
+    def __init__(self, ana: PeaContext) -> None:
         self._a = ana
         self.plan = PeaPlan(
             descs=dict(ana.descs),
@@ -863,5 +863,5 @@ class _PlanFinalizer:
         return self.plan
 
 
-def finalize_plan(ana: _Analyzer) -> PeaPlan:
+def finalize_plan(ana: PeaContext) -> PeaPlan:
     return _PlanFinalizer(ana).run()

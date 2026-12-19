@@ -89,7 +89,7 @@ RECIPES: dict[str, Recipe] = {
         dsl_fingerprint='7ebf6c25e25d',
         body=(
             LeafCall(
-                sym='paal_small_int',
+                sym='ll_small_int',
                 args=(
                     Oparg(),
                 ),
@@ -99,7 +99,7 @@ RECIPES: dict[str, Recipe] = {
     ),
 
     # UNARY_NOT: value is already a bool (a preceding TO_BOOL guarantees it); flip it. No error, and value is an
-    # immortal bool (DEAD, not closed). Shim-fold: paal_unary_not materializes the bool, so it stays an override.
+    # immortal bool (DEAD, not closed). Shim-fold: ll_unary_not materializes the bool, so it stays an override.
     'UNARY_NOT': Recipe(
         semantic_uop='_UNARY_NOT',
         dsl_fingerprint='79b5c58ab2fc',
@@ -109,7 +109,7 @@ RECIPES: dict[str, Recipe] = {
                 out='value_o',
             ),
             LeafCall(
-                sym='paal_unary_not',
+                sym='ll_unary_not',
                 args=(
                     Ref(
                         name='value_o',
@@ -224,7 +224,7 @@ RECIPES: dict[str, Recipe] = {
         body=(
             BuildContainer(
                 out='list',
-                shim='paal_build_list',
+                shim='ll_build_list',
             ),
         ),
     ),
@@ -235,7 +235,7 @@ RECIPES: dict[str, Recipe] = {
         body=(
             BuildContainer(
                 out='tup',
-                shim='paal_build_tuple',
+                shim='ll_build_tuple',
             ),
         ),
     ),
@@ -246,7 +246,7 @@ RECIPES: dict[str, Recipe] = {
         body=(
             BuildContainer(
                 out='set',
-                shim='paal_build_set',
+                shim='ll_build_set',
             ),
         ),
     ),
@@ -257,20 +257,20 @@ RECIPES: dict[str, Recipe] = {
         body=(
             BuildContainer(
                 out='map',
-                shim='paal_build_map',
+                shim='ll_build_map',
             ),
         ),
     ),
 
     # BUILD_SLICE(oparg): a[i:j] / a[i:j:k] -> slice(start, stop[, step]). Variable-arity args[oparg] window (oparg 2 or
-    # 3), same bespoke path as the other BUILD_* ops; paal_build_slice_obj wraps PySlice_New.
+    # 3), same bespoke path as the other BUILD_* ops; ll_build_slice_obj wraps PySlice_New.
     'BUILD_SLICE': Recipe(
         semantic_uop='_BUILD_SLICE',
         dsl_fingerprint='79942303eb72',
         body=(
             BuildContainer(
                 out='slice',
-                shim='paal_build_slice_obj',
+                shim='ll_build_slice_obj',
             ),
         ),
     ),
@@ -282,7 +282,7 @@ RECIPES: dict[str, Recipe] = {
         dsl_fingerprint='693379d24d23',
         body=(
             LeafCallInt(
-                sym='paal_make_cell',
+                sym='ll_make_cell',
                 args=(
                     Frame(),
                     Oparg(),
@@ -299,7 +299,7 @@ RECIPES: dict[str, Recipe] = {
         dsl_fingerprint='015b8d6d9622',
         body=(
             LeafCall(
-                sym='paal_copy_free_vars',
+                sym='ll_copy_free_vars',
                 args=(
                     Frame(),
                     Oparg(),
@@ -315,7 +315,7 @@ RECIPES: dict[str, Recipe] = {
         dsl_fingerprint='8eba7130dcac',
         body=(
             LeafCall(
-                sym='paal_load_deref',
+                sym='ll_load_deref',
                 args=(
                     Tstate(),
                     Frame(),
@@ -341,7 +341,7 @@ RECIPES: dict[str, Recipe] = {
                 out='v_o',
             ),
             LeafCall(
-                sym='paal_store_deref',
+                sym='ll_store_deref',
                 args=(
                     Frame(),
                     Oparg(),
@@ -367,7 +367,7 @@ RECIPES: dict[str, Recipe] = {
                 out='codeobj_o',
             ),
             LeafCall(
-                sym='paal_make_function',
+                sym='ll_make_function',
                 args=(
                     Frame(),
                     Ref(
@@ -406,14 +406,14 @@ RECIPES: dict[str, Recipe] = {
     ),
 
     # BUILD_STRING: join oparg string pieces (f-string concatenation). Like the BUILD_* containers - an oparg-sized
-    # value window joined by paal_build_string into one str.
+    # value window joined by ll_build_string into one str.
     'BUILD_STRING': Recipe(
         semantic_uop='_BUILD_STRING',
         dsl_fingerprint='dc2dfc21dfd5',
         body=(
             BuildContainer(
                 out='str',
-                shim='paal_build_string',
+                shim='ll_build_string',
             ),
         ),
     ),
@@ -436,7 +436,7 @@ RECIPES: dict[str, Recipe] = {
                 out='v_o',
             ),
             LeafCall(
-                sym='paal_setitem',
+                sym='ll_setitem',
                 args=(
                     Ref(
                         name='container_o',
@@ -523,7 +523,7 @@ RECIPES: dict[str, Recipe] = {
 
     # SET_ADD(oparg): set.add(v). Same shape as LIST_APPEND, but through a shim: the DSL type-checks the operand before
     # its _PySet_AddTakeRef (gh-154902 - a module's __conditional_annotations__ can be rebound to anything), and
-    # paal_set_add folds that check into PySet_Add, the exported borrow-equivalent (returns 0/-1, so the <0 error test
+    # ll_set_add folds that check into PySet_Add, the exported borrow-equivalent (returns 0/-1, so the <0 error test
     # applies).
     'SET_ADD': Recipe(
         semantic_uop='_SET_ADD',
@@ -538,7 +538,7 @@ RECIPES: dict[str, Recipe] = {
                 out='v_o',
             ),
             LeafCallInt(
-                sym='paal_set_add',
+                sym='ll_set_add',
                 args=(
                     Ref(
                         name='set_o',
@@ -618,7 +618,7 @@ RECIPES: dict[str, Recipe] = {
                 out='iterable_o',
             ),
             LeafCallInt(
-                sym='paal_list_extend',
+                sym='ll_list_extend',
                 args=(
                     Tstate(),
                     Ref(
@@ -681,7 +681,7 @@ RECIPES: dict[str, Recipe] = {
                 out='update_o',
             ),
             LeafCallInt(
-                sym='paal_dict_update',
+                sym='ll_dict_update',
                 args=(
                     Tstate(),
                     Ref(
@@ -702,7 +702,7 @@ RECIPES: dict[str, Recipe] = {
 
     # DICT_MERGE(**kwargs): the merge at a call site, forbidding duplicate keys. Same peeked-target/consumed-top shape,
     # but the target `dict` sits under a deeper window ([callable, unused, unused, dict, unused[oparg-1], update]);
-    # `callable` is peeked too (for the error message). paal_dict_merge folds in _PyEval_FormatKwargsError.
+    # `callable` is peeked too (for the error message). ll_dict_merge folds in _PyEval_FormatKwargsError.
     'DICT_MERGE': Recipe(
         semantic_uop='_DICT_MERGE',
         dsl_fingerprint='897433e030ab',
@@ -720,7 +720,7 @@ RECIPES: dict[str, Recipe] = {
                 out='update_o',
             ),
             LeafCallInt(
-                sym='paal_dict_merge',
+                sym='ll_dict_merge',
                 args=(
                     Tstate(),
                     Ref(
@@ -789,7 +789,7 @@ RECIPES: dict[str, Recipe] = {
                 out='value_o',
             ),
             LeafCall(
-                sym='paal_format_simple',
+                sym='ll_format_simple',
                 args=(
                     Ref(
                         name='value_o',
@@ -817,7 +817,7 @@ RECIPES: dict[str, Recipe] = {
                 out='value_o',
             ),
             LeafCall(
-                sym='paal_convert_value',
+                sym='ll_convert_value',
                 args=(
                     Oparg(),
                     Ref(
@@ -844,7 +844,7 @@ RECIPES: dict[str, Recipe] = {
         dsl_fingerprint='feced7f6bbbe',
         body=(
             LeafCall(
-                sym='paal_common_constant',
+                sym='ll_common_constant',
                 args=(
                     Tstate(),
                     Oparg(),
@@ -858,7 +858,7 @@ RECIPES: dict[str, Recipe] = {
         ),
     ),
 
-    # STORE_GLOBAL: globals()[name] = v. paal_store_global does the co_names lookup + PyDict_SetItem (0/-1).
+    # STORE_GLOBAL: globals()[name] = v. ll_store_global does the co_names lookup + PyDict_SetItem (0/-1).
     'STORE_GLOBAL': Recipe(
         semantic_uop='_STORE_GLOBAL',
         dsl_fingerprint='d4fbfcdb6a35',
@@ -868,7 +868,7 @@ RECIPES: dict[str, Recipe] = {
                 out='v_o',
             ),
             LeafCallInt(
-                sym='paal_store_global',
+                sym='ll_store_global',
                 args=(
                     Frame(),
                     Oparg(),
@@ -894,7 +894,7 @@ RECIPES: dict[str, Recipe] = {
         dsl_fingerprint='6758bf284c47',
         body=(
             LeafCall(
-                sym='paal_load_name',
+                sym='ll_load_name',
                 args=(Tstate(), Frame(), Oparg()),
                 out='v_o',
                 may_error=True,
@@ -910,7 +910,7 @@ RECIPES: dict[str, Recipe] = {
         body=(
             AsObjectBorrow(ref='v', out='v_o'),
             LeafCallInt(
-                sym='paal_store_name',
+                sym='ll_store_name',
                 args=(Tstate(), Frame(), Oparg(), Ref(name='v_o')),
                 out='err',
                 may_error=True,
@@ -925,7 +925,7 @@ RECIPES: dict[str, Recipe] = {
         dsl_fingerprint='4346183e4f2e',
         body=(
             LeafCallInt(
-                sym='paal_delete_name',
+                sym='ll_delete_name',
                 args=(Tstate(), Frame(), Oparg()),
                 out='err',
                 may_error=True,
@@ -939,7 +939,7 @@ RECIPES: dict[str, Recipe] = {
         dsl_fingerprint='6c4321b5e688',
         body=(
             LeafCall(
-                sym='paal_load_locals',
+                sym='ll_load_locals',
                 args=(Tstate(), Frame()),
                 out='l_o',
                 may_error=True,
@@ -955,7 +955,7 @@ RECIPES: dict[str, Recipe] = {
         body=(
             AsObjectBorrow(ref='mod_or_class_dict', out='mapping_o'),
             LeafCall(
-                sym='paal_load_from_dict_or_globals',
+                sym='ll_load_from_dict_or_globals',
                 args=(Tstate(), Frame(), Oparg(), Ref(name='mapping_o')),
                 out='v_o',
                 may_error=True,
@@ -972,7 +972,7 @@ RECIPES: dict[str, Recipe] = {
         body=(
             AsObjectBorrow(ref='class_dict_st', out='class_dict_o'),
             LeafCall(
-                sym='paal_load_from_dict_or_deref',
+                sym='ll_load_from_dict_or_deref',
                 args=(Tstate(), Frame(), Oparg(), Ref(name='class_dict_o')),
                 out='value_o',
                 may_error=True,
@@ -984,7 +984,7 @@ RECIPES: dict[str, Recipe] = {
 
     # LOAD_SUPER_ATTR (global_super, class, self -- attr [, null if oparg&1]): super().attr / super().method(). Same
     # shape as LOAD_GLOBAL - a core leaf plus the _PUSH_NULL_CONDITIONAL null for the LOAD_METHOD (oparg&1) form (the
-    # attr is then an already-bound method, so the pushed marker is a plain NULL). paal_load_super_attr builds the super
+    # attr is then an already-bound method, so the pushed marker is a plain NULL). ll_load_super_attr builds the super
     # object and reads co_names[oparg>>2]; the three inputs are consumed (closed on success / teardown on error).
     'LOAD_SUPER_ATTR': Recipe(
         semantic_uop='_LOAD_SUPER_ATTR',
@@ -1004,7 +1004,7 @@ RECIPES: dict[str, Recipe] = {
                 out='self_o',
             ),
             LeafCall(
-                sym='paal_load_super_attr',
+                sym='ll_load_super_attr',
                 args=(
                     Tstate(),
                     Frame(),
@@ -1041,7 +1041,7 @@ RECIPES: dict[str, Recipe] = {
         ),
     ),
 
-    # IMPORT_NAME (level, fromlist -- res): the `import x` / `from x import ...` machinery. paal_import_name reads the
+    # IMPORT_NAME (level, fromlist -- res): the `import x` / `from x import ...` machinery. ll_import_name reads the
     # module name from co_names[oparg] and runs __import__ with the fromlist and level; both inputs are consumed.
     'IMPORT_NAME': Recipe(
         semantic_uop='_IMPORT_NAME',
@@ -1056,7 +1056,7 @@ RECIPES: dict[str, Recipe] = {
                 out='level_o',
             ),
             LeafCall(
-                sym='paal_import_name',
+                sym='ll_import_name',
                 args=(
                     Tstate(),
                     Frame(),
@@ -1085,7 +1085,7 @@ RECIPES: dict[str, Recipe] = {
     ),
 
     # IMPORT_FROM (from -- from, res): `from module import name`. The module stays on the stack (peeked); res is the
-    # pulled attribute, pushed above it. paal_import_from reads the attribute name from co_names[oparg].
+    # pulled attribute, pushed above it. ll_import_from reads the attribute name from co_names[oparg].
     'IMPORT_FROM': Recipe(
         semantic_uop='_IMPORT_FROM',
         dsl_fingerprint='34ed17b18c14',
@@ -1095,7 +1095,7 @@ RECIPES: dict[str, Recipe] = {
                 out='from_o',
             ),
             LeafCall(
-                sym='paal_import_from',
+                sym='ll_import_from',
                 args=(
                     Tstate(),
                     Frame(),
@@ -1114,7 +1114,7 @@ RECIPES: dict[str, Recipe] = {
         ),
     ),
 
-    # BINARY_SLICE: container[start:stop]. paal_binary_slice builds the slice, subscripts, drops it (owned res / NULL).
+    # BINARY_SLICE: container[start:stop]. ll_binary_slice builds the slice, subscripts, drops it (owned res / NULL).
     'BINARY_SLICE': Recipe(
         semantic_uop='_BINARY_SLICE',
         dsl_fingerprint='313e8ecd120a',
@@ -1132,7 +1132,7 @@ RECIPES: dict[str, Recipe] = {
                 out='stop_o',
             ),
             LeafCall(
-                sym='paal_binary_slice',
+                sym='ll_binary_slice',
                 args=(
                     Ref(
                         name='container_o',
@@ -1163,7 +1163,7 @@ RECIPES: dict[str, Recipe] = {
         ),
     ),
 
-    # STORE_SLICE: container[start:stop] = v. paal_store_slice builds the slice + PyObject_SetItem (0/-1).
+    # STORE_SLICE: container[start:stop] = v. ll_store_slice builds the slice + PyObject_SetItem (0/-1).
     'STORE_SLICE': Recipe(
         semantic_uop='_STORE_SLICE',
         dsl_fingerprint='e6743f2190a5',
@@ -1185,7 +1185,7 @@ RECIPES: dict[str, Recipe] = {
                 out='v_o',
             ),
             LeafCallInt(
-                sym='paal_store_slice',
+                sym='ll_store_slice',
                 args=(
                     Ref(
                         name='container_o',
@@ -1228,7 +1228,7 @@ RECIPES: dict[str, Recipe] = {
                 out='value_o',
             ),
             LeafCall(
-                sym='paal_call_intrinsic_1',
+                sym='ll_call_intrinsic_1',
                 args=(
                     Tstate(),
                     Oparg(),
@@ -1275,17 +1275,17 @@ RECIPES: dict[str, Recipe] = {
     # END_FOR closes the leftover value. In a plain loop it is dead code (FOR_ITER's exhausted jump skips it), but it is
     # still decoded, so it needs a recipe. POP_ITER is a POP_TOP that closes the exhausted iterator. LOAD_GLOBAL spans
     # two uops: _LOAD_GLOBAL pushes the value, _PUSH_NULL_CONDITIONAL pushes a NULL above it when oparg&1 (the call
-    # form, so a following CALL sees callable=value, self_or_null=NULL). paal_load_global does the globals->builtins
+    # form, so a following CALL sees callable=value, self_or_null=NULL). ll_load_global does the globals->builtins
     # lookup and hands back an owned PyObject* (or NULL on NameError) for the usual Steal path.
     'LOAD_GLOBAL': Recipe(
         semantic_uop='_LOAD_GLOBAL',
         dsl_fingerprint='e93963d0a241',
         also_uops=('_PUSH_NULL_CONDITIONAL',),
         body=(
-            # paal_load_global returns the value's stackref itself (0 on error): pushing it keeps a deferred
+            # ll_load_global returns the value's stackref itself (0 on error): pushing it keeps a deferred
             # reference tagged, so a global function load touches no refcount (docs/38).
             LeafCall(
-                sym='paal_load_global',
+                sym='ll_load_global',
                 args=(
                     Tstate(),
                     Frame(),
@@ -1314,7 +1314,7 @@ RECIPES: dict[str, Recipe] = {
                 out='owner_o',
             ),
             LeafCall(
-                sym='paal_getattr',
+                sym='ll_getattr',
                 args=(
                     Tstate(),
                     Frame(),
@@ -1390,7 +1390,7 @@ RECIPES: dict[str, Recipe] = {
 
     # JUMP_BACKWARD_NO_INTERRUPT is _JUMP_BACKWARD_NO_INTERRUPT bare - the deliberately *non*-interrupting backedge
     # (async-generator finalization, some comprehension loops) where servicing signals/GIL would be wrong. So unlike
-    # JUMP_BACKWARD it folds in no paal_check_periodic: an empty-body unconditional jump, same as JUMP_FORWARD.
+    # JUMP_BACKWARD it folds in no ll_check_periodic: an empty-body unconditional jump, same as JUMP_FORWARD.
     'JUMP_BACKWARD_NO_INTERRUPT': Recipe(
         semantic_uop='_JUMP_BACKWARD_NO_INTERRUPT',
         dsl_fingerprint='c1180bd07607',
@@ -1399,7 +1399,7 @@ RECIPES: dict[str, Recipe] = {
     ),
 
     # The JUMP_BACKWARD macro is _CHECK_PERIODIC + _JUMP_BACKWARD_NO_INTERRUPT. We validate the (empty) stack effect
-    # against the latter and fold the former into paal_check_periodic: a may_error leaf on the backedge that services
+    # against the latter and fold the former into ll_check_periodic: a may_error leaf on the backedge that services
     # signals/GIL/pending work, so jitted loops are interruptible (Ctrl-C escapes a hot loop) and report QSBR quiescent
     # states. On a pending exception the leaf returns NULL and the ordinary error exit unwinds.
     'JUMP_BACKWARD': Recipe(
@@ -1408,7 +1408,7 @@ RECIPES: dict[str, Recipe] = {
         control='jump',
         body=(
             LeafCall(
-                sym='paal_check_periodic',
+                sym='ll_check_periodic',
                 args=(
                     Tstate(),
                 ),
@@ -1419,7 +1419,7 @@ RECIPES: dict[str, Recipe] = {
     ),
 
     # PUSH_EXC_INFO(exc -- prev_exc, new_exc): the except handler's entry. Installs `exc` as the current handled
-    # exception and pushes the previous one below it. PushExcInfo marks the lowerer's bespoke path (paal_push_exc_info
+    # exception and pushes the previous one below it. PushExcInfo marks the lowerer's bespoke path (ll_push_exc_info
     # does the tstate->exc_info swap; the incoming exception is moved up a slot as new_exc).
     'PUSH_EXC_INFO': Recipe(
         semantic_uop='_PUSH_EXC_INFO',
@@ -1430,7 +1430,7 @@ RECIPES: dict[str, Recipe] = {
     ),
 
     # CHECK_EXC_MATCH(left[peek], right -- left, b): does the raised exception `left` match the except type `right`?
-    # paal_check_exc_match folds the type-validity check + PyErr_GivenExceptionMatches into one leaf (immortal bool /
+    # ll_check_exc_match folds the type-validity check + PyErr_GivenExceptionMatches into one leaf (immortal bool /
     # NULL). left stays on the stack (peeked); right is consumed.
     'CHECK_EXC_MATCH': Recipe(
         semantic_uop='_CHECK_EXC_MATCH',
@@ -1445,7 +1445,7 @@ RECIPES: dict[str, Recipe] = {
                 out='right_o',
             ),
             LeafCall(
-                sym='paal_check_exc_match',
+                sym='ll_check_exc_match',
                 args=(
                     Tstate(),
                     Ref(
@@ -1469,7 +1469,7 @@ RECIPES: dict[str, Recipe] = {
     ),
 
     # POP_EXCEPT(exc_value -- ): restore the previous handled exception into tstate->exc_info. exc_value is stolen into
-    # the shim (None -> cleared). paal_pop_except does the interpreter-internal swap.
+    # the shim (None -> cleared). ll_pop_except does the interpreter-internal swap.
     'POP_EXCEPT': Recipe(
         semantic_uop='_POP_EXCEPT',
         dsl_fingerprint='4cd2965f45ba',
@@ -1479,7 +1479,7 @@ RECIPES: dict[str, Recipe] = {
                 out='exc_o',
             ),
             LeafCall(
-                sym='paal_pop_except',
+                sym='ll_pop_except',
                 args=(
                     Tstate(),
                     Ref(
@@ -1492,7 +1492,7 @@ RECIPES: dict[str, Recipe] = {
     ),
 
     # RAISE_VARARGS(oparg): the `raise` statement (oparg 0/1/2 = bare / raise exc / raise exc from cause). RaiseVarargs
-    # marks the lowerer's bespoke terminator: steal the operands, call paal_raise (which sets the exception), then
+    # marks the lowerer's bespoke terminator: steal the operands, call ll_raise (which sets the exception), then
     # unwind at this instruction's exception dest.
     'RAISE_VARARGS': Recipe(
         semantic_uop='_RAISE_VARARGS',
@@ -1508,7 +1508,7 @@ RECIPES: dict[str, Recipe] = {
     # this instruction's exception dest (an enclosing handler if protected, else the frame exit). oparg==1 first
     # restores the faulting instr_ptr from the saved lasti below the exception; oparg==2 is not modelled.
     # LOAD_SPECIAL(self -- method, self_or_null): `with`'s __enter__ / __exit__ lookup, the _INSERT_NULL +
-    # _LOAD_SPECIAL macro. Bespoke lowering (LoadSpecial): self moves up a slot over a NULL, then paal_load_special
+    # _LOAD_SPECIAL macro. Bespoke lowering (LoadSpecial): self moves up a slot over a NULL, then ll_load_special
     # resolves the special method in place, as ceval. The net stack shape is stated explicitly (the uops split it via a
     # size-2 window).
     'LOAD_SPECIAL': Recipe(
@@ -1521,7 +1521,7 @@ RECIPES: dict[str, Recipe] = {
     ),
 
     # WITH_EXCEPT_START(exit_func, exit_self, lasti, prev, val -- exit_func, exit_self, lasti, prev, val, res): call
-    # __exit__ for the exception a `with` body raised. Bespoke lowering (WithExceptStart, paal_with_except_start).
+    # __exit__ for the exception a `with` body raised. Bespoke lowering (WithExceptStart, ll_with_except_start).
     'WITH_EXCEPT_START': Recipe(
         semantic_uop='_WITH_EXCEPT_START',
         dsl_fingerprint='6b5299c46b09',
@@ -1591,7 +1591,7 @@ RECIPES: dict[str, Recipe] = {
                 out='iterable_o',
             ),
             LeafCall(
-                sym='paal_get_awaitable',
+                sym='ll_get_awaitable',
                 args=(
                     Ref(
                         name='iterable_o',
@@ -1620,7 +1620,7 @@ RECIPES: dict[str, Recipe] = {
                 out='obj_o',
             ),
             LeafCall(
-                sym='paal_get_aiter',
+                sym='ll_get_aiter',
                 args=(
                     Ref(
                         name='obj_o',
@@ -1648,7 +1648,7 @@ RECIPES: dict[str, Recipe] = {
                 out='aiter_o',
             ),
             LeafCall(
-                sym='paal_get_anext',
+                sym='ll_get_anext',
                 args=(
                     Ref(
                         name='aiter_o',

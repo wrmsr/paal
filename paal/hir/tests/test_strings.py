@@ -260,15 +260,15 @@ def test_compact_ascii_str_methods_and_unicode_fallbacks() -> None:
     with hir_session(direct_entries=True):
         drive(clean_match, [('  Alpha123  ', 'alpha', '123'), ('  Beta  ', 'be', 'ta')])
         g = graph_of(clean_match)
-        assert 'paal_str_strip0' in g and 'paal_str_lower' in g, g
-        assert 'paal_str_startswith1' in g and 'paal_str_endswith1' in g, g
+        assert 'll_str_strip0' in g and 'll_str_lower' in g, g
+        assert 'll_str_startswith1' in g and 'll_str_endswith1' in g, g
         assert (api.get_compiled_metadata(clean_match.__code__) or {}).get('frameless_offset') is not None
         assert clean_match('\u00a0Straße\u3000', 'stra', 'ße') is True
         assert clean_match('  Alpha  ', ('al', 'be'), ('ha', 'zz')) is True
 
         drive(lr_upper, [('  abc  ',), ('xyz',)])
         gu = graph_of(lr_upper)
-        assert 'paal_str_lstrip0' in gu and 'paal_str_rstrip0' in gu and 'paal_str_upper' in gu, gu
+        assert 'll_str_lstrip0' in gu and 'll_str_rstrip0' in gu and 'll_str_upper' in gu, gu
         assert lr_upper('\u00a0café\u3000') == 'CAFÉ'
 
     check(
@@ -293,7 +293,7 @@ def test_wave2_bytes_bytearray_str_ord_and_ll_methods() -> None:
     """
     Wave 2: `BytesSlice`, `BytesToInt`/`BytesSliceToInt` (`GuardCFunction`), `ByteArrayExtend` + `STORE_SLICE`
     type guard, `VirtualSeqIter(bytes)` + slice elision, `StrOrdItem` fusion + CSE, compact-ASCII `paal_str_*`/
-    `paal_bytes_join`/`paal_int_to_bytes1`, and `ForwardLoads` unboxed scalar field forwarding.
+    `ll_bytes_join`/`ll_int_to_bytes1`, and `ForwardLoads` unboxed scalar field forwarding.
     """
 
     import types
@@ -390,7 +390,7 @@ def test_wave2_bytes_bytearray_str_ord_and_ll_methods() -> None:
         drive(f_b32, [(b'hello world 123', 5)])
         g_b32 = graph_of(f_b32)
         assert 'BytesSliceToInt' in g_b32 and 'ByteArrayExtend' in g_b32, g_b32
-        assert 'GuardCFunction' in g_b32 and 'paal_int_to_bytes1' in g_b32, g_b32
+        assert 'GuardCFunction' in g_b32 and 'll_int_to_bytes1' in g_b32, g_b32
 
         f_bi = types.FunctionType(bytes_iter_sum.__code__.replace(), bytes_iter_sum.__globals__, 'bytes_iter_sum')
         drive(f_bi, [(b'hello world 1234', 8)])
@@ -407,15 +407,15 @@ def test_wave2_bytes_bytearray_str_ord_and_ll_methods() -> None:
         drive(f_sm, [(['aa', 'bb'], [b'x', b'y'], 'a:b:c', ':')])
         g_sm = graph_of(f_sm)
         for hname in (
-                'paal_str_join',
-                'paal_bytes_join',
-                'paal_str_find1',
-                'paal_str_find2',
-                'paal_str_split1',
-                'paal_str_isdigit',
-                'paal_str_isalpha',
-                'paal_str_isalnum',
-                'paal_str_isspace',
+                'll_str_join',
+                'll_bytes_join',
+                'll_str_find1',
+                'll_str_find2',
+                'll_str_split1',
+                'll_str_isdigit',
+                'll_str_isalpha',
+                'll_str_isalnum',
+                'll_str_isspace',
         ):
             assert hname in g_sm, (hname, g_sm)
 

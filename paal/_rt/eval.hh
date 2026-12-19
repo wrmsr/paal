@@ -352,6 +352,16 @@ enter_ready(
     CodeState *code_state,
     JitEntry entry
 ) {
+    if (__builtin_expect(_Py_atomic_load_int_relaxed(&state->sync_pending) != 0, 0)) {
+        if (!drain_sync_pending(state)) {
+            _PyEval_FrameClearAndPop(tstate, frame);
+            return nullptr;
+        }
+        entry = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
+        if (entry == nullptr) {
+            return _PyEval_EvalFrameDefault(tstate, frame, 0);
+        }
+    }
     if (__builtin_expect(_Py_atomic_load_uint8_relaxed(&code_state->cold_probe_state) == 1, 0)) {
         reclaim_touch_code_state(code_state);
     }
@@ -365,8 +375,17 @@ enter_ready(
             _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)
         ) {
             bool is_self = tls_self || (_Py_atomic_load_uint8_relaxed(&code_state->self_code) == 1);
-            enqueue_claimed(
-                state, code_state, code, -1, true, frame, true, false, nullptr, false, is_self);
+            if (!enqueue_claimed(
+                state, code_state, code, -1, true, frame, true, false, nullptr, false, is_self)) {
+                _PyEval_FrameClearAndPop(tstate, frame);
+                return nullptr;
+            }
+            if (__builtin_expect(_Py_atomic_load_int_relaxed(&sync_mode) != 0, 0)) {
+                entry = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
+                if (entry == nullptr) {
+                    return _PyEval_EvalFrameDefault(tstate, frame, 0);
+                }
+            }
         }
     }
     return run_native(tstate, frame, entry, code_state);

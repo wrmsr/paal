@@ -35,6 +35,7 @@ import paal
 from paal import _rt
 from paal.bytecode.decoding import decode
 from paal.hir.lifting import errors as errors_module
+from paal.hir.lifting import inlining as inlining_module
 from paal.hir.lifting import lifter as lifter_module
 from paal.hir.lifting import tracking as tracking_module
 from paal.hir.profiling.kinds.callees import Callees
@@ -60,9 +61,9 @@ class Watch:
         self.notes: dict[tuple[types.CodeType, int], str] = {}
         self._stack: list[tuple[types.CodeType, int]] = []
         self._said: list[str] = []
-        self._instr = lifter_module.Lifter._instr  # noqa: SLF001
-        self._emit = lifter_module.Lifter._emit  # noqa: SLF001
-        self._splice = lifter_module.Lifter._splice_function  # noqa: SLF001
+        self._instr = lifter_module.Lifter.lift_instr
+        self._emit = lifter_module.LiftContext.emit_at
+        self._splice = inlining_module.Splicer.splice_function
         self._not_inlined = tracking_module.NotInlinedError.__init__
         self._unsupported = errors_module.HirUnsupportedError.__init__
 
@@ -70,11 +71,12 @@ class Watch:
         watch = self
 
         def instr(self, instr) -> None:  # noqa: ANN001
-            key = (self._code, instr.offset)
-            if watch._stack and watch._stack[0][0] is not self._code and len(watch._stack) == 1:
+            code = self.ctx.code
+            key = (code, instr.offset)
+            if watch._stack and watch._stack[0][0] is not code and len(watch._stack) == 1:
                 # (a body spliced in: said of the call, once)
                 names = watch.forms.setdefault(watch._stack[0], [])
-                said = f'spliced: {self._code.co_qualname}'
+                said = f'spliced: {code.co_qualname}'
                 if said not in names:
                     names.append(said)
             watch._stack.append(key)
@@ -84,23 +86,23 @@ class Watch:
                 watch._stack.pop()
 
         def emit(self, op, *, block=None):  # noqa: ANN001, ANN202
-            if watch._stack and self._code is watch._stack[0][0]:
+            if watch._stack and self.code is watch._stack[0][0]:
                 name = type(op).__name__
                 if name in ('Generic', 'Leaf'):
                     name = f'{name} {op.instr.opinfo.name}'
                 watch.forms.setdefault(watch._stack[0], []).append(name)
             return watch._emit(self, op, block=block)
 
-        def splice(self, instr, func, nparams, window):  # noqa: ANN001, ANN202
-            top = len(watch._stack) == 1 and self._inline is None
+        def splice(self, instr, func, nparams, window, **kwargs):  # noqa: ANN001, ANN003, ANN202
+            top = len(watch._stack) == 1 and self._ctx.inline is None
             if top:
                 del watch._said[:]
-            done = watch._splice(self, instr, func, nparams, window)
+            done = watch._splice(self, instr, func, nparams, window, **kwargs)
             if top and not done:
                 code = func.__code__
                 why = ' <- '.join(reversed(watch._said)) if watch._said else (
                     'makes cells' if code.co_cellvars else
-                    'not plain (*args, **kwargs, a generator, keyword-only)' if not self._plain(code) else
+                    'not plain (*args, **kwargs, a generator, keyword-only)' if not inlining_module.is_plain_code(code) else
                     'too long, a loop, or a handler')
                 watch.notes[watch._stack[0]] = f'not spliced: {code.co_qualname}: {why}'
             return done
@@ -113,17 +115,17 @@ class Watch:
             watch._said.append('unsupported: ' + ' '.join(str(a) for a in args[:2]))
             watch._unsupported(self, *args, **kwargs)
 
-        lifter_module.Lifter._instr = instr  # type: ignore[method-assign]  # noqa: SLF001
-        lifter_module.Lifter._emit = emit  # type: ignore[method-assign]  # noqa: SLF001
-        lifter_module.Lifter._splice_function = splice  # type: ignore[method-assign]  # noqa: SLF001
+        lifter_module.Lifter.lift_instr = instr  # type: ignore[method-assign]
+        lifter_module.LiftContext.emit_at = emit  # type: ignore[method-assign]
+        inlining_module.Splicer.splice_function = splice  # type: ignore[method-assign]
         tracking_module.NotInlinedError.__init__ = not_inlined  # type: ignore[method-assign]
         errors_module.HirUnsupportedError.__init__ = unsupported  # type: ignore[method-assign]
         return self
 
     def __exit__(self, *exc: object) -> None:
-        lifter_module.Lifter._instr = self._instr  # type: ignore[method-assign]  # noqa: SLF001
-        lifter_module.Lifter._emit = self._emit  # type: ignore[method-assign]  # noqa: SLF001
-        lifter_module.Lifter._splice_function = self._splice  # type: ignore[method-assign]  # noqa: SLF001
+        lifter_module.Lifter.lift_instr = self._instr  # type: ignore[method-assign]
+        lifter_module.LiftContext.emit_at = self._emit  # type: ignore[method-assign]
+        inlining_module.Splicer.splice_function = self._splice  # type: ignore[method-assign]
         tracking_module.NotInlinedError.__init__ = self._not_inlined  # type: ignore[method-assign]
         errors_module.HirUnsupportedError.__init__ = self._unsupported  # type: ignore[method-assign]
 

@@ -227,7 +227,7 @@ class _TargetHolder:
 
 def test_polymorphic_attr_func_spliced_way_out_with_null_self() -> None:
     """
-    Regression test for paal_sr_new(0x0) crash in `_Rega.rega`: `LOAD_ATTR` with method bit set on an instance
+    Regression test for ll_sr_new(0x0) crash in `_Rega.rega`: `LOAD_ATTR` with method bit set on an instance
     holding a plain function attribute pushes `(func, NULL)` where the `NULL` slot is not a static `Null` op.
     When the spliced callee takes a cold way-out (`not callee.done`), `_own()` must handle runtime `PyStackRef_NULL`.
     """

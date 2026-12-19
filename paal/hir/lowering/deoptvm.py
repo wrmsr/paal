@@ -2,7 +2,7 @@
 Bytecode encoder and flat table builder for the C++ HIR deopt mini-VM (`paal/_rt/deopt_vm.cc`, docs/114).
 
 Every cold HIR exit (framed deopt leave, spliced resuming exit, in-body Release slow path, and frameless resume exit)
-emits a single `ColdExit` or `ColdCall` instruction in MIR targeting `paal_hir_deopt_vm(table, fp, reg_save, site_id)`.
+emits a single `ColdExit` or `ColdCall` instruction in MIR targeting `hir_deopt_vm(table, fp, reg_save, site_id)`.
 All pointer-bearing constants live exclusively in the table's leading `consts[]` word array; `sites[]`, `locs[]`, and
 `code[]` contain only indices and immediates so Vault artifacts can serialize them verbatim and rebuild `consts[]` on
 load.
@@ -247,7 +247,7 @@ class _SiteMeta:
 
 
 class SiteProgram:
-    """Bytecode builder for one `O.coldmap` site targeting `paal_hir_deopt_vm`."""
+    """Bytecode builder for one `O.coldmap` site targeting `hir_deopt_vm`."""
 
     def __init__(self, builder: DeoptTableBuilder, site_id: int) -> None:
         super().__init__()

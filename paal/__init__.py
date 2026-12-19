@@ -6,13 +6,15 @@ from .__about__ import __python_version__
 
 
 if _sys.version_info[:3] != __python_version__:
-    raise ImportError(f'paal requires exactly Python version {__python_version__}, got version {_sys.version_info[:3]}')
+    raise ImportError(
+        f'{__name__} requires exactly Python version {__python_version__}, got version {_sys.version_info[:3]}',
+    )
 
 if _platform.python_implementation() != 'CPython':
-    raise ImportError(f'paal requires CPython, got {_platform.python_implementation()}')
+    raise ImportError(f'{__name__} requires CPython, got {_platform.python_implementation()}')
 
 if _sysconfig.get_config_var('Py_GIL_DISABLED') != 1:
-    raise ImportError('paal requires the freethreaded build of CPython')
+    raise ImportError(f'{__name__} requires the freethreaded build of CPython')
 
 
 ##
@@ -46,7 +48,10 @@ from .compiler import (
 )
 
 from .config import (
+    CodeReclaimConfig,
     Config,
+    DebugConfig,
+    InstallConfig,
 )
 
 from .marks import (

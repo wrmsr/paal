@@ -153,6 +153,9 @@ struct RtState {
     PyObject *monitoring_disable;
     PyMutex swap_mutex;
     PyObject *swap_pending;
+    // Synchronous single-thread debug mode (invoked on the calling thread instead of background workers)
+    PyObject *sync_callback;
+    int sync_pending;
     RtState *next_active;
 };
 

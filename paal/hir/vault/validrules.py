@@ -278,7 +278,7 @@ def _v_func(ctx: ResolveContext, rec: FuncCheck) -> None:
     elay = entry_layout()
     vc = _read_word(id(fn) + elay.function_vectorcall_offset)
     if rec.own:
-        if vc not in (elay.function_default_vectorcall_addr, elay.function_paal_vectorcall_addr):
+        if vc not in (elay.function_default_vectorcall_addr, elay.function_rt_vectorcall_addr):
             raise ValidationError(f'FuncCheck unexpected vectorcall for {fn.__qualname__}')
     elif vc != elay.function_default_vectorcall_addr:
         raise ValidationError(f'FuncCheck non-default vectorcall for {fn.__qualname__}')

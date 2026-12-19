@@ -241,7 +241,7 @@ class FrameState:
         Rewrite a hot-path-eliminated `dup_val = Dup(src_val)`:
         - `stack`: if `owned=True`, mark `dup=True` so cold leave paths take a fresh ref via `sr_dup(src_val)`.
         - `drops`: drop `dup_val` (no ref was taken on the hot path, so nothing to close on deopt).
-        - `callee`: replace with `src_val` (callee push owns all slots via `paal_hir_own_pushed`).
+        - `callee`: replace with `src_val` (callee push owns all slots via `hir_own_pushed`).
         """
 
         if not any(v is dup_val for v in self.values()):

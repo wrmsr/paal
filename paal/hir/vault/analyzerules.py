@@ -1,6 +1,5 @@
-"""Declarative pre-lowering graph analysis & compiled op dispatch rules for relocatable vault compilation."""
+"""Declarative per-op analysis handlers & compiled op dispatch rules for relocatable vault compilation."""
 import ctypes as ct
-import functools
 import struct
 import sys
 import types
@@ -13,11 +12,6 @@ from ...opinfo.intrinsics import OpargHi
 from ...opinfo.intrinsics import OpargLo
 from ...qbe.bits import wrap64
 from ...utils import check
-from ...utils import dataclasses as dc
-from ..ir.graphs import Block as HirBlock
-from ..ir.graphs import ForIter
-from ..ir.graphs import Graph
-from ..ir.graphs import Leave
 from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
 from ..ir.ops import ArrayCacheLoad
@@ -57,14 +51,12 @@ from ..ir.ops import LoadMember
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import MakeBoundMethod
 from ..ir.ops import MakeGen1
-from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
 from ..ir.ops import StoreField
 from ..ir.ops import StoreMember
 from ..ir.ops import UnboxIntIndex
 from ..ir.ops import VirtualRecord
 from ..ir.optraits import ARRAY_ITEM_OPS
-from ..ir.optraits import is_array_item_op
 from ..lifting.plans import plan_delete
 from ..lifting.plans import plan_delete_via_object
 from ..lifting.plans import plan_method_behind_dict
@@ -74,6 +66,13 @@ from ..matching import CompiledMatcher
 from ..matching import RuleBuilder
 from ..matching import RuleSet
 from ..matching import define_matcher
+from .analyzecommon import AnalyzeCtx
+from .analyzecommon import _cls_candidate_attrs
+from .analyzecommon import _find_owner_cls
+from .analyzecommon import _record_guard_field_is_validation
+from .analyzecommon import _record_load_field_validation
+from .analyzecommon import _state_code_and_instr
+from .analyzecommon import _validate_field_read_common
 from .artifact import CodeStateSlot
 from .artifact import CTargetSlot
 from .artifact import FloatBitsSlot
@@ -83,36 +82,20 @@ from .artifact import HelperSlot
 from .artifact import ImmutableVectorcallSlot
 from .artifact import KeysVersionSlot
 from .artifact import ObjAddrSlot
-from .artifact import PatchSlot
 from .artifact import RecordFieldSlot
 from .artifact import RecordSpec
 from .artifact import RuntimeAddrSlot
 from .artifact import TypeVersionSlot
-from .flowtypes import FlowTypeCtx
-from .flowtypes import compute_flow_types
-from .flowtypes import default_flow_type_matcher
-from .flowtypes import strip_dup
 from .keys import code_digest
 from .refs import _CELL_TYPE
 from .refs import ObjRef
-from .refs import ObjTypeRef
-from .refs import RefSymbolizer
 from .refs import SymbolizeError
-from .refs import TypeAttrRef
-from .reloccommon import _CONST_VALUE_TYPES
-from .reloccommon import _DYNAMIC_SLOT_REFS
 from .reloccommon import _FLOAT
-from .reloccommon import _IMMUTABLE_SELF_VALID_REFS
 from .reloccommon import _IMMUTABLETYPE
 from .reloccommon import _LL
-from .reloccommon import _METHOD_FUNC
-from .reloccommon import _METHOD_SELF
 from .reloccommon import _OBJ
 from .reloccommon import _TYPE
 from .reloccommon import UncacheableError
-from .reloccommon import _Analysis
-from .reloccommon import _build_runtime_addr_map
-from .reloccommon import _encode_const_value
 from .validation import CellValueCheck
 from .validation import CTargetCheck
 from .validation import DeletePlanCheck
@@ -121,7 +104,6 @@ from .validation import FuncCheck
 from .validation import GetSetCheck
 from .validation import GlobalValueCheck
 from .validation import ImmutableVectorcallCheck
-from .validation import InlineKeysPreseed
 from .validation import LruCacheCheck
 from .validation import NoDictCheck
 from .validation import RecordCtorCheck
@@ -129,342 +111,8 @@ from .validation import RuntimeSetupCheck
 from .validation import StorePlanCheck
 from .validation import TypeCheck
 from .validation import UnshadowedCheck
-from .validation import ValidationRecord
-from .validation import ValueEqualCheck
 from .validation import extract_c_target
 from .validation import get_unshadowed_keys_version
-
-
-##
-# Context & low-level helpers
-
-
-@dc.dataclass(slots=True)
-class AnalyzeCtx:
-    """Mutable state shared across compiled pre-lowering op analysis rules."""
-
-    code: types.CodeType
-    sym: RefSymbolizer
-    helpers: ta.Mapping[str, int]
-    addr_map: dict[int, PatchSlot]
-    validations: list[ValidationRecord]
-    seen_validations: set[ValidationRecord]
-    records: list[RecordSpec]
-    record_by_op: dict[int, int]
-    op_version_slots: dict[int, dict[int, PatchSlot]]
-    op_extra_imms: set[int]
-    pin_refs: list[ObjRef]
-    seen_pin_refs: set[ObjRef]
-    obj_by_id: dict[int, object]
-    cls_by_ref: dict[ObjRef, type]
-    pins_by_id: dict[int, object]
-    pins_types: list[type]
-    type_by_version: dict[int, type]
-    graph_candidate_names: list[str]
-    vset_specs: set[tuple[type, str, str, int, str]]
-    vset_slot_specs: set[tuple[type, int]]
-    guarded_types: dict[ta.Any, type] = dc.field(default_factory=dict)
-
-    def add_val(self, v: ValidationRecord) -> None:
-        if v not in self.seen_validations:
-            self.seen_validations.add(v)
-            self.validations.append(v)
-
-    def add_pin(self, ref: ObjRef) -> None:
-        if ref not in self.seen_pin_refs:
-            self.seen_pin_refs.add(ref)
-            self.pin_refs.append(ref)
-
-    def register_obj(
-            self,
-            obj: object,
-            *,
-            allow_value: bool = False,
-            extra_offsets: ta.Sequence[int] = (),
-    ) -> ObjRef:
-        try:
-            ref = self.sym.symbolize(obj, allow_value=allow_value)
-        except SymbolizeError as e:
-            raise UncacheableError('unsymbolizable_object', str(e)) from e
-
-        oid = id(obj)
-        self.obj_by_id[oid] = obj
-        if issubclass(type(obj), type):
-            self.cls_by_ref.setdefault(ref, ta.cast(type, obj))
-        self.addr_map.setdefault(oid, ObjAddrSlot(ref, addend=0, tag_or=0))
-        self.addr_map.setdefault(
-            oid | _OBJ.stackref_tag_refcnt,
-            ObjAddrSlot(ref, addend=0, tag_or=_OBJ.stackref_tag_refcnt),
-        )
-        for off in extra_offsets:
-            self.addr_map.setdefault(oid + off, ObjAddrSlot(ref, addend=off, tag_or=0))
-        return ref
-
-    def register_callee_frames(self, callee: ta.Any) -> None:
-        for cf in callee.chain():
-            fref = self.register_obj(cf.func)
-            self.add_pin(fref)
-            cf_code = cf.func.__code__
-            cref = self.register_obj(cf_code)
-            self.add_pin(cref)
-            c_state = _rt.code_state_addr(cf_code)
-            if c_state:
-                self.addr_map.setdefault(c_state, CodeStateSlot(cref))
-            for nm in cf_code.co_names:
-                self.register_obj(nm)
-
-    def validate_const_or_dynamic_slot(self, obj: object, ref: ObjRef, err_tag: str) -> None:
-        if isinstance(ref, _IMMUTABLE_SELF_VALID_REFS):
-            return
-        if type(obj) in _CONST_VALUE_TYPES:
-            eval_ref = _encode_const_value(obj, self.sym)
-            if eval_ref is None:
-                raise UncacheableError(err_tag, type(obj).__name__)
-            self.add_val(ValueEqualCheck(ref, eval_ref))
-        elif isinstance(ref, _DYNAMIC_SLOT_REFS):
-            self.add_val(ValueEqualCheck(ObjTypeRef(ref), self.register_obj(type(obj))))
-
-
-def _state_code_and_instr(code: types.CodeType, op: Op) -> tuple[types.CodeType, ta.Any] | None:
-    """Return `(active_code, active_instr)` matching `op`'s innermost spliced `CalleeFrame` (or outer `code`)."""
-
-    if op.state is None:
-        return None
-    if op.state.callee is not None:
-        return op.state.callee.func.__code__, op.state.callee.instr
-    return code, op.state.instr
-
-
-def _find_owner_cls(
-        owner_val: ta.Any,
-        guarded_types: ta.Mapping[ta.Any, type],
-) -> type | None:
-    if owner_val is not None:
-        base = strip_dup(owner_val)
-        for cand in (owner_val, base):
-            if id(cand) in guarded_types:
-                return guarded_types[id(cand)]
-            tp = getattr(cand, 'type', None)
-            if tp is not None and issubclass(type(tp), type):
-                return tp
-            if isinstance(cand, Const):
-                return type(cand.obj)
-    return None
-
-
-def _cls_candidate_attrs(cls: type, graph_names: ta.Sequence[str]) -> list[str]:
-    """Collect candidate field names for `cls` (its MRO's `__slots__`, `__init__` names, and `graph_names`)."""
-
-    out: list[str] = []
-    seen: set[str] = set()
-
-    def add(s: object) -> None:
-        if type(s) is str and s not in seen:
-            seen.add(s)
-            out.append(s)
-
-    for nm in graph_names:
-        add(nm)
-
-    for base in type.__dict__['__mro__'].__get__(cls):
-        td = type.__dict__['__dict__'].__get__(base)
-        slots = td.get('__slots__')
-        if type(slots) is str:
-            add(slots)
-        elif type(slots) in (tuple, list):
-            for s in slots:
-                add(s)
-
-        for k, v in td.items():
-            add(k)
-            if type(v) is types.FunctionType:
-                for nm in v.__code__.co_names:
-                    add(nm)
-
-    return out
-
-
-def _validate_field_read_common(
-        ctx: AnalyzeCtx,
-        op: Op,
-        offset: int,
-        valid_offset: int,
-        attr: str,
-        cold_attr: str,
-        has_default: bool,
-        def_ref: ObjRef | None,
-        owner_cls: type | None,
-        *,
-        err_prefix: str,
-) -> None:  # noqa: C901
-    attr_name = attr or cold_attr
-    is_own_value = False
-    sci = _state_code_and_instr(ctx.code, op)
-    if not attr_name and sci is not None:
-        sc, instr = sci
-        if instr.opinfo.name == 'LOAD_ATTR' and (instr.oparg >> 1) < len(sc.co_names):
-            cand_name = sc.co_names[instr.oparg >> 1]
-            if cand_name == '__dict__':
-                is_own_value = True
-                from ...bytecode.codeattrs import code_instructions  # noqa: PLC0415
-
-                ins_list = list(code_instructions(sc))
-                for idx, di in enumerate(ins_list):
-                    if di.offset == instr.offset and idx + 1 < len(ins_list):
-                        nxt = ins_list[idx + 1]
-                        if nxt.opname == 'LOAD_CONST' and type(nxt.argval) is str:
-                            attr_name = nxt.argval
-                        break
-            else:
-                attr_name = cand_name
-
-    if owner_cls is None:
-        raise UncacheableError(f'{err_prefix}_no_owner', f'attr={attr_name!r} +{offset}')
-
-    cls_ref = ctx.register_obj(owner_cls)
-    ctx.add_pin(cls_ref)
-
-    cands: list[str] = []
-    if attr_name:
-        cands.append(attr_name)
-
-    for cn in _cls_candidate_attrs(owner_cls, ctx.graph_candidate_names):
-        if cn != attr_name:
-            cands.append(cn)
-
-    if issubclass(owner_cls, property) and 'fget' not in cands:
-        cands.insert(0, 'fget')
-
-    for cname in cands:
-        iname = sys.intern(cname)
-        if is_own_value:
-            po = _rt.plan_own_value(owner_cls, iname)
-            if po is not None and po[1] == offset and po[2] == valid_offset:
-                ctx.add_val(FieldPlanCheck(cls_ref, cname, 'own_value', offset, valid_offset))
-                return
-
-        if valid_offset > 0:
-            pi = _rt.plan_instance_attr(owner_cls, iname)
-            if pi is not None and pi[1] == offset and pi[2] == valid_offset:
-                ctx.add_val(FieldPlanCheck(
-                    cls_ref,
-                    cname,
-                    'instance',
-                    offset,
-                    valid_offset,
-                    has_default=has_default,
-                    default=def_ref,
-                ))
-                return
-
-            po = _rt.plan_own_value(owner_cls, iname)
-            if po is not None and po[1] == offset and po[2] == valid_offset:
-                ctx.add_val(FieldPlanCheck(cls_ref, cname, 'own_value', offset, valid_offset))
-                return
-        else:
-            ps = _rt.plan_slot_attr(owner_cls, iname)
-            if ps is not None and ps[1] == offset:
-                ctx.add_val(FieldPlanCheck(cls_ref, cname, 'slot', offset, 0))
-                return
-
-    raise UncacheableError(f'{err_prefix}_plan_mismatch', f'{owner_cls}.{attr_name!r} +{offset}/{valid_offset}')
-
-
-def _record_load_field_validation(
-        ctx: AnalyzeCtx,
-        op: LoadField,
-        def_ref: ObjRef | None,
-) -> None:
-    owner_cls = _find_owner_cls(op.args[0] if op.args else None, ctx.guarded_types)
-
-    if (
-            owner_cls is types.MethodType and
-            op.valid_offset == 0 and
-            op.offset in (_METHOD_FUNC, _METHOD_SELF)
-    ):
-        ctx.add_val(FieldPlanCheck(
-            ctx.register_obj(types.MethodType),
-            '__func__' if op.offset == _METHOD_FUNC else '__self__',
-            'method_field',
-            op.offset,
-            0,
-        ))
-        return
-
-    sci_lf = _state_code_and_instr(ctx.code, op)
-    if (
-            op.valid_offset == 0 and
-            op.offset == _OBJ.cell_ref_offset and
-            (
-                owner_cls is _CELL_TYPE or
-                (sci_lf is not None and sci_lf[1].opinfo.name in ('LOAD_DEREF', 'LOAD_CLASSDEREF'))
-            )
-    ):
-        ctx.add_val(FieldPlanCheck(ctx.register_obj(_CELL_TYPE), 'cell_contents', 'cell_field', op.offset, 0))
-        return
-
-    _validate_field_read_common(
-        ctx,
-        op,
-        op.offset,
-        op.valid_offset,
-        op.attr,
-        op.cold_attr,
-        op.has_default,
-        def_ref,
-        owner_cls,
-        err_prefix='load_field',
-    )
-
-
-def _record_guard_field_is_validation(ctx: AnalyzeCtx, op: GuardFieldIs) -> None:
-    owner_cls = _find_owner_cls(op.args[0] if op.args else None, ctx.guarded_types)
-
-    if owner_cls is types.MethodType and op.valid_offset == 0 and op.offset in (_METHOD_FUNC, _METHOD_SELF):
-        ctx.add_val(FieldPlanCheck(
-            ctx.register_obj(types.MethodType),
-            '__func__' if op.offset == _METHOD_FUNC else '__self__',
-            'method_field',
-            op.offset,
-            0,
-        ))
-        return
-
-    sci_gfi = _state_code_and_instr(ctx.code, op)
-    if (
-            op.valid_offset == 0 and
-            op.offset == _OBJ.cell_ref_offset and
-            (
-                owner_cls is _CELL_TYPE or
-                (sci_gfi is not None and sci_gfi[1].opinfo.name in ('LOAD_DEREF', 'LOAD_CLASSDEREF'))
-            )
-    ):
-        ctx.add_val(FieldPlanCheck(ctx.register_obj(_CELL_TYPE), 'cell_contents', 'cell_field', op.offset, 0))
-        return
-
-    sga_lay = _rt.sga_origin_layout()
-    if (
-            sga_lay is not None and
-            sga_lay[1] == op.offset and
-            sga_lay[2] == op.valid_offset and
-            owner_cls is getattr(ta, '_SpecialGenericAlias', None)
-    ):
-        ctx.add_val(RuntimeSetupCheck('abc'))
-        ctx.add_val(FieldPlanCheck(ctx.register_obj(owner_cls), '__origin__', 'sga_origin', op.offset, op.valid_offset))
-        return
-
-    _validate_field_read_common(
-        ctx,
-        op,
-        op.offset,
-        op.valid_offset,
-        '',
-        '',
-        False,
-        None,
-        owner_cls,
-        err_prefix='guard_field_is',
-    )
 
 
 ##
@@ -1273,325 +921,3 @@ default_analyze_op_matcher: ta.Callable[[], CompiledMatcher[AnalyzeCtx, None]] =
     build_analyze_op_ruleset,
     module=__name__,
 )
-
-
-##
-# Graph seeding & top-level orchestrator
-
-
-def _seed_reloc_pins_and_hints(
-        order: list[HirBlock],
-        graph: Graph,
-        site_keep: ta.Sequence[object],
-        sym: RefSymbolizer,
-) -> tuple[dict[int, object], list[type]]:
-    """Collect pinned objects/types from `graph.pins`, `site_keep`, and ops, and seed function/global hints."""
-
-    pins_by_id: dict[int, object] = {}
-    pins_types: list[type] = []
-    for p in (*graph.pins, *site_keep):
-        pins_by_id[id(p)] = p
-        if issubclass(type(p), type) and p not in pins_types:
-            pins_types.append(ta.cast(type, p))
-
-    for blk in order:
-        for op in blk.ops:
-            if isinstance(op, Const):
-                pins_by_id.setdefault(id(op.obj), op.obj)
-                if issubclass(type(op.obj), type) and op.obj not in pins_types:
-                    pins_types.append(op.obj)
-            elif isinstance(op, (GuardType, IsTypeVersion)):
-                pins_by_id.setdefault(id(op.cls), op.cls)
-                if op.cls not in pins_types:
-                    pins_types.append(op.cls)
-            elif isinstance(op, GuardVersionSet):
-                pins_by_id.setdefault(id(op.base), op.base)
-                if op.base not in pins_types:
-                    pins_types.append(op.base)
-                if op.method_func is not None:
-                    pins_by_id.setdefault(id(op.method_func), op.method_func)
-            elif isinstance(op, GuardIs):
-                pins_by_id.setdefault(id(op.obj), op.obj)
-                if issubclass(type(op.obj), type) and op.obj not in pins_types:
-                    pins_types.append(op.obj)
-            elif isinstance(op, GuardCFunction) and op.func is not None:
-                pins_by_id.setdefault(id(op.func), op.func)
-            elif isinstance(op, ArrayCacheLoad):
-                for oc in op.owner_classes:
-                    if oc is not None:
-                        pins_by_id.setdefault(id(oc), oc)
-                        if oc not in pins_types:
-                            pins_types.append(oc)
-            elif is_array_item_op(op) and op.owner_cls is not None:
-                pins_by_id.setdefault(id(op.owner_cls), op.owner_cls)
-                if op.owner_cls not in pins_types:
-                    pins_types.append(op.owner_cls)
-
-    for blk in order:
-        for op in blk.ops:
-            if isinstance(op, GuardFunction):
-                sym.hint_function(op.func)
-            elif isinstance(op, GuardVersionSet) and type(op.method_func) is types.FunctionType:
-                sym.hint_function(op.method_func)
-            elif isinstance(op, MakeBoundMethod):
-                sym.hint_function(op.func)
-            elif isinstance(op, MakeGen1) and type(op.func) is types.FunctionType:
-                sym.hint_function(op.func)
-            elif isinstance(op, (CallKnown, CallBound)) and op.args and isinstance(op.args[0], Const):
-                fn0 = op.args[0].obj
-                if type(fn0) is types.FunctionType:
-                    sym.hint_function(fn0)
-            elif isinstance(op, CallGetter):
-                gfn = pins_by_id.get(op.func_addr)
-                if type(gfn) is types.FunctionType:
-                    sym.hint_function(gfn)
-
-            if op.state is not None and op.state.callee is not None:
-                for cf in op.state.callee.chain():
-                    if type(cf.func) is types.FunctionType:
-                        sym.hint_function(cf.func)
-
-        if isinstance(blk.term, (Leave, ForIter)) and blk.term.state.callee is not None:
-            for cf in blk.term.state.callee.chain():
-                if type(cf.func) is types.FunctionType:
-                    sym.hint_function(cf.func)
-
-    for blk in order:
-        for op in blk.ops:
-            if isinstance(op, GuardGlobal):
-                sym.hint_global_lookup(op.globals, op.builtins, op.global_name, op.obj)
-            elif isinstance(op, ReadGlobal):
-                sym.hint_dict(op.globals)
-                sym.hint_dict(op.builtins)
-
-    return pins_by_id, pins_types
-
-
-def _seed_class_and_global_hints(
-        pins_types: ta.Sequence[type],
-        own_globals: dict[str, ta.Any] | None,
-        site_keep: ta.Sequence[object],
-        sym: RefSymbolizer,
-) -> None:
-    for tcls in pins_types:
-        try:
-            cls_ref = sym.symbolize(tcls)
-        except SymbolizeError:
-            continue
-
-        td = type.__dict__['__dict__'].__get__(tcls)
-        for aname, aval in td.items():
-            if type(aname) is not str:
-                continue
-            sym.add_hint(aval, TypeAttrRef(cls_ref, aname))
-            if type(aval) is types.FunctionType:
-                sym.hint_function(aval)
-            elif type(aval) is classmethod:
-                inner = classmethod.__dict__['__func__'].__get__(aval)
-                if type(inner) is types.FunctionType:
-                    sym.hint_function(inner)
-            elif type(aval) is staticmethod:
-                inner = staticmethod.__dict__['__func__'].__get__(aval)
-                if type(inner) is types.FunctionType:
-                    sym.hint_function(inner)
-            elif type(aval) is property or issubclass(type(aval), property):
-                fg = property.fget.__get__(aval)  # type: ignore[union-attr]
-                fs = property.fset.__get__(aval)  # type: ignore[union-attr]
-                if type(fg) is types.FunctionType:
-                    sym.hint_function(fg)
-                if type(fs) is types.FunctionType:
-                    sym.hint_function(fs)
-            elif type(aval) is functools.cached_property or issubclass(type(aval), functools.cached_property):
-                od = object.__getattribute__(aval, '__dict__')
-                if type(od) is dict and type(od.get('func')) is types.FunctionType:
-                    sym.hint_function(od['func'])
-
-    if own_globals is not None:
-        for val in own_globals.values():
-            if type(val) is types.FunctionType:
-                sym.hint_function(val)
-
-    for kept in site_keep:
-        if type(kept) is types.CodeType and id(kept) not in sym._hints:  # noqa: SLF001
-            for mod in list(sys.modules.values()):
-                if type(mod) is not types.ModuleType or type(mod.__dict__) is not dict:
-                    continue
-                if getattr(mod, '__file__', None) == kept.co_filename:
-                    for val in mod.__dict__.values():
-                        if type(val) is types.FunctionType and val.__code__ is kept:
-                            sym.hint_function(val)
-                            break
-                        if issubclass(type(val), type):
-                            for mv in type.__dict__['__dict__'].__get__(val).values():
-                                if type(mv) is types.FunctionType and mv.__code__ is kept:
-                                    sym.hint_function(mv)
-                                    break
-                                if (
-                                        type(mv) is functools.cached_property or
-                                        issubclass(type(mv), functools.cached_property)
-                                ):
-                                    od = object.__getattribute__(mv, '__dict__')
-                                    cp_fn = od.get('func') if type(od) is dict else None
-                                    if type(cp_fn) is types.FunctionType and cp_fn.__code__ is kept:
-                                        sym.hint_function(cp_fn)
-                                        break
-                    break
-
-
-def _collect_candidate_names_and_vsets(
-        code: types.CodeType,
-        graph: Graph,
-        order: list[HirBlock],
-) -> tuple[list[str], set[tuple[type, str, str, int, str]], set[tuple[type, int]]]:
-    graph_candidate_names: list[str] = list(code.co_names)
-    seen_cand_names: set[str] = set(graph_candidate_names)
-    for p in graph.pins:
-        if type(p) is types.CodeType:
-            for nm in p.co_names:
-                if nm not in seen_cand_names:
-                    seen_cand_names.add(nm)
-                    graph_candidate_names.append(nm)
-        elif type(p) is types.FunctionType:
-            for nm in p.__code__.co_names:
-                if nm not in seen_cand_names:
-                    seen_cand_names.add(nm)
-                    graph_candidate_names.append(nm)
-
-    vset_specs: set[tuple[type, str, str, int, str]] = set()
-    vset_slot_specs: set[tuple[type, int]] = set()
-    for blk in order:
-        for op in blk.ops:
-            if isinstance(op, GuardVersionSet):
-                vset_specs.add((op.base, op.attr, op.kind, op.offset, op.member_kind))
-                if op.kind == 'slot':
-                    vset_slot_specs.add((op.base, op.offset))
-                for ea, ek, eo, emk in op.extra_checks:
-                    vset_specs.add((op.base, ea, ek, eo, emk))
-                    if ek == 'slot':
-                        vset_slot_specs.add((op.base, eo))
-
-    return graph_candidate_names, vset_specs, vset_slot_specs
-
-
-def _prepend_inline_keys_preseeds(
-        validations: list[ValidationRecord],
-        cls_by_ref: ta.Mapping[ObjRef, type],
-) -> list[ValidationRecord]:
-    preseeds: list[ValidationRecord] = []
-    seen_preseed_cls: set[ObjRef] = set()
-    for vrec in validations:
-        p_cref: ObjRef | None = None
-        if isinstance(vrec, FieldPlanCheck) and vrec.plan_kind in ('instance', 'own_value'):
-            p_cref = vrec.cls
-        elif isinstance(vrec, StorePlanCheck) and not vrec.slot:
-            p_cref = vrec.cls
-        elif isinstance(vrec, (DeletePlanCheck, UnshadowedCheck)):
-            p_cref = vrec.cls
-        if p_cref is not None and p_cref not in seen_preseed_cls:
-            seen_preseed_cls.add(p_cref)
-            tcls_p = cls_by_ref.get(p_cref)
-            if tcls_p is not None:
-                ikeys = _rt.type_inline_keys(tcls_p)
-                if ikeys:
-                    preseeds.append(InlineKeysPreseed(p_cref, ikeys))
-    return preseeds + validations if preseeds else validations
-
-
-def analyze_graph(
-        code: types.CodeType,
-        graph: Graph,
-        *,
-        helpers: ta.Mapping[str, int],
-        own_globals: dict[str, ta.Any] | None,
-        own_builtins: dict[str, ta.Any] | None,
-        watch_dicts: tuple[int, int] | None,
-        site_keep: ta.Sequence[object] = (),
-        op_matcher: CompiledMatcher[AnalyzeCtx, None] | None = None,
-        flow_matcher: CompiledMatcher[FlowTypeCtx, None] | None = None,
-) -> _Analysis:
-    sym = RefSymbolizer(code, own_globals=own_globals, own_builtins=own_builtins)
-    addr_map = _build_runtime_addr_map(helpers)
-    order: list[HirBlock] = graph.reachable()
-
-    pins_by_id, pins_types = _seed_reloc_pins_and_hints(order, graph, site_keep, sym)
-    type_by_version: dict[int, type] = {}
-    for tcls in pins_types:
-        v = _rt.type_version(tcls)
-        if v:
-            type_by_version[v] = tcls
-
-    _seed_class_and_global_hints(pins_types, own_globals, site_keep, sym)
-    graph_candidate_names, vset_specs, vset_slot_specs = _collect_candidate_names_and_vsets(code, graph, order)
-
-    ctx = AnalyzeCtx(
-        code=code,
-        sym=sym,
-        helpers=helpers,
-        addr_map=addr_map,
-        validations=[],
-        seen_validations=set(),
-        records=[],
-        record_by_op={},
-        op_version_slots={},
-        op_extra_imms=set(),
-        pin_refs=[],
-        seen_pin_refs=set(),
-        obj_by_id={},
-        cls_by_ref={},
-        pins_by_id=pins_by_id,
-        pins_types=pins_types,
-        type_by_version=type_by_version,
-        graph_candidate_names=graph_candidate_names,
-        vset_specs=vset_specs,
-        vset_slot_specs=vset_slot_specs,
-    )
-
-    watch_dicts_refs: tuple[ObjRef, ObjRef] | None = None
-    if watch_dicts is not None:
-        if own_globals is None or own_builtins is None or (id(own_globals), id(own_builtins)) != watch_dicts:
-            raise UncacheableError('watch_dicts_mismatch', 'watch_dicts do not match compile dicts')
-        watch_dicts_refs = (ctx.register_obj(own_globals), ctx.register_obj(own_builtins))
-
-    ctx.register_obj(code, extra_offsets=(_OBJ.code_monitoring_offset,))
-    for nm in code.co_names:
-        ctx.register_obj(nm)
-
-    fm = flow_matcher if flow_matcher is not None else default_flow_type_matcher()
-    flow_dispatch = fm.table
-    in_types = compute_flow_types(order, pins_by_id, type_by_version, matcher=fm)
-    op_dispatch = (op_matcher if op_matcher is not None else default_analyze_op_matcher()).table
-
-    for blk in order:
-        guarded_types = dict(in_types.get(blk, {}))
-        ctx.guarded_types = guarded_types
-        ft_ctx = FlowTypeCtx(cur=guarded_types, pins_by_id=pins_by_id, type_by_version=type_by_version)
-        for op in blk.ops:
-            ft_fn = flow_dispatch.get(type(op))
-            if ft_fn is not None:
-                ft_fn(ft_ctx, op)
-            elif op.type is not None and issubclass(type(op.type), type):
-                guarded_types[id(op)] = op.type
-
-            if op.state is not None and op.state.callee is not None:
-                ctx.register_callee_frames(op.state.callee)
-
-            an_fn = op_dispatch.get(type(op))
-            if an_fn is not None:
-                an_fn(ctx, op)
-
-        if isinstance(blk.term, (Leave, ForIter)) and blk.term.state.callee is not None:
-            ctx.register_callee_frames(blk.term.state.callee)
-
-    validations = _prepend_inline_keys_preseeds(ctx.validations, ctx.cls_by_ref)
-    return _Analysis(
-        sym=sym,
-        addr_map=addr_map,
-        validations=validations,
-        records=ctx.records,
-        record_by_op=ctx.record_by_op,
-        op_version_slots=ctx.op_version_slots,
-        op_extra_imms=ctx.op_extra_imms,
-        pin_refs=ctx.pin_refs,
-        watch_dicts_refs=watch_dicts_refs,
-        obj_by_id=ctx.obj_by_id,
-    )

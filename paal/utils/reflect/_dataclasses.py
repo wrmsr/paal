@@ -29,7 +29,7 @@ IMPLEMENTATION_KEY = '5363e76b6d2b4a063620d51576d343c0c23bacdff0a92af006598bf2a0
 
 
 @_register(
-    installer_sha1='cb2b9dbd7986ef48beb67a489d409c6ce2fefc3d',
+    installer_sha1='2b90501a7cba2c177506943cb256d26603e3e65c',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
@@ -46,21 +46,21 @@ IMPLEMENTATION_KEY = '5363e76b6d2b4a063620d51576d343c0c23bacdff0a92af006598bf2a0
         ('paal.utils.reflect.known', '_Known'),
     ),
 )
-def _process_dataclass__cb2b9dbd7986ef48beb67a489d409c6ce2fefc3d():
+def _process_dataclass__2b90501a7cba2c177506943cb256d26603e3e65c():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__arity__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__mro_tail__ = __paal_dataclass__spec__.fields[5].default
-        __paal_dataclass__init__default__specs__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__variances__ = __paal_dataclass__spec__.fields[3].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__arity__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__mro_tail__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__specs__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__variances__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -79,30 +79,30 @@ def _process_dataclass__cb2b9dbd7986ef48beb67a489d409c6ce2fefc3d():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('type', 'fullname', 'arity', 'variances', 'specs', 'mro_tail'))
+        __dc_gen__frozen_field_names__ = frozenset(('type', 'fullname', 'arity', 'variances', 'specs', 'mro_tail'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __hash__(self):
             return hash((
@@ -114,26 +114,26 @@ def _process_dataclass__cb2b9dbd7986ef48beb67a489d409c6ce2fefc3d():
                 self.mro_tail,
             ))
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
 
         def __init__(
             self,
             type,
             fullname,
             *,
-            arity=__paal_dataclass__init__default__arity__,
-            variances=__paal_dataclass__init__default__variances__,
-            specs=__paal_dataclass__init__default__specs__,
-            mro_tail=__paal_dataclass__init__default__mro_tail__,
+            arity=__dc_gen__init__default__arity__,
+            variances=__dc_gen__init__default__variances__,
+            specs=__dc_gen__init__default__specs__,
+            mro_tail=__dc_gen__init__default__mro_tail__,
         ):
-            __paal_dataclass__object_setattr__(self, 'type', type)
-            __paal_dataclass__object_setattr__(self, 'fullname', fullname)
-            __paal_dataclass__object_setattr__(self, 'arity', arity)
-            __paal_dataclass__object_setattr__(self, 'variances', variances)
-            __paal_dataclass__object_setattr__(self, 'specs', specs)
-            __paal_dataclass__object_setattr__(self, 'mro_tail', mro_tail)
+            __dc_gen__object_setattr__(self, 'type', type)
+            __dc_gen__object_setattr__(self, 'fullname', fullname)
+            __dc_gen__object_setattr__(self, 'arity', arity)
+            __dc_gen__object_setattr__(self, 'variances', variances)
+            __dc_gen__object_setattr__(self, 'specs', specs)
+            __dc_gen__object_setattr__(self, 'mro_tail', mro_tail)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -150,7 +150,7 @@ def _process_dataclass__cb2b9dbd7986ef48beb67a489d409c6ce2fefc3d():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -163,13 +163,13 @@ def _process_dataclass__cb2b9dbd7986ef48beb67a489d409c6ce2fefc3d():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='ed08d365737a15f680803a3127c01692f057f2e3',
+    installer_sha1='cd58c852068d0bff1f0c6389a4ca3533d13d8cbd',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
@@ -185,17 +185,17 @@ def _process_dataclass__cb2b9dbd7986ef48beb67a489d409c6ce2fefc3d():
         ('paal.utils.reflect.known', '_KnownRegistry'),
     ),
 )
-def _process_dataclass__ed08d365737a15f680803a3127c01692f057f2e3():
+def _process_dataclass__cd58c852068d0bff1f0c6389a4ca3533d13d8cbd():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -213,30 +213,30 @@ def _process_dataclass__ed08d365737a15f680803a3127c01692f057f2e3():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('knowns', 'by_type', 'by_fullname', 'fullnames_by_type', 'types_by_fullname'))
+        __dc_gen__frozen_field_names__ = frozenset(('knowns', 'by_type', 'by_fullname', 'fullnames_by_type', 'types_by_fullname'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __hash__(self):
             return hash((
@@ -247,7 +247,7 @@ def _process_dataclass__ed08d365737a15f680803a3127c01692f057f2e3():
                 self.types_by_fullname,
             ))
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
 
         def __init__(
             self,
@@ -257,13 +257,13 @@ def _process_dataclass__ed08d365737a15f680803a3127c01692f057f2e3():
             fullnames_by_type,
             types_by_fullname,
         ):
-            __paal_dataclass__object_setattr__(self, 'knowns', knowns)
-            __paal_dataclass__object_setattr__(self, 'by_type', by_type)
-            __paal_dataclass__object_setattr__(self, 'by_fullname', by_fullname)
-            __paal_dataclass__object_setattr__(self, 'fullnames_by_type', fullnames_by_type)
-            __paal_dataclass__object_setattr__(self, 'types_by_fullname', types_by_fullname)
+            __dc_gen__object_setattr__(self, 'knowns', knowns)
+            __dc_gen__object_setattr__(self, 'by_type', by_type)
+            __dc_gen__object_setattr__(self, 'by_fullname', by_fullname)
+            __dc_gen__object_setattr__(self, 'fullnames_by_type', fullnames_by_type)
+            __dc_gen__object_setattr__(self, 'types_by_fullname', types_by_fullname)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -279,7 +279,7 @@ def _process_dataclass__ed08d365737a15f680803a3127c01692f057f2e3():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -291,13 +291,13 @@ def _process_dataclass__ed08d365737a15f680803a3127c01692f057f2e3():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='4e91646b0deec1be3dad21128998f10f761a99cd',
+    installer_sha1='01d266e7edfd9b0ec856e594ac74bce7bb84f815',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
@@ -311,17 +311,17 @@ def _process_dataclass__ed08d365737a15f680803a3127c01692f057f2e3():
         ('paal.utils.reflect.mirror', 'ForwardRefResolution'),
     ),
 )
-def _process_dataclass__4e91646b0deec1be3dad21128998f10f761a99cd():
+def _process_dataclass__01d266e7edfd9b0ec856e594ac74bce7bb84f815():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -337,30 +337,30 @@ def _process_dataclass__4e91646b0deec1be3dad21128998f10f761a99cd():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('obj', 'name', 'resolve'))
+        __dc_gen__frozen_field_names__ = frozenset(('obj', 'name', 'resolve'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __hash__(self):
             return hash((
@@ -369,7 +369,7 @@ def _process_dataclass__4e91646b0deec1be3dad21128998f10f761a99cd():
                 self.resolve,
             ))
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
 
         def __init__(
             self,
@@ -377,11 +377,11 @@ def _process_dataclass__4e91646b0deec1be3dad21128998f10f761a99cd():
             name,
             resolve,
         ):
-            __paal_dataclass__object_setattr__(self, 'obj', obj)
-            __paal_dataclass__object_setattr__(self, 'name', name)
-            __paal_dataclass__object_setattr__(self, 'resolve', resolve)
+            __dc_gen__object_setattr__(self, 'obj', obj)
+            __dc_gen__object_setattr__(self, 'name', name)
+            __dc_gen__object_setattr__(self, 'resolve', resolve)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -395,7 +395,7 @@ def _process_dataclass__4e91646b0deec1be3dad21128998f10f761a99cd():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -405,13 +405,13 @@ def _process_dataclass__4e91646b0deec1be3dad21128998f10f761a99cd():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='4eb04edc37df6d415c4e3cfc5ca50d48e62a4b23',
+    installer_sha1='8d0c1c7039eb935c146ec8b82ac78505eed24a5e',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
@@ -425,52 +425,52 @@ def _process_dataclass__4e91646b0deec1be3dad21128998f10f761a99cd():
         ('paal.utils.reflect.types', 'AnnotatedType'),
     ),
 )
-def _process_dataclass__4eb04edc37df6d415c4e3cfc5ca50d48e62a4b23():
+def _process_dataclass__8d0c1c7039eb935c146ec8b82ac78505eed24a5e():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default___type_key__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('_type_key', 'item', 'metadata'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'item', 'metadata'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __init__(
             self,
             item,
             metadata,
         ):
-            __paal_dataclass__object_setattr__(self, '_type_key', __paal_dataclass__init__default___type_key__)
-            __paal_dataclass__object_setattr__(self, 'item', item)
-            __paal_dataclass__object_setattr__(self, 'metadata', metadata)
+            __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, 'item', item)
+            __dc_gen__object_setattr__(self, 'metadata', metadata)
             self.__post_init__()
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -487,7 +487,7 @@ def _process_dataclass__4eb04edc37df6d415c4e3cfc5ca50d48e62a4b23():
 
 
 @_register(
-    installer_sha1='1028805b52bb66fe38a1287c642b0e6d65895687',
+    installer_sha1='0400c532d1a4ef61c15be8934088e96f06955ea5',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
@@ -502,45 +502,45 @@ def _process_dataclass__4eb04edc37df6d415c4e3cfc5ca50d48e62a4b23():
         ('paal.utils.reflect.types', 'UninhabitedType'),
     ),
 )
-def _process_dataclass__1028805b52bb66fe38a1287c642b0e6d65895687():
+def _process_dataclass__0400c532d1a4ef61c15be8934088e96f06955ea5():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default___type_key__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('_type_key',))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key',))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __init__(self):
-            __paal_dataclass__object_setattr__(self, '_type_key', __paal_dataclass__init__default___type_key__)
+            __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -554,7 +554,7 @@ def _process_dataclass__1028805b52bb66fe38a1287c642b0e6d65895687():
 
 
 @_register(
-    installer_sha1='5507f40f0a8ceb90d278bf5a8b2472a544078c55',
+    installer_sha1='f23a77181b4cfba3c918bab07d87c8aa013d3f91',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
@@ -573,42 +573,42 @@ def _process_dataclass__1028805b52bb66fe38a1287c642b0e6d65895687():
         ('paal.utils.reflect.types', 'CallableType'),
     ),
 )
-def _process_dataclass__5507f40f0a8ceb90d278bf5a8b2472a544078c55():
+def _process_dataclass__f23a77181b4cfba3c918bab07d87c8aa013d3f91():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default___type_key__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__is_ellipsis_args__ = __paal_dataclass__spec__.fields[7].default
-        __paal_dataclass__init__default__variables__ = __paal_dataclass__spec__.fields[6].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__is_ellipsis_args__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__variables__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('_type_key', 'arg_types', 'arg_kinds', 'arg_names', 'ret_type', 'fallback', 'variables', 'is_ellipsis_args'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'arg_types', 'arg_kinds', 'arg_names', 'ret_type', 'fallback', 'variables', 'is_ellipsis_args'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __init__(
             self,
@@ -618,20 +618,20 @@ def _process_dataclass__5507f40f0a8ceb90d278bf5a8b2472a544078c55():
             ret_type,
             fallback,
             *,
-            variables=__paal_dataclass__init__default__variables__,
-            is_ellipsis_args=__paal_dataclass__init__default__is_ellipsis_args__,
+            variables=__dc_gen__init__default__variables__,
+            is_ellipsis_args=__dc_gen__init__default__is_ellipsis_args__,
         ):
-            __paal_dataclass__object_setattr__(self, '_type_key', __paal_dataclass__init__default___type_key__)
-            __paal_dataclass__object_setattr__(self, 'arg_types', arg_types)
-            __paal_dataclass__object_setattr__(self, 'arg_kinds', arg_kinds)
-            __paal_dataclass__object_setattr__(self, 'arg_names', arg_names)
-            __paal_dataclass__object_setattr__(self, 'ret_type', ret_type)
-            __paal_dataclass__object_setattr__(self, 'fallback', fallback)
-            __paal_dataclass__object_setattr__(self, 'variables', variables)
-            __paal_dataclass__object_setattr__(self, 'is_ellipsis_args', is_ellipsis_args)
+            __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, 'arg_types', arg_types)
+            __dc_gen__object_setattr__(self, 'arg_kinds', arg_kinds)
+            __dc_gen__object_setattr__(self, 'arg_names', arg_names)
+            __dc_gen__object_setattr__(self, 'ret_type', ret_type)
+            __dc_gen__object_setattr__(self, 'fallback', fallback)
+            __dc_gen__object_setattr__(self, 'variables', variables)
+            __dc_gen__object_setattr__(self, 'is_ellipsis_args', is_ellipsis_args)
             self.__post_init__()
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -653,7 +653,7 @@ def _process_dataclass__5507f40f0a8ceb90d278bf5a8b2472a544078c55():
 
 
 @_register(
-    installer_sha1='b8d7b2e4d048ecbbad0b4cdc011780811537b416',
+    installer_sha1='5d01964ecd7d6efb7bfd6ed903eb8532f3e08a57',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
@@ -668,54 +668,54 @@ def _process_dataclass__5507f40f0a8ceb90d278bf5a8b2472a544078c55():
         ('paal.utils.reflect.types', 'Instance'),
     ),
 )
-def _process_dataclass__b8d7b2e4d048ecbbad0b4cdc011780811537b416():
+def _process_dataclass__5d01964ecd7d6efb7bfd6ed903eb8532f3e08a57():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default___mro__ = __paal_dataclass__spec__.fields[3].default
-        __paal_dataclass__init__default___type_key__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__args__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default___mro__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__args__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('_type_key', 'type', 'args', '_mro'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'type', 'args', '_mro'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __init__(
             self,
             type,
-            args=__paal_dataclass__init__default__args__,
+            args=__dc_gen__init__default__args__,
         ):
-            __paal_dataclass__object_setattr__(self, '_type_key', __paal_dataclass__init__default___type_key__)
-            __paal_dataclass__object_setattr__(self, 'type', type)
-            __paal_dataclass__object_setattr__(self, 'args', args)
-            __paal_dataclass__object_setattr__(self, '_mro', __paal_dataclass__init__default___mro__)
+            __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, 'type', type)
+            __dc_gen__object_setattr__(self, 'args', args)
+            __dc_gen__object_setattr__(self, '_mro', __dc_gen__init__default___mro__)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -732,7 +732,7 @@ def _process_dataclass__b8d7b2e4d048ecbbad0b4cdc011780811537b416():
 
 
 @_register(
-    installer_sha1='6f47a3858ffb03739d328bca8ea18924fb58ab5e',
+    installer_sha1='7fb95fdb304405c84041899cedd0e2ebf76e868f',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
@@ -746,51 +746,51 @@ def _process_dataclass__b8d7b2e4d048ecbbad0b4cdc011780811537b416():
         ('paal.utils.reflect.types', 'LiteralType'),
     ),
 )
-def _process_dataclass__6f47a3858ffb03739d328bca8ea18924fb58ab5e():
+def _process_dataclass__7fb95fdb304405c84041899cedd0e2ebf76e868f():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default___type_key__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('_type_key', 'value', 'fallback'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'value', 'fallback'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __init__(
             self,
             value,
             fallback,
         ):
-            __paal_dataclass__object_setattr__(self, '_type_key', __paal_dataclass__init__default___type_key__)
-            __paal_dataclass__object_setattr__(self, 'value', value)
-            __paal_dataclass__object_setattr__(self, 'fallback', fallback)
+            __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, 'value', value)
+            __dc_gen__object_setattr__(self, 'fallback', fallback)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -807,7 +807,7 @@ def _process_dataclass__6f47a3858ffb03739d328bca8ea18924fb58ab5e():
 
 
 @_register(
-    installer_sha1='fd6fbb2868901f37a2b2bfaa65a7a51b2a340046',
+    installer_sha1='32ef5b96002e74a860f0b211de23771e36905107',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
@@ -825,41 +825,41 @@ def _process_dataclass__6f47a3858ffb03739d328bca8ea18924fb58ab5e():
         ('paal.utils.reflect.types', 'ParamSpecType'),
     ),
 )
-def _process_dataclass__fd6fbb2868901f37a2b2bfaa65a7a51b2a340046():
+def _process_dataclass__32ef5b96002e74a860f0b211de23771e36905107():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default___type_key__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__runtime_object__ = __paal_dataclass__spec__.fields[6].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__runtime_object__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('_type_key', 'name', 'fullname', 'id', 'upper_bound', 'default', 'runtime_object'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'name', 'fullname', 'id', 'upper_bound', 'default', 'runtime_object'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __init__(
             self,
@@ -869,17 +869,17 @@ def _process_dataclass__fd6fbb2868901f37a2b2bfaa65a7a51b2a340046():
             upper_bound,
             default,
             *,
-            runtime_object=__paal_dataclass__init__default__runtime_object__,
+            runtime_object=__dc_gen__init__default__runtime_object__,
         ):
-            __paal_dataclass__object_setattr__(self, '_type_key', __paal_dataclass__init__default___type_key__)
-            __paal_dataclass__object_setattr__(self, 'name', name)
-            __paal_dataclass__object_setattr__(self, 'fullname', fullname)
-            __paal_dataclass__object_setattr__(self, 'id', id)
-            __paal_dataclass__object_setattr__(self, 'upper_bound', upper_bound)
-            __paal_dataclass__object_setattr__(self, 'default', default)
-            __paal_dataclass__object_setattr__(self, 'runtime_object', runtime_object)
+            __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, 'name', name)
+            __dc_gen__object_setattr__(self, 'fullname', fullname)
+            __dc_gen__object_setattr__(self, 'id', id)
+            __dc_gen__object_setattr__(self, 'upper_bound', upper_bound)
+            __dc_gen__object_setattr__(self, 'default', default)
+            __dc_gen__object_setattr__(self, 'runtime_object', runtime_object)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -900,7 +900,7 @@ def _process_dataclass__fd6fbb2868901f37a2b2bfaa65a7a51b2a340046():
 
 
 @_register(
-    installer_sha1='ffef0d778459e0a23701c61812d90676121b8423',
+    installer_sha1='b0c0c14508811e2cda8504ec98f6c2f3735c582f',
     spec_keys=(
         (
             "(((False, False, False, False, False, True, False, False, True, False, False, False, None, False, False, F"
@@ -920,44 +920,44 @@ def _process_dataclass__fd6fbb2868901f37a2b2bfaa65a7a51b2a340046():
         ('paal.utils.reflect.types', 'Type'),
     ),
 )
-def _process_dataclass__ffef0d778459e0a23701c61812d90676121b8423():
+def _process_dataclass__b0c0c14508811e2cda8504ec98f6c2f3735c582f():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('_type_key',))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key',))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='9bb6ce311f93188ab4028fc67fc872f9894e9ebb',
+    installer_sha1='47e04ad33a3e17143fe24dd81048f7a7524407ad',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
@@ -971,51 +971,51 @@ def _process_dataclass__ffef0d778459e0a23701c61812d90676121b8423():
         ('paal.utils.reflect.types', 'TupleType'),
     ),
 )
-def _process_dataclass__9bb6ce311f93188ab4028fc67fc872f9894e9ebb():
+def _process_dataclass__47e04ad33a3e17143fe24dd81048f7a7524407ad():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default___type_key__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('_type_key', 'items', 'partial_fallback'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'items', 'partial_fallback'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __init__(
             self,
             items,
             partial_fallback,
         ):
-            __paal_dataclass__object_setattr__(self, '_type_key', __paal_dataclass__init__default___type_key__)
-            __paal_dataclass__object_setattr__(self, 'items', items)
-            __paal_dataclass__object_setattr__(self, 'partial_fallback', partial_fallback)
+            __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, 'items', items)
+            __dc_gen__object_setattr__(self, 'partial_fallback', partial_fallback)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1032,7 +1032,7 @@ def _process_dataclass__9bb6ce311f93188ab4028fc67fc872f9894e9ebb():
 
 
 @_register(
-    installer_sha1='00371a8ac0175b1b5c3213bfc33fb3798f577e51',
+    installer_sha1='c7a1347659e6c6c9b1c747f7fbc71f6e21d8e541',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
@@ -1046,52 +1046,52 @@ def _process_dataclass__9bb6ce311f93188ab4028fc67fc872f9894e9ebb():
         ('paal.utils.reflect.types', 'TypeAliasType'),
     ),
 )
-def _process_dataclass__00371a8ac0175b1b5c3213bfc33fb3798f577e51():
+def _process_dataclass__c7a1347659e6c6c9b1c747f7fbc71f6e21d8e541():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default___type_key__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__args__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__args__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('_type_key', 'alias', 'args'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'alias', 'args'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __init__(
             self,
             alias,
-            args=__paal_dataclass__init__default__args__,
+            args=__dc_gen__init__default__args__,
         ):
-            __paal_dataclass__object_setattr__(self, '_type_key', __paal_dataclass__init__default___type_key__)
-            __paal_dataclass__object_setattr__(self, 'alias', alias)
-            __paal_dataclass__object_setattr__(self, 'args', args)
+            __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, 'alias', alias)
+            __dc_gen__object_setattr__(self, 'args', args)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1108,7 +1108,7 @@ def _process_dataclass__00371a8ac0175b1b5c3213bfc33fb3798f577e51():
 
 
 @_register(
-    installer_sha1='14b8c0bfcd820a7c84302c37c1a0c48ff6e5eea1',
+    installer_sha1='1da94badf8fb88e674ac374630b13a590f59ad17',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
@@ -1121,49 +1121,49 @@ def _process_dataclass__00371a8ac0175b1b5c3213bfc33fb3798f577e51():
         ('paal.utils.reflect.types', 'TypeType'),
     ),
 )
-def _process_dataclass__14b8c0bfcd820a7c84302c37c1a0c48ff6e5eea1():
+def _process_dataclass__1da94badf8fb88e674ac374630b13a590f59ad17():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default___type_key__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('_type_key', 'item'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'item'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __init__(
             self,
             item,
         ):
-            __paal_dataclass__object_setattr__(self, '_type_key', __paal_dataclass__init__default___type_key__)
-            __paal_dataclass__object_setattr__(self, 'item', item)
+            __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, 'item', item)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1179,7 +1179,7 @@ def _process_dataclass__14b8c0bfcd820a7c84302c37c1a0c48ff6e5eea1():
 
 
 @_register(
-    installer_sha1='b2e35b110024ce2e913cce3842d617d5b6e59f0c',
+    installer_sha1='ca6d14cfa2d62b49fa429961945ae30756a8c126',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
@@ -1192,17 +1192,17 @@ def _process_dataclass__14b8c0bfcd820a7c84302c37c1a0c48ff6e5eea1():
         ('paal.utils.reflect.types', 'TypeVarId'),
     ),
 )
-def _process_dataclass__b2e35b110024ce2e913cce3842d617d5b6e59f0c():
+def _process_dataclass__ca6d14cfa2d62b49fa429961945ae30756a8c126():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__namespace__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__namespace__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -1217,30 +1217,30 @@ def _process_dataclass__b2e35b110024ce2e913cce3842d617d5b6e59f0c():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('raw_id', 'namespace'))
+        __dc_gen__frozen_field_names__ = frozenset(('raw_id', 'namespace'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __hash__(self):
             return hash((
@@ -1248,17 +1248,17 @@ def _process_dataclass__b2e35b110024ce2e913cce3842d617d5b6e59f0c():
                 self.namespace,
             ))
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
 
         def __init__(
             self,
             raw_id,
-            namespace=__paal_dataclass__init__default__namespace__,
+            namespace=__dc_gen__init__default__namespace__,
         ):
-            __paal_dataclass__object_setattr__(self, 'raw_id', raw_id)
-            __paal_dataclass__object_setattr__(self, 'namespace', namespace)
+            __dc_gen__object_setattr__(self, 'raw_id', raw_id)
+            __dc_gen__object_setattr__(self, 'namespace', namespace)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1275,7 +1275,7 @@ def _process_dataclass__b2e35b110024ce2e913cce3842d617d5b6e59f0c():
 
 
 @_register(
-    installer_sha1='0d28d7d9070bdef8a4dd0ab3950a12b6e3646cba',
+    installer_sha1='aa8220577d14807b247cef8593899ae036087f85',
     spec_keys=(
         (
             "(((False, False, False, False, False, True, False, False, True, False, False, False, None, False, False, F"
@@ -1293,44 +1293,44 @@ def _process_dataclass__b2e35b110024ce2e913cce3842d617d5b6e59f0c():
         ('paal.utils.reflect.types', 'TypeVarLikeType'),
     ),
 )
-def _process_dataclass__0d28d7d9070bdef8a4dd0ab3950a12b6e3646cba():
+def _process_dataclass__aa8220577d14807b247cef8593899ae036087f85():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('_type_key', 'name', 'fullname', 'id', 'upper_bound', 'default', 'runtime_object'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'name', 'fullname', 'id', 'upper_bound', 'default', 'runtime_object'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='9e909bd0f646ca88582d974419123396315f5108',
+    installer_sha1='9c9acdfcb9c97eaf958950aa67d09bef0104742f',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
@@ -1349,41 +1349,41 @@ def _process_dataclass__0d28d7d9070bdef8a4dd0ab3950a12b6e3646cba():
         ('paal.utils.reflect.types', 'TypeVarTupleType'),
     ),
 )
-def _process_dataclass__9e909bd0f646ca88582d974419123396315f5108():
+def _process_dataclass__9c9acdfcb9c97eaf958950aa67d09bef0104742f():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default___type_key__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__runtime_object__ = __paal_dataclass__spec__.fields[6].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__runtime_object__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('_type_key', 'name', 'fullname', 'id', 'upper_bound', 'default', 'runtime_object', 'tuple_fallback'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'name', 'fullname', 'id', 'upper_bound', 'default', 'runtime_object', 'tuple_fallback'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __init__(
             self,
@@ -1394,18 +1394,18 @@ def _process_dataclass__9e909bd0f646ca88582d974419123396315f5108():
             default,
             tuple_fallback,
             *,
-            runtime_object=__paal_dataclass__init__default__runtime_object__,
+            runtime_object=__dc_gen__init__default__runtime_object__,
         ):
-            __paal_dataclass__object_setattr__(self, '_type_key', __paal_dataclass__init__default___type_key__)
-            __paal_dataclass__object_setattr__(self, 'name', name)
-            __paal_dataclass__object_setattr__(self, 'fullname', fullname)
-            __paal_dataclass__object_setattr__(self, 'id', id)
-            __paal_dataclass__object_setattr__(self, 'upper_bound', upper_bound)
-            __paal_dataclass__object_setattr__(self, 'default', default)
-            __paal_dataclass__object_setattr__(self, 'runtime_object', runtime_object)
-            __paal_dataclass__object_setattr__(self, 'tuple_fallback', tuple_fallback)
+            __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, 'name', name)
+            __dc_gen__object_setattr__(self, 'fullname', fullname)
+            __dc_gen__object_setattr__(self, 'id', id)
+            __dc_gen__object_setattr__(self, 'upper_bound', upper_bound)
+            __dc_gen__object_setattr__(self, 'default', default)
+            __dc_gen__object_setattr__(self, 'runtime_object', runtime_object)
+            __dc_gen__object_setattr__(self, 'tuple_fallback', tuple_fallback)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1427,7 +1427,7 @@ def _process_dataclass__9e909bd0f646ca88582d974419123396315f5108():
 
 
 @_register(
-    installer_sha1='3a143c4c3a9351f4ed1749ec62daf691b7c562ee',
+    installer_sha1='e13dfd1f59a0b6ba58d4cb62c5585d5e033192cd',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
@@ -1447,43 +1447,43 @@ def _process_dataclass__9e909bd0f646ca88582d974419123396315f5108():
         ('paal.utils.reflect.types', 'TypeVarType'),
     ),
 )
-def _process_dataclass__3a143c4c3a9351f4ed1749ec62daf691b7c562ee():
+def _process_dataclass__e13dfd1f59a0b6ba58d4cb62c5585d5e033192cd():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default___type_key__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__runtime_object__ = __paal_dataclass__spec__.fields[6].default
-        __paal_dataclass__init__default__values__ = __paal_dataclass__spec__.fields[7].default
-        __paal_dataclass__init__default__variance__ = __paal_dataclass__spec__.fields[8].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__runtime_object__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__values__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__variance__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('_type_key', 'name', 'fullname', 'id', 'upper_bound', 'default', 'runtime_object', 'values', 'variance'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'name', 'fullname', 'id', 'upper_bound', 'default', 'runtime_object', 'values', 'variance'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __init__(
             self,
@@ -1492,22 +1492,22 @@ def _process_dataclass__3a143c4c3a9351f4ed1749ec62daf691b7c562ee():
             id,
             upper_bound,
             default,
-            values=__paal_dataclass__init__default__values__,
-            variance=__paal_dataclass__init__default__variance__,
+            values=__dc_gen__init__default__values__,
+            variance=__dc_gen__init__default__variance__,
             *,
-            runtime_object=__paal_dataclass__init__default__runtime_object__,
+            runtime_object=__dc_gen__init__default__runtime_object__,
         ):
-            __paal_dataclass__object_setattr__(self, '_type_key', __paal_dataclass__init__default___type_key__)
-            __paal_dataclass__object_setattr__(self, 'name', name)
-            __paal_dataclass__object_setattr__(self, 'fullname', fullname)
-            __paal_dataclass__object_setattr__(self, 'id', id)
-            __paal_dataclass__object_setattr__(self, 'upper_bound', upper_bound)
-            __paal_dataclass__object_setattr__(self, 'default', default)
-            __paal_dataclass__object_setattr__(self, 'runtime_object', runtime_object)
-            __paal_dataclass__object_setattr__(self, 'values', values)
-            __paal_dataclass__object_setattr__(self, 'variance', variance)
+            __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, 'name', name)
+            __dc_gen__object_setattr__(self, 'fullname', fullname)
+            __dc_gen__object_setattr__(self, 'id', id)
+            __dc_gen__object_setattr__(self, 'upper_bound', upper_bound)
+            __dc_gen__object_setattr__(self, 'default', default)
+            __dc_gen__object_setattr__(self, 'runtime_object', runtime_object)
+            __dc_gen__object_setattr__(self, 'values', values)
+            __dc_gen__object_setattr__(self, 'variance', variance)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1530,7 +1530,7 @@ def _process_dataclass__3a143c4c3a9351f4ed1749ec62daf691b7c562ee():
 
 
 @_register(
-    installer_sha1='fb478ff74df31e712a603fb434ab70fd6cef42b7',
+    installer_sha1='e1fbad8f98385fa267024dd1c3db72f57cb3b667',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
@@ -1545,56 +1545,56 @@ def _process_dataclass__3a143c4c3a9351f4ed1749ec62daf691b7c562ee():
         ('paal.utils.reflect.types', 'UnboundType'),
     ),
 )
-def _process_dataclass__fb478ff74df31e712a603fb434ab70fd6cef42b7():
+def _process_dataclass__e1fbad8f98385fa267024dd1c3db72f57cb3b667():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default___type_key__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__args__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__runtime_object__ = __paal_dataclass__spec__.fields[3].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__args__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__runtime_object__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('_type_key', 'name', 'args', 'runtime_object'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'name', 'args', 'runtime_object'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __init__(
             self,
             name,
-            args=__paal_dataclass__init__default__args__,
+            args=__dc_gen__init__default__args__,
             *,
-            runtime_object=__paal_dataclass__init__default__runtime_object__,
+            runtime_object=__dc_gen__init__default__runtime_object__,
         ):
-            __paal_dataclass__object_setattr__(self, '_type_key', __paal_dataclass__init__default___type_key__)
-            __paal_dataclass__object_setattr__(self, 'name', name)
-            __paal_dataclass__object_setattr__(self, 'args', args)
-            __paal_dataclass__object_setattr__(self, 'runtime_object', runtime_object)
+            __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, 'name', name)
+            __dc_gen__object_setattr__(self, 'args', args)
+            __dc_gen__object_setattr__(self, 'runtime_object', runtime_object)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1612,7 +1612,7 @@ def _process_dataclass__fb478ff74df31e712a603fb434ab70fd6cef42b7():
 
 
 @_register(
-    installer_sha1='79924f13898d1179ac5bb510b7f2be4abc2867b6',
+    installer_sha1='a83b85a5d9085fedf3bf0ce0515413ea66359d31',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
@@ -1625,50 +1625,50 @@ def _process_dataclass__fb478ff74df31e712a603fb434ab70fd6cef42b7():
         ('paal.utils.reflect.types', 'UnionType'),
     ),
 )
-def _process_dataclass__79924f13898d1179ac5bb510b7f2be4abc2867b6():
+def _process_dataclass__a83b85a5d9085fedf3bf0ce0515413ea66359d31():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default___type_key__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('_type_key', 'items'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'items'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __init__(
             self,
             items,
         ):
-            __paal_dataclass__object_setattr__(self, '_type_key', __paal_dataclass__init__default___type_key__)
-            __paal_dataclass__object_setattr__(self, 'items', items)
+            __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, 'items', items)
             self.__post_init__()
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1684,7 +1684,7 @@ def _process_dataclass__79924f13898d1179ac5bb510b7f2be4abc2867b6():
 
 
 @_register(
-    installer_sha1='be7ddd9f22395a9e8fe0e09bc5b00839d0feec0e',
+    installer_sha1='e301dee849786602fd545eb919168f258c65acf5',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
@@ -1697,49 +1697,49 @@ def _process_dataclass__79924f13898d1179ac5bb510b7f2be4abc2867b6():
         ('paal.utils.reflect.types', 'UnpackType'),
     ),
 )
-def _process_dataclass__be7ddd9f22395a9e8fe0e09bc5b00839d0feec0e():
+def _process_dataclass__e301dee849786602fd545eb919168f258c65acf5():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default___type_key__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('_type_key', 'type'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'type'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __init__(
             self,
             type,
         ):
-            __paal_dataclass__object_setattr__(self, '_type_key', __paal_dataclass__init__default___type_key__)
-            __paal_dataclass__object_setattr__(self, 'type', type)
+            __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, 'type', type)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,

@@ -68,7 +68,7 @@ class EmptyListExtendFusion(FusionRule):
 class MapCtorFusion(FusionRule):
     """
     Fuse `ctor(map(fn, seq))` (`Call 2 map` immediately followed by `Call 1 ctor` consuming the map iterator)
-    into `CallMapCtor(ctor, fn, seq)` so `paal_rt_call_map_ctor` can loop directly over exact `list`/`tuple`
+    into `CallMapCtor(ctor, fn, seq)` so `rt_call_map_ctor` can loop directly over exact `list`/`tuple`
     inputs and invoke compiled functions (including `functools.partial` / bound methods) via direct frames.
     """
 

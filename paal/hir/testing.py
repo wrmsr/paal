@@ -81,7 +81,7 @@ def hir_session(
 
         _RUNTIME._compiled_metadata.clear()  # noqa: SLF001
         _RUNTIME._failures.clear()  # noqa: SLF001
-        _paal_api._session_engine[:] = ['__fresh__']  # noqa: SLF001
+        _paal_api.force_fresh_next_session()
 
     eng = get_engine(KIND)
     prev = getattr(eng, 'on_compile', None)

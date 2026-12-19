@@ -471,7 +471,7 @@ def test_wave2_inline_scalar_and_ll_builtins() -> None:
 
 
 def test_wave3_list_sort_and_sorted() -> None:
-    """Wave 3B: pure-Python `paal_builtin_list_sort` & `paal_builtin_sorted` (stability, keys, mutation, >32 merge)."""
+    """Wave 3B: pure-Python `ll_builtin_list_sort` & `ll_builtin_sorted` (stability, keys, mutation, >32 merge)."""
 
     def sort_plain(xs):
         ys = list(xs)

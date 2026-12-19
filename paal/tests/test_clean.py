@@ -729,7 +729,7 @@ try:
 
     # Check `paal-clean` freelist too when running multi-worker.
     if prt._RUNTIME._clean_runner is not None:
-        prt._RUNTIME._clean_runner.run(lambda: check_freelist('paal-clean'))
+        prt._RUNTIME._clean_runner.run(lambda: check_freelist('jit-clean'))
 
 
     def _verify_retirement_and_leaks():
@@ -766,7 +766,7 @@ try:
         time.sleep(0.05)
 
         live_scratch_after_idle = [r._name for r in prt._RUNTIME._runners if r.alive]
-        threading_scratch = [t.name for t in threading.enumerate() if t.name.startswith('paal-scratch')]
+        threading_scratch = [t.name for t in threading.enumerate() if t.name.startswith('jit-scratch')]
 
         # Phase 3: collect twice; any surviving object from `suspects` sits in an abandoned segment (`seg_tid == 0`).
         gc.collect()

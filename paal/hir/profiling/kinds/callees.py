@@ -89,15 +89,15 @@ class Callees(Probe[Callee]):
             if known is not None:
                 is_impure = known is tuple and isinstance(seen[1], Const) and not is_pure_key_const_tuple(seen[1].obj)
                 record_now(words + 16, known, impure_tuple=is_impure)
-                b.call(e.helper('paal_profile_callee_ex'), [(Ty.L, w), (Ty.L, callee), (Ty.L, caller_code)], ty=None)
+                b.call(e.helper('ll_profile_callee_ex'), [(Ty.L, w), (Ty.L, callee), (Ty.L, caller_code)], ty=None)
             else:
                 b.call(
-                    e.helper('paal_profile_callee_arg0'),
+                    e.helper('ll_profile_callee_arg0'),
                     [(Ty.L, w), (Ty.L, callee), (Ty.L, e.obj(seen[1])), (Ty.L, caller_code)],
                     ty=None,
                 )
         else:
-            b.call(e.helper('paal_profile_callee_ex'), [(Ty.L, w), (Ty.L, callee), (Ty.L, caller_code)], ty=None)
+            b.call(e.helper('ll_profile_callee_ex'), [(Ty.L, w), (Ty.L, callee), (Ty.L, caller_code)], ty=None)
 
     def read(self, words: ta.Sequence[int], look: Lookup) -> Callee:
         word = words[0]

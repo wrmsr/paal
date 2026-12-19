@@ -106,7 +106,13 @@ class RoteEngine:
             looks = prev.get('looks', 0)
 
         began = time.perf_counter()
-        compiled = compile_code(code, snap, prev=cells, metadata={'recompiles': recompiles, 'looks': looks})
+        compiled = compile_code(
+            code,
+            snap,
+            prev=cells,
+            metadata={'recompiles': recompiles, 'looks': looks},
+            allow_instrumented=runtime.compiles_under_monitoring(code),
+        )
         if isinstance(compiled, CompileFailure):
             runtime.engine_failed(code, compiled, keep_code=prev is not None)
             return

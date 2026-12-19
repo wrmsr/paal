@@ -467,7 +467,7 @@ class Emitter(Abstract):
             taken: bool = False,
     ) -> None:
         """
-        Cold interpreter hand-off right after `paal_hir_frameless_finish` returned `res_obj` on a
+        Cold interpreter hand-off right after `hir_frameless_finish` returned `res_obj` on a
         `call_out_side(..., pop=n_in)` frame: pushes `res_obj`, advances `instr_ptr`, and returns `DEOPT_SENTINEL`.
         """
 

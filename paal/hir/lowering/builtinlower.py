@@ -29,9 +29,9 @@ _SIZED: tuple[tuple[int, int], ...] = (
 )
 
 _CONTAINER_HELPERS: frozendict[str, str] = frozendict({
-    'list1': 'paal_builtin_list',
-    'tuple1': 'paal_builtin_tuple',
-    'set1': 'paal_builtin_set',
+    'list1': 'll_builtin_list',
+    'tuple1': 'll_builtin_tuple',
+    'set1': 'll_builtin_set',
 })
 
 # `(key_arg_idx, rev_arg_idx)` into `op.args` (`-1` means omitted -> `MirConst(0)`).
@@ -90,7 +90,7 @@ def _fl_weakref_call(ctx: FramelessBuiltinCtx, op: CallBuiltin) -> MirValue:
     e = ctx.e
     b = e.b
     return b.sr_steal(check.not_none(
-        b.call(e.helper('paal_weakref_call'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L),
+        b.call(e.helper('ll_weakref_call'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L),
     ))
 
 
@@ -98,7 +98,7 @@ def _fl_all_any(ctx: FramelessBuiltinCtx, op: CallBuiltin) -> MirValue:
     e = ctx.e
     b = e.b
     truth_fl = check.not_none(b.call(
-        e.helper('paal_builtin_all' if op.kind == 'all' else 'paal_builtin_any'),
+        e.helper('ll_builtin_all' if op.kind == 'all' else 'll_builtin_any'),
         [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2]))],
         ty=Ty.W,
     ))
@@ -125,7 +125,7 @@ def _fl_bool1(ctx: FramelessBuiltinCtx, op: CallBuiltin) -> MirValue:
 def _fl_seq1(ctx: FramelessBuiltinCtx, op: CallBuiltin) -> MirValue:
     e = ctx.e
     b = e.b
-    h_fl = 'paal_builtin_list' if op.kind == 'list1' else 'paal_builtin_tuple'
+    h_fl = 'll_builtin_list' if op.kind == 'list1' else 'll_builtin_tuple'
     built_fl = check.not_none(b.call(
         e.helper(h_fl),
         [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2]))],
@@ -271,14 +271,14 @@ def _fr_weakref_new(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
 def _fr_weakref_call(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
     e = ctx.e
     b = e.b
-    return b.sr_steal(check.not_none(b.call(e.helper('paal_weakref_call'), [(Ty.L, ctx.callee)], ty=Ty.L)))
+    return b.sr_steal(check.not_none(b.call(e.helper('ll_weakref_call'), [(Ty.L, ctx.callee)], ty=Ty.L)))
 
 
 def _fr_all_any(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
     e = ctx.e
     b = e.b
     truth_aa = check.not_none(b.call(
-        e.helper('paal_builtin_all' if op.kind == 'all' else 'paal_builtin_any'),
+        e.helper('ll_builtin_all' if op.kind == 'all' else 'll_builtin_any'),
         [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2]))],
         ty=Ty.W,
     ))
@@ -293,7 +293,7 @@ def _fr_sum(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
     b = e.b
     start_v: MirValue = e.obj(op.args[3]) if op.kind == 'sum2' else MirConst(0)
     summed = check.not_none(b.call(
-        e.helper('paal_builtin_sum'),
+        e.helper('ll_builtin_sum'),
         [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2])), (Ty.L, start_v)],
         ty=Ty.L,
     ))
@@ -320,7 +320,7 @@ def _fr_container1(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
 def _fr_minmax(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
     e = ctx.e
     b = e.b
-    h_mm = 'paal_builtin_max' if op.kind.startswith('max') else 'paal_builtin_min'
+    h_mm = 'll_builtin_max' if op.kind.startswith('max') else 'll_builtin_min'
     key_v: MirValue = e.obj(op.args[3]) if op.kind.endswith('_key') else MirConst(0)
     best = check.not_none(b.call(
         e.helper(h_mm),
@@ -340,7 +340,7 @@ def _fr_list_sort(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
     ls_key: MirValue = e.obj(op.args[key_i]) if key_i >= 0 else MirConst(0)
     ls_rev: MirValue = e.obj(op.args[rev_i]) if rev_i >= 0 else MirConst(0)
     rc_sort = check.not_none(b.call(
-        e.helper('paal_builtin_list_sort'),
+        e.helper('ll_builtin_list_sort'),
         [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[1])), (Ty.L, ls_key), (Ty.L, ls_rev)],
         ty=Ty.W,
     ))
@@ -371,7 +371,7 @@ def _fr_sorted(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
     sd_key: MirValue = e.obj(op.args[key_i]) if key_i >= 0 else MirConst(0)
     sd_rev: MirValue = e.obj(op.args[rev_i]) if rev_i >= 0 else MirConst(0)
     sd_res = check.not_none(b.call(
-        e.helper('paal_builtin_sorted'),
+        e.helper('ll_builtin_sorted'),
         [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2])), (Ty.L, sd_key), (Ty.L, sd_rev)],
         ty=Ty.L,
     ))

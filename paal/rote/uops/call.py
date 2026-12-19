@@ -13,7 +13,6 @@ After a call that ran what it pleased the frame may no longer be this code's to 
 the forms that end in _CHECK_PERIODIC look at the eval breaker there, as ceval does (_after_call: one read for both).
 """
 import typing as ta
-import weakref
 
 from ...bytecode.decoding import DecodedInstr
 from ...mir.nodes import Const
@@ -41,9 +40,6 @@ _WORD = 8  # a PyObject *
 _MAX_ARGS = 10
 
 _SCRATCH = 'rote_call_scratch'  # (Host.stack_words' key)
-
-# the instrumentation version saved before each call micro-op, consumed by _CHECK_PERIODIC_AT_END after trailing pops
-_BEFORE: weakref.WeakKeyDictionary[Site, Temp | None] = weakref.WeakKeyDictionary()
 
 
 ##
@@ -208,7 +204,7 @@ def _after_call(s: Site, before: Value, *, periodic: bool = False) -> None:
         s.b.jnz(s.b.cmp('cnel', s.b.and_(now, ~L.eval_events_mask), before, ty=Ty.W), leave, pending)
         s.b.block(pending)
         s.lo.set_instr_ptr(s.instr)
-        res = s.lo.call('paal_check_pending', [(Ty.L, s.lo.tstate)])
+        res = s.lo.call('ll_check_pending', [(Ty.L, s.lo.tstate)])
         s.error_if_null(res)
         s.b.jnz(s.b.cmp('ceql', res, 2, ty=Ty.W), leave, cont)
         s.b.block(leave)
@@ -225,7 +221,8 @@ def _check_recursion_limit(s: Site) -> None:
 
 @uop('_CHECK_PERIODIC_AT_END')
 def _check_periodic_at_end(s: Site) -> None:
-    before = _BEFORE.pop(s, None)
+    before = s.call_before
+    s.call_before = None
     if before is not None:
         _after_call(s, before, periodic=True)
 
@@ -255,7 +252,7 @@ def _call_method_descriptor_o(s: Site) -> None:
             s.pop()
         for _ in range(4):
             s.push(s.b.sr_null())
-        _BEFORE[s] = None
+        s.call_before = None
         return
 
     callable_ = s.peek(s.oparg + 1)
@@ -274,7 +271,7 @@ def _call_method_descriptor_o(s: Site) -> None:
     s.push(callable_)
     s.push(self_)
     s.push(arg)
-    _BEFORE[s] = before
+    s.call_before = before
 
 
 def _guard_method_descriptor_fast(s: Site, *, keywords: bool) -> None:
@@ -306,7 +303,7 @@ def _method_descriptor_fast(s: Site, *, keywords: bool) -> None:
     # trailing _POP_TOP_OPARG + _POP_TOP close args and self_or_null
     if 1 + s.oparg > _MAX_ARGS:
         s.exit_if(Const(1))
-        _BEFORE[s] = None
+        s.call_before = None
         return
 
     a = _arguments(s)
@@ -322,7 +319,7 @@ def _method_descriptor_fast(s: Site, *, keywords: bool) -> None:
     s.error_if_null(res_o)
     s.poke(s.oparg + 1, s.b.sr_steal(res_o))
     s.close(callable_)
-    _BEFORE[s] = before
+    s.call_before = before
 
 
 @uop('_CALL_METHOD_DESCRIPTOR_FAST')
@@ -356,7 +353,7 @@ def _call_method_descriptor_noargs(s: Site) -> None:
             s.pop()
         for _ in range(3):
             s.push(s.b.sr_null())
-        _BEFORE[s] = None
+        s.call_before = None
         return
 
     callable_ = s.peek(s.oparg + 1)
@@ -373,7 +370,7 @@ def _call_method_descriptor_noargs(s: Site) -> None:
     s.push(s.b.sr_steal(res_o))
     s.push(callable_)
     s.push(self_)
-    _BEFORE[s] = before
+    s.call_before = before
 
 
 ##
@@ -412,7 +409,7 @@ def _call_builtin_o(s: Site) -> None:
             s.pop()
         for _ in range(3):
             s.push(s.b.sr_null())
-        _BEFORE[s] = None
+        s.call_before = None
         return
 
     callable_ = s.peek(s.oparg + 1)
@@ -428,7 +425,7 @@ def _call_builtin_o(s: Site) -> None:
     s.push(s.b.sr_steal(res_o))
     s.push(callable_)
     s.push(arg)
-    _BEFORE[s] = before
+    s.call_before = before
 
 
 def _guard_builtin_fast(s: Site, *, keywords: bool) -> None:
@@ -455,7 +452,7 @@ def _builtin_fast(s: Site, *, keywords: bool) -> None:
     # (callable, self_or_null, args[oparg] -- callable, self_or_null, args[oparg]): replaces callable with res
     if 1 + s.oparg > _MAX_ARGS:
         s.exit_if(Const(1))
-        _BEFORE[s] = None
+        s.call_before = None
         return
 
     a = _arguments(s)
@@ -469,7 +466,7 @@ def _builtin_fast(s: Site, *, keywords: bool) -> None:
     s.error_if_null(res_o)
     s.poke(s.oparg + 1, s.b.sr_steal(res_o))
     s.close(callable_)
-    _BEFORE[s] = before
+    s.call_before = before
 
 
 @uop('_CALL_BUILTIN_FAST')
@@ -653,7 +650,7 @@ def _call_type_of_1(s: Site, sym: str) -> None:
             s.pop()
         s.push(s.b.sr_null())
         s.push(s.b.sr_null())
-        _BEFORE[s] = None
+        s.call_before = None
         return
 
     arg = s.peek(0)
@@ -665,7 +662,7 @@ def _call_type_of_1(s: Site, sym: str) -> None:
         s.pop()
     s.push(s.b.sr_steal(res_o))
     s.push(arg)
-    _BEFORE[s] = before
+    s.call_before = before
 
 
 @uop('_CALL_STR_1')
@@ -699,7 +696,7 @@ def _call_builtin_class(s: Site) -> None:
     # (callable, self_or_null, args[oparg] -- callable, self_or_null, args[oparg]): replaces callable with res
     if 1 + s.oparg > _MAX_ARGS:
         s.exit_if(Const(1))
-        _BEFORE[s] = None
+        s.call_before = None
         return
 
     callable_ = s.peek(s.oparg + 1)
@@ -713,7 +710,7 @@ def _call_builtin_class(s: Site) -> None:
     s.error_if_null(res_o)
     s.poke(s.oparg + 1, s.b.sr_steal(res_o))
     s.close(callable_)
-    _BEFORE[s] = before
+    s.call_before = before
 
 
 def _check_is_not_py_callable(s: Site, callable_: Value) -> None:
@@ -731,7 +728,7 @@ def _check_is_not_py_callable_(s: Site) -> None:
 
 def _runtime_call(s: Site, helper: str, n_in: int) -> None:
     """
-    The runtime's own call of the window (paal_call_py, paal_call_kw_py) - what the instruction unspecialized is
+    The runtime's own call of the window (rt_call_py, rt_call_kw_py) - what the instruction unspecialized is
     lowered to. It gives the inputs up itself, on a result and on an error alike, and leaves the frame's stack below
     them.
     """
@@ -745,7 +742,7 @@ def _runtime_call(s: Site, helper: str, n_in: int) -> None:
     s.settle()
     s.error_if_null(res_o)
     s.push(s.b.sr_steal(res_o))
-    _BEFORE[s] = before
+    s.call_before = before
 
 
 @uop('_CALL_NON_PY_GENERAL')
@@ -755,7 +752,7 @@ def _call_non_py_general(s: Site) -> None:
     # function by its convention, a plain class by allocating it and running its __init__, object.__setattr__ (every
     # field of a frozen dataclass) without the slot wrapper's argument tuple. Transcribed to the letter, this form was
     # the slower way to make those calls than no fast path at all.
-    _runtime_call(s, 'paal_call_py', 2 + s.oparg)
+    _runtime_call(s, 'rt_call_py', 2 + s.oparg)
 
 
 @uop('_CHECK_IS_NOT_PY_CALLABLE_KW')
@@ -768,4 +765,4 @@ def _check_is_not_py_callable_kw(s: Site) -> None:
 def _call_kw_non_py(s: Site) -> None:
     # (callable, self_or_null, args[oparg], kwnames -- res): CALL_KW's general vectorcall - the last len(kwnames) of
     # the arguments are the keywords'. As _CALL_NON_PY_GENERAL, the runtime's call.
-    _runtime_call(s, 'paal_call_kw_py', 3 + s.oparg)
+    _runtime_call(s, 'rt_call_kw_py', 3 + s.oparg)

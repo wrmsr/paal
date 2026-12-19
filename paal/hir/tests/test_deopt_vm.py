@@ -1,5 +1,5 @@
 """
-Direct unit tests for the C++ HIR deopt mini-VM (`paal_hir_deopt_vm`) and `DeoptTableBuilder` / `RawWords` byte I/O.
+Direct unit tests for the C++ HIR deopt mini-VM (`hir_deopt_vm`) and `DeoptTableBuilder` / `RawWords` byte I/O.
 """
 import ctypes as ct
 import gc
@@ -40,8 +40,8 @@ def _native_arch() -> str | None:
 
 def _deopt_vm_addr() -> int:
     helpers = _rt.get_helper_addrs()
-    assert 'paal_hir_deopt_vm' in helpers
-    return int(helpers['paal_hir_deopt_vm'])
+    assert 'hir_deopt_vm' in helpers
+    return int(helpers['hir_deopt_vm'])
 
 
 def _steal_pyobj(addr: int) -> object:
@@ -385,7 +385,7 @@ def test_deopt_vm_wide_const_loc_nonvault_and_vault() -> None:
     fn = ct.PYFUNCTYPE(ct.c_uint64, ct.c_int64)(mem.addr)
     assert _steal_pyobj(fn(42)) == (big1, big2, 42)
 
-    # Now materialize Vault-style (inline wide_off, wide_ptr == 0) and invoke paal_hir_deopt_vm via a fresh entry!
+    # Now materialize Vault-style (inline wide_off, wide_ptr == 0) and invoke hir_deopt_vm via a fresh entry!
     rw_vault = DeoptTableBuilder.materialize_raw_words(
         [ce.value for ce in dt.const_entries],
         dt.n_sites,

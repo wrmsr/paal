@@ -49,7 +49,7 @@ _TUPLE_ORDER_CODES: dict[str, int] = {'lt': 0, 'le': 1, 'gt': 2, 'ge': 3}
 def _tuple_equal(e: Emitter, op: TupleEqual) -> MirValue | None:
     b = e.b
     eq = check.not_none(b.call(
-        e.helper('paal_tuple_eq'),
+        e.helper('ll_tuple_eq'),
         [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
         ty=Ty.W,
     ))
@@ -61,7 +61,7 @@ def _tuple_equal(e: Emitter, op: TupleEqual) -> MirValue | None:
 def _tuple2_eq(e: Emitter, op: Tuple2Eq) -> MirValue | None:
     b = e.b
     eq = check.not_none(b.call(
-        e.helper('paal_tuple2_eq'),
+        e.helper('ll_tuple2_eq'),
         [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, e.obj(op.args[2]))],
         ty=Ty.W,
     ))
@@ -284,7 +284,7 @@ def _item(e: Emitter, op: Item) -> MirValue | None:
         done, slow = e.cont(), e.cont(cold=True)
         b.jnz_nonnull(fast_item, done, slow)
         b.block(slow, cold=True)
-        item = check.not_none(b.call(e.helper('paal_str_item'), [(Ty.L, obj), (Ty.L, idx)], ty=Ty.L))
+        item = check.not_none(b.call(e.helper('ll_str_item'), [(Ty.L, obj), (Ty.L, idx)], ty=Ty.L))
         e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
         slow_sr = b.sr_steal(item)
         slow_blk = check.not_none(b.cur_block).label
@@ -571,7 +571,7 @@ def _list_extend(e: Emitter, op: ListExtend) -> MirValue | None:
     b = e.b
     lst, seq = op.args
     rc = check.not_none(b.call(
-        e.helper('paal_list_extend_seq'),
+        e.helper('ll_list_extend_seq'),
         [(Ty.L, e.obj(lst)), (Ty.L, e.obj(seq))],
         ty=Ty.W,
     ))

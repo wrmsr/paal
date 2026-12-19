@@ -8,7 +8,6 @@ import typing as ta
 import weakref
 
 from . import _rt
-from . import hookless
 from .bytecode.decoding import is_instrumented
 from .clean import CleanRunner
 from .clean import ScratchRunner
@@ -18,15 +17,14 @@ from .clean import drain_deferred
 from .clean import is_scratch_thread
 from .clean import restore_signal_mask
 from .clean import take_scratch_deferred
-from .codedicts import code_dicts
-from .codedicts import dicts_by_address
-from .codedicts import note_function_dicts
-from .codedicts import note_other_dicts
+from .codedicts import CodeDictStore
 from .compiler import CompileFailure
 from .compiler import format_instructions
+from .config import DebugConfig
 from .engines import DEFAULT_ENGINE
 from .engines import Engine
-from .engines import get_engine
+from .engines import EngineRegistry
+from .hookless import HooklessSession
 from .marks import marks_of
 from .mir.textstage import WorkerTextStage
 from .mir.textstage import set_text_stage
@@ -42,6 +40,8 @@ TraceListener: ta.TypeAlias = ta.Callable[[str, types.CodeType, ta.Any], None]
 
 ##
 
+
+THREAD_PREFIX = 'jit'
 
 # A compile thread with nothing to do polls for work this often - and, once it has found none this many times in a
 # row (about a second), this often: a request then waits up to that long for a thread to notice it, against compiles
@@ -178,7 +178,7 @@ class CompileRequest(ta.NamedTuple):
     builtins_addr: int = 0
 
 
-def _dicts_of(request: CompileRequest) -> tuple[dict, dict] | None:
+def _dicts_of(store: CodeDictStore, request: CompileRequest) -> tuple[dict, dict] | None:
     # The globals and builtins the code's functions run in (docs/63), when there is one pair to name. The requesting
     # frame's, found again through its function if that still lives, else as the namespace of the module whose dict
     # is at its globals' address - and noted, for the compiles that will ask without a frame: this code's own later
@@ -191,25 +191,28 @@ def _dicts_of(request: CompileRequest) -> tuple[dict, dict] | None:
     if fn is not None and fn.__code__ is code:
         found: tuple[dict, dict] | None = (fn.__globals__, fn.__builtins__)  # type: ignore[attr-defined,unused-ignore]
     else:
-        found = dicts_by_address(request.globals_addr, request.builtins_addr)
+        found = store.dicts_by_address(request.globals_addr, request.builtins_addr)
+
     if found is not None and type(found[0]) is dict and type(found[1]) is dict:
-        return None if note_function_dicts(code, found[0], found[1], request.function_ref) else found
+        return None if store.note_function_dicts(code, found[0], found[1], request.function_ref) else found
+
     if request.globals_addr:
-        if note_other_dicts(code, request.globals_addr, request.builtins_addr):
+        if store.note_other_dicts(code, request.globals_addr, request.builtins_addr):
             return None
-        noted = code_dicts(code)
+        noted = store.code_dicts(code)
         if noted is None or (id(noted.globals), id(noted.builtins)) != (request.globals_addr, request.builtins_addr):
             return None  # (not the dicts that frame ran in: nothing to say about those)
         return noted.globals, noted.builtins
-    noted = code_dicts(code)
+
+    noted = store.code_dicts(code)
     if noted is None or noted.several:
         return None
     return noted.globals, noted.builtins
 
 
-def _settle_and_dicts(taken: tuple[ta.Any, ...]) -> tuple[dict, dict] | None:
+def _settle_and_dicts(store: CodeDictStore, taken: tuple[ta.Any, ...]) -> tuple[dict, dict] | None:
     _rt.settle_noted_types()
-    return _dicts_of(CompileRequest(taken[0], taken[1], taken[2], taken[3]))
+    return _dicts_of(store, CompileRequest(taken[0], taken[1], taken[2], taken[3]))
 
 
 class _SlotDispatcher:
@@ -235,7 +238,7 @@ class _SlotDispatcher:
             set_text_stage(stage)
         code: types.CodeType = taken[0]
         try:
-            req_dicts = self._rt.run_clean(lambda: _settle_and_dicts(taken))
+            req_dicts = self._rt.run_clean(lambda: _settle_and_dicts(self._rt.code_dicts, taken))
             self._rt._compile_one(code, req_dicts)  # noqa: SLF001
         except Exception:  # noqa: BLE001
             try:
@@ -274,6 +277,16 @@ class JitRuntime:
         # request so that installing another engine never imports the default engine.
         self._engine: Engine | None = engine
 
+        self.code_dicts: CodeDictStore = CodeDictStore()
+        self.hookless_session: HooklessSession = HooklessSession()
+        self.engines: EngineRegistry = EngineRegistry()
+
+        # Harness/session defaults (set by test harnesses via `api.set_default_*`, or tracked across `install()` calls).
+        self.default_engine: str | None = None
+        self.default_hookless: bool = False
+        self.default_direct_entries: bool | None = None
+        self.last_session_engine: str | None = None
+
         self._lock = threading.RLock()
 
         # Keyed weakly by code object so a compiled/failed function is never pinned alive by this bookkeeping - it dies
@@ -296,8 +309,21 @@ class JitRuntime:
         self._workers: int = 0  # compile threads with a text-stage worker subprocess each (install(compile_workers=))
         self._self_accel: bool = False  # live self-acceleration of compiler code on scratch threads
         self._reclaim_code: bool = False  # opt-in background Stage 2/3 code-memory reaping & cache sweep
+        self._debug: DebugConfig = DebugConfig()
         self._trace_listeners: tuple[TraceListener, ...] = ()
         self._atexit_registered: bool = False
+
+    @property
+    def debug(self) -> DebugConfig:
+        return self._debug
+
+    @property
+    def sync(self) -> bool:
+        return self._debug.sync
+
+    @property
+    def raise_on_error(self) -> bool:
+        return self._debug.raise_on_error
 
     @property
     def self_accel(self) -> bool:
@@ -327,8 +353,16 @@ class JitRuntime:
     def is_idle(self) -> bool:
         """No compile in progress and none queued - nothing is compiling concurrently with the caller."""
 
-        return self._busy == 0 and _rt.get_compile_queue_length() == 0 and \
-            not (hookless.is_active() and _rt.pending_swaps())
+        return (
+            self._busy == 0 and
+            _rt.get_compile_queue_length() == 0 and
+            not (self.hookless_session.is_active() and _rt.pending_swaps())
+        )
+
+    def force_fresh_next_session(self) -> None:
+        """Force the next `install()` to start a fresh `_rt` generation even if the engine name matches."""
+
+        self.last_session_engine = '__fresh__'
 
     @property
     def swaps(self) -> tuple[int, int]:
@@ -462,11 +496,12 @@ class JitRuntime:
             while not stop.is_set():
                 taken: ta.Any = None
                 is_tier_up = False
+
                 try:
                     # a session with no hook (docs/74): the functions waiting to be given the entry get it, all of
                     # them inside one stop-the-world - here, on the first compile thread, between compiles
                     now = time.monotonic()
-                    if first and hookless.swap_due(swapped_at, now):
+                    if first and self.hookless_session.swap_due(swapped_at, now):
                         swapped_at = now
                         self._swapped += _rt.swap_vectorcalls()
                         self._swaps += 1
@@ -479,6 +514,7 @@ class JitRuntime:
                         self._reclaim_and_sweep()
                 except MemoryError:
                     pass  # (as below: nothing this loop does may end the thread for want of memory)
+
                 try:
                     # (the types the running code noted since the last look, docs/63: held weakly from here on)
                     if self._clean_runner is None:
@@ -488,6 +524,7 @@ class JitRuntime:
                     taken = _rt.take_compile_request_for_worker()
                 except MemoryError:
                     pass  # (as below: an allocation failing here is no reason for compiles to stop for good)
+
                 if taken is None:
                     idle += 1
                     if first and self._reclaim_code and idle == 2 and self._compiles != last_reclaim_compiles:
@@ -499,11 +536,18 @@ class JitRuntime:
                             pass
                     if idle == _SCRATCH_IDLE_RETIRE:
                         _rt.arena_reclaim()
-                    if runner.alive and idle >= _SCRATCH_IDLE_RETIRE and not stop.is_set() and self._busy == 0:
+
+                    if (
+                            runner.alive and
+                            idle >= _SCRATCH_IDLE_RETIRE and
+                            not stop.is_set() and
+                            self._busy == 0
+                    ):
                         if runner.retire():
                             self._refresh_st_head_if_idle()
                             need_st_refresh = True
                             st_refresh_at = idle
+
                     if need_st_refresh and (idle - st_refresh_at) in (2, 5, 10, 20, 40):
                         # `thread.join()` returns once Python's `_tstate_lock` is released, which can race slightly
                         # ahead of CPython's `PyThreadState_DeleteCurrent()` unlinking `interp->threads.head`.
@@ -511,8 +555,10 @@ class JitRuntime:
                             need_st_refresh = False
                         elif idle - st_refresh_at >= 40:
                             need_st_refresh = False
+
                     stop.wait(_IDLE_POLL_S if idle < _IDLE_SETTLED_AFTER else _IDLE_SETTLED_POLL_S)
                     continue
+
                 idle = 0
 
                 with self._lock:
@@ -520,6 +566,7 @@ class JitRuntime:
                         _rt.set_workers_busy(True)
                     self._busy += 1
                     self._compiles += 1
+
                 code = taken[0]
                 is_tier_up = taken[4]
                 try:
@@ -532,7 +579,10 @@ class JitRuntime:
                         finally:
                             dispatcher.taken = None
                     else:
-                        self._compile_one(code, _dicts_of(CompileRequest(taken[0], taken[1], taken[2], taken[3])))
+                        self._compile_one(
+                            code,
+                            _dicts_of(self.code_dicts, CompileRequest(taken[0], taken[1], taken[2], taken[3])),
+                        )
                 except Exception:  # noqa: BLE001
                     try:
                         self._record_internal_failure(code)
@@ -647,8 +697,15 @@ class JitRuntime:
         if self._trace_listeners:
             self._notify_trace('failed', code, failure)
 
+    def compiles_under_monitoring(self, code: types.CodeType) -> bool:
+        return (
+            self._debug.compile_under_monitoring or
+            self._debug.run_under_monitoring or
+            _runs_under_monitoring(code)
+        )
+
     def runs_under_monitoring(self, code: types.CodeType) -> bool:
-        return _runs_under_monitoring(code)
+        return self._debug.run_under_monitoring or _runs_under_monitoring(code)
 
     def engine_compiled_nothing(self) -> None:
         """The request an engine is serving turned out to need no compile: it is not counted as one (`compiles`)."""
@@ -658,8 +715,52 @@ class JitRuntime:
 
     ##
 
+    def _drain_sync(self) -> None:
+        """
+        Drain all pending compile requests and hookless vectorcall swaps directly on the calling thread. Used in
+        synchronous single-thread debug mode (`DebugConfig(sync=True)`) so the entire compile pipeline runs on the
+        active call stack with zero background threads.
+        """
+
+        while True:
+            _rt.settle_noted_types()
+            taken = _rt.take_compile_request_for_worker()
+            if taken is None:
+                break
+
+            code: types.CodeType = taken[0]
+            is_tier_up = bool(taken[4])
+            with self._lock:
+                self._busy += 1
+                self._compiles += 1
+            try:
+                self._compile_one(
+                    code,
+                    _dicts_of(self.code_dicts, CompileRequest(taken[0], taken[1], taken[2], taken[3])),
+                )
+            except Exception:  # noqa: BLE001
+                try:
+                    self._record_internal_failure(code)
+                except Exception:  # noqa: BLE001, S110
+                    pass
+                if self._debug.raise_on_error:
+                    raise
+            finally:
+                if is_tier_up:
+                    try:
+                        _rt.finish_compile_request(code)
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+                del taken, code
+                with self._lock:
+                    self._busy -= 1
+
+        if self.hookless_session.is_active() and _rt.pending_swaps() > 0:
+            self._swapped += _rt.swap_vectorcalls()
+            self._swaps += 1
+
     def _compile_one(self, code: types.CodeType, dicts: tuple[dict, dict] | None = None) -> None:
-        if not self.runs_under_monitoring(code) and is_instrumented(code):
+        if not self.compiles_under_monitoring(code) and is_instrumented(code):
             ready = _rt.get_code_state(code)['state'] == 'READY'
             self.engine_failed(
                 code,
@@ -677,7 +778,7 @@ class JitRuntime:
         eng = self._engine
         if eng is not None:
             return eng
-        loaded = self.run_clean(lambda: get_engine(DEFAULT_ENGINE))
+        loaded = self.run_clean(lambda: self.engines.get(DEFAULT_ENGINE))
         with self._lock:
             if self._engine is None:
                 self._engine = loaded
@@ -727,8 +828,23 @@ class JitRuntime:
         with self._lock:
             return self._compiled_metadata.get(code)
 
-    def start(self, compile_workers: int = 0, *, self_accel: bool = False) -> None:
+    def start(
+            self,
+            compile_workers: int = 0,
+            *,
+            self_accel: bool = False,
+            debug: DebugConfig | None = None,
+    ) -> None:
         with self._lock:
+            dbg = debug if debug is not None else DebugConfig()
+            self._debug = dbg
+
+            if dbg.sync:
+                self._stop_event = threading.Event()
+                self._workers = 0
+                self._self_accel = False
+                return
+
             if self._thread is not None and self._thread.is_alive():
                 return
 
@@ -745,17 +861,20 @@ class JitRuntime:
                     _rt.disable_code(self._run.__code__)
                     disable_scratch_runner_code()
                 ready_events = [threading.Event() for _ in range(n)]
-                self._clean_runner = CleanRunner(name='paal-clean') if n > 1 else None
+                self._clean_runner = CleanRunner(name=f'{THREAD_PREFIX}-clean') if n > 1 else None
                 clean_cb = self._clean_runner.run if self._clean_runner is not None else None
                 self._runners = [
-                    ScratchRunner(name=f'paal-scratch-{i}' if n > 1 else 'paal-scratch', run_clean=clean_cb)
+                    ScratchRunner(
+                        name=f'{THREAD_PREFIX}-scratch-{i}' if n > 1 else f'{THREAD_PREFIX}-scratch',
+                        run_clean=clean_cb,
+                    )
                     for i in range(n)
                 ]
                 self._threads = [
                     threading.Thread(
                         target=self._run,
                         args=(self._stop_event, use_subproc, i, ready_events[i], self._runners[i]),
-                        name=f'paal-jit-{i}' if n > 1 else 'paal-jit',
+                        name=f'{THREAD_PREFIX}-worker-{i}' if n > 1 else f'{THREAD_PREFIX}-worker',
                         daemon=True,
                     )
                     for i in range(n)
@@ -800,7 +919,7 @@ class JitRuntime:
             for thread in threads:
                 thread.join(timeout=30.0)
                 if thread.is_alive():
-                    raise RuntimeError('paal JIT thread did not stop')
+                    raise RuntimeError('JIT worker thread did not stop')
 
         with self._lock:
             clean_runner = self._clean_runner
@@ -808,6 +927,7 @@ class JitRuntime:
             self._self_accel = False
             reclaim_on_shutdown = self._reclaim_code
             self._reclaim_code = False
+            self._debug = DebugConfig()
         if clean_runner is not None:
             clean_runner.stop()
         if reclaim_on_shutdown:
@@ -823,8 +943,13 @@ _RUNTIME: JitRuntime = JitRuntime()
 ##
 
 
-def start_runtime(compile_workers: int = 0, *, self_accel: bool = False) -> None:
-    _RUNTIME.start(compile_workers, self_accel=self_accel)
+def start_runtime(
+        compile_workers: int = 0,
+        *,
+        self_accel: bool = False,
+        debug: DebugConfig | None = None,
+) -> None:
+    _RUNTIME.start(compile_workers, self_accel=self_accel, debug=debug)
 
 
 def shutdown_runtime() -> None:

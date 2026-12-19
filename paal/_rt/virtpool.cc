@@ -52,7 +52,7 @@ virt_pool_get_slow(PyThreadState *tstate)
     if (tdict == nullptr) {
         return nullptr;
     }
-    PyObject *cap = PyDict_GetItemString(tdict, "_paal_virt_pool");
+    PyObject *cap = PyDict_GetItemString(tdict, "_rt_virt_pool");
     if (cap != nullptr && PyCapsule_IsValid(cap, VIRT_POOL_CAP_NAME)) {
         VirtPool *pool = static_cast<VirtPool *>(PyCapsule_GetPointer(cap, VIRT_POOL_CAP_NAME));
         tls_virt_pool = pool;
@@ -69,7 +69,7 @@ virt_pool_get_slow(PyThreadState *tstate)
         PyErr_Clear();
         return nullptr;
     }
-    if (PyDict_SetItemString(tdict, "_paal_virt_pool", cap_ref.get()) < 0) {
+    if (PyDict_SetItemString(tdict, "_rt_virt_pool", cap_ref.get()) < 0) {
         PyErr_Clear();
         return nullptr;
     }

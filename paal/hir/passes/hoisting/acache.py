@@ -716,7 +716,16 @@ def _acache_commit_loop(
     need_in, need_before_op = _acache_backward_need(sorted_body, body, planned_slot, _is_clobber)
     pre_slots = set(need_in[header])
     in_valid, in_may_hold, out_valid, out_may_hold = _acache_forward_valid(
-        header, sorted_body, body, pre, all_slots, pre_slots, need_in, need_before_op, planned_slot, _is_clobber,
+        header,
+        sorted_body,
+        body,
+        pre,
+        all_slots,
+        pre_slots,
+        need_in,
+        need_before_op,
+        planned_slot,
+        _is_clobber,
     )
 
     # Profitability gate: require at least one hot valid back-edge and bounded in-body reload work.

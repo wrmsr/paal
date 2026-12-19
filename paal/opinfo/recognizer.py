@@ -376,7 +376,7 @@ class _Recognizer:
                 oe3 = _oparg_expr(args[1], self._env)
                 if oe3 is None:
                     raise _FailError('getitem-index', ' '.join(txt))
-                shim = 'paal_frame_const' if _texts(args[0]) == ['FRAME_CO_CONSTS'] else 'paal_frame_name'
+                shim = 'll_frame_const' if _texts(args[0]) == ['FRAME_CO_CONSTS'] else 'll_frame_name'
                 self._emit(LeafCall(sym=shim, args=(Frame(), oe3), out=name))
                 return
 

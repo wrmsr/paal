@@ -238,7 +238,7 @@ class BuildContainer(Intrinsic):
 
     A marker for the lowerer's bespoke build path: the values are variable-arity (BUILD_MAP takes 2 per pair), and the
     shim borrows them into the container while the generated code closes the inputs - neither expressible in the
-    fixed-slot recipe walk. `shim` is the _rt helper (paal_build_list/tuple/set/map).
+    fixed-slot recipe walk. `shim` is the _rt helper (ll_build_list/tuple/set/map).
     """
 
     out: str
@@ -272,7 +272,7 @@ class DoCall(Intrinsic):
 
     A marker for the lowerer's bespoke CALL path: the args are variable-arity and the input cleanup is a runtime-count
     loop, neither of which the fixed-slot recipe walk expresses. The lowerer computes the localsplus args pointer, calls
-    the paal_call shim, and closes callable/self/args on the success path.
+    the ll_call shim, and closes callable/self/args on the success path.
     """
 
     out: str
@@ -336,7 +336,7 @@ class PushExcInfo(Intrinsic):
     """
     PUSH_EXC_INFO(exc -- prev_exc, new_exc): install `exc` as the handled exception (tstate->exc_info) and push the
     previous one below it (new_exc is the same stackref, moved up). A marker for the lowerer's bespoke path - it calls
-    paal_push_exc_info and moves the incoming exception up a slot, neither expressible as a fixed-slot recipe.
+    ll_push_exc_info and moves the incoming exception up a slot, neither expressible as a fixed-slot recipe.
     """
 
 
@@ -345,7 +345,7 @@ class PushExcInfo(Intrinsic):
 class RaiseVarargs(Intrinsic):
     """
     RAISE_VARARGS(oparg): the `raise` statement. oparg 0 = bare re-raise, 1 = `raise exc`, 2 = `raise exc from Y`. A
-    marker for the lowerer's bespoke terminator - it steals the oparg-many operands, calls paal_raise, and jumps to this
+    marker for the lowerer's bespoke terminator - it steals the oparg-many operands, calls ll_raise, and jumps to this
     instruction's exception dest (an enclosing handler if protected, else the frame exit).
     """
 
@@ -396,7 +396,7 @@ class EndAsyncFor(Intrinsic):
     """
     END_ASYNC_FOR(awaitable, exc --): the handler that ends an `async for` - a StopAsyncIteration closes the loop's
     two operands and falls through; any other exception is raised again, unwinding from here. A marker for the
-    lowerer's bespoke path (paal_end_async_for).
+    lowerer's bespoke path (ll_end_async_for).
     """
 
 
@@ -426,7 +426,7 @@ class ReturnGenerator(Intrinsic):
 class LoadSpecial(Intrinsic):
     """
     LOAD_SPECIAL(self -- method, self_or_null): `with`'s __enter__ / __exit__ lookup (_INSERT_NULL + _LOAD_SPECIAL). A
-    marker for the lowerer's bespoke path: it moves self up a slot, puts a NULL below, and has paal_load_special resolve
+    marker for the lowerer's bespoke path: it moves self up a slot, puts a NULL below, and has ll_load_special resolve
     the special method in place - neither expressible as a fixed-slot recipe. May raise (a missing method).
     """
 
@@ -436,7 +436,7 @@ class LoadSpecial(Intrinsic):
 class WithExceptStart(Intrinsic):
     """
     WITH_EXCEPT_START(exit_func, exit_self, lasti, prev, val -- ..., res): call __exit__ for the exception being handled
-    inside a `with` block, pushing its result. A marker for the lowerer's bespoke path (paal_with_except_start reads the
+    inside a `with` block, pushing its result. A marker for the lowerer's bespoke path (ll_with_except_start reads the
     five-slot window in place). May raise.
     """
 

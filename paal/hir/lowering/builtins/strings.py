@@ -36,7 +36,7 @@ from .common import is_compact_ascii
 def _str_slice(e: Emitter, op: StrSlice) -> MirValue | None:
     b = e.b
     res = check.not_none(b.call(
-        e.helper('paal_str_slice'),
+        e.helper('ll_str_slice'),
         [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1])), (Ty.L, e.val(op.args[2]))],
         ty=Ty.L,
     ))
@@ -52,13 +52,13 @@ def _str_concat(e: Emitter, op: StrConcat) -> MirValue | None:
     n = len(op.args)
     if n == 2:
         res = check.not_none(b.call(
-            e.helper('paal_str_concat2'),
+            e.helper('ll_str_concat2'),
             [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
             ty=Ty.L,
         ))
     elif n == 3:
         res = check.not_none(b.call(
-            e.helper('paal_str_concat3'),
+            e.helper('ll_str_concat3'),
             [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, e.obj(op.args[2]))],
             ty=Ty.L,
         ))
@@ -67,7 +67,7 @@ def _str_concat(e: Emitter, op: StrConcat) -> MirValue | None:
         for k, a in enumerate(op.args):
             b.store(e.obj(a), b.add(scratch, 8 * k), ty=Ty.L)
         res = check.not_none(b.call(
-            e.helper('paal_str_join_arr'),
+            e.helper('ll_str_join_arr'),
             [(Ty.L, scratch), (Ty.L, MirConst(n))],
             ty=Ty.L,
         ))
@@ -83,9 +83,9 @@ def _int_to_str(e: Emitter, op: IntToStr) -> MirValue | None:
     b = e.b
     a = op.args[0]
     if a.rep is Rep.INT:
-        res = check.not_none(b.call(e.helper('paal_i64_to_str'), [(Ty.L, e.val(a))], ty=Ty.L))
+        res = check.not_none(b.call(e.helper('ll_i64_to_str'), [(Ty.L, e.val(a))], ty=Ty.L))
     else:
-        res = check.not_none(b.call(e.helper('paal_int_to_str'), [(Ty.L, e.obj(a))], ty=Ty.L))
+        res = check.not_none(b.call(e.helper('ll_int_to_str'), [(Ty.L, e.obj(a))], ty=Ty.L))
 
     ok = e.cont()
     b.jnz_nonnull(res, ok, e.oom())

@@ -1,8 +1,8 @@
 """Bounded speculative natural-loop fixpoint analysis and loop-header state construction for PEA."""
-import dataclasses as dc
 import typing as ta
 
 from .....utils import check
+from .....utils import dataclasses as dc
 from ....ir.graphs import Block
 from ....ir.ops import Const
 from ....ir.ops import Dup
@@ -11,6 +11,8 @@ from ....ir.ops import SwapLocal
 from ....ir.reps import Rep
 from ....ir.values import Phi
 from ....ir.values import Value
+from .context import MAX_LOOP_ITERS
+from .context import LoopMeta
 from .effects import SyntheticPhi
 from .merging import build_block_entry_state
 from .merging import field_val_rep
@@ -28,35 +30,11 @@ from .model import VirtualState
 
 
 if ta.TYPE_CHECKING:
-    from .analysis import _Analyzer
+    from .context import PeaContext
+    from .stepping import _Stepper
 
 
 ##
-
-
-MAX_LOOP_ITERS: int = 6
-
-
-@dc.dataclass(slots=True)
-class LoopMeta:
-    header: Block
-    body: set[Block]
-    entry_preds: list[Block]
-    back_preds: list[Block]
-    # Objects forced to escape before entering `header` on re-iteration
-    forced_escape_vids: set[VId] = dc.field(default_factory=set)
-    # Locals forced to materialize before entering `header`
-    forced_escape_locals: set[int] = dc.field(default_factory=set)
-    # Refined loop-header field reps from prior pass: (tag, vid_or_local_idx, field_key) -> Rep
-    refined_reps: dict[tuple[str, int, FieldKey], Rep] = dc.field(default_factory=dict)
-    # Loop-header synthetic vid allocated for rebound locals: local_idx -> (vid, desc)
-    rebound_locals: dict[int, tuple[VId, ObjectDesc]] = dc.field(default_factory=dict)
-    # Loop-header IR Phis rebound across back-edges (sharing `syn_vid` with a matching rebound local if present!)
-    rebound_phis: dict[Phi, tuple[VId, ObjectDesc, bool]] = dc.field(default_factory=dict)
-    # Loop-header IR Phis forced to materialize on entry/back-edges
-    forced_escape_phis: set[Phi] = dc.field(default_factory=set)
-    # Local slots that may hold a real Python object on >=1 back-edge (so loop body cannot assume slot is NULL/virtual)
-    real_slots: set[int] = dc.field(default_factory=set)
 
 
 @dc.dataclass(slots=True)
@@ -74,7 +52,8 @@ class _HeaderPhis:
 
 
 def _materialize_phi_arm_on_edge(
-        ana: _Analyzer,
+        ana: PeaContext,
+        step: _Stepper,
         hdr: Block,
         phi: Phi,
         pred: Block,
@@ -87,7 +66,7 @@ def _materialize_phi_arm_on_edge(
     ost = pst.objects.get(vid)
     if ost is not None and ost.kind == 'virtual':
         bound_locs = tuple(sorted(li for li, lb in pst.locals_.items() if lb.vid == vid))
-        mv = ana.step.materialize_object(
+        mv = step.materialize_object(
             vid,
             pred,
             None,
@@ -116,7 +95,8 @@ def _materialize_phi_arm_on_edge(
 
 
 def _materialize_forced_header_escapes(
-        ana: _Analyzer,
+        ana: PeaContext,
+        step: _Stepper,
         lm: LoopMeta,
         hdr: Block,
         live_entries: list[Block],
@@ -131,7 +111,7 @@ def _materialize_forced_header_escapes(
     for vid in list(lm.forced_escape_vids) + non_dom_vids:
         ost = base.objects.get(vid)
         if ost is not None and ost.kind == 'virtual':
-            ana.step.materialize_on_preds(vid, live_entries, hdr, base)
+            step.materialize_on_preds(vid, live_entries, hdr, base)
 
     for lidx, lb_nd in list(base.locals_.items()):
         if lb_nd.nullable is not None and not ana.doms(ana.vid_def_block[lb_nd.nullable.vid], hdr):
@@ -142,7 +122,7 @@ def _materialize_forced_header_escapes(
     for lidx in list(lm.forced_escape_locals):
         lb = base.locals_.get(lidx)
         if lb is not None and lb.vid is not None:
-            ana.step.materialize_on_preds(lb.vid, live_entries, hdr, base)
+            step.materialize_on_preds(lb.vid, live_entries, hdr, base)
         elif lb is not None and lb.nullable is not None:
             ana.never_virtual_vids.add(lb.nullable.vid)
             base.locals_.pop(lidx, None)
@@ -155,11 +135,11 @@ def _materialize_forced_header_escapes(
             inc_ep = phi.incoming[pred_idx_h[ep]]
             evid_f = ana.out_states[ep].aliases.get(inc_ep)
             if evid_f is not None:
-                _materialize_phi_arm_on_edge(ana, hdr, phi, ep, inc_ep, evid_f, base=base)
+                _materialize_phi_arm_on_edge(ana, step, hdr, phi, ep, inc_ep, evid_f, base=base)
 
 
 def _build_rebound_local_phis(
-        ana: _Analyzer,
+        ana: PeaContext,
         lm: LoopMeta,
         hdr: Block,
         live_entries: list[Block],
@@ -239,7 +219,8 @@ def _build_rebound_local_phis(
 
 
 def _build_loop_ir_phi_bindings(
-        ana: _Analyzer,
+        ana: PeaContext,
+        step: _Stepper,
         lm: LoopMeta,
         hdr: Block,
         live_entries: list[Block],
@@ -333,13 +314,13 @@ def _build_loop_ir_phi_bindings(
             for ep, v in zip(live_entries, entry_vids_phi):
                 if v is not None:
                     inc_e = phi.incoming[pred_idx_h[ep]]
-                    _materialize_phi_arm_on_edge(ana, hdr, phi, ep, inc_e, v, base=base)
+                    _materialize_phi_arm_on_edge(ana, step, hdr, phi, ep, inc_e, v, base=base)
 
     return hdr_phi_phis, hdr_opt_phis
 
 
 def _build_carried_object_phis(
-        ana: _Analyzer,
+        ana: PeaContext,
         lm: LoopMeta,
         hdr: Block,
         live_entries: list[Block],
@@ -390,18 +371,18 @@ def _build_carried_object_phis(
     return hdr_field_phis
 
 
-def _build_loop_header_state(ana: _Analyzer, lm: LoopMeta) -> _HeaderPhis | None:
+def _build_loop_header_state(ana: PeaContext, step: _Stepper, lm: LoopMeta) -> _HeaderPhis | None:
     hdr = lm.header
     live_entries = [ep for ep in lm.entry_preds if ep in ana.out_states]
     if not live_entries:
         return None
 
-    base = merge_predecessors(ana, hdr, live_entries, skip_ir_phis=True)
+    base = merge_predecessors(ana, step, hdr, live_entries, skip_ir_phis=True)
     pred_idx_h = {p: i for i, p in enumerate(hdr.preds)}
 
-    _materialize_forced_header_escapes(ana, lm, hdr, live_entries, base, pred_idx_h)
+    _materialize_forced_header_escapes(ana, step, lm, hdr, live_entries, base, pred_idx_h)
     hdr_local_phis, hdr_live_phis = _build_rebound_local_phis(ana, lm, hdr, live_entries, base)
-    hdr_phi_phis, hdr_opt_phis = _build_loop_ir_phi_bindings(ana, lm, hdr, live_entries, base, pred_idx_h)
+    hdr_phi_phis, hdr_opt_phis = _build_loop_ir_phi_bindings(ana, step, lm, hdr, live_entries, base, pred_idx_h)
     hdr_field_phis = _build_carried_object_phis(ana, lm, hdr, live_entries, base)
 
     return _HeaderPhis(
@@ -419,7 +400,7 @@ def _build_loop_header_state(ana: _Analyzer, lm: LoopMeta) -> _HeaderPhis | None
 
 
 def _verify_carried_virtuals(
-        ana: _Analyzer,
+        ana: PeaContext,
         lm: LoopMeta,
         hdr: Block,
         live_backs: list[Block],
@@ -485,7 +466,7 @@ def _verify_carried_virtuals(
 
 
 def _detect_new_rebound_local(
-        ana: _Analyzer,
+        ana: PeaContext,
         lm: LoopMeta,
         hdr: Block,
         lidx: int,
@@ -557,7 +538,7 @@ def _detect_new_rebound_local(
 
 
 def _verify_rebound_locals(
-        ana: _Analyzer,
+        ana: PeaContext,
         lm: LoopMeta,
         hdr: Block,
         live_backs: list[Block],
@@ -642,7 +623,7 @@ def _verify_rebound_locals(
 
 
 def _check_header_local_and_real_slot_invariants(
-        ana: _Analyzer,
+        ana: PeaContext,
         lm: LoopMeta,
         hdr: Block,
         live_backs: list[Block],
@@ -712,7 +693,7 @@ def _check_header_local_and_real_slot_invariants(
 
 
 def _verify_standalone_rebound_phis(
-        ana: _Analyzer,
+        ana: PeaContext,
         lm: LoopMeta,
         hdr: Block,
         live_backs: list[Block],
@@ -782,7 +763,7 @@ def _verify_standalone_rebound_phis(
 
 
 def _verify_optimistic_loop_phis(
-        ana: _Analyzer,
+        ana: PeaContext,
         lm: LoopMeta,
         hdr: Block,
         live_backs: list[Block],
@@ -844,7 +825,7 @@ def _verify_optimistic_loop_phis(
 
 
 def _verify_loop_ir_phis(
-        ana: _Analyzer,
+        ana: PeaContext,
         lm: LoopMeta,
         hdr: Block,
         live_backs: list[Block],
@@ -896,7 +877,7 @@ def _force_escape_all_loop_state(
     lm.rebound_phis.clear()
 
 
-def analyze_loop(ana: _Analyzer, lm: LoopMeta) -> None:
+def analyze_loop(ana: PeaContext, step: _Stepper, lm: LoopMeta) -> None:
     """
     Speculative bounded fixpoint over natural loop `lm`:
     - Assumes virtual objects live into `lm.header` stay virtual around the loop.
@@ -917,7 +898,8 @@ def analyze_loop(ana: _Analyzer, lm: LoopMeta) -> None:
         for ep in lm.entry_preds
     }
 
-    for iteration in range(MAX_LOOP_ITERS):
+    max_iters = ana.config.max_loop_iters or MAX_LOOP_ITERS
+    for iteration in range(max_iters):
         for ep, (nm, np_, ost_ep) in entry_snap.items():
             if ep in ana.block_mats:
                 del ana.block_mats[ep][nm:]
@@ -933,7 +915,7 @@ def analyze_loop(ana: _Analyzer, lm: LoopMeta) -> None:
             ana.skipped_cold_blocks.discard(b)
             ana.resumed_cuts.pop(b, None)
 
-        hdr_phis = _build_loop_header_state(ana, lm)
+        hdr_phis = _build_loop_header_state(ana, step, lm)
         if hdr_phis is None:
             return
 
@@ -942,14 +924,14 @@ def analyze_loop(ana: _Analyzer, lm: LoopMeta) -> None:
             if b in visited_inner or b in ana.skipped_cold_blocks:
                 continue
             if b is hdr:
-                ana.step.analyze_block(hdr, hdr_phis.state)
+                step.analyze_block(hdr, hdr_phis.state)
             elif b in inner_headers:
-                analyze_loop(ana, ana.loop_meta[b])
+                analyze_loop(ana, step, ana.loop_meta[b])
                 visited_inner.update(ana.loop_meta[b].body)
             else:
-                in_st = build_block_entry_state(ana, b)
+                in_st = build_block_entry_state(ana, step, b)
                 if in_st is not None:
-                    ana.step.analyze_block(b, in_st)
+                    step.analyze_block(b, in_st)
 
         live_backs = [be for be in lm.back_preds if be in ana.out_states]
         if not live_backs:
@@ -958,7 +940,13 @@ def analyze_loop(ana: _Analyzer, lm: LoopMeta) -> None:
         pred_idx_h = {p: i for i, p in enumerate(hdr.preds)}
         need_rerun = _verify_carried_virtuals(ana, lm, hdr, live_backs, hdr_phis.field_phis)
         need_rerun = _verify_rebound_locals(
-            ana, lm, hdr, live_backs, hdr_phis.local_phis, hdr_phis.live_phis, need_rerun,
+            ana,
+            lm,
+            hdr,
+            live_backs,
+            hdr_phis.local_phis,
+            hdr_phis.live_phis,
+            need_rerun,
         )
         if _check_header_local_and_real_slot_invariants(ana, lm, hdr, live_backs, hdr_phis.local_phis):
             need_rerun = True
@@ -971,8 +959,8 @@ def analyze_loop(ana: _Analyzer, lm: LoopMeta) -> None:
                     inc_be = phi.incoming[pred_idx_h[be]]
                     bvid_f = ana.out_states[be].aliases.get(inc_be)
                     if bvid_f is not None:
-                        _materialize_phi_arm_on_edge(ana, hdr, phi, be, inc_be, bvid_f)
+                        _materialize_phi_arm_on_edge(ana, step, hdr, phi, be, inc_be, bvid_f)
             break
 
-        if iteration == MAX_LOOP_ITERS - 2:
+        if iteration == max_iters - 2:
             _force_escape_all_loop_state(lm, sorted_body, hdr_phis)

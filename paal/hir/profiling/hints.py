@@ -102,14 +102,14 @@ def _forms(code: types.CodeType) -> dict[int, str]:
     return {off: form for off, form in seen.items() if form is not None}
 
 
-def take(code: types.CodeType) -> Snapshot:
+def take(code: types.CodeType, *, allow_instrumented: bool = False) -> Snapshot:
     """
     What the interpreter's forms say of `code`'s operands now. Read while the code may be running and its bytecode
     changing: a torn or stale read is a hint not given, or a wrong one - a guard that fails.
     """
 
     try:
-        decoded = decode(code, refuse_instrumented=True)
+        decoded = decode(code, refuse_instrumented=not allow_instrumented)
     except UnsupportedError:
         return {}
 

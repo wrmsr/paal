@@ -30,7 +30,7 @@ from ..ir.values import Value
 
 
 if ta.TYPE_CHECKING:
-    from .mirlowering import Lowerer
+    from .context import LowerContext
 
 
 ##
@@ -49,51 +49,56 @@ VirtualComposite: ta.TypeAlias = (
 
 
 def _value_to_sr(
-        lo: Lowerer,
+        ctx: LowerContext,
         a: Value,
         temps_out: list[MirValue] | None = None,
 ) -> MirValue:
-    b = lo.b
+    b = ctx.b
     sr: MirValue
     if a.rep in (Rep.INT, Rep.FLOAT):
-        sr = b.sr_steal(lo.box(lo.val(a), a.rep))
+        sr = b.sr_steal(ctx.box(ctx.val(a), a.rep))
         if temps_out is not None:
             temps_out.append(sr)
+
     elif a.rep is Rep.BOOL:
-        sr = lo.bool_ref(lo.val(a))
+        sr = ctx.bool_ref(ctx.val(a))
+
     elif is_virtual_composite(a):
-        sr = materialize_virtual(lo, a)
+        sr = materialize_virtual(ctx, a)
         if temps_out is not None:
             temps_out.append(sr)
+
     elif isinstance(a, (Const, Null, BoxBool)):
-        sr = lo.val(a)
+        sr = ctx.val(a)
+
     else:
-        sr = b.sr_borrow(lo.val(a))
+        sr = b.sr_borrow(ctx.val(a))
+
     return sr
 
 
 def _with_nullable_diamond(
-        lo: Lowerer,
+        ctx: LowerContext,
         cold: bool,
         is_none_arg: Value,
         build_fn: ta.Callable[[], MirValue],
 ) -> MirValue:
-    b = lo.b
-    is_none_val = lo.val(is_none_arg)
-    b_none_lbl = lo.cont(cold=cold)
-    b_mat_lbl = lo.cont(cold=cold)
-    b_join_lbl = lo.cont(cold=cold)
+    b = ctx.b
+    is_none_val = ctx.val(is_none_arg)
+    b_none_lbl = ctx.cont(cold=cold)
+    b_mat_lbl = ctx.cont(cold=cold)
+    b_join_lbl = ctx.cont(cold=cold)
     b.jnz(is_none_val, b_none_lbl, b_mat_lbl)
     b.block(b_none_lbl, cold=cold)
-    none_sr = lo.const(None)
+    none_sr = ctx.const(None)
     b.jmp(b_join_lbl)
     b.block(b_mat_lbl, cold=cold)
-    saved_vc = lo._virt_cache  # noqa: SLF001
-    lo._virt_cache = None  # noqa: SLF001
+    saved_vc = ctx.virt_cache
+    ctx.virt_cache = None
     try:
         made_sr = build_fn()
     finally:
-        lo._virt_cache = saved_vc  # noqa: SLF001
+        ctx.virt_cache = saved_vc
     mat_end_lbl = check.not_none(b.cur_block).label
     b.jmp(b_join_lbl)
     b.block(b_join_lbl, cold=cold)
@@ -103,75 +108,84 @@ def _with_nullable_diamond(
 
 
 def _materialize_vr_alloc_stores(
-        lo: Lowerer,
+        ctx: LowerContext,
         v: VirtualRecord,
         fargs: ta.Sequence[Value],
         cold: bool,
 ) -> MirValue:
-    b = lo.b
+    b = ctx.b
     cls_t = check.not_none(v.type)
     cls_ptr = MirConst(id(cls_t))
     tp_alloc = b.load(MirConst(id(cls_t) + _LL['type_alloc_offset']), ty=Ty.L)
     made = check.not_none(b.call(tp_alloc, [(Ty.L, cls_ptr), (Ty.L, MirConst(0))], ty=Ty.L))
-    ok = lo.cont(cold=cold)
-    b.jnz_nonnull(made, ok, lo.oom())
+    ok = ctx.cont(cold=cold)
+    b.jnz_nonnull(made, ok, ctx.oom())
     b.block(ok, cold=cold)
     for (off, kind, _), a in zip(v.alloc_stores, fargs, strict=True):
         addr = b.add(made, off)
         if kind == 'obj':
             ptr: MirValue
             if a.rep in (Rep.INT, Rep.FLOAT):
-                ptr = lo.box(lo.val(a), a.rep)
+                ptr = ctx.box(ctx.val(a), a.rep)
             elif a.rep is Rep.BOOL:
-                ptr = b.sr_as_obj_steal(lo.bool_ref(lo.val(a)))
+                ptr = b.sr_as_obj_steal(ctx.bool_ref(ctx.val(a)))
             elif is_virtual_composite(a):
-                ptr = b.sr_as_obj_steal(materialize_virtual(lo, a))
+                ptr = b.sr_as_obj_steal(materialize_virtual(ctx, a))
             elif isinstance(a, (Const, BoxBool)):
-                ptr = b.sr_as_obj_steal(lo.val(a))
+                ptr = b.sr_as_obj_steal(ctx.val(a))
             else:
-                ptr = lo.obj(a)
+                ptr = ctx.obj(a)
                 b.incref(ptr)
             b.store(ptr, addr, ty=Ty.L)
+
         elif kind == 'bool':
-            b.store(lo.val(a), addr, ty=Ty.W, op='storeb')
+            b.store(ctx.val(a), addr, ty=Ty.W, op='storeb')
+
         elif kind == 'f64':
-            b.store(lo.val(a), addr, ty=Ty.D)
+            b.store(ctx.val(a), addr, ty=Ty.D)
+
         elif kind == 'f32':
-            b.store(b.truncd(lo.val(a)), addr, ty=Ty.S)
+            b.store(b.truncd(ctx.val(a)), addr, ty=Ty.S)
+
         elif kind in ('i64', 'u64'):
-            b.store(lo.val(a), addr, ty=Ty.L)
+            b.store(ctx.val(a), addr, ty=Ty.L)
+
         elif kind in ('i8', 'u8'):
-            b.store(lo.val(a), addr, ty=Ty.W, op='storeb')
+            b.store(ctx.val(a), addr, ty=Ty.W, op='storeb')
+
         elif kind in ('i16', 'u16'):
-            b.store(lo.val(a), addr, ty=Ty.W, op='storeh')
+            b.store(ctx.val(a), addr, ty=Ty.W, op='storeh')
+
         elif kind in ('i32', 'u32'):
-            b.store(lo.val(a), addr, ty=Ty.W)
+            b.store(ctx.val(a), addr, ty=Ty.W)
+
         else:
             raise ValueError(f'unknown alloc_store kind: {kind!r}')
+
     return b.sr_steal(made)
 
 
 def _materialize_vr_body(
-        lo: Lowerer,
+        ctx: LowerContext,
         v: VirtualRecord,
         fargs: ta.Sequence[Value],
         cold: bool,
 ) -> MirValue:
     ctor = v.ctor
     if ctor is None:
-        return _materialize_vr_alloc_stores(lo, v, fargs, cold)
+        return _materialize_vr_alloc_stores(ctx, v, fargs, cold)
 
-    b = lo.b
-    callee = lo.obj(v.args[0])
-    scratch = lo.scratch
+    b = ctx.b
+    callee = ctx.obj(v.args[0])
+    scratch = ctx.scratch
     boxed_temps: list[MirValue] = []
-    vr_srs = [_value_to_sr(lo, a, boxed_temps) for a in fargs]
+    vr_srs = [_value_to_sr(ctx, a, boxed_temps) for a in fargs]
     for k, vr_sr in enumerate(vr_srs):
         b.store(vr_sr, b.add(scratch, 8 * k), ty=Ty.L)
     made = check.not_none(b.call(
-        lo.helper('ll_alloc_dataclass_unchecked'),
+        ctx.helper('ll_alloc_dataclass_unchecked'),
         [
-            (Ty.L, lo.tstate),
+            (Ty.L, ctx.tstate),
             (Ty.L, callee),
             (Ty.L, scratch),
             (Ty.L, MirConst(ctor.nfields)),
@@ -181,77 +195,82 @@ def _materialize_vr_body(
     ))
     for t in boxed_temps:
         b.sr_close(t)
-    ok = lo.cont(cold=cold)
-    b.jnz_nonnull(made, ok, lo.oom())
+    ok = ctx.cont(cold=cold)
+    b.jnz_nonnull(made, ok, ctx.oom())
     b.block(ok, cold=cold)
     return b.sr_steal(made)
 
 
-def _materialize_vl_body(lo: Lowerer, elems: ta.Sequence[Value], cold: bool) -> MirValue:
-    b = lo.b
+def _materialize_vl_body(ctx: LowerContext, elems: ta.Sequence[Value], cold: bool) -> MirValue:
+    b = ctx.b
     n_el = len(elems)
     if n_el == 0:
-        made_l = check.not_none(b.call(lo.helper('PyList_New'), [(Ty.L, MirConst(0))], ty=Ty.L))
-        ok_l = lo.cont(cold=cold)
-        b.jnz_nonnull(made_l, ok_l, lo.oom())
+        made_l = check.not_none(b.call(ctx.helper('PyList_New'), [(Ty.L, MirConst(0))], ty=Ty.L))
+        ok_l = ctx.cont(cold=cold)
+        b.jnz_nonnull(made_l, ok_l, ctx.oom())
         b.block(ok_l, cold=cold)
         return b.sr_steal(made_l)
 
-    vl_srs = [_value_to_sr(lo, a) for a in elems]
-    scratch = lo.scratch
+    vl_srs = [_value_to_sr(ctx, a) for a in elems]
+    scratch = ctx.scratch
     for i_el, sr_el in enumerate(vl_srs):
         b.store(sr_el, b.add(scratch, 8 * i_el), ty=Ty.L)
     made_l = check.not_none(b.call(
-        lo.helper('ll_make_list_steal'),
+        ctx.helper('ll_make_list_steal'),
         [(Ty.L, scratch), (Ty.L, MirConst(n_el)), (Ty.L, b.tid)],
         ty=Ty.L,
     ))
-    ok_l = lo.cont(cold=cold)
-    b.jnz_nonnull(made_l, ok_l, lo.oom())
+    ok_l = ctx.cont(cold=cold)
+    b.jnz_nonnull(made_l, ok_l, ctx.oom())
     b.block(ok_l, cold=cold)
     return b.sr_steal(made_l)
 
 
-def _materialize_vd_body(lo: Lowerer, kv_args: ta.Sequence[Value], cold: bool) -> MirValue:
-    b = lo.b
+def _materialize_vd_body(ctx: LowerContext, kv_args: ta.Sequence[Value], cold: bool) -> MirValue:
+    b = ctx.b
     n_pairs = len(kv_args) // 2
     if n_pairs == 0:
-        made_d = check.not_none(b.call(lo.helper('PyDict_New'), [], ty=Ty.L))
-        ok_d = lo.cont(cold=cold)
-        b.jnz_nonnull(made_d, ok_d, lo.oom())
+        made_d = check.not_none(b.call(ctx.helper('PyDict_New'), [], ty=Ty.L))
+        ok_d = ctx.cont(cold=cold)
+        b.jnz_nonnull(made_d, ok_d, ctx.oom())
         b.block(ok_d, cold=cold)
         return b.sr_steal(made_d)
 
     vd_temps: list[MirValue] = []
-    vd_srs = [_value_to_sr(lo, a, vd_temps) for a in kv_args]
-    scratch = lo.scratch
+    vd_srs = [_value_to_sr(ctx, a, vd_temps) for a in kv_args]
+    scratch = ctx.scratch
     for i_kv, sr_kv in enumerate(vd_srs):
         b.store(sr_kv, b.add(scratch, 8 * i_kv), ty=Ty.L)
     made_d = check.not_none(b.call(
-        lo.helper('paal_build_map'),
+        ctx.helper('ll_build_map'),
         [(Ty.L, scratch), (Ty.W, MirConst(n_pairs))],
         ty=Ty.L,
     ))
     for t in vd_temps:
         b.sr_close(t)
-    ok_d = lo.cont(cold=cold)
-    b.jnz_nonnull(made_d, ok_d, lo.oom())
+    ok_d = ctx.cont(cold=cold)
+    b.jnz_nonnull(made_d, ok_d, ctx.oom())
     b.block(ok_d, cold=cold)
     return b.sr_steal(made_d)
 
 
-def materialize_virtual(lo: Lowerer, v: VirtualComposite) -> MirValue:
-    b = lo.b
+def materialize_virtual(ctx: LowerContext, v: VirtualComposite) -> MirValue:
+    b = ctx.b
     cold = bool(b.cur_block and b.cur_block.cold)
-    virt_cache = lo._virt_cache  # noqa: SLF001
+    virt_cache = ctx.virt_cache
 
     if isinstance(v, VirtualRecord):
         if virt_cache is not None and v in virt_cache:
             return b.sr_dup(virt_cache[v])
         if v.nullable:
-            res = _with_nullable_diamond(lo, cold, v.args[1], lambda: _materialize_vr_body(lo, v, v.args[2:], cold))
+            res = _with_nullable_diamond(
+                ctx,
+                cold,
+                v.args[1],
+                lambda: _materialize_vr_body(ctx, v, v.args[2:], cold),
+            )
         else:
-            res = _materialize_vr_body(lo, v, v.args[1:], cold)
+            res = _materialize_vr_body(ctx, v, v.args[1:], cold)
         if virt_cache is not None:
             virt_cache[v] = res
         return res
@@ -260,9 +279,14 @@ def materialize_virtual(lo: Lowerer, v: VirtualComposite) -> MirValue:
         if virt_cache is not None and v in virt_cache:
             return b.sr_dup(virt_cache[v])
         if v.nullable:
-            res_vl = _with_nullable_diamond(lo, cold, v.args[0], lambda: _materialize_vl_body(lo, v.args[1:], cold))
+            res_vl = _with_nullable_diamond(
+                ctx,
+                cold,
+                v.args[0],
+                lambda: _materialize_vl_body(ctx, v.args[1:], cold),
+            )
         else:
-            res_vl = _materialize_vl_body(lo, v.args, cold)
+            res_vl = _materialize_vl_body(ctx, v.args, cold)
         if virt_cache is not None:
             virt_cache[v] = res_vl
         return res_vl
@@ -271,28 +295,33 @@ def materialize_virtual(lo: Lowerer, v: VirtualComposite) -> MirValue:
         if virt_cache is not None and v in virt_cache:
             return b.sr_dup(virt_cache[v])
         if v.nullable:
-            res_vd = _with_nullable_diamond(lo, cold, v.args[0], lambda: _materialize_vd_body(lo, v.args[1:], cold))
+            res_vd = _with_nullable_diamond(
+                ctx,
+                cold,
+                v.args[0],
+                lambda: _materialize_vd_body(ctx, v.args[1:], cold),
+            )
         else:
-            res_vd = _materialize_vd_body(lo, v.args, cold)
+            res_vd = _materialize_vd_body(ctx, v.args, cold)
         if virt_cache is not None:
             virt_cache[v] = res_vd
         return res_vd
 
     if isinstance(v, VirtualEmptyDict):
-        made = check.not_none(b.call(lo.helper('PyDict_New'), [], ty=Ty.L))
-        ok = lo.cont(cold=cold)
-        b.jnz_nonnull(made, ok, lo.oom())
+        made = check.not_none(b.call(ctx.helper('PyDict_New'), [], ty=Ty.L))
+        ok = ctx.cont(cold=cold)
+        b.jnz_nonnull(made, ok, ctx.oom())
         b.block(ok, cold=cold)
         return b.sr_steal(made)
 
     if isinstance(v, VirtualBoundMethod):
         made = check.not_none(b.call(
-            lo.helper('PyMethod_New'),
-            [(Ty.L, lo.obj(v.args[0])), (Ty.L, lo.obj(v.args[1]))],
+            ctx.helper('PyMethod_New'),
+            [(Ty.L, ctx.obj(v.args[0])), (Ty.L, ctx.obj(v.args[1]))],
             ty=Ty.L,
         ))
-        ok = lo.cont(cold=cold)
-        b.jnz_nonnull(made, ok, lo.oom())
+        ok = ctx.cont(cold=cold)
+        b.jnz_nonnull(made, ok, ctx.oom())
         b.block(ok, cold=cold)
         return b.sr_steal(made)
 
@@ -300,18 +329,19 @@ def materialize_virtual(lo: Lowerer, v: VirtualComposite) -> MirValue:
         return b.sr_dup(virt_cache[v])
     n = len(v.args)
     if n == 0:
-        return lo.const(())
-    scratch = lo.scratch
-    vt_srs = [_value_to_sr(lo, a) for a in v.args]
+        return ctx.const(())
+
+    scratch = ctx.scratch
+    vt_srs = [_value_to_sr(ctx, a) for a in v.args]
     for i, sr in enumerate(vt_srs):
         b.store(sr, b.add(scratch, 8 * i), ty=Ty.L)
     made = check.not_none(b.call(
-        lo.helper('ll_make_tuple_steal'),
+        ctx.helper('ll_make_tuple_steal'),
         [(Ty.L, scratch), (Ty.L, MirConst(n)), (Ty.L, b.tid)],
         ty=Ty.L,
     ))
-    ok = lo.cont(cold=cold)
-    b.jnz_nonnull(made, ok, lo.oom())
+    ok = ctx.cont(cold=cold)
+    b.jnz_nonnull(made, ok, ctx.oom())
     b.block(ok, cold=cold)
     res_vt = b.sr_steal(made)
     if virt_cache is not None:
@@ -323,34 +353,35 @@ def materialize_virtual(lo: Lowerer, v: VirtualComposite) -> MirValue:
 # Virtual iterator slot materialization & range iterator init
 
 
-def _store_mat_iter(lo: Lowerer, it: MirValue, depth: int) -> None:
-    b = lo.b
-    ok = lo.cont(cold=True)
-    b.jnz_nonnull(it, ok, lo.oom())
+def _store_mat_iter(ctx: LowerContext, it: MirValue, depth: int) -> None:
+    b = ctx.b
+    ok = ctx.cont(cold=True)
+    b.jnz_nonnull(it, ok, ctx.oom())
     b.block(ok, cold=True)
-    b.store(b.sr_steal(it), lo.slot(lo.nlp + depth), ty=Ty.L)
+    b.store(b.sr_steal(it), ctx.slot(ctx.nlp + depth), ty=Ty.L)
 
 
-def _mat_vseq_or_enum(lo: Lowerer, vsi: VirtualSeqIter | VirtualEnumIter, depth: int) -> None:
-    b = lo.b
-    idx = b.load(lo._viter_idx[vsi], ty=Ty.L)  # noqa: SLF001
+def _mat_vseq_or_enum(ctx: LowerContext, vsi: VirtualSeqIter | VirtualEnumIter, depth: int) -> None:
+    b = ctx.b
+    vi = ctx.viter
+    idx = b.load(vi.idx[vsi], ty=Ty.L)
     if isinstance(vsi, VirtualSeqIter) and vsi.sliced:
-        need_mat, skip_mat = lo.cont(cold=True), lo.cont(cold=True)
+        need_mat, skip_mat = ctx.cont(cold=True), ctx.cont(cold=True)
         b.jnz(b.cmp('cnel', idx, -2, ty=Ty.W), need_mat, skip_mat)
         b.block(need_mat, cold=True)
-        end_v = b.load(lo._viter_end[vsi], ty=Ty.L)  # noqa: SLF001
+        end_v = b.load(vi.end[vsi], ty=Ty.L)
         sl_helper = (
-            'paal_make_bytes_slice_iter_steal' if vsi.kind is bytes else
-            'paal_make_tuple_slice_iter_steal' if vsi.kind is tuple else
-            'paal_make_list_slice_iter_steal'
+            'll_make_bytes_slice_iter_steal' if vsi.kind is bytes else
+            'll_make_tuple_slice_iter_steal' if vsi.kind is tuple else
+            'll_make_list_slice_iter_steal'
         )
         it = check.not_none(b.call(
-            lo.helper(sl_helper),
-            [(Ty.L, lo.val(vsi.args[0])), (Ty.L, idx), (Ty.L, end_v)],
+            ctx.helper(sl_helper),
+            [(Ty.L, ctx.val(vsi.args[0])), (Ty.L, idx), (Ty.L, end_v)],
             ty=Ty.L,
         ))
-        b.store(MirConst(-2), lo._viter_idx[vsi], ty=Ty.L)  # noqa: SLF001
-        _store_mat_iter(lo, it, depth)
+        b.store(MirConst(-2), vi.idx[vsi], ty=Ty.L)
+        _store_mat_iter(ctx, it, depth)
         b.jmp(skip_mat)
         b.block(skip_mat, cold=True)
         return
@@ -360,51 +391,52 @@ def _mat_vseq_or_enum(lo: Lowerer, vsi: VirtualSeqIter | VirtualEnumIter, depth:
     # `NodeList`), and exhausted iterators carry `idx < 0`, either of which crashes
     # `_PyForIter_VirtualIteratorNext` on resume.
     if isinstance(vsi, VirtualEnumIter):
-        helper_name = 'paal_make_enum_iter_steal'
+        helper_name = 'll_make_enum_iter_steal'
     elif vsi.reverse:
-        helper_name = 'paal_make_rev_iter_steal'
+        helper_name = 'll_make_rev_iter_steal'
     else:
-        helper_name = 'paal_make_seq_iter_steal'
+        helper_name = 'll_make_seq_iter_steal'
 
     it = check.not_none(b.call(
-        lo.helper(helper_name),
-        [(Ty.L, lo.val(vsi.args[0])), (Ty.L, idx)],
+        ctx.helper(helper_name),
+        [(Ty.L, ctx.val(vsi.args[0])), (Ty.L, idx)],
         ty=Ty.L,
     ))
-    _store_mat_iter(lo, it, depth)
+    _store_mat_iter(ctx, it, depth)
 
 
-def _mat_vtuple(lo: Lowerer, vti: VirtualTupleIter, depth: int) -> None:
-    b = lo.b
-    idx = b.load(lo._viter_idx[vti], ty=Ty.L)  # noqa: SLF001
-    scratch = lo.scratch
+def _mat_vtuple(ctx: LowerContext, vti: VirtualTupleIter, depth: int) -> None:
+    b = ctx.b
+    idx = b.load(ctx.viter.idx[vti], ty=Ty.L)
+    scratch = ctx.scratch
     for i, a in enumerate(vti.args):
-        b.store(lo.val(a), b.add(scratch, 8 * i), ty=Ty.L)
+        b.store(ctx.val(a), b.add(scratch, 8 * i), ty=Ty.L)
     tup = check.not_none(b.call(
-        lo.helper('ll_make_tuple_steal'),
+        ctx.helper('ll_make_tuple_steal'),
         [(Ty.L, scratch), (Ty.L, MirConst(len(vti.args))), (Ty.L, b.tid)],
         ty=Ty.L,
     ))
-    tup_ok = lo.cont(cold=True)
-    b.jnz_nonnull(tup, tup_ok, lo.oom())
+    tup_ok = ctx.cont(cold=True)
+    b.jnz_nonnull(tup, tup_ok, ctx.oom())
     b.block(tup_ok, cold=True)
-    helper_name = 'paal_make_rev_iter_steal' if vti.reverse else 'paal_make_seq_iter_steal'
+    helper_name = 'll_make_rev_iter_steal' if vti.reverse else 'll_make_seq_iter_steal'
     it = check.not_none(b.call(
-        lo.helper(helper_name),
+        ctx.helper(helper_name),
         [(Ty.L, b.sr_steal(tup)), (Ty.L, idx)],
         ty=Ty.L,
     ))
-    _store_mat_iter(lo, it, depth)
+    _store_mat_iter(ctx, it, depth)
 
 
 def materialize_viter_slots(
-        lo: Lowerer,
+        ctx: LowerContext,
         state: FrameState,
         *,
         limit: int | None = None,
         sliced_only: bool = False,
 ) -> None:
-    b = lo.b
+    b = ctx.b
+    vi = ctx.viter
     stack = state.stack if limit is None else state.stack[:limit]
     for depth, entry in enumerate(stack):
         ev = entry.value
@@ -412,16 +444,16 @@ def materialize_viter_slots(
             continue
 
         if isinstance(ev, (VirtualSeqIter, VirtualEnumIter)):
-            _mat_vseq_or_enum(lo, ev, depth)
+            _mat_vseq_or_enum(ctx, ev, depth)
 
         elif isinstance(ev, VirtualDictIter):
-            pos = b.load(lo._vdict_pos[ev], ty=Ty.L)  # noqa: SLF001
-            used = b.load(lo._vdict_used[ev], ty=Ty.L)  # noqa: SLF001
-            rem = b.load(lo._vdict_rem[ev], ty=Ty.L)  # noqa: SLF001
+            pos = b.load(vi.dict_pos[ev], ty=Ty.L)
+            used = b.load(vi.dict_used[ev], ty=Ty.L)
+            rem = b.load(vi.dict_rem[ev], ty=Ty.L)
             it = check.not_none(b.call(
-                lo.helper('paal_make_dict_iter_steal'),
+                ctx.helper('ll_make_dict_iter_steal'),
                 [
-                    (Ty.L, lo.val(ev.args[0])),
+                    (Ty.L, ctx.val(ev.args[0])),
                     (Ty.W, MirConst(ev.mode | (4 if ev.frozen else 0))),
                     (Ty.L, pos),
                     (Ty.L, used),
@@ -429,78 +461,84 @@ def materialize_viter_slots(
                 ],
                 ty=Ty.L,
             ))
-            _store_mat_iter(lo, it, depth)
+            _store_mat_iter(ctx, it, depth)
 
         elif isinstance(ev, VirtualSetIter):
-            pos = b.load(lo._vset_pos[ev], ty=Ty.L)  # noqa: SLF001
-            used = b.load(lo._vset_used[ev], ty=Ty.L)  # noqa: SLF001
-            rem = b.load(lo._vset_rem[ev], ty=Ty.L)  # noqa: SLF001
+            pos = b.load(vi.set_pos[ev], ty=Ty.L)
+            used = b.load(vi.set_used[ev], ty=Ty.L)
+            rem = b.load(vi.set_rem[ev], ty=Ty.L)
             it = check.not_none(b.call(
-                lo.helper('paal_make_set_iter_steal'),
-                [(Ty.L, lo.val(ev.args[0])), (Ty.L, pos), (Ty.L, used), (Ty.L, rem)],
+                ctx.helper('ll_make_set_iter_steal'),
+                [(Ty.L, ctx.val(ev.args[0])), (Ty.L, pos), (Ty.L, used), (Ty.L, rem)],
                 ty=Ty.L,
             ))
-            _store_mat_iter(lo, it, depth)
+            _store_mat_iter(ctx, it, depth)
 
         elif isinstance(ev, VirtualTupleIter):
-            _mat_vtuple(lo, ev, depth)
+            _mat_vtuple(ctx, ev, depth)
 
         elif isinstance(ev, VirtualRangeIter):
-            cur = b.load(lo._vrange_cur[ev], ty=Ty.L)  # noqa: SLF001
-            rem = b.load(lo._vrange_rem[ev], ty=Ty.L)  # noqa: SLF001
+            cur = b.load(vi.range_cur[ev], ty=Ty.L)
+            rem = b.load(vi.range_rem[ev], ty=Ty.L)
             step_v: MirValue = (
                 MirConst(ev.args[2].value)
                 if isinstance(ev.args[2], ConstInt) else
-                b.load(lo._vrange_step[ev], ty=Ty.L)  # noqa: SLF001
+                b.load(vi.range_step[ev], ty=Ty.L)
             )
             it = check.not_none(b.call(
-                lo.helper('paal_make_range_iter'),
+                ctx.helper('ll_make_range_iter'),
                 [(Ty.L, cur), (Ty.L, rem), (Ty.L, step_v)],
                 ty=Ty.L,
             ))
-            _store_mat_iter(lo, it, depth)
+            _store_mat_iter(ctx, it, depth)
 
 
-def emit_virtual_range_iter(lo: Lowerer, op: VirtualRangeIter) -> MirValue:
-    b = lo.b
-    start_v = lo.val(op.args[0])
-    stop_v = lo.val(op.args[1])
+def emit_virtual_range_iter(ctx: LowerContext, op: VirtualRangeIter) -> MirValue:
+    b = ctx.b
+    vi = ctx.viter
+    start_v = ctx.val(op.args[0])
+    stop_v = ctx.val(op.args[1])
     step_arg = op.args[2]
-    b.store(start_v, lo._vrange_cur[op], ty=Ty.L)  # noqa: SLF001
-    rem_home = lo._vrange_rem[op]  # noqa: SLF001
+    b.store(start_v, vi.range_cur[op], ty=Ty.L)
+    rem_home = vi.range_rem[op]
     if isinstance(step_arg, ConstInt):
         sv = step_arg.value
         if sv == 1:
             b.store(b.sub(stop_v, start_v), rem_home, ty=Ty.L)
+
         elif sv == -1:
             b.store(b.sub(start_v, stop_v), rem_home, ty=Ty.L)
+
         elif sv > 0:
             diff = b.sub(stop_v, start_v)
-            pos, done = lo.cont(), lo.cont()
+            pos, done = ctx.cont(), ctx.cont()
             b.store(MirConst(0), rem_home, ty=Ty.L)
             b.jnz(b.cmp('csgtl', diff, 0, ty=Ty.W), pos, done)
             b.block(pos)
             b.store(b.div(b.add(diff, sv - 1), sv), rem_home, ty=Ty.L)
             b.jmp(done)
             b.block(done)
+
         elif sv < 0:
             nsv = -sv
             diff = b.sub(start_v, stop_v)
-            pos, done = lo.cont(), lo.cont()
+            pos, done = ctx.cont(), ctx.cont()
             b.store(MirConst(0), rem_home, ty=Ty.L)
             b.jnz(b.cmp('csgtl', diff, 0, ty=Ty.W), pos, done)
             b.block(pos)
             b.store(b.div(b.add(diff, nsv - 1), nsv), rem_home, ty=Ty.L)
             b.jmp(done)
             b.block(done)
+
         else:
-            lo.must(MirConst(0), check.not_none(op.state))
+            ctx.must(MirConst(0), check.not_none(op.state))
+
     else:
-        step_v = lo.val(step_arg)
-        lo.must(b.cmp('cnel', step_v, 0, ty=Ty.W), check.not_none(op.state))
-        b.store(step_v, lo._vrange_step[op], ty=Ty.L)  # noqa: SLF001
+        step_v = ctx.val(step_arg)
+        ctx.must(b.cmp('cnel', step_v, 0, ty=Ty.W), check.not_none(op.state))
+        b.store(step_v, vi.range_step[op], ty=Ty.L)
         b.store(MirConst(0), rem_home, ty=Ty.L)
-        pos_s, neg_s, pos_ok, neg_ok, done = (lo.cont() for _ in range(5))
+        pos_s, neg_s, pos_ok, neg_ok, done = (ctx.cont() for _ in range(5))
         b.jnz(b.cmp('csgtl', step_v, 0, ty=Ty.W), pos_s, neg_s)
         b.block(pos_s)
         diff_p = b.sub(stop_v, start_v)
@@ -517,4 +555,4 @@ def emit_virtual_range_iter(lo: Lowerer, op: VirtualRangeIter) -> MirValue:
         b.jmp(done)
         b.block(done)
 
-    return lo.const(None)
+    return ctx.const(None)

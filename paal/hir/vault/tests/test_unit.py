@@ -278,14 +278,14 @@ def test_artifact_codec_and_corruption() -> None:
 
     # DeoptTableSpec + DeoptTableSlot + RawU64Slot round-trip
     dts = DeoptTableSpec(
-        const_slots=(HelperSlot('paal_hir_deopt_vm'), RawU64Slot(0xDEADBEEFCAFEBABE)),
+        const_slots=(HelperSlot('hir_deopt_vm'), RawU64Slot(0xDEADBEEFCAFEBABE)),
         n_sites=1,
         n_locs=2,
         sites_bytes=b'\x01' * 16,
         locs_bytes=b'\x02' * 32,
         code_bytes=b'\x07\x05\xc0',
     )
-    a3 = dc.replace(art, patch_slots=(HelperSlot('paal_hir_deopt_vm'), DeoptTableSlot()), deopt_table=dts)
+    a3 = dc.replace(art, patch_slots=(HelperSlot('hir_deopt_vm'), DeoptTableSlot()), deopt_table=dts)
     for comp in (False, True):
         assert decode_artifact(encode_artifact(a3, compress=comp)) == a3
 

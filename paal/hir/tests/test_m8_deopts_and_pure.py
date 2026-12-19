@@ -1,7 +1,7 @@
 # ruff: noqa: S101, S102
 """
 Tests for M8:
-- ABCMeta subclass (e.g. DataMeta) caching in paal_abc_is / paal_isinstance + invalidation on override,
+- ABCMeta subclass (e.g. DataMeta) caching in paal_abc_is / ll_isinstance + invalidation on override,
 - Pure C exact int/bool/str/metaclass equality in general dicts (including id(obj) keys, 1 == True, 1 == 1.0),
 - Polymorphic pure Contains across str, dict, set, frozenset (no false deopts in shared helpers like not_in),
 - Pure id(x) builtin inside spliced bodies,

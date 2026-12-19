@@ -78,11 +78,17 @@ from ..ir.values import Value
 from ..profiling.hints import InterpreterHints
 from ..profiling.kinds.operand_types import OperandTypes
 from ..profiling.profile import EmptyProfile
+from .inlining.common import LiftInstrFn
 from .plans import plan_dunder_method
 from .plans import plan_special_method
 from .rules import Lifting
 from .tracking import Entry
 from .tracking import TypeFact
+
+
+if ta.TYPE_CHECKING:
+    from .inlining.core import Splicer
+    from .lifter.arrays import ArrayTypeInferrer
 
 
 ##
@@ -312,10 +318,12 @@ SUBSCR = 26
 
 
 class BuiltinRules:
-    def __init__(self, lifting: Lifting) -> None:
+    def __init__(self, lifting: Lifting, arrays: ArrayTypeInferrer, splicer: Splicer) -> None:
         super().__init__()
 
         self._l = lifting
+        self._arrays = arrays
+        self._splicer = splicer
 
     def _exactly(self, v: Value, cls: type, state: FrameState) -> bool:
         """Hold `v` to being exactly a `cls` - by a guard, where it is not known to be. False: not here."""
@@ -477,7 +485,7 @@ class BuiltinRules:
 
             arms.append((make_cond if i < last_i else None, run_arm, f'truth {cls.__name__}'))
 
-        return lf.split_polymorphic(arms, join_note='truth join')
+        return self._splicer.split_polymorphic(arms, join_note='truth join')
 
     def _make_gen_iter(self, instr: DecodedInstr, top: Entry, cls: type) -> bool:
         """Emit direct in-place generator creation for a class whose `__iter__` is a plain 1-arg generator."""
@@ -732,7 +740,7 @@ class BuiltinRules:
     ) -> bool:
         lf = self._l
         st = lf.state
-        elem_cls = lf.array_elem_kind(instr, container.value)
+        elem_cls = self._arrays.array_elem_kind(instr, container.value)
         if elem_cls is None:
             return False
         state = lf.frame_state(instr)
@@ -861,7 +869,7 @@ class BuiltinRules:
         lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
         return True
 
-    def subscript(self, instr: DecodedInstr) -> bool:
+    def subscript(self, instr: DecodedInstr, lift_instr: LiftInstrFn) -> bool:
         """BINARY_OP `[]` of a tuple, a list or a str by an int, or a dict by a pure built-in key."""
 
         lf = self._l
@@ -914,11 +922,12 @@ class BuiltinRules:
                 (iver := _rt.type_version(idx_cls))
                 else None
             )
-            if dunder is not None and lf.splice(
+            if dunder is not None and self._splicer.splice(
                 instr,
                 dunder.func,
                 2,
                 2,
+                lift_instr=lift_instr,
                 guard_self=(container.value, kind, dunder.version),
                 guard_other=guard_other,
             ):
@@ -1472,7 +1481,7 @@ class BuiltinRules:
         lf.release(instr, to_release)
         return True
 
-    def store_subscript(self, instr: DecodedInstr) -> bool:
+    def store_subscript(self, instr: DecodedInstr, lift_instr: LiftInstrFn) -> bool:
         """
         STORE_SUBSCR into an exact `list` by an `int` index or an exact `dict` by a pure key (releases old outside).
         """
@@ -1515,11 +1524,12 @@ class BuiltinRules:
             )
             if (
                 dunder is not None and
-                lf.splice(
+                self._splicer.splice(
                     instr,
                     dunder.func,
                     3,
                     3,
+                    lift_instr=lift_instr,
                     rotate_setitem=True,
                     discard_result=True,
                     guard_self=(container.value, kind, dunder.version),

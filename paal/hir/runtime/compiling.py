@@ -103,22 +103,40 @@ from .tiers import Tier
 ##
 
 
-# Where a reference count is taken or dropped in line (cpy.pipeline.legalize): in every block not marked cold
-# ('hot'), in loops only ('loops'), everywhere (True), nowhere (False: a call each). A name of the module's so that
-# x/hirvary.py can time the others (docs/81).
-INLINE_REFCOUNTS: ta.Any = 'hot'
+@dc.dataclass(frozen=True, kw_only=True, slots=True)
+class RefcountLoweringConfig:
+    """Localized tuning for inline vs out-of-line reference-count lowering."""
 
-# Functions larger than this many MIR blocks that contain loops use 'loops' instead of 'hot' so straight-line glue
-# refcounts stay compact calls while inner loops remain fully inlined, shrinking `.text` and L1i misses ~25-35%.
-INLINE_REFCOUNTS_LARGE_BLOCKS: int = 300
+    # Where a reference count is taken or dropped in line (cpy.pipeline.legalize): in every block not marked cold
+    # ('hot'), in loops only ('loops'), everywhere (True), nowhere (False: a call each).
+    mode: ta.Any = 'hot'
+    # Functions larger than this many MIR blocks that contain loops use 'loops' instead of 'hot' so straight-line glue
+    # refcounts stay compact calls while inner loops remain fully inlined, shrinking `.text` and L1i misses ~25-35%.
+    large_blocks: int = 300
 
 
-def inline_refcounts_for(ir: ta.Any, speculates: bool) -> ta.Any:
+DEFAULT_REFCOUNT_LOWERING_CONFIG = RefcountLoweringConfig()
+
+# Module-level defaults kept for diagnostic scripts (x/hirvary.py).
+INLINE_REFCOUNTS: ta.Any = DEFAULT_REFCOUNT_LOWERING_CONFIG.mode
+INLINE_REFCOUNTS_LARGE_BLOCKS: int = DEFAULT_REFCOUNT_LOWERING_CONFIG.large_blocks
+
+
+def inline_refcounts_for(
+        ir: ta.Any,
+        speculates: bool,
+        *,
+        config: RefcountLoweringConfig | None = None,
+) -> ta.Any:
     if not speculates:
         return False
-    if INLINE_REFCOUNTS == 'hot' and len(ir.blocks) > INLINE_REFCOUNTS_LARGE_BLOCKS:
+
+    mode = config.mode if config is not None else INLINE_REFCOUNTS
+    large_blocks = config.large_blocks if config is not None else INLINE_REFCOUNTS_LARGE_BLOCKS
+    if mode == 'hot' and len(ir.blocks) > large_blocks:
         return 'loops' if any(b.loop for b in ir.blocks) else False
-    return INLINE_REFCOUNTS
+
+    return mode
 
 
 KIND = OPTIMIZING.kind  # what the optimizing tier's code is, in its metadata
@@ -226,6 +244,7 @@ def plan_sites(
         *,
         global_dicts: tuple[int, int] | None = None,
         despecialize: ta.AbstractSet[int] = frozenset(),
+        allow_instrumented: bool = False,
 ) -> SitePlans | None:
     """
     What is planned of `code`'s instructions before it is lifted, from its profile - this engine's own planning
@@ -237,7 +256,7 @@ def plan_sites(
     """
 
     try:
-        decoded = decode(code, refuse_instrumented=True)
+        decoded = decode(code, refuse_instrumented=not allow_instrumented)
     except UnsupportedError:
         return None
 
@@ -299,6 +318,7 @@ class Inputs:
     callee_stores: ta.Mapping[types.CodeType, ProfileStore] | None = None
     frameless_cache: dict[int, bool] | None = None
     unboxed_sig_cache: dict[int, int] | None = None
+    allow_instrumented: bool = False
 
 
 def made_from(
@@ -402,13 +422,14 @@ def build_graph(
 
     ci = CodeInfo.from_raw(_rt.get_code_info(code))
     try:
-        decoded = decode(code, refuse_instrumented=True)
+        decoded = decode(code, refuse_instrumented=not made.allow_instrumented)
     except UnsupportedError as e:
         raise HirUnsupportedError(e.reason, e.detail) from None
 
     dicts, site_plans = made.dicts, made.site_plans
     graph = lift(
-        code, decoded,
+        code,
+        decoded,
         nlocalsplus=ci.nlocalsplus,
         profile=made.profile,
         profiles=made.profiles,
@@ -416,7 +437,8 @@ def build_graph(
         dicts=dicts,
         # (the planner compiled for these very dicts: the lowering then checks them at entry)
         watched=(
-            site_plans is not None and dicts is not None and
+            site_plans is not None and
+            dicts is not None and
             site_plans.watch_dicts == (id(dicts[0]), id(dicts[1]))
         ),
         despecialize=made.despecialize,
@@ -434,7 +456,9 @@ def build_graph(
         calls_python=generic.runs_a_call,
         check_abort=check_abort,
         frameless_cache=made.frameless_cache,
-        unboxed_sig_cache=made.unboxed_sig_cache)
+        unboxed_sig_cache=made.unboxed_sig_cache,
+        allow_instrumented=made.allow_instrumented,
+    )
 
     try:
         verify(graph)
@@ -490,12 +514,11 @@ def _lower_and_assemble_variant(
         var_ir = lo.lower()
     except UnsupportedError:
         var_ir = None
-    finally:
-        var_cells = lo.body_cells
-        var_words = lo.words.detach()
-        var_deps = lo.deps if lo.deps.has_deps else None
-        var_deferred = list(lo.deferred_tuples)
-        lo.dispose()
+
+    var_cells = lo.body_cells
+    var_words = lo.words.detach()
+    var_deps = lo.deps if lo.deps.has_deps else None
+    var_deferred = list(lo.deferred_tuples)
 
     if var_ir is None:
         return None, (), [], 0
@@ -540,7 +563,12 @@ def generate(
     """
 
     tgt = target if target is not None else get_native_target()
-    check_mon = target is None and force is None and not marks_of(code).compile_under_instrumentation
+    check_mon = (
+        target is None and
+        force is None and
+        not made.allow_instrumented and
+        not marks_of(code).compile_under_instrumentation
+    )
 
     def _check_abort() -> None:
         if check_stop is not None and check_stop():
@@ -578,7 +606,7 @@ def generate(
             name=sym_name(code, tier.kind),
             notes=bytecode_notes(code) if comments else None,
             header=(
-                f'paal {tier.kind} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({tgt.arch})'
+                f'jit {tier.kind} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({tgt.arch})'
             ) if comments else None,
             site_plans=site_plans,
             force_leave=force.leave if force is not None else None,
@@ -597,8 +625,6 @@ def generate(
             ir = lowerer.lower()
         except UnsupportedError as e:
             raise HirUnsupportedError(e.reason, e.detail) from None
-        finally:
-            lowerer.dispose()
 
         # reference counts inline on the paths that are not cold, calls behind them (docs/66);
         # first-tier profiling code only runs a few calls before promoting, so keep its refcounts out of line to avoid
@@ -615,19 +641,26 @@ def generate(
                 abort_cb()
             normal_smaps: dict[int, ta.Any] = {}
             normal_machine = assemble(
-                mir, tgt.arch, fast=not tier.speculates, check_abort=abort_cb, stackmaps_out=normal_smaps,
+                mir,
+                tgt.arch,
+                fast=not tier.speculates,
+                check_abort=abort_cb,
+                stackmaps_out=normal_smaps,
             )
             if lowerer.deopt_table.has_sites:
                 lowerer.deopt_table.patch_locs(normal_smaps)
         finally:
             mir.dispose()
             ir.dispose()
+
         deopt_table_rw = lowerer.deopt_table.keepalive
         deopt_table_bytes = lowerer.deopt_table.table_bytes
+
         fl_machine: bytes | None = None
         fl_keep: ta.Any = ()
         coro_start = None
         fl_wait_states: tuple[int, ...] = ()
+
         ub_machine: bytes | None = None
         ub_sig: int = 0
         ub_keep: ta.Any = ()
@@ -649,11 +682,20 @@ def generate(
                 coro_start = can_frameless_coro(graph, code)
             if not fl_eligible and coro_start is None:
                 fl_wait_states = frameless_waiting_states(graph, code)
+
             if fl_eligible or coro_start is not None:
                 fl_machine, fl_keep, fl_deferred, fl_deopt_bytes = _lower_and_assemble_variant(
-                    graph, code, made, helpers=helpers, suffix='_fl', comments=comments,
-                    direct_entries=direct_entries, arch=tgt.arch, inline_rc=inline_rc,
-                    abort_cb=abort_cb, coro_start=coro_start,
+                    graph,
+                    code,
+                    made,
+                    helpers=helpers,
+                    suffix='_fl',
+                    comments=comments,
+                    direct_entries=direct_entries,
+                    arch=tgt.arch,
+                    inline_rc=inline_rc,
+                    abort_cb=abort_cb,
+                    coro_start=coro_start,
                 )
                 deopt_table_bytes += fl_deopt_bytes
                 if fl_deferred:
@@ -667,9 +709,17 @@ def generate(
                     (cand_ub_sig := compute_unboxed_sig(graph, code)) != 0
                 ):
                     ub_machine, ub_keep, ub_deferred, ub_deopt_bytes = _lower_and_assemble_variant(
-                        graph, code, made, helpers=helpers, suffix='_ub', comments=comments,
-                        direct_entries=direct_entries, arch=tgt.arch, inline_rc=inline_rc,
-                        abort_cb=abort_cb, unboxed_sig=cand_ub_sig,
+                        graph,
+                        code,
+                        made,
+                        helpers=helpers,
+                        suffix='_ub',
+                        comments=comments,
+                        direct_entries=direct_entries,
+                        arch=tgt.arch,
+                        inline_rc=inline_rc,
+                        abort_cb=abort_cb,
+                        unboxed_sig=cand_ub_sig,
                     )
                     if ub_machine is not None:
                         ub_sig = cand_ub_sig
@@ -678,15 +728,27 @@ def generate(
                             lowerer.deferred_tuples.extend(ub_deferred)
 
         return Generated(
-            normal_machine, graph, format_graph(graph) if with_text else '',
-            len(ops) - generic, generic,
-            lowerer.leaves, lowerer.sides, lowerer.body_cells, lowerer.words,
+            normal_machine,
+            graph,
+            format_graph(graph) if with_text else '',
+            len(ops) - generic,
+            generic,
+            lowerer.leaves,
+            lowerer.sides,
+            lowerer.body_cells,
+            lowerer.words,
             lowerer.deps if lowerer.deps.has_deps else None,
-            fl_machine, fl_keep,
+            fl_machine,
+            fl_keep,
             tuple(lowerer.deferred_tuples) if lowerer.deferred_tuples else (),
             fl_wait_states,
-            ub_machine, ub_sig, ub_keep, ub_wait_states,
-            deopt_table_rw, deopt_table_bytes)
+            ub_machine,
+            ub_sig,
+            ub_keep,
+            ub_wait_states,
+            deopt_table_rw,
+            deopt_table_bytes,
+        )
     except BaseException:
         _dispose_graph(graph)
         raise
@@ -1120,7 +1182,11 @@ def compile_code(
 
     if report_out is not None:
         report_out.append(_build_compile_report(
-            code, gen, tier, code_bytes=code_bytes, frameless=fl_off is not None,
+            code,
+            gen,
+            tier,
+            code_bytes=code_bytes,
+            frameless=fl_off is not None,
         ))
 
     fl_code_bytes = len(gen.frameless_machine) if gen.frameless_machine is not None else 0

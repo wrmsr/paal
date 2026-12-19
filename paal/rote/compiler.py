@@ -83,6 +83,7 @@ def generate(
         *,
         target: Target | None = None,
         prev: Cells | None = None,
+        allow_instrumented: bool = False,
 ) -> Generated:
     """
     The machine code for `code` on `target` (the native one unless said - the code only runs there). `snapshot`: the
@@ -93,7 +94,7 @@ def generate(
     tgt = target if target is not None else get_native_target()
     comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
     ci = CodeInfo.from_raw(_rt.get_code_info(code))
-    decoded = decode(code, refuse_instrumented=True)
+    decoded = decode(code, refuse_instrumented=not allow_instrumented)
     helpers = SymbolTable(_rt.get_helper_addrs())
     cells = Cells(len(decoded.instrs), prev)
     # (code for another machine is generated to be looked at: its sites' calls of the shared stubs lead nowhere)
@@ -105,7 +106,7 @@ def generate(
         name=sym_name(code, KIND),
         notes=bytecode_notes(code) if comments else None,
         header=(
-            f'paal {KIND} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({tgt.arch})'
+            f'jit {KIND} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({tgt.arch})'
         ) if comments else None,
         consts=code.co_consts,
         names=code.co_names,
@@ -132,11 +133,17 @@ def compile_code(
         *,
         prev: Cells | None = None,
         metadata: ta.Mapping[str, ta.Any] | None = None,
+        allow_instrumented: bool = False,
 ) -> CompileResult:
     """`generate` for the native target, as executable memory and the metadata the runtime keeps with it."""
 
     try:
-        gen = generate(code, snapshot, prev=prev)
+        gen = generate(
+            code,
+            snapshot,
+            prev=prev,
+            allow_instrumented=allow_instrumented,
+        )
     except UnsupportedError as e:
         return CompileFailure(reason=e.reason, detail=e.detail, instructions=format_instructions(code))
 

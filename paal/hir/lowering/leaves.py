@@ -71,7 +71,7 @@ def _leaf_get_awaitable(e: Emitter, op: Leaf, state: FrameState) -> MirValue:
     made = e.call_out_aside(instr, state)
     check.state(not made)
     res_o = check.not_none(b.call(
-        e.helper('paal_get_awaitable'),
+        e.helper('ll_get_awaitable'),
         [(Ty.L, arg_obj), (Ty.W, MirConst(instr.oparg))],
         ty=Ty.L,
     ))
@@ -362,7 +362,7 @@ def _compare(e: Emitter, op: Compare) -> MirValue | None:
             e.set_sp(base)
         else:
             b.call(
-                e.helper('paal_close_slots'),
+                e.helper('ll_close_slots'),
                 [(Ty.L, e.stack_slot(base)), (Ty.L, MirConst(2))],
                 ty=None,
             )

@@ -537,8 +537,10 @@ class FoldConstants(Pass):
                 op
                 for b in order
                 for op in b.ops
-                if isinstance(op, (BoxInt, BoxFloat, BytesSlice, BytesConcat, StrConcat))
-                and op not in non_close_used
+                if (
+                    isinstance(op, (BoxInt, BoxFloat, BytesSlice, BytesConcat, StrConcat)) and
+                    op not in non_close_used
+                )
             }
             step = False
             for b in order:
@@ -555,15 +557,17 @@ class FoldConstants(Pass):
                 kept = [
                     op
                     for op in b.ops
-                    if not (
-                        (
-                            (type(op) in DEAD_PURE_OPS and not (isinstance(op, ArrayBuf) and op.lock_slot >= 0)) or
-                            (isinstance(op, IntToFloat) and not op.exact)
+                    if (
+                        not (
+                            (
+                                (type(op) in DEAD_PURE_OPS and not (isinstance(op, ArrayBuf) and op.lock_slot >= 0)) or
+                                (isinstance(op, IntToFloat) and not op.exact)
+                            ) and
+                            op not in used
                         ) and
-                        op not in used
+                        op not in dead_boxes and
+                        not (isinstance(op, Close) and op.args[0] in dead_boxes)
                     )
-                    and op not in dead_boxes
-                    and not (isinstance(op, Close) and op.args[0] in dead_boxes)
                 ]
                 if len(kept) != len(b.ops):
                     b.ops = kept

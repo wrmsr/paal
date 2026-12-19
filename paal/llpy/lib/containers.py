@@ -70,8 +70,8 @@ from ..types import u8
 from ..types import u32
 from ..types import u64
 from ..types import unlikely
-from .runtime import paal_sr_as_object_steal
-from .runtime import paal_sr_close
+from .runtime import ll_sr_as_object_steal
+from .runtime import ll_sr_close
 
 
 ##
@@ -340,7 +340,7 @@ def ll_make_list_steal(values: ptr, n: i64, tid: u64) -> ptr:
 
 # cpy: Python/bytecodes.c:BUILD_LIST, Objects/listobject.c:PyList_New
 @mir_fn
-def paal_build_list(values: ptr, oparg: i32) -> ptr:
+def ll_build_list(values: ptr, oparg: i32) -> ptr:
     n: i64 = i64(oparg)
     lst: ptr = cpy.PyList_New(n)
     if unlikely(lst == NULL):
@@ -358,7 +358,7 @@ def paal_build_list(values: ptr, oparg: i32) -> ptr:
 
 # cpy: Python/bytecodes.c:BUILD_TUPLE, Objects/tupleobject.c:PyTuple_New
 @mir_fn
-def paal_build_tuple(values: ptr, oparg: i32) -> ptr:
+def ll_build_tuple(values: ptr, oparg: i32) -> ptr:
     n: i64 = i64(oparg)
     tup: ptr = cpy.PyTuple_New(n)
     if unlikely(tup == NULL):
@@ -381,7 +381,7 @@ def paal_build_tuple(values: ptr, oparg: i32) -> ptr:
 
 # cpy: Python/bytecodes.c:BUILD_SET, Objects/setobject.c:PySet_New, Objects/setobject.c:PySet_Add
 @mir_fn
-def paal_build_set(values: ptr, oparg: i32) -> ptr:
+def ll_build_set(values: ptr, oparg: i32) -> ptr:
     n: i64 = i64(oparg)
     s: ptr = cpy.PySet_New(NULL)
     if unlikely(s == NULL):
@@ -401,7 +401,7 @@ def paal_build_set(values: ptr, oparg: i32) -> ptr:
 # cpy: Python/bytecodes.c:BUILD_MAP, Objects/dictobject.c:_PyDict_NewPresized
 # cpy: Objects/dictobject.c:PyDict_SetItem
 @mir_fn
-def paal_build_map(values: ptr, oparg: i32) -> ptr:
+def ll_build_map(values: ptr, oparg: i32) -> ptr:
     n: i64 = i64(oparg)
     m: ptr = cpy.PyDict_New()
     if unlikely(m == NULL):
@@ -421,7 +421,7 @@ def paal_build_map(values: ptr, oparg: i32) -> ptr:
 
 # cpy: Python/bytecodes.c:BUILD_SLICE, Objects/sliceobject.c:PySlice_New
 @mir_fn
-def paal_build_slice_obj(args: ptr, oparg: i32) -> ptr:
+def ll_build_slice_obj(args: ptr, oparg: i32) -> ptr:
     start: ptr = sr_as_obj_borrow(load_sr(args, 0))
     stop: ptr = sr_as_obj_borrow(load_sr(args, 8))
     step: ptr = sr_as_obj_borrow(load_sr(args, 16)) if oparg == 3 else NULL
@@ -443,7 +443,7 @@ def _copy_ascii(dst: ptr, src: ptr, n: i64) -> None:
 # cpy: Objects/longobject.c:long_to_decimal_string, Objects/unicodeobject.c:PyUnicode_New
 # cpy: Include/cpython/unicodeobject.h:PyASCIIObject
 @mir_fn
-def paal_i64_to_str(v: i64) -> ptr:
+def ll_i64_to_str(v: i64) -> ptr:
     off: i64 = v - SMALL_INT_STR_MIN
     if likely(u64(off) < u64(SMALL_INT_STR_COUNT)):
         s: ptr = load_ptr(ptr(SMALL_INT_STRS_ITEMS_ADDR), off * 8)
@@ -487,27 +487,27 @@ def _int_to_str_inline(value: ptr) -> ptr:
             cpy.Py_IncRef(s)
             return s
 
-        return stub_call(paal_i64_to_str, v)
+        return stub_call(ll_i64_to_str, v)
 
     if tag < u64(LONG_THREE_DIGIT_LIMIT):
         sign2: u64 = tag & u64(LONG_SIGN_MASK)
         mag: i64 = i64(PyLong(value).ob_digit[0]) | (i64(PyLong(value).ob_digit[1]) << 30)
         v2: i64 = -mag if sign2 == u64(2) else mag
-        return stub_call(paal_i64_to_str, v2)
+        return stub_call(ll_i64_to_str, v2)
 
     return cpy.PyObject_Str(value)
 
 
 # cpy: Objects/longobject.c:long_to_decimal_string, Objects/object.c:PyObject_Str
 @mir_fn
-def paal_int_to_str(value: ptr) -> ptr:
+def ll_int_to_str(value: ptr) -> ptr:
     return _int_to_str_inline(value)
 
 
 # cpy: Objects/unicodeobject.c:PyUnicode_Concat, Objects/unicodeobject.c:PyUnicode_New
 # cpy: Include/cpython/unicodeobject.h:PyASCIIObject
 @mir_fn
-def paal_str_concat2(a: ptr, b: ptr) -> ptr:
+def ll_str_concat2(a: ptr, b: ptr) -> ptr:
     ua = PyUnicode(a)
     ub = PyUnicode(b)
     if likely(
@@ -540,7 +540,7 @@ def paal_str_concat2(a: ptr, b: ptr) -> ptr:
 # cpy: Objects/unicodeobject.c:PyUnicode_Concat, Objects/unicodeobject.c:PyUnicode_New
 # cpy: Include/cpython/unicodeobject.h:PyASCIIObject
 @mir_fn
-def paal_str_concat3(a: ptr, b: ptr, c: ptr) -> ptr:
+def ll_str_concat3(a: ptr, b: ptr, c: ptr) -> ptr:
     ua = PyUnicode(a)
     ub = PyUnicode(b)
     uc = PyUnicode(c)
@@ -577,7 +577,7 @@ def paal_str_concat3(a: ptr, b: ptr, c: ptr) -> ptr:
 # cpy: Objects/unicodeobject.c:_PyUnicode_JoinArray, Objects/unicodeobject.c:PyUnicode_New
 # cpy: Include/cpython/unicodeobject.h:PyASCIIObject
 @mir_fn
-def paal_str_join_arr(items: ptr, n: i64) -> ptr:
+def ll_str_join_arr(items: ptr, n: i64) -> ptr:
     tot: i64 = 0
     i: i64 = 0
     all_ascii: bool_ = True
@@ -622,7 +622,7 @@ def paal_str_join_arr(items: ptr, n: i64) -> ptr:
 # cpy: Python/bytecodes.c:BUILD_STRING, Objects/unicodeobject.c:_PyUnicode_JoinArray
 # cpy: Include/cpython/unicodeobject.h:PyASCIIObject
 @mir_fn
-def paal_build_string(pieces: ptr, oparg: i32) -> ptr:
+def ll_build_string(pieces: ptr, oparg: i32) -> ptr:
     n: i64 = i64(oparg)
     tot: i64 = 0
     i: i64 = 0
@@ -691,8 +691,8 @@ def paal_build_string(pieces: ptr, oparg: i32) -> ptr:
 # cpy: Objects/abstract.c:PyObject_GetIter, Objects/listobject.c:list_iter, Objects/tupleobject.c:tuple_iter
 # cpy: Objects/bytesobject.c:PyBytes_FromStringAndSize, Modules/arraymodule.c:arrayiterobject
 @mir_fn
-def paal_make_seq_iter_steal(seq_ref: sr, idx: i64) -> ptr:
-    seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
+def ll_make_seq_iter_steal(seq_ref: sr, idx: i64) -> ptr:
+    seq: ptr = stub_call(ll_sr_as_object_steal, seq_ref)
     if PyObj(seq).ob_type == BYTES_TYPE_ADDR:
         sz_b: i64 = PyBytes(seq).ob_size
         rem: ptr = (
@@ -735,8 +735,8 @@ def paal_make_seq_iter_steal(seq_ref: sr, idx: i64) -> ptr:
 # cpy: Objects/listobject.c:PyList_GetSlice, Objects/listobject.c:list_iter
 # cpy: Include/internal/pycore_list.h:_PyListIterObject
 @mir_fn
-def paal_make_list_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
-    seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
+def ll_make_list_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
+    seq: ptr = stub_call(ll_sr_as_object_steal, seq_ref)
     sliced: ptr = cpy.PyList_GetSlice(seq, idx, end) if (idx >= 0 and idx < end) else cpy.PyList_New(0)
     cpy.Py_DecRef(seq)
     if unlikely(sliced == NULL):
@@ -749,8 +749,8 @@ def paal_make_list_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
 # cpy: Objects/bytesobject.c:PyBytes_FromStringAndSize, Objects/bytesobject.c:bytes_iter
 # cpy: Objects/bytesobject.c:striterobject
 @mir_fn
-def paal_make_bytes_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
-    seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
+def ll_make_bytes_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
+    seq: ptr = stub_call(ll_sr_as_object_steal, seq_ref)
     sz: i64 = PyBytes(seq).ob_size
     c_end: i64 = sz if end > sz else end
     c_idx: i64 = 0 if idx < 0 else idx
@@ -769,8 +769,8 @@ def paal_make_bytes_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
 # cpy: Objects/tupleobject.c:PyTuple_GetSlice, Objects/tupleobject.c:tuple_iter
 # cpy: Include/internal/pycore_tuple.h:_PyTupleIterObject
 @mir_fn
-def paal_make_tuple_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
-    seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
+def ll_make_tuple_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
+    seq: ptr = stub_call(ll_sr_as_object_steal, seq_ref)
     sliced: ptr = cpy.PyTuple_GetSlice(seq, idx, end) if (idx >= 0 and idx < end) else cpy.PyTuple_New(0)
     cpy.Py_DecRef(seq)
     if unlikely(sliced == NULL):
@@ -782,8 +782,8 @@ def paal_make_tuple_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
 
 # cpy: Objects/enumobject.c:enum_new_impl, Objects/enumobject.c:enumobject
 @mir_fn
-def paal_make_enum_iter_steal(seq_ref: sr, idx: i64) -> ptr:
-    seq_iter: ptr = paal_make_seq_iter_steal(seq_ref, idx)
+def ll_make_enum_iter_steal(seq_ref: sr, idx: i64) -> ptr:
+    seq_iter: ptr = ll_make_seq_iter_steal(seq_ref, idx)
     if unlikely(seq_iter == NULL):
         return NULL
     start: ptr = cpy.PyLong_FromSsize_t(0 if idx < 0 else idx)
@@ -803,8 +803,8 @@ def paal_make_enum_iter_steal(seq_ref: sr, idx: i64) -> ptr:
 # cpy: Objects/dictobject.c:dictiter_new, Objects/dictobject.c:dictiterobject
 # cpy: Include/cpython/pylock.h:PyMutex_Lock
 @mir_fn
-def paal_make_dict_iter_steal(dict_ref: sr, mode: i32, pos: i64, start_used: i64, remaining: i64) -> ptr:
-    d: ptr = stub_call(paal_sr_as_object_steal, dict_ref)
+def ll_make_dict_iter_steal(dict_ref: sr, mode: i32, pos: i64, start_used: i64, remaining: i64) -> ptr:
+    d: ptr = stub_call(ll_sr_as_object_steal, dict_ref)
     it: ptr = NULL
     is_frozen: bool_ = (mode & i32(4)) != i32(0)
     real_mode: i32 = mode & i32(3)
@@ -842,8 +842,8 @@ def paal_make_dict_iter_steal(dict_ref: sr, mode: i32, pos: i64, start_used: i64
 # cpy: Objects/setobject.c:set_iter, Objects/setobject.c:setiterobject
 # cpy: Include/cpython/pylock.h:PyMutex_Lock
 @mir_fn
-def paal_make_set_iter_steal(set_ref: sr, pos: i64, start_used: i64, remaining: i64) -> ptr:
-    s: ptr = stub_call(paal_sr_as_object_steal, set_ref)
+def ll_make_set_iter_steal(set_ref: sr, pos: i64, start_used: i64, remaining: i64) -> ptr:
+    s: ptr = stub_call(ll_sr_as_object_steal, set_ref)
     it: ptr = cpy.PyObject_GetIter(s)
     cpy.Py_DecRef(s)
     if unlikely(it == NULL):
@@ -866,7 +866,7 @@ def paal_make_set_iter_steal(set_ref: sr, pos: i64, start_used: i64, remaining: 
 
 # cpy: Objects/rangeobject.c:range_iter, Include/internal/pycore_range.h:_PyRangeIterObject
 @mir_fn
-def paal_make_range_iter(cur: i64, rem: i64, step: i64) -> ptr:
+def ll_make_range_iter(cur: i64, rem: i64, step: i64) -> ptr:
     r: ptr = cpy.PyObject_CallOneArg(RANGE_TYPE_ADDR, SMALL_INT_0_ADDR)
     if unlikely(r == NULL):
         return NULL
@@ -887,8 +887,8 @@ def paal_make_range_iter(cur: i64, rem: i64, step: i64) -> ptr:
 # cpy: Objects/listobject.c:list___reversed___impl, Objects/listobject.c:listreviterobject
 # cpy: Objects/enumobject.c:reversed_new_impl
 @mir_fn
-def paal_make_rev_iter_steal(seq_ref: sr, idx: i64) -> ptr:
-    seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
+def ll_make_rev_iter_steal(seq_ref: sr, idx: i64) -> ptr:
+    seq: ptr = stub_call(ll_sr_as_object_steal, seq_ref)
     stp: ptr = PyObj(seq).ob_type
     sz: i64 = PyVarObj(seq).ob_size if stp in (LIST_TYPE_ADDR, TUPLE_TYPE_ADDR) else -1
     it: ptr = cpy.PyObject_CallOneArg(REVERSED_TYPE_ADDR, seq)
@@ -1005,13 +1005,13 @@ def ll_local_float(slot: ptr, value: f64, tstate: ptr, tid: u64) -> None:
 
 # cpy: Include/internal/pycore_stackref.h:PyStackRef_CLOSE, Include/refcount.h:Py_DECREF
 @mir_fn
-def paal_close_slots(slots: ptr, n: i64) -> None:
+def ll_close_slots(slots: ptr, n: i64) -> None:
     i: i64 = 0
     while i < n:
         ref: sr = load_sr(slots, i * 8)
         store_sr(slots, i * 8, STACKREF_NULL)
         if ref != STACKREF_NULL and (u64(ref) & STACKREF_TAG_REFCNT) == 0:
-            stub_call(paal_sr_close, ref)
+            stub_call(ll_sr_close, ref)
         i += 1
 
 
@@ -1270,7 +1270,7 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
 
 # cpy: Objects/floatobject.c:float_pow, Include/internal/pycore_pymath.h:_Py_ADJUST_ERANGE1
 @mir_fn
-def paal_float_pow(iv: f64, iw: f64) -> f64:
+def ll_float_pow(iv: f64, iw: f64) -> f64:
     if unlikely(not (iv > 0.0) or iv == 1.0 or iw == 0.0):
         return NAN_F64
     if unlikely(((f64_bits(iv) >> 52) & 0x7FF) == 0x7FF or ((f64_bits(iw) >> 52) & 0x7FF) == 0x7FF):
@@ -1284,7 +1284,7 @@ def paal_float_pow(iv: f64, iw: f64) -> f64:
 # cpy: Python/bytecodes.c:BINARY_SLICE, Objects/sliceobject.c:PySlice_New
 # cpy: Objects/abstract.c:PyObject_GetItem
 @mir_fn
-def paal_binary_slice(container: ptr, start: ptr, stop: ptr) -> ptr:
+def ll_binary_slice(container: ptr, start: ptr, stop: ptr) -> ptr:
     sl: ptr = cpy.PySlice_New(start, stop, NULL)
     if unlikely(sl == NULL):
         return NULL
@@ -1296,7 +1296,7 @@ def paal_binary_slice(container: ptr, start: ptr, stop: ptr) -> ptr:
 # cpy: Python/bytecodes.c:STORE_SLICE, Objects/sliceobject.c:PySlice_New
 # cpy: Objects/abstract.c:PyObject_SetItem
 @mir_fn
-def paal_store_slice(container: ptr, start: ptr, stop: ptr, v: ptr) -> i32:
+def ll_store_slice(container: ptr, start: ptr, stop: ptr, v: ptr) -> i32:
     sl: ptr = cpy.PySlice_New(start, stop, NULL)
     if unlikely(sl == NULL):
         return -1
@@ -1307,7 +1307,7 @@ def paal_store_slice(container: ptr, start: ptr, stop: ptr, v: ptr) -> i32:
 
 # cpy: Python/bytecodes.c:FORMAT_SIMPLE, Objects/abstract.c:PyObject_Format
 @mir_fn
-def paal_format_simple(value: ptr) -> ptr:
+def ll_format_simple(value: ptr) -> ptr:
     tp: ptr = PyObj(value).ob_type
     if tp == UNICODE_TYPE_ADDR:
         cpy.Py_IncRef(value)
@@ -1320,7 +1320,7 @@ def paal_format_simple(value: ptr) -> ptr:
 
 # cpy: Objects/weakrefobject.c:weakref_vectorcall, Objects/weakrefobject.c:PyWeakref_GetRef
 @mir_fn
-def paal_weakref_call(wr: ptr) -> ptr:
+def ll_weakref_call(wr: ptr) -> ptr:
     out: ptr = stack_alloc(8)
     store_ptr(out, NULL)
     rc: i32 = cpy.PyWeakref_GetRef(wr, out)
@@ -1334,26 +1334,26 @@ def paal_weakref_call(wr: ptr) -> ptr:
 
 # cpy: Python/bytecodes.c:UNARY_NOT, Objects/object.c:PyObject_IsTrue
 @mir_fn
-def paal_unary_not(value: ptr) -> ptr:
+def ll_unary_not(value: ptr) -> ptr:
     return TRUE_ADDR if value == FALSE_ADDR else FALSE_ADDR
 
 
 # cpy: Include/internal/pycore_long.h:_PyLong_SMALL_INTS, Objects/longobject.c:PyLong_FromLongLong
 @mir_fn
-def paal_small_int(oparg: u32) -> sr:
+def ll_small_int(oparg: u32) -> sr:
     addr: u64 = u64(SMALL_INT_ZERO_ADDR) + u64(oparg) * u64(SMALL_INT_STRIDE)
     return sr(addr | u64(STACKREF_TAG_REFCNT))
 
 
 # cpy: Objects/abstract.c:PyObject_SetItem
 @mir_fn
-def paal_setitem(container: ptr, sub: ptr, v: ptr) -> ptr:
+def ll_setitem(container: ptr, sub: ptr, v: ptr) -> ptr:
     return ptr(1) if cpy.PyObject_SetItem(container, sub, v) == 0 else NULL
 
 
 # cpy: Python/bytecodes.c:SET_ADD, Objects/setobject.c:PySet_Add
 @mir_fn
-def paal_set_add(s: ptr, v: ptr) -> i32:
+def ll_set_add(s: ptr, v: ptr) -> i32:
     tp: ptr = PyObj(s).ob_type
     if unlikely(tp != SET_TYPE_ADDR):
         name: ptr = cpy.PyUnicode_FromString(PyType(tp).tp_name)
@@ -1375,7 +1375,7 @@ def paal_set_add(s: ptr, v: ptr) -> i32:
 
 # cpy: Objects/typeobject.c:slot_tp_init
 @mir_fn
-def paal_init_non_none_error(res: ptr) -> None:
+def ll_init_non_none_error(res: ptr) -> None:
     tp: ptr = PyObj(res).ob_type
     raw_name: ptr = cpy.PyUnicode_FromString(PyType(tp).tp_name)
     if raw_name != NULL:
@@ -1405,41 +1405,41 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_make_tuple2_steal', ll_make_tuple2_steal)
     reg.register('ll_make_tuple3_steal', ll_make_tuple3_steal)
     reg.register('ll_make_list_steal', ll_make_list_steal)
-    reg.register('paal_build_list', paal_build_list)
-    reg.register('paal_build_tuple', paal_build_tuple)
-    reg.register('paal_build_set', paal_build_set)
-    reg.register('paal_build_map', paal_build_map)
-    reg.register('paal_build_slice_obj', paal_build_slice_obj)
-    reg.register('paal_i64_to_str', paal_i64_to_str)
-    reg.register('paal_int_to_str', paal_int_to_str)
-    reg.register('paal_str_concat2', paal_str_concat2)
-    reg.register('paal_str_concat3', paal_str_concat3)
-    reg.register('paal_str_join_arr', paal_str_join_arr)
-    reg.register('paal_build_string', paal_build_string)
-    reg.register('paal_make_seq_iter_steal', paal_make_seq_iter_steal)
-    reg.register('paal_make_list_slice_iter_steal', paal_make_list_slice_iter_steal)
-    reg.register('paal_make_bytes_slice_iter_steal', paal_make_bytes_slice_iter_steal)
-    reg.register('paal_make_tuple_slice_iter_steal', paal_make_tuple_slice_iter_steal)
-    reg.register('paal_make_enum_iter_steal', paal_make_enum_iter_steal)
-    reg.register('paal_make_dict_iter_steal', paal_make_dict_iter_steal)
-    reg.register('paal_make_set_iter_steal', paal_make_set_iter_steal)
-    reg.register('paal_make_range_iter', paal_make_range_iter)
-    reg.register('paal_make_rev_iter_steal', paal_make_rev_iter_steal)
+    reg.register('ll_build_list', ll_build_list)
+    reg.register('ll_build_tuple', ll_build_tuple)
+    reg.register('ll_build_set', ll_build_set)
+    reg.register('ll_build_map', ll_build_map)
+    reg.register('ll_build_slice_obj', ll_build_slice_obj)
+    reg.register('ll_i64_to_str', ll_i64_to_str)
+    reg.register('ll_int_to_str', ll_int_to_str)
+    reg.register('ll_str_concat2', ll_str_concat2)
+    reg.register('ll_str_concat3', ll_str_concat3)
+    reg.register('ll_str_join_arr', ll_str_join_arr)
+    reg.register('ll_build_string', ll_build_string)
+    reg.register('ll_make_seq_iter_steal', ll_make_seq_iter_steal)
+    reg.register('ll_make_list_slice_iter_steal', ll_make_list_slice_iter_steal)
+    reg.register('ll_make_bytes_slice_iter_steal', ll_make_bytes_slice_iter_steal)
+    reg.register('ll_make_tuple_slice_iter_steal', ll_make_tuple_slice_iter_steal)
+    reg.register('ll_make_enum_iter_steal', ll_make_enum_iter_steal)
+    reg.register('ll_make_dict_iter_steal', ll_make_dict_iter_steal)
+    reg.register('ll_make_set_iter_steal', ll_make_set_iter_steal)
+    reg.register('ll_make_range_iter', ll_make_range_iter)
+    reg.register('ll_make_rev_iter_steal', ll_make_rev_iter_steal)
     reg.register('ll_local_int', ll_local_int)
     reg.register('ll_local_float', ll_local_float)
     reg.register('ll_box_int_nonsmall', ll_box_int_nonsmall)
     reg.register('ll_box_float', ll_box_float)
-    reg.register('paal_close_slots', paal_close_slots)
+    reg.register('ll_close_slots', ll_close_slots)
     reg.register('ll_decref_fast', ll_decref_fast)
     reg.register('ll_close_sr_if_nofin', ll_close_sr_if_nofin)
     reg.register('ll_arena_alloc_fast', ll_arena_alloc_fast)
-    reg.register('paal_float_pow', paal_float_pow)
-    reg.register('paal_binary_slice', paal_binary_slice)
-    reg.register('paal_store_slice', paal_store_slice)
-    reg.register('paal_format_simple', paal_format_simple)
-    reg.register('paal_weakref_call', paal_weakref_call)
-    reg.register('paal_unary_not', paal_unary_not)
-    reg.register('paal_small_int', paal_small_int)
-    reg.register('paal_setitem', paal_setitem)
-    reg.register('paal_set_add', paal_set_add)
-    reg.register('paal_init_non_none_error', paal_init_non_none_error)
+    reg.register('ll_float_pow', ll_float_pow)
+    reg.register('ll_binary_slice', ll_binary_slice)
+    reg.register('ll_store_slice', ll_store_slice)
+    reg.register('ll_format_simple', ll_format_simple)
+    reg.register('ll_weakref_call', ll_weakref_call)
+    reg.register('ll_unary_not', ll_unary_not)
+    reg.register('ll_small_int', ll_small_int)
+    reg.register('ll_setitem', ll_setitem)
+    reg.register('ll_set_add', ll_set_add)
+    reg.register('ll_init_non_none_error', ll_init_non_none_error)

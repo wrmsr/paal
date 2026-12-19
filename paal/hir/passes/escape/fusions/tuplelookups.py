@@ -302,7 +302,16 @@ def _try_virtualize_tuple_compare_pair(graph: Graph, b: Block, i_cmp: int, cmp_o
     kill_indices, paired_release = matched_kills
 
     deleted_indices = _validate_tuple_compare_span(
-        b, i_l, i_r, i_cmp, bt_l, bt_r, n, last_l, last_r, kill_indices,
+        b,
+        i_l,
+        i_r,
+        i_cmp,
+        bt_l,
+        bt_r,
+        n,
+        last_l,
+        last_r,
+        kill_indices,
     )
     if deleted_indices is None:
         return False
@@ -314,8 +323,20 @@ def _try_virtualize_tuple_compare_pair(graph: Graph, b: Block, i_cmp: int, cmp_o
         return False
 
     _commit_tuple_compare_pair(
-        graph, b, i_l, i_r, i_cmp, cmp_op, bt_l, bt_r, n, last_l, last_r,
-        kill_indices, paired_release, deleted_indices,
+        graph,
+        b,
+        i_l,
+        i_r,
+        i_cmp,
+        cmp_op,
+        bt_l,
+        bt_r,
+        n,
+        last_l,
+        last_r,
+        kill_indices,
+        paired_release,
+        deleted_indices,
     )
     return True
 

@@ -249,7 +249,7 @@ def test_virtual_seq_iter_multithreaded_list() -> None:
         drive(sum_shared, [([1, 2, 3],)])
         g = graph_of(sum_shared)
         assert 'VirtualSeqIter list' in g, g
-        # Worker threads iterate a list owned by the main thread (forces paal_list_viter_next cold locked path).
+        # Worker threads iterate a list owned by the main thread (forces ll_list_viter_next cold locked path).
         with cf.ThreadPoolExecutor(max_workers=4) as pool:
             futs = [pool.submit(sum_shared, shared) for _ in range(32)]
             results = [f.result() for f in futs]
@@ -1358,7 +1358,7 @@ def test_wave4_sqrt_frozenset_str_list_contains_slices_and_bitops() -> None:
 
     check(mask_signed, [(-8,), (-1,), (0x123456789ABCDEF0,)], [(-(1 << 70),), (1 << 70,)])
 
-    # Mutable global counter (lock-free single-threaded paal_load_global).
+    # Mutable global counter (lock-free single-threaded ll_load_global).
     ns: dict[str, ta.Any] = {'COUNTER': 0}
     exec(
         'def bump_global(n):\n'
@@ -1724,7 +1724,7 @@ def test_virtual_seq_iter_subclass_deopt() -> None:
     """
     CPython 3.15's `_tp_iteritem` is only populated on exact builtin sequence types, not subclasses. Mid-loop deopt
     from a frame-backed `VirtualSeqIter` over a `list`/`tuple` subclass (e.g. Django's `NodeList`) must materialize a
-    real iterator via `paal_make_seq_iter_steal` instead of writing `(seq, TagInt(idx))` onto the interpreter stack.
+    real iterator via `ll_make_seq_iter_steal` instead of writing `(seq, TagInt(idx))` onto the interpreter stack.
     """
 
     class NodeList(list):
@@ -1803,7 +1803,7 @@ def test_virtual_tuple_slice_iter() -> None:
         assert sum_prefix((1, 2, 3, 4)) == 6
         assert sum_prefix((99,)) == 0
         assert sum_prefix(()) == 0
-        # Mid-loop deopt materializes a real tuple slice iterator via paal_make_tuple_slice_iter_steal.
+        # Mid-loop deopt materializes a real tuple slice iterator via ll_make_tuple_slice_iter_steal.
         assert sum_prefix((1, 2, 3.5, 4, 999)) == 10.5
         # Non-exact tuple argument deopts cleanly on the synthesized GuardType(tuple, seq).
         assert sum_prefix([1, 2, 3, 4]) == 6  # type: ignore[arg-type]

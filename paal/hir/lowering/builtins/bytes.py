@@ -34,13 +34,13 @@ def _bytes_concat(e: Emitter, op: BytesConcat) -> MirValue | None:
     n = len(op.args)
     if n == 2:
         res = check.not_none(b.call(
-            e.helper('paal_bytes_concat'),
+            e.helper('ll_bytes_concat'),
             [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
             ty=Ty.L,
         ))
     elif n == 3:
         res = check.not_none(b.call(
-            e.helper('paal_bytes_concat3'),
+            e.helper('ll_bytes_concat3'),
             [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, e.obj(op.args[2]))],
             ty=Ty.L,
         ))
@@ -49,7 +49,7 @@ def _bytes_concat(e: Emitter, op: BytesConcat) -> MirValue | None:
         for k, a in enumerate(op.args):
             b.store(e.obj(a), b.add(scratch, 8 * k), ty=Ty.L)
         res = check.not_none(b.call(
-            e.helper('paal_bytes_join_arr'),
+            e.helper('ll_bytes_join_arr'),
             [(Ty.L, scratch), (Ty.L, MirConst(n))],
             ty=Ty.L,
         ))
@@ -64,7 +64,7 @@ def _bytes_concat(e: Emitter, op: BytesConcat) -> MirValue | None:
 def _bytes_slice(e: Emitter, op: BytesSlice) -> MirValue | None:
     b = e.b
     res = check.not_none(b.call(
-        e.helper('paal_bytes_slice'),
+        e.helper('ll_bytes_slice'),
         [
             (Ty.L, e.obj(op.args[0])),
             (Ty.L, e.val(op.args[1])),
@@ -83,7 +83,7 @@ def _bytes_slice(e: Emitter, op: BytesSlice) -> MirValue | None:
 def _bytearray_extend(e: Emitter, op: ByteArrayExtend) -> MirValue | None:
     b = e.b
     ok = check.not_none(b.call(
-        e.helper('paal_bytearray_iadd_bytes'),
+        e.helper('ll_bytearray_iadd_bytes'),
         [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
         ty=Ty.W,
     ))
@@ -125,7 +125,7 @@ def _bytes_slice_to_int(e: Emitter, op: BytesSliceToInt) -> MirValue | None:
 def _bytes_equal(e: Emitter, op: BytesEqual) -> MirValue | None:
     b = e.b
     eq = check.not_none(b.call(
-        e.helper('paal_bytes_eq'),
+        e.helper('ll_bytes_eq'),
         [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
         ty=Ty.W,
     ))

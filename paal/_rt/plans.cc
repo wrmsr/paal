@@ -986,7 +986,7 @@ find_instance_dict_getter(void)
         return 0;
     }
     PyObject *probe = PyObject_CallFunction(
-        reinterpret_cast<PyObject *>(&PyType_Type), "s(O){}", "_paal_dict_probe", &PyBaseObject_Type);
+        reinterpret_cast<PyObject *>(&PyType_Type), "s(O){}", "_rt_dict_probe", &PyBaseObject_Type);
     if (probe == nullptr) {
         return -1;
     }

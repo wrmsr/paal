@@ -49,7 +49,7 @@ def raise_varargs(e: Emitter, instr: DecodedInstr, state: FrameState) -> None:
     cause: MirValue = taken(base + 1) if oparg == 2 else MirConst(0)
     e.set_sp(base)
     b.set_instr_ptr(instr.offset)
-    b.call(e.helper('paal_raise'), [(Ty.L, e.tstate), (Ty.L, exc), (Ty.L, cause)], ty=Ty.W)
+    b.call(e.helper('ll_raise'), [(Ty.L, e.tstate), (Ty.L, exc), (Ty.L, cause)], ty=Ty.W)
     b.jmp(e.raised(instr, state, taken=oparg, traceback=oparg != 0))
 
 
@@ -117,7 +117,7 @@ def send(e: Emitter, instr: DecodedInstr, state: FrameState, finished: str, yiel
     e.set_sp(depth)  # (the receiver's code is any Python: all operands are the frame's meanwhile)
     b.set_instr_ptr(instr.offset)
     out = e.send_home
-    helper = SEND_STUB if e.has_helper(SEND_STUB) else 'paal_send'
+    helper = SEND_STUB if e.has_helper(SEND_STUB) else 'll_send'
     how = check.not_none(b.call(
         e.helper(helper),
         [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.L, receiver_sr), (Ty.L, idx_slot), (Ty.L, v), (Ty.L, out)],

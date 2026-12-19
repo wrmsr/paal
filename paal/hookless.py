@@ -1,10 +1,10 @@
 """
 A session with no eval-frame hook (docs/74).
 
-With the hook, CPython hands every frame it is about to run to paal - and, because a hook is installed at all, stops
-pushing frames in line: every call of every function, compiled or not, goes through C. Without it, the interpreter
-runs as it does with no JIT, and a function's compiled code is reached through the function: its `vectorcall` is
-paal's entry (paal_vectorcall_entry, _rt), which pushes the frame and runs the code.
+With the hook, CPython hands every frame it is about to run to the runtime - and, because a hook is installed at all,
+stops pushing frames in line: every call of every function, compiled or not, goes through C. Without it, the
+interpreter runs as it does with no JIT, and a function's compiled code is reached through the function: its
+`vectorcall` is the JIT entry (`paal_vectorcall_entry`, `_rt`), which pushes the frame and runs the code.
 
 Two things the hook did then need another way:
 
@@ -29,56 +29,85 @@ from .bytecode import decoding
 
 
 TOOL = sys.monitoring.OPTIMIZER_ID
-_NAME = 'paal'
+_NAME = __name__.partition('.')[0]
 
 # functions waiting to be given the entry are given it at most this often, all at once
 SWAP_EVERY_S = 0.05
 
-_active: list[bool] = []
+
+class HooklessSession:
+    """Instance-owned lifecycle controller for hookless `sys.monitoring` frame counting."""
+
+    def __init__(self) -> None:
+        super().__init__()
+
+        self._active: bool = False
+
+    def is_active(self) -> bool:
+        return self._active
+
+    def begin(self) -> None:
+        """Start counting the interpreter's frames (the session is installed with no hook)."""
+
+        if self._active:
+            return
+
+        mon = sys.monitoring
+        if mon.get_tool(TOOL) != _NAME:  # (ours already: a begin() that did not get to its end - exception/signal)
+            mon.use_tool_id(TOOL, _NAME)
+        try:
+            mon.register_callback(TOOL, mon.events.PY_START, _rt.hookless_start)
+            # (the compiler is not to take our own counting for somebody wanting the code's events)
+            decoding.OWN_MONITORING[TOOL] = mon.events.PY_START
+            mon.set_events(TOOL, mon.events.PY_START)
+        except BaseException:
+            self._release()
+            raise
+        self._active = True
+
+    def end(self) -> None:
+        if not self._active and sys.monitoring.get_tool(TOOL) != _NAME:
+            return
+        self._release()
+
+    def _release(self) -> None:
+        mon = sys.monitoring
+        try:
+            if mon.get_tool(TOOL) == _NAME:
+                mon.set_events(TOOL, 0)
+                mon.register_callback(TOOL, mon.events.PY_START, None)
+                mon.free_tool_id(TOOL)
+        finally:
+            decoding.OWN_MONITORING.pop(TOOL, None)
+            self._active = False
+
+    def swap_due(self, last: float, now: float) -> bool:
+        """Whether the compile thread should give the waiting functions the entry now."""
+
+        return self._active and now - last >= SWAP_EVERY_S and _rt.pending_swaps() > 0
+
+
+##
+# Default-runtime convenience wrappers
+
+
+def _default_session() -> HooklessSession:
+    from .runtime import _RUNTIME  # noqa: PLC0415
+
+    return _RUNTIME.hookless_session
 
 
 def is_active() -> bool:
-    return bool(_active)
+    return _default_session().is_active()
 
 
 def begin() -> None:
-    """Start counting the interpreter's frames (the session is installed with no hook)."""
-
-    if _active:
-        return
-    mon = sys.monitoring
-    if mon.get_tool(TOOL) != _NAME:  # (ours already: a begin() that did not get to its end - an exception, a signal)
-        mon.use_tool_id(TOOL, _NAME)
-    try:
-        mon.register_callback(TOOL, mon.events.PY_START, _rt.hookless_start)
-        # (the compiler is not to take paal's own counting for somebody wanting the code's events)
-        decoding.OWN_MONITORING[TOOL] = mon.events.PY_START
-        mon.set_events(TOOL, mon.events.PY_START)
-    except BaseException:
-        _release()
-        raise
-    _active.append(True)
+    _default_session().begin()
 
 
 def end() -> None:
-    if not _active and sys.monitoring.get_tool(TOOL) != _NAME:
-        return
-    _release()
-
-
-def _release() -> None:
-    mon = sys.monitoring
-    try:
-        if mon.get_tool(TOOL) == _NAME:
-            mon.set_events(TOOL, 0)
-            mon.register_callback(TOOL, mon.events.PY_START, None)
-            mon.free_tool_id(TOOL)
-    finally:
-        decoding.OWN_MONITORING.pop(TOOL, None)
-        _active.clear()
+    _default_session().end()
 
 
 def swap_due(last: float, now: float) -> bool:
-    """Whether the compile thread should give the waiting functions the entry now."""
-
-    return bool(_active) and now - last >= SWAP_EVERY_S and _rt.pending_swaps() > 0
+    return _default_session().swap_due(last, now)

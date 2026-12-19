@@ -19,11 +19,13 @@ lazy from .utils import marshal as msh
 ##
 
 
+_ROOT_PKG = __name__.partition('.')[0]
+
 _SKIP_MODULES = frozenset({
-    'paal',
-    'paal.__main__',
-    'paal.cli',
-    'paal.mir.worker',
+    _ROOT_PKG,
+    f'{_ROOT_PKG}.__main__',
+    f'{_ROOT_PKG}.cli',
+    f'{_ROOT_PKG}.mir.worker',
 })
 
 

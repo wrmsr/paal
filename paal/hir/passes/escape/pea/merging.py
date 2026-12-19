@@ -38,7 +38,8 @@ from .steprules import is_const_none
 
 
 if ta.TYPE_CHECKING:
-    from .analysis import _Analyzer
+    from .context import PeaContext
+    from .stepping import _Stepper
 
 
 ##
@@ -94,7 +95,7 @@ def merge_field_rep(reps: list[Rep], vals: list[Value]) -> Rep:
 # Entry state construction & branch narrowing
 
 
-def apply_branch_narrowing(ana: _Analyzer, pred: Block, succ: Block, st: VirtualState) -> None:
+def apply_branch_narrowing(ana: PeaContext, pred: Block, succ: Block, st: VirtualState) -> None:
     """If `pred` ends in `Branch(cond, then, orelse)` testing `NullableEntry.is_none`, narrow `st` along `succ`."""
 
     term = pred.term
@@ -130,7 +131,7 @@ def apply_branch_narrowing(ana: _Analyzer, pred: Block, succ: Block, st: Virtual
                 st.locals_[lidx] = LocalBinding(vid=entry.vid, live_flag=None)
 
 
-def build_block_entry_state(ana: _Analyzer, blk: Block) -> VirtualState | None:
+def build_block_entry_state(ana: PeaContext, step: _Stepper, blk: Block) -> VirtualState | None:
     if blk is ana.graph.entry:
         st = VirtualState()
         st.slot_has_real.update(range(ana.graph.argcount))
@@ -147,10 +148,10 @@ def build_block_entry_state(ana: _Analyzer, blk: Block) -> VirtualState | None:
         for p in blk.preds
     )
     if has_irred_back:
-        st = merge_predecessors(ana, blk, live_preds, skip_ir_phis=True)
+        st = merge_predecessors(ana, step, blk, live_preds, skip_ir_phis=True)
         for vid, ost in list(st.objects.items()):
             if ost.kind == 'virtual':
-                ana.step.materialize_on_preds(vid, live_preds, blk, st)
+                step.materialize_on_preds(vid, live_preds, blk, st)
             elif ost.kind == 'half_virtual':
                 if ost.merge_block is not None:
                     ana.rejected_half_virtual.add((ost.desc.alloc_op, ost.merge_block))
@@ -194,9 +195,9 @@ def build_block_entry_state(ana: _Analyzer, blk: Block) -> VirtualState | None:
                     elif inc in st.nullables:
                         st.nullables[phi] = st.nullables[inc]
                 return st
-            return merge_predecessors(ana, blk, rem_preds)
+            return merge_predecessors(ana, step, blk, rem_preds)
 
-    return merge_predecessors(ana, blk, live_preds)
+    return merge_predecessors(ana, step, blk, live_preds)
 
 
 ##
@@ -204,7 +205,7 @@ def build_block_entry_state(ana: _Analyzer, blk: Block) -> VirtualState | None:
 
 
 def merge_virtual_fields(
-        ana: _Analyzer,
+        ana: PeaContext,
         blk: Block,
         vid: VId,
         live_preds: list[Block],
@@ -254,7 +255,8 @@ def merge_virtual_fields(
 
 
 def _merge_common_objects(
-        ana: _Analyzer,
+        ana: PeaContext,
+        step: _Stepper,
         blk: Block,
         live_preds: list[Block],
         pred_states: list[VirtualState],
@@ -280,7 +282,7 @@ def _merge_common_objects(
                     live_refs=set().union(*(o.live_refs for o in osts)),
                 )
             else:
-                ana.step.materialize_on_preds(vid, live_preds, blk, merged)
+                step.materialize_on_preds(vid, live_preds, blk, merged)
 
         elif all(k == 'escaped' for k in kinds):
             mvals = [o.mat_val for o in osts]
@@ -371,11 +373,12 @@ def _merge_common_objects(
                 )
                 ana.folded_vids.add(vid)
             else:
-                ana.step.materialize_on_preds(vid, live_preds, blk, merged)
+                step.materialize_on_preds(vid, live_preds, blk, merged)
 
 
 def _materialize_virtual_local_edges(
-        ana: _Analyzer,
+        ana: PeaContext,
+        step: _Stepper,
         blk: Block,
         lidx: int,
         live_preds: list[Block],
@@ -391,7 +394,7 @@ def _materialize_virtual_local_edges(
             if lb.live_flag is not None:
                 ana.never_virtual_vids.add(lb.vid)
                 continue
-            ana.step.materialize_object(
+            step.materialize_object(
                 lb.vid,
                 p,
                 None,
@@ -411,7 +414,8 @@ def _materialize_virtual_local_edges(
 
 
 def _merge_locals(
-        ana: _Analyzer,
+        ana: PeaContext,
+        step: _Stepper,
         blk: Block,
         live_preds: list[Block],
         pred_states: list[VirtualState],
@@ -465,7 +469,11 @@ def _merge_locals(
                 ):
                     mv_vid = ana.alloc_vid(v_osts_l[0].desc, def_block=blk)  # type: ignore[union-attr]
                     mfields_l = merge_virtual_fields(
-                        ana, blk, mv_vid, live_preds, ta.cast(list[ObjState], v_osts_l),
+                        ana,
+                        blk,
+                        mv_vid,
+                        live_preds,
+                        ta.cast(list[ObjState], v_osts_l),
                     )
                     if mfields_l is not None:
                         merged.objects[mv_vid] = ObjState(
@@ -486,7 +494,7 @@ def _merge_locals(
 
             if ana.local_dead_at_block(lidx, blk):
                 continue
-            _materialize_virtual_local_edges(ana, blk, lidx, live_preds, pred_states, lbs, merged)
+            _materialize_virtual_local_edges(ana, step, blk, lidx, live_preds, pred_states, lbs, merged)
 
         elif any(lb is not None and lb.vid is not None for lb in lbs):
             virt_vids = {lb.vid for lb in lbs if lb is not None and lb.vid is not None}
@@ -508,7 +516,7 @@ def _merge_locals(
 
             if ana.local_dead_at_block(lidx, blk):
                 continue
-            _materialize_virtual_local_edges(ana, blk, lidx, live_preds, pred_states, lbs, merged)
+            _materialize_virtual_local_edges(ana, step, blk, lidx, live_preds, pred_states, lbs, merged)
 
         elif all(lb is not None and lb.nullable is not None for lb in lbs):
             entries = {lb.nullable for lb in lbs if lb is not None}
@@ -526,7 +534,8 @@ def _merge_locals(
 
 
 def merge_predecessors(
-        ana: _Analyzer,
+        ana: PeaContext,
+        step: _Stepper,
         blk: Block,
         live_preds: list[Block],
         *,
@@ -540,7 +549,7 @@ def merge_predecessors(
     for ps in pred_states:
         merged.slot_has_real.update(ps.slot_has_real)
 
-    _merge_common_objects(ana, blk, live_preds, pred_states, merged)
+    _merge_common_objects(ana, step, blk, live_preds, pred_states, merged)
 
     common_aliases = set(pred_states[0].aliases.keys())
     for ps in pred_states[1:]:
@@ -555,9 +564,9 @@ def merge_predecessors(
     merged_vid_map: dict[tuple[VId, ...], VId] = {}
     if not skip_ir_phis:
         for phi in blk.phis:
-            _merge_ir_phi(ana, blk, phi, live_preds, pred_states, merged, merged_vid_map)
+            _merge_ir_phi(ana, step, blk, phi, live_preds, pred_states, merged, merged_vid_map)
 
-    _merge_locals(ana, blk, live_preds, pred_states, merged, merged_vid_map)
+    _merge_locals(ana, step, blk, live_preds, pred_states, merged, merged_vid_map)
     return merged
 
 
@@ -566,7 +575,7 @@ def merge_predecessors(
 
 
 def _try_merge_compatible_virtual_phi(
-        ana: _Analyzer,
+        ana: PeaContext,
         blk: Block,
         phi: Phi,
         live_preds: list[Block],
@@ -623,7 +632,7 @@ def _try_merge_compatible_virtual_phi(
 
 
 def _try_merge_nullable_phi(
-        ana: _Analyzer,
+        ana: PeaContext,
         blk: Block,
         phi: Phi,
         live_preds: list[Block],
@@ -723,7 +732,8 @@ def _try_merge_nullable_phi(
 
 
 def _merge_ir_phi(
-        ana: _Analyzer,
+        ana: PeaContext,
+        step: _Stepper,
         blk: Block,
         phi: Phi,
         live_preds: list[Block],
@@ -772,7 +782,7 @@ def _merge_ir_phi(
             ost = ps.objects.get(vid_m)
             if ost is not None and ost.kind == 'virtual':
                 p_locs = tuple(sorted(li for li, lb in ps.locals_.items() if lb.vid == vid_m))
-                mval = ana.step.materialize_object(
+                mval = step.materialize_object(
                     vid_m,
                     p,
                     None,
@@ -799,7 +809,7 @@ def _merge_ir_phi(
 # Cold `Resumed` spliced-call/ctor join cutting
 
 
-def try_resumed_join_cut(ana: _Analyzer, b_join: Block, live_preds: list[Block]) -> Block | None:
+def try_resumed_join_cut(ana: PeaContext, b_join: Block, live_preds: list[Block]) -> Block | None:
     """
     Detect a spliced-call/ctor merge (2 or more preds, e.g. `phi(virtual_val, Resumed)` or
     `phi(Const(None), virtual_val, Resumed)`) whose cold `p_cold` `Resumed` block can be redirected straight
@@ -853,7 +863,7 @@ def try_resumed_join_cut(ana: _Analyzer, b_join: Block, live_preds: list[Block])
 
 
 def _plan_resumed_cut(
-        ana: _Analyzer,
+        ana: PeaContext,
         vid: VId,
         b_join: Block,
         hot_idx: int,

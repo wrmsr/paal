@@ -180,6 +180,7 @@ class Site:
         self._xcloses: list[Value] = []
         self._on_settled: list[ta.Callable[[], None]] = []
         self._committed = False
+        self.call_before: Temp | None = None
 
     # the live inline cache
 
@@ -376,7 +377,7 @@ def supported(form: dsl.Form) -> bool:
 def _python_callable(lo: Host, instr: DecodedInstr, generic: str) -> None:
     # CALL / CALL_KW of a Python function, or of a bound method: with an eval-frame hook installed - paal's - the
     # specializer refuses every form that would push the callee's frame inside ceval (CALL_PY_EXACT_ARGS and its
-    # like), each time it is asked. The call is the runtime's own direct one either way (paal_call_py).
+    # like), each time it is asked. The call is the runtime's own direct one either way (rt_call_py).
     b = lo.b
     n_in = instr.opinfo.pops(instr.oparg)
     callable_ = b.load(lo.stack_slot(instr.stack_depth - n_in), ty=Ty.L)

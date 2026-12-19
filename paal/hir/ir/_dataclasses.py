@@ -29,7 +29,7 @@ IMPLEMENTATION_KEY = '5363e76b6d2b4a063620d51576d343c0c23bacdff0a92af006598bf2a0
 
 
 @_register(
-    installer_sha1='c6ddc565290b3e62d4ac709c0f2f4abe7650033a',
+    installer_sha1='7942217516ae7abadef18afb0f2dd313e28e9ce2',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, 'auto', False, False, Fals"
@@ -47,43 +47,43 @@ IMPLEMENTATION_KEY = '5363e76b6d2b4a063620d51576d343c0c23bacdff0a92af006598bf2a0
         ('paal.hir.ir.graphs', 'Block'),
     ),
 )
-def _process_dataclass__c6ddc565290b3e62d4ac709c0f2f4abe7650033a():
+def _process_dataclass__7942217516ae7abadef18afb0f2dd313e28e9ce2():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__loop__ = __paal_dataclass__spec__.fields[6].default
-        __paal_dataclass__init__default__note__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__term__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__factory__ops__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__init__factory__phis__ = __paal_dataclass__spec__.fields[2].default_factory
-        __paal_dataclass__init__factory__preds__ = __paal_dataclass__spec__.fields[5].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__loop__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__note__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__term__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__factory__ops__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__init__factory__phis__ = __dc_gen__spec__.fields[2].default_factory
+        __dc_gen__init__factory__preds__ = __dc_gen__spec__.fields[5].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
             number,
-            note=__paal_dataclass__init__default__note__,
-            phis=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            ops=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            term=__paal_dataclass__init__default__term__,
-            preds=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            loop=__paal_dataclass__init__default__loop__,
+            note=__dc_gen__init__default__note__,
+            phis=__dc_gen__HAS_DEFAULT_FACTORY__,
+            ops=__dc_gen__HAS_DEFAULT_FACTORY__,
+            term=__dc_gen__init__default__term__,
+            preds=__dc_gen__HAS_DEFAULT_FACTORY__,
+            loop=__dc_gen__init__default__loop__,
         ):
             self.number = number
             self.note = note
-            self.phis = __paal_dataclass__init__factory__phis__() if phis is __paal_dataclass__HAS_DEFAULT_FACTORY__ else phis
-            self.ops = __paal_dataclass__init__factory__ops__() if ops is __paal_dataclass__HAS_DEFAULT_FACTORY__ else ops
+            self.phis = __dc_gen__init__factory__phis__() if phis is __dc_gen__HAS_DEFAULT_FACTORY__ else phis
+            self.ops = __dc_gen__init__factory__ops__() if ops is __dc_gen__HAS_DEFAULT_FACTORY__ else ops
             self.term = term
-            self.preds = __paal_dataclass__init__factory__preds__() if preds is __paal_dataclass__HAS_DEFAULT_FACTORY__ else preds
+            self.preds = __dc_gen__init__factory__preds__() if preds is __dc_gen__HAS_DEFAULT_FACTORY__ else preds
             self.loop = loop
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -101,7 +101,7 @@ def _process_dataclass__c6ddc565290b3e62d4ac709c0f2f4abe7650033a():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -115,13 +115,13 @@ def _process_dataclass__c6ddc565290b3e62d4ac709c0f2f4abe7650033a():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='f01873ae4f561ea0bd77d11ce0e398b3082d706c',
+    installer_sha1='987515721e2e09f288517234a2bcaee2c409466a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -135,15 +135,15 @@ def _process_dataclass__c6ddc565290b3e62d4ac709c0f2f4abe7650033a():
         ('paal.hir.ir.graphs', 'Branch'),
     ),
 )
-def _process_dataclass__f01873ae4f561ea0bd77d11ce0e398b3082d706c():
+def _process_dataclass__987515721e2e09f288517234a2bcaee2c409466a():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
@@ -156,7 +156,7 @@ def _process_dataclass__f01873ae4f561ea0bd77d11ce0e398b3082d706c():
             self.then = then
             self.orelse = orelse
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -170,7 +170,7 @@ def _process_dataclass__f01873ae4f561ea0bd77d11ce0e398b3082d706c():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -180,13 +180,13 @@ def _process_dataclass__f01873ae4f561ea0bd77d11ce0e398b3082d706c():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='e5a2a9ef24506ff42306b597da0e84bd6b2c7930',
+    installer_sha1='db44ddd706c596f6697aa8ac7060c76809533681',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, True, False, False, False,"
@@ -202,36 +202,36 @@ def _process_dataclass__f01873ae4f561ea0bd77d11ce0e398b3082d706c():
         ('paal.hir.ir.graphs', 'Dispatch'),
     ),
 )
-def _process_dataclass__e5a2a9ef24506ff42306b597da0e84bd6b2c7930():
+def _process_dataclass__db44ddd706c596f6697aa8ac7060c76809533681():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__factory__handlers__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__init__factory__landings__ = __paal_dataclass__spec__.fields[4].default_factory
-        __paal_dataclass__init__factory__resumes__ = __paal_dataclass__spec__.fields[2].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__factory__handlers__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__init__factory__landings__ = __dc_gen__spec__.fields[4].default_factory
+        __dc_gen__init__factory__resumes__ = __dc_gen__spec__.fields[2].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
             start,
             start_offset,
-            resumes=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            handlers=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            landings=__paal_dataclass__HAS_DEFAULT_FACTORY__,
+            resumes=__dc_gen__HAS_DEFAULT_FACTORY__,
+            handlers=__dc_gen__HAS_DEFAULT_FACTORY__,
+            landings=__dc_gen__HAS_DEFAULT_FACTORY__,
         ):
             self.start = start
             self.start_offset = start_offset
-            self.resumes = __paal_dataclass__init__factory__resumes__() if resumes is __paal_dataclass__HAS_DEFAULT_FACTORY__ else resumes
-            self.handlers = __paal_dataclass__init__factory__handlers__() if handlers is __paal_dataclass__HAS_DEFAULT_FACTORY__ else handlers
-            self.landings = __paal_dataclass__init__factory__landings__() if landings is __paal_dataclass__HAS_DEFAULT_FACTORY__ else landings
+            self.resumes = __dc_gen__init__factory__resumes__() if resumes is __dc_gen__HAS_DEFAULT_FACTORY__ else resumes
+            self.handlers = __dc_gen__init__factory__handlers__() if handlers is __dc_gen__HAS_DEFAULT_FACTORY__ else handlers
+            self.landings = __dc_gen__init__factory__landings__() if landings is __dc_gen__HAS_DEFAULT_FACTORY__ else landings
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -247,7 +247,7 @@ def _process_dataclass__e5a2a9ef24506ff42306b597da0e84bd6b2c7930():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -259,13 +259,13 @@ def _process_dataclass__e5a2a9ef24506ff42306b597da0e84bd6b2c7930():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='36fbd91b19e56c872af1a937e19bc802e5d37cbb',
+    installer_sha1='b0da20fe3116c2ab354f01c24e0ac9dd8f510ba6',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -283,16 +283,16 @@ def _process_dataclass__e5a2a9ef24506ff42306b597da0e84bd6b2c7930():
         ('paal.hir.ir.graphs', 'ForIter'),
     ),
 )
-def _process_dataclass__36fbd91b19e56c872af1a937e19bc802e5d37cbb():
+def _process_dataclass__b0da20fe3116c2ab354f01c24e0ac9dd8f510ba6():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__kind__ = __paal_dataclass__spec__.fields[6].default
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__kind__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
@@ -303,7 +303,7 @@ def _process_dataclass__36fbd91b19e56c872af1a937e19bc802e5d37cbb():
             body,
             exhausted_at,
             body_at,
-            kind=__paal_dataclass__init__default__kind__,
+            kind=__dc_gen__init__default__kind__,
         ):
             self.instr = instr
             self.state = state
@@ -313,7 +313,7 @@ def _process_dataclass__36fbd91b19e56c872af1a937e19bc802e5d37cbb():
             self.body_at = body_at
             self.kind = kind
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -331,7 +331,7 @@ def _process_dataclass__36fbd91b19e56c872af1a937e19bc802e5d37cbb():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -345,13 +345,13 @@ def _process_dataclass__36fbd91b19e56c872af1a937e19bc802e5d37cbb():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='94c08ec140ae0b985447152e57d1cff6cfd8335c',
+    installer_sha1='ca57435910fdf4df3d551b048ed638ed5694f079',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, False, False, None, False, False, Fals"
@@ -377,29 +377,29 @@ def _process_dataclass__36fbd91b19e56c872af1a937e19bc802e5d37cbb():
         ('paal.hir.ir.graphs', 'Graph'),
     ),
 )
-def _process_dataclass__94c08ec140ae0b985447152e57d1cff6cfd8335c():
+def _process_dataclass__ca57435910fdf4df3d551b048ed638ed5694f079():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__argcount__ = __paal_dataclass__spec__.fields[3].default
-        __paal_dataclass__init__default__despecialized__ = __paal_dataclass__spec__.fields[9].default
-        __paal_dataclass__init__default__held_back__ = __paal_dataclass__spec__.fields[11].default
-        __paal_dataclass__init__default__never_called__ = __paal_dataclass__spec__.fields[10].default
-        __paal_dataclass__init__default__next_value__ = __paal_dataclass__spec__.fields[5].default
-        __paal_dataclass__init__default__observed__ = __paal_dataclass__spec__.fields[8].default
-        __paal_dataclass__init__factory___all_blocks__ = __paal_dataclass__spec__.fields[13].default_factory
-        __paal_dataclass__init__factory___all_phis__ = __paal_dataclass__spec__.fields[14].default_factory
-        __paal_dataclass__init__factory__arena__ = __paal_dataclass__spec__.fields[15].default_factory
-        __paal_dataclass__init__factory__blocks__ = __paal_dataclass__spec__.fields[4].default_factory
-        __paal_dataclass__init__factory__pins__ = __paal_dataclass__spec__.fields[6].default_factory
-        __paal_dataclass__init__factory__spliced__ = __paal_dataclass__spec__.fields[12].default_factory
-        __paal_dataclass__init__factory__synth_tuples__ = __paal_dataclass__spec__.fields[7].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__argcount__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__despecialized__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__held_back__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__never_called__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__init__default__next_value__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__factory___all_blocks__ = __dc_gen__spec__.fields[13].default_factory
+        __dc_gen__init__factory___all_phis__ = __dc_gen__spec__.fields[14].default_factory
+        __dc_gen__init__factory__arena__ = __dc_gen__spec__.fields[15].default_factory
+        __dc_gen__init__factory__blocks__ = __dc_gen__spec__.fields[4].default_factory
+        __dc_gen__init__factory__pins__ = __dc_gen__spec__.fields[6].default_factory
+        __dc_gen__init__factory__spliced__ = __dc_gen__spec__.fields[12].default_factory
+        __dc_gen__init__factory__synth_tuples__ = __dc_gen__spec__.fields[7].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
@@ -407,39 +407,39 @@ def _process_dataclass__94c08ec140ae0b985447152e57d1cff6cfd8335c():
             decoded,
             nlocalsplus,
             entry,
-            argcount=__paal_dataclass__init__default__argcount__,
-            blocks=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            next_value=__paal_dataclass__init__default__next_value__,
-            pins=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            synth_tuples=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            observed=__paal_dataclass__init__default__observed__,
-            despecialized=__paal_dataclass__init__default__despecialized__,
-            never_called=__paal_dataclass__init__default__never_called__,
-            held_back=__paal_dataclass__init__default__held_back__,
-            spliced=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            _all_blocks=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            _all_phis=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            arena=__paal_dataclass__HAS_DEFAULT_FACTORY__,
+            argcount=__dc_gen__init__default__argcount__,
+            blocks=__dc_gen__HAS_DEFAULT_FACTORY__,
+            next_value=__dc_gen__init__default__next_value__,
+            pins=__dc_gen__HAS_DEFAULT_FACTORY__,
+            synth_tuples=__dc_gen__HAS_DEFAULT_FACTORY__,
+            observed=__dc_gen__init__default__observed__,
+            despecialized=__dc_gen__init__default__despecialized__,
+            never_called=__dc_gen__init__default__never_called__,
+            held_back=__dc_gen__init__default__held_back__,
+            spliced=__dc_gen__HAS_DEFAULT_FACTORY__,
+            _all_blocks=__dc_gen__HAS_DEFAULT_FACTORY__,
+            _all_phis=__dc_gen__HAS_DEFAULT_FACTORY__,
+            arena=__dc_gen__HAS_DEFAULT_FACTORY__,
         ):
             self.decoded = decoded
             self.nlocalsplus = nlocalsplus
             self.entry = entry
             self.argcount = argcount
-            self.blocks = __paal_dataclass__init__factory__blocks__() if blocks is __paal_dataclass__HAS_DEFAULT_FACTORY__ else blocks
+            self.blocks = __dc_gen__init__factory__blocks__() if blocks is __dc_gen__HAS_DEFAULT_FACTORY__ else blocks
             self.next_value = next_value
-            self.pins = __paal_dataclass__init__factory__pins__() if pins is __paal_dataclass__HAS_DEFAULT_FACTORY__ else pins
-            self.synth_tuples = __paal_dataclass__init__factory__synth_tuples__() if synth_tuples is __paal_dataclass__HAS_DEFAULT_FACTORY__ else synth_tuples
+            self.pins = __dc_gen__init__factory__pins__() if pins is __dc_gen__HAS_DEFAULT_FACTORY__ else pins
+            self.synth_tuples = __dc_gen__init__factory__synth_tuples__() if synth_tuples is __dc_gen__HAS_DEFAULT_FACTORY__ else synth_tuples
             self.observed = observed
             self.despecialized = despecialized
             self.never_called = never_called
             self.held_back = held_back
-            self.spliced = __paal_dataclass__init__factory__spliced__() if spliced is __paal_dataclass__HAS_DEFAULT_FACTORY__ else spliced
-            self._all_blocks = __paal_dataclass__init__factory___all_blocks__() if _all_blocks is __paal_dataclass__HAS_DEFAULT_FACTORY__ else _all_blocks
-            self._all_phis = __paal_dataclass__init__factory___all_phis__() if _all_phis is __paal_dataclass__HAS_DEFAULT_FACTORY__ else _all_phis
-            self.arena = __paal_dataclass__init__factory__arena__() if arena is __paal_dataclass__HAS_DEFAULT_FACTORY__ else arena
+            self.spliced = __dc_gen__init__factory__spliced__() if spliced is __dc_gen__HAS_DEFAULT_FACTORY__ else spliced
+            self._all_blocks = __dc_gen__init__factory___all_blocks__() if _all_blocks is __dc_gen__HAS_DEFAULT_FACTORY__ else _all_blocks
+            self._all_phis = __dc_gen__init__factory___all_phis__() if _all_phis is __dc_gen__HAS_DEFAULT_FACTORY__ else _all_phis
+            self.arena = __dc_gen__init__factory__arena__() if arena is __dc_gen__HAS_DEFAULT_FACTORY__ else arena
             self.__post_init__()
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -466,7 +466,7 @@ def _process_dataclass__94c08ec140ae0b985447152e57d1cff6cfd8335c():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -486,13 +486,13 @@ def _process_dataclass__94c08ec140ae0b985447152e57d1cff6cfd8335c():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='e1b01ab8ea76dde61ca034d523ff67c7e91ed032',
+    installer_sha1='d28fca244496f1df04bdaae19d73890dd065b528',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -505,15 +505,15 @@ def _process_dataclass__94c08ec140ae0b985447152e57d1cff6cfd8335c():
         ('paal.hir.ir.graphs', 'Jump'),
     ),
 )
-def _process_dataclass__e1b01ab8ea76dde61ca034d523ff67c7e91ed032():
+def _process_dataclass__d28fca244496f1df04bdaae19d73890dd065b528():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
@@ -522,7 +522,7 @@ def _process_dataclass__e1b01ab8ea76dde61ca034d523ff67c7e91ed032():
         ):
             self.target = target
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -534,7 +534,7 @@ def _process_dataclass__e1b01ab8ea76dde61ca034d523ff67c7e91ed032():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -542,13 +542,13 @@ def _process_dataclass__e1b01ab8ea76dde61ca034d523ff67c7e91ed032():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='3fecf0ad348f8de1db6d931d40eb5bf31ed61b10',
+    installer_sha1='0b8d95f4a9830badee21d01babd807eecd01d6b5',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -561,15 +561,15 @@ def _process_dataclass__e1b01ab8ea76dde61ca034d523ff67c7e91ed032():
         ('paal.hir.ir.graphs', 'Leave'),
     ),
 )
-def _process_dataclass__3fecf0ad348f8de1db6d931d40eb5bf31ed61b10():
+def _process_dataclass__0b8d95f4a9830badee21d01babd807eecd01d6b5():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
@@ -578,7 +578,7 @@ def _process_dataclass__3fecf0ad348f8de1db6d931d40eb5bf31ed61b10():
         ):
             self.state = state
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -590,7 +590,7 @@ def _process_dataclass__3fecf0ad348f8de1db6d931d40eb5bf31ed61b10():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -598,13 +598,13 @@ def _process_dataclass__3fecf0ad348f8de1db6d931d40eb5bf31ed61b10():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='f15ed0f6151ceadd9354194c2176d720c499e7c7',
+    installer_sha1='fff309640faae755f35f48467396708b65a45073',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -618,15 +618,15 @@ def _process_dataclass__3fecf0ad348f8de1db6d931d40eb5bf31ed61b10():
         ('paal.hir.ir.graphs', 'Yield'),
     ),
 )
-def _process_dataclass__f15ed0f6151ceadd9354194c2176d720c499e7c7():
+def _process_dataclass__fff309640faae755f35f48467396708b65a45073():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
@@ -637,7 +637,7 @@ def _process_dataclass__f15ed0f6151ceadd9354194c2176d720c499e7c7():
             self.instr = instr
             self.state = state
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -650,7 +650,7 @@ def _process_dataclass__f15ed0f6151ceadd9354194c2176d720c499e7c7():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -659,13 +659,13 @@ def _process_dataclass__f15ed0f6151ceadd9354194c2176d720c499e7c7():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='65cdf4bf7f1f30c8b12d53a85129ebbe80217e87',
+    installer_sha1='9f59247172510fdaad15fcd97b2880e6b83358bb',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, 'auto', False, False, Fals"
@@ -678,15 +678,15 @@ def _process_dataclass__f15ed0f6151ceadd9354194c2176d720c499e7c7():
         ('paal.hir.ir.graphs', 'Return'),
     ),
 )
-def _process_dataclass__65cdf4bf7f1f30c8b12d53a85129ebbe80217e87():
+def _process_dataclass__9f59247172510fdaad15fcd97b2880e6b83358bb():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
@@ -697,7 +697,7 @@ def _process_dataclass__65cdf4bf7f1f30c8b12d53a85129ebbe80217e87():
             self.value = value
             self.owned = owned
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -710,7 +710,7 @@ def _process_dataclass__65cdf4bf7f1f30c8b12d53a85129ebbe80217e87():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -719,13 +719,13 @@ def _process_dataclass__65cdf4bf7f1f30c8b12d53a85129ebbe80217e87():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='2a6a661fc03502a0b28e9e521877cbcb92f6dcad',
+    installer_sha1='60177d7430a5b2d02d9aaaa942e71aab3c3e980a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -740,15 +740,15 @@ def _process_dataclass__65cdf4bf7f1f30c8b12d53a85129ebbe80217e87():
         ('paal.hir.ir.graphs', 'Send'),
     ),
 )
-def _process_dataclass__2a6a661fc03502a0b28e9e521877cbcb92f6dcad():
+def _process_dataclass__60177d7430a5b2d02d9aaaa942e71aab3c3e980a():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
@@ -763,7 +763,7 @@ def _process_dataclass__2a6a661fc03502a0b28e9e521877cbcb92f6dcad():
             self.finished = finished
             self.yielded = yielded
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -778,7 +778,7 @@ def _process_dataclass__2a6a661fc03502a0b28e9e521877cbcb92f6dcad():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -789,13 +789,13 @@ def _process_dataclass__2a6a661fc03502a0b28e9e521877cbcb92f6dcad():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='ea946bdfda02e5d5073083af9e8cf37ce0d91609',
+    installer_sha1='63ff663fb57933f538264fa0f14d295037d15bc2',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
@@ -807,20 +807,20 @@ def _process_dataclass__2a6a661fc03502a0b28e9e521877cbcb92f6dcad():
         ('paal.hir.ir.graphs', 'Term'),
     ),
 )
-def _process_dataclass__ea946bdfda02e5d5073083af9e8cf37ce0d91609():
+def _process_dataclass__63ff663fb57933f538264fa0f14d295037d15bc2():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(self):
             pass
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -830,17 +830,17 @@ def _process_dataclass__ea946bdfda02e5d5073083af9e8cf37ce0d91609():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return f"{self.__class__.__qualname__}()"
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='19bf14e054aa05a135316972d644b11645134d9a',
+    installer_sha1='6b8d8b8a3cde5b83f5a3dff7ba131a5e9a2ae097',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -863,40 +863,40 @@ def _process_dataclass__ea946bdfda02e5d5073083af9e8cf37ce0d91609():
         ('paal.hir.ir.ops', 'AbcToken'),
     ),
 )
-def _process_dataclass__19bf14e054aa05a135316972d644b11645134d9a():
+def _process_dataclass__6b8d8b8a3cde5b83f5a3dff7ba131a5e9a2ae097():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             addr,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.addr = addr
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -913,7 +913,7 @@ def _process_dataclass__19bf14e054aa05a135316972d644b11645134d9a():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -926,13 +926,13 @@ def _process_dataclass__19bf14e054aa05a135316972d644b11645134d9a():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='cfd952e30b28e241276bf6c75be37ecf28e983a1',
+    installer_sha1='6c9350b4f302afe8637b8adb4de5a3ed3b131979',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -957,45 +957,45 @@ def _process_dataclass__19bf14e054aa05a135316972d644b11645134d9a():
         ('paal.hir.ir.ops', 'AllocInstance'),
     ),
 )
-def _process_dataclass__cfd952e30b28e241276bf6c75be37ecf28e983a1():
+def _process_dataclass__6c9350b4f302afe8637b8adb4de5a3ed3b131979():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__version__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__version__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             cls,
             instr,
-            version=__paal_dataclass__init__default__version__,
+            version=__dc_gen__init__default__version__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.cls = cls
             self.instr = instr
             self.version = version
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1014,7 +1014,7 @@ def _process_dataclass__cfd952e30b28e241276bf6c75be37ecf28e983a1():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1029,13 +1029,13 @@ def _process_dataclass__cfd952e30b28e241276bf6c75be37ecf28e983a1():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='0e7f9994c0bc18302e277797a40edb3d4fd24fd7',
+    installer_sha1='4fcda173aa070c17c5eccf1e61141ad5d1412337',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1058,41 +1058,41 @@ def _process_dataclass__cfd952e30b28e241276bf6c75be37ecf28e983a1():
         ('paal.hir.ir.ops', 'ArrayAppendInt'),
     ),
 )
-def _process_dataclass__0e7f9994c0bc18302e277797a40edb3d4fd24fd7():
+def _process_dataclass__4fcda173aa070c17c5eccf1e61141ad5d1412337():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__val_fits__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__val_fits__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            val_fits=__paal_dataclass__init__default__val_fits__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            val_fits=__dc_gen__init__default__val_fits__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.val_fits = val_fits
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1109,7 +1109,7 @@ def _process_dataclass__0e7f9994c0bc18302e277797a40edb3d4fd24fd7():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1122,13 +1122,13 @@ def _process_dataclass__0e7f9994c0bc18302e277797a40edb3d4fd24fd7():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='fda2a16c6640ef1dfb382a9406283713281818db',
+    installer_sha1='5c590666678073dae728b6736f42521d0f8a7aa7',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1154,49 +1154,49 @@ def _process_dataclass__0e7f9994c0bc18302e277797a40edb3d4fd24fd7():
         ('paal.hir.ir.ops', 'ArrayBuf'),
     ),
 )
-def _process_dataclass__fda2a16c6640ef1dfb382a9406283713281818db():
+def _process_dataclass__5c590666678073dae728b6736f42521d0f8a7aa7():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__check_type__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__fmt__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__lock_slot__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__check_type__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__fmt__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__lock_slot__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             typecode,
-            fmt=__paal_dataclass__init__default__fmt__,
-            lock_slot=__paal_dataclass__init__default__lock_slot__,
-            check_type=__paal_dataclass__init__default__check_type__,
+            fmt=__dc_gen__init__default__fmt__,
+            lock_slot=__dc_gen__init__default__lock_slot__,
+            check_type=__dc_gen__init__default__check_type__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.typecode = typecode
             self.fmt = fmt
             self.lock_slot = lock_slot
             self.check_type = check_type
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1216,7 +1216,7 @@ def _process_dataclass__fda2a16c6640ef1dfb382a9406283713281818db():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1232,13 +1232,13 @@ def _process_dataclass__fda2a16c6640ef1dfb382a9406283713281818db():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='860705ee9460cc6a2c77169669b69cdcc6ddcb06',
+    installer_sha1='b3944298789cc88f8858c8486e42183c011b2a2b',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1262,42 +1262,42 @@ def _process_dataclass__fda2a16c6640ef1dfb382a9406283713281818db():
         ('paal.hir.ir.ops', 'ArrayCacheLoad'),
     ),
 )
-def _process_dataclass__860705ee9460cc6a2c77169669b69cdcc6ddcb06():
+def _process_dataclass__b3944298789cc88f8858c8486e42183c011b2a2b():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             owner_classes,
             specs,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.owner_classes = owner_classes
             self.specs = specs
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1315,7 +1315,7 @@ def _process_dataclass__860705ee9460cc6a2c77169669b69cdcc6ddcb06():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1329,13 +1329,13 @@ def _process_dataclass__860705ee9460cc6a2c77169669b69cdcc6ddcb06():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='4b92666ba8efb4549c0ed1546b491768eb4f0a8c',
+    installer_sha1='516b8794f98bb8ac2fd2da8cdbcfc4cc075b5add',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1359,42 +1359,42 @@ def _process_dataclass__860705ee9460cc6a2c77169669b69cdcc6ddcb06():
         ('paal.hir.ir.ops', 'ArrayCacheSuspend'),
     ),
 )
-def _process_dataclass__4b92666ba8efb4549c0ed1546b491768eb4f0a8c():
+def _process_dataclass__516b8794f98bb8ac2fd2da8cdbcfc4cc075b5add():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             lo,
             count,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.lo = lo
             self.count = count
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1412,7 +1412,7 @@ def _process_dataclass__4b92666ba8efb4549c0ed1546b491768eb4f0a8c():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1426,13 +1426,13 @@ def _process_dataclass__4b92666ba8efb4549c0ed1546b491768eb4f0a8c():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='513795dc174f85b6be4bc96519125814f5d4c776',
+    installer_sha1='34676d251db50cd1a3e74a01aabc906ef4915cfc',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1459,50 +1459,50 @@ def _process_dataclass__4b92666ba8efb4549c0ed1546b491768eb4f0a8c():
         ('paal.hir.ir.ops', 'StoreArrayDouble'),
     ),
 )
-def _process_dataclass__513795dc174f85b6be4bc96519125814f5d4c776():
+def _process_dataclass__34676d251db50cd1a3e74a01aabc906ef4915cfc():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__cache_slot__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__check_type__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__field_off__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__owner_cls__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__cache_slot__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__check_type__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__field_off__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__owner_cls__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            check_type=__paal_dataclass__init__default__check_type__,
-            cache_slot=__paal_dataclass__init__default__cache_slot__,
-            field_off=__paal_dataclass__init__default__field_off__,
-            owner_cls=__paal_dataclass__init__default__owner_cls__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            check_type=__dc_gen__init__default__check_type__,
+            cache_slot=__dc_gen__init__default__cache_slot__,
+            field_off=__dc_gen__init__default__field_off__,
+            owner_cls=__dc_gen__init__default__owner_cls__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.check_type = check_type
             self.cache_slot = cache_slot
             self.field_off = field_off
             self.owner_cls = owner_cls
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1522,7 +1522,7 @@ def _process_dataclass__513795dc174f85b6be4bc96519125814f5d4c776():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1538,13 +1538,13 @@ def _process_dataclass__513795dc174f85b6be4bc96519125814f5d4c776():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='5c42f7c557d00a17ecf435026ead95c3da70ed51',
+    installer_sha1='5653e65d514b869a336806094c14118796249b0f',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1570,45 +1570,45 @@ def _process_dataclass__513795dc174f85b6be4bc96519125814f5d4c776():
         ('paal.hir.ir.ops', 'ArrayIntItem'),
     ),
 )
-def _process_dataclass__5c42f7c557d00a17ecf435026ead95c3da70ed51():
+def _process_dataclass__5653e65d514b869a336806094c14118796249b0f():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__cache_slot__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__check_type__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__field_off__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__fmt__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__owner_cls__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__cache_slot__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__check_type__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__field_off__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__fmt__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__owner_cls__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            fmt=__paal_dataclass__init__default__fmt__,
-            check_type=__paal_dataclass__init__default__check_type__,
-            cache_slot=__paal_dataclass__init__default__cache_slot__,
-            field_off=__paal_dataclass__init__default__field_off__,
-            owner_cls=__paal_dataclass__init__default__owner_cls__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            fmt=__dc_gen__init__default__fmt__,
+            check_type=__dc_gen__init__default__check_type__,
+            cache_slot=__dc_gen__init__default__cache_slot__,
+            field_off=__dc_gen__init__default__field_off__,
+            owner_cls=__dc_gen__init__default__owner_cls__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.fmt = fmt
             self.check_type = check_type
@@ -1616,7 +1616,7 @@ def _process_dataclass__5c42f7c557d00a17ecf435026ead95c3da70ed51():
             self.field_off = field_off
             self.owner_cls = owner_cls
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1637,7 +1637,7 @@ def _process_dataclass__5c42f7c557d00a17ecf435026ead95c3da70ed51():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1654,13 +1654,13 @@ def _process_dataclass__5c42f7c557d00a17ecf435026ead95c3da70ed51():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='ee9c0708a9529c18968b7afadad5967d37114e88',
+    installer_sha1='847450a307b4abeae4cc4f9e08186939c98658bd',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
@@ -1753,38 +1753,38 @@ def _process_dataclass__5c42f7c557d00a17ecf435026ead95c3da70ed51():
         ('paal.hir.ir.ops', 'WeakrefGet'),
     ),
 )
-def _process_dataclass__ee9c0708a9529c18968b7afadad5967d37114e88():
+def _process_dataclass__847450a307b4abeae4cc4f9e08186939c98658bd():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1800,7 +1800,7 @@ def _process_dataclass__ee9c0708a9529c18968b7afadad5967d37114e88():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1812,13 +1812,13 @@ def _process_dataclass__ee9c0708a9529c18968b7afadad5967d37114e88():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='001128d26daf70c11d43d544eed910c1199dcd0e',
+    installer_sha1='57442faaee36f8e257f90dfacb7ce08f519c5be6',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1841,40 +1841,40 @@ def _process_dataclass__ee9c0708a9529c18968b7afadad5967d37114e88():
         ('paal.hir.ir.ops', 'ArrayUnlock'),
     ),
 )
-def _process_dataclass__001128d26daf70c11d43d544eed910c1199dcd0e():
+def _process_dataclass__57442faaee36f8e257f90dfacb7ce08f519c5be6():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             slot,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.slot = slot
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1891,7 +1891,7 @@ def _process_dataclass__001128d26daf70c11d43d544eed910c1199dcd0e():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -1904,13 +1904,13 @@ def _process_dataclass__001128d26daf70c11d43d544eed910c1199dcd0e():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='07d18bad6216d7da629450b70a8c264f3753803e',
+    installer_sha1='44eebafe4a414a7523f11a7b6328b86418a71543',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1934,43 +1934,43 @@ def _process_dataclass__001128d26daf70c11d43d544eed910c1199dcd0e():
         ('paal.hir.ir.ops', 'BackEdge'),
     ),
 )
-def _process_dataclass__07d18bad6216d7da629450b70a8c264f3753803e():
+def _process_dataclass__44eebafe4a414a7523f11a7b6328b86418a71543():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__deopt_on_pending__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__deopt_on_pending__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
-            deopt_on_pending=__paal_dataclass__init__default__deopt_on_pending__,
+            deopt_on_pending=__dc_gen__init__default__deopt_on_pending__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.deopt_on_pending = deopt_on_pending
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -1988,7 +1988,7 @@ def _process_dataclass__07d18bad6216d7da629450b70a8c264f3753803e():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -2002,13 +2002,13 @@ def _process_dataclass__07d18bad6216d7da629450b70a8c264f3753803e():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='f222b5c6b1fb03b787cd9dd717da8d66db2894a9',
+    installer_sha1='267250e8f92c9f44c62debfa21958e0c8de9bdee',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2031,41 +2031,41 @@ def _process_dataclass__07d18bad6216d7da629450b70a8c264f3753803e():
         ('paal.hir.ir.ops', 'BisectInt'),
     ),
 )
-def _process_dataclass__f222b5c6b1fb03b787cd9dd717da8d66db2894a9():
+def _process_dataclass__267250e8f92c9f44c62debfa21958e0c8de9bdee():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__right__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__right__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            right=__paal_dataclass__init__default__right__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            right=__dc_gen__init__default__right__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.right = right
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -2082,7 +2082,7 @@ def _process_dataclass__f222b5c6b1fb03b787cd9dd717da8d66db2894a9():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -2095,13 +2095,13 @@ def _process_dataclass__f222b5c6b1fb03b787cd9dd717da8d66db2894a9():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='c7545db97775b6ed7fdcd4272cb368dfe8dc5313',
+    installer_sha1='fe5dfe1ad054e2dc6ea7cf2f14290ee0bc8da488',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2130,40 +2130,40 @@ def _process_dataclass__f222b5c6b1fb03b787cd9dd717da8d66db2894a9():
         ('paal.hir.ir.ops', 'SetBinop'),
     ),
 )
-def _process_dataclass__c7545db97775b6ed7fdcd4272cb368dfe8dc5313():
+def _process_dataclass__fe5dfe1ad054e2dc6ea7cf2f14290ee0bc8da488():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             op,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.op = op
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -2180,7 +2180,7 @@ def _process_dataclass__c7545db97775b6ed7fdcd4272cb368dfe8dc5313():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -2193,13 +2193,13 @@ def _process_dataclass__c7545db97775b6ed7fdcd4272cb368dfe8dc5313():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='7e089001b03663122f75b2a9b67c51a8a4800e80',
+    installer_sha1='fb84d0d9206e80ca45ff01958d7528f3001709ad',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2226,41 +2226,41 @@ def _process_dataclass__c7545db97775b6ed7fdcd4272cb368dfe8dc5313():
         ('paal.hir.ir.ops', 'StoreListInt'),
     ),
 )
-def _process_dataclass__7e089001b03663122f75b2a9b67c51a8a4800e80():
+def _process_dataclass__fb84d0d9206e80ca45ff01958d7528f3001709ad():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__owned__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__owned__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            owned=__paal_dataclass__init__default__owned__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            owned=__dc_gen__init__default__owned__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.owned = owned
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -2277,7 +2277,7 @@ def _process_dataclass__7e089001b03663122f75b2a9b67c51a8a4800e80():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -2290,13 +2290,13 @@ def _process_dataclass__7e089001b03663122f75b2a9b67c51a8a4800e80():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='47f1a24cf144f1c8ab0fd08b3c6cf2609a986033',
+    installer_sha1='13072f5070bd5ca36506b48ae83e1670dc2a4cc6',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2324,41 +2324,41 @@ def _process_dataclass__7e089001b03663122f75b2a9b67c51a8a4800e80():
         ('paal.hir.ir.ops', 'TupleSlice'),
     ),
 )
-def _process_dataclass__47f1a24cf144f1c8ab0fd08b3c6cf2609a986033():
+def _process_dataclass__13072f5070bd5ca36506b48ae83e1670dc2a4cc6():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__none_mask__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__none_mask__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            none_mask=__paal_dataclass__init__default__none_mask__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            none_mask=__dc_gen__init__default__none_mask__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.none_mask = none_mask
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -2375,7 +2375,7 @@ def _process_dataclass__47f1a24cf144f1c8ab0fd08b3c6cf2609a986033():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -2388,13 +2388,13 @@ def _process_dataclass__47f1a24cf144f1c8ab0fd08b3c6cf2609a986033():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='e62e8f77602b06612df23d6f655994eb54a0b746',
+    installer_sha1='5b70ac4719175305fba2954e1e0d78a139a3403b',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2421,41 +2421,41 @@ def _process_dataclass__47f1a24cf144f1c8ab0fd08b3c6cf2609a986033():
         ('paal.hir.ir.ops', 'TupleEqual'),
     ),
 )
-def _process_dataclass__e62e8f77602b06612df23d6f655994eb54a0b746():
+def _process_dataclass__5b70ac4719175305fba2954e1e0d78a139a3403b():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__negate__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__negate__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            negate=__paal_dataclass__init__default__negate__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            negate=__dc_gen__init__default__negate__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.negate = negate
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -2472,7 +2472,7 @@ def _process_dataclass__e62e8f77602b06612df23d6f655994eb54a0b746():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -2485,13 +2485,13 @@ def _process_dataclass__e62e8f77602b06612df23d6f655994eb54a0b746():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='d88485085d4720130b10550761d571e320e3885b',
+    installer_sha1='1df76076a87fe18466bf3931212942c7826954e5',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2515,44 +2515,44 @@ def _process_dataclass__e62e8f77602b06612df23d6f655994eb54a0b746():
         ('paal.hir.ir.ops', 'BytesSliceToInt'),
     ),
 )
-def _process_dataclass__d88485085d4720130b10550761d571e320e3885b():
+def _process_dataclass__1df76076a87fe18466bf3931212942c7826954e5():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__big_endian__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__none_mask__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__big_endian__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__none_mask__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            big_endian=__paal_dataclass__init__default__big_endian__,
-            none_mask=__paal_dataclass__init__default__none_mask__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            big_endian=__dc_gen__init__default__big_endian__,
+            none_mask=__dc_gen__init__default__none_mask__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.big_endian = big_endian
             self.none_mask = none_mask
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -2570,7 +2570,7 @@ def _process_dataclass__d88485085d4720130b10550761d571e320e3885b():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -2584,13 +2584,13 @@ def _process_dataclass__d88485085d4720130b10550761d571e320e3885b():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='3322dd238f2b0b90603a9dddd6508eca7818810b',
+    installer_sha1='94113bd905b3204c911dbc490369983e78406453',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2613,41 +2613,41 @@ def _process_dataclass__d88485085d4720130b10550761d571e320e3885b():
         ('paal.hir.ir.ops', 'BytesToInt'),
     ),
 )
-def _process_dataclass__3322dd238f2b0b90603a9dddd6508eca7818810b():
+def _process_dataclass__94113bd905b3204c911dbc490369983e78406453():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__big_endian__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__big_endian__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            big_endian=__paal_dataclass__init__default__big_endian__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            big_endian=__dc_gen__init__default__big_endian__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.big_endian = big_endian
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -2664,7 +2664,7 @@ def _process_dataclass__3322dd238f2b0b90603a9dddd6508eca7818810b():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -2677,13 +2677,13 @@ def _process_dataclass__3322dd238f2b0b90603a9dddd6508eca7818810b():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='c30aa117306004ff577b61ad1331251a0a509c58',
+    installer_sha1='7ce741ec6ecd497db39ad8b73dccc5461011d36a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2709,49 +2709,49 @@ def _process_dataclass__3322dd238f2b0b90603a9dddd6508eca7818810b():
         ('paal.hir.ir.ops', 'Call'),
     ),
 )
-def _process_dataclass__c30aa117306004ff577b61ad1331251a0a509c58():
+def _process_dataclass__7ce741ec6ecd497db39ad8b73dccc5461011d36a():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__kw__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__observed__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__vectorcall__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__vectorcall__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
-            observed=__paal_dataclass__init__default__observed__,
-            kw=__paal_dataclass__init__default__kw__,
-            vectorcall=__paal_dataclass__init__default__vectorcall__,
+            observed=__dc_gen__init__default__observed__,
+            kw=__dc_gen__init__default__kw__,
+            vectorcall=__dc_gen__init__default__vectorcall__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.observed = observed
             self.kw = kw
             self.vectorcall = vectorcall
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -2771,7 +2771,7 @@ def _process_dataclass__c30aa117306004ff577b61ad1331251a0a509c58():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -2787,13 +2787,13 @@ def _process_dataclass__c30aa117306004ff577b61ad1331251a0a509c58():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='9b5feac6eccc9823a4556357cfe13c6bb80d20ae',
+    installer_sha1='b41c8c1fbfe0725b8cfb2c9bb8ab04c2cec882c0',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2822,48 +2822,48 @@ def _process_dataclass__c30aa117306004ff577b61ad1331251a0a509c58():
         ('paal.hir.ir.ops', 'CallBound'),
     ),
 )
-def _process_dataclass__9b5feac6eccc9823a4556357cfe13c6bb80d20ae():
+def _process_dataclass__b41c8c1fbfe0725b8cfb2c9bb8ab04c2cec882c0():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__ctor__ = __paal_dataclass__spec__.fields[18].default
-        __paal_dataclass__init__default__kw__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__observed__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__unboxed_sig__ = __paal_dataclass__spec__.fields[19].default
-        __paal_dataclass__init__default__vectorcall__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__ctor__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__unboxed_sig__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__vectorcall__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
-            observed=__paal_dataclass__init__default__observed__,
-            kw=__paal_dataclass__init__default__kw__,
-            vectorcall=__paal_dataclass__init__default__vectorcall__,
+            observed=__dc_gen__init__default__observed__,
+            kw=__dc_gen__init__default__kw__,
+            vectorcall=__dc_gen__init__default__vectorcall__,
             window_size,
             state_addr,
-            ctor=__paal_dataclass__init__default__ctor__,
-            unboxed_sig=__paal_dataclass__init__default__unboxed_sig__,
+            ctor=__dc_gen__init__default__ctor__,
+            unboxed_sig=__dc_gen__init__default__unboxed_sig__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.observed = observed
@@ -2874,7 +2874,7 @@ def _process_dataclass__9b5feac6eccc9823a4556357cfe13c6bb80d20ae():
             self.ctor = ctor
             self.unboxed_sig = unboxed_sig
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -2898,7 +2898,7 @@ def _process_dataclass__9b5feac6eccc9823a4556357cfe13c6bb80d20ae():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -2918,13 +2918,13 @@ def _process_dataclass__9b5feac6eccc9823a4556357cfe13c6bb80d20ae():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='8fbead3dd2f857ba064e5e557569c05a140da585',
+    installer_sha1='d9aee319ed26f280910bbbe47abfe420a20faa72',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2952,46 +2952,46 @@ def _process_dataclass__9b5feac6eccc9823a4556357cfe13c6bb80d20ae():
         ('paal.hir.ir.ops', 'CallBuiltin'),
     ),
 )
-def _process_dataclass__8fbead3dd2f857ba064e5e557569c05a140da585():
+def _process_dataclass__d9aee319ed26f280910bbbe47abfe420a20faa72():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__kw__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__observed__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__sure__ = __paal_dataclass__spec__.fields[18].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__vectorcall__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__sure__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__vectorcall__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
-            observed=__paal_dataclass__init__default__observed__,
-            kw=__paal_dataclass__init__default__kw__,
-            vectorcall=__paal_dataclass__init__default__vectorcall__,
+            observed=__dc_gen__init__default__observed__,
+            kw=__dc_gen__init__default__kw__,
+            vectorcall=__dc_gen__init__default__vectorcall__,
             kind,
             func_addr,
-            sure=__paal_dataclass__init__default__sure__,
+            sure=__dc_gen__init__default__sure__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.observed = observed
@@ -3001,7 +3001,7 @@ def _process_dataclass__8fbead3dd2f857ba064e5e557569c05a140da585():
             self.func_addr = func_addr
             self.sure = sure
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -3024,7 +3024,7 @@ def _process_dataclass__8fbead3dd2f857ba064e5e557569c05a140da585():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -3043,13 +3043,13 @@ def _process_dataclass__8fbead3dd2f857ba064e5e557569c05a140da585():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='1ca6cc39ae1f7b087b468bb9a03f4a8fa5b2d7b0',
+    installer_sha1='d5802a3f2c76c2be45e34211ddbc4685f10455b2',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3082,57 +3082,57 @@ def _process_dataclass__8fbead3dd2f857ba064e5e557569c05a140da585():
         ('paal.hir.ir.ops', 'CallC'),
     ),
 )
-def _process_dataclass__1ca6cc39ae1f7b087b468bb9a03f4a8fa5b2d7b0():
+def _process_dataclass__d5802a3f2c76c2be45e34211ddbc4685f10455b2():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__arg_guards__ = __paal_dataclass__spec__.fields[21].default
-        __paal_dataclass__init__default__bound_descr__ = __paal_dataclass__spec__.fields[22].default
-        __paal_dataclass__init__default__bound_ml__ = __paal_dataclass__spec__.fields[23].default
-        __paal_dataclass__init__default__kw__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__ll_helper__ = __paal_dataclass__spec__.fields[20].default
-        __paal_dataclass__init__default__mutates__ = __paal_dataclass__spec__.fields[19].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__observed__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__pure__ = __paal_dataclass__spec__.fields[18].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__target__ = __paal_dataclass__spec__.fields[17].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__vectorcall__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__arg_guards__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__bound_descr__ = __dc_gen__spec__.fields[22].default
+        __dc_gen__init__default__bound_ml__ = __dc_gen__spec__.fields[23].default
+        __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__ll_helper__ = __dc_gen__spec__.fields[20].default
+        __dc_gen__init__default__mutates__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__pure__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__target__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__vectorcall__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
-            observed=__paal_dataclass__init__default__observed__,
-            kw=__paal_dataclass__init__default__kw__,
-            vectorcall=__paal_dataclass__init__default__vectorcall__,
+            observed=__dc_gen__init__default__observed__,
+            kw=__dc_gen__init__default__kw__,
+            vectorcall=__dc_gen__init__default__vectorcall__,
             method,
-            target=__paal_dataclass__init__default__target__,
-            pure=__paal_dataclass__init__default__pure__,
-            mutates=__paal_dataclass__init__default__mutates__,
-            ll_helper=__paal_dataclass__init__default__ll_helper__,
-            arg_guards=__paal_dataclass__init__default__arg_guards__,
-            bound_descr=__paal_dataclass__init__default__bound_descr__,
-            bound_ml=__paal_dataclass__init__default__bound_ml__,
+            target=__dc_gen__init__default__target__,
+            pure=__dc_gen__init__default__pure__,
+            mutates=__dc_gen__init__default__mutates__,
+            ll_helper=__dc_gen__init__default__ll_helper__,
+            arg_guards=__dc_gen__init__default__arg_guards__,
+            bound_descr=__dc_gen__init__default__bound_descr__,
+            bound_ml=__dc_gen__init__default__bound_ml__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.observed = observed
@@ -3147,7 +3147,7 @@ def _process_dataclass__1ca6cc39ae1f7b087b468bb9a03f4a8fa5b2d7b0():
             self.bound_descr = bound_descr
             self.bound_ml = bound_ml
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -3175,7 +3175,7 @@ def _process_dataclass__1ca6cc39ae1f7b087b468bb9a03f4a8fa5b2d7b0():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -3199,13 +3199,13 @@ def _process_dataclass__1ca6cc39ae1f7b087b468bb9a03f4a8fa5b2d7b0():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='67d904ce13633142d23146c376e6b353be9c8ea7',
+    installer_sha1='36c407446b044bc246478bf1086b0d18222a6ddd',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3232,46 +3232,46 @@ def _process_dataclass__1ca6cc39ae1f7b087b468bb9a03f4a8fa5b2d7b0():
         ('paal.hir.ir.ops', 'CallEx'),
     ),
 )
-def _process_dataclass__67d904ce13633142d23146c376e6b353be9c8ea7():
+def _process_dataclass__36c407446b044bc246478bf1086b0d18222a6ddd():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__bound__ = __paal_dataclass__spec__.fields[17].default
-        __paal_dataclass__init__default__kw__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__observed__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__vectorcall__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__virtual__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__bound__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__vectorcall__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__virtual__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
-            observed=__paal_dataclass__init__default__observed__,
-            kw=__paal_dataclass__init__default__kw__,
-            vectorcall=__paal_dataclass__init__default__vectorcall__,
-            virtual=__paal_dataclass__init__default__virtual__,
-            bound=__paal_dataclass__init__default__bound__,
+            observed=__dc_gen__init__default__observed__,
+            kw=__dc_gen__init__default__kw__,
+            vectorcall=__dc_gen__init__default__vectorcall__,
+            virtual=__dc_gen__init__default__virtual__,
+            bound=__dc_gen__init__default__bound__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.observed = observed
@@ -3280,7 +3280,7 @@ def _process_dataclass__67d904ce13633142d23146c376e6b353be9c8ea7():
             self.virtual = virtual
             self.bound = bound
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -3302,7 +3302,7 @@ def _process_dataclass__67d904ce13633142d23146c376e6b353be9c8ea7():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -3320,13 +3320,13 @@ def _process_dataclass__67d904ce13633142d23146c376e6b353be9c8ea7():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='07e66e27671ceb3dbfe3b80ee79cd8f38ccd1ccf',
+    installer_sha1='f7f6c9db39280f4c05322dc4b7734a8621df89c5',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3352,47 +3352,47 @@ def _process_dataclass__67d904ce13633142d23146c376e6b353be9c8ea7():
         ('paal.hir.ir.ops', 'CallGetter'),
     ),
 )
-def _process_dataclass__07e66e27671ceb3dbfe3b80ee79cd8f38ccd1ccf():
+def _process_dataclass__f7f6c9db39280f4c05322dc4b7734a8621df89c5():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__observed__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
             func_addr,
             state_addr,
-            observed=__paal_dataclass__init__default__observed__,
+            observed=__dc_gen__init__default__observed__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.func_addr = func_addr
             self.state_addr = state_addr
             self.observed = observed
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -3412,7 +3412,7 @@ def _process_dataclass__07e66e27671ceb3dbfe3b80ee79cd8f38ccd1ccf():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -3428,13 +3428,13 @@ def _process_dataclass__07e66e27671ceb3dbfe3b80ee79cd8f38ccd1ccf():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='205386124bcb2dfeb773b5c0e65eb66b70c41077',
+    installer_sha1='e7e504ee2bab95c59f9c3aef02dc9b09d84b2d89',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3468,57 +3468,57 @@ def _process_dataclass__07e66e27671ceb3dbfe3b80ee79cd8f38ccd1ccf():
         ('paal.hir.ir.ops', 'CallKnown'),
     ),
 )
-def _process_dataclass__205386124bcb2dfeb773b5c0e65eb66b70c41077():
+def _process_dataclass__e7e504ee2bab95c59f9c3aef02dc9b09d84b2d89():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__await_coro__ = __paal_dataclass__spec__.fields[23].default
-        __paal_dataclass__init__default__has_self__ = __paal_dataclass__spec__.fields[19].default
-        __paal_dataclass__init__default__is_function__ = __paal_dataclass__spec__.fields[20].default
-        __paal_dataclass__init__default__is_generator__ = __paal_dataclass__spec__.fields[22].default
-        __paal_dataclass__init__default__kw__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__observed__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__self_known__ = __paal_dataclass__spec__.fields[21].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__unboxed_sig__ = __paal_dataclass__spec__.fields[24].default
-        __paal_dataclass__init__default__vectorcall__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__await_coro__ = __dc_gen__spec__.fields[23].default
+        __dc_gen__init__default__has_self__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__is_function__ = __dc_gen__spec__.fields[20].default
+        __dc_gen__init__default__is_generator__ = __dc_gen__spec__.fields[22].default
+        __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__self_known__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__unboxed_sig__ = __dc_gen__spec__.fields[24].default
+        __dc_gen__init__default__vectorcall__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
-            observed=__paal_dataclass__init__default__observed__,
-            kw=__paal_dataclass__init__default__kw__,
-            vectorcall=__paal_dataclass__init__default__vectorcall__,
+            observed=__dc_gen__init__default__observed__,
+            kw=__dc_gen__init__default__kw__,
+            vectorcall=__dc_gen__init__default__vectorcall__,
             code_addr,
             state_addr,
             exact,
-            has_self=__paal_dataclass__init__default__has_self__,
-            is_function=__paal_dataclass__init__default__is_function__,
-            self_known=__paal_dataclass__init__default__self_known__,
-            is_generator=__paal_dataclass__init__default__is_generator__,
-            await_coro=__paal_dataclass__init__default__await_coro__,
-            unboxed_sig=__paal_dataclass__init__default__unboxed_sig__,
+            has_self=__dc_gen__init__default__has_self__,
+            is_function=__dc_gen__init__default__is_function__,
+            self_known=__dc_gen__init__default__self_known__,
+            is_generator=__dc_gen__init__default__is_generator__,
+            await_coro=__dc_gen__init__default__await_coro__,
+            unboxed_sig=__dc_gen__init__default__unboxed_sig__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.observed = observed
@@ -3534,7 +3534,7 @@ def _process_dataclass__205386124bcb2dfeb773b5c0e65eb66b70c41077():
             self.await_coro = await_coro
             self.unboxed_sig = unboxed_sig
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -3563,7 +3563,7 @@ def _process_dataclass__205386124bcb2dfeb773b5c0e65eb66b70c41077():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -3588,13 +3588,13 @@ def _process_dataclass__205386124bcb2dfeb773b5c0e65eb66b70c41077():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='5d23be9d4b4cf0890071e09600879ece40b09a2f',
+    installer_sha1='65276b8227841a1a7d8d03a20607a6907fe7ed52',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3621,45 +3621,45 @@ def _process_dataclass__205386124bcb2dfeb773b5c0e65eb66b70c41077():
         ('paal.hir.ir.ops', 'CallLruCache'),
     ),
 )
-def _process_dataclass__5d23be9d4b4cf0890071e09600879ece40b09a2f():
+def _process_dataclass__65276b8227841a1a7d8d03a20607a6907fe7ed52():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__key_cls__ = __paal_dataclass__spec__.fields[17].default
-        __paal_dataclass__init__default__kw__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__observed__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__vectorcall__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__key_cls__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__vectorcall__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
-            observed=__paal_dataclass__init__default__observed__,
-            kw=__paal_dataclass__init__default__kw__,
-            vectorcall=__paal_dataclass__init__default__vectorcall__,
+            observed=__dc_gen__init__default__observed__,
+            kw=__dc_gen__init__default__kw__,
+            vectorcall=__dc_gen__init__default__vectorcall__,
             wrapper,
-            key_cls=__paal_dataclass__init__default__key_cls__,
+            key_cls=__dc_gen__init__default__key_cls__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.observed = observed
@@ -3668,7 +3668,7 @@ def _process_dataclass__5d23be9d4b4cf0890071e09600879ece40b09a2f():
             self.wrapper = wrapper
             self.key_cls = key_cls
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -3690,7 +3690,7 @@ def _process_dataclass__5d23be9d4b4cf0890071e09600879ece40b09a2f():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -3708,13 +3708,13 @@ def _process_dataclass__5d23be9d4b4cf0890071e09600879ece40b09a2f():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='829acb72205e71db4516c625ec09787884fc3438',
+    installer_sha1='61fb75e79e48c8188fcf86d89bc7cf791beebb0d',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3740,48 +3740,48 @@ def _process_dataclass__5d23be9d4b4cf0890071e09600879ece40b09a2f():
         ('paal.hir.ir.ops', 'CallMapCtor'),
     ),
 )
-def _process_dataclass__829acb72205e71db4516c625ec09787884fc3438():
+def _process_dataclass__61fb75e79e48c8188fcf86d89bc7cf791beebb0d():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__observed__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__window_size__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__window_size__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
             owned,
-            window_size=__paal_dataclass__init__default__window_size__,
-            observed=__paal_dataclass__init__default__observed__,
+            window_size=__dc_gen__init__default__window_size__,
+            observed=__dc_gen__init__default__observed__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.owned = owned
             self.window_size = window_size
             self.observed = observed
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -3801,7 +3801,7 @@ def _process_dataclass__829acb72205e71db4516c625ec09787884fc3438():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -3817,13 +3817,13 @@ def _process_dataclass__829acb72205e71db4516c625ec09787884fc3438():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='b197d9574734cb6175c10e0b60c6db8d8e1d672d',
+    installer_sha1='b706bc4e115a1b17cfabb8b70719d6193c4b6575',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3851,46 +3851,46 @@ def _process_dataclass__829acb72205e71db4516c625ec09787884fc3438():
         ('paal.hir.ir.ops', 'CallRecord'),
     ),
 )
-def _process_dataclass__b197d9574734cb6175c10e0b60c6db8d8e1d672d():
+def _process_dataclass__b706bc4e115a1b17cfabb8b70719d6193c4b6575():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__kw__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__observed__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__pure__ = __paal_dataclass__spec__.fields[18].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__vectorcall__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__pure__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__vectorcall__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
-            observed=__paal_dataclass__init__default__observed__,
-            kw=__paal_dataclass__init__default__kw__,
-            vectorcall=__paal_dataclass__init__default__vectorcall__,
+            observed=__dc_gen__init__default__observed__,
+            kw=__dc_gen__init__default__kw__,
+            vectorcall=__dc_gen__init__default__vectorcall__,
             ctor,
             cell,
-            pure=__paal_dataclass__init__default__pure__,
+            pure=__dc_gen__init__default__pure__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.observed = observed
@@ -3900,7 +3900,7 @@ def _process_dataclass__b197d9574734cb6175c10e0b60c6db8d8e1d672d():
             self.cell = cell
             self.pure = pure
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -3923,7 +3923,7 @@ def _process_dataclass__b197d9574734cb6175c10e0b60c6db8d8e1d672d():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -3942,13 +3942,13 @@ def _process_dataclass__b197d9574734cb6175c10e0b60c6db8d8e1d672d():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='5e48a04ae2d740aa938e70b4702e65c2c5bb982a',
+    installer_sha1='8885c6970ae884f93d4e3bb17b7a44b17fdfeaf1',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3974,40 +3974,40 @@ def _process_dataclass__b197d9574734cb6175c10e0b60c6db8d8e1d672d():
         ('paal.hir.ir.ops', 'WeakrefNew'),
     ),
 )
-def _process_dataclass__5e48a04ae2d740aa938e70b4702e65c2c5bb982a():
+def _process_dataclass__8885c6970ae884f93d4e3bb17b7a44b17fdfeaf1():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -4024,7 +4024,7 @@ def _process_dataclass__5e48a04ae2d740aa938e70b4702e65c2c5bb982a():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -4037,13 +4037,13 @@ def _process_dataclass__5e48a04ae2d740aa938e70b4702e65c2c5bb982a():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='913bf56e927b960a6f80e8b2e186bdd7b3500da3',
+    installer_sha1='307810e872493ab24f2c922977740da6b028a66b',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4070,45 +4070,45 @@ def _process_dataclass__5e48a04ae2d740aa938e70b4702e65c2c5bb982a():
         ('paal.hir.ir.ops', 'Compare'),
     ),
 )
-def _process_dataclass__913bf56e927b960a6f80e8b2e186bdd7b3500da3():
+def _process_dataclass__307810e872493ab24f2c922977740da6b028a66b():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__as_bool__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__gives_up__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__identity_side__ = __paal_dataclass__spec__.fields[17].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__observed__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__as_bool__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__gives_up__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__identity_side__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
             op,
-            as_bool=__paal_dataclass__init__default__as_bool__,
-            gives_up=__paal_dataclass__init__default__gives_up__,
-            observed=__paal_dataclass__init__default__observed__,
-            identity_side=__paal_dataclass__init__default__identity_side__,
+            as_bool=__dc_gen__init__default__as_bool__,
+            gives_up=__dc_gen__init__default__gives_up__,
+            observed=__dc_gen__init__default__observed__,
+            identity_side=__dc_gen__init__default__identity_side__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.op = op
@@ -4117,7 +4117,7 @@ def _process_dataclass__913bf56e927b960a6f80e8b2e186bdd7b3500da3():
             self.observed = observed
             self.identity_side = identity_side
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -4139,7 +4139,7 @@ def _process_dataclass__913bf56e927b960a6f80e8b2e186bdd7b3500da3():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -4157,13 +4157,13 @@ def _process_dataclass__913bf56e927b960a6f80e8b2e186bdd7b3500da3():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='ba0ad6a539084d756022c93611000898f2e29f83',
+    installer_sha1='f74fc3e62585641bb3c2f2f4c1f71987b40fcfd7',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4188,40 +4188,40 @@ def _process_dataclass__913bf56e927b960a6f80e8b2e186bdd7b3500da3():
         ('paal.hir.ir.ops', 'GuardIs'),
     ),
 )
-def _process_dataclass__ba0ad6a539084d756022c93611000898f2e29f83():
+def _process_dataclass__f74fc3e62585641bb3c2f2f4c1f71987b40fcfd7():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             obj,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.obj = obj
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -4238,7 +4238,7 @@ def _process_dataclass__ba0ad6a539084d756022c93611000898f2e29f83():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -4251,13 +4251,13 @@ def _process_dataclass__ba0ad6a539084d756022c93611000898f2e29f83():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='e86ee8603caa03b6d179791563ac85b3b8c7a362',
+    installer_sha1='3cdb42412438a0430600f54f8c7278a23a1cd0cd',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4281,40 +4281,40 @@ def _process_dataclass__ba0ad6a539084d756022c93611000898f2e29f83():
         ('paal.hir.ir.ops', 'ConstInt'),
     ),
 )
-def _process_dataclass__e86ee8603caa03b6d179791563ac85b3b8c7a362():
+def _process_dataclass__3cdb42412438a0430600f54f8c7278a23a1cd0cd():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             value,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.value = value
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -4331,7 +4331,7 @@ def _process_dataclass__e86ee8603caa03b6d179791563ac85b3b8c7a362():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -4344,13 +4344,13 @@ def _process_dataclass__e86ee8603caa03b6d179791563ac85b3b8c7a362():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='ab3dcefadff0737cf73b3be53fa48d0e3b9a0715',
+    installer_sha1='89745fc98cb7b6ec5ff040b64f7d90f60b42b083',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4375,47 +4375,47 @@ def _process_dataclass__e86ee8603caa03b6d179791563ac85b3b8c7a362():
         ('paal.hir.ir.ops', 'Contains'),
     ),
 )
-def _process_dataclass__ab3dcefadff0737cf73b3be53fa48d0e3b9a0715():
+def _process_dataclass__89745fc98cb7b6ec5ff040b64f7d90f60b42b083():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__key_type__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__kind__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__negate__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__key_type__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__kind__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__negate__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            kind=__paal_dataclass__init__default__kind__,
-            negate=__paal_dataclass__init__default__negate__,
-            key_type=__paal_dataclass__init__default__key_type__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            kind=__dc_gen__init__default__kind__,
+            negate=__dc_gen__init__default__negate__,
+            key_type=__dc_gen__init__default__key_type__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.kind = kind
             self.negate = negate
             self.key_type = key_type
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -4434,7 +4434,7 @@ def _process_dataclass__ab3dcefadff0737cf73b3be53fa48d0e3b9a0715():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -4449,13 +4449,13 @@ def _process_dataclass__ab3dcefadff0737cf73b3be53fa48d0e3b9a0715():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='08fac5e770e9347e13a208ebe8100a0e091a15a5',
+    installer_sha1='3b88aa826cbcc0910f3efa707e2b2987c6fd333c',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4480,44 +4480,44 @@ def _process_dataclass__ab3dcefadff0737cf73b3be53fa48d0e3b9a0715():
         ('paal.hir.ir.ops', 'ContainsSetInt'),
     ),
 )
-def _process_dataclass__08fac5e770e9347e13a208ebe8100a0e091a15a5():
+def _process_dataclass__3b88aa826cbcc0910f3efa707e2b2987c6fd333c():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__frozen__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__negate__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__frozen__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__negate__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            negate=__paal_dataclass__init__default__negate__,
-            frozen=__paal_dataclass__init__default__frozen__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            negate=__dc_gen__init__default__negate__,
+            frozen=__dc_gen__init__default__frozen__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.negate = negate
             self.frozen = frozen
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -4535,7 +4535,7 @@ def _process_dataclass__08fac5e770e9347e13a208ebe8100a0e091a15a5():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -4549,13 +4549,13 @@ def _process_dataclass__08fac5e770e9347e13a208ebe8100a0e091a15a5():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='f3ed0f8fa385f578c31fde6605f7a3750552005e',
+    installer_sha1='d4d62755750d2cee7b59fced2ad17e45974ab501',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4579,42 +4579,42 @@ def _process_dataclass__08fac5e770e9347e13a208ebe8100a0e091a15a5():
         ('paal.hir.ir.ops', 'CopyFreeVars'),
     ),
 )
-def _process_dataclass__f3ed0f8fa385f578c31fde6605f7a3750552005e():
+def _process_dataclass__d4d62755750d2cee7b59fced2ad17e45974ab501():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             count,
             base,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.count = count
             self.base = base
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -4632,7 +4632,7 @@ def _process_dataclass__f3ed0f8fa385f578c31fde6605f7a3750552005e():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -4646,13 +4646,13 @@ def _process_dataclass__f3ed0f8fa385f578c31fde6605f7a3750552005e():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='259728dd775ac80dc91d17d029e8d435ab50bd55',
+    installer_sha1='a61a1d76442f7e0476c95b7780c70094df8db1b7',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4680,45 +4680,45 @@ def _process_dataclass__f3ed0f8fa385f578c31fde6605f7a3750552005e():
         ('paal.hir.ir.ops', 'DeleteField'),
     ),
 )
-def _process_dataclass__259728dd775ac80dc91d17d029e8d435ab50bd55():
+def _process_dataclass__a61a1d76442f7e0476c95b7780c70094df8db1b7():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__consumed__ = __paal_dataclass__spec__.fields[17].default
-        __paal_dataclass__init__default__landing__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__via_object_delattr__ = __paal_dataclass__spec__.fields[18].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__consumed__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__landing__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__via_object_delattr__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
             attr,
             offset,
             valid_offset,
-            landing=__paal_dataclass__init__default__landing__,
-            consumed=__paal_dataclass__init__default__consumed__,
-            via_object_delattr=__paal_dataclass__init__default__via_object_delattr__,
+            landing=__dc_gen__init__default__landing__,
+            consumed=__dc_gen__init__default__consumed__,
+            via_object_delattr=__dc_gen__init__default__via_object_delattr__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.attr = attr
@@ -4728,7 +4728,7 @@ def _process_dataclass__259728dd775ac80dc91d17d029e8d435ab50bd55():
             self.consumed = consumed
             self.via_object_delattr = via_object_delattr
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -4751,7 +4751,7 @@ def _process_dataclass__259728dd775ac80dc91d17d029e8d435ab50bd55():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -4770,13 +4770,13 @@ def _process_dataclass__259728dd775ac80dc91d17d029e8d435ab50bd55():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='32807e8cbc9655421aa5bfbdb5ab900d4d138162',
+    installer_sha1='4696d816a0f111d12e56af38773a33ba94c793a5',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4800,44 +4800,44 @@ def _process_dataclass__259728dd775ac80dc91d17d029e8d435ab50bd55():
         ('paal.hir.ir.ops', 'DictGet'),
     ),
 )
-def _process_dataclass__32807e8cbc9655421aa5bfbdb5ab900d4d138162():
+def _process_dataclass__4696d816a0f111d12e56af38773a33ba94c793a5():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__frozen__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__key_type__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__frozen__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__key_type__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            key_type=__paal_dataclass__init__default__key_type__,
-            frozen=__paal_dataclass__init__default__frozen__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            key_type=__dc_gen__init__default__key_type__,
+            frozen=__dc_gen__init__default__frozen__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.key_type = key_type
             self.frozen = frozen
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -4855,7 +4855,7 @@ def _process_dataclass__32807e8cbc9655421aa5bfbdb5ab900d4d138162():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -4869,13 +4869,13 @@ def _process_dataclass__32807e8cbc9655421aa5bfbdb5ab900d4d138162():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='4e268616e6f40a9276ed54c77bcdfa99d6e205a3',
+    installer_sha1='e18526ff14cce967828390f753b0baccf0a8d271',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4900,47 +4900,47 @@ def _process_dataclass__32807e8cbc9655421aa5bfbdb5ab900d4d138162():
         ('paal.hir.ir.ops', 'DictItem'),
     ),
 )
-def _process_dataclass__4e268616e6f40a9276ed54c77bcdfa99d6e205a3():
+def _process_dataclass__e18526ff14cce967828390f753b0baccf0a8d271():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__frozen__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__key_type__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__landing__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__frozen__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__key_type__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__landing__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            landing=__paal_dataclass__init__default__landing__,
-            key_type=__paal_dataclass__init__default__key_type__,
-            frozen=__paal_dataclass__init__default__frozen__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            landing=__dc_gen__init__default__landing__,
+            key_type=__dc_gen__init__default__key_type__,
+            frozen=__dc_gen__init__default__frozen__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.landing = landing
             self.key_type = key_type
             self.frozen = frozen
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -4959,7 +4959,7 @@ def _process_dataclass__4e268616e6f40a9276ed54c77bcdfa99d6e205a3():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -4974,13 +4974,13 @@ def _process_dataclass__4e268616e6f40a9276ed54c77bcdfa99d6e205a3():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='bee48502d48900d8fbdae94924188dc7cfa5866c',
+    installer_sha1='17a772bfdaa5c9937591c3d0dba2653f9f104c88',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5006,44 +5006,44 @@ def _process_dataclass__4e268616e6f40a9276ed54c77bcdfa99d6e205a3():
         ('paal.hir.ir.ops', 'DictLookupTuple2'),
     ),
 )
-def _process_dataclass__bee48502d48900d8fbdae94924188dc7cfa5866c():
+def _process_dataclass__17a772bfdaa5c9937591c3d0dba2653f9f104c88():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__frozen__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__k0_cls__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__k1_cls__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__default__negate__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__frozen__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__k0_cls__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__k1_cls__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__negate__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             mode,
-            frozen=__paal_dataclass__init__default__frozen__,
-            negate=__paal_dataclass__init__default__negate__,
-            k0_cls=__paal_dataclass__init__default__k0_cls__,
-            k1_cls=__paal_dataclass__init__default__k1_cls__,
+            frozen=__dc_gen__init__default__frozen__,
+            negate=__dc_gen__init__default__negate__,
+            k0_cls=__dc_gen__init__default__k0_cls__,
+            k1_cls=__dc_gen__init__default__k1_cls__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.mode = mode
             self.frozen = frozen
@@ -5051,7 +5051,7 @@ def _process_dataclass__bee48502d48900d8fbdae94924188dc7cfa5866c():
             self.k0_cls = k0_cls
             self.k1_cls = k1_cls
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -5072,7 +5072,7 @@ def _process_dataclass__bee48502d48900d8fbdae94924188dc7cfa5866c():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -5089,13 +5089,13 @@ def _process_dataclass__bee48502d48900d8fbdae94924188dc7cfa5866c():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='73eb93261d58e32255e8fc5e526e9c1ef0d7a697',
+    installer_sha1='ca2a47e9294e62eec1ab995f0fdeb3cfcf41a84b',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5119,44 +5119,44 @@ def _process_dataclass__bee48502d48900d8fbdae94924188dc7cfa5866c():
         ('paal.hir.ir.ops', 'DictPop'),
     ),
 )
-def _process_dataclass__73eb93261d58e32255e8fc5e526e9c1ef0d7a697():
+def _process_dataclass__ca2a47e9294e62eec1ab995f0fdeb3cfcf41a84b():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__has_default__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__key_type__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__has_default__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__key_type__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            has_default=__paal_dataclass__init__default__has_default__,
-            key_type=__paal_dataclass__init__default__key_type__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            has_default=__dc_gen__init__default__has_default__,
+            key_type=__dc_gen__init__default__key_type__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.has_default = has_default
             self.key_type = key_type
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -5174,7 +5174,7 @@ def _process_dataclass__73eb93261d58e32255e8fc5e526e9c1ef0d7a697():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -5188,13 +5188,13 @@ def _process_dataclass__73eb93261d58e32255e8fc5e526e9c1ef0d7a697():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='03d313988e6406ff7ec463ef858183cfa658a650',
+    installer_sha1='7202ec34c62bcc366ad2920cc5c912af805c93a5',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5218,40 +5218,40 @@ def _process_dataclass__73eb93261d58e32255e8fc5e526e9c1ef0d7a697():
         ('paal.hir.ir.ops', 'IntCompare'),
     ),
 )
-def _process_dataclass__03d313988e6406ff7ec463ef858183cfa658a650():
+def _process_dataclass__7202ec34c62bcc366ad2920cc5c912af805c93a5():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             cond,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.cond = cond
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -5268,7 +5268,7 @@ def _process_dataclass__03d313988e6406ff7ec463ef858183cfa658a650():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -5281,13 +5281,13 @@ def _process_dataclass__03d313988e6406ff7ec463ef858183cfa658a650():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='f809288fb934b3517c00ffd4b244e378668520c3',
+    installer_sha1='5dd58a226ec0a3d789a287fbd7a8dd47bb9d7bff',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5310,40 +5310,40 @@ def _process_dataclass__03d313988e6406ff7ec463ef858183cfa658a650():
         ('paal.hir.ir.ops', 'GetIter'),
     ),
 )
-def _process_dataclass__f809288fb934b3517c00ffd4b244e378668520c3():
+def _process_dataclass__5dd58a226ec0a3d789a287fbd7a8dd47bb9d7bff():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             kind,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.kind = kind
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -5360,7 +5360,7 @@ def _process_dataclass__f809288fb934b3517c00ffd4b244e378668520c3():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -5373,13 +5373,13 @@ def _process_dataclass__f809288fb934b3517c00ffd4b244e378668520c3():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='55411d7f5d2dc6432f7afec46491a7a392083a9c',
+    installer_sha1='f0a946a61228c47eff2e877013c269c19f49ab60',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5402,41 +5402,41 @@ def _process_dataclass__f809288fb934b3517c00ffd4b244e378668520c3():
         ('paal.hir.ir.ops', 'GuardCFunction'),
     ),
 )
-def _process_dataclass__55411d7f5d2dc6432f7afec46491a7a392083a9c():
+def _process_dataclass__f0a946a61228c47eff2e877013c269c19f49ab60():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__func__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__func__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            func=__paal_dataclass__init__default__func__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            func=__dc_gen__init__default__func__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.func = func
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -5453,7 +5453,7 @@ def _process_dataclass__55411d7f5d2dc6432f7afec46491a7a392083a9c():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -5466,13 +5466,13 @@ def _process_dataclass__55411d7f5d2dc6432f7afec46491a7a392083a9c():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='0e8b6a09bfe639837753b7ae547e3bb2fdfd656d',
+    installer_sha1='38c2fa65eebfa6176f513d0944513c8082905080',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5496,44 +5496,44 @@ def _process_dataclass__55411d7f5d2dc6432f7afec46491a7a392083a9c():
         ('paal.hir.ir.ops', 'GuardCell'),
     ),
 )
-def _process_dataclass__0e8b6a09bfe639837753b7ae547e3bb2fdfd656d():
+def _process_dataclass__38c2fa65eebfa6176f513d0944513c8082905080():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__cell__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__obj__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__cell__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__obj__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            cell=__paal_dataclass__init__default__cell__,
-            obj=__paal_dataclass__init__default__obj__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            cell=__dc_gen__init__default__cell__,
+            obj=__dc_gen__init__default__obj__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.cell = cell
             self.obj = obj
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -5551,7 +5551,7 @@ def _process_dataclass__0e8b6a09bfe639837753b7ae547e3bb2fdfd656d():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -5565,13 +5565,13 @@ def _process_dataclass__0e8b6a09bfe639837753b7ae547e3bb2fdfd656d():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='924e2e73b361fa219ce0e7a65dcdec5547631ba1',
+    installer_sha1='3a2345ccbd9447374cf10ad6734b4f071e94d395',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5594,40 +5594,40 @@ def _process_dataclass__0e8b6a09bfe639837753b7ae547e3bb2fdfd656d():
         ('paal.hir.ir.ops', 'GuardClassVersion'),
     ),
 )
-def _process_dataclass__924e2e73b361fa219ce0e7a65dcdec5547631ba1():
+def _process_dataclass__3a2345ccbd9447374cf10ad6734b4f071e94d395():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             version,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.version = version
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -5644,7 +5644,7 @@ def _process_dataclass__924e2e73b361fa219ce0e7a65dcdec5547631ba1():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -5657,13 +5657,13 @@ def _process_dataclass__924e2e73b361fa219ce0e7a65dcdec5547631ba1():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='c7b1638623540cc734957eaf511a6a4472cfea7e',
+    installer_sha1='4c0dec078e6ef55af9839b24d2f834a0b050a46b',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5688,45 +5688,45 @@ def _process_dataclass__924e2e73b361fa219ce0e7a65dcdec5547631ba1():
         ('paal.hir.ir.ops', 'GuardFieldIs'),
     ),
 )
-def _process_dataclass__c7b1638623540cc734957eaf511a6a4472cfea7e():
+def _process_dataclass__4c0dec078e6ef55af9839b24d2f834a0b050a46b():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__obj__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__obj__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             offset,
             valid_offset,
-            obj=__paal_dataclass__init__default__obj__,
+            obj=__dc_gen__init__default__obj__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.offset = offset
             self.valid_offset = valid_offset
             self.obj = obj
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -5745,7 +5745,7 @@ def _process_dataclass__c7b1638623540cc734957eaf511a6a4472cfea7e():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -5760,13 +5760,13 @@ def _process_dataclass__c7b1638623540cc734957eaf511a6a4472cfea7e():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='c54a00552aa05906a7f92ff1a7f87a418c6c4910',
+    installer_sha1='7f86614a2ad2a0949f421bc610b23c9fad5510e5',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5793,43 +5793,43 @@ def _process_dataclass__c7b1638623540cc734957eaf511a6a4472cfea7e():
         ('paal.hir.ir.ops', 'GuardFunction'),
     ),
 )
-def _process_dataclass__c54a00552aa05906a7f92ff1a7f87a418c6c4910():
+def _process_dataclass__7f86614a2ad2a0949f421bc610b23c9fad5510e5():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__kwdefaults__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__own__ = __paal_dataclass__spec__.fields[17].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__kwdefaults__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__own__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             func,
             version,
             code,
             defaults,
-            kwdefaults=__paal_dataclass__init__default__kwdefaults__,
-            own=__paal_dataclass__init__default__own__,
+            kwdefaults=__dc_gen__init__default__kwdefaults__,
+            own=__dc_gen__init__default__own__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.func = func
             self.version = version
@@ -5838,7 +5838,7 @@ def _process_dataclass__c54a00552aa05906a7f92ff1a7f87a418c6c4910():
             self.kwdefaults = kwdefaults
             self.own = own
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -5860,7 +5860,7 @@ def _process_dataclass__c54a00552aa05906a7f92ff1a7f87a418c6c4910():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -5878,13 +5878,13 @@ def _process_dataclass__c54a00552aa05906a7f92ff1a7f87a418c6c4910():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='1f03d0cef787afc555b8218905ac3863c1d13dca',
+    installer_sha1='1541400167afbd0789554b0a02abd8175fff5e99',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5910,41 +5910,41 @@ def _process_dataclass__c54a00552aa05906a7f92ff1a7f87a418c6c4910():
         ('paal.hir.ir.ops', 'GuardGlobal'),
     ),
 )
-def _process_dataclass__1f03d0cef787afc555b8218905ac3863c1d13dca():
+def _process_dataclass__1541400167afbd0789554b0a02abd8175fff5e99():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__own__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__own__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             global_name,
             obj,
             globals,
             builtins,
-            own=__paal_dataclass__init__default__own__,
+            own=__dc_gen__init__default__own__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.global_name = global_name
             self.obj = obj
@@ -5952,7 +5952,7 @@ def _process_dataclass__1f03d0cef787afc555b8218905ac3863c1d13dca():
             self.builtins = builtins
             self.own = own
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -5973,7 +5973,7 @@ def _process_dataclass__1f03d0cef787afc555b8218905ac3863c1d13dca():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -5990,13 +5990,13 @@ def _process_dataclass__1f03d0cef787afc555b8218905ac3863c1d13dca():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='93e878bc06cdbf0d6c50ced09bc744ec4b2576ed',
+    installer_sha1='89be4f52cc972231ac222685efede1522132fcec',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6019,41 +6019,41 @@ def _process_dataclass__1f03d0cef787afc555b8218905ac3863c1d13dca():
         ('paal.hir.ir.ops', 'GuardNoDict'),
     ),
 )
-def _process_dataclass__93e878bc06cdbf0d6c50ced09bc744ec4b2576ed():
+def _process_dataclass__89be4f52cc972231ac222685efede1522132fcec():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__offset__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__offset__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            offset=__paal_dataclass__init__default__offset__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            offset=__dc_gen__init__default__offset__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.offset = offset
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -6070,7 +6070,7 @@ def _process_dataclass__93e878bc06cdbf0d6c50ced09bc744ec4b2576ed():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -6083,13 +6083,13 @@ def _process_dataclass__93e878bc06cdbf0d6c50ced09bc744ec4b2576ed():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='b447b88df68759b0c737fc1a7af2638c78809f4d',
+    installer_sha1='92e199d47b15bc7ce2f97c537f2fdc300f72e60a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6113,40 +6113,40 @@ def _process_dataclass__93e878bc06cdbf0d6c50ced09bc744ec4b2576ed():
         ('paal.hir.ir.ops', 'UnpackList'),
     ),
 )
-def _process_dataclass__b447b88df68759b0c737fc1a7af2638c78809f4d():
+def _process_dataclass__92e199d47b15bc7ce2f97c537f2fdc300f72e60a():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             size,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.size = size
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -6163,7 +6163,7 @@ def _process_dataclass__b447b88df68759b0c737fc1a7af2638c78809f4d():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -6176,13 +6176,13 @@ def _process_dataclass__b447b88df68759b0c737fc1a7af2638c78809f4d():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='6082a339926d11fae04c65577bd9a240b995ed23',
+    installer_sha1='56aaffc4b2a5bf8345fa2a3d48caeeb2e18670ed',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6207,42 +6207,42 @@ def _process_dataclass__b447b88df68759b0c737fc1a7af2638c78809f4d():
         ('paal.hir.ir.ops', 'IsTypeVersion'),
     ),
 )
-def _process_dataclass__6082a339926d11fae04c65577bd9a240b995ed23():
+def _process_dataclass__56aaffc4b2a5bf8345fa2a3d48caeeb2e18670ed():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             cls,
             version,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.cls = cls
             self.version = version
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -6260,7 +6260,7 @@ def _process_dataclass__6082a339926d11fae04c65577bd9a240b995ed23():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -6274,13 +6274,13 @@ def _process_dataclass__6082a339926d11fae04c65577bd9a240b995ed23():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='1ee2ae8ab0fbea964bfa6497484fbfa7feb319a2',
+    installer_sha1='7a912afdaf05482f3a79d32b8e6d0e1d18b2a1e8',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6307,42 +6307,42 @@ def _process_dataclass__6082a339926d11fae04c65577bd9a240b995ed23():
         ('paal.hir.ir.ops', 'GuardUnshadowed'),
     ),
 )
-def _process_dataclass__1ee2ae8ab0fbea964bfa6497484fbfa7feb319a2():
+def _process_dataclass__7a912afdaf05482f3a79d32b8e6d0e1d18b2a1e8():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__attr__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__managed_dict__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__attr__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__managed_dict__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             cls,
             keys_version,
             valid_offset,
-            attr=__paal_dataclass__init__default__attr__,
-            managed_dict=__paal_dataclass__init__default__managed_dict__,
+            attr=__dc_gen__init__default__attr__,
+            managed_dict=__dc_gen__init__default__managed_dict__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.cls = cls
             self.keys_version = keys_version
@@ -6350,7 +6350,7 @@ def _process_dataclass__1ee2ae8ab0fbea964bfa6497484fbfa7feb319a2():
             self.attr = attr
             self.managed_dict = managed_dict
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -6371,7 +6371,7 @@ def _process_dataclass__1ee2ae8ab0fbea964bfa6497484fbfa7feb319a2():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -6388,13 +6388,13 @@ def _process_dataclass__1ee2ae8ab0fbea964bfa6497484fbfa7feb319a2():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='344844d078388d6af0a63d8f1d5ccb7f487e63ee',
+    installer_sha1='99d8bb1950a1bb03d7c8f4ef1f62a882a093de2b',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6424,50 +6424,50 @@ def _process_dataclass__1ee2ae8ab0fbea964bfa6497484fbfa7feb319a2():
         ('paal.hir.ir.ops', 'GuardVersionSet'),
     ),
 )
-def _process_dataclass__344844d078388d6af0a63d8f1d5ccb7f487e63ee():
+def _process_dataclass__99d8bb1950a1bb03d7c8f4ef1f62a882a093de2b():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__extra_checks__ = __paal_dataclass__spec__.fields[20].default
-        __paal_dataclass__init__default__mask__ = __paal_dataclass__spec__.fields[19].default
-        __paal_dataclass__init__default__member_kind__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__default__method_func__ = __paal_dataclass__spec__.fields[17].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__offset__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__versions__ = __paal_dataclass__spec__.fields[18].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__extra_checks__ = __dc_gen__spec__.fields[20].default
+        __dc_gen__init__default__mask__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__member_kind__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__method_func__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__offset__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__versions__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             base,
             attr,
             kind,
-            offset=__paal_dataclass__init__default__offset__,
-            member_kind=__paal_dataclass__init__default__member_kind__,
-            method_func=__paal_dataclass__init__default__method_func__,
-            versions=__paal_dataclass__init__default__versions__,
-            mask=__paal_dataclass__init__default__mask__,
-            extra_checks=__paal_dataclass__init__default__extra_checks__,
+            offset=__dc_gen__init__default__offset__,
+            member_kind=__dc_gen__init__default__member_kind__,
+            method_func=__dc_gen__init__default__method_func__,
+            versions=__dc_gen__init__default__versions__,
+            mask=__dc_gen__init__default__mask__,
+            extra_checks=__dc_gen__init__default__extra_checks__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.base = base
             self.attr = attr
@@ -6479,7 +6479,7 @@ def _process_dataclass__344844d078388d6af0a63d8f1d5ccb7f487e63ee():
             self.mask = mask
             self.extra_checks = extra_checks
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -6504,7 +6504,7 @@ def _process_dataclass__344844d078388d6af0a63d8f1d5ccb7f487e63ee():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -6525,13 +6525,13 @@ def _process_dataclass__344844d078388d6af0a63d8f1d5ccb7f487e63ee():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='dd114c22bb11a3883b7432f954a7164a4b4ea851',
+    installer_sha1='67425b16b125bb2817bc3924b529f4bcc1fbbb14',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6554,41 +6554,41 @@ def _process_dataclass__344844d078388d6af0a63d8f1d5ccb7f487e63ee():
         ('paal.hir.ir.ops', 'IntAbs'),
     ),
 )
-def _process_dataclass__dd114c22bb11a3883b7432f954a7164a4b4ea851():
+def _process_dataclass__67425b16b125bb2817bc3924b529f4bcc1fbbb14():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__checked__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__checked__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            checked=__paal_dataclass__init__default__checked__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            checked=__dc_gen__init__default__checked__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.checked = checked
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -6605,7 +6605,7 @@ def _process_dataclass__dd114c22bb11a3883b7432f954a7164a4b4ea851():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -6618,13 +6618,13 @@ def _process_dataclass__dd114c22bb11a3883b7432f954a7164a4b4ea851():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='cacda4d18b72c3722af1d9026fc0fa760fc9b5c6',
+    installer_sha1='de40b40bfe88b292b1b840ba35c790f1ca402588',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6648,43 +6648,43 @@ def _process_dataclass__dd114c22bb11a3883b7432f954a7164a4b4ea851():
         ('paal.hir.ir.ops', 'IntBinary'),
     ),
 )
-def _process_dataclass__cacda4d18b72c3722af1d9026fc0fa760fc9b5c6():
+def _process_dataclass__de40b40bfe88b292b1b840ba35c790f1ca402588():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__checked__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__checked__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             op,
-            checked=__paal_dataclass__init__default__checked__,
+            checked=__dc_gen__init__default__checked__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.op = op
             self.checked = checked
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -6702,7 +6702,7 @@ def _process_dataclass__cacda4d18b72c3722af1d9026fc0fa760fc9b5c6():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -6716,13 +6716,13 @@ def _process_dataclass__cacda4d18b72c3722af1d9026fc0fa760fc9b5c6():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='89d20be721ce6da8c120cac179e0818c20225875',
+    installer_sha1='3f079ef93fd30ada20e92be443d706be956eca62',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6746,41 +6746,41 @@ def _process_dataclass__cacda4d18b72c3722af1d9026fc0fa760fc9b5c6():
         ('paal.hir.ir.ops', 'IntBitLength'),
     ),
 )
-def _process_dataclass__89d20be721ce6da8c120cac179e0818c20225875():
+def _process_dataclass__3f079ef93fd30ada20e92be443d706be956eca62():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__unboxed__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__unboxed__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            unboxed=__paal_dataclass__init__default__unboxed__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            unboxed=__dc_gen__init__default__unboxed__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.unboxed = unboxed
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -6797,7 +6797,7 @@ def _process_dataclass__89d20be721ce6da8c120cac179e0818c20225875():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -6810,13 +6810,13 @@ def _process_dataclass__89d20be721ce6da8c120cac179e0818c20225875():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='dd592640d4a126f4a0bc70dd7e043c18f636b596',
+    installer_sha1='b75cf69159f6300e92a8d8660c2bc2f985fe6a2e',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6841,46 +6841,46 @@ def _process_dataclass__89d20be721ce6da8c120cac179e0818c20225875():
         ('paal.hir.ir.ops', 'IntCompareObj'),
     ),
 )
-def _process_dataclass__dd592640d4a126f4a0bc70dd7e043c18f636b596():
+def _process_dataclass__b75cf69159f6300e92a8d8660c2bc2f985fe6a2e():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__cls_l__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__cls_r__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__cls_l__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__cls_r__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             cond,
-            cls_l=__paal_dataclass__init__default__cls_l__,
-            cls_r=__paal_dataclass__init__default__cls_r__,
+            cls_l=__dc_gen__init__default__cls_l__,
+            cls_r=__dc_gen__init__default__cls_r__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.cond = cond
             self.cls_l = cls_l
             self.cls_r = cls_r
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -6899,7 +6899,7 @@ def _process_dataclass__dd592640d4a126f4a0bc70dd7e043c18f636b596():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -6914,13 +6914,13 @@ def _process_dataclass__dd592640d4a126f4a0bc70dd7e043c18f636b596():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='77d57d71b9b8a3cc683f0f48c747ab5169c9edc6',
+    installer_sha1='a35bee38373863dca8fe6cea92ba8e6c6f873c61',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6943,41 +6943,41 @@ def _process_dataclass__dd592640d4a126f4a0bc70dd7e043c18f636b596():
         ('paal.hir.ir.ops', 'IntToFloat'),
     ),
 )
-def _process_dataclass__77d57d71b9b8a3cc683f0f48c747ab5169c9edc6():
+def _process_dataclass__a35bee38373863dca8fe6cea92ba8e6c6f873c61():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__exact__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__exact__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            exact=__paal_dataclass__init__default__exact__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            exact=__dc_gen__init__default__exact__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.exact = exact
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -6994,7 +6994,7 @@ def _process_dataclass__77d57d71b9b8a3cc683f0f48c747ab5169c9edc6():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -7007,13 +7007,13 @@ def _process_dataclass__77d57d71b9b8a3cc683f0f48c747ab5169c9edc6():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='ad2748dd4eef27a7e6d0c80b3bc5dacbc198821d',
+    installer_sha1='0362cc5e4ddc1eeeef7b6110dff94f0abf0c140a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7039,49 +7039,49 @@ def _process_dataclass__77d57d71b9b8a3cc683f0f48c747ab5169c9edc6():
         ('paal.hir.ir.ops', 'IsInstance'),
     ),
 )
-def _process_dataclass__ad2748dd4eef27a7e6d0c80b3bc5dacbc198821d():
+def _process_dataclass__0362cc5e4ddc1eeeef7b6110dff94f0abf0c140a():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__abc_cached__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__cached__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__exact_types__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__abc_cached__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__cached__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__exact_types__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
-            cached=__paal_dataclass__init__default__cached__,
-            abc_cached=__paal_dataclass__init__default__abc_cached__,
-            exact_types=__paal_dataclass__init__default__exact_types__,
+            cached=__dc_gen__init__default__cached__,
+            abc_cached=__dc_gen__init__default__abc_cached__,
+            exact_types=__dc_gen__init__default__exact_types__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.cached = cached
             self.abc_cached = abc_cached
             self.exact_types = exact_types
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -7101,7 +7101,7 @@ def _process_dataclass__ad2748dd4eef27a7e6d0c80b3bc5dacbc198821d():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -7117,13 +7117,13 @@ def _process_dataclass__ad2748dd4eef27a7e6d0c80b3bc5dacbc198821d():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='dbe5a9cd5361b49caa7e31b94fd7b30cfc12fe54',
+    installer_sha1='25587894f246ed2bb157f4f203286b73cdee6c6d',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7148,47 +7148,47 @@ def _process_dataclass__ad2748dd4eef27a7e6d0c80b3bc5dacbc198821d():
         ('paal.hir.ir.ops', 'IsInstanceKnown'),
     ),
 )
-def _process_dataclass__dbe5a9cd5361b49caa7e31b94fd7b30cfc12fe54():
+def _process_dataclass__25587894f246ed2bb157f4f203286b73cdee6c6d():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__abc_cached__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__cached__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__exact_types__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__abc_cached__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__cached__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__exact_types__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            cached=__paal_dataclass__init__default__cached__,
-            abc_cached=__paal_dataclass__init__default__abc_cached__,
-            exact_types=__paal_dataclass__init__default__exact_types__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            cached=__dc_gen__init__default__cached__,
+            abc_cached=__dc_gen__init__default__abc_cached__,
+            exact_types=__dc_gen__init__default__exact_types__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.cached = cached
             self.abc_cached = abc_cached
             self.exact_types = exact_types
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -7207,7 +7207,7 @@ def _process_dataclass__dbe5a9cd5361b49caa7e31b94fd7b30cfc12fe54():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -7222,13 +7222,13 @@ def _process_dataclass__dbe5a9cd5361b49caa7e31b94fd7b30cfc12fe54():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='746c65d22091fe2e14202f1e0e8d6af643d63c07',
+    installer_sha1='670fd97f174fb63b377fdd8cf4f90a8cfe70f4fd',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7252,44 +7252,44 @@ def _process_dataclass__dbe5a9cd5361b49caa7e31b94fd7b30cfc12fe54():
         ('paal.hir.ir.ops', 'Item'),
     ),
 )
-def _process_dataclass__746c65d22091fe2e14202f1e0e8d6af643d63c07():
+def _process_dataclass__670fd97f174fb63b377fdd8cf4f90a8cfe70f4fd():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__borrowed__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__kind__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__borrowed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__kind__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            kind=__paal_dataclass__init__default__kind__,
-            borrowed=__paal_dataclass__init__default__borrowed__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            kind=__dc_gen__init__default__kind__,
+            borrowed=__dc_gen__init__default__borrowed__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.kind = kind
             self.borrowed = borrowed
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -7307,7 +7307,7 @@ def _process_dataclass__746c65d22091fe2e14202f1e0e8d6af643d63c07():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -7321,13 +7321,13 @@ def _process_dataclass__746c65d22091fe2e14202f1e0e8d6af643d63c07():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='5f39b1c47f9729e922947df41ca5493af22b3849',
+    installer_sha1='57973510e90861c277f91344f74df3d5c382d65a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7353,42 +7353,42 @@ def _process_dataclass__746c65d22091fe2e14202f1e0e8d6af643d63c07():
         ('paal.hir.ir.ops', 'Leaf'),
     ),
 )
-def _process_dataclass__5f39b1c47f9729e922947df41ca5493af22b3849():
+def _process_dataclass__57973510e90861c277f91344f74df3d5c382d65a():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__gives_up__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__observed__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__gives_up__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
             names,
             pops,
-            gives_up=__paal_dataclass__init__default__gives_up__,
-            observed=__paal_dataclass__init__default__observed__,
+            gives_up=__dc_gen__init__default__gives_up__,
+            observed=__dc_gen__init__default__observed__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.names = names
@@ -7396,7 +7396,7 @@ def _process_dataclass__5f39b1c47f9729e922947df41ca5493af22b3849():
             self.gives_up = gives_up
             self.observed = observed
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -7417,7 +7417,7 @@ def _process_dataclass__5f39b1c47f9729e922947df41ca5493af22b3849():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -7434,13 +7434,13 @@ def _process_dataclass__5f39b1c47f9729e922947df41ca5493af22b3849():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='3359ba426c788937707cd1891e61c73928319ce6',
+    installer_sha1='58b6914fc67afcede70dad6b634981fcfcfea066',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7466,41 +7466,41 @@ def _process_dataclass__5f39b1c47f9729e922947df41ca5493af22b3849():
         ('paal.hir.ir.ops', 'VirtualEnumIter'),
     ),
 )
-def _process_dataclass__3359ba426c788937707cd1891e61c73928319ce6():
+def _process_dataclass__58b6914fc67afcede70dad6b634981fcfcfea066():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__kind__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__kind__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            kind=__paal_dataclass__init__default__kind__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            kind=__dc_gen__init__default__kind__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.kind = kind
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -7517,7 +7517,7 @@ def _process_dataclass__3359ba426c788937707cd1891e61c73928319ce6():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -7530,13 +7530,13 @@ def _process_dataclass__3359ba426c788937707cd1891e61c73928319ce6():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='a835648683f757e9a07d8cfcaae51132a1c64d7b',
+    installer_sha1='3ed5c8b38e1360966b1f978d26ee0436b107c4ff',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7570,59 +7570,59 @@ def _process_dataclass__3359ba426c788937707cd1891e61c73928319ce6():
         ('paal.hir.ir.ops', 'LoadField'),
     ),
 )
-def _process_dataclass__a835648683f757e9a07d8cfcaae51132a1c64d7b():
+def _process_dataclass__3ed5c8b38e1360966b1f978d26ee0436b107c4ff():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__attr__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__cls__ = __paal_dataclass__spec__.fields[24].default
-        __paal_dataclass__init__default__cold_attr__ = __paal_dataclass__spec__.fields[19].default
-        __paal_dataclass__init__default__cold_instr__ = __paal_dataclass__spec__.fields[20].default
-        __paal_dataclass__init__default__cold_method_form__ = __paal_dataclass__spec__.fields[21].default
-        __paal_dataclass__init__default__cold_next_offset__ = __paal_dataclass__spec__.fields[22].default
-        __paal_dataclass__init__default__default__ = __paal_dataclass__spec__.fields[17].default
-        __paal_dataclass__init__default__has_default__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__default__keys_version__ = __paal_dataclass__spec__.fields[23].default
-        __paal_dataclass__init__default__landing__ = __paal_dataclass__spec__.fields[18].default
-        __paal_dataclass__init__default__managed_dict__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__attr__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__cls__ = __dc_gen__spec__.fields[24].default
+        __dc_gen__init__default__cold_attr__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__cold_instr__ = __dc_gen__spec__.fields[20].default
+        __dc_gen__init__default__cold_method_form__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__cold_next_offset__ = __dc_gen__spec__.fields[22].default
+        __dc_gen__init__default__default__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__has_default__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__keys_version__ = __dc_gen__spec__.fields[23].default
+        __dc_gen__init__default__landing__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__managed_dict__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             offset,
             valid_offset,
-            attr=__paal_dataclass__init__default__attr__,
-            managed_dict=__paal_dataclass__init__default__managed_dict__,
-            has_default=__paal_dataclass__init__default__has_default__,
-            default=__paal_dataclass__init__default__default__,
-            landing=__paal_dataclass__init__default__landing__,
-            cold_attr=__paal_dataclass__init__default__cold_attr__,
-            cold_instr=__paal_dataclass__init__default__cold_instr__,
-            cold_method_form=__paal_dataclass__init__default__cold_method_form__,
-            cold_next_offset=__paal_dataclass__init__default__cold_next_offset__,
-            keys_version=__paal_dataclass__init__default__keys_version__,
-            cls=__paal_dataclass__init__default__cls__,
+            attr=__dc_gen__init__default__attr__,
+            managed_dict=__dc_gen__init__default__managed_dict__,
+            has_default=__dc_gen__init__default__has_default__,
+            default=__dc_gen__init__default__default__,
+            landing=__dc_gen__init__default__landing__,
+            cold_attr=__dc_gen__init__default__cold_attr__,
+            cold_instr=__dc_gen__init__default__cold_instr__,
+            cold_method_form=__dc_gen__init__default__cold_method_form__,
+            cold_next_offset=__dc_gen__init__default__cold_next_offset__,
+            keys_version=__dc_gen__init__default__keys_version__,
+            cls=__dc_gen__init__default__cls__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.offset = offset
             self.valid_offset = valid_offset
@@ -7638,7 +7638,7 @@ def _process_dataclass__a835648683f757e9a07d8cfcaae51132a1c64d7b():
             self.keys_version = keys_version
             self.cls = cls
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -7667,7 +7667,7 @@ def _process_dataclass__a835648683f757e9a07d8cfcaae51132a1c64d7b():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -7692,13 +7692,13 @@ def _process_dataclass__a835648683f757e9a07d8cfcaae51132a1c64d7b():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='5e118bd0dc0a79efe0813589767b53800973caa1',
+    installer_sha1='dd804f7a60910810a751d50ea7942ec14453309f',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7723,30 +7723,30 @@ def _process_dataclass__a835648683f757e9a07d8cfcaae51132a1c64d7b():
         ('paal.hir.ir.ops', 'LoadGetSet'),
     ),
 )
-def _process_dataclass__5e118bd0dc0a79efe0813589767b53800973caa1():
+def _process_dataclass__dd804f7a60910810a751d50ea7942ec14453309f():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             attr,
             getter_addr,
             closure_addr,
@@ -7754,13 +7754,13 @@ def _process_dataclass__5e118bd0dc0a79efe0813589767b53800973caa1():
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.attr = attr
             self.getter_addr = getter_addr
             self.closure_addr = closure_addr
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -7779,7 +7779,7 @@ def _process_dataclass__5e118bd0dc0a79efe0813589767b53800973caa1():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -7794,13 +7794,13 @@ def _process_dataclass__5e118bd0dc0a79efe0813589767b53800973caa1():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='504dcb319393624055b6892d96ccba80f405feb0',
+    installer_sha1='e80b505401e0dfda6035282ee43279bbc027c6c3',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7827,40 +7827,40 @@ def _process_dataclass__5e118bd0dc0a79efe0813589767b53800973caa1():
         ('paal.hir.ir.ops', 'UnpackItem'),
     ),
 )
-def _process_dataclass__504dcb319393624055b6892d96ccba80f405feb0():
+def _process_dataclass__e80b505401e0dfda6035282ee43279bbc027c6c3():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             index,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.index = index
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -7877,7 +7877,7 @@ def _process_dataclass__504dcb319393624055b6892d96ccba80f405feb0():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -7890,13 +7890,13 @@ def _process_dataclass__504dcb319393624055b6892d96ccba80f405feb0():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='2fbf67d7e430f98aef8a2758a69e4cf49ea6bccb',
+    installer_sha1='b7ac4f7db4d4858a70b3188dda3e729ce3e436cd',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7921,48 +7921,48 @@ def _process_dataclass__504dcb319393624055b6892d96ccba80f405feb0():
         ('paal.hir.ir.ops', 'LoadMember'),
     ),
 )
-def _process_dataclass__2fbf67d7e430f98aef8a2758a69e4cf49ea6bccb():
+def _process_dataclass__b7ac4f7db4d4858a70b3188dda3e729ce3e436cd():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__attr__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__cls__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__attr__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__cls__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             offset,
             kind,
-            attr=__paal_dataclass__init__default__attr__,
-            cls=__paal_dataclass__init__default__cls__,
+            attr=__dc_gen__init__default__attr__,
+            cls=__dc_gen__init__default__cls__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.offset = offset
             self.kind = kind
             self.attr = attr
             self.cls = cls
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -7982,7 +7982,7 @@ def _process_dataclass__2fbf67d7e430f98aef8a2758a69e4cf49ea6bccb():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -7998,13 +7998,13 @@ def _process_dataclass__2fbf67d7e430f98aef8a2758a69e4cf49ea6bccb():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='e58c1593dab9f5e1c2b96e5b25a9c93aa617f4f8',
+    installer_sha1='fe7636cdaf0c194aa0d4337c524b63c4800704d3',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8028,43 +8028,43 @@ def _process_dataclass__2fbf67d7e430f98aef8a2758a69e4cf49ea6bccb():
         ('paal.hir.ir.ops', 'LoadStack'),
     ),
 )
-def _process_dataclass__e58c1593dab9f5e1c2b96e5b25a9c93aa617f4f8():
+def _process_dataclass__fe7636cdaf0c194aa0d4337c524b63c4800704d3():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__non_null__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__non_null__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             depth,
-            non_null=__paal_dataclass__init__default__non_null__,
+            non_null=__dc_gen__init__default__non_null__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.depth = depth
             self.non_null = non_null
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -8082,7 +8082,7 @@ def _process_dataclass__e58c1593dab9f5e1c2b96e5b25a9c93aa617f4f8():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -8096,13 +8096,13 @@ def _process_dataclass__e58c1593dab9f5e1c2b96e5b25a9c93aa617f4f8():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='f3d26cc3c879ff3e36eba5f3ecf598227a61d698',
+    installer_sha1='02ca012d0bf5e80e459ac20a56f336d532875788',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8127,43 +8127,43 @@ def _process_dataclass__e58c1593dab9f5e1c2b96e5b25a9c93aa617f4f8():
         ('paal.hir.ir.ops', 'TupleItem'),
     ),
 )
-def _process_dataclass__f3d26cc3c879ff3e36eba5f3ecf598227a61d698():
+def _process_dataclass__02ca012d0bf5e80e459ac20a56f336d532875788():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__borrowed__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__borrowed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             index,
-            borrowed=__paal_dataclass__init__default__borrowed__,
+            borrowed=__dc_gen__init__default__borrowed__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.index = index
             self.borrowed = borrowed
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -8181,7 +8181,7 @@ def _process_dataclass__f3d26cc3c879ff3e36eba5f3ecf598227a61d698():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -8195,13 +8195,13 @@ def _process_dataclass__f3d26cc3c879ff3e36eba5f3ecf598227a61d698():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='2a423e1212565db3b337e0972637bd6cd76b2a20',
+    installer_sha1='59c94bafdb625b0dd37b738d73d7998b428a0df7',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8224,41 +8224,41 @@ def _process_dataclass__f3d26cc3c879ff3e36eba5f3ecf598227a61d698():
         ('paal.hir.ir.ops', 'LoadTypeName'),
     ),
 )
-def _process_dataclass__2a423e1212565db3b337e0972637bd6cd76b2a20():
+def _process_dataclass__59c94bafdb625b0dd37b738d73d7998b428a0df7():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__qualname__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__qualname__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            qualname=__paal_dataclass__init__default__qualname__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            qualname=__dc_gen__init__default__qualname__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.qualname = qualname
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -8275,7 +8275,7 @@ def _process_dataclass__2a423e1212565db3b337e0972637bd6cd76b2a20():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -8288,13 +8288,13 @@ def _process_dataclass__2a423e1212565db3b337e0972637bd6cd76b2a20():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='a0b19aad32f64136a36ffc6cc2f8de7bbee663d1',
+    installer_sha1='814ddb2b4cc9a4cd5cf9aa11f2398b3e5c993115',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8317,40 +8317,40 @@ def _process_dataclass__2a423e1212565db3b337e0972637bd6cd76b2a20():
         ('paal.hir.ir.ops', 'MakeBoundMethod'),
     ),
 )
-def _process_dataclass__a0b19aad32f64136a36ffc6cc2f8de7bbee663d1():
+def _process_dataclass__814ddb2b4cc9a4cd5cf9aa11f2398b3e5c993115():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             func,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.func = func
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -8367,7 +8367,7 @@ def _process_dataclass__a0b19aad32f64136a36ffc6cc2f8de7bbee663d1():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -8380,13 +8380,13 @@ def _process_dataclass__a0b19aad32f64136a36ffc6cc2f8de7bbee663d1():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='136a59911db27aee278491629cfd4bd76cbf2859',
+    installer_sha1='51f4d82f60abcf279005a807f3b7370fbb7110de',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8412,48 +8412,48 @@ def _process_dataclass__a0b19aad32f64136a36ffc6cc2f8de7bbee663d1():
         ('paal.hir.ir.ops', 'MakeContainer'),
     ),
 )
-def _process_dataclass__136a59911db27aee278491629cfd4bd76cbf2859():
+def _process_dataclass__51f4d82f60abcf279005a807f3b7370fbb7110de():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__gives_up__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__observed__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__gives_up__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
             shim,
-            gives_up=__paal_dataclass__init__default__gives_up__,
-            observed=__paal_dataclass__init__default__observed__,
+            gives_up=__dc_gen__init__default__gives_up__,
+            observed=__dc_gen__init__default__observed__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.shim = shim
             self.gives_up = gives_up
             self.observed = observed
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -8473,7 +8473,7 @@ def _process_dataclass__136a59911db27aee278491629cfd4bd76cbf2859():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -8489,13 +8489,13 @@ def _process_dataclass__136a59911db27aee278491629cfd4bd76cbf2859():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='244157c90e326faa41e674c4f14b03025071a803',
+    installer_sha1='7efbcf00914884e8f4b8b3420e3b47e4d694933e',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8519,44 +8519,44 @@ def _process_dataclass__136a59911db27aee278491629cfd4bd76cbf2859():
         ('paal.hir.ir.ops', 'MakeGen1'),
     ),
 )
-def _process_dataclass__244157c90e326faa41e674c4f14b03025071a803():
+def _process_dataclass__7efbcf00914884e8f4b8b3420e3b47e4d694933e():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__func__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__state_addr__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__func__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__state_addr__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            func=__paal_dataclass__init__default__func__,
-            state_addr=__paal_dataclass__init__default__state_addr__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            func=__dc_gen__init__default__func__,
+            state_addr=__dc_gen__init__default__state_addr__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.func = func
             self.state_addr = state_addr
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -8574,7 +8574,7 @@ def _process_dataclass__244157c90e326faa41e674c4f14b03025071a803():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -8588,13 +8588,13 @@ def _process_dataclass__244157c90e326faa41e674c4f14b03025071a803():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='c19ba49c5203851aa522ddfc6cb186e7eedc0edd',
+    installer_sha1='be9ac417c23aca82eb5ee519149d75bb4e990781',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8618,44 +8618,44 @@ def _process_dataclass__244157c90e326faa41e674c4f14b03025071a803():
         ('paal.hir.ir.ops', 'PolyEq'),
     ),
 )
-def _process_dataclass__c19ba49c5203851aa522ddfc6cb186e7eedc0edd():
+def _process_dataclass__be9ac417c23aca82eb5ee519149d75bb4e990781():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__mode__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__negate__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__mode__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__negate__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            mode=__paal_dataclass__init__default__mode__,
-            negate=__paal_dataclass__init__default__negate__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            mode=__dc_gen__init__default__mode__,
+            negate=__dc_gen__init__default__negate__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.mode = mode
             self.negate = negate
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -8673,7 +8673,7 @@ def _process_dataclass__c19ba49c5203851aa522ddfc6cb186e7eedc0edd():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -8687,13 +8687,13 @@ def _process_dataclass__c19ba49c5203851aa522ddfc6cb186e7eedc0edd():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='ac87e2f9c0f383948ff5890d1d9ba4a0d147b949',
+    installer_sha1='1f3f3a182fbcb2762c0b1a3905603fade41b0bbe',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8719,47 +8719,47 @@ def _process_dataclass__c19ba49c5203851aa522ddfc6cb186e7eedc0edd():
         ('paal.hir.ir.ops', 'ReadGlobal'),
     ),
 )
-def _process_dataclass__ac87e2f9c0f383948ff5890d1d9ba4a0d147b949():
+def _process_dataclass__1f3f3a182fbcb2762c0b1a3905603fade41b0bbe():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__own__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__own__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             global_name,
             globals,
             builtins,
-            own=__paal_dataclass__init__default__own__,
+            own=__dc_gen__init__default__own__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.global_name = global_name
             self.globals = globals
             self.builtins = builtins
             self.own = own
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -8779,7 +8779,7 @@ def _process_dataclass__ac87e2f9c0f383948ff5890d1d9ba4a0d147b949():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -8795,13 +8795,13 @@ def _process_dataclass__ac87e2f9c0f383948ff5890d1d9ba4a0d147b949():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='520e9bb59d1061822574f794a9d2675fe3fe3799',
+    installer_sha1='f426847b1d9a8325007040b5a490ebfc1cfd22d4',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8826,46 +8826,46 @@ def _process_dataclass__ac87e2f9c0f383948ff5890d1d9ba4a0d147b949():
         ('paal.hir.ir.ops', 'Release'),
     ),
 )
-def _process_dataclass__520e9bb59d1061822574f794a9d2675fe3fe3799():
+def _process_dataclass__f426847b1d9a8325007040b5a490ebfc1cfd22d4():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__observed__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__quiet__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__quiet__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             at,
-            observed=__paal_dataclass__init__default__observed__,
-            quiet=__paal_dataclass__init__default__quiet__,
+            observed=__dc_gen__init__default__observed__,
+            quiet=__dc_gen__init__default__quiet__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.at = at
             self.observed = observed
             self.quiet = quiet
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -8884,7 +8884,7 @@ def _process_dataclass__520e9bb59d1061822574f794a9d2675fe3fe3799():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -8899,13 +8899,13 @@ def _process_dataclass__520e9bb59d1061822574f794a9d2675fe3fe3799():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='4977e94c7eeebcc9f2b1434ed951fbd7472b7100',
+    installer_sha1='7a65a988d0d0babdc9fe322f7881c935f49433a0',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8929,43 +8929,43 @@ def _process_dataclass__520e9bb59d1061822574f794a9d2675fe3fe3799():
         ('paal.hir.ir.ops', 'Resumed'),
     ),
 )
-def _process_dataclass__4977e94c7eeebcc9f2b1434ed951fbd7472b7100():
+def _process_dataclass__7a65a988d0d0babdc9fe322f7881c935f49433a0():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__observed__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             depth,
-            observed=__paal_dataclass__init__default__observed__,
+            observed=__dc_gen__init__default__observed__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.depth = depth
             self.observed = observed
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -8983,7 +8983,7 @@ def _process_dataclass__4977e94c7eeebcc9f2b1434ed951fbd7472b7100():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -8997,13 +8997,13 @@ def _process_dataclass__4977e94c7eeebcc9f2b1434ed951fbd7472b7100():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='c52203e67d3e2965b36e56155c7f91c71740e5ad',
+    installer_sha1='66b9a6182971801cdaf337c0528a5a8bc489f2a3',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9027,41 +9027,41 @@ def _process_dataclass__4977e94c7eeebcc9f2b1434ed951fbd7472b7100():
         ('paal.hir.ir.ops', 'SetDiscard'),
     ),
 )
-def _process_dataclass__c52203e67d3e2965b36e56155c7f91c71740e5ad():
+def _process_dataclass__66b9a6182971801cdaf337c0528a5a8bc489f2a3():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__key_type__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__key_type__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            key_type=__paal_dataclass__init__default__key_type__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            key_type=__dc_gen__init__default__key_type__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.key_type = key_type
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -9078,7 +9078,7 @@ def _process_dataclass__c52203e67d3e2965b36e56155c7f91c71740e5ad():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -9091,13 +9091,13 @@ def _process_dataclass__c52203e67d3e2965b36e56155c7f91c71740e5ad():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='3b4cb01b64258f3eafcfb407b123fc49e450830f',
+    installer_sha1='adffcf01ca896943e784af24c5e299b5a7b9abb7',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9121,44 +9121,44 @@ def _process_dataclass__c52203e67d3e2965b36e56155c7f91c71740e5ad():
         ('paal.hir.ir.ops', 'SetFuncAttr'),
     ),
 )
-def _process_dataclass__3b4cb01b64258f3eafcfb407b123fc49e450830f():
+def _process_dataclass__adffcf01ca896943e784af24c5e299b5a7b9abb7():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__oparg__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__owned__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__oparg__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__owned__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            oparg=__paal_dataclass__init__default__oparg__,
-            owned=__paal_dataclass__init__default__owned__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            oparg=__dc_gen__init__default__oparg__,
+            owned=__dc_gen__init__default__owned__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.oparg = oparg
             self.owned = owned
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -9176,7 +9176,7 @@ def _process_dataclass__3b4cb01b64258f3eafcfb407b123fc49e450830f():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -9190,13 +9190,13 @@ def _process_dataclass__3b4cb01b64258f3eafcfb407b123fc49e450830f():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='a63169b66a8c8f8537977f31a7f23cb6ad352322',
+    installer_sha1='56f16b49f8df19eee2410c287b14018b94fd13c7',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9223,47 +9223,47 @@ def _process_dataclass__3b4cb01b64258f3eafcfb407b123fc49e450830f():
         ('paal.hir.ir.ops', 'StoreArrayInt'),
     ),
 )
-def _process_dataclass__a63169b66a8c8f8537977f31a7f23cb6ad352322():
+def _process_dataclass__56f16b49f8df19eee2410c287b14018b94fd13c7():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__cache_slot__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__check_type__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__field_off__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__default__fmt__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__owner_cls__ = __paal_dataclass__spec__.fields[17].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__val_fits__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__cache_slot__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__check_type__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__field_off__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__fmt__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__owner_cls__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__val_fits__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            fmt=__paal_dataclass__init__default__fmt__,
-            val_fits=__paal_dataclass__init__default__val_fits__,
-            check_type=__paal_dataclass__init__default__check_type__,
-            cache_slot=__paal_dataclass__init__default__cache_slot__,
-            field_off=__paal_dataclass__init__default__field_off__,
-            owner_cls=__paal_dataclass__init__default__owner_cls__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            fmt=__dc_gen__init__default__fmt__,
+            val_fits=__dc_gen__init__default__val_fits__,
+            check_type=__dc_gen__init__default__check_type__,
+            cache_slot=__dc_gen__init__default__cache_slot__,
+            field_off=__dc_gen__init__default__field_off__,
+            owner_cls=__dc_gen__init__default__owner_cls__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.fmt = fmt
             self.val_fits = val_fits
@@ -9272,7 +9272,7 @@ def _process_dataclass__a63169b66a8c8f8537977f31a7f23cb6ad352322():
             self.field_off = field_off
             self.owner_cls = owner_cls
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -9294,7 +9294,7 @@ def _process_dataclass__a63169b66a8c8f8537977f31a7f23cb6ad352322():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -9312,13 +9312,13 @@ def _process_dataclass__a63169b66a8c8f8537977f31a7f23cb6ad352322():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='96cc6c851a81520e9126a07d4630e6076caee0d0',
+    installer_sha1='c350ca2a1a80e5975e404dc3cb77b2390196609e',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9342,44 +9342,44 @@ def _process_dataclass__a63169b66a8c8f8537977f31a7f23cb6ad352322():
         ('paal.hir.ir.ops', 'StoreDictItem'),
     ),
 )
-def _process_dataclass__96cc6c851a81520e9126a07d4630e6076caee0d0():
+def _process_dataclass__c350ca2a1a80e5975e404dc3cb77b2390196609e():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__key_type__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__owned__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__key_type__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__owned__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            owned=__paal_dataclass__init__default__owned__,
-            key_type=__paal_dataclass__init__default__key_type__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            owned=__dc_gen__init__default__owned__,
+            key_type=__dc_gen__init__default__key_type__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.owned = owned
             self.key_type = key_type
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -9397,7 +9397,7 @@ def _process_dataclass__96cc6c851a81520e9126a07d4630e6076caee0d0():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -9411,13 +9411,13 @@ def _process_dataclass__96cc6c851a81520e9126a07d4630e6076caee0d0():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='f2974d05031240b1898d536ae2ba79c2b0106153',
+    installer_sha1='b782ffa0ddfd27ddee308abd718ba9287aa028a5',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9448,52 +9448,52 @@ def _process_dataclass__96cc6c851a81520e9126a07d4630e6076caee0d0():
         ('paal.hir.ir.ops', 'StoreField'),
     ),
 )
-def _process_dataclass__f2974d05031240b1898d536ae2ba79c2b0106153():
+def _process_dataclass__b782ffa0ddfd27ddee308abd718ba9287aa028a5():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__attr__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__cls__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__default__consumed__ = __paal_dataclass__spec__.fields[21].default
-        __paal_dataclass__init__default__fresh__ = __paal_dataclass__spec__.fields[19].default
-        __paal_dataclass__init__default__keeps__ = __paal_dataclass__spec__.fields[18].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__owned__ = __paal_dataclass__spec__.fields[20].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__slot__ = __paal_dataclass__spec__.fields[17].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__attr__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__cls__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__consumed__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__fresh__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__keeps__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__owned__ = __dc_gen__spec__.fields[20].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__slot__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             instr,
             version,
             offset,
-            attr=__paal_dataclass__init__default__attr__,
-            cls=__paal_dataclass__init__default__cls__,
-            slot=__paal_dataclass__init__default__slot__,
-            keeps=__paal_dataclass__init__default__keeps__,
-            fresh=__paal_dataclass__init__default__fresh__,
-            owned=__paal_dataclass__init__default__owned__,
-            consumed=__paal_dataclass__init__default__consumed__,
+            attr=__dc_gen__init__default__attr__,
+            cls=__dc_gen__init__default__cls__,
+            slot=__dc_gen__init__default__slot__,
+            keeps=__dc_gen__init__default__keeps__,
+            fresh=__dc_gen__init__default__fresh__,
+            owned=__dc_gen__init__default__owned__,
+            consumed=__dc_gen__init__default__consumed__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.instr = instr
             self.version = version
@@ -9506,7 +9506,7 @@ def _process_dataclass__f2974d05031240b1898d536ae2ba79c2b0106153():
             self.owned = owned
             self.consumed = consumed
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -9532,7 +9532,7 @@ def _process_dataclass__f2974d05031240b1898d536ae2ba79c2b0106153():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -9554,13 +9554,13 @@ def _process_dataclass__f2974d05031240b1898d536ae2ba79c2b0106153():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='2e252dcc35b7e47034b4953a70d04ce8c1ba9f90',
+    installer_sha1='9014c50a3bf87baa946093ccf775fc4bf9deebb9',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9587,45 +9587,45 @@ def _process_dataclass__f2974d05031240b1898d536ae2ba79c2b0106153():
         ('paal.hir.ir.ops', 'StoreMember'),
     ),
 )
-def _process_dataclass__2e252dcc35b7e47034b4953a70d04ce8c1ba9f90():
+def _process_dataclass__9014c50a3bf87baa946093ccf775fc4bf9deebb9():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__attr__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__checked__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__cls__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__via_object_setattr__ = __paal_dataclass__spec__.fields[17].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__attr__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__checked__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__cls__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__via_object_setattr__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             offset,
             kind,
-            attr=__paal_dataclass__init__default__attr__,
-            checked=__paal_dataclass__init__default__checked__,
-            cls=__paal_dataclass__init__default__cls__,
-            via_object_setattr=__paal_dataclass__init__default__via_object_setattr__,
+            attr=__dc_gen__init__default__attr__,
+            checked=__dc_gen__init__default__checked__,
+            cls=__dc_gen__init__default__cls__,
+            via_object_setattr=__dc_gen__init__default__via_object_setattr__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.offset = offset
             self.kind = kind
@@ -9634,7 +9634,7 @@ def _process_dataclass__2e252dcc35b7e47034b4953a70d04ce8c1ba9f90():
             self.cls = cls
             self.via_object_setattr = via_object_setattr
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -9656,7 +9656,7 @@ def _process_dataclass__2e252dcc35b7e47034b4953a70d04ce8c1ba9f90():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -9674,13 +9674,13 @@ def _process_dataclass__2e252dcc35b7e47034b4953a70d04ce8c1ba9f90():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='7f63ff8c58691ee6af19f768761135316eabeb25',
+    installer_sha1='a1883af8eb121fc49ba808db296658ed39aecae1',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9705,46 +9705,46 @@ def _process_dataclass__2e252dcc35b7e47034b4953a70d04ce8c1ba9f90():
         ('paal.hir.ir.ops', 'StructCheckOffset'),
     ),
 )
-def _process_dataclass__7f63ff8c58691ee6af19f768761135316eabeb25():
+def _process_dataclass__a1883af8eb121fc49ba808db296658ed39aecae1():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__exact__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__non_neg__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__exact__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__non_neg__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             size,
-            exact=__paal_dataclass__init__default__exact__,
-            non_neg=__paal_dataclass__init__default__non_neg__,
+            exact=__dc_gen__init__default__exact__,
+            non_neg=__dc_gen__init__default__non_neg__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.size = size
             self.exact = exact
             self.non_neg = non_neg
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -9763,7 +9763,7 @@ def _process_dataclass__7f63ff8c58691ee6af19f768761135316eabeb25():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -9778,13 +9778,13 @@ def _process_dataclass__7f63ff8c58691ee6af19f768761135316eabeb25():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='e01c26faa8359594c71cd33fe647e95a309af2bb',
+    installer_sha1='84d5a7165b7d08ccbae137efc84ac92762f170ec',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9808,43 +9808,43 @@ def _process_dataclass__7f63ff8c58691ee6af19f768761135316eabeb25():
         ('paal.hir.ir.ops', 'StructPack'),
     ),
 )
-def _process_dataclass__e01c26faa8359594c71cd33fe647e95a309af2bb():
+def _process_dataclass__84d5a7165b7d08ccbae137efc84ac92762f170ec():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__checked_mask__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__checked_mask__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             plan,
-            checked_mask=__paal_dataclass__init__default__checked_mask__,
+            checked_mask=__dc_gen__init__default__checked_mask__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.plan = plan
             self.checked_mask = checked_mask
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -9862,7 +9862,7 @@ def _process_dataclass__e01c26faa8359594c71cd33fe647e95a309af2bb():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -9876,13 +9876,13 @@ def _process_dataclass__e01c26faa8359594c71cd33fe647e95a309af2bb():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='919c5ffde6cefe232d3416c4ee3df55e669716fc',
+    installer_sha1='0caf2fd5c5374f605e6a372444d7257373b4a8a5',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9907,46 +9907,46 @@ def _process_dataclass__e01c26faa8359594c71cd33fe647e95a309af2bb():
         ('paal.hir.ir.ops', 'StructPackInto'),
     ),
 )
-def _process_dataclass__919c5ffde6cefe232d3416c4ee3df55e669716fc():
+def _process_dataclass__0caf2fd5c5374f605e6a372444d7257373b4a8a5():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__checked_mask__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__non_neg__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__checked_mask__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__non_neg__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             plan,
-            checked_mask=__paal_dataclass__init__default__checked_mask__,
-            non_neg=__paal_dataclass__init__default__non_neg__,
+            checked_mask=__dc_gen__init__default__checked_mask__,
+            non_neg=__dc_gen__init__default__non_neg__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.plan = plan
             self.checked_mask = checked_mask
             self.non_neg = non_neg
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -9965,7 +9965,7 @@ def _process_dataclass__919c5ffde6cefe232d3416c4ee3df55e669716fc():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -9980,13 +9980,13 @@ def _process_dataclass__919c5ffde6cefe232d3416c4ee3df55e669716fc():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='aaefa9c587d8dcc50436517c5e14f618a1b2e9bf',
+    installer_sha1='0d9ad3e7eecf3abce7e4589a360d58c868f455fe',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -10013,44 +10013,44 @@ def _process_dataclass__919c5ffde6cefe232d3416c4ee3df55e669716fc():
         ('paal.hir.ir.ops', 'StructUnpackByteArray'),
     ),
 )
-def _process_dataclass__aaefa9c587d8dcc50436517c5e14f618a1b2e9bf():
+def _process_dataclass__0d9ad3e7eecf3abce7e4589a360d58c868f455fe():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__big_endian__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__exact__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__default__non_neg__ = __paal_dataclass__spec__.fields[17].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__big_endian__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__exact__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__non_neg__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             total_size,
             offset,
             kind,
-            big_endian=__paal_dataclass__init__default__big_endian__,
-            exact=__paal_dataclass__init__default__exact__,
-            non_neg=__paal_dataclass__init__default__non_neg__,
+            big_endian=__dc_gen__init__default__big_endian__,
+            exact=__dc_gen__init__default__exact__,
+            non_neg=__dc_gen__init__default__non_neg__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.total_size = total_size
             self.offset = offset
@@ -10059,7 +10059,7 @@ def _process_dataclass__aaefa9c587d8dcc50436517c5e14f618a1b2e9bf():
             self.exact = exact
             self.non_neg = non_neg
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -10081,7 +10081,7 @@ def _process_dataclass__aaefa9c587d8dcc50436517c5e14f618a1b2e9bf():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -10099,13 +10099,13 @@ def _process_dataclass__aaefa9c587d8dcc50436517c5e14f618a1b2e9bf():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='6fda829b976cc829ae3ecf099d04244823ca82ba',
+    installer_sha1='31bff897b87d06de9f63c405b058d35755ca523d',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -10130,45 +10130,45 @@ def _process_dataclass__aaefa9c587d8dcc50436517c5e14f618a1b2e9bf():
         ('paal.hir.ir.ops', 'StructUnpackBytes'),
     ),
 )
-def _process_dataclass__6fda829b976cc829ae3ecf099d04244823ca82ba():
+def _process_dataclass__31bff897b87d06de9f63c405b058d35755ca523d():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__big_endian__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__big_endian__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             offset,
             kind,
-            big_endian=__paal_dataclass__init__default__big_endian__,
+            big_endian=__dc_gen__init__default__big_endian__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.offset = offset
             self.kind = kind
             self.big_endian = big_endian
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -10187,7 +10187,7 @@ def _process_dataclass__6fda829b976cc829ae3ecf099d04244823ca82ba():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -10202,13 +10202,13 @@ def _process_dataclass__6fda829b976cc829ae3ecf099d04244823ca82ba():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='0bf503dcdb350bdea80572b979bfd5f839bcc9f5',
+    installer_sha1='814ece20f90f703cebe49e20c28fdbd34e7b9d09',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -10233,46 +10233,46 @@ def _process_dataclass__6fda829b976cc829ae3ecf099d04244823ca82ba():
         ('paal.hir.ir.ops', 'TupleCompare'),
     ),
 )
-def _process_dataclass__0bf503dcdb350bdea80572b979bfd5f839bcc9f5():
+def _process_dataclass__814ece20f90f703cebe49e20c28fdbd34e7b9d09():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__left_n__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__right_n__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__left_n__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__right_n__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
             op,
-            left_n=__paal_dataclass__init__default__left_n__,
-            right_n=__paal_dataclass__init__default__right_n__,
+            left_n=__dc_gen__init__default__left_n__,
+            right_n=__dc_gen__init__default__right_n__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.op = op
             self.left_n = left_n
             self.right_n = right_n
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -10291,7 +10291,7 @@ def _process_dataclass__0bf503dcdb350bdea80572b979bfd5f839bcc9f5():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -10306,13 +10306,13 @@ def _process_dataclass__0bf503dcdb350bdea80572b979bfd5f839bcc9f5():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='a9e3de8b03bde8516039d7b295a6318fd8038797',
+    installer_sha1='cdb9f13add1e887b5cef1ac13b372076c7376901',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -10335,41 +10335,41 @@ def _process_dataclass__0bf503dcdb350bdea80572b979bfd5f839bcc9f5():
         ('paal.hir.ir.ops', 'TupleSplice'),
     ),
 )
-def _process_dataclass__a9e3de8b03bde8516039d7b295a6318fd8038797():
+def _process_dataclass__cdb9f13add1e887b5cef1ac13b372076c7376901():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__kinds__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__kinds__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            kinds=__paal_dataclass__init__default__kinds__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            kinds=__dc_gen__init__default__kinds__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.kinds = kinds
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -10386,7 +10386,7 @@ def _process_dataclass__a9e3de8b03bde8516039d7b295a6318fd8038797():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -10399,13 +10399,13 @@ def _process_dataclass__a9e3de8b03bde8516039d7b295a6318fd8038797():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='d9ada87299d1022a3f1a09425bfa2b836ea2cc6f',
+    installer_sha1='9b9726ec60808de49b8b1c2159a18150202b0c0e',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -10429,41 +10429,41 @@ def _process_dataclass__a9e3de8b03bde8516039d7b295a6318fd8038797():
         ('paal.hir.ir.ops', 'UnboxInt'),
     ),
 )
-def _process_dataclass__d9ada87299d1022a3f1a09425bfa2b836ea2cc6f():
+def _process_dataclass__9b9726ec60808de49b8b1c2159a18150202b0c0e():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__maybe_null__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__maybe_null__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            maybe_null=__paal_dataclass__init__default__maybe_null__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            maybe_null=__dc_gen__init__default__maybe_null__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.maybe_null = maybe_null
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -10480,7 +10480,7 @@ def _process_dataclass__d9ada87299d1022a3f1a09425bfa2b836ea2cc6f():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -10493,13 +10493,13 @@ def _process_dataclass__d9ada87299d1022a3f1a09425bfa2b836ea2cc6f():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='b4b854b1e14192d8a69e9d570bf802db0b662537',
+    installer_sha1='162675f94185c7ec6a6b4dd965885f6850ef3e41',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -10522,41 +10522,41 @@ def _process_dataclass__d9ada87299d1022a3f1a09425bfa2b836ea2cc6f():
         ('paal.hir.ir.ops', 'UnboxIntIndex'),
     ),
 )
-def _process_dataclass__b4b854b1e14192d8a69e9d570bf802db0b662537():
+def _process_dataclass__162675f94185c7ec6a6b4dd965885f6850ef3e41():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__cls__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__cls__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            cls=__paal_dataclass__init__default__cls__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            cls=__dc_gen__init__default__cls__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.cls = cls
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -10573,7 +10573,7 @@ def _process_dataclass__b4b854b1e14192d8a69e9d570bf802db0b662537():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -10586,13 +10586,13 @@ def _process_dataclass__b4b854b1e14192d8a69e9d570bf802db0b662537():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='b01296a132da4ee5f34962ead9915e3c57e7a660',
+    installer_sha1='2cb8cd7963bc3608e6b36bc6ab8a14ca9831e7ce',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -10615,41 +10615,41 @@ def _process_dataclass__b4b854b1e14192d8a69e9d570bf802db0b662537():
         ('paal.hir.ir.ops', 'VirtualBoundMethod'),
     ),
 )
-def _process_dataclass__b01296a132da4ee5f34962ead9915e3c57e7a660():
+def _process_dataclass__2cb8cd7963bc3608e6b36bc6ab8a14ca9831e7ce():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__obj_owned__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__obj_owned__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            obj_owned=__paal_dataclass__init__default__obj_owned__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            obj_owned=__dc_gen__init__default__obj_owned__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.obj_owned = obj_owned
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -10666,7 +10666,7 @@ def _process_dataclass__b01296a132da4ee5f34962ead9915e3c57e7a660():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -10679,13 +10679,13 @@ def _process_dataclass__b01296a132da4ee5f34962ead9915e3c57e7a660():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='1f93cca2e197b14b9e2d3370be675097f1b06e3a',
+    installer_sha1='f3ef47254e1502c5616b3c4c2ef9329492209c12',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -10709,41 +10709,41 @@ def _process_dataclass__b01296a132da4ee5f34962ead9915e3c57e7a660():
         ('paal.hir.ir.ops', 'VirtualList'),
     ),
 )
-def _process_dataclass__1f93cca2e197b14b9e2d3370be675097f1b06e3a():
+def _process_dataclass__f3ef47254e1502c5616b3c4c2ef9329492209c12():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__nullable__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__nullable__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            nullable=__paal_dataclass__init__default__nullable__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            nullable=__dc_gen__init__default__nullable__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.nullable = nullable
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -10760,7 +10760,7 @@ def _process_dataclass__1f93cca2e197b14b9e2d3370be675097f1b06e3a():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -10773,13 +10773,13 @@ def _process_dataclass__1f93cca2e197b14b9e2d3370be675097f1b06e3a():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='f79529068e4c1e27f52a8d7ccb16d158b1df883a',
+    installer_sha1='fc2126e45a9cd90383b476ccc1dbbc506ee124ac',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -10803,44 +10803,44 @@ def _process_dataclass__1f93cca2e197b14b9e2d3370be675097f1b06e3a():
         ('paal.hir.ir.ops', 'VirtualDictIter'),
     ),
 )
-def _process_dataclass__f79529068e4c1e27f52a8d7ccb16d158b1df883a():
+def _process_dataclass__fc2126e45a9cd90383b476ccc1dbbc506ee124ac():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__frozen__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__mode__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__frozen__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__mode__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            mode=__paal_dataclass__init__default__mode__,
-            frozen=__paal_dataclass__init__default__frozen__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            mode=__dc_gen__init__default__mode__,
+            frozen=__dc_gen__init__default__frozen__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.mode = mode
             self.frozen = frozen
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -10858,7 +10858,7 @@ def _process_dataclass__f79529068e4c1e27f52a8d7ccb16d158b1df883a():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -10872,13 +10872,13 @@ def _process_dataclass__f79529068e4c1e27f52a8d7ccb16d158b1df883a():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='fc398423121e05d7cb00dd388c0a583bf5f8e1e0',
+    installer_sha1='764c327dfaf852ca5b8f00bd5b41fa690b16963c',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -10904,50 +10904,50 @@ def _process_dataclass__f79529068e4c1e27f52a8d7ccb16d158b1df883a():
         ('paal.hir.ir.ops', 'VirtualRecord'),
     ),
 )
-def _process_dataclass__fc398423121e05d7cb00dd388c0a583bf5f8e1e0():
+def _process_dataclass__764c327dfaf852ca5b8f00bd5b41fa690b16963c():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__alloc_stores__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__ctor__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__nullable__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__owned_mask__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__alloc_stores__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__ctor__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__nullable__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__owned_mask__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            ctor=__paal_dataclass__init__default__ctor__,
-            alloc_stores=__paal_dataclass__init__default__alloc_stores__,
-            owned_mask=__paal_dataclass__init__default__owned_mask__,
-            nullable=__paal_dataclass__init__default__nullable__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            ctor=__dc_gen__init__default__ctor__,
+            alloc_stores=__dc_gen__init__default__alloc_stores__,
+            owned_mask=__dc_gen__init__default__owned_mask__,
+            nullable=__dc_gen__init__default__nullable__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.ctor = ctor
             self.alloc_stores = alloc_stores
             self.owned_mask = owned_mask
             self.nullable = nullable
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -10967,7 +10967,7 @@ def _process_dataclass__fc398423121e05d7cb00dd388c0a583bf5f8e1e0():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -10983,13 +10983,13 @@ def _process_dataclass__fc398423121e05d7cb00dd388c0a583bf5f8e1e0():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='3fe9a8cd581852433eac79ef44776af736e5a374',
+    installer_sha1='4b8ab35a55b9609db3edb7050d789b53f9e73468',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -11015,45 +11015,45 @@ def _process_dataclass__fc398423121e05d7cb00dd388c0a583bf5f8e1e0():
         ('paal.hir.ir.ops', 'VirtualSeqIter'),
     ),
 )
-def _process_dataclass__3fe9a8cd581852433eac79ef44776af736e5a374():
+def _process_dataclass__4b8ab35a55b9609db3edb7050d789b53f9e73468():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__kind__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__none_mask__ = __paal_dataclass__spec__.fields[15].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__reverse__ = __paal_dataclass__spec__.fields[13].default
-        __paal_dataclass__init__default__sliced__ = __paal_dataclass__spec__.fields[14].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__default__unboxed_int__ = __paal_dataclass__spec__.fields[16].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__kind__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__none_mask__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__reverse__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__sliced__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__unboxed_int__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            kind=__paal_dataclass__init__default__kind__,
-            reverse=__paal_dataclass__init__default__reverse__,
-            sliced=__paal_dataclass__init__default__sliced__,
-            none_mask=__paal_dataclass__init__default__none_mask__,
-            unboxed_int=__paal_dataclass__init__default__unboxed_int__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            kind=__dc_gen__init__default__kind__,
+            reverse=__dc_gen__init__default__reverse__,
+            sliced=__dc_gen__init__default__sliced__,
+            none_mask=__dc_gen__init__default__none_mask__,
+            unboxed_int=__dc_gen__init__default__unboxed_int__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.kind = kind
             self.reverse = reverse
@@ -11061,7 +11061,7 @@ def _process_dataclass__3fe9a8cd581852433eac79ef44776af736e5a374():
             self.none_mask = none_mask
             self.unboxed_int = unboxed_int
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -11082,7 +11082,7 @@ def _process_dataclass__3fe9a8cd581852433eac79ef44776af736e5a374():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -11099,13 +11099,13 @@ def _process_dataclass__3fe9a8cd581852433eac79ef44776af736e5a374():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='94bc1d03bac9cae178808a9250a6e4c3db4c8d29',
+    installer_sha1='755d0b3e14efcbeefb02828b2eb8d5a0e3c73516',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -11128,41 +11128,41 @@ def _process_dataclass__3fe9a8cd581852433eac79ef44776af736e5a374():
         ('paal.hir.ir.ops', 'VirtualSetIter'),
     ),
 )
-def _process_dataclass__94bc1d03bac9cae178808a9250a6e4c3db4c8d29():
+def _process_dataclass__755d0b3e14efcbeefb02828b2eb8d5a0e3c73516():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__frozen__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__frozen__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            frozen=__paal_dataclass__init__default__frozen__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            frozen=__dc_gen__init__default__frozen__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.frozen = frozen
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -11179,7 +11179,7 @@ def _process_dataclass__94bc1d03bac9cae178808a9250a6e4c3db4c8d29():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -11192,13 +11192,13 @@ def _process_dataclass__94bc1d03bac9cae178808a9250a6e4c3db4c8d29():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='8359b2c8bd2419474eb1354671ce7a4e0c1a6bc8',
+    installer_sha1='eb78f2144b97011f3e15083f100086dded996f6a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -11221,41 +11221,41 @@ def _process_dataclass__94bc1d03bac9cae178808a9250a6e4c3db4c8d29():
         ('paal.hir.ir.ops', 'VirtualTupleIter'),
     ),
 )
-def _process_dataclass__8359b2c8bd2419474eb1354671ce7a4e0c1a6bc8():
+def _process_dataclass__eb78f2144b97011f3e15083f100086dded996f6a():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__reverse__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__state__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__args__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__reverse__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            args=__paal_dataclass__HAS_DEFAULT_FACTORY__,
-            state=__paal_dataclass__init__default__state__,
-            reverse=__paal_dataclass__init__default__reverse__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            reverse=__dc_gen__init__default__reverse__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.args = __paal_dataclass__init__factory__args__() if args is __paal_dataclass__HAS_DEFAULT_FACTORY__ else args
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
             self.state = state
             self.reverse = reverse
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -11272,7 +11272,7 @@ def _process_dataclass__8359b2c8bd2419474eb1354671ce7a4e0c1a6bc8():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -11285,13 +11285,13 @@ def _process_dataclass__8359b2c8bd2419474eb1354671ce7a4e0c1a6bc8():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='d209368cb58d18fe81e85349a7e02eca3d435743',
+    installer_sha1='77b547cf8b99714d405599568999adb19a914b8e',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, True, 'auto', False, False, False"
@@ -11314,25 +11314,25 @@ def _process_dataclass__8359b2c8bd2419474eb1354671ce7a4e0c1a6bc8():
         ('paal.hir.ir.states', 'CalleeFrame'),
     ),
 )
-def _process_dataclass__d209368cb58d18fe81e85349a7e02eca3d435743():
+def _process_dataclass__77b547cf8b99714d405599568999adb19a914b8e():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__ctor_inst__ = __paal_dataclass__spec__.fields[11].default
-        __paal_dataclass__init__default__discard_result__ = __paal_dataclass__spec__.fields[12].default
-        __paal_dataclass__init__default__done__ = __paal_dataclass__spec__.fields[5].default
-        __paal_dataclass__init__default__next_offset__ = __paal_dataclass__spec__.fields[9].default
-        __paal_dataclass__init__default__parent__ = __paal_dataclass__spec__.fields[8].default
-        __paal_dataclass__init__default__push_null__ = __paal_dataclass__spec__.fields[10].default
-        __paal_dataclass__init__default__quiet__ = __paal_dataclass__spec__.fields[7].default
-        __paal_dataclass__init__default__window__ = __paal_dataclass__spec__.fields[6].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__ctor_inst__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__discard_result__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__done__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__next_offset__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__parent__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__push_null__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__init__default__quiet__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__window__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -11358,30 +11358,30 @@ def _process_dataclass__d209368cb58d18fe81e85349a7e02eca3d435743():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('func', 'instr', 'locals', 'stack', 'resumed', 'done', 'window', 'quiet', 'parent', 'next_offset', 'push_null', 'ctor_inst', 'discard_result'))
+        __dc_gen__frozen_field_names__ = frozenset(('func', 'instr', 'locals', 'stack', 'resumed', 'done', 'window', 'quiet', 'parent', 'next_offset', 'push_null', 'ctor_inst', 'discard_result'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __hash__(self):
             return hash((
@@ -11400,7 +11400,7 @@ def _process_dataclass__d209368cb58d18fe81e85349a7e02eca3d435743():
                 self.discard_result,
             ))
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
 
         def __init__(
             self,
@@ -11409,30 +11409,30 @@ def _process_dataclass__d209368cb58d18fe81e85349a7e02eca3d435743():
             locals,
             stack,
             resumed,
-            done=__paal_dataclass__init__default__done__,
-            window=__paal_dataclass__init__default__window__,
-            quiet=__paal_dataclass__init__default__quiet__,
-            parent=__paal_dataclass__init__default__parent__,
-            next_offset=__paal_dataclass__init__default__next_offset__,
-            push_null=__paal_dataclass__init__default__push_null__,
-            ctor_inst=__paal_dataclass__init__default__ctor_inst__,
-            discard_result=__paal_dataclass__init__default__discard_result__,
+            done=__dc_gen__init__default__done__,
+            window=__dc_gen__init__default__window__,
+            quiet=__dc_gen__init__default__quiet__,
+            parent=__dc_gen__init__default__parent__,
+            next_offset=__dc_gen__init__default__next_offset__,
+            push_null=__dc_gen__init__default__push_null__,
+            ctor_inst=__dc_gen__init__default__ctor_inst__,
+            discard_result=__dc_gen__init__default__discard_result__,
         ):
-            __paal_dataclass__object_setattr__(self, 'func', func)
-            __paal_dataclass__object_setattr__(self, 'instr', instr)
-            __paal_dataclass__object_setattr__(self, 'locals', locals)
-            __paal_dataclass__object_setattr__(self, 'stack', stack)
-            __paal_dataclass__object_setattr__(self, 'resumed', resumed)
-            __paal_dataclass__object_setattr__(self, 'done', done)
-            __paal_dataclass__object_setattr__(self, 'window', window)
-            __paal_dataclass__object_setattr__(self, 'quiet', quiet)
-            __paal_dataclass__object_setattr__(self, 'parent', parent)
-            __paal_dataclass__object_setattr__(self, 'next_offset', next_offset)
-            __paal_dataclass__object_setattr__(self, 'push_null', push_null)
-            __paal_dataclass__object_setattr__(self, 'ctor_inst', ctor_inst)
-            __paal_dataclass__object_setattr__(self, 'discard_result', discard_result)
+            __dc_gen__object_setattr__(self, 'func', func)
+            __dc_gen__object_setattr__(self, 'instr', instr)
+            __dc_gen__object_setattr__(self, 'locals', locals)
+            __dc_gen__object_setattr__(self, 'stack', stack)
+            __dc_gen__object_setattr__(self, 'resumed', resumed)
+            __dc_gen__object_setattr__(self, 'done', done)
+            __dc_gen__object_setattr__(self, 'window', window)
+            __dc_gen__object_setattr__(self, 'quiet', quiet)
+            __dc_gen__object_setattr__(self, 'parent', parent)
+            __dc_gen__object_setattr__(self, 'next_offset', next_offset)
+            __dc_gen__object_setattr__(self, 'push_null', push_null)
+            __dc_gen__object_setattr__(self, 'ctor_inst', ctor_inst)
+            __dc_gen__object_setattr__(self, 'discard_result', discard_result)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -11456,7 +11456,7 @@ def _process_dataclass__d209368cb58d18fe81e85349a7e02eca3d435743():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -11476,13 +11476,13 @@ def _process_dataclass__d209368cb58d18fe81e85349a7e02eca3d435743():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='db5b750b65000becf5e799ff99090d8a3dbb7fb1',
+    installer_sha1='376bc1dbc83eb84292b7e50aa6933ac25b0bc775',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, True, None, False, False, False, "
@@ -11499,22 +11499,22 @@ def _process_dataclass__d209368cb58d18fe81e85349a7e02eca3d435743():
         ('paal.hir.ir.states', 'FrameState'),
     ),
 )
-def _process_dataclass__db5b750b65000becf5e799ff99090d8a3dbb7fb1():
+def _process_dataclass__376bc1dbc83eb84292b7e50aa6933ac25b0bc775():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__callee__ = __paal_dataclass__spec__.fields[5].default
-        __paal_dataclass__init__default__drops__ = __paal_dataclass__spec__.fields[4].default
-        __paal_dataclass__init__default__live__ = __paal_dataclass__spec__.fields[3].default
-        __paal_dataclass__init__default__pending__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__stack__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__callee__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__drops__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__live__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__pending__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__stack__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -11533,30 +11533,30 @@ def _process_dataclass__db5b750b65000becf5e799ff99090d8a3dbb7fb1():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('instr', 'stack', 'pending', 'live', 'drops', 'callee'))
+        __dc_gen__frozen_field_names__ = frozenset(('instr', 'stack', 'pending', 'live', 'drops', 'callee'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __hash__(self):
             return hash((
@@ -11568,25 +11568,25 @@ def _process_dataclass__db5b750b65000becf5e799ff99090d8a3dbb7fb1():
                 self.callee,
             ))
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
 
         def __init__(
             self,
             instr,
-            stack=__paal_dataclass__init__default__stack__,
-            pending=__paal_dataclass__init__default__pending__,
-            live=__paal_dataclass__init__default__live__,
-            drops=__paal_dataclass__init__default__drops__,
-            callee=__paal_dataclass__init__default__callee__,
+            stack=__dc_gen__init__default__stack__,
+            pending=__dc_gen__init__default__pending__,
+            live=__dc_gen__init__default__live__,
+            drops=__dc_gen__init__default__drops__,
+            callee=__dc_gen__init__default__callee__,
         ):
-            __paal_dataclass__object_setattr__(self, 'instr', instr)
-            __paal_dataclass__object_setattr__(self, 'stack', stack)
-            __paal_dataclass__object_setattr__(self, 'pending', pending)
-            __paal_dataclass__object_setattr__(self, 'live', live)
-            __paal_dataclass__object_setattr__(self, 'drops', drops)
-            __paal_dataclass__object_setattr__(self, 'callee', callee)
+            __dc_gen__object_setattr__(self, 'instr', instr)
+            __dc_gen__object_setattr__(self, 'stack', stack)
+            __dc_gen__object_setattr__(self, 'pending', pending)
+            __dc_gen__object_setattr__(self, 'live', live)
+            __dc_gen__object_setattr__(self, 'drops', drops)
+            __dc_gen__object_setattr__(self, 'callee', callee)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -11603,7 +11603,7 @@ def _process_dataclass__db5b750b65000becf5e799ff99090d8a3dbb7fb1():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -11616,13 +11616,13 @@ def _process_dataclass__db5b750b65000becf5e799ff99090d8a3dbb7fb1():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='f7a110db372663ab89af99f139a92ec0c5b267b6',
+    installer_sha1='a1ebf9f173cc641272df651ce747b67ccffd411c',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, True, 'auto', False, False, False"
@@ -11637,20 +11637,20 @@ def _process_dataclass__db5b750b65000becf5e799ff99090d8a3dbb7fb1():
         ('paal.hir.ir.states', 'StackEntry'),
     ),
 )
-def _process_dataclass__f7a110db372663ab89af99f139a92ec0c5b267b6():
+def _process_dataclass__a1ebf9f173cc641272df651ce747b67ccffd411c():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__dup__ = __paal_dataclass__spec__.fields[3].default
-        __paal_dataclass__init__default__local__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__owned__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
-        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__dup__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__local__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__owned__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __eq__(
             self,
@@ -11667,30 +11667,30 @@ def _process_dataclass__f7a110db372663ab89af99f139a92ec0c5b267b6():
                 )
             return NotImplemented
 
-        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __paal_dataclass__frozen_field_names__ = frozenset(('value', 'owned', 'local', 'dup'))
+        __dc_gen__frozen_field_names__ = frozenset(('value', 'owned', 'local', 'dup'))
 
         def __setattr__(
             self,
             name,
             value,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
             super(__class__, self).__setattr__(name, value)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
 
         def __delattr__(
             self,
             name,
         ):
-            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
-                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
             super(__class__, self).__delattr__(name)
 
-        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
 
         def __hash__(self):
             return hash((
@@ -11700,21 +11700,21 @@ def _process_dataclass__f7a110db372663ab89af99f139a92ec0c5b267b6():
                 self.dup,
             ))
 
-        __paal_dataclass__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
 
         def __init__(
             self,
             value,
-            owned=__paal_dataclass__init__default__owned__,
-            local=__paal_dataclass__init__default__local__,
-            dup=__paal_dataclass__init__default__dup__,
+            owned=__dc_gen__init__default__owned__,
+            local=__dc_gen__init__default__local__,
+            dup=__dc_gen__init__default__dup__,
         ):
-            __paal_dataclass__object_setattr__(self, 'value', value)
-            __paal_dataclass__object_setattr__(self, 'owned', owned)
-            __paal_dataclass__object_setattr__(self, 'local', local)
-            __paal_dataclass__object_setattr__(self, 'dup', dup)
+            __dc_gen__object_setattr__(self, 'value', value)
+            __dc_gen__object_setattr__(self, 'owned', owned)
+            __dc_gen__object_setattr__(self, 'local', local)
+            __dc_gen__object_setattr__(self, 'dup', dup)
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -11729,7 +11729,7 @@ def _process_dataclass__f7a110db372663ab89af99f139a92ec0c5b267b6():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -11740,13 +11740,13 @@ def _process_dataclass__f7a110db372663ab89af99f139a92ec0c5b267b6():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='4a6e150ea3c4fea5e8ad41d6d5ba825070a00ed5',
+    installer_sha1='37101cad5ff6395313040623d8704c625ee96b74',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -11761,35 +11761,35 @@ def _process_dataclass__f7a110db372663ab89af99f139a92ec0c5b267b6():
         ('paal.hir.ir.values', 'Phi'),
     ),
 )
-def _process_dataclass__4a6e150ea3c4fea5e8ad41d6d5ba825070a00ed5():
+def _process_dataclass__37101cad5ff6395313040623d8704c625ee96b74():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__init__factory__incoming__ = __paal_dataclass__spec__.fields[3].default_factory
-        __paal_dataclass__HAS_DEFAULT_FACTORY__ = __paal_dataclass__globals__['__paal_dataclass__HAS_DEFAULT_FACTORY__']
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__incoming__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
-            incoming=__paal_dataclass__HAS_DEFAULT_FACTORY__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            incoming=__dc_gen__HAS_DEFAULT_FACTORY__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
-            self.incoming = __paal_dataclass__init__factory__incoming__() if incoming is __paal_dataclass__HAS_DEFAULT_FACTORY__ else incoming
+            self.incoming = __dc_gen__init__factory__incoming__() if incoming is __dc_gen__HAS_DEFAULT_FACTORY__ else incoming
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -11804,7 +11804,7 @@ def _process_dataclass__4a6e150ea3c4fea5e8ad41d6d5ba825070a00ed5():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -11815,13 +11815,13 @@ def _process_dataclass__4a6e150ea3c4fea5e8ad41d6d5ba825070a00ed5():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
 
 
 @_register(
-    installer_sha1='852f2213ab849fc21157447163f1f7af5da22677',
+    installer_sha1='34efbd3847ee95d9fa4c6b134ec0ba2918b7526a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, True, False, False, False"
@@ -11835,31 +11835,31 @@ def _process_dataclass__4a6e150ea3c4fea5e8ad41d6d5ba825070a00ed5():
         ('paal.hir.ir.values', 'Value'),
     ),
 )
-def _process_dataclass__852f2213ab849fc21157447163f1f7af5da22677():
+def _process_dataclass__34efbd3847ee95d9fa4c6b134ec0ba2918b7526a():
     def _process_dataclass(
         __class__,
-        __paal_dataclass__spec__,
-        __paal_dataclass__ctx__,
-        __paal_dataclass__globals__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
     ):
-        __paal_dataclass__init__default__number__ = __paal_dataclass__spec__.fields[2].default
-        __paal_dataclass__init__default__rep__ = __paal_dataclass__spec__.fields[0].default
-        __paal_dataclass__init__default__type__ = __paal_dataclass__spec__.fields[1].default
-        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
-        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
         def __init__(
             self,
             *,
-            rep=__paal_dataclass__init__default__rep__,
-            type=__paal_dataclass__init__default__type__,
-            number=__paal_dataclass__init__default__number__,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
         ):
             self.rep = rep
             self.type = type
             self.number = number
 
-        __paal_dataclass__set_cls_attr__(
+        __dc_gen__set_cls_attr__(
             __class__,
             '__init__',
             __init__,
@@ -11873,7 +11873,7 @@ def _process_dataclass__852f2213ab849fc21157447163f1f7af5da22677():
             return_type=None,
         )
 
-        @__paal_dataclass__recursive_repr__()
+        @__dc_gen__recursive_repr__()
         def __repr__(self):
             return (
                 f"{self.__class__.__qualname__}("
@@ -11883,6 +11883,6 @@ def _process_dataclass__852f2213ab849fc21157447163f1f7af5da22677():
                 ")"
             )
 
-        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass

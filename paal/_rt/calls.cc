@@ -1,4 +1,4 @@
-// Direct native call dispatch (paal_rt_call_py / paal_rt_call_kw_py / paal_rt_call_vec / paal_rt_call_ex),
+// Direct native call dispatch (paal_rt_call_py / paal_rt_call_kw_py / rt_call_vec / rt_call_ex),
 // fused `ctor(map(fn, seq))`, direct generator creation, and direct generator resume.
 
 #include "python.hh"
@@ -66,7 +66,7 @@ find_default_function_vectorcall()
         PyRef probe = PyRef::steal(PyObject_CallFunction(
             reinterpret_cast<PyObject *>(&PyType_Type),
              "s(O){sO}",
-            "_paal_call_probe",
+            "_rt_call_probe",
             &PyBaseObject_Type,
             "__call__", Py_None));
         if (!probe) {
@@ -972,7 +972,7 @@ call_py(
     Py_XDECREF(dunder_ref);
     return helpers_call_py(tstate, caller, window, oparg);
 }
-RT_HELPER("paal_call_py", call_py);
+RT_HELPER("rt_call_py", call_py);
 
 
 // Fast direct-entry CALL_KW on frame window [callable, self_or_null, args..., kwnames], consumed on entry.
@@ -1057,11 +1057,11 @@ call_kw_py(
     Py_XDECREF(dunder_ref);
     return helpers_call_kw_py(tstate, caller, window, oparg);
 }
-RT_HELPER("paal_call_kw_py", call_kw_py);
+RT_HELPER("rt_call_kw_py", call_kw_py);
 
 
 // Helper to invoke a callee's frameless register-passing entry (`fast_frameless_entry`) from C direct-call paths
-// (`paal_rt_call_vec` / `paal_rt_call_ex`) with exact positional arguments (`0..7`), zero `_PyInterpreterFrame`,
+// (`rt_call_vec` / `rt_call_ex`) with exact positional arguments (`0..7`), zero `_PyInterpreterFrame`,
 // and zero argument refcount churn (borrowed `self` + `items` remain alive in caller until return).
 __attribute__((always_inline)) static inline bool
 try_call_frameless(
@@ -1514,7 +1514,7 @@ call_vec(PyThreadState *tstate,
     Py_DECREF(strong_callable);
     return res;
 }
-RT_HELPER("paal_rt_call_vec", call_vec);
+RT_HELPER("rt_call_vec", call_vec);
 
 
 // Fast direct-entry CALL_FUNCTION_EX on lent frame window [func, self_or_null, callargs, kwargs_or_null].
@@ -1725,7 +1725,7 @@ call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
 
     return helpers_call_ex(tstate, caller, window);
 }
-RT_HELPER("paal_rt_call_ex", call_ex);
+RT_HELPER("rt_call_ex", call_ex);
 
 
 // === Fused `ctor(map(fn, seq))` & `functools.partial` offset discovery ===
@@ -2067,7 +2067,7 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
     }
     return PyObject_CallOneArg(ctor.get(), m.get());
 }
-RT_HELPER("paal_rt_call_map_ctor", call_map_ctor);
+RT_HELPER("rt_call_map_ctor", call_map_ctor);
 
 
 // === Direct generator resume (docs/72) ===

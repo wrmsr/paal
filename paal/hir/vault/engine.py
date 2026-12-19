@@ -28,7 +28,6 @@ import threading
 import time
 import types
 import typing as ta
-import weakref
 
 from ... import _rt
 from ... import engines as _paal_engines
@@ -38,11 +37,9 @@ from ...clean import clone_clean_metadata
 from ...clean import format_exc_clean
 from ...clean import is_scratch_thread
 from ...runtime import JitRuntime
-from ...symbols import SymbolTable
 from ...targets import get_native_target
 from ...utils import dataclasses as dc
 from ..lowering.entries import has_direct_entry
-from ..lowering.entries import stubs as entry_stubs
 from ..profiling.reading import RecordedProfile
 from ..profiling.store import ProfileStore
 from ..runtime.compiling import Inputs
@@ -50,11 +47,13 @@ from ..runtime.compiling import made_from
 from ..runtime.compiling import plan_sites
 from ..runtime.engine import HirEngine
 from ..runtime.engine import Plan
+from ..runtime.engine import _CleanCompileData
 from ..runtime.engine import _native_keepalive
 from ..runtime.tiers import BY_KIND
 from ..runtime.tiers import TIERS
 from .keys import code_digest
 from .keys import code_key_hex
+from .loader import LiveHelpersCache
 from .loader import LoadError
 from .loader import materialize_artifact
 from .reloc import UncacheableError
@@ -130,6 +129,34 @@ class CacheStats:
         }
 
 
+class _ScratchRelocData(ta.NamedTuple):
+    """Scratch-thread output from single-pass relocatable compilation."""
+
+    artifact: ta.Any
+    site_plans: ta.Any
+    callees: dict[types.CodeType, ProfileStore]
+    callee_big_ints: dict[types.CodeType, tuple[int, ...]]
+    callee_despecialized: dict[types.CodeType, tuple[int, ...]]
+    callee_managed_dict: dict[types.CodeType, tuple[int, ...]]
+    waited_for: set[types.CodeType]
+
+
+class _CleanRelocData(ta.NamedTuple):
+    """Clean-heap committed payload for single-pass relocatable compilation."""
+
+    mem: _rt.CodeMemory
+    md: dict[str, ta.Any]
+    site_plans: ta.Any
+    callees: ta.Mapping[types.CodeType, ProfileStore]
+    callee_big_ints: ta.Mapping[types.CodeType, tuple[int, ...]]
+    callee_despecialized: ta.Mapping[types.CodeType, tuple[int, ...]]
+    callee_managed_dict: ta.Mapping[types.CodeType, tuple[int, ...]]
+    waited_for: tuple[types.CodeType, ...]
+    elapsed: float
+    saved_ok: bool
+    save_dt: float
+
+
 class CachingHirEngine(HirEngine):
     """`HirEngine` with transparent local disk caching of settled optimizing compiles."""
 
@@ -138,6 +165,7 @@ class CachingHirEngine(HirEngine):
 
         self.config = config
         self.store = DiskCacheStore(config.cache_dir, epoch=config.epoch, compress=config.compress)
+        self.helpers_cache = LiveHelpersCache()
         self.stats = CacheStats()
         self._stats_lock = threading.Lock()
         self._attempted_keys: set[tuple[int, str]] = set()
@@ -151,6 +179,7 @@ class CachingHirEngine(HirEngine):
             )
 
     def close(self) -> None:
+        self.helpers_cache.clear()
         if self._worker_pool is not None:
             self._worker_pool.close_all()
 
@@ -265,6 +294,7 @@ class CachingHirEngine(HirEngine):
                     expected_digest=digest,
                     cache_store=self.store,
                     read_only=self.config.read_only,
+                    helpers_cache=self.helpers_cache,
                 )
             except LoadError as e:
                 last_err = str(e)
@@ -436,6 +466,225 @@ class CachingHirEngine(HirEngine):
                 if float(md.get('compile_seconds', 0.0)) >= self.config.min_compile_seconds:
                     self._persist_from_metadata(runtime, code, dicts, md)
 
+    def _run_reloc_scratch_compile(
+            self,
+            runtime: JitRuntime,
+            code: types.CodeType,
+            dicts: tuple[dict, dict] | None,
+            plan: Plan,
+            store: ProfileStore,
+            spliced: ta.Any,
+    ) -> tuple[str, ta.Any]:
+        s_profile = RecordedProfile(store, resolve_code=runtime.resolve_code)
+        s_callees: dict[types.CodeType, ProfileStore] = {}
+        s_callee_big: dict[types.CodeType, tuple[int, ...]] = {}
+        s_callee_despec: dict[types.CodeType, tuple[int, ...]] = {}
+        s_callee_md: dict[types.CodeType, tuple[int, ...]] = {}
+        s_waited: set[types.CodeType] = set()
+
+        def spliced_profile(callee: types.CodeType) -> ta.Any:
+            cmd = runtime.get_compiled_metadata(callee)
+            theirs = cmd.get('profile') if cmd is not None else None
+            if not isinstance(theirs, ProfileStore):
+                if callee is not code:
+                    s_waited.add(callee)
+                return None
+
+            s_callees[callee] = theirs
+            c_big = frozenset(cmd.get('big_int_sites', ())) if cmd is not None else frozenset()
+            if c_big:
+                s_callee_big[callee] = tuple(sorted(c_big))
+
+            c_reprof = (
+                frozenset(off for off, _ in cmd.get('reprofile_sites', ()))
+                if cmd is not None else
+                frozenset()
+            )
+            c_despec = (frozenset(cmd.get('despecialized', ())) - c_reprof) if cmd is not None else frozenset()
+            if c_despec:
+                s_callee_despec[callee] = tuple(sorted(c_despec))
+
+            c_md = frozenset(cmd.get('managed_dict_sites', ())) if cmd is not None else frozenset()
+            if c_md:
+                s_callee_md[callee] = tuple(sorted(c_md))
+
+            return RecordedProfile(
+                theirs,
+                resolve_code=runtime.resolve_code,
+                big_ints=c_big,
+                despecialized=c_despec,
+                managed_dict=c_md,
+            )
+
+        try:
+            s_site_plans = plan_sites(
+                code,
+                s_profile,
+                global_dicts=(id(dicts[0]), id(dicts[1])) if dicts is not None else None,
+                despecialize=plan.despecialize,
+            )
+            made = Inputs(
+                tier=plan.tier,
+                profile=s_profile,
+                profiles=spliced_profile,
+                recording=None,
+                dicts=dicts,
+                site_plans=s_site_plans,
+                observed=plan.observed,
+                despecialize=plan.despecialize,
+                big_ints=plan.big_ints,
+                managed_dict=plan.managed_dict,
+                spliced=spliced,
+                use_deps=plan.use_deps,
+            )
+            artifact = compile_relocatable(
+                code,
+                made,
+                direct_entries=self.direct_entries,
+                settled=plan.settled,
+                use_deps=plan.use_deps,
+                reloc_worker=self._worker_pool,
+                cache_store=self.store,
+                read_only=self.config.read_only,
+            )
+            if self.config.epoch is not None:
+                artifact = dc.replace(artifact, epoch=self.config.epoch)
+
+            return 'ok', _ScratchRelocData(
+                artifact=artifact,
+                site_plans=s_site_plans,
+                callees=s_callees,
+                callee_big_ints=s_callee_big,
+                callee_despecialized=s_callee_despec,
+                callee_managed_dict=s_callee_md,
+                waited_for=s_waited,
+            )
+
+        except UncacheableError as e:
+            return 'uncacheable', e.reason
+        except Exception as e:  # noqa: BLE001
+            from ...hir.lifting.errors import HirUnsupportedError  # noqa: PLC0415
+
+            if isinstance(e, HirUnsupportedError):
+                return 'unsupported', None
+            return 'internal', (type(e).__name__, format_exc_clean(e))
+
+    def _commit_reloc_result(
+            self,
+            raw: tuple[str, ta.Any],
+            code: types.CodeType,
+            dicts: tuple[dict, dict] | None,
+            store: ProfileStore,
+            t0: float,
+    ) -> tuple[str, ta.Any]:
+        status, payload = raw
+        if status != 'ok':
+            if status == 'internal':
+                en, tb = payload
+                return status, (en, tb)
+            return status, payload
+
+        data: _ScratchRelocData = payload
+        try:
+            loaded = materialize_artifact(
+                data.artifact,
+                code,
+                own_globals=dicts[0] if dicts is not None else None,
+                own_builtins=dicts[1] if dicts is not None else None,
+                direct_entries=self.direct_entries,
+                profile_store=store,
+                verify_epoch=(self.config.epoch is None),
+                cache_store=self.store,
+                read_only=self.config.read_only,
+                helpers_cache=self.helpers_cache,
+            )
+        except LoadError as e:
+            return 'load_error', str(e).split(':', 1)[0]
+
+        elapsed_local = time.perf_counter() - t0
+        saved_ok = False
+        save_dt = 0.0
+        should_save = elapsed_local >= self.config.min_compile_seconds
+        if should_save and data.artifact.hir_meta.held_back:
+            existing = self.store.load_variants(data.artifact.code_digest.hex())
+            if any(v.variant == data.artifact.variant and not v.hir_meta.held_back for v in existing):
+                should_save = False
+        if should_save:
+            ts = time.perf_counter()
+            self.store.save_artifact(data.artifact)
+            save_dt = time.perf_counter() - ts
+            saved_ok = True
+
+        return 'ok', _CleanRelocData(
+            mem=loaded.mem,
+            md=clone_clean_metadata(loaded.metadata),
+            site_plans=clone_clean(data.site_plans),
+            callees=dict(data.callees) if data.callees else EMPTY_DICT,
+            callee_big_ints=(
+                {k: clone_clean(v) for k, v in data.callee_big_ints.items()}
+                if data.callee_big_ints else EMPTY_DICT
+            ),
+            callee_despecialized=(
+                {k: clone_clean(v) for k, v in data.callee_despecialized.items()}
+                if data.callee_despecialized else EMPTY_DICT
+            ),
+            callee_managed_dict=(
+                {k: clone_clean(v) for k, v in data.callee_managed_dict.items()}
+                if data.callee_managed_dict else EMPTY_DICT
+            ),
+            waited_for=tuple(data.waited_for) if data.waited_for else (),
+            elapsed=elapsed_local,
+            saved_ok=saved_ok,
+            save_dt=save_dt,
+        )
+
+    def _finish_reloc_on_clean(
+            self,
+            runtime: JitRuntime,
+            code: types.CodeType,
+            prev: ta.Mapping[str, ta.Any] | None,
+            plan: Plan,
+            clean: _CleanRelocData,
+    ) -> tuple[bool, list[types.CodeType]]:
+        tier = plan.tier
+        md = clean.md
+        md['from_disk_cache'] = False
+        md['relocatable_compile'] = True
+        md['compile_seconds'] = clean.elapsed
+        md['callee_profiles'] = clean.callees or EMPTY_DICT
+        md['callee_big_ints'] = clean.callee_big_ints or EMPTY_DICT
+        md['callee_despecialized'] = clean.callee_despecialized or EMPTY_DICT
+        md['callee_managed_dict'] = clean.callee_managed_dict or EMPTY_DICT
+        md['site_plans'] = clean.site_plans
+        md['retiers'] = plan.retiers
+        md['storms'] = plan.storms
+        md['dep_invalidations'] = plan.dep_invalidations
+        md['counts_at_compile'] = EMPTY_DICT
+
+        self.by_tier[tier.name] = self.by_tier.get(tier.name, 0) + 1
+        self.compiled += 1
+        runtime.engine_compiled(code, md, optimizing=True)
+
+        again = (
+            self._policy.retier_after
+            if (md.get('held_back') and plan.retiers < self._policy.max_retiers and not clean.waited_for) else
+            0
+        )
+        self._attach_compiled_code(code, clean.mem, md, prev, plan, tier, again, runtime)
+
+        clean_view = _CleanCompileData(
+            mem=clean.mem,
+            md=md,
+            callees=clean.callees,
+            callee_big_ints=clean.callee_big_ints,
+            callee_despecialized=clean.callee_despecialized,
+            callee_managed_dict=clean.callee_managed_dict,
+            callee_splice_rev=EMPTY_DICT,
+            waited_for=clean.waited_for,
+            report=None,
+        )
+        return self._update_wait_queues(code, md, prev, plan, tier, clean_view, runtime)
+
     def _compile_and_cache_single_pass(
             self,
             runtime: JitRuntime,
@@ -446,11 +695,10 @@ class CachingHirEngine(HirEngine):
     ) -> bool:
         """
         Single-pass relocatable compile: runs QBE ONCE, persists the `CachedArtifact` to disk, materializes it
-        directly into `_rt.CodeMemory`, and attaches it to `code`! Falls back cleanly to `super()._compile` on any
+        directly into `_rt.CodeMemory`, and attaches it to `code`. Falls back cleanly to `super()._compile` on any
         `UncacheableError` or `LoadError`.
         """
 
-        tier = plan.tier
         store = prev.get('profile') if prev is not None else None
         if not isinstance(store, ProfileStore):
             store = runtime.run_clean(ProfileStore)
@@ -471,172 +719,9 @@ class CachingHirEngine(HirEngine):
             )
 
         spliced = SplicedSites(plan.quiet)
-        epoch_override = self.config.epoch
-
-        def _compile_reloc_on_scratch() -> tuple[str, ta.Any]:
-            s_profile = RecordedProfile(store, resolve_code=runtime.resolve_code)
-            s_callees: dict[types.CodeType, ProfileStore] = {}
-            s_callee_big: dict[types.CodeType, tuple[int, ...]] = {}
-            s_callee_despec: dict[types.CodeType, tuple[int, ...]] = {}
-            s_callee_md: dict[types.CodeType, tuple[int, ...]] = {}
-            s_waited: set[types.CodeType] = set()
-
-            def spliced_profile(callee: types.CodeType) -> ta.Any:
-                cmd = runtime.get_compiled_metadata(callee)
-                theirs = cmd.get('profile') if cmd is not None else None
-                if not isinstance(theirs, ProfileStore):
-                    if callee is not code:
-                        s_waited.add(callee)
-                    return None
-
-                s_callees[callee] = theirs
-                c_big = frozenset(cmd.get('big_int_sites', ())) if cmd is not None else frozenset()
-                if c_big:
-                    s_callee_big[callee] = tuple(sorted(c_big))
-                c_reprof = (
-                    frozenset(off for off, _ in cmd.get('reprofile_sites', ())) if cmd is not None else frozenset()
-                )
-                c_despec = (frozenset(cmd.get('despecialized', ())) - c_reprof) if cmd is not None else frozenset()
-                if c_despec:
-                    s_callee_despec[callee] = tuple(sorted(c_despec))
-                c_md = frozenset(cmd.get('managed_dict_sites', ())) if cmd is not None else frozenset()
-                if c_md:
-                    s_callee_md[callee] = tuple(sorted(c_md))
-                return RecordedProfile(
-                    theirs,
-                    resolve_code=runtime.resolve_code,
-                    big_ints=c_big,
-                    despecialized=c_despec,
-                    managed_dict=c_md,
-                )
-
-            try:
-                s_site_plans = plan_sites(
-                    code,
-                    s_profile,
-                    global_dicts=(id(dicts[0]), id(dicts[1])) if dicts is not None else None,
-                    despecialize=plan.despecialize,
-                )
-
-                made = Inputs(
-                    tier=tier,
-                    profile=s_profile,
-                    profiles=spliced_profile,
-                    recording=None,
-                    dicts=dicts,
-                    site_plans=s_site_plans,
-                    observed=plan.observed,
-                    despecialize=plan.despecialize,
-                    big_ints=plan.big_ints,
-                    managed_dict=plan.managed_dict,
-                    spliced=spliced,
-                    use_deps=plan.use_deps,
-                )
-
-                artifact = compile_relocatable(
-                    code,
-                    made,
-                    direct_entries=self.direct_entries,
-                    settled=plan.settled,
-                    use_deps=plan.use_deps,
-                    reloc_worker=self._worker_pool,
-                    cache_store=self.store,
-                    read_only=self.config.read_only,
-                )
-
-                if epoch_override is not None:
-                    artifact = dc.replace(artifact, epoch=epoch_override)
-
-                return (
-                    'ok',
-                    (
-                        artifact,
-                        s_site_plans,
-                        s_callees,
-                        s_callee_big,
-                        s_callee_despec,
-                        s_callee_md,
-                        s_waited,
-                    ),
-                )
-
-            except UncacheableError as e:
-                return 'uncacheable', e.reason
-            except Exception as e:  # noqa: BLE001
-                from ...hir.lifting.errors import HirUnsupportedError  # noqa: PLC0415
-
-                if isinstance(e, HirUnsupportedError):
-                    return 'unsupported', None
-                return 'internal', (type(e).__name__, format_exc_clean(e))
-
-        def _commit_reloc_on_clean(raw: tuple[str, ta.Any]) -> tuple[str, ta.Any]:
-            status, payload = raw
-            if status != 'ok':
-                if status == 'internal':
-                    en, tb = payload
-                    return status, (en, tb)
-                return status, payload
-
-            (
-                artifact,
-                s_site_plans,
-                s_callees,
-                s_callee_big,
-                s_callee_despec,
-                s_callee_md,
-                s_waited,
-            ) = payload
-
-            try:
-                loaded = materialize_artifact(
-                    artifact,
-                    code,
-                    own_globals=dicts[0] if dicts is not None else None,
-                    own_builtins=dicts[1] if dicts is not None else None,
-                    direct_entries=self.direct_entries,
-                    profile_store=store,
-                    verify_epoch=(epoch_override is None),
-                    cache_store=self.store,
-                    read_only=self.config.read_only,
-                )
-            except LoadError as e:
-                return 'load_error', str(e).split(':', 1)[0]
-
-            elapsed_local = time.perf_counter() - t0
-            saved_ok = False
-            save_dt = 0.0
-            should_save = elapsed_local >= self.config.min_compile_seconds
-            if should_save and artifact.hir_meta.held_back:
-                existing = self.store.load_variants(artifact.code_digest.hex())
-                if any(v.variant == artifact.variant and not v.hir_meta.held_back for v in existing):
-                    should_save = False
-            if should_save:
-                ts = time.perf_counter()
-                self.store.save_artifact(artifact)
-                save_dt = time.perf_counter() - ts
-                saved_ok = True
-
-            clean_md = clone_clean_metadata(loaded.metadata)
-            return (
-                'ok',
-                (
-                    loaded.mem,
-                    clean_md,
-                    clone_clean(s_site_plans),
-                    dict(s_callees) if s_callees else EMPTY_DICT,
-                    {k: clone_clean(v) for k, v in s_callee_big.items()} if s_callee_big else EMPTY_DICT,
-                    {k: clone_clean(v) for k, v in s_callee_despec.items()} if s_callee_despec else EMPTY_DICT,
-                    {k: clone_clean(v) for k, v in s_callee_md.items()} if s_callee_md else EMPTY_DICT,
-                    tuple(s_waited) if s_waited else (),
-                    elapsed_local,
-                    saved_ok,
-                    save_dt,
-                ),
-            )
-
         status, payload = runtime.run_scratch(
-            _compile_reloc_on_scratch,
-            commit=_commit_reloc_on_clean,
+            lambda: self._run_reloc_scratch_compile(runtime, code, dicts, plan, store, spliced),
+            commit=lambda raw: self._commit_reloc_result(raw, code, dicts, store, t0),
         )
         if status == 'uncacheable':
             self._record_uncacheable(payload)
@@ -657,159 +742,18 @@ class CachingHirEngine(HirEngine):
             runtime.run_clean(_record_cache_err)
             return False
 
-        (
-            loaded_mem,
-            md,
-            site_plans,
-            callees,
-            callee_big_ints,
-            callee_despecialized,
-            callee_managed_dict,
-            waited_for,
-            elapsed,
-            saved_ok,
-            save_dt,
-        ) = payload
-
-        if saved_ok:
+        clean: _CleanRelocData = payload
+        if clean.saved_ok:
             with self._stats_lock:
                 self.stats.saved += 1
-                self.stats.save_seconds += save_dt
+                self.stats.save_seconds += clean.save_dt
 
             if self.config.use_profiles:
                 self._save_profile(code, store, dicts, runtime)
 
-        def _finish_reloc_on_clean() -> tuple[bool, list[types.CodeType]]:
-            md['from_disk_cache'] = False
-            md['relocatable_compile'] = True
-            md['compile_seconds'] = elapsed
-            md['callee_profiles'] = callees or EMPTY_DICT
-            md['callee_big_ints'] = callee_big_ints or EMPTY_DICT
-            md['callee_despecialized'] = callee_despecialized or EMPTY_DICT
-            md['callee_managed_dict'] = callee_managed_dict or EMPTY_DICT
-            md['site_plans'] = site_plans
-            md['retiers'] = plan.retiers
-            md['storms'] = plan.storms
-            md['dep_invalidations'] = plan.dep_invalidations
-            md['counts_at_compile'] = EMPTY_DICT
-
-            self.by_tier[tier.name] = self.by_tier.get(tier.name, 0) + 1
-            self.compiled += 1
-            runtime.engine_compiled(code, md, optimizing=True)
-
-            from ..runtime.engine import MAX_RETIERS  # noqa: PLC0415
-            from ..runtime.engine import RETIER_AFTER  # noqa: PLC0415
-
-            again = RETIER_AFTER if (md.get('held_back') and plan.retiers < MAX_RETIERS and not waited_for) else 0
-            watched = runtime.runs_under_monitoring(code)
-            deps_obj = md.get('deps')
-            dep_addr = deps_obj.addr if deps_obj is not None and deps_obj.has_deps else 0
-            deopt_bytes = int(md.get('deopt_table_bytes', 0))
-            _rt.attach_code(code, loaded_mem, 0, _native_keepalive(md), again, watched, dep_addr, deopt_bytes)
-            if plan.keep_deopt_base and prev is not None and 'deopts_at_compile' in prev:
-                md['deopts_at_compile'] = prev['deopts_at_compile']
-                prev_ds = prev.get('deopt_sites_at_compile', EMPTY_DICT)
-                md['deopt_sites_at_compile'] = dict(prev_ds) if prev_ds else EMPTY_DICT
-                md['native_calls_at_compile'] = prev.get(
-                    'native_calls_at_compile', _rt.get_code_state(code)['native_calls'],
-                )
-            else:
-                landed = _rt.get_code_state(code)
-                md['deopts_at_compile'] = landed['deopts']
-                landed_ds = landed['deopt_sites']
-                md['deopt_sites_at_compile'] = dict(landed_ds) if landed_ds else EMPTY_DICT
-                md['native_calls_at_compile'] = landed['native_calls']
-            if self.direct_entries and not again and not watched:
-                if has_direct_entry(code):
-                    _rt.set_direct_entry(
-                        code, entry_stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known,
-                    )
-                if (fl_off := md.get('frameless_offset')) is not None:
-                    _rt.set_frameless_entry(code, loaded_mem.addr + fl_off)
-                if (ub_off := md.get('unboxed_offset')) is not None and (ub_sig := md.get('unboxed_sig')):
-                    _rt.set_unboxed_entry(code, loaded_mem.addr + ub_off, ub_sig)
-
-            # Wake any callers waiting on this callee (exact same logic as HirEngine._compile).
-            wake_self = False
-            prev_reprof = (
-                frozenset(off for off, _ in prev.get('reprofile_sites', ())) if prev is not None else frozenset()
-            )
-            gained_splice_guard = bool(
-                (plan.big_ints - frozenset(prev.get('big_int_sites', ()) if prev is not None else ())) or
-                (
-                    frozenset(md.get('despecialized', ())) -
-                    (frozenset(prev.get('despecialized', ()) if prev is not None else ()) - prev_reprof)
-                ) or
-                (plan.managed_dict - frozenset(prev.get('managed_dict_sites', ()) if prev is not None else ())),
-            )
-            with self._waiting_lock:
-                code_ref: weakref.ref[types.CodeType] | None = None
-                for spliced_callee in callees:
-                    if spliced_callee is not code:
-                        srefs = self._splicers.get(spliced_callee)
-                        if srefs is None:
-                            srefs = []
-                            self._splicers[spliced_callee] = srefs
-                        elif any(r() is code for r in srefs):
-                            continue
-                        if code_ref is None:
-                            code_ref = weakref.ref(code)
-                        srefs.append(code_ref)
-
-                if md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for:
-                    for callee in waited_for:
-                        callee_md = runtime.get_compiled_metadata(callee)
-                        if callee_md is not None and callee_md.get('kind') == tier.kind:
-                            wake_self = True
-                            break
-
-                        waiters = self._waiting.get(callee)
-                        if waiters is None:
-                            waiters = []
-                            self._waiting[callee] = waiters
-                        elif any(r() is code for r in waiters):
-                            continue
-
-                        if code_ref is None:
-                            code_ref = weakref.ref(code)
-                        waiters.append(code_ref)
-
-                to_wake = [caller for ref in (self._waiting.pop(code) or ()) if (caller := ref()) is not None]
-                if gained_splice_guard:
-                    for ref in self._splicers.get(code) or ():
-                        if (caller := ref()) is not None and caller not in to_wake:
-                            to_wake.append(caller)
-                if md.get('frameless_offset') is not None:
-                    self_sa = _rt.code_state_addr(code)
-                    for ref in self._fl_waiting.pop(self_sa, ()):
-                        if (caller := ref()) is not None and caller not in to_wake:
-                            to_wake.append(caller)
-                elif (fl_waits := md.get('fl_wait_states')) and plan.retiers < MAX_RETIERS:
-                    if all(_rt.state_frameless_status(sa) == 1 for sa in fl_waits):
-                        wake_self = True
-                    else:
-                        fl_ref: weakref.ref[types.CodeType] | None = None
-                        for sa in fl_waits:
-                            if _rt.state_frameless_status(sa) == 1:
-                                continue
-                            wrefs = self._fl_waiting.get(sa)
-                            if wrefs is None:
-                                wrefs = []
-                                self._fl_waiting[sa] = wrefs
-                            elif any(r() is code for r in wrefs):
-                                continue
-                            if fl_ref is None:
-                                fl_ref = weakref.ref(code)
-                            wrefs.append(fl_ref)
-                if md.get('unboxed_offset') is not None and md.get('unboxed_sig'):
-                    self_sa = _rt.code_state_addr(code)
-                    for ref in self._ub_waiting.pop(self_sa, ()):
-                        if (caller := ref()) is not None and caller not in to_wake:
-                            to_wake.append(caller)
-            return wake_self, to_wake
-
-        wake_self, to_wake = runtime.run_clean(_finish_reloc_on_clean)
-
+        wake_self, to_wake = runtime.run_clean(
+            lambda: self._finish_reloc_on_clean(runtime, code, prev, plan, clean),
+        )
         if wake_self:
             _rt.request_tier_up(code)
 
@@ -910,8 +854,7 @@ def register_engine(config: CacheConfig, *, name: str = 'hir-cached') -> Caching
     """
 
     eng = CachingHirEngine(config)
-    _paal_engines._ENGINES[name] = 'paal.hir.vault.engine:CachingHirEngine'  # noqa: SLF001
-    _paal_engines._MADE[name] = eng  # noqa: SLF001
+    _paal_engines.register_engine(name, eng, spec=f'{__name__}:CachingHirEngine')
     return eng
 
 
@@ -1094,15 +1037,13 @@ def preload_modules(
     # functions do not flood the compile queue during boot-time preload!
     _rt.set_thread_disabled(True)
     try:
-        from .loader import _build_live_helpers  # noqa: PLC0415
-
         tgt = get_native_target()
         stubs_from_cache = False
         if engine.direct_entries:
             _, stubs_from_cache = ensure_cached_entry_stubs(engine.store, target=tgt, read_only=engine.config.read_only)
-            _build_live_helpers(tgt, direct_entries=True, store=engine.store, read_only=engine.config.read_only)
+            engine.helpers_cache.get(tgt, direct_entries=True, store=engine.store, read_only=engine.config.read_only)
         else:
-            _build_live_helpers(tgt, direct_entries=False, store=engine.store, read_only=engine.config.read_only)
+            engine.helpers_cache.get(tgt, direct_entries=False, store=engine.store, read_only=engine.config.read_only)
 
         pairs = collect_module_codes(module_prefixes, warm_dataclasses=warm_dataclasses)
         cached_keys = set(engine.store.list_code_keys())

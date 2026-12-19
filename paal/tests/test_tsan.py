@@ -525,7 +525,7 @@ def test_tsan_concurrent_array_locks_and_inline_ops() -> None:
                 or_pair(local_dst, local_dst, 16)
                 assert find_in_pair(a_shared, b_shared, 32, ((i + tid) % 32) + 1) >= 100
                 if i % 8 == 0:
-                    # Exercise BackEdge periodic check (`paal_check_periodic_no_python` -> `hand_over`) while locked.
+                    # Exercise BackEdge periodic check (`ll_check_periodic_no_python` -> `hand_over`) while locked.
                     assert find_in_pair(long_a, long_b, 2048, 2047) == 2047
                 if tid == 0 and i % 16 == 0:
                     gc.collect(0)

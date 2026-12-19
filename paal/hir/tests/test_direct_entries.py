@@ -509,10 +509,10 @@ def test_unknown_callees_and_generators_are_entered_directly_where_the_runtime_w
     # (the first step or two of the work stepped: before its loop's code is entered)
     assert ran('loops direct', 'rt::gen_resume') < 400 * 5, out['loops direct']
     assert ran('loops direct', 'rt::hir_gen_ended') > 0, out['loops direct']
-    # yield-from SEND resumed 400 times: rt::gen_resume + paal_send bypassed completely by _send_stub!
+    # yield-from SEND resumed 400 times: rt::gen_resume + ll_send bypassed completely by _send_stub!
     assert ran('sends plain', 'rt::gen_resume') > 400 * 80, out['sends plain']
     assert ran('sends direct', 'rt::gen_resume') < 400 * 5, out['sends direct']
-    assert ran('sends direct', 'paal_send') < 400 * 5, out['sends direct']
+    assert ran('sends direct', 'll_send') < 400 * 5, out['sends direct']
     assert ran('sends direct', 'rt::hir_send_ended') > 0, out['sends direct']
     assert ran('sends hookless', 'rt::gen_resume') < 400 * 5, out['sends hookless']
     # (which functions ran, not how many instructions in all: what each compile makes of the loop varies more

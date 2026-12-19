@@ -96,7 +96,7 @@ def _emit_load_field_cold_attr(
     there = lo.cont()
     b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, empty_lbl)
     b.block(empty_lbl, cold=True)
-    made = lo._order_frame(state)  # noqa: SLF001
+    made = lo.order_frame(state)
     b.set_instr_ptr(cold_instr.offset)
     got = check.not_none(b.call(
         lo.helper('PyObject_GetAttr'),
@@ -115,7 +115,7 @@ def _emit_load_field_cold_attr(
     b.block(left, cold=True)
     lo.emit_unlock_all_array_locks()
     lo.materialize_viter_slots(state)
-    lo._close_owned_vrs(state)  # noqa: SLF001
+    lo.close_owned_vrs(state)
     for v in state.drops:
         b.sr_xclose(lo.val(v))
     top_depth = len(state.stack) - 1
@@ -124,9 +124,9 @@ def _emit_load_field_cold_attr(
     b.store(b.sr_steal(got), top_slot, ty=Ty.L)
     if op.cold_method_form:
         b.store(b.sr_null(), lo.slot(lo.nlp + top_depth + 1), ty=Ty.L)
-        lo._set_sp(top_depth + 2)  # noqa: SLF001
+        lo.set_frame_sp(top_depth + 2)
     else:
-        lo._set_sp(top_depth + 1)  # noqa: SLF001
+        lo.set_frame_sp(top_depth + 1)
 
     b.set_instr_ptr(op.cold_next_offset)
     b.ret(DEOPT_SENTINEL)
@@ -162,7 +162,7 @@ def emit_load_field(lo: Lowerer, op: LoadField) -> MirValue:
     home: Temp | None = None
 
     if use_managed_fb:
-        home = check.not_none(lo._default_home)  # noqa: SLF001
+        home = lo.meet
         done = lo.cont()
         early = _emit_managed_dict_fallback(lo, op, obj, state, home, done, absent_lbl, empty_lbl)
         if early is not None:
@@ -183,7 +183,7 @@ def emit_load_field(lo: Lowerer, op: LoadField) -> MirValue:
     if op.has_default:
         # the slot empty: this instance never set the attribute, and the class's plain value of the name -
         # its place on the type held by the type's guard - is the read's answer (docs/52)
-        home = check.not_none(lo._default_home)  # noqa: SLF001
+        home = lo.meet
         if not use_managed_fb:
             done = lo.cont()
         there, empty = lo.cont(), lo.cont(cold=True)
@@ -200,7 +200,7 @@ def emit_load_field(lo: Lowerer, op: LoadField) -> MirValue:
         return b.load(home, ty=Ty.L)
 
     if op.cold_attr and lo.frameless is None:
-        home = check.not_none(lo._default_home)  # noqa: SLF001
+        home = lo.meet
         if not use_managed_fb:
             done = lo.cont()
         return _emit_load_field_cold_attr(lo, op, obj, slot, value, state, home, done, empty_lbl)
@@ -233,9 +233,9 @@ def _emit_inline_refill(
 ) -> None:
     b = lo.b
     b.block(empty, cold=True)
-    made = lo._order_frame(state)  # noqa: SLF001
+    made = lo.order_frame(state)
     b.call(
-        lo.helper('paal_global_watch_refill_in'),
+        lo.helper('rt_global_watch_refill_in'),
         [
             (Ty.L, b.copy(id(op.globals))),
             (Ty.L, b.copy(id(op.builtins))),
@@ -259,7 +259,7 @@ def _read_global_compact(
     # Fast-path immortal globals (small ints, None, True, False, interned strings) inline in 2 instructions
     # with zero stack home; delegate deferred/counted reads to compact `ll_read_global_cell`.
     b = lo.b
-    inline_refill = state.callee is None and lo.frameless is None and lo._is_compact  # noqa: SLF001
+    inline_refill = state.callee is None and lo.frameless is None and lo.is_compact
     read = lo.cont() if inline_refill else ''
     fast_imm, slow_cell, chk_nz, taken, done = (
         lo.cont(), lo.cont(cold=True), lo.cont(cold=True), lo.cont(cold=True), lo.cont(),
@@ -306,14 +306,14 @@ def emit_read_global(lo: Lowerer, op: ReadGlobal) -> MirValue:
     """
 
     b = lo.b
-    cell = lo._body_cell[op]  # noqa: SLF001
+    cell = lo.body_cell[op]
     state = check.not_none(op.state)
     miss = lo.leave_with_refill(state, id(op.globals), id(op.builtins), id(op.global_name), cell)
 
     if lo.can_resolve_helper('ll_read_global_cell'):
         return _read_global_compact(lo, op, state, cell, miss)
 
-    home = check.not_none(lo._default_home)  # noqa: SLF001
+    home = lo.meet
     read, filled, deferred, other, still, immortal, counted, taken, done = (lo.cont() for _ in range(9))
     empty = lo.cont(cold=True) if (state.callee is None and lo.frameless is None) else miss
     b.jmp(read)

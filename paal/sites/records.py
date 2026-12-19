@@ -434,7 +434,7 @@ def plan_record_ctors(
 
         elif (dc_init := _dataclass_init(cls)) is not None and dc_init[0].__code__.co_argcount == instr.oparg + 1:
             # a dataclass, or an __init__ of its shape (docs/45): each field's store planned into a fresh instance, all
-            # at one type version - two words each (see paal_new_dataclass)
+            # at one type version - two words each (see ll_new_dataclass)
             init, field_stores, cell, is_setattr = dc_init
             planned = [_rt.plan_field_store(cls, st.field, cell is not None) for st in field_stores]
             if any(p is None for p in planned) or len({p[1] for p in planned if p is not None}) != 1:

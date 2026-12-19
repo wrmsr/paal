@@ -2,7 +2,7 @@
 STORE_ATTR's forms: an attribute stored where the interpreter stored it last time.
 
 A store into an object is made with the object locked, and published with a release store - neither of which the IR
-has. Both are the runtime's (paal_store_attr_values, paal_store_attr_slot: _rt/helpers.cc), each of which is a whole
+has. Both are the runtime's (ll_store_attr_values, ll_store_attr_slot_locked: _rt/helpers.cc), each of which is a whole
 specialized instruction but for the owner's close: it locks, makes the instruction's guards under the lock, stores,
 unlocks and releases the old value - or answers 0 having done nothing. So the micro-ops that guard under the lock
 emit little or nothing here, and the one that stores makes the call.
@@ -42,7 +42,7 @@ def _store(s: Site, helper: str, version: Temp, offset: Temp) -> None:
 
 @uop('_LOCK_OBJECT')
 def _lock_object(s: Site) -> None:
-    # (value -- value): the lock is taken inside paal_store_attr_values
+    # (value -- value): the lock is taken inside ll_store_attr_values
     pass
 
 
@@ -63,9 +63,9 @@ def _guard_dorv_no_dict(s: Site) -> None:
 
 @uop('_STORE_ATTR_INSTANCE_VALUE')
 def _store_attr_instance_value(s: Site, offset: Temp) -> None:
-    _store(s, 'paal_store_attr_values', form_cache(s, '_GUARD_TYPE_VERSION_LOCKED', 'type_version'), offset)
+    _store(s, 'll_store_attr_values', form_cache(s, '_GUARD_TYPE_VERSION_LOCKED', 'type_version'), offset)
 
 
 @uop('_STORE_ATTR_SLOT')
 def _store_attr_slot(s: Site, index: Temp) -> None:
-    _store(s, 'paal_store_attr_slot', form_cache(s, '_GUARD_TYPE_VERSION', 'type_version'), index)
+    _store(s, 'll_store_attr_slot_locked', form_cache(s, '_GUARD_TYPE_VERSION', 'type_version'), index)

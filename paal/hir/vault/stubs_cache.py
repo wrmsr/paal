@@ -61,7 +61,6 @@ def _pack_u64s(words: ta.Sequence[int]) -> bytes:
 
 
 _MAGIC = b'PAALST01'
-_STUB_BUILD_LOCK = threading.Lock()
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -177,40 +176,19 @@ def build_relocatable_stubs(
         *,
         epoch: str | None = None,
 ) -> CachedStubBundle:
-    """
-    Build all 6 process-wide entry & generator stubs in relocatable `$__pt` form by intercepting `entries.assemble`
-    (zero edits to `paal/hir/lowering/entries.py`).
-    """
+    """Build all 6 process-wide entry & generator stubs in relocatable `$__pt` form via `entries.build_stub_mirs`."""
 
     lay = _entries.layout()
     if lay.code_extra_index >= 1 << 63:
-        raise LoadError('entries.layout() called before paal.install()')
+        raise LoadError('entries.layout() called before install()')
 
-    captured: list[ta.Any] = []
-    with _STUB_BUILD_LOCK:
-        orig_assemble = _entries.assemble
+    captured = _entries.build_stub_mirs(helpers, target)
 
-        def _capture(mir_fn: ta.Any, arch: str) -> bytes:
-            captured.append(mir_fn)
-            return b''
-
-        _entries.assemble = _capture  # type: ignore[assignment]
-        try:
-            _entries._direct_entry(helpers, target, mode='known')  # noqa: SLF001
-            _entries._direct_entry(helpers, target, mode='found')  # noqa: SLF001
-            _entries._direct_entry(helpers, target, mode='bound')  # noqa: SLF001
-            _entries._direct_entry(helpers, target, mode='vec')  # noqa: SLF001
-            _entries._for_iter_stub(helpers, target)  # noqa: SLF001
-            _entries._send_stub(helpers, target)  # noqa: SLF001
-        finally:
-            _entries.assemble = orig_assemble
-
-    # Build runtime address map AFTER legalize() has populated `SymbolTable` via dlsym!
+    # Build runtime address map AFTER legalize() has populated `SymbolTable` via dlsym.
     addr_map = _build_runtime_addr_map(dict(helpers.items()))
     extra_imms = {lay.code_extra_index, lay.code_extra_entries_offset + lay.code_extra_index * 8}
-    names = ('known', 'found', 'bound', 'vec', 'for_iter', 'send')
     parts: list[CachedStubPart] = []
-    for name, mir_fn in zip(names, captured):
+    for name, mir_fn in captured:
         rw_fn, slots = _rewrite_mir_with_patch_table(mir_fn, addr_map, extra_imms)
         text, pt_off, relocs = _assemble_relocatable(rw_fn, len(slots), target.arch)
         parts.append(CachedStubPart(
@@ -475,7 +453,7 @@ def _build_ll_stub_part(
 ) -> CachedStubPart:
     mir_fn = compile_ast(fn, helpers, name=name, spec=spec, arch=arch, stub_resolver=stub_resolver)
     addr_map = _build_runtime_addr_map(dict(helpers.items()))
-    ll_comp = sys.modules.get('paal.llpy.compiler')
+    ll_comp = sys.modules.get(f'{__name__.partition(".")[0]}.llpy.compiler')
     if ll_comp is not None:
         for cname, caddr in list(getattr(ll_comp, '_RESOLVED_C_SYMS', {}).items()):
             addr_map.setdefault(caddr, HelperSlot(cname))
@@ -657,7 +635,11 @@ class CachingSymbolTable(SymbolTable):
 
     def __missing__(self, name: str) -> int:
         addr = ensure_cached_ll_stub(
-            self._store, name, self, target=self._target, read_only=self._read_only,
+            self._store,
+            name,
+            self,
+            target=self._target,
+            read_only=self._read_only,
         )
         if addr is None:
             try:

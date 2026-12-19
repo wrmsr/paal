@@ -18,6 +18,7 @@ import pytest
 from .. import _rt
 from .. import api
 from .. import cli
+from ..config import CodeReclaimConfig
 from ..testing import drive_to_optimized
 from ..testing import jit_session
 from ..testing import native_backend
@@ -83,8 +84,8 @@ def test_default_code_budget_and_background_reclaim_are_disabled() -> None:
 
 def test_opt_in_background_reclaim_reaps_automatically() -> None:
     _require_native()
-    with pytest.raises(ValueError, match='reclaim_code'):
-        api.install(reclaim_code=False, max_code_bytes=1024 * 1024)
+    with pytest.raises(ValueError, match=r'reclaim\.enabled'):
+        api.install(reclaim=CodeReclaimConfig(enabled=False, max_code_bytes=1024 * 1024))
 
     ns: dict[str, ta.Any] = {}
     exec(
@@ -99,7 +100,7 @@ def test_opt_in_background_reclaim_reaps_automatically() -> None:
 
     api.reclaim_code_memory(force_poll=True)
     before = api.code_arena_stats()
-    with jit_session(threshold=2, reclaim_code=True):
+    with jit_session(threshold=2, reclaim=CodeReclaimConfig(enabled=True)):
         md = drive_to_optimized(fn, 20)
         assert md.get('kind') == 'hir'
         assert fn(20) == sum(i * 7 + 3 for i in range(20))
@@ -231,7 +232,7 @@ def test_active_frame_pins_retired_code_until_return_under_poison() -> None:
             ns,
         )
         fn = ns['blocking_fn']
-        with jit_session(threshold=2, reclaim_code=True):
+        with jit_session(threshold=2, reclaim=CodeReclaimConfig(enabled=True)):
             drive_to_optimized(ns['get_bonus'])
             md1 = drive_to_optimized(fn, None, None, 10)
             assert md1.get('kind') == 'hir'
@@ -400,7 +401,7 @@ def test_frameless_and_generators_concurrent_reclaim_under_poison() -> None:
         drive_gens = ns['drive_gens']
         xs = list(range(16))
 
-        with jit_session(threshold=2, reclaim_code=True):
+        with jit_session(threshold=2, reclaim=CodeReclaimConfig(enabled=True)):
             drive_to_optimized(ns['leaf'], 3)
             drive_to_optimized(ns['mid'], 3)
             drive_to_optimized(outer_fl, xs)
@@ -548,9 +549,11 @@ def test_stage3_hard_cap_pauses_and_resumes_compilation() -> None:
     cap_b = base_b + 256
     with jit_session(
         threshold=2,
-        max_code_bytes=cap_b,
-        code_high_watermark_bytes=base_b + 128,
-        code_low_watermark_bytes=base_b + 64,
+        reclaim=CodeReclaimConfig(
+            max_code_bytes=cap_b,
+            high_watermark_bytes=base_b + 128,
+            low_watermark_bytes=base_b + 64,
+        ),
     ):
         assert api.code_arena_stats()['budget']['max_code_bytes'] == cap_b
         assert api.code_arena_stats()['budget']['compile_paused'] is False
@@ -672,14 +675,12 @@ def test_vault_cross_process_reload_with_design_a_and_pools() -> None:
 
 def test_cli_max_code_bytes_config() -> None:
     default_parsed = cli.parse_args(['-c', 'pass'])
-    assert default_parsed.config.reclaim_code is None
-    assert default_parsed.config.max_code_bytes is None
+    assert default_parsed.config.reclaim is None
     reclaim_parsed = cli.parse_args(['--reclaim-code', '-c', 'pass'])
-    assert reclaim_parsed.config.reclaim_code is True
-    assert reclaim_parsed.config.max_code_bytes is None
+    assert reclaim_parsed.config.reclaim == CodeReclaimConfig(enabled=True)
     no_reclaim_parsed = cli.parse_args(['--no-reclaim-code', '-c', 'pass'])
-    assert no_reclaim_parsed.config.reclaim_code is False
+    assert no_reclaim_parsed.config.reclaim == CodeReclaimConfig(enabled=False)
     custom_parsed = cli.parse_args(['--max-code-bytes', '67108864', '-c', 'pass'])
-    assert custom_parsed.config.max_code_bytes == 67108864
+    assert custom_parsed.config.reclaim == CodeReclaimConfig(max_code_bytes=67108864)
     with pytest.raises(SystemExit):
         cli.parse_args(['--no-reclaim-code', '--max-code-bytes', '67108864', '-c', 'pass'])

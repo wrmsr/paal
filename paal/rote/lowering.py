@@ -504,7 +504,7 @@ class _Lowering:
         idx_slot = self._slot_addr(base + 1)
         self._b.store(self._b.sr_null(), idx_slot, ty=Ty.L)
         res_sr = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_get_iter']),
+            self._fnptr(self._h['ll_get_iter']),
             [(Ty.L, iterable), (Ty.L, idx_slot), (Ty.W, Const(eff_oparg))],
             ty=Ty.L,
         ))
@@ -525,7 +525,7 @@ class _Lowering:
         self._set_instr_ptr(instr)
         out = check.not_none(self._send_scratch)
         how = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_send']),
+            self._fnptr(self._h['ll_send']),
             [
                 (Ty.L, self._tstate),
                 (Ty.L, self._frame),
@@ -539,7 +539,7 @@ class _Lowering:
         ok = self._new_cont()
         self._b.jnz(self._b.cmp('csltw', how, 0, ty=Ty.W), self._error_dest(instr, depth), ok)
         self._b.block(ok)
-        self._close_slot(self._nlp + depth - 1, 'paal_sr_close')
+        self._close_slot(self._nlp + depth - 1, 'll_sr_close')
         self._b.store(self._b.sr_steal(self._b.load(out, ty=Ty.L)), self._slot_addr(self._nlp + depth - 1), ty=Ty.L)
         self._b.jnz(how, finished, yielded)
 
@@ -560,12 +560,12 @@ class _Lowering:
         self._sync_sp(depth)
         self._set_instr_ptr(instr)
         ended = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_end_async_for']), [(Ty.L, self._tstate), (Ty.L, exc)], ty=Ty.W))
+            self._fnptr(self._h['ll_end_async_for']), [(Ty.L, self._tstate), (Ty.L, exc)], ty=Ty.W))
         done = self._new_cont()
         self._b.jnz(ended, done, self._error_dest(instr, depth, traceback=False))
         self._b.block(done)
-        self._close_slot(self._nlp + depth - 1, 'paal_sr_close')
-        self._close_slot(self._nlp + depth - 2, 'paal_sr_close')
+        self._close_slot(self._nlp + depth - 1, 'll_sr_close')
+        self._close_slot(self._nlp + depth - 2, 'll_sr_close')
         self._sync_sp(depth - 2)
         return {}
 
@@ -592,7 +592,7 @@ class _Lowering:
         self._sync_sp(depth)
         self._set_instr_ptr(instr)
         obj = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_load_deref']),
+            self._fnptr(self._h['ll_load_deref']),
             [(Ty.L, self._tstate), (Ty.L, self._frame), (Ty.W, Const(instr.oparg))], ty=Ty.L))
         ok = self._new_cont()
         self._b.jnz_nonnull(obj, ok, self._error_dest(instr, depth))
@@ -646,7 +646,7 @@ class _Lowering:
         self._sync_sp(instr.stack_depth)
         self._set_instr_ptr(instr)
         res_o = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_call_kw_py' if kw else 'paal_call_py']),
+            self._fnptr(self._h['rt_call_kw_py' if kw else 'rt_call_py']),
             [(Ty.L, self._tstate), (Ty.L, self._frame), (Ty.L, self._slot_addr(base)), (Ty.W, Const(oparg))],
             ty=Ty.L,
         ))
@@ -666,7 +666,7 @@ class _Lowering:
         self._sync_sp(instr.stack_depth)
         self._set_instr_ptr(instr)
         res_o = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_call_function_ex']),
+            self._fnptr(self._h['rt_call_function_ex']),
             [(Ty.L, self._tstate), (Ty.L, self._frame), (Ty.L, self._slot_addr(base))],
             ty=Ty.L,
         ))
@@ -675,10 +675,10 @@ class _Lowering:
         self._b.block(cont)
 
         res = self._b.sr_steal(res_o)
-        self._close_slot(base, 'paal_sr_close')
-        self._close_slot(base + 1, 'paal_sr_xclose')
-        self._close_slot(base + 2, 'paal_sr_close')
-        self._close_slot(base + 3, 'paal_sr_xclose')
+        self._close_slot(base, 'll_sr_close')
+        self._close_slot(base + 1, 'll_sr_xclose')
+        self._close_slot(base + 2, 'll_sr_close')
+        self._close_slot(base + 3, 'll_sr_xclose')
 
         self._b.store(res, self._slot_addr(base), ty=Ty.L)
         self._sync_sp(instr.stack_depth - n_in + 1)
@@ -705,7 +705,7 @@ class _Lowering:
         self._sync_sp(depth_after)
         self._set_instr_ptr(instr)
         res = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_check_pending']), [(Ty.L, self._tstate)], ty=Ty.L))
+            self._fnptr(self._h['ll_check_pending']), [(Ty.L, self._tstate)], ty=Ty.L))
         self._b.jnz_nonnull(res, checked, self._error_dest(instr, depth_after))
         self._b.block(checked)
         self._b.jnz(self._b.cmp('ceql', res, 2, ty=Ty.W), deopt, cont)
@@ -719,18 +719,18 @@ class _Lowering:
     def _close_slot(self, index: int, shim: str) -> None:
         ref = self._b.load(self._slot_addr(index), ty=Ty.L)
         self._b.store(self._b.sr_null(), self._slot_addr(index), ty=Ty.L)
-        if shim == 'paal_sr_xclose':
+        if shim == 'll_sr_xclose':
             self._b.sr_xclose(ref)
         else:
             self._b.sr_close(ref)
 
     def _close_slots_cold(self, first: Value, n: int) -> None:
         if n > 0:
-            self._b.call(self._fnptr(self._h['paal_close_slots']), [(Ty.L, first), (Ty.L, Const(n))], ty=None)
+            self._b.call(self._fnptr(self._h['ll_close_slots']), [(Ty.L, first), (Ty.L, Const(n))], ty=None)
 
     def _emit_traceback_here(self) -> None:
         self._b.call(
-            self._fnptr(self._h['paal_traceback_here']), [(Ty.L, self._tstate), (Ty.L, self._frame)], ty=None)
+            self._fnptr(self._h['ll_traceback_here']), [(Ty.L, self._tstate), (Ty.L, self._frame)], ty=None)
 
     def _error_dest(
             self,
@@ -816,7 +816,7 @@ class _Lowering:
         self._sync_sp(depth_after)
         self._set_instr_ptr(instr)
         self._b.call(
-            self._fnptr(self._h['paal_raise']),
+            self._fnptr(self._h['ll_raise']),
             [(Ty.L, self._tstate), (Ty.L, exc), (Ty.L, cause)],
             ty=Ty.W,
         )
@@ -840,7 +840,7 @@ class _Lowering:
 
         res = self._b.sr_steal(res_o)
         for k in range(n_in):
-            self._close_slot(base + k, 'paal_sr_close')
+            self._close_slot(base + k, 'll_sr_close')
         self._b.store(res, self._slot_addr(base), ty=Ty.L)
         self._sync_sp(instr.stack_depth - n_in + 1)
         return {build.out: res}
@@ -866,8 +866,8 @@ class _Lowering:
         self._b.jnz_nonnull(res_o, cont, self._error_dest(instr, instr.stack_depth))
         self._b.block(cont)
 
-        self._close_slot(base, 'paal_sr_close')
-        self._close_slot(base + 1, 'paal_sr_close')
+        self._close_slot(base, 'll_sr_close')
+        self._close_slot(base + 1, 'll_sr_close')
 
         if oparg & 16:
             self._sync_sp(instr.stack_depth - n_in)
@@ -893,7 +893,7 @@ class _Lowering:
         attr_o = self._b.sr_as_obj_steal(attr_ref)
         func_o = self._b.sr_as_obj_borrow(func_ref)
         self._b.call(
-            self._fnptr(self._h['paal_set_function_attribute']),
+            self._fnptr(self._h['ll_set_function_attribute']),
             [(Ty.L, func_o), (Ty.W, Const(instr.oparg)), (Ty.L, attr_o)],
             ty=None,
         )
@@ -921,7 +921,7 @@ class _Lowering:
             self._b.jnz(self._b.cmp('ceql', seq_type, _OBJ.list_type_addr, ty=Ty.W), is_list, generic)
             self._b.block(is_list)
             unpacked = check.not_none(self._b.call(
-                self._fnptr(self._h['paal_unpack_list']),
+                self._fnptr(self._h['ll_unpack_list_locked']),
                 [(Ty.L, tup), (Ty.L, Const(oparg)), (Ty.L, self._slot_addr(base))], ty=Ty.W))
             self._b.jnz(unpacked, listed, generic)
             self._b.block(listed)
@@ -947,7 +947,7 @@ class _Lowering:
         self._sync_sp(instr.stack_depth - 1)
         self._set_instr_ptr(instr)
         res = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_unpack_sequence']),
+            self._fnptr(self._h['ll_unpack_sequence']),
             [(Ty.L, self._tstate), (Ty.L, seq_o), (Ty.W, Const(oparg)), (Ty.L, self._slot_addr(base + oparg))],
             ty=Ty.W,
         ))
@@ -985,7 +985,7 @@ class _Lowering:
         self._sync_sp(depth + 1)
         self._set_instr_ptr(instr)
         ok = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_load_special']),
+            self._fnptr(self._h['ll_load_special']),
             [(Ty.L, self._tstate), (Ty.L, self._slot_addr(base)), (Ty.W, Const(instr.oparg))],
             ty=Ty.W,
         ))
@@ -1000,7 +1000,7 @@ class _Lowering:
         self._sync_sp(depth)
         self._set_instr_ptr(instr)
         res_o = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_with_except_start']), [(Ty.L, self._slot_addr(base))], ty=Ty.L))
+            self._fnptr(self._h['ll_with_except_start']), [(Ty.L, self._slot_addr(base))], ty=Ty.L))
         cont = self._new_cont()
         self._b.jnz_nonnull(res_o, cont, self._error_dest(instr, depth))
         self._b.block(cont)
@@ -1014,7 +1014,7 @@ class _Lowering:
         exc_ref = self._b.load(self._slot_addr(base), ty=Ty.L)
         exc_o = self._b.sr_as_obj_borrow(exc_ref)
         prev_o = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_push_exc_info']), [(Ty.L, self._tstate), (Ty.L, exc_o)], ty=Ty.L,
+            self._fnptr(self._h['ll_push_exc_info']), [(Ty.L, self._tstate), (Ty.L, exc_o)], ty=Ty.L,
         ))
         prev_ref = self._b.sr_steal(prev_o)
         self._b.store(exc_ref, self._slot_addr(base + 1), ty=Ty.L)
@@ -1039,7 +1039,7 @@ class _Lowering:
         self._sync_sp(entry)
         self._set_instr_ptr(instr)
         next_o = check.not_none(self._b.call(
-            self._fnptr(self._h['paal_for_iter']),
+            self._fnptr(self._h['ll_for_iter']),
             [(Ty.L, self._tstate), (Ty.L, self._frame), (Ty.L, iter_ref), (Ty.L, self._slot_addr(idx_slot))],
             ty=Ty.L,
         ))
@@ -1052,7 +1052,7 @@ class _Lowering:
         self._b.jmp(has_next)
 
         self._b.block(no_next)
-        err = check.not_none(self._b.call(self._fnptr(self._h['paal_err_occurred']), [(Ty.L, self._tstate)], ty=Ty.L))
+        err = check.not_none(self._b.call(self._fnptr(self._h['ll_err_occurred']), [(Ty.L, self._tstate)], ty=Ty.L))
         self._b.jnz_nonnull(err, self._error_dest(instr, entry), exhausted)
 
         self._b.block(has_next)
@@ -1361,7 +1361,7 @@ class _Lowering:
             self._sync_sp(instr.stack_depth)
             self._set_instr_ptr(instr)
             self._b.call(
-                self._fnptr(self._h['paal_unbound_local']),
+                self._fnptr(self._h['ll_unbound_local']),
                 [(Ty.L, self._tstate), (Ty.L, self._frame), (Ty.W, Const(self._oparg(intr.index, instr)))],
                 ty=None,
             )
@@ -1376,7 +1376,7 @@ class _Lowering:
                 env[getattr(intr, 'out')] = res  # noqa: B009
             return
 
-        if isinstance(intr, LeafCall) and intr.sym == 'paal_check_periodic':
+        if isinstance(intr, LeafCall) and intr.sym == 'll_check_periodic':
             self._lower_periodic_check(intr, env, instr)
             return
 

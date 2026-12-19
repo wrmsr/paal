@@ -56,7 +56,7 @@ from ...ir.reps import Rep
 from ...ir.values import Value
 from ...matching import CompiledMatcher
 from ...profiling.kinds.callees import Callees
-from ..plans import CallPlans
+from ..inlining.common import LiftInstrFn
 from ..rules import Lifting
 from ..tracking import Entry
 from ..tracking import TypeFact
@@ -74,6 +74,10 @@ from .purec import ll_builtin_kind
 from .purec import ll_kw_builtin_kind
 from .purec import pure_c_info
 from .structcalls import StructCallRules
+
+
+if ta.TYPE_CHECKING:
+    from ..inlining.core import Splicer
 
 
 ##
@@ -149,7 +153,7 @@ class CallRules:
     def __init__(
             self,
             lifting: Lifting,
-            plans: CallPlans,
+            splicer: Splicer,
             *,
             method_matcher: CompiledMatcher[BuiltinOpEmitters, bool] | None = None,
             plain_matcher: CompiledMatcher[BuiltinOpEmitters, bool] | None = None,
@@ -159,8 +163,8 @@ class CallRules:
         super().__init__()
 
         self._l = lifting
-        self._plans = plans
-        self._ops = builtin_ops if builtin_ops is not None else BuiltinOpEmitters(lifting)
+        self._splicer = splicer
+        self._ops = builtin_ops if builtin_ops is not None else BuiltinOpEmitters(lifting, splicer)
         self._struct = struct_rules if struct_rules is not None else StructCallRules(
             lifting,
             self._ops.observed_call_args,
@@ -171,11 +175,11 @@ class CallRules:
         self._plain_dispatch = p_matcher.table
 
     def has_record(self, offset: int) -> bool:
-        return offset in self._plans.records
+        return offset in self._l.call_plans.records
 
     # Inline specialized builtins & C method descriptors
 
-    def builtin(self, instr: DecodedInstr) -> bool:
+    def builtin(self, instr: DecodedInstr, lift_instr: LiftInstrFn) -> bool:
         """CALL of specialized builtins (`type`, `isinstance`, `len`, `abs`, ...) or C method descriptors."""
 
         st = self._l.state
@@ -187,7 +191,7 @@ class CallRules:
 
         if isinstance(callee, Const) and not may_be_null(nothing, st):
             mfn = _lookup_dispatch(self._method_dispatch, callee.obj)
-            if mfn is not None and mfn(self._ops, BuiltinCallSite(callee.obj, instr, nargs)):
+            if mfn is not None and mfn(self._ops, BuiltinCallSite(callee.obj, instr, nargs, lift_instr)):
                 return True
 
         if not isinstance(nothing, Null):
@@ -201,7 +205,7 @@ class CallRules:
 
         pfn = _lookup_dispatch(self._plain_dispatch, callee.obj)
         if pfn is not None:
-            return bool(pfn(self._ops, BuiltinCallSite(callee.obj, instr, nargs)))
+            return bool(pfn(self._ops, BuiltinCallSite(callee.obj, instr, nargs, lift_instr)))
         return False
 
     # Keyword calls
@@ -806,7 +810,11 @@ class CallRules:
                 if (not lf.observed and isinstance(callee, Const) and target.self_addr is None) else None
             )
             return lf.arena.alloc(
-                CallC, method=target.self_addr is None, target=target, ll_helper=np_helper, **common,
+                CallC,
+                method=target.self_addr is None,
+                target=target,
+                ll_helper=np_helper,
+                **common,
             )
 
         if known is not None:
@@ -825,6 +833,7 @@ class CallRules:
     def call(
             self,
             instr: DecodedInstr,
+            lift_instr: LiftInstrFn,
             *,
             speculate: bool = True,
             known_fn: types.FunctionType | None = None,
@@ -835,7 +844,7 @@ class CallRules:
         """
 
         lf = self._l
-        plans = self._plans
+        plans = lf.call_plans
         st = lf.state
         nargs = instr.oparg
         n_in = nargs + 2
@@ -922,7 +931,7 @@ class CallRules:
             st.stack[-n_in + 1] = st.stack[-n_in]
             st.stack[-n_in] = Entry(lf.emit(lf.arena.alloc(Const, obj=func, type=fixed_type(func))))
             callee, receiver = st.stack[-n_in].value, st.stack[-n_in + 1].value
-            if lf.splice(instr, func, nargs + 1, n_in):
+            if self._splicer.splice(instr, func, nargs + 1, n_in, lift_instr=lift_instr):
                 return True
             target = None if many else self._c_target(callee, receiver, nargs)
 
@@ -935,7 +944,15 @@ class CallRules:
             known = self._known_function(callee, nargs)
 
         fl_keep_locals, fl_skip_ub_mask = self._check_frameless_keep_locals(
-            callee, has_self_pre, nargs, then, record, builtin, target, known, many=many,
+            callee,
+            has_self_pre,
+            nargs,
+            then,
+            record,
+            builtin,
+            target,
+            known,
+            many=many,
         )
 
         if fl_skip_ub_mask:
@@ -966,9 +983,20 @@ class CallRules:
             builtin = known = c_plan = None
 
         op = self._select_call_op(
-            instr, callee, receiver, has_self, window, common,
-            nargs=nargs, many=many, record=record, builtin=builtin,
-            target=target, known=known, known_fn=known_fn, c_plan=c_plan,
+            instr,
+            callee,
+            receiver,
+            has_self,
+            window,
+            common,
+            nargs=nargs,
+            many=many,
+            record=record,
+            builtin=builtin,
+            target=target,
+            known=known,
+            known_fn=known_fn,
+            c_plan=c_plan,
         )
         if isinstance(op, CallKnown):
             if self._try_coro_sync_call(instr, op, callee, n_in):

@@ -32,6 +32,8 @@ def ensure_loaded() -> StubRegistry:
             from .lib import mappings  # noqa: PLC0415
             from .lib import runtime  # noqa: PLC0415
             from .lib import seqs  # noqa: PLC0415
+            from .lib import sortbuiltins  # noqa: PLC0415
+            from .lib import strbuiltins  # noqa: PLC0415
             from .lib import structs  # noqa: PLC0415
             from .lib import typechecks  # noqa: PLC0415
 
@@ -44,6 +46,8 @@ def ensure_loaded() -> StubRegistry:
             typechecks.register(STUBS)
             calls.register(STUBS)
             ll_builtins.register(STUBS)
+            sortbuiltins.register(STUBS)
+            strbuiltins.register(STUBS)
 
             _LOADED = True
 

@@ -222,7 +222,7 @@ class PyFunction(CStruct):
     vectorcall = Field(ENTRY['function_vectorcall_offset'], ptr, atomic='relaxed')
 
 
-class PaalCodeState(CStruct):
+class RtCodeState(CStruct):
     code = Field(LL['codestate_code_offset'], ptr)
     framesize = Field(LL['codestate_framesize_offset'], i32)
     nlocalsplus = Field(LL['codestate_nlocalsplus_offset'], i32)

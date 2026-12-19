@@ -1,5 +1,6 @@
 """
-Slim `Inliner` facade coordinating call specialization, polymorphic dispatch, genexpr fusion, and function splicing.
+Acyclic `Splicer` (Layer 4) and `Inliner` (Layer 6) facades coordinating CFG splitting, genexpr fusion, function
+splicing, and call specialization.
 """
 import types
 import typing as ta
@@ -10,7 +11,7 @@ from .calls import call as _call
 from .calls import call_ex as _call_ex
 from .calls import call_kw as _call_kw
 from .common import NO_BOUND_SELF
-from .common import SpliceBudget
+from .common import LiftInstrFn
 from .common import is_plain_code
 from .genexpr import try_fuse_any_all_genexpr as _try_fuse_any_all_genexpr
 from .genexpr import try_fuse_genexpr as _try_fuse_genexpr
@@ -21,20 +22,22 @@ from .splicing import splice_function as _splice_function
 
 
 if ta.TYPE_CHECKING:
-    from ..lifter import Lifter
+    from ..calls import CallRules
+    from ..lifter.context import LiftContext
+    from ..lifter.joins import JoinAndLoopLifter
 
 
 ##
 
 
-class Inliner:
-    """Call specialization, polymorphic dispatch, genexpr fusion, and CFG-level function splicing on top of `Lifter`."""
+class Splicer:
+    """Layer-4 collaborator owning CFG splitting, genexpr fusion, and function-body splicing."""
 
-    def __init__(self, lifter: Lifter) -> None:
+    def __init__(self, ctx: LiftContext, joins: JoinAndLoopLifter) -> None:
         super().__init__()
 
-        self._lf = lifter
-        self._budget = SpliceBudget()
+        self._ctx = ctx
+        self._joins = joins
 
     @staticmethod
     def plain(code: types.CodeType) -> bool:
@@ -42,29 +45,33 @@ class Inliner:
 
         return is_plain_code(code)
 
-    def call(self, instr: DecodedInstr) -> bool:
-        return _call(self._lf, self._budget, instr)
-
-    def call_kw(self, instr: DecodedInstr) -> bool:
-        return _call_kw(self._lf, instr)
-
-    def call_ex(self, instr: DecodedInstr) -> bool:
-        return _call_ex(self._lf, instr)
-
     def try_fuse_any_all_genexpr(
             self,
             call0_ins: DecodedInstr,
             reducer: object,
             ex_lbl: str,
             short_lbl: str,
+            *,
+            lift_instr: LiftInstrFn,
     ) -> bool:
-        return _try_fuse_any_all_genexpr(self._lf, call0_ins, reducer, ex_lbl, short_lbl)
+        return _try_fuse_any_all_genexpr(
+            self._ctx,
+            self._joins,
+            call0_ins,
+            reducer,
+            ex_lbl,
+            short_lbl,
+            lift_instr=lift_instr,
+        )
 
-    def try_fuse_genexpr(self, call0_ins: DecodedInstr, call1_ins: DecodedInstr) -> bool:
-        return _try_fuse_genexpr(self._lf, call0_ins, call1_ins)
-
-    def call_polymorphic(self, instr: DecodedInstr, *, kw: bool = False) -> bool:
-        return _call_polymorphic(self._lf, instr, call_fn=self.call, call_kw_fn=self.call_kw, kw=kw)
+    def try_fuse_genexpr(
+            self,
+            call0_ins: DecodedInstr,
+            call1_ins: DecodedInstr,
+            *,
+            lift_instr: LiftInstrFn,
+    ) -> bool:
+        return _try_fuse_genexpr(self._ctx, self._joins, call0_ins, call1_ins, lift_instr=lift_instr)
 
     def split_polymorphic(
             self,
@@ -72,7 +79,7 @@ class Inliner:
             *,
             join_note: str = 'poly join',
     ) -> bool:
-        return _split_polymorphic(self._lf, arms, join_note=join_note)
+        return _split_polymorphic(self._ctx, self._joins, arms, join_note=join_note)
 
     def split_conjunction(
             self,
@@ -85,7 +92,8 @@ class Inliner:
             join_note: str = 'and join',
     ) -> bool:
         return _split_conjunction(
-            self._lf,
+            self._ctx,
+            self._joins,
             make_conds,
             arm_all_true,
             arm_otherwise,
@@ -101,6 +109,7 @@ class Inliner:
             nparams: int,
             window: int,
             *,
+            lift_instr: LiftInstrFn,
             swap_pair: bool = False,
             rotate_setitem: bool = False,
             discard_result: bool = False,
@@ -111,11 +120,12 @@ class Inliner:
             forbid_not_implemented: bool = False,
             require_nonneg_int: bool = False,
     ) -> bool:
-        return self._lf.call_splice_function(
+        return self.splice_function(
             instr,
             func,
             nparams,
             window,
+            lift_instr=lift_instr,
             swap_pair=swap_pair,
             rotate_setitem=rotate_setitem,
             discard_result=discard_result,
@@ -134,6 +144,7 @@ class Inliner:
             nparams: int,
             window: int,
             *,
+            lift_instr: LiftInstrFn,
             kwnames: tuple[object, ...] = (),
             explicit_args: tuple[Value, ...] | None = None,
             bound_self: object = NO_BOUND_SELF,
@@ -152,12 +163,14 @@ class Inliner:
             varargs_tuple: Value | None = None,
     ) -> bool:
         return _splice_function(
-            self._lf,
-            self._budget,
+            self._ctx,
+            self._joins,
+            self._ctx.budget,
             instr,
             func,
             nparams,
             window,
+            lift_instr=lift_instr,
             kwnames=kwnames,
             explicit_args=explicit_args,
             bound_self=bound_self,
@@ -174,4 +187,57 @@ class Inliner:
             forbid_not_implemented=forbid_not_implemented,
             require_nonneg_int=require_nonneg_int,
             varargs_tuple=varargs_tuple,
+        )
+
+
+class Inliner:
+    """Layer-6 collaborator coordinating call specialization, polymorphic call dispatch, and constructor splicing."""
+
+    def __init__(
+            self,
+            ctx: LiftContext,
+            joins: JoinAndLoopLifter,
+            splicer: Splicer,
+            calls: CallRules,
+    ) -> None:
+        super().__init__()
+
+        self._ctx = ctx
+        self._joins = joins
+        self._splicer = splicer
+        self._calls = calls
+
+    @staticmethod
+    def plain(code: types.CodeType) -> bool:
+        """A function's code is of the kind whose call can be spliced at all (no generator/coroutine, no cellvars)."""
+
+        return is_plain_code(code)
+
+    def call(self, instr: DecodedInstr, lift_instr: LiftInstrFn) -> bool:
+        return _call(
+            self._ctx,
+            self._joins,
+            self._splicer,
+            self._calls,
+            self._ctx.budget,
+            instr,
+            lift_instr=lift_instr,
+        )
+
+    def call_kw(self, instr: DecodedInstr, lift_instr: LiftInstrFn) -> bool:
+        return _call_kw(self._ctx, self._splicer, self._calls, instr, lift_instr=lift_instr)
+
+    def call_ex(self, instr: DecodedInstr, lift_instr: LiftInstrFn) -> bool:
+        return _call_ex(self._ctx, self._splicer, instr, lift_instr=lift_instr)
+
+    def call_polymorphic(self, instr: DecodedInstr, lift_instr: LiftInstrFn, *, kw: bool = False) -> bool:
+        return _call_polymorphic(
+            self._ctx,
+            self._joins,
+            self._calls,
+            instr,
+            call_fn=self.call,
+            call_kw_fn=self.call_kw,
+            lift_instr=lift_instr,
+            kw=kw,
         )

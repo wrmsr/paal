@@ -142,7 +142,7 @@ def supported(instr: DecodedInstr) -> bool:
     """Whether the instruction can be run as it is by this rule: every step of its recipe is one it reads."""
 
     recipe = instr.opinfo.recipe
-    if any(isinstance(i, LeafCall) and i.sym == 'paal_check_periodic' for i in recipe):
+    if any(isinstance(i, LeafCall) and i.sym == 'll_check_periodic' for i in recipe):
         return False  # (the back edge's check: a path of the graph's own)
     shapes = [i for i in recipe if isinstance(i, _SHAPES)]
     if shapes:
@@ -321,7 +321,7 @@ def _step(at: _At, step: Intrinsic, env: dict[str, MirValue]) -> None:
         b.jnz(b.sr_is_null(b.load(e.local_slot(index), ty=Ty.L)), unbound, bound)
         b.block(unbound, cold=True)
         at.may_fail()
-        b.call(e.helper('paal_unbound_local'), [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.W, MirConst(index))], ty=None)
+        b.call(e.helper('ll_unbound_local'), [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.W, MirConst(index))], ty=None)
         b.jmp(at.raised())
         b.block(bound)
 
@@ -385,7 +385,7 @@ def _load_attr(at: _At) -> None:
     at.may_fail()
     words = e.site_words(9)
     res = check.not_none(b.call(
-        e.helper('paal_getattr_site'),
+        e.helper('ll_getattr_site'),
         [
             (Ty.L, e.tstate),
             (Ty.L, e.frame),
@@ -523,7 +523,7 @@ def _unpack(at: _At, shape: UnpackSequence) -> None:
         b.jnz(b.cmp('ceql', tp, _OBJ.list_type_addr, ty=Ty.W), is_list, generic)
         b.block(is_list)
         unpacked = check.not_none(b.call(
-            e.helper('paal_unpack_list'), [(Ty.L, seq), (Ty.L, MirConst(oparg)), (Ty.L, at.slot(base))], ty=Ty.W))
+            e.helper('ll_unpack_list_locked'), [(Ty.L, seq), (Ty.L, MirConst(oparg)), (Ty.L, at.slot(base))], ty=Ty.W))
         b.jnz(unpacked, listed, generic)
         b.block(listed)
         b.sr_close(seq_ref)
@@ -545,7 +545,7 @@ def _unpack(at: _At, shape: UnpackSequence) -> None:
     seq_o = b.sr_as_obj_steal(seq_ref)
     at.may_fail(base)  # (taken: the window is not the frame's yet)
     res = check.not_none(b.call(
-        e.helper('paal_unpack_sequence'),
+        e.helper('ll_unpack_sequence'),
         [(Ty.L, e.tstate), (Ty.L, seq_o), (Ty.W, MirConst(oparg)), (Ty.L, at.slot(base + oparg))], ty=Ty.W))
     ok = e.cont(cold=done is not None)
     b.jnz(b.cmp('ceqw', res, 0, ty=Ty.W), at.raised(base), ok)
@@ -565,7 +565,7 @@ def _call_function_ex(at: _At, shape: CallFunctionEx) -> None:
     base = at.depth - 4
     at.may_fail()
     res_o = check.not_none(b.call(
-        e.helper('paal_call_function_ex'), [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.L, at.slot(base))], ty=Ty.L))
+        e.helper('rt_call_function_ex'), [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.L, at.slot(base))], ty=Ty.L))
     at.must(res_o)
     res = b.sr_steal(res_o)
     at.close(base)
@@ -584,7 +584,7 @@ def _push_exc_info(at: _At, shape: PushExcInfo) -> None:
     base = at.depth - 1
     exc = at.load(base)
     prev = check.not_none(b.call(
-        e.helper('paal_push_exc_info'), [(Ty.L, e.tstate), (Ty.L, b.sr_as_obj_borrow(exc))], ty=Ty.L))
+        e.helper('ll_push_exc_info'), [(Ty.L, e.tstate), (Ty.L, b.sr_as_obj_borrow(exc))], ty=Ty.L))
     at.store(exc, base + 1)
     at.store(b.sr_steal(prev), base)
     e.set_sp(at.depth + 1)
@@ -598,7 +598,7 @@ def _set_function_attribute(at: _At, shape: SetFunctionAttribute) -> None:
     attr = at.load(base)
     func = at.load(base + 1)
     b.call(
-        e.helper('paal_set_function_attribute'),
+        e.helper('ll_set_function_attribute'),
         [(Ty.L, b.sr_as_obj_borrow(func)), (Ty.W, MirConst(instr.oparg)), (Ty.L, b.sr_as_obj_steal(attr))], ty=None)
     at.store(func, base)
     e.set_sp(at.depth - 1)
@@ -614,7 +614,7 @@ def _load_special(at: _At, shape: LoadSpecial) -> None:
     at.store(b.sr_null(), base)
     at.may_fail(at.depth + 1)
     ok = check.not_none(b.call(
-        e.helper('paal_load_special'), [(Ty.L, e.tstate), (Ty.L, at.slot(base)), (Ty.W, MirConst(instr.oparg))],
+        e.helper('ll_load_special'), [(Ty.L, e.tstate), (Ty.L, at.slot(base)), (Ty.W, MirConst(instr.oparg))],
         ty=Ty.W))
     cont = e.cont()
     b.jnz(b.cmp('csgtw', ok, 0, ty=Ty.W), cont, at.raised(at.depth + 1))
@@ -627,7 +627,7 @@ def _with_except_start(at: _At, shape: WithExceptStart) -> None:
     e = at.e
     b = e.b
     at.may_fail()
-    res_o = check.not_none(b.call(e.helper('paal_with_except_start'), [(Ty.L, at.slot(at.depth - 5))], ty=Ty.L))
+    res_o = check.not_none(b.call(e.helper('ll_with_except_start'), [(Ty.L, at.slot(at.depth - 5))], ty=Ty.L))
     at.must(res_o)
     at.store(b.sr_steal(res_o), at.depth)
     e.set_sp(at.depth + 1)
@@ -655,7 +655,7 @@ def _get_iter(at: _At, shape: GetIter) -> None:
     # Canonical bytecode emits GET_ITER_YIELD_FROM (1); CPython's quickener fixes it to 2 (NO_CHECK) or 3 (CORO_CHECK).
     yield_from = 0 if instr.oparg == 0 else (2 if (e.code.co_flags & 0x180) else 3)
     res = check.not_none(b.call(
-        e.helper('paal_get_iter'),
+        e.helper('ll_get_iter'),
         [(Ty.L, iterable), (Ty.L, idx_slot), (Ty.W, MirConst(yield_from))],
         ty=Ty.L,
     ))
@@ -674,7 +674,7 @@ def _end_async_for(at: _At, shape: EndAsyncFor) -> None:
     b = e.b
     exc = b.sr_as_obj_borrow(at.load(at.depth - 1))
     at.may_fail()
-    ended = check.not_none(b.call(e.helper('paal_end_async_for'), [(Ty.L, e.tstate), (Ty.L, exc)], ty=Ty.W))
+    ended = check.not_none(b.call(e.helper('ll_end_async_for'), [(Ty.L, e.tstate), (Ty.L, exc)], ty=Ty.W))
     done = e.cont()
     b.jnz(ended, done, e.raised(at.instr, at.state, traceback=False))
     b.block(done)

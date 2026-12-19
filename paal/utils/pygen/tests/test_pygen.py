@@ -135,22 +135,22 @@ def test_textwrap_repr_and_string_literal_lines():
 
 
 def test_name_scope_hygiene_and_determinism():
-    s1 = NameScope('__paal_dataclass__', reserved={'self', 'value', 'x'})
-    s2 = NameScope('__paal_dataclass__', reserved={'self', 'value', 'x'})
+    s1 = NameScope('__dc_gen__', reserved={'self', 'value', 'x'})
+    s2 = NameScope('__dc_gen__', reserved={'self', 'value', 'x'})
 
-    assert s1.param('self') == '__paal_dataclass__self'
+    assert s1.param('self') == '__dc_gen__self'
     assert s1.param('other') == 'other'
-    assert s1.param('class') == '__paal_dataclass__class'
-    assert s1.temp('v') == '__paal_dataclass__v0'
-    assert s1.temp('v') == '__paal_dataclass__v1'
-    assert s1.tagged('inline', 'sym', 'name') == '__paal_dataclass__inline__sym__name'
-    assert s1.tagged('inline', 'sym', 'name') == '__paal_dataclass__inline__sym__name_1'
+    assert s1.param('class') == '__dc_gen__class'
+    assert s1.temp('v') == '__dc_gen__v0'
+    assert s1.temp('v') == '__dc_gen__v1'
+    assert s1.tagged('inline', 'sym', 'name') == '__dc_gen__inline__sym__name'
+    assert s1.tagged('inline', 'sym', 'name') == '__dc_gen__inline__sym__name_1'
 
     child = s1.child(reserved={'other'})
-    assert child.param('other') == '__paal_dataclass__other'
+    assert child.param('other') == '__dc_gen__other'
 
     # Determinism
-    assert s2.param('self') == '__paal_dataclass__self'
+    assert s2.param('self') == '__dc_gen__self'
     assert s2.param('other') == 'other'
 
 

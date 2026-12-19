@@ -57,7 +57,7 @@ class Host:
 
     @property
     def code_state(self) -> Temp:
-        """The runtime's state for the code object this function is of (PaalCodeState: _rt/rt.hh)."""
+        """The runtime's state for the code object this function is of (RtCodeState: _rt/rt.hh)."""
 
         return self._lo._b.param('cs')
 

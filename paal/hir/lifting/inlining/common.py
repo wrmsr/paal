@@ -20,7 +20,6 @@ from ...ir.values import Phi
 from ...ir.values import Value
 from ...profiling.profile import EmptyProfile
 from ...profiling.profile import Profile
-from ..calls import CallRules
 from ..plans import CallPlans
 from ..tracking import Entry
 from ..tracking import Inline
@@ -29,10 +28,46 @@ from ..tracking import State
 
 
 if ta.TYPE_CHECKING:
-    from ..lifter import Lifter
+    from ..lifter.context import LiftContext
 
 
 ##
+
+
+LiftInstrFn: ta.TypeAlias = ta.Callable[[DecodedInstr], None]
+
+
+@dc.dataclass(frozen=True, kw_only=True, slots=True)
+class InliningConfig:
+    """Localized tuning knobs for CFG-level function splicing and call-out profitability."""
+
+    max_bound_params: int = 16
+    max_inline_depth: int = 4
+    max_inline_depth_virtual: int = 5
+    virtual_arg_extra_depth_instrs: int = 40
+    max_inline_instrs: int = 84
+    max_inline_instrs_virtual: int = 120
+    max_inline_instrs_wrapper: int = 130
+    max_inline_soft_instrs: int = 48
+    max_inline_lifted_ops: int = 85
+    max_inline_lifted_ops_virtual: int = 135
+    tiny_inline_instrs: int = 18
+    tiny_inline_lifted_ops: int = 20
+    tiny_inline_eff_ops: int = 14
+    max_total_spliced_ops_straight: int = 400
+    max_total_spliced_ops_loop: int = 1600
+    virtual_arg_budget_max_eff_ops: int = 55
+    virtual_arg_budget_bonus_straight: int = 400
+    virtual_arg_budget_bonus_loop: int = 800
+    virtual_arg_callout_max_eff_ops: int = 40
+    max_unconditional_callouts: int = 0
+    max_mono_callouts: int = 1
+    max_conditional_callouts: int = 2
+    max_loop_callouts: int = 0
+    max_varargs_wrapper_ops: int = 55
+
+
+DEFAULT_INLINING_CONFIG = InliningConfig()
 
 
 ITER_LOOP_KINDS: ta.Mapping[type, str] = {
@@ -171,7 +206,7 @@ PURE_LEAF_ABORT_OPS: tuple[type[_ops.Op], ...] = (
     _ops.Close,
 )
 
-MAX_BOUND_PARAMS = 16
+MAX_BOUND_PARAMS = DEFAULT_INLINING_CONFIG.max_bound_params
 
 # Zero-cost constants, ref bookkeeping, and guards that fold away or emit <=1 instruction after optimization;
 # excluded when measuring effective lifted ops for caller splice budgets and tiny-inline classification.
@@ -194,24 +229,24 @@ BOOKKEEPING_INLINE_OPS: tuple[type[_ops.Op], ...] = (
     _ops.GuardIs,
 )
 
-MAX_INLINE_DEPTH = 4
-MAX_INLINE_DEPTH_VIRTUAL = MAX_INLINE_DEPTH + 1
-VIRTUAL_ARG_EXTRA_DEPTH_INSTRS = 40
-MAX_INLINE_INSTRS = 84
-MAX_INLINE_INSTRS_VIRTUAL = 120
-MAX_INLINE_INSTRS_WRAPPER = 130
-MAX_INLINE_SOFT_INSTRS = 48
-MAX_INLINE_LIFTED_OPS = 85
-MAX_INLINE_LIFTED_OPS_VIRTUAL = 135
-TINY_INLINE_INSTRS = 18
-TINY_INLINE_LIFTED_OPS = 20
-TINY_INLINE_EFF_OPS = 14
-MAX_TOTAL_SPLICED_OPS_STRAIGHT = 400
-MAX_TOTAL_SPLICED_OPS_LOOP = 1600
-VIRTUAL_ARG_BUDGET_MAX_EFF_OPS = 55
-VIRTUAL_ARG_BUDGET_BONUS_STRAIGHT = 400
-VIRTUAL_ARG_BUDGET_BONUS_LOOP = 800
-VIRTUAL_ARG_CALLOUT_MAX_EFF_OPS = 40
+MAX_INLINE_DEPTH = DEFAULT_INLINING_CONFIG.max_inline_depth
+MAX_INLINE_DEPTH_VIRTUAL = DEFAULT_INLINING_CONFIG.max_inline_depth_virtual
+VIRTUAL_ARG_EXTRA_DEPTH_INSTRS = DEFAULT_INLINING_CONFIG.virtual_arg_extra_depth_instrs
+MAX_INLINE_INSTRS = DEFAULT_INLINING_CONFIG.max_inline_instrs
+MAX_INLINE_INSTRS_VIRTUAL = DEFAULT_INLINING_CONFIG.max_inline_instrs_virtual
+MAX_INLINE_INSTRS_WRAPPER = DEFAULT_INLINING_CONFIG.max_inline_instrs_wrapper
+MAX_INLINE_SOFT_INSTRS = DEFAULT_INLINING_CONFIG.max_inline_soft_instrs
+MAX_INLINE_LIFTED_OPS = DEFAULT_INLINING_CONFIG.max_inline_lifted_ops
+MAX_INLINE_LIFTED_OPS_VIRTUAL = DEFAULT_INLINING_CONFIG.max_inline_lifted_ops_virtual
+TINY_INLINE_INSTRS = DEFAULT_INLINING_CONFIG.tiny_inline_instrs
+TINY_INLINE_LIFTED_OPS = DEFAULT_INLINING_CONFIG.tiny_inline_lifted_ops
+TINY_INLINE_EFF_OPS = DEFAULT_INLINING_CONFIG.tiny_inline_eff_ops
+MAX_TOTAL_SPLICED_OPS_STRAIGHT = DEFAULT_INLINING_CONFIG.max_total_spliced_ops_straight
+MAX_TOTAL_SPLICED_OPS_LOOP = DEFAULT_INLINING_CONFIG.max_total_spliced_ops_loop
+VIRTUAL_ARG_BUDGET_MAX_EFF_OPS = DEFAULT_INLINING_CONFIG.virtual_arg_budget_max_eff_ops
+VIRTUAL_ARG_BUDGET_BONUS_STRAIGHT = DEFAULT_INLINING_CONFIG.virtual_arg_budget_bonus_straight
+VIRTUAL_ARG_BUDGET_BONUS_LOOP = DEFAULT_INLINING_CONFIG.virtual_arg_budget_bonus_loop
+VIRTUAL_ARG_CALLOUT_MAX_EFF_OPS = DEFAULT_INLINING_CONFIG.virtual_arg_callout_max_eff_ops
 
 # Fresh allocation ops in a caller that PEA can virtualize when kept from escaping into a call boundary.
 VIRTUAL_ARG_OPS: tuple[type[_ops.Op], ...] = (
@@ -370,7 +405,7 @@ class LifterSnapshot:
     at: dict[int, int]
     ordered: list[DecodedInstr]
     decoded: DecodedCode
-    calls: CallRules
+    call_plans: CallPlans
     big_ints: frozenset[int]
     callee_despecialized: frozenset[int]
     callee_managed_dict: frozenset[int]
@@ -591,112 +626,112 @@ def bind_call_params(
     )
 
 
-def save_lifter_state(lf: Lifter) -> LifterSnapshot:
-    start = lf.cur
+def save_lifter_state(ctx: LiftContext) -> LifterSnapshot:
+    start = ctx.cur
     return LifterSnapshot(
-        state=lf.state,
-        code=lf.code,
-        profile=lf.profile,
-        inline=lf.inline,
-        at=lf.at,
-        ordered=lf.ordered,
-        decoded=lf.decoded,
-        calls=lf.calls,
-        big_ints=lf.big_ints,
-        callee_despecialized=lf.callee_despecialized,
-        callee_managed_dict=lf.callee_managed_dict,
+        state=ctx.state,
+        code=ctx.code,
+        profile=ctx.profile,
+        inline=ctx.inline,
+        at=ctx.at,
+        ordered=ctx.ordered,
+        decoded=ctx.decoded,
+        call_plans=ctx.call_plans,
+        big_ints=ctx.big_ints,
+        callee_despecialized=ctx.callee_despecialized,
+        callee_managed_dict=ctx.callee_managed_dict,
         start=start,
         ops_mark=len(start.ops),
-        pins_mark=len(lf.graph.pins),
-        blocks_mark=len(lf.graph.blocks),
-        taken_mark=set(lf.taken),
+        pins_mark=len(ctx.graph.pins),
+        blocks_mark=len(ctx.graph.blocks),
+        taken_mark=set(ctx.taken),
     )
 
 
-def restore_lifter_outer(lf: Lifter, snap: LifterSnapshot) -> None:
-    """Restore outer callee environment after a successful splice (caller updates `lf.state` itself)."""
+def restore_lifter_outer(ctx: LiftContext, snap: LifterSnapshot) -> None:
+    """Restore outer callee environment after a successful splice (caller updates `ctx.state` itself)."""
 
-    lf.code = snap.code
-    lf.profile = snap.profile
-    lf.inline = snap.inline
-    lf.at = snap.at
-    lf.ordered = snap.ordered
-    lf.decoded = snap.decoded
-    lf.calls = snap.calls
-    lf.big_ints = snap.big_ints
-    lf.callee_despecialized = snap.callee_despecialized
-    lf.callee_managed_dict = snap.callee_managed_dict
+    ctx.code = snap.code
+    ctx.profile = snap.profile
+    ctx.inline = snap.inline
+    ctx.at = snap.at
+    ctx.ordered = snap.ordered
+    ctx.decoded = snap.decoded
+    ctx.call_plans = snap.call_plans
+    ctx.big_ints = snap.big_ints
+    ctx.callee_despecialized = snap.callee_despecialized
+    ctx.callee_managed_dict = snap.callee_managed_dict
 
 
-def rollback_lifter(lf: Lifter, snap: LifterSnapshot) -> None:
+def rollback_lifter(ctx: LiftContext, snap: LifterSnapshot) -> None:
     """Undo every graph and lifter mutation made since `snap`."""
 
-    lf.cur = snap.start
-    lf.null_done = None
+    ctx.cur = snap.start
+    ctx.null_done = None
     snap.start.term = None
     del snap.start.ops[snap.ops_mark:]
-    del lf.graph.pins[snap.pins_mark:]
-    lf.graph.truncate_blocks(snap.blocks_mark)
-    lf.taken = snap.taken_mark
-    lf.state = snap.state
-    restore_lifter_outer(lf, snap)
+    del ctx.graph.pins[snap.pins_mark:]
+    ctx.graph.truncate_blocks(snap.blocks_mark)
+    ctx.taken = snap.taken_mark
+    ctx.state = snap.state
+    restore_lifter_outer(ctx, snap)
 
 
 def install_callee_env(
-        lf: Lifter,
+        ctx: LiftContext,
         inner: State,
         code: types.CodeType,
-        ctx: Inline,
+        inline_ctx: Inline,
         decoded: DecodedCode,
         profile: Profile | None,
         callee_calls: CallPlans,
 ) -> None:
-    """Switch `lf` into a callee's code, profile, call plans, and instruction table."""
+    """Switch `ctx` into a callee's code, profile, call plans, and instruction table."""
 
-    lf.state, lf.code, lf.inline = inner, code, ctx
-    lf.profile = profile if profile is not None else EmptyProfile()
-    lf.big_ints = profile.big_int_sites() if profile is not None else frozenset()
-    lf.callee_despecialized = profile.despecialized_sites() if profile is not None else frozenset()
-    lf.callee_managed_dict = profile.managed_dict_sites() if profile is not None else frozenset()
-    lf.calls = CallRules(lf, callee_calls)
-    lf.ordered = sorted(decoded.instrs, key=lambda i: i.offset)
-    lf.at = {i.offset: n for n, i in enumerate(lf.ordered)}
-    lf.decoded = decoded
+    ctx.state, ctx.code, ctx.inline = inner, code, inline_ctx
+    ctx.profile = profile if profile is not None else EmptyProfile()
+    ctx.big_ints = profile.big_int_sites() if profile is not None else frozenset()
+    ctx.callee_despecialized = profile.despecialized_sites() if profile is not None else frozenset()
+    ctx.callee_managed_dict = profile.managed_dict_sites() if profile is not None else frozenset()
+    ctx.call_plans = callee_calls
+    ctx.ordered = sorted(decoded.instrs, key=lambda i: i.offset)
+    ctx.at = {i.offset: n for n, i in enumerate(ctx.ordered)}
+    ctx.decoded = decoded
 
 
-def save_split_state(lf: Lifter) -> SplitSnapshot:
-    start = lf.cur
+def save_split_state(ctx: LiftContext) -> SplitSnapshot:
+    start = ctx.cur
     return SplitSnapshot(
         start=start,
-        base_state=lf.state,
-        base_inline=lf.inline,
+        base_state=ctx.state,
+        base_inline=ctx.inline,
         ops_mark=len(start.ops),
-        pins_mark=len(lf.graph.pins),
-        blocks_mark=len(lf.graph.blocks),
-        saved_null_done=lf.null_done,
-        saved_taken=set(lf.taken),
-        saved_spliced=set(lf.graph.spliced),
-        saved_held_back=lf.graph.held_back,
+        pins_mark=len(ctx.graph.pins),
+        blocks_mark=len(ctx.graph.blocks),
+        saved_null_done=ctx.null_done,
+        saved_taken=set(ctx.taken),
+        saved_spliced=set(ctx.graph.spliced),
+        saved_held_back=ctx.graph.held_back,
     )
 
 
-def rollback_split(lf: Lifter, snap: SplitSnapshot) -> bool:
-    lf.cur = snap.start
-    lf.state = snap.base_state
-    lf.inline = snap.base_inline
+def rollback_split(ctx: LiftContext, snap: SplitSnapshot) -> bool:
+    ctx.cur = snap.start
+    ctx.state = snap.base_state
+    ctx.inline = snap.base_inline
     snap.start.term = None
     del snap.start.ops[snap.ops_mark:]
-    del lf.graph.pins[snap.pins_mark:]
-    lf.graph.truncate_blocks(snap.blocks_mark)
-    lf.null_done = snap.saved_null_done
-    lf.taken = snap.saved_taken
-    lf.graph.spliced = snap.saved_spliced
-    lf.graph.held_back = snap.saved_held_back
+    del ctx.graph.pins[snap.pins_mark:]
+    ctx.graph.truncate_blocks(snap.blocks_mark)
+    ctx.null_done = snap.saved_null_done
+    ctx.taken = snap.saved_taken
+    ctx.graph.spliced = snap.saved_spliced
+    ctx.graph.held_back = snap.saved_held_back
     return False
 
 
 def merge_deferred_phis(
-        lf: Lifter,
+        ctx: LiftContext,
         cur: Block,
         ends: ta.Sequence[tuple[Block, State]],
         added_deferred: ta.Sequence[list[Value]],
@@ -707,13 +742,13 @@ def merge_deferred_phis(
     max_def = max((len(a) for a in added_deferred), default=0)
     for j in range(max_def):
         incoming = [
-            added[j] if j < len(added) else lf.emit_at(lf.arena.alloc(Null), block=end_blk)
+            added[j] if j < len(added) else ctx.emit_at(ctx.arena.alloc(Null), block=end_blk)
             for (end_blk, _), added in zip(ends, added_deferred)
         ]
         if all(v is incoming[0] for v in incoming):
             outer_inline.deferred.append(incoming[0])
         else:
-            phi = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=Rep.REF)))
+            phi = ta.cast(Phi, ctx.graph.add(ctx.arena.alloc(Phi, rep=Rep.REF)))
             phi.incoming.extend(incoming)
             cur.phis.append(phi)
             outer_inline.deferred.append(phi)

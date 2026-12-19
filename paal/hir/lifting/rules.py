@@ -11,11 +11,13 @@ from ...arena import Arena
 from ...bytecode.decoding import Block as DecodedBlock
 from ...bytecode.decoding import DecodedInstr
 from ...utils.abstract import Abstract
+from ..ir.ops import Generic
 from ..ir.ops import Landing
 from ..ir.ops import Op
 from ..ir.states import FrameState
 from ..ir.values import Value
 from ..profiling.profile import Profile
+from .plans import CallPlans
 from .tracking import Entry
 from .tracking import Inline
 from .tracking import State
@@ -50,6 +52,13 @@ class Lifting(Abstract):
     @abc.abstractmethod
     def profile(self) -> Profile:
         """... and what is known of how that code has run."""
+
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def call_plans(self) -> CallPlans:
+        """Per-site call plans for the code currently being lifted (outer or spliced callee)."""
 
         raise NotImplementedError
 
@@ -167,8 +176,8 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def array_elem_kind(self, instr: DecodedInstr, container: Value | None = None) -> type | None:
-        """Infer whether `array.array[i]` at `instr` produces `int` or `float` (or `None` if unknown)."""
+    def generic(self, instr: DecodedInstr, *, then: DecodedInstr | None = None) -> Generic:
+        """Emit a generic interpreter fallback op for `instr` after synchronizing frame state."""
 
         raise NotImplementedError
 
@@ -214,32 +223,6 @@ class Lifting(Abstract):
         """
         After one: Python may have run, with the frame in order - and may have written its locals. The interpreter
         goes on from `then` where it has (see the lifter's `observed`).
-        """
-
-        raise NotImplementedError
-
-    @abc.abstractmethod
-    def splice(
-            self,
-            instr: DecodedInstr,
-            func: types.FunctionType,
-            nparams: int,
-            window: int,
-            *,
-            swap_pair: bool = False,
-            rotate_setitem: bool = False,
-            discard_result: bool = False,
-            guard_self: tuple[Value, type, int] | None = None,
-            guard_other: tuple[type, int] | None = None,
-            guard_prop: tuple[object, int, int, int, object] | None = None,
-            guard_is: tuple[Value, object] | None = None,
-            forbid_not_implemented: bool = False,
-            require_nonneg_int: bool = False,
-    ) -> bool:
-        """
-        The body of `func` in place of `instr`, where it is one to splice in: `instr` takes the top `window`
-        entries of the stack, the last `nparams` of them the function's arguments, and leaves its result. False,
-        and nothing changed, where the body is not spliced.
         """
 
         raise NotImplementedError
@@ -314,22 +297,6 @@ class Lifting(Abstract):
     @abc.abstractmethod
     def can_elide_empty_kwargs(self, instr: DecodedInstr) -> bool:
         """Whether `instr` (`BUILD_MAP 0; LOAD_FAST kw; DICT_MERGE 1; CALL_FUNCTION_EX`) will lift without Generic."""
-
-        raise NotImplementedError
-
-    @abc.abstractmethod
-    def split_polymorphic(
-            self,
-            arms: ta.Sequence[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]],
-            *,
-            join_note: str = 'poly join',
-    ) -> bool:
-        """
-        Split the current block across 2 or more arms: each arm except the last provides `make_cond` (evaluated in
-        the dispatch chain; true enters that arm, false proceeds to the next check); the last arm's `make_cond` is
-        None (the else branch). Merges all arm end states into a join block; rolls back completely and returns False
-        if any arm fails.
-        """
 
         raise NotImplementedError
 

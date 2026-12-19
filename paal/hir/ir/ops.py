@@ -1003,7 +1003,7 @@ class BoolToInt(Op):
 class IntCompareObj(Op):
     """
     Compare two integer-like REF operands (`int` or unmodified `int` subclasses like `enum.IntEnum`). Fast-paths
-    compact 30-bit values inline; falls back to pure-C `paal_int_cmp` for 64-bit/arbitrary ints or polymorphic
+    compact 30-bit values inline; falls back to pure-C `ll_int_cmp` for 64-bit/arbitrary ints or polymorphic
     `int | IntEnum` with zero deopts; leaves through `state` on non-integer types.
     """
 
@@ -1268,7 +1268,7 @@ class StrSlice(Op):
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True, arena=True)
 class StrConcat(Op):
-    """Concatenation of 2..16 exact `str`s via `paal_str_concat2`/`3`/`paal_str_join_arr`. Pure C; runs no Python."""
+    """Concatenation of 2..16 exact `str`s via `ll_str_concat2`/`3`/`ll_str_join_arr`. Pure C; runs no Python."""
 
     rep: Rep | None = Rep.REF
     type: type | None = str
@@ -1277,7 +1277,7 @@ class StrConcat(Op):
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True, arena=True)
 class IntToStr(Op):
-    """Exact `int` (boxed `Rep.REF` or unboxed `Rep.INT`) -> decimal `str` via `paal_i64_to_str`/`paal_int_to_str`."""
+    """Exact `int` (boxed `Rep.REF` or unboxed `Rep.INT`) -> decimal `str` via `ll_i64_to_str`/`ll_int_to_str`."""
 
     rep: Rep | None = Rep.REF
     type: type | None = str
@@ -1286,7 +1286,7 @@ class IntToStr(Op):
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True, arena=True)
 class BytesConcat(Op):
-    """Concatenation of 2..16 exact `bytes` via `paal_bytes_concat`/`concat3`/`join_arr`. Pure C; runs no Python."""
+    """Concatenation of 2..16 exact `bytes` via `ll_bytes_concat`/`concat3`/`join_arr`. Pure C; runs no Python."""
 
     rep: Rep | None = Rep.REF
     type: type | None = bytes
@@ -1313,7 +1313,7 @@ class BytesSlice(Op):
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True, arena=True)
 class ByteArrayExtend(Op):
-    """In-place `args[0] += args[1]` for exact `bytearray` and exact `bytes` via `paal_bytearray_iadd_bytes`."""
+    """In-place `args[0] += args[1]` for exact `bytearray` and exact `bytes` via `ll_bytearray_iadd_bytes`."""
 
     rep: Rep | None = None
 
@@ -1929,7 +1929,7 @@ class ArrayDoubleItem(Op):
     """
     `args[0][args[1]]` for `array.array('d')` and a machine int: returns the element as an unboxed `Rep.FLOAT` via an
     inline single-threaded fast path (or loop-hoisted `args[2]=buf, args[3]=eff_len`, or reloadable `cache_slot`),
-    falling back to `paal_array_get_double` on multi-threaded access, non-'d' format, negative index, or out-of-bounds.
+    falling back to `ll_array_get_double` on multi-threaded access, non-'d' format, negative index, or out-of-bounds.
     Runs no Python.
     """
 
@@ -1957,7 +1957,7 @@ class StoreArrayDouble(Op):
     """
     `args[0][args[1]] = args[2]` for `array.array('d')`, a machine int, and an unboxed `Rep.FLOAT`: writes via an
     inline single-threaded fast path (or loop-hoisted `args[3]=buf, args[4]=eff_len`, or reloadable `cache_slot`),
-    falling back to `paal_array_set_double` on multi-threaded access, non-'d' format, negative index, or out-of-bounds.
+    falling back to `ll_array_set_double` on multi-threaded access, non-'d' format, negative index, or out-of-bounds.
     """
 
     check_type: bool = False
@@ -1982,7 +1982,7 @@ class ArrayIntItem(Op):
     """
     `args[0][args[1]]` for integer `array.array` and a machine int: returns the element as an unboxed compact
     `Rep.INT` via an inline single-threaded fast path (or loop-hoisted `args[2]=buf, args[3]=eff_len`, or reloadable
-    `cache_slot`), falling back to `paal_array_get_int` on multi-threaded access, other formats, overflow, or OOB.
+    `cache_slot`), falling back to `ll_array_get_int` on multi-threaded access, other formats, overflow, or OOB.
     """
 
     fmt: str = ''
@@ -2012,7 +2012,7 @@ class StoreArrayInt(Op):
     """
     `args[0][args[1]] = args[2]` for integer (or `'d'`) `array.array`, a machine int, and a machine int: writes via an
     inline single-threaded fast path (or loop-hoisted `args[3]=buf, args[4]=eff_len`, or reloadable `cache_slot`),
-    falling back to `paal_array_set_int` on multi-threaded access, other formats, range overflow, or out-of-bounds.
+    falling back to `ll_array_set_int` on multi-threaded access, other formats, range overflow, or out-of-bounds.
     `val_fits` bitmask (set by `AnalyzeIntRanges`): 1 = fits u8, 2 = fits u32, 4 = fits i32.
     """
 
@@ -2445,7 +2445,7 @@ class IsSubclass(Op):
 @dc.class_options(no_gc=True, arena=True)
 class Call(Op):
     """
-    CALL, whatever the callable is: the runtime's call (paal_call_py - a plain function's frame pushed with the
+    CALL, whatever the callable is: the runtime's call (rt_call_py - a plain function's frame pushed with the
     arguments moved in, anything else through its vectorcall), which takes the window over.
     """
 
@@ -2453,7 +2453,7 @@ class Call(Op):
 
     instr: DecodedInstr
     observed: bool = False  # the result is left in the frame as well, where what follows reads it from (the lifter's)
-    # CALL_KW: the window's last entry is the tuple of the keyword arguments' names (paal_call_kw_py binds them)
+    # CALL_KW: the window's last entry is the tuple of the keyword arguments' names (rt_call_kw_py binds them)
     kw: bool = False
     # Fixed tp_vectorcall address of an immutable C type (e.g. int/float/dict/list/map/enumerate/partial) when self=NULL
     vectorcall: int = 0
@@ -2535,7 +2535,7 @@ class CallBound(Call):
     """
     Compile-time bound call of a known plain function (from CALL with defaults/kwonly, CALL_KW, CALL_FUNCTION_EX
     with VirtualTuple, or an un-spliced heap-class constructor): `args` is `[func_const, arg_0, ..., arg_{n-1}]`
-    already ordered to `localsplus[0..n-1]`, dispatched directly through `CALL_BOUND` (or `paal_call_bound`).
+    already ordered to `localsplus[0..n-1]`, dispatched directly through `CALL_BOUND` (or `ll_call_bound`).
     When `ctor` is True, `args[1]` is the fresh `AllocInstance` returned once `__init__` returns `None`.
     """
 
@@ -2562,10 +2562,10 @@ class CallEx(Call):
     """
     CALL_FUNCTION_EX: `func(*args)` or `func(*args, **kwargs)`.
     When `virtual` is True, `args` is `[func, arg_0, ..., arg_{n-1}]` unpacked from a VirtualTuple with no keywords
-    (zero tuple/dict allocation), calling `paal_rt_call_vec`. When `bound` is True, `args` is
+    (zero tuple/dict allocation), calling `rt_call_vec`. When `bound` is True, `args` is
     `[func, self, callargs, kwargs_or_null]` from a `VirtualBoundMethod`, passed in borrowed scratch to
-    `paal_rt_call_ex` without allocating a `PyMethodObject`. Otherwise `args` is the 4-slot window calling
-    `paal_rt_call_ex`.
+    `rt_call_ex` without allocating a `PyMethodObject`. Otherwise `args` is the 4-slot window calling
+    `rt_call_ex`.
     """
 
     virtual: bool = False
@@ -2589,7 +2589,7 @@ class CallMapCtor(Op):
     """
     Fused `ctor(map(fn, seq))`: `args` is `[ctor, fn, seq]`, `owned` records which of those 3 stack entries were
     owned by the consumed 6-slot window (`[ctor, Null, map, Null, fn, seq]`). Dispatches directly to
-    `paal_rt_call_map_ctor`, bypassing `map` / iterator allocation and `partial_vectorcall` / `paal_eval_frame`.
+    `rt_call_map_ctor`, bypassing `map` / iterator allocation and `partial_vectorcall` / `paal_eval_frame`.
     """
 
     instr: DecodedInstr
@@ -2715,8 +2715,8 @@ class CallRecord(Call):
     CALL of a record's class with exactly its fields (paal.sites.records): the instance made in place - allocated
     as the class allocates, each field a new reference - where the callable is that very class at the planned
     version and what makes its instances is still what it was. A NamedTuple (docs/86): its generated `__new__`,
-    which the runtime's paal_new_tuple_record checks through the site's `cell`. A dataclass, or any class whose
-    `__init__` only stores its fields (docs/87; `ctor.kind`): each store as planned, by paal_new_dataclass.
+    which the runtime's ll_new_tuple_record checks through the site's `cell`. A dataclass, or any class whose
+    `__init__` only stores its fields (docs/87; `ctor.kind`): each store as planned, by ll_new_dataclass.
     Anything else is the callable's vectorcall. The window as for `CallC`: lent, and the caller's to give up.
     """
 
@@ -2772,7 +2772,7 @@ class CheckBreaker(Op):
 class IsInstanceKnown(Op):
     """
     `isinstance(args[0], args[1])` where the answer is to be had without running anything: the object's type is
-    the very class; or the runtime knows it (paal_isinstance_remembered - a base of the type's, a plain class the
+    the very class; or the runtime knows it (ll_isinstance_remembered - a base of the type's, a plain class the
     type is no kind of, an ABC's remembered answer). Where it does not, the instruction leaves through `state`,
     and the call is whoever takes over's to make. For the body of a call spliced in, where nothing may run.
     `cached`: as IsInstance's.
@@ -3119,7 +3119,7 @@ class BuildEmptyDict(Op):
 class BuildDict(Op):
     """
     Pure BUILD_MAP of 1..8 pure-key `(k, v)` pairs (`args = [k0, v0, ..., k_{n-1}, v_{n-1}]`): allocates a fresh
-    `dict` via `paal_build_map` and closes any `owned[i]` inputs without running Python.
+    `dict` via `ll_build_map` and closes any `owned[i]` inputs without running Python.
     """
 
     owned: tuple[bool, ...] = ()
@@ -3135,7 +3135,7 @@ class BuildDict(Op):
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True, arena=True)
 class BuildEmptySet(Op):
-    """Allocate a fresh empty `set` via `paal_build_set(NULL, 0)` (`PySet_New(NULL)`). Runs no Python."""
+    """Allocate a fresh empty `set` via `ll_build_set(NULL, 0)` (`PySet_New(NULL)`). Runs no Python."""
 
     rep: Rep | None = Rep.REF
     type: type | None = set
@@ -3262,7 +3262,7 @@ class VirtualDict(Op):
     """
     Escape-analyzed non-escaping mutable `dict` (`args = [k0, v0, ..., k_{n-1}, v_{n-1}]` in exact insertion order,
     or `[is_none_bool, k0, v0, ...]` when `nullable=True`): emits zero hot-path instructions and materializes via
-    `PyDict_New()` / `paal_build_map` only on cold leave/push paths.
+    `PyDict_New()` / `ll_build_map` only on cold leave/push paths.
     """
 
     nullable: bool = False

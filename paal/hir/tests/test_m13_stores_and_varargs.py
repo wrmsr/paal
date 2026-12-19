@@ -4,7 +4,7 @@ M13 tests:
 - Top-level StoreField(keeps=True) + Release (zero frame sync / GuardNoFrameObject on normal stores, exact __del__)
 - Lock-free StoreField(fresh=True) on unescaped AllocInstance (immortal consts, mortal refs, branches, duplicate
   writes, escaping stores, exception unwinding)
-- Fast CO_VARARGS direct entry in paal_rt_call_py, paal_rt_call_vec, paal_rt_call_ex (plain & bound methods, empty
+- Fast CO_VARARGS direct entry in paal_rt_call_py, rt_call_vec, rt_call_ex (plain & bound methods, empty
   and non-empty *args, exceptions)
 - Pure LoadGetSet for re.Match.lastindex / re.Match.lastgroup (top-level and inside spliced bodies)
 """

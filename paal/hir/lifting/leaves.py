@@ -87,7 +87,7 @@ def _shape(oi: OpInfo, oparg: int) -> LeafShape | None:
         return None
     if not all(isinstance(i, _READ) for i in oi.recipe):
         return None
-    if any(isinstance(i, LeafCall) and i.sym == 'paal_check_periodic' for i in oi.recipe):
+    if any(isinstance(i, LeafCall) and i.sym == 'll_check_periodic' for i in oi.recipe):
         return None
     inputs: dict[str, int] = {}
     layout: list[tuple[str, int]] = []  # each input slot: its name and how many entries it is
@@ -178,11 +178,26 @@ def shape_of(instr: DecodedInstr) -> LeafShape | None:
         return raw
 
 
+_LOCAL_WRITERS = frozenset({
+    'LOAD_FAST_AND_CLEAR',
+    'DELETE_FAST',
+    'MAKE_CELL',
+    'COPY_FREE_VARS',
+    'DELETE_DEREF',
+})
+
+
 class LeafRules:
     def __init__(self, lifting: Lifting) -> None:
         super().__init__()
 
         self._l = lifting
+
+    def as_itself(self, instr: DecodedInstr) -> None:
+        """`instr` with no typed form: by its recipe where that is one call (`leaf`), else `generic`."""
+
+        if instr.opinfo.name in _LOCAL_WRITERS or not self.leaf(instr):
+            self._l.generic(instr)
 
     def leaf(self, instr: DecodedInstr) -> bool:
         lf = self._l
@@ -219,9 +234,11 @@ class LeafRules:
             gives_up=() if in_body else tuple(
                 (at, base + shape.inputs[name])
                 for at, name in enumerate(names)
-                if shape.inputs[name] >= shape.kept
-                and taken[shape.inputs[name]].owned
-                and taken[shape.inputs[name]].value.rep is Rep.REF
+                if (
+                    shape.inputs[name] >= shape.kept and
+                    taken[shape.inputs[name]].owned and
+                    taken[shape.inputs[name]].value.rep is Rep.REF
+                )
             ),
             state=lf.frame_state(instr, next_instr=then),
             observed=lf.observed,
@@ -240,9 +257,11 @@ class LeafRules:
             lf.release(instr, [
                 taken[shape.inputs[name]].value
                 for name in names
-                if shape.inputs[name] >= shape.kept
-                and taken[shape.inputs[name]].owned
-                and taken[shape.inputs[name]].value.rep is Rep.REF
+                if (
+                    shape.inputs[name] >= shape.kept and
+                    taken[shape.inputs[name]].owned and
+                    taken[shape.inputs[name]].value.rep is Rep.REF
+                )
             ])
 
         if not quiet:

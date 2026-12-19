@@ -21,7 +21,7 @@ namespace rt {
 // pause (docs/45) - once per readout, nine readouts an optimizing compile, each as long as the program has classes.
 // Instead the recording code says which types it records: on the one path that stores a type pointer into a word - a
 // site seeing a type for the first time, taken once or twice per word in a code's life - it calls
-// paal_feedback_note_type, and a readout resolves an address against what was noted: a type held weakly, alive or
+// rt_feedback_note_type, and a readout resolves an address against what was noted: a type held weakly, alive or
 // not. Nothing is searched for.
 //
 // The call is made mid-instruction, the frame not at a safepoint, so it does only what can neither collect, nor run
@@ -76,7 +76,7 @@ noted_types_get(void)
 }
 
 
-// Called directly by Python `_rt.note_type()` (tests) or via `paal_feedback_note_type` from native Tier-1 probes.
+// Called directly by Python `_rt.note_type()` (tests) or via `rt_feedback_note_type` from native Tier-1 probes.
 static void
 feedback_note_type_raw(PyObject *tagged)
 {
@@ -131,7 +131,7 @@ feedback_note_type(PyObject *tagged)
     }
     feedback_note_type_raw(tagged);
 }
-RT_HELPER("paal_feedback_note_type", feedback_note_type);
+RT_HELPER("rt_feedback_note_type", feedback_note_type);
 
 
 // A compile thread's part (see above), at rest: each type noted since the last call gets its weak reference and

@@ -862,15 +862,15 @@ py_get_ll_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LL("async_send_offset", offsetof(PyAsyncMethods, am_send));
     RT_LL("pygen_next", PYGEN_NEXT);
     RT_LL("pygen_return", PYGEN_RETURN);
-    RT_LL("paal_gen_not_taken", GEN_NOT_TAKEN);
+    RT_LL("gen_not_taken", GEN_NOT_TAKEN);
     RT_LL("special_methods_addr", reinterpret_cast<uintptr_t>(_Py_SpecialMethods));
     RT_LL("special_method_size", sizeof(_Py_SpecialMethod));
     RT_LL("special_method_name_offset", offsetof(_Py_SpecialMethod, name));
     RT_LL("special_method_error_offset", offsetof(_Py_SpecialMethod, error));
     RT_LL("special_method_suggestion_offset", offsetof(_Py_SpecialMethod, error_suggestion));
-    RT_LL("paal_attr_inline", ATTR_INLINE);
-    RT_LL("paal_attr_slot", ATTR_SLOT);
-    RT_LL("paal_max_bound", MAX_BOUND);
+    RT_LL("attr_inline", ATTR_INLINE);
+    RT_LL("attr_slot", ATTR_SLOT);
+    RT_LL("max_bound", MAX_BOUND);
     RT_LL("object_generic_getattr_addr", reinterpret_cast<uintptr_t>(PyObject_GenericGetAttr));
     RT_LL("abc_sga_state_addr", abc_sga_state_addr());
     RT_LL("abc_sga_meta_offset", offsetof(AbcSgaState, abc_meta));
@@ -1132,7 +1132,7 @@ py_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("function_builtins_offset", offsetof(PyFunctionObject, func_builtins));
     RT_LAYOUT("function_vectorcall_offset", offsetof(PyFunctionObject, vectorcall));
     RT_LAYOUT("function_default_vectorcall_addr", reinterpret_cast<uintptr_t>(default_function_vectorcall));
-    RT_LAYOUT("function_paal_vectorcall_addr", reinterpret_cast<uintptr_t>(vectorcall_entry));
+    RT_LAYOUT("function_rt_vectorcall_addr", reinterpret_cast<uintptr_t>(vectorcall_entry));
     RT_LAYOUT("tlbc_size_offset", offsetof(_PyCodeArray, size));
     RT_LAYOUT("tlbc_entries_offset", offsetof(_PyCodeArray, entries));
     RT_LAYOUT("code_state_status_offset", offsetof(CodeState, status));

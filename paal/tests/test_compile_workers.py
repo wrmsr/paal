@@ -116,8 +116,8 @@ def test_a_session_with_workers_compiles_in_parallel_and_shuts_down_clean() -> N
                 for _ in range(60):
                     f(40)
             wait_jit_idle(timeout=180)
-        names = sorted(t.name for t in threading.enumerate() if t.name.startswith('paal-jit'))
-        assert names == ['paal-jit-0', 'paal-jit-1', 'paal-jit-2'], names
+        names = sorted(t.name for t in threading.enumerate() if t.name.startswith('jit-worker'))
+        assert names == ['jit-worker-0', 'jit-worker-1', 'jit-worker-2'], names
         assert _worker_count() >= before + 3
         assert all((get_compiled_metadata(f) or {}).get('kind') == 'hir' for f in fns)
         assert [f(40) for f in fns] == expected
@@ -128,4 +128,4 @@ def test_a_session_with_workers_compiles_in_parallel_and_shuts_down_clean() -> N
     while _worker_count() > before and time.monotonic() < deadline:
         time.sleep(0.1)
     assert _worker_count() <= before
-    assert not [t for t in threading.enumerate() if t.name.startswith('paal-jit')]
+    assert not [t for t in threading.enumerate() if t.name.startswith('jit-worker')]

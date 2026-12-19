@@ -406,7 +406,7 @@ assert _rt.entry_mode() is None
 assert not prt._RUNTIME.self_accel
 live_jit_threads = [
     t.name for t in threading.enumerate()
-    if t.name.startswith(('paal-jit', 'paal-scratch', 'paal-clean'))
+    if t.name.startswith(('jit-worker', 'jit-scratch', 'jit-clean'))
 ]
 # Everything executes cleanly interpreted after uninstall
 assert [fn(30) for fn in fns1] == exp1

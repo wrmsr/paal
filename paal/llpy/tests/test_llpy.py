@@ -239,7 +239,7 @@ def test_seq_and_container_stubs_edge_cases() -> None:
     def _addr(name: str) -> int:
         return check.not_none(reg.resolve_addr(name, syms))
 
-    str_item = ct.PYFUNCTYPE(ct.c_void_p, ct.py_object, ct.c_int64)(_addr('paal_str_item'))
+    str_item = ct.PYFUNCTYPE(ct.c_void_p, ct.py_object, ct.c_int64)(_addr('ll_str_item'))
     for s in ('abc', 'éü', 'αβγ', '🚀✨'):
         for i in range(-len(s), len(s)):
             p = str_item(s, i)
@@ -250,14 +250,14 @@ def test_seq_and_container_stubs_edge_cases() -> None:
         assert str_item(s, len(s)) is None
         assert str_item(s, -len(s) - 1) is None
 
-    fast_len = ct.PYFUNCTYPE(ct.c_int64, ct.py_object)(_addr('paal_fast_len'))
+    fast_len = ct.PYFUNCTYPE(ct.c_int64, ct.py_object)(_addr('ll_fast_len'))
     mv = memoryview(b'hello')
     assert fast_len(mv) == 5
     mv.release()
     assert fast_len(mv) == -1
     assert fast_len(42) == -1
 
-    fpow = ct.CFUNCTYPE(ct.c_double, ct.c_double, ct.c_double)(_addr('paal_float_pow'))
+    fpow = ct.CFUNCTYPE(ct.c_double, ct.c_double, ct.c_double)(_addr('ll_float_pow'))
     assert fpow(2.0, 10.0) == 1024.0
     assert math.isnan(fpow(2.0, 1024.0))
     assert math.isnan(fpow(-2.0, 3.0))
@@ -266,10 +266,10 @@ def test_seq_and_container_stubs_edge_cases() -> None:
 
     arr_d = array.array('d', [1.5, -2.25, 3.0])
     get_d = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.c_int64, ct.POINTER(ct.c_double))(
-        _addr('paal_array_get_double'),
+        _addr('ll_array_get_double'),
     )
     set_d = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.c_int64, ct.c_double)(
-        _addr('paal_array_set_double'),
+        _addr('ll_array_set_double'),
     )
     out_d = ct.c_double()
     assert get_d(arr_d, -1, ct.byref(out_d)) == 1 and out_d.value == 3.0
@@ -281,12 +281,12 @@ def test_seq_and_container_stubs_edge_cases() -> None:
 
     box = Box()
     wr = weakref.ref(box)
-    wr_call = ct.PYFUNCTYPE(ct.py_object, ct.py_object)(_addr('paal_weakref_call'))
+    wr_call = ct.PYFUNCTYPE(ct.py_object, ct.py_object)(_addr('ll_weakref_call'))
     assert wr_call(wr) is box
     del box
     assert wr_call(wr) is None
 
-    set_add = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('paal_set_add'))
+    set_add = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('ll_set_add'))
     s_obj: set[int] = set()
     assert set_add(s_obj, 7) == 0 and s_obj == {7}
     with pytest.raises(TypeError, match="'int' object is not a set"):
@@ -322,12 +322,12 @@ def test_mapping_and_set_stubs_edge_cases() -> None:
     assert contains_dict(d_mix, ('k', 3), 0) == 0
     assert contains_dict(d_mix, b'hi', 0) == 1
 
-    tuple_eq = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('paal_tuple_eq'))
+    tuple_eq = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('ll_tuple_eq'))
     assert tuple_eq((1, 'a', (True, 0)), (True, 'a', (1, False))) == 1
     assert tuple_eq((1, 'a'), (1, 'b')) == 0
     assert tuple_eq((1, 2), (1, 2, 3)) == 0
 
-    contains_str = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('paal_contains_str'))
+    contains_str = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('ll_contains_str'))
     assert contains_str('hello world', 'w') == 1
     assert contains_str('hello world', 'z') == 0
     assert contains_str('hello world', 'wor') == 1
@@ -351,9 +351,9 @@ def test_runtime_stubs_edge_cases() -> None:
         assert lst_append(xs, id(i) | OBJ.stackref_tag_refcnt, 0) == 0
     assert xs == list(range(40))
 
-    # paal_list_extend & paal_dict_update error messages (non-variadic)
+    # ll_list_extend & ll_dict_update error messages (non-variadic)
     list_ext = ct.PYFUNCTYPE(ct.c_int32, ct.c_void_p, ct.py_object, ct.py_object)(
-        _addr('paal_list_extend'),
+        _addr('ll_list_extend'),
     )
     out_l = [1]
     assert list_ext(0, out_l, (2, 3)) == 0 and out_l == [1, 2, 3]
@@ -361,32 +361,32 @@ def test_runtime_stubs_edge_cases() -> None:
         list_ext(0, out_l, 42)
 
     dict_upd = ct.PYFUNCTYPE(ct.c_int32, ct.c_void_p, ct.py_object, ct.py_object)(
-        _addr('paal_dict_update'),
+        _addr('ll_dict_update'),
     )
     out_d = {'a': 1}
     assert dict_upd(0, out_d, {'b': 2}) == 0 and out_d == {'a': 1, 'b': 2}
     with pytest.raises(TypeError, match="'int' object is not a mapping"):
         dict_upd(0, out_d, 42)
 
-    get_aiter = ct.PYFUNCTYPE(ct.py_object, ct.py_object)(_addr('paal_get_aiter'))
+    get_aiter = ct.PYFUNCTYPE(ct.py_object, ct.py_object)(_addr('ll_get_aiter'))
     with pytest.raises(TypeError, match="'async for' requires an object with __aiter__ method, got int"):
         get_aiter(42)
 
     # Profiling probes
-    prof_seen = ct.PYFUNCTYPE(None, ct.c_void_p, ct.c_uint64, ct.c_int64)(_addr('paal_profile_seen'))
+    prof_seen = ct.PYFUNCTYPE(None, ct.c_void_p, ct.c_uint64, ct.c_int64)(_addr('ll_profile_seen'))
     word = ct.c_uint64(0)
     prof_seen(ct.addressof(word), id(int), 1)
     assert word.value == id(int)
     prof_seen(ct.addressof(word), id(float), 1)
-    assert word.value == 3  # PAAL_SEEN_NUMBER
+    assert word.value == 3  # SEEN_NUMBER
     prof_seen(ct.addressof(word), id(str), 1)
     assert word.value == 1  # megamorphic
 
-    # Wave 5C-2: paal_sr_*, paal_isinstance_site4, ll_resolve_method
-    sr_new = ct.PYFUNCTYPE(ct.c_uint64, ct.py_object)(_addr('paal_sr_new'))
-    sr_dup = ct.PYFUNCTYPE(ct.c_uint64, ct.c_uint64)(_addr('paal_sr_dup'))
-    sr_close = ct.PYFUNCTYPE(None, ct.c_uint64)(_addr('paal_sr_close'))
-    sr_steal = ct.PYFUNCTYPE(ct.c_void_p, ct.c_uint64)(_addr('paal_sr_as_object_steal'))
+    # Wave 5C-2: paal_sr_*, ll_isinstance_site4, ll_resolve_method
+    sr_new = ct.PYFUNCTYPE(ct.c_uint64, ct.py_object)(_addr('ll_sr_new'))
+    sr_dup = ct.PYFUNCTYPE(ct.c_uint64, ct.c_uint64)(_addr('ll_sr_dup'))
+    sr_close = ct.PYFUNCTYPE(None, ct.c_uint64)(_addr('ll_sr_close'))
+    sr_steal = ct.PYFUNCTYPE(ct.c_void_p, ct.c_uint64)(_addr('ll_sr_as_object_steal'))
     box_l = [1, 2, 3]
     r0 = sr_new(box_l)
     r1 = sr_dup(r0)
@@ -399,21 +399,21 @@ def test_runtime_stubs_edge_cases() -> None:
     assert (r_none & OBJ.stackref_tag_refcnt) != 0
     sr_close(r_none)
 
-    # 3.15 paal_dict_merge (via _PyDict_MergeUniq + 4-arg _PyEval_FormatKwargsError)
+    # 3.15 ll_dict_merge (via _PyDict_MergeUniq + 4-arg _PyEval_FormatKwargsError)
     tstate_get = ct.pythonapi._PyThreadState_GetCurrent
     tstate_get.restype = ct.c_void_p
     ts = tstate_get()
     dict_merge = ct.PYFUNCTYPE(
         ct.c_int32, ct.c_void_p, ct.py_object, ct.py_object, ct.py_object,
-    )(_addr('paal_dict_merge'))
+    )(_addr('ll_dict_merge'))
     merged = {'a': 1}
     assert dict_merge(ts, abs, merged, {'b': 2}) == 0 and merged == {'a': 1, 'b': 2}
     with pytest.raises(TypeError, match="got multiple values for keyword argument 'a'"):
         dict_merge(ts, abs, merged, {'a': 9})
 
-    # 3.15 paal_get_iter (2-slot virtual iterator vs self-iter)
+    # 3.15 ll_get_iter (2-slot virtual iterator vs self-iter)
     get_iter = ct.PYFUNCTYPE(ct.c_uint64, ct.c_uint64, ct.c_void_p, ct.c_int32)(
-        _addr('paal_get_iter'),
+        _addr('ll_get_iter'),
     )
     idx_out = ct.c_uint64(0)
     seq_l = [10, 20]
@@ -423,11 +423,11 @@ def test_runtime_stubs_edge_cases() -> None:
     sr_close(res_sr)
 
     # 3.15 frozendict fast len
-    fast_len = ct.PYFUNCTYPE(ct.c_int64, ct.py_object)(_addr('paal_fast_len'))
+    fast_len = ct.PYFUNCTYPE(ct.c_int64, ct.py_object)(_addr('ll_fast_len'))
     assert fast_len(frozendict(a=1, b=2, c=3)) == 3
 
     site4 = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object, ct.c_void_p)(
-        _addr('paal_isinstance_site4'),
+        _addr('ll_isinstance_site4'),
     )
     words4 = (ct.c_uint64 * 4)(0, 0, 0, 0)
     assert site4(42, (int, str), ct.addressof(words4)) == 1
@@ -565,7 +565,7 @@ def test_wave5d1_s59_and_nullable_sr_stubs() -> None:
 
     # ll_sr_new_nullable
     sr_null = ct.PYFUNCTYPE(ct.c_uint64, ct.c_void_p)(_addr('ll_sr_new_nullable'))
-    sr_close = ct.PYFUNCTYPE(None, ct.c_uint64)(_addr('paal_sr_close'))
+    sr_close = ct.PYFUNCTYPE(None, ct.c_uint64)(_addr('ll_sr_close'))
     assert sr_null(0) == OBJ.stackref_null
     r_imm = sr_null(id(42))
     assert (r_imm & OBJ.stackref_obj_mask) == id(42)
@@ -580,59 +580,59 @@ def test_migrated_helpers_removed_from_rt() -> None:
     for gone in (
             'PyList_New', 'PyDict_New', 'PyObject_SetItem',
             'paal_store_attr_values_keep', 'paal_isinstance_site',
-            'paal_sr_xnew', 'paal_sr_xclose', 'paal_contains_frozenset_pure',
+            'paal_sr_xnew', 'll_sr_xclose', 'paal_contains_frozenset_pure',
             'paal_weakref_new', 'paal_alloc_instance', 'paal_deque_len', 'paal_set_update',
             # Wave 3 migrated to paal/llpy (ints, seqs, containers):
-            'paal_int_arith', 'paal_int_bitop', 'paal_int_unary', 'paal_int_cmp',
-            'paal_int_bit_length', 'paal_int_bit_count', 'paal_i64_bit_length', 'paal_i64_bit_count',
-            'paal_is_plain_int_index', 'paal_tuple_item', 'paal_list_item', 'paal_str_item',
-            'paal_bytes_item', 'paal_str_slice', 'paal_list_slice', 'paal_bytes_eq',
-            'paal_bytes_concat', 'paal_list_repeat', 'paal_list_extend_seq', 'paal_list_viter_next',
-            'paal_list_append_steal', 'paal_fast_len', 'paal_array_get_double', 'paal_array_set_double',
-            'paal_array_get_int', 'paal_array_set_int', 'paal_store_subscr_list_int',
-            'paal_store_subscr_list_int_keep', 'paal_unpack_list', 'paal_build_list',
-            'paal_build_tuple', 'paal_build_set', 'paal_build_map', 'paal_build_slice_obj',
-            'paal_build_string', 'paal_make_tuple_steal', 'paal_make_tuple1_steal',
+            'll_int_arith', 'll_int_bitop', 'll_int_unary', 'll_int_cmp',
+            'll_int_bit_length', 'll_int_bit_count', 'paal_i64_bit_length', 'paal_i64_bit_count',
+            'll_is_plain_int_index', 'paal_tuple_item', 'paal_list_item', 'll_str_item',
+            'paal_bytes_item', 'll_str_slice', 'll_list_slice_locked', 'll_bytes_eq',
+            'll_bytes_concat', 'paal_list_repeat', 'll_list_extend_seq', 'll_list_viter_next',
+            'paal_list_append_steal', 'll_fast_len', 'll_array_get_double', 'll_array_set_double',
+            'll_array_get_int', 'll_array_set_int', 'll_store_subscr_list_int',
+            'paal_store_subscr_list_int_keep', 'll_unpack_list_locked', 'll_build_list',
+            'll_build_tuple', 'll_build_set', 'll_build_map', 'll_build_slice_obj',
+            'll_build_string', 'paal_make_tuple_steal', 'paal_make_tuple1_steal',
             'paal_make_tuple2_steal', 'paal_make_tuple3_steal', 'paal_make_list_steal',
-            'paal_make_seq_iter_steal', 'paal_make_enum_iter_steal', 'paal_make_range_iter',
-            'paal_make_rev_iter_steal', 'paal_local_int', 'paal_local_float', 'paal_close_slots',
-            'paal_close_sr_check_nofin', 'paal_float_pow', 'paal_binary_slice', 'paal_store_slice',
-            'paal_format_simple', 'paal_weakref_call', 'paal_unary_not', 'paal_small_int',
-            'paal_setitem', 'paal_set_add', 'paal_init_non_none_error',
+            'll_make_seq_iter_steal', 'll_make_enum_iter_steal', 'll_make_range_iter',
+            'll_make_rev_iter_steal', 'paal_local_int', 'paal_local_float', 'll_close_slots',
+            'paal_close_sr_check_nofin', 'll_float_pow', 'll_binary_slice', 'll_store_slice',
+            'll_format_simple', 'll_weakref_call', 'll_unary_not', 'll_small_int',
+            'll_setitem', 'll_set_add', 'll_init_non_none_error',
             # Wave 4 migrated to paal/llpy/mappings.py (dicts, sets, membership, tuple eq, managed dicts, store_attr):
             'paal_dict_get_exact', 'paal_dict_get_status', 'paal_dict_get_default_exact',
-            'paal_dict_pop_pure', 'paal_contains_dict_exact', 'paal_contains_str', 'paal_contains_pure',
+            'paal_dict_pop_pure', 'paal_contains_dict_exact', 'll_contains_str', 'paal_contains_pure',
             'paal_set_add_pure', 'paal_set_discard_pure', 'paal_set_binop_pure', 'paal_set_isdisjoint_pure',
-            'paal_store_subscr_dict_pure_keep', 'paal_tuple_eq', 'paal_tuple2_eq',
+            'paal_store_subscr_dict_pure_keep', 'll_tuple_eq', 'll_tuple2_eq',
             'paal_load_managed_dict', 'paal_managed_dict_lacks',
-            'paal_store_attr_values', 'paal_store_attr_values_fresh',
+            'll_store_attr_values', 'll_store_attr_values_fresh',
             'paal_store_attr_values_named', 'paal_store_attr_values_keep_named',
-            'paal_store_attr_slot', 'paal_store_attr_slot_keep',
+            'll_store_attr_slot_locked', 'paal_store_attr_slot_keep',
             # Wave 5A migrated to paal/llpy/runtime.py (frames, scopes, closures, spreads, async, exc, profiling):
-            'paal_frame_const', 'paal_frame_name', 'paal_common_constant', 'paal_unbound_local',
-            'paal_unpack_sequence', 'paal_convert_value', 'paal_call_intrinsic_1',
-            'paal_make_cell', 'paal_copy_free_vars', 'paal_load_deref', 'paal_store_deref',
-            'paal_make_function', 'paal_set_function_attribute', 'paal_store_global', 'paal_load_global',
-            'paal_load_name', 'paal_store_name', 'paal_delete_name', 'paal_load_locals',
-            'paal_load_from_dict_or_globals', 'paal_load_from_dict_or_deref', 'paal_load_super_attr',
-            'paal_import_name', 'paal_import_from',
-            'paal_list_extend', 'paal_dict_update', 'paal_dict_merge',
-            'paal_get_yield_from_iter', 'paal_get_awaitable', 'paal_get_anext', 'paal_get_aiter',
-            'paal_end_async_for', 'paal_err_occurred', 'paal_push_exc_info', 'paal_exc_info_value',
-            'paal_check_exc_match', 'paal_pop_except', 'paal_with_except_start', 'paal_traceback_here',
-            'paal_raise', 'paal_profile_seen', 'paal_profile_seen_six', 'paal_profile_callee', 'paal_profile_owner',
+            'll_frame_const', 'll_frame_name', 'll_common_constant', 'll_unbound_local',
+            'll_unpack_sequence', 'll_convert_value', 'll_call_intrinsic_1',
+            'll_make_cell', 'll_copy_free_vars', 'll_load_deref', 'll_store_deref',
+            'll_make_function', 'll_set_function_attribute', 'll_store_global', 'll_load_global',
+            'll_load_name', 'll_store_name', 'll_delete_name', 'll_load_locals',
+            'll_load_from_dict_or_globals', 'll_load_from_dict_or_deref', 'll_load_super_attr',
+            'll_import_name', 'll_import_from',
+            'll_list_extend', 'll_dict_update', 'll_dict_merge',
+            'paal_get_yield_from_iter', 'll_get_awaitable', 'll_get_anext', 'll_get_aiter',
+            'll_end_async_for', 'll_err_occurred', 'll_push_exc_info', 'll_exc_info_value',
+            'll_check_exc_match', 'll_pop_except', 'll_with_except_start', 'll_traceback_here',
+            'll_raise', 'll_profile_seen', 'll_profile_seen_six', 'll_profile_callee', 'll_profile_owner',
             # Wave 5B replaced by inline MIR/QBE atomic instructions (`ldarl`, `stlrl`, `casb`):
             'paal_mutex_trylock', 'paal_atomic_load_ptr_acquire', 'paal_atomic_store_ptr_release',
             # Wave 5C-2 migrated to paal/llpy/runtime.py & paal/llpy/mappings.py:
-            'paal_sr_dup', 'paal_sr_new', 'paal_sr_close', 'paal_sr_as_object_steal',
-            'paal_call_vectorcall', 'paal_isinstance_site4', 'paal_isinstance_abc_site',
-            'paal_new_tuple_record', 'paal_new_dataclass', 'paal_resolve_method',
+            'll_sr_dup', 'll_sr_new', 'll_sr_close', 'll_sr_as_object_steal',
+            'll_call_vectorcall', 'll_isinstance_site4', 'paal_isinstance_abc_site',
+            'll_new_tuple_record', 'll_new_dataclass', 'paal_resolve_method',
             # Wave 5 (docs/97) migrated to paal/llpy/calls.py & paal/llpy/typechecks.py:
-            'paal_call', 'paal_call_known', 'paal_call_known_defaults', 'paal_call_bound',
-            'paal_call_getter', 'paal_make_gen1', 'paal_getattr', 'paal_getattr_site',
-            'paal_load_class', 'paal_load_special', 'paal_isinstance', 'paal_isinstance_remembered',
-            'paal_issubclass', 'paal_issubclass_remembered', 'paal_for_iter', 'paal_send',
-            'paal_check_periodic', 'paal_check_pending',
+            'll_call', 'll_call_known', 'll_call_known_defaults', 'll_call_bound',
+            'll_call_getter', 'll_make_gen1', 'll_getattr', 'll_getattr_site',
+            'll_load_class', 'll_load_special', 'll_isinstance', 'll_isinstance_remembered',
+            'll_issubclass', 'll_issubclass_remembered', 'll_for_iter', 'll_send',
+            'll_check_periodic', 'll_check_pending',
     ):
         assert gone not in helpers, gone
     assert len(helpers) <= 30, (len(helpers), sorted(helpers))
@@ -685,11 +685,11 @@ def test_wave5_typechecks_and_calls_stubs() -> None:
     def _addr(name: str) -> int:
         return check.not_none(reg.resolve_addr(name, syms))
 
-    load_cls = ct.PYFUNCTYPE(ct.c_void_p, ct.py_object)(_addr('paal_load_class'))
-    isinst = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('paal_isinstance'))
-    isinst_rem = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('paal_isinstance_remembered'))
-    issub = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('paal_issubclass'))
-    issub_rem = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('paal_issubclass_remembered'))
+    load_cls = ct.PYFUNCTYPE(ct.c_void_p, ct.py_object)(_addr('ll_load_class'))
+    isinst = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('ll_isinstance'))
+    isinst_rem = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('ll_isinstance_remembered'))
+    issub = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('ll_issubclass'))
+    issub_rem = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('ll_issubclass_remembered'))
 
     class Plain:
         pass
@@ -1064,7 +1064,7 @@ def test_llpy_3153_audit_regressions() -> None:
         assert unbox_nw(x) == float(x)
     assert mul_s59(int64_min, -1) == int64_min
 
-    # 2. `paal_isinstance` exact-type short-circuit before ABC `__subclasshook__`
+    # 2. `ll_isinstance` exact-type short-circuit before ABC `__subclasshook__`
     class _WeirdABC(abc.ABC):  # noqa: B024
         @classmethod
         def __subclasshook__(cls, subclass: type) -> bool:
@@ -1074,7 +1074,7 @@ def test_llpy_3153_audit_regressions() -> None:
         pass
 
     isinst_fn = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(
-        check.not_none(reg.resolve_addr('paal_isinstance', syms)),
+        check.not_none(reg.resolve_addr('ll_isinstance', syms)),
     )
     assert isinst_fn(_WeirdABC(), _WeirdABC) == 1
     assert isinst_fn(_Sub(), _Sub) == 1

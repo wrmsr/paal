@@ -1,6 +1,6 @@
 """
 A FunctionBuilder for generated code that runs as a CPython frame: the standard entry signature, plus emitters for the
-runtime ops in `ops`. Lowering code calls `b.sr_close(ref)` where it used to emit a call to the paal_sr_close shim; the
+runtime ops in `ops`. Lowering code calls `b.sr_close(ref)` where it used to emit a call to the ll_sr_close shim; the
 op stays visible to the passes and is expanded inline at the end (see `pipeline`).
 """
 from ..mir import FunctionBuilder

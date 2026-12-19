@@ -156,7 +156,7 @@ def _length(e: Emitter, op: Length) -> MirValue | None:
     elif op.kind is not None:
         size = b.load(b.add(obj, _SIZES[op.kind]), ty=Ty.L, atomic='relaxed')
     else:
-        size = check.not_none(b.call(e.helper('paal_fast_len'), [(Ty.L, obj)], ty=Ty.L))
+        size = check.not_none(b.call(e.helper('ll_fast_len'), [(Ty.L, obj)], ty=Ty.L))
 
     e.must(b.cmp('cultl', size, LONG['compact_value_limit'], ty=Ty.W), check.not_none(op.state))
     return size

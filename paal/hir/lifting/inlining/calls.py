@@ -53,16 +53,12 @@ from .common import CO_GENERATOR_FLAGS
 from .common import CO_OPTIMIZED
 from .common import CO_VARARGS
 from .common import CO_VARKEYWORDS
-from .common import MAX_BOUND_PARAMS
-from .common import MAX_INLINE_DEPTH
-from .common import MAX_INLINE_INSTRS
-from .common import MAX_INLINE_LIFTED_OPS
-from .common import MAX_INLINE_SOFT_INSTRS
 from .common import METHOD_FUNC
 from .common import METHOD_SELF
 from .common import NO_BOUND_SELF
 from .common import BoundParams
 from .common import Exit
+from .common import LiftInstrFn
 from .common import SpliceBudget
 from .common import bind_call_params
 from .common import called_as_type
@@ -73,26 +69,32 @@ from .common import merge_deferred_phis
 from .common import restore_lifter_outer
 from .common import rollback_lifter
 from .common import save_lifter_state
-from .polymorphic import split_polymorphic
-from .splicing import body_of
-from .splicing import splice_cfg
+from .splicecfg import body_of
+from .splicecfg import splice_cfg
 
 
 if ta.TYPE_CHECKING:
-    from ..lifter import Lifter
+    from ..calls import CallRules
+    from ..lifter.context import LiftContext
+    from ..lifter.joins import JoinAndLoopLifter
+    from .core import Splicer
 
 
 ##
 
 
 def _call_poly_profiled(
-        lf: Lifter,
+        lf: LiftContext,
+        splicer: Splicer,
+        calls: CallRules,
         instr: DecodedInstr,
         callee: Value,
         recv: Value,
         nargs: int,
         window: int,
         entries: tuple[tuple[str, ta.Any], ...],
+        *,
+        lift_instr: LiftInstrFn,
 ) -> bool:
     """
     2..4-way polymorphic inline cache for a dynamic `CALL` whose `Callees` profile recorded 2..4 distinct
@@ -131,27 +133,36 @@ def _call_poly_profiled(
 
         def run_arm(target: types.FunctionType = fn) -> bool:
             lf.pin(target)
-            if is_plain_code(target.__code__) and lf.call_splice_function(instr, target, nparams, window):
+            if is_plain_code(target.__code__) and splicer.splice_function(
+                instr,
+                target,
+                nparams,
+                window,
+                lift_instr=lift_instr,
+            ):
                 return True
-            return lf.calls.call(instr, known_fn=target)
+            return calls.call(instr, lift_instr, known_fn=target)
 
         arms.append((make_cond, run_arm, f'callee pic {i + 1}'))
 
     def run_fallback() -> bool:
-        return lf.calls.call(instr)
+        return calls.call(instr, lift_instr)
 
     arms.append((None, run_fallback, 'callee pic fallback'))
-    return split_polymorphic(lf, arms, join_note='callee pic join')
+    return splicer.split_polymorphic(arms, join_note='callee pic join')
 
 
 def _splice_profiled_call(
-        lf: Lifter,
+        lf: LiftContext,
+        splicer: Splicer,
+        calls: CallRules,
         instr: DecodedInstr,
         callee: Value,
         recv: Value,
         nargs: int,
         window: int,
         *,
+        lift_instr: LiftInstrFn,
         kwnames: tuple[object, ...] = (),
 ) -> bool:
     """
@@ -170,7 +181,18 @@ def _splice_profiled_call(
     if cal is None:
         return False
     if cal.kind == 'poly' and lf.inline is None and not kwnames and not isinstance(callee, Phi):
-        return _call_poly_profiled(lf, instr, callee, recv, nargs, window, cal.funcs)
+        return _call_poly_profiled(
+            lf,
+            splicer,
+            calls,
+            instr,
+            callee,
+            recv,
+            nargs,
+            window,
+            cal.funcs,
+            lift_instr=lift_instr,
+        )
     if cal.func is None:
         return False
     fn = ta.cast(types.FunctionType, cal.func)
@@ -195,7 +217,7 @@ def _splice_profiled_call(
         nparams = nargs if isinstance(recv, Null) else nargs + 1
         lf.emit_at(lf.arena.alloc(GuardIs, args=[callee], obj=fn, state=lf.frame_state(instr)))
         lf.pin(fn)
-        if lf.call_splice_function(instr, fn, nparams, window, kwnames=kwnames):
+        if splicer.splice_function(instr, fn, nparams, window, lift_instr=lift_instr, kwnames=kwnames):
             return True
     elif cal.kind == 'bound' and isinstance(recv, Null):
         m_ver = _rt.type_version(types.MethodType)
@@ -203,7 +225,11 @@ def _splice_profiled_call(
             gstate = lf.frame_state(instr)
             lf.guard_type(callee, types.MethodType, m_ver, gstate)
             im_func = lf.emit_at(lf.arena.alloc(
-                LoadField, args=[callee], offset=METHOD_FUNC, valid_offset=0, state=gstate,
+                LoadField,
+                args=[callee],
+                offset=METHOD_FUNC,
+                valid_offset=0,
+                state=gstate,
             ))
             lf.emit_at(lf.arena.alloc(
                 GuardIs,
@@ -214,13 +240,18 @@ def _splice_profiled_call(
             lf.pin(fn)
             lf.emit_at(lf.arena.alloc(Close, args=[im_func]))
             im_self = lf.emit_at(lf.arena.alloc(
-                LoadField, args=[callee], offset=METHOD_SELF, valid_offset=0, state=gstate,
+                LoadField,
+                args=[callee],
+                offset=METHOD_SELF,
+                valid_offset=0,
+                state=gstate,
             ))
-            if lf.call_splice_function(
+            if splicer.splice_function(
                 instr,
                 fn,
                 nargs + 1,
                 window,
+                lift_instr=lift_instr,
                 kwnames=kwnames,
                 bound_self_val=im_self,
                 extra_drop=im_self,
@@ -238,7 +269,7 @@ def _splice_profiled_call(
 
 
 def _emit_local_exits(
-        lf: Lifter,
+        lf: LiftContext,
         instr: DecodedInstr,
         caller: State,
         exits: list[Exit],
@@ -277,7 +308,8 @@ def _emit_local_exits(
 
 
 def _splice_local_code(
-        lf: Lifter,
+        lf: LiftContext,
+        joins: JoinAndLoopLifter,
         budget: SpliceBudget,
         instr: DecodedInstr,
         callee: Value,
@@ -285,6 +317,8 @@ def _splice_local_code(
         cells: tuple[Value, ...] | None,
         nparams: int,
         window: int,
+        *,
+        lift_instr: LiftInstrFn,
 ) -> bool:
     """
     Splice a pure, unescaped local `lambda` / `def` created by `MAKE_FUNCTION` (+ optional closure tuple)
@@ -293,8 +327,9 @@ def _splice_local_code(
 
     if not lf.is_local_func_unescaped(callee):
         return False
+    cfg = lf.inlining
     depth = lf.inline.depth + 1 if lf.inline is not None else 1
-    if depth > MAX_INLINE_DEPTH or not is_plain_code(code):
+    if depth > cfg.max_inline_depth or not is_plain_code(code):
         return False
 
     if (
@@ -306,11 +341,11 @@ def _splice_local_code(
         return False
 
     try:
-        decoded = decode(code, refuse_instrumented=True)
+        decoded = decode(code, refuse_instrumented=not lf.allow_instrumented)
     except UnsupportedError:
         return False
 
-    order = body_of(decoded, handlers=False, max_instrs=MAX_INLINE_INSTRS)
+    order = body_of(decoded, handlers=False, max_instrs=cfg.max_inline_instrs)
     if order is None:
         return False
 
@@ -349,13 +384,13 @@ def _splice_local_code(
         )
         profile = lf.profiles(code) if lf.profiles is not None else None
         install_callee_env(lf, inner, code, ctx, decoded, profile, NO_CALL_PLANS)
-        splice_cfg(lf, order, exits, outer_in_loop=ctx.in_loop)
+        splice_cfg(lf, joins, order, exits, lift_instr=lift_instr, outer_in_loop=ctx.in_loop)
 
         if not exits or any(w.held.ran_python or w.held.done or w.held.callouts > 0 for w in exits):
             raise NotInlinedError('local closure body not pure')
 
         lifted_ops = sum(len(b.ops) for b in lf.graph.blocks[snap.blocks_mark:])
-        if raw_instrs > MAX_INLINE_SOFT_INSTRS and lifted_ops > MAX_INLINE_LIFTED_OPS:
+        if raw_instrs > cfg.max_inline_soft_instrs and lifted_ops > cfg.max_inline_lifted_ops:
             raise NotInlinedError('local closure body too large')
     except (NotInlinedError, HirUnsupportedError):
         rollback_lifter(lf, snap)
@@ -377,7 +412,7 @@ def _splice_local_code(
         lf.cur.loop = start.loop
         if outer_inline is not None:
             merge_deferred_phis(lf, lf.cur, ends, added_deferred, outer_inline)
-        lf.state = lf.meet(lf.cur, ends)
+        lf.state = joins.meet(lf.cur, ends)
 
     return True
 
@@ -386,7 +421,7 @@ def _splice_local_code(
 
 
 def _emit_bound_guards(
-        lf: Lifter,
+        lf: LiftContext,
         instr: DecodedInstr,
         func: types.FunctionType,
         code: types.CodeType,
@@ -449,7 +484,7 @@ def _emit_bound_guards(
 
 
 def _assemble_bound_args(
-        lf: Lifter,
+        lf: LiftContext,
         st: State,
         bound: BoundParams,
         nparams: int,
@@ -494,7 +529,7 @@ def _assemble_bound_args(
 
 
 def _try_unboxed_bound_args(
-        lf: Lifter,
+        lf: LiftContext,
         state_addr: int,
         bound_args: list[Value],
         total_params: int,
@@ -563,7 +598,7 @@ def _try_unboxed_bound_args(
 
 
 def call_bound(
-        lf: Lifter,
+        lf: LiftContext,
         instr: DecodedInstr,
         func: types.FunctionType,
         nparams: int,
@@ -594,7 +629,7 @@ def call_bound(
     if code.co_flags & CO_GENERATOR_FLAGS:
         return False
     total_params = code.co_argcount + code.co_kwonlyargcount
-    if total_params > MAX_BOUND_PARAMS:
+    if total_params > lf.inlining.max_bound_params:
         return False
     version = _rt.code_version(code)
     state_addr = _rt.code_state_addr(code)
@@ -602,15 +637,31 @@ def call_bound(
         return False
 
     bound = bind_call_params(
-        code, func.__defaults__, func.__kwdefaults__, nparams, kwnames,
-        allow_varargs=False, allow_varkw=False,
+        code,
+        func.__defaults__,
+        func.__kwdefaults__,
+        nparams,
+        kwnames,
+        allow_varargs=False,
+        allow_varkw=False,
     )
     if bound is None:
         return False
 
     if not _emit_bound_guards(
-        lf, instr, func, code, version, func.__defaults__, func.__kwdefaults__, bound.kw_defaults,
-        ctor_cls, ctor_ver, ctor_meta_ver, ctor_callee, ctor_arena,
+        lf,
+        instr,
+        func,
+        code,
+        version,
+        func.__defaults__,
+        func.__kwdefaults__,
+        bound.kw_defaults,
+        ctor_cls,
+        ctor_ver,
+        ctor_meta_ver,
+        ctor_callee,
+        ctor_arena,
     ):
         return False
 
@@ -678,7 +729,7 @@ def call_bound(
 
 
 def _emit_ctor_guards_and_alloc(
-        lf: Lifter,
+        lf: LiftContext,
         instr: DecodedInstr,
         callee: Value,
         cls: type,
@@ -705,7 +756,7 @@ def _emit_ctor_guards_and_alloc(
 
 
 def _call_ctor_zero_arg(
-        lf: Lifter,
+        lf: LiftContext,
         instr: DecodedInstr,
         callee: Value,
         cls: type,
@@ -731,13 +782,15 @@ def _call_ctor_zero_arg(
 
 
 def call_ctor(
-        lf: Lifter,
+        lf: LiftContext,
+        splicer: Splicer,
         instr: DecodedInstr,
         callee: Value,
         cls: type,
         nargs: int,
         window: int,
         *,
+        lift_instr: LiftInstrFn,
         kwnames: tuple[object, ...] = (),
         explicit_args: tuple[Value, ...] | None = None,
         arena: Value | None = None,
@@ -787,7 +840,16 @@ def call_ctor(
 
     if init is object.__init__ and not kwnames and nargs == 0:
         return _call_ctor_zero_arg(
-            lf, instr, callee, cls, ver, meta_ver, arena, arena_ver, window, release_operands=True,
+            lf,
+            instr,
+            callee,
+            cls,
+            ver,
+            meta_ver,
+            arena,
+            arena_ver,
+            window,
+            release_operands=True,
         )
 
     if (lf.inline is not None and lf.inline.resumed is None) or type(init) is not types.FunctionType:
@@ -802,11 +864,12 @@ def call_ctor(
         saved_types = dict(st.types)
         inst = _emit_ctor_guards_and_alloc(lf, instr, callee, cls, ver, meta_ver, arena, arena_ver)
         st.types[inst] = TypeFact(cls, ver)
-        if lf.call_splice_function(
+        if splicer.splice_function(
             instr,
             init,
             nargs + 1,
             window,
+            lift_instr=lift_instr,
             kwnames=kwnames,
             explicit_args=explicit_args,
             bound_self_val=inst,
@@ -840,7 +903,16 @@ def call_ctor(
 ##
 
 
-def call(lf: Lifter, budget: SpliceBudget, instr: DecodedInstr) -> bool:
+def call(
+        lf: LiftContext,
+        joins: JoinAndLoopLifter,
+        splicer: Splicer,
+        calls: CallRules,
+        budget: SpliceBudget,
+        instr: DecodedInstr,
+        *,
+        lift_instr: LiftInstrFn,
+) -> bool:
     """CALL of a known function, bound method, or heap class with positional arguments: splice or bind."""
 
     if not lf.can_call_out(instr):
@@ -861,17 +933,28 @@ def call(lf: Lifter, budget: SpliceBudget, instr: DecodedInstr) -> bool:
         if (
             isinstance(recv, Null) and
             (local_info := lf.local_func(callee)) is not None and
-            _splice_local_code(lf, budget, instr, callee, local_info[0], local_info[1], nargs, nargs + 2)
+            _splice_local_code(
+                lf,
+                joins,
+                budget,
+                instr,
+                callee,
+                local_info[0],
+                local_info[1],
+                nargs,
+                nargs + 2,
+                lift_instr=lift_instr,
+            )
         ):
             return True
-        return _splice_profiled_call(lf, instr, callee, recv, nargs, nargs + 2)
+        return _splice_profiled_call(lf, splicer, calls, instr, callee, recv, nargs, nargs + 2, lift_instr=lift_instr)
 
     obj = callee.obj
     if type(obj) is types.FunctionType:
         if not isinstance(recv, Null) and may_be_null(recv, st):
             return False
         nparams = nargs if isinstance(recv, Null) else nargs + 1
-        if lf.call_splice_function(instr, obj, nparams, nargs + 2):
+        if splicer.splice_function(instr, obj, nparams, nargs + 2, lift_instr=lift_instr):
             return True
         code = obj.__code__
         if nparams < code.co_argcount or code.co_kwonlyargcount > 0:
@@ -880,25 +963,49 @@ def call(lf: Lifter, budget: SpliceBudget, instr: DecodedInstr) -> bool:
 
     if type(obj) is types.MethodType and type(obj.__func__) is types.FunctionType and isinstance(recv, Null):
         fn = obj.__func__
-        if lf.call_splice_function(instr, fn, nargs + 1, nargs + 2, bound_self=obj.__self__):
+        if splicer.splice_function(
+            instr,
+            fn,
+            nargs + 1,
+            nargs + 2,
+            lift_instr=lift_instr,
+            bound_self=obj.__self__,
+        ):
             return True
         code = fn.__code__
         if nargs + 1 < code.co_argcount or code.co_kwonlyargcount > 0:
             return call_bound(lf, instr, fn, nargs + 1, nargs + 2, bound_self=obj.__self__)
         return False
 
-    if isinstance(obj, type) and isinstance(recv, Null) and not lf.calls.has_record(instr.offset):
-        return call_ctor(lf, instr, callee, obj, nargs, nargs + 2)
+    if isinstance(obj, type) and isinstance(recv, Null) and not calls.has_record(instr.offset):
+        return call_ctor(lf, splicer, instr, callee, obj, nargs, nargs + 2, lift_instr=lift_instr)
 
     if obj is _rt.Arena.alloc and nargs >= 1 and not isinstance(recv, Null) and not may_be_null(recv, st):
         cls_v = lf.settle(nargs)
         if isinstance(cls_v, Const) and isinstance(cls_v.obj, type) and _rt.is_arena_struct_type(cls_v.obj):
-            return call_ctor(lf, instr, cls_v, cls_v.obj, nargs - 1, nargs + 2, arena=recv)
+            return call_ctor(
+                lf,
+                splicer,
+                instr,
+                cls_v,
+                cls_v.obj,
+                nargs - 1,
+                nargs + 2,
+                lift_instr=lift_instr,
+                arena=recv,
+            )
 
     return False
 
 
-def call_kw(lf: Lifter, instr: DecodedInstr) -> bool:
+def call_kw(
+        lf: LiftContext,
+        splicer: Splicer,
+        calls: CallRules,
+        instr: DecodedInstr,
+        *,
+        lift_instr: LiftInstrFn,
+) -> bool:
     """CALL_KW of a known function, bound method, or heap class with constant keyword names: splice or bind."""
 
     if not lf.can_call_out(instr):
@@ -913,7 +1020,18 @@ def call_kw(lf: Lifter, instr: DecodedInstr) -> bool:
     recv = lf.settle(nargs + 2)
     callee = lf.settle(nargs + 3)
     if not isinstance(callee, Const):
-        return _splice_profiled_call(lf, instr, callee, recv, nargs, nargs + 3, kwnames=kwnames_v.obj)
+        return _splice_profiled_call(
+            lf,
+            splicer,
+            calls,
+            instr,
+            callee,
+            recv,
+            nargs,
+            nargs + 3,
+            lift_instr=lift_instr,
+            kwnames=kwnames_v.obj,
+        )
 
     obj = callee.obj
     if type(obj) is types.FunctionType:
@@ -921,21 +1039,44 @@ def call_kw(lf: Lifter, instr: DecodedInstr) -> bool:
             return False
         nparams = nargs if isinstance(recv, Null) else nargs + 1
         return (
-            lf.call_splice_function(instr, obj, nparams, nargs + 3, kwnames=kwnames_v.obj) or
+            splicer.splice_function(
+                instr,
+                obj,
+                nparams,
+                nargs + 3,
+                lift_instr=lift_instr,
+                kwnames=kwnames_v.obj,
+            ) or
             call_bound(lf, instr, obj, nparams, nargs + 3, kwnames=kwnames_v.obj)
         )
 
     if type(obj) is types.MethodType and type(obj.__func__) is types.FunctionType and isinstance(recv, Null):
         fn = obj.__func__
         return (
-            lf.call_splice_function(
-                instr, fn, nargs + 1, nargs + 3, kwnames=kwnames_v.obj, bound_self=obj.__self__,
+            splicer.splice_function(
+                instr,
+                fn,
+                nargs + 1,
+                nargs + 3,
+                lift_instr=lift_instr,
+                kwnames=kwnames_v.obj,
+                bound_self=obj.__self__,
             ) or
             call_bound(lf, instr, fn, nargs + 1, nargs + 3, kwnames=kwnames_v.obj, bound_self=obj.__self__)
         )
 
     if isinstance(obj, type) and isinstance(recv, Null):
-        return call_ctor(lf, instr, callee, obj, nargs, nargs + 3, kwnames=kwnames_v.obj)
+        return call_ctor(
+            lf,
+            splicer,
+            instr,
+            callee,
+            obj,
+            nargs,
+            nargs + 3,
+            lift_instr=lift_instr,
+            kwnames=kwnames_v.obj,
+        )
 
     if (
         obj is _rt.Arena.alloc and
@@ -946,7 +1087,16 @@ def call_kw(lf: Lifter, instr: DecodedInstr) -> bool:
         cls_v = lf.settle(nargs + 1)
         if isinstance(cls_v, Const) and isinstance(cls_v.obj, type) and _rt.is_arena_struct_type(cls_v.obj):
             return call_ctor(
-                lf, instr, cls_v, cls_v.obj, nargs - 1, nargs + 3, kwnames=kwnames_v.obj, arena=recv,
+                lf,
+                splicer,
+                instr,
+                cls_v,
+                cls_v.obj,
+                nargs - 1,
+                nargs + 3,
+                lift_instr=lift_instr,
+                kwnames=kwnames_v.obj,
+                arena=recv,
             )
 
     return False
@@ -981,16 +1131,27 @@ def _extract_known_kw(st: State, kw_v: Value) -> tuple[tuple[str, ...], tuple[Va
 
 
 def _call_ex_virtual_known(
-        lf: Lifter,
+        lf: LiftContext,
+        splicer: Splicer,
         instr: DecodedInstr,
         func_v: Value,
         explicit: tuple[Value, ...],
         kwnames_ex: tuple[str, ...],
+        *,
+        lift_instr: LiftInstrFn,
 ) -> bool:
     if isinstance(func_v, Const):
         obj = func_v.obj
         if type(obj) is types.FunctionType:
-            if lf.call_splice_function(instr, obj, len(explicit), 4, kwnames=kwnames_ex, explicit_args=explicit):
+            if splicer.splice_function(
+                instr,
+                obj,
+                len(explicit),
+                4,
+                lift_instr=lift_instr,
+                kwnames=kwnames_ex,
+                explicit_args=explicit,
+            ):
                 return True
             if (
                 not kwnames_ex and
@@ -1002,8 +1163,15 @@ def _call_ex_virtual_known(
 
         if type(obj) is types.MethodType and type(obj.__func__) is types.FunctionType:
             fn = obj.__func__
-            if lf.call_splice_function(
-                instr, fn, len(explicit) + 1, 4, kwnames=kwnames_ex, explicit_args=explicit, bound_self=obj.__self__,
+            if splicer.splice_function(
+                instr,
+                fn,
+                len(explicit) + 1,
+                4,
+                lift_instr=lift_instr,
+                kwnames=kwnames_ex,
+                explicit_args=explicit,
+                bound_self=obj.__self__,
             ):
                 return True
             if (
@@ -1015,7 +1183,18 @@ def _call_ex_virtual_known(
             return False
 
         if isinstance(obj, type):
-            return call_ctor(lf, instr, func_v, obj, len(explicit), 4, kwnames=kwnames_ex, explicit_args=explicit)
+            return call_ctor(
+                lf,
+                splicer,
+                instr,
+                func_v,
+                obj,
+                len(explicit),
+                4,
+                lift_instr=lift_instr,
+                kwnames=kwnames_ex,
+                explicit_args=explicit,
+            )
         return False
 
     if (
@@ -1025,14 +1204,21 @@ def _call_ex_virtual_known(
         cal_ex = lf.profile.read(Callees, instr.offset)
         if cal_ex is not None and cal_ex.kind == 'function' and type(cal_ex.func) is types.FunctionType:
             fn_ex = cal_ex.func
-            return lf.call_splice_function(
-                instr, fn_ex, len(explicit), 4, kwnames=kwnames_ex, explicit_args=explicit, guard_is=(func_v, fn_ex),
+            return splicer.splice_function(
+                instr,
+                fn_ex,
+                len(explicit),
+                4,
+                lift_instr=lift_instr,
+                kwnames=kwnames_ex,
+                explicit_args=explicit,
+                guard_is=(func_v, fn_ex),
             )
     return False
 
 
 def _call_ex_virtual_vec(
-        lf: Lifter,
+        lf: LiftContext,
         instr: DecodedInstr,
         func_v: Value,
         explicit: tuple[Value, ...],
@@ -1094,7 +1280,15 @@ def _call_ex_virtual_vec(
     return True
 
 
-def _call_ex_varargs_forward(lf: Lifter, instr: DecodedInstr, func_v: Value, args_v: Value) -> bool:
+def _call_ex_varargs_forward(
+        lf: LiftContext,
+        splicer: Splicer,
+        instr: DecodedInstr,
+        func_v: Value,
+        args_v: Value,
+        *,
+        lift_instr: LiftInstrFn,
+) -> bool:
     """Runtime `*args` tuple/list forwarding into a `CO_VARARGS`-only `Const` function/method."""
 
     if not isinstance(func_v, Const):
@@ -1127,11 +1321,12 @@ def _call_ex_varargs_forward(lf: Lifter, instr: DecodedInstr, func_v: Value, arg
         va_code.co_kwonlyargcount == 0 and
         va_code.co_argcount == need_pos
     ):
-        return lf.call_splice_function(
+        return splicer.splice_function(
             instr,
             va_fn,
             need_pos,
             4,
+            lift_instr=lift_instr,
             explicit_args=(),
             bound_self=va_self,
             varargs_tuple=args_v,
@@ -1140,7 +1335,7 @@ def _call_ex_varargs_forward(lf: Lifter, instr: DecodedInstr, func_v: Value, arg
 
 
 def _call_ex_bound_or_generic(
-        lf: Lifter,
+        lf: LiftContext,
         instr: DecodedInstr,
         func_v: Value,
         recv_v: Value,
@@ -1200,12 +1395,18 @@ def _call_ex_bound_or_generic(
     return True
 
 
-def call_ex(lf: Lifter, instr: DecodedInstr) -> bool:
+def call_ex(
+        lf: LiftContext,
+        splicer: Splicer,
+        instr: DecodedInstr,
+        *,
+        lift_instr: LiftInstrFn,
+) -> bool:
     """
     CALL_FUNCTION_EX:
     - With VirtualTuple `*args` and empty `**kwargs` (Null or VirtualEmptyDict): splice, compile-time bind,
-      or unpack directly into `CallEx(virtual=True)` (zero tuple/dict allocation via `paal_rt_call_vec`).
-    - Otherwise: lower to `CallEx(virtual=False)` (`paal_rt_call_ex` fast direct-entry path).
+      or unpack directly into `CallEx(virtual=True)` (zero tuple/dict allocation via `rt_call_vec`).
+    - Otherwise: lower to `CallEx(virtual=False)` (`rt_call_ex` fast direct-entry path).
     """
 
     if not lf.can_call_out(instr):
@@ -1228,7 +1429,7 @@ def call_ex(lf: Lifter, instr: DecodedInstr) -> bool:
         explicit_pos = tuple(args_v.args) if isinstance(args_v, VirtualTuple) else ()
         kwnames_ex = kw_known[0] if kw_known is not None else ()
         explicit = (*explicit_pos, *(kw_known[1] if kw_known is not None else ()))
-        if _call_ex_virtual_known(lf, instr, func_v, explicit, kwnames_ex):
+        if _call_ex_virtual_known(lf, splicer, instr, func_v, explicit, kwnames_ex, lift_instr=lift_instr):
             return True
         if not kwnames_ex and _call_ex_virtual_vec(lf, instr, func_v, explicit):
             return True
@@ -1246,7 +1447,7 @@ def call_ex(lf: Lifter, instr: DecodedInstr) -> bool:
         not isinstance(args_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
         args_v.rep is Rep.REF and
         isinstance(recv_v, Null) and
-        _call_ex_varargs_forward(lf, instr, func_v, args_v)
+        _call_ex_varargs_forward(lf, splicer, instr, func_v, args_v, lift_instr=lift_instr)
     ):
         return True
 

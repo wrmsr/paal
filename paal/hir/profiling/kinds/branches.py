@@ -68,7 +68,7 @@ class Branches(Probe[tuple[int, int, int, int]]):
             b.store(b.add(b.load(slot, ty=Ty.L, atomic='relaxed'), 1), slot, ty=Ty.L, atomic='relaxed')
 
         else:
-            b.call(e.helper('paal_profile_branch'), [(Ty.L, b.copy(words)), (Ty.L, e.obj(v))], ty=None)
+            b.call(e.helper('ll_profile_branch'), [(Ty.L, b.copy(words)), (Ty.L, e.obj(v))], ty=None)
 
     def read(self, words: ta.Sequence[int], look: Lookup) -> tuple[int, int, int, int]:
         return (words[0], words[1], words[2], words[3])

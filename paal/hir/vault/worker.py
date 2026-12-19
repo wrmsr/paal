@@ -10,7 +10,6 @@ Mirrors `paal.mir.textstage.WorkerTextStage`, keeping zero edits to `paal/`:
   at full cached JIT speed inside the isolated worker!
 """
 import _signal  # type: ignore[import-not-found]
-import atexit
 import contextlib
 import io
 import os
@@ -20,6 +19,7 @@ import subprocess
 import sys
 import threading
 import typing as ta
+import weakref
 
 from ...asm.arches import Arch
 from ...asm.bits import align_up
@@ -194,7 +194,8 @@ class RelocWorkerClient:
         env['PYTHONPATH'] = os.pathsep.join(p for p in sys.path if p) + (
             os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else ''
         )
-        cmd = [sys.executable, '-m', 'paal.hir.vault.worker']
+        worker_mod = f'{__name__.rpartition(".")[0]}.worker'
+        cmd = [sys.executable, '-m', worker_mod]
         if self._preload_cache_dir:
             cmd.append(self._preload_cache_dir)
         self.starts += 1
@@ -283,9 +284,22 @@ class RelocWorkerClient:
             proc.wait(timeout=5)
 
 
+def _close_clients(
+        lock: threading.Lock,
+        clients: list[RelocWorkerClient],
+        idle: list[RelocWorkerClient],
+) -> None:
+    with lock:
+        to_close = list(clients)
+        clients.clear()
+        idle.clear()
+    for cli in to_close:
+        cli.close()
+
+
 class RelocWorkerPool:
     """
-    Reusable checkout pool of `RelocWorkerClient`s with guaranteed process-exit cleanup.
+    Reusable checkout pool of `RelocWorkerClient`s with guaranteed GC and process-exit cleanup.
 
     Unlike `threading.local()`, a lease/free-list pool reuses idle worker subprocesses across ephemeral `ScratchRunner`
     threads so at most `N` (peak concurrency) subprocesses are ever spawned instead of leaking one per scratch thread.
@@ -299,6 +313,7 @@ class RelocWorkerPool:
         self._clients: list[RelocWorkerClient] = []
         self._idle: list[RelocWorkerClient] = []
         self._closed = False
+        self._finalizer = weakref.finalize(self, _close_clients, self._lock, self._clients, self._idle)
 
     @contextlib.contextmanager
     def lease(self) -> ta.Iterator[RelocWorkerClient]:
@@ -334,41 +349,11 @@ class RelocWorkerPool:
     def close_all(self) -> None:
         with self._lock:
             self._closed = True
-            clients = list(self._clients)
-            self._clients.clear()
-            self._idle.clear()
-
-        with _POOLS_LOCK:
-            try:
-                _ACTIVE_POOLS.remove(self)
-            except ValueError:
-                pass
-
-        for cli in clients:
-            cli.close()
-
-
-_ACTIVE_POOLS: list[RelocWorkerPool] = []
-_POOLS_LOCK = threading.Lock()
+        self._finalizer()
 
 
 def create_worker_pool(*, preload_cache_dir: str | None = None) -> RelocWorkerPool:
-    pool = RelocWorkerPool(preload_cache_dir=preload_cache_dir)
-    with _POOLS_LOCK:
-        _ACTIVE_POOLS.append(pool)
-    return pool
-
-
-def _cleanup_all_pools() -> None:
-    with _POOLS_LOCK:
-        pools = list(_ACTIVE_POOLS)
-        _ACTIVE_POOLS.clear()
-
-    for p in pools:
-        p.close_all()
-
-
-atexit.register(_cleanup_all_pools)
+    return RelocWorkerPool(preload_cache_dir=preload_cache_dir)
 
 
 ##
@@ -394,7 +379,8 @@ def worker_main(stdin: ta.BinaryIO, stdout: ta.BinaryIO, *, preload_cache_dir: s
             if eng.store.list_code_keys():
                 install(engine='hir-reloc-worker', threshold=10**9, compile_workers=0)
                 installed_jit = True
-                preload_modules(eng, ('paal.qbe', 'paal.asm'), workers=1, warm_dataclasses=True)
+                root_pkg = __name__.partition('.')[0]
+                preload_modules(eng, (f'{root_pkg}.qbe', f'{root_pkg}.asm'), workers=1, warm_dataclasses=True)
         except Exception:  # noqa: BLE001
             installed_jit = False
 
@@ -419,9 +405,9 @@ def worker_main(stdin: ta.BinaryIO, stdout: ta.BinaryIO, *, preload_cache_dir: s
                 _write_msg(stdout, ('error', f'{type(e).__name__}: {e}'))
     finally:
         if installed_jit:
-            import paal  # noqa: PLC0415
+            from ...api import uninstall  # noqa: PLC0415
 
-            paal.uninstall()
+            uninstall()
 
 
 if __name__ == '__main__':

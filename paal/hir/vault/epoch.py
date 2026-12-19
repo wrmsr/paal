@@ -21,7 +21,7 @@ from ..lowering.entries import layout as entry_layout
 ##
 
 
-CACHE_FORMAT_VERSION = 8
+CACHE_FORMAT_VERSION = 9
 
 # Source trees whose edits alter HIR lifting, lowering, legalization, QBE/ASM emission, ll stubs, or vault reload.
 _PAAL_SUBDIRS: tuple[str, ...] = (
@@ -135,16 +135,17 @@ def epoch_inputs(*, extra_salt: str = '') -> dict[str, str]:
     out['float_layout'] = _digest_mapping_structural(_rt.get_float_layout())
     out['ll_layout'] = _digest_mapping_structural(_rt.get_ll_layout())
 
-    # Hash all relevant `paal/` source files (including `paal/hir/vault/` and `paal/llpy/`).
-    paal_root = os.path.dirname(os.path.abspath(_rt.__file__ or ''))
+    # Hash all relevant compiler source files (including vault and llpy).
+    pkg_name = __name__.partition('.')[0]
+    pkg_root = os.path.dirname(os.path.abspath(_rt.__file__ or ''))
     files: list[tuple[str, str]] = []
-    if os.path.isdir(paal_root):
-        for fn in sorted(os.listdir(paal_root)):
+    if os.path.isdir(pkg_root):
+        for fn in sorted(os.listdir(pkg_root)):
             if fn.endswith('.py'):
-                files.append((f'paal/{fn}', os.path.join(paal_root, fn)))
+                files.append((f'{pkg_name}/{fn}', os.path.join(pkg_root, fn)))
 
         for sub in _PAAL_SUBDIRS:
-            files.extend(_iter_py_files(os.path.join(paal_root, sub), f'paal/{sub}'))
+            files.extend(_iter_py_files(os.path.join(pkg_root, sub), f'{pkg_name}/{sub}'))
 
     for rel, full in files:
         out[rel] = _digest_file(full)
@@ -154,7 +155,7 @@ def epoch_inputs(*, extra_salt: str = '') -> dict[str, str]:
 
 def _epoch_of(inputs: ta.Mapping[str, str]) -> str:
     h = hashlib.sha256()
-    h.update(f'paal-hir-codecache-v{CACHE_FORMAT_VERSION}\0'.encode())
+    h.update(f'hir-codecache-v{CACHE_FORMAT_VERSION}\0'.encode())
     for name in sorted(inputs):
         h.update(f'{name}\0{inputs[name]}\0'.encode())
     return h.hexdigest()[:16]

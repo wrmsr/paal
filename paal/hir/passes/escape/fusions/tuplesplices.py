@@ -491,7 +491,14 @@ class BuildListToTupleFusion(FusionRule):
                     splice_needed_vals.add(seq)
 
         plan = _plan_build_list_splice(
-            block, idx, j, op, bl_state, kill_slices, splice_needed_vals, item_vals,
+            block,
+            idx,
+            j,
+            op,
+            bl_state,
+            kill_slices,
+            splice_needed_vals,
+            item_vals,
         )
         if plan is None or (plan.defer_release and post_rel_op is None):
             return None

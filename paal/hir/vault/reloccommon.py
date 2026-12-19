@@ -12,6 +12,7 @@ from ...qbe.bits import wrap64
 from ...utils import dataclasses as dc
 from ..lowering import mirlowering as _mirlowering
 from ..lowering import resuming as _resuming
+from ..lowering.context import OOM_MESSAGE
 from ..lowering.entries import layout as entry_layout
 from ..lowering.frameless import UNBOXED_INT_DEOPT
 from ..lowering.frameless import UNBOXED_INT_OK_MIN
@@ -248,7 +249,7 @@ def _is_immortal_primitive_ref(imm_ref: ObjRef, imm_obj: object) -> bool:
 def _sync_llpy_pinned_addrs(addr_map: dict[int, PatchSlot]) -> None:
     """Populate `addr_map` with any C symbols, floats, or C strings pinned by `paal.llpy.compiler`."""
 
-    ll_comp = sys.modules.get('paal.llpy.compiler')
+    ll_comp = sys.modules.get(f'{__name__.partition(".")[0]}.llpy.compiler')
     if ll_comp is None:
         return
     for cname, caddr in list(getattr(ll_comp, '_RESOLVED_C_SYMS', {}).items()):
@@ -273,7 +274,7 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
             m[addr] = HelperSlot(name)
 
     m[DEOPT_SENTINEL] = RuntimeAddrSlot('deopt_sentinel')
-    m[ct.addressof(_mirlowering._OOM_MESSAGE)] = RuntimeAddrSlot('oom_message')  # noqa: SLF001
+    m[ct.addressof(OOM_MESSAGE)] = RuntimeAddrSlot('oom_message')
     for fl_name in ('_ZERO_FLOAT', '_ONE_FLOAT'):
         fobj = getattr(_mirlowering, fl_name, None)
         if type(fobj) is float:

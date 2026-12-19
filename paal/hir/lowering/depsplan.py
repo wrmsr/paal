@@ -170,7 +170,12 @@ def _register_watchers(deps: DepSet, order: list[Block], cands: set[Op]) -> set[
 
             elif isinstance(op, GuardFunction):
                 if deps.watch_func(
-                        op.func, op.code, op.defaults, op.kwdefaults, 0 if op.own else op.version):
+                        op.func,
+                        op.code,
+                        op.defaults,
+                        op.kwdefaults,
+                        0 if op.own else op.version,
+                ):
                     watched.add(op)
 
             elif isinstance(op, GuardClassVersion):

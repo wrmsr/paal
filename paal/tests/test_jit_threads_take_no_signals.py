@@ -58,7 +58,7 @@ def test_a_signal_sent_to_a_compile_thread_is_not_taken_there(workers: int) -> N
             for _ in range(50):
                 _work(100)
             wait_jit_idle()  # (the compile threads are running, and have set their masks)
-            idents = [t.ident for t in threading.enumerate() if t.name.startswith('paal-jit') and t.ident]
+            idents = [t.ident for t in threading.enumerate() if t.name.startswith('jit-worker') and t.ident]
             assert len(idents) == max(1, workers)
             for ident in idents:
                 for sig in sigs:
@@ -152,17 +152,17 @@ def test_a_virtual_timer_never_fires_after_its_handler_disarmed_it() -> None:
     if not hasattr(signal, 'setitimer'):
         pytest.skip('no setitimer on this platform')
     session = {
-        'engine': api._default_engine,  # noqa: SLF001
-        'hookless': api._default_hookless or None,  # noqa: SLF001
-        'direct_entries': api._default_direct_entries or None,  # noqa: SLF001
+        'engine': api.get_default_engine(),
+        'hookless': api.get_default_hookless() or None,
+        'direct_entries': api.get_default_direct_entries() or None,
     }
     res = subprocess.run(  # noqa: S603
         [sys.executable, '-W', 'ignore', '-c', _VIRTUAL_TIMER, json.dumps(session)],
         capture_output=True, text=True, timeout=900, check=False)
     assert res.returncode == 0, (res.returncode, res.stdout[-500:], res.stderr[-2000:])
     out = json.loads(res.stdout.strip().splitlines()[-1])
-    assert set(out['threads']) <= {'MainThread', 'paal-jit', 'paal-scratch'}, out['threads']
-    assert 'MainThread' in out['threads'] and 'paal-jit' in out['threads'], out['threads']
+    assert set(out['threads']) <= {'MainThread', 'jit-worker', 'jit-scratch'}, out['threads']
+    assert 'MainThread' in out['threads'] and 'jit-worker' in out['threads'], out['threads']
     assert len(out['rounds']) == 20
     for round_, disarmed, count, late, after_drain in out['rounds']:
         # On Darwin/XNU, a second thread that blocks all async signals but crosses kernel<->user boundaries (mmap,

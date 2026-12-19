@@ -419,13 +419,10 @@ def capture_function(
         arch=tgt_arch,
         fast=fast,
     )
-    try:
-        ir = lowerer.lower()
-        leaves = lowerer.leaves
-        sides = lowerer.sides
-        deps_count = _count_deps(lowerer.deps) if lowerer.deps.has_deps else 0
-    finally:
-        lowerer.dispose()
+    ir = lowerer.lower()
+    leaves = lowerer.leaves
+    sides = lowerer.sides
+    deps_count = _count_deps(lowerer.deps) if lowerer.deps.has_deps else 0
 
     inline_rc = inline_refcounts_for(ir, tier.speculates)
     mir = legalize(ir, helpers, inline_refcounts=inline_rc)
@@ -463,8 +460,6 @@ def capture_function(
             fl_ir: ta.Any = fl_lowerer.lower()
         except Exception:  # noqa: BLE001
             fl_ir = None
-        finally:
-            fl_lowerer.dispose()
         if fl_ir is not None:
             fl_mir = legalize(fl_ir, helpers, inline_refcounts=inline_rc)
             fl_mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}

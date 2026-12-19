@@ -140,7 +140,7 @@ close_shared_quiet(PyObject *o)
         }
     }
 }
-RT_HELPER("paal_close_shared_quiet", close_shared_quiet);
+RT_HELPER("rt_close_shared_quiet", close_shared_quiet);
 
 
 // LOAD_GLOBAL's self-filling inline cache, the optimizing tier's (docs/42). CPython's LOAD_GLOBAL_MODULE / _BUILTIN
@@ -239,7 +239,7 @@ setattr_probe_init()
     PyObject *probe = PyObject_CallFunction(
         reinterpret_cast<PyObject *>(&PyType_Type),
         "s(O){sO}",
-        "_paal_setattr_probe", &PyBaseObject_Type,
+        "_rt_setattr_probe", &PyBaseObject_Type,
         "__setattr__", Py_None
     );
     if (probe == nullptr) {
@@ -764,7 +764,7 @@ call_function_direct(
 
 static PyObject *call_kw(PyThreadState *tstate, _PyStackRef *slots, int oparg);  // (defined below)
 
-// CALL_KW in the optimizing tier (docs/43): like paal_call_py, the window [callable, self_or_null, args..., kwnames]
+// CALL_KW in the optimizing tier (docs/43): like rt_call_py, the window [callable, self_or_null, args..., kwnames]
 // consumed on every path - a plain function (or a bound method's) bound directly (CALL_KW_PY), anything else the
 // general vectorcall with the window then closed CPython's way.
 static PyObject *
@@ -892,7 +892,7 @@ helpers_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
 }
 
 
-// CALL_KW: like paal_call, but the slot after the oparg args is a kwnames tuple. The last len(kwnames) of the argument
+// CALL_KW: like ll_call, but the slot after the oparg args is a kwnames tuple. The last len(kwnames) of the argument
 // window are the keyword values (named by kwnames); the rest are positional. Owned result or NULL.
 static PyObject *
 call_kw(PyThreadState *tstate, _PyStackRef *slots, int oparg)
@@ -925,7 +925,7 @@ call_kw(PyThreadState *tstate, _PyStackRef *slots, int oparg)
 
 // CALL_FUNCTION_EX: f(*callargs, **kwargs). The window is a fixed four slots [func, null, callargs, kwargs]; kwargs is
 // a PUSH_NULL when the call has no `**`. Folds in _MAKE_CALLARGS_A_TUPLE (coerce a non-tuple callargs to a tuple, with
-// ceval's exact "argument after * must be iterable" rewrite) then PyObject_Call. Like paal_call, it leaves the input
+// ceval's exact "argument after * must be iterable" rewrite) then PyObject_Call. Like ll_call, it leaves the input
 // stackrefs live - the generated code closes them on success, frame teardown on error. Owned result or NULL.
 //
 // A Python function, or a bound method of one, called with a tuple and no keywords - `f(*args)`, and
@@ -1040,7 +1040,7 @@ call_function_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef
     Py_XDECREF(tuple);
     return res;
 }
-RT_HELPER("paal_call_function_ex", call_function_ex);
+RT_HELPER("rt_call_function_ex", call_function_ex);
 
 
 PyObject *
@@ -1063,7 +1063,7 @@ try_incref_compare(PyObject **src, PyObject *op)
     }
     return out.bits;
 }
-RT_HELPER("paal_try_incref_compare", try_incref_compare);
+RT_HELPER("rt_try_incref_compare", try_incref_compare);
 
 
 // The strong variant (docs/40), for values held where the GC's frame scan cannot see them - an inlined body's scratch
@@ -1104,7 +1104,7 @@ try_incref_compare_strong(PyObject **src, PyObject *op, PyObject *owner)
     Py_END_CRITICAL_SECTION();
     return res;
 }
-RT_HELPER("paal_try_incref_compare_strong", try_incref_compare_strong);
+RT_HELPER("rt_try_incref_compare_strong", try_incref_compare_strong);
 
 
 static int

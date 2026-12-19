@@ -316,15 +316,15 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
 }
 
 RT_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
-    'paal_try_incref_compare': (sr, (ptr, ptr)),
-    'paal_try_incref_compare_strong': (ptr, (ptr, ptr, ptr)),
-    'paal_feedback_note_type': (void, (ptr,)),
-    'paal_call_py': (ptr, (ptr, ptr, ptr, i32)),
-    'paal_hir_frameless_finish': (ptr, (ptr, ptr)),
-    'paal_hir_gen_ended': (ptr, (ptr, ptr, ptr, ptr)),
-    'paal_hir_send_ended': (i32, (ptr, ptr, ptr, ptr, ptr)),
-    'paal_gen_next_fast': (ptr, (ptr, ptr, u64)),
-    'paal_gen_sum_int': (ptr, (ptr, ptr, i64, u64, ptr, ptr)),
+    'rt_try_incref_compare': (sr, (ptr, ptr)),
+    'rt_try_incref_compare_strong': (ptr, (ptr, ptr, ptr)),
+    'rt_feedback_note_type': (void, (ptr,)),
+    'rt_call_py': (ptr, (ptr, ptr, ptr, i32)),
+    'hir_frameless_finish': (ptr, (ptr, ptr)),
+    'hir_gen_ended': (ptr, (ptr, ptr, ptr, ptr)),
+    'hir_send_ended': (i32, (ptr, ptr, ptr, ptr, ptr)),
+    'll_gen_next_fast': (ptr, (ptr, ptr, u64)),
+    'll_gen_sum_int': (ptr, (ptr, ptr, i64, u64, ptr, ptr)),
 }
 
 

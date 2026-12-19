@@ -291,16 +291,16 @@ def test_ll_stubs_disk_cached_zero_qbe_reload() -> None:
 
         reg = ensure_loaded()
         sample = [
-            'paal_int_arith',
-            'paal_int_bitop',
-            'paal_isinstance',
-            'paal_getattr_site',
+            'll_int_arith',
+            'll_int_bitop',
+            'll_isinstance',
+            'll_getattr_site',
             'll_close_sr_if_nofin',
             'll_decref_fast',
-            'paal_builtin_all',
-            'paal_builtin_list_sort',
-            'paal_new_dataclass',
-            'paal_send',
+            'll_builtin_all',
+            'll_builtin_list_sort',
+            'll_new_dataclass',
+            'll_send',
         ]
         store = DiskCacheStore(cache_dir)
         tgt = get_native_target()
@@ -370,11 +370,11 @@ def test_ll_stubs_relocate_all_pointers_os_independently() -> None:
 
         for arch in ('amd64', 'arm64'):
             for name, must_have in (
-                ('paal_build_string', 'EMPTY_STR_ADDR'),
-                ('paal_isinstance', 'PLAIN_CLASS_CACHE_ADDR'),
-                ('paal_getattr_site', 'STR_CLASS_ADDR'),
+                ('ll_build_string', 'EMPTY_STR_ADDR'),
+                ('ll_isinstance', 'PLAIN_CLASS_CACHE_ADDR'),
+                ('ll_getattr_site', 'STR_CLASS_ADDR'),
                 ('ll_resolve_method', 'ABSENT_KEY_CACHE_ADDR'),
-                ('paal_builtin_list_sort', 'ERR_LIST_MODIFIED_ADDR'),
+                ('ll_builtin_list_sort', 'ERR_LIST_MODIFIED_ADDR'),
             ):
                 fn, spec = reg._defs[name]  # noqa: SLF001
                 part = _build_ll_stub_part(name, fn, spec, helpers, arch, stub_resolver=_stub_res)
@@ -1364,7 +1364,7 @@ def test_arena_alloc_cached_cross_process() -> None:
 
 def test_pure_type_callc_array_and_range_cached_cross_process() -> None:
     """
-    Cross-process vault round-trip for pure `CallC` (`paal_type_call1/2/3`) on `array.array('I')`,
+    Cross-process vault round-trip for pure `CallC` (`ll_type_call1/2/3`) on `array.array('I')`,
     `array.array('I', src)`, and escaped `range(...)` objects (verifying relocation, frameless entry, and 0 deopts).
     """
 
