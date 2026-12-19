@@ -122,7 +122,6 @@ def resolve_known_tags(fn: Function) -> int:
         return isinstance(v, Temp) and tags.get(v) is Tag.TAGGED
 
     removed = 0
-    arena = fn.arena
     for blk in fn.blocks:
         out: list[Inst] = []
         for inst in blk.insts:
@@ -130,7 +129,7 @@ def resolve_known_tags(fn: Function) -> int:
                 removed += 1
                 continue
             if isinstance(inst, SrDup) and tagged(inst.args[0]) and inst.dst is not None:
-                out.append(arena.alloc(Copy, inst.dst, Ty.L, inst.args[0]))
+                out.append(Copy(inst.dst, Ty.L, inst.args[0]))
                 removed += 1
                 continue
             out.append(inst)
@@ -171,7 +170,6 @@ def expand_frame_stores(fn: Function) -> None:
     """SetStackTop / SetInstrPtr as the plain stores they are (the expansion `expand` was asked to leave, in place)."""
 
     lay = object_layout()
-    ar = fn.arena
     n = 0
     for blk in fn.blocks:
         has_fs = False
@@ -187,7 +185,7 @@ def expand_frame_stores(fn: Function) -> None:
                 frame, depth = inst.args
                 if not isinstance(depth, Const):
                     raise TypeError('SetStackTop depth must be a constant')
-                value: Value = ar.alloc(Const, lay.frame_localsplus_offset + depth.value * lay.stackref_size)
+                value: Value = Const(lay.frame_localsplus_offset + depth.value * lay.stackref_size)
                 base, field = frame, lay.frame_stackpointer_offset
             elif isinstance(inst, SetInstrPtr):
                 frame, base, value = inst.args
@@ -198,10 +196,10 @@ def expand_frame_stores(fn: Function) -> None:
                 out.append(inst)
                 continue
             n += 2
-            top, addr = ar.alloc(Temp, f'fs{n - 1}'), ar.alloc(Temp, f'fs{n}')
-            out.append(ar.alloc(Add, top, Ty.L, base, value))
-            out.append(ar.alloc(Add, addr, Ty.L, frame, ar.alloc(Const, field)))
-            out.append(ar.alloc(Store, Ty.L, top, addr))
+            top, addr = Temp(f'fs{n - 1}'), Temp(f'fs{n}')
+            out.append(Add(top, Ty.L, base, value))
+            out.append(Add(addr, Ty.L, frame, Const(field)))
+            out.append(Store(Ty.L, top, addr))
         blk.insts = out
 
 
@@ -286,7 +284,7 @@ def forward_frame_slots(fn: Function) -> int:
                     isinstance(inst, Load) and inst.op is None and inst.ty is Ty.L and
                     isinstance(inst.addr, Temp) and addr.get(inst.addr) in known
             ):
-                out.append(fn.arena.alloc(Copy, inst.dst, Ty.L, known[addr[inst.addr]]))
+                out.append(Copy(inst.dst, Ty.L, known[addr[inst.addr]]))
                 forwarded += 1
                 continue
 

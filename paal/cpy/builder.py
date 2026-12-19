@@ -57,8 +57,8 @@ class FrameFunctionBuilder(FunctionBuilder):
             self.frame = self.param('frame')
             self.bytecode = self.param('bytecode')
         else:
-            self.frame = self._arena.alloc(Temp, '__no_frame__')
-            self.bytecode = self._arena.alloc(Temp, '__no_bytecode__')
+            self.frame = Temp('__no_frame__')
+            self.bytecode = Temp('__no_bytecode__')
 
         self._lay = object_layout()
 
@@ -70,21 +70,21 @@ class FrameFunctionBuilder(FunctionBuilder):
         return self.add(self.frame, self._lay.frame_localsplus_offset)
 
     def set_stacktop(self, depth: int) -> None:
-        self.emit(self._arena.alloc(SetStackTop, None, (self.frame, self._arena.alloc(Const, depth))))
+        self.emit(SetStackTop(None, (self.frame, Const(depth))))
 
     def set_instr_ptr(self, offset: int) -> None:
-        self.emit(self._arena.alloc(SetInstrPtr, None, (self.frame, self.bytecode, self._arena.alloc(Const, offset))))
+        self.emit(SetInstrPtr(None, (self.frame, self.bytecode, Const(offset))))
 
     # stackrefs
 
     def sr_null(self) -> Const:
-        return self._arena.alloc(Const, self._lay.stackref_null)
+        return Const(self._lay.stackref_null)
 
     def sr_immortal(self, addr: int) -> Const:
         """PyStackRef_FromPyObjectImmortal of a compile-time-known immortal object: a constant."""
 
         self.note_immortal(addr)
-        return self._arena.alloc(Const, addr | self._lay.stackref_tag_refcnt)
+        return Const(addr | self._lay.stackref_tag_refcnt)
 
     def sr_pinned(self, addr: int, *, immortal: bool = False) -> Const:
         """
@@ -99,7 +99,7 @@ class FrameFunctionBuilder(FunctionBuilder):
 
         if immortal:
             self.note_immortal(addr)
-        return self._arena.alloc(Const, addr | self._lay.stackref_tag_refcnt)
+        return Const(addr | self._lay.stackref_tag_refcnt)
 
     def note_immortal(self, addr: int) -> None:
         """
@@ -114,7 +114,7 @@ class FrameFunctionBuilder(FunctionBuilder):
 
     def _def(self, cls: type, *args: Value | int) -> Temp:
         d = self.tmp()
-        self.emit(self._arena.alloc(cls, d, tuple(self._as_value(a) for a in args)))
+        self.emit(cls(d, tuple(self._as_value(a) for a in args)))
         return d
 
     def sr_borrow(self, ref: Value) -> Temp:
@@ -155,10 +155,10 @@ class FrameFunctionBuilder(FunctionBuilder):
         return self._def(SrAsObjSteal, ref, self.tid)
 
     def sr_close(self, ref: Value) -> None:
-        self.emit(self._arena.alloc(SrClose, None, (ref, self.tid)))
+        self.emit(SrClose(None, (ref, self.tid)))
 
     def sr_xclose(self, ref: Value) -> None:
-        self.emit(self._arena.alloc(SrXClose, None, (ref, self.tid)))
+        self.emit(SrXClose(None, (ref, self.tid)))
 
     def sr_close_fast(self, ref: Value) -> Temp:
         return self._def(SrCloseFast, ref, self.tid)
@@ -184,7 +184,7 @@ class FrameFunctionBuilder(FunctionBuilder):
     # refcounts
 
     def incref(self, obj: Value) -> None:
-        self.emit(self._arena.alloc(Incref, None, (obj, self.tid)))
+        self.emit(Incref(None, (obj, self.tid)))
 
     def decref(self, obj: Value) -> None:
-        self.emit(self._arena.alloc(Decref, None, (obj, self.tid)))
+        self.emit(Decref(None, (obj, self.tid)))

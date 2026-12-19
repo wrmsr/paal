@@ -39,43 +39,43 @@ from ..utils import dataclasses as dc
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SrBorrow(Macro):
     observes_frame = False
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SrDup(Macro):
     observes_frame = False
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SrNew(Macro):
     observes_frame = False
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SrSteal(Macro):
     observes_frame = False
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SrAsObjBorrow(Macro):
     observes_frame = False
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SrAsObjSteal(Macro):
     observes_frame = False
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SrTryNewCompare(Macro):
     """
     _Py_TryIncrefCompareStackRef(src, obj): a new stackref to `obj`, just loaded from the shared slot `src` - or 0 if
@@ -87,7 +87,7 @@ class SrTryNewCompare(Macro):
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SrTryNewCompareStrong(SrTryNewCompare):
     """
     SrTryNewCompare's owned variant: never a tagged result - a deferred object is incref'd like any other. For values
@@ -98,19 +98,19 @@ class SrTryNewCompareStrong(SrTryNewCompare):
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SrClose(Macro):
     observes_frame = True  # a Py_DECREF to zero deallocates: __del__, weakref callbacks, a GC
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SrXClose(Macro):
     observes_frame = True
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SrCloseFast(Macro):
     """
     A close made only where it runs nothing (docs/74): a tagged reference, an immortal object, one of this thread's
@@ -133,31 +133,31 @@ class SrPredicate(Macro):
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SrIsNull(SrPredicate):
     pass
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SrIsNone(SrPredicate):
     pass
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SrIsNotNone(SrPredicate):
     pass
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SrIsTrue(SrPredicate):
     pass
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SrIsFalse(SrPredicate):
     pass
 
@@ -167,13 +167,13 @@ class SrIsFalse(SrPredicate):
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class Incref(Macro):
     observes_frame = False  # never runs Python: the slow path is an atomic add
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class Decref(Macro):
     observes_frame = True
 
@@ -183,13 +183,13 @@ class Decref(Macro):
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SetStackTop(Macro):
     observes_frame = False
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class SetInstrPtr(Macro):
     observes_frame = False
 

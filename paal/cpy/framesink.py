@@ -50,7 +50,6 @@ def _splice_edge_blocks_and_count(
         before: int,
 ) -> int:
     if edge_by_target:
-        ar = fn.arena
         # An edge's block sits just before its target (layout only), and the target's phis name it as their source.
         placed: list[Block] = []
         for blk in fn.blocks:
@@ -66,7 +65,7 @@ def _splice_edge_blocks_and_count(
             for inst in blk.insts:
                 if isinstance(inst, Phi):
                     new_inc = [(via_label if src == r_pred else src, v) for src, v in inst.incoming]
-                    new_insts.append(ar.alloc(Phi, inst.dst, inst.ty, tuple(new_inc)))
+                    new_insts.append(Phi(inst.dst, inst.ty, tuple(new_inc)))
                 else:
                     new_insts.append(inst)
             blk.insts = new_insts
@@ -429,7 +428,6 @@ def _rewrite_single_frame_blocks(
         before: int,
 ) -> int:
     blocks = fn.blocks
-    ar = fn.arena
     en_sp_s = flow.en_sp_s
     en_sp_d = flow.en_sp_d
     en_sp_a = flow.en_sp_a
@@ -477,9 +475,9 @@ def _rewrite_single_frame_blocks(
             if isinstance(inst, Call):
                 if sp_s or ip_s:
                     if sp_s == 2:
-                        out.append(ar.alloc(SetStackTop, None, sp_a))
+                        out.append(SetStackTop(None, sp_a))
                     if ip_s == 2:
-                        out.append(ar.alloc(SetInstrPtr, None, ip_a))
+                        out.append(SetInstrPtr(None, ip_a))
                     handed = inst.fn in within
                     if not handed:
                         for a in inst.args:
@@ -511,17 +509,17 @@ def _rewrite_single_frame_blocks(
             elif isinstance(inst, Load):
                 if (sp_s == 2 or ip_s == 2) and isinstance(inst.addr, Temp):
                     if sp_s == 2 and inst.addr in raw_sp:
-                        out.append(ar.alloc(SetStackTop, None, sp_a))
+                        out.append(SetStackTop(None, sp_a))
                         sp_s = 1
                     elif ip_s == 2 and inst.addr in raw_ip:
-                        out.append(ar.alloc(SetInstrPtr, None, ip_a))
+                        out.append(SetInstrPtr(None, ip_a))
                         ip_s = 1
 
             elif isinstance(inst, ColdCall) or (isinstance(inst, Macro) and inst.observes_frame):
                 if sp_s == 2:
-                    out.append(ar.alloc(SetStackTop, None, sp_a))
+                    out.append(SetStackTop(None, sp_a))
                 if ip_s == 2:
-                    out.append(ar.alloc(SetInstrPtr, None, ip_a))
+                    out.append(SetInstrPtr(None, ip_a))
                 sp_a = ()
                 sp_s = 0
                 ip_b = None
@@ -533,9 +531,9 @@ def _rewrite_single_frame_blocks(
         term = blk.term
         if term is None or isinstance(term, (Ret, ColdExit)):
             if sp_s == 2:
-                out.append(ar.alloc(SetStackTop, None, sp_a))
+                out.append(SetStackTop(None, sp_a))
             if ip_s == 2:
-                out.append(ar.alloc(SetInstrPtr, None, ip_a))
+                out.append(SetInstrPtr(None, ip_a))
             sp_s = 0
             ip_s = 0
 
@@ -544,13 +542,13 @@ def _rewrite_single_frame_blocks(
             if len(sc) == 1:
                 si0 = sc[0]
                 if sp_s == 2 and (en_sp_s[si0] != 2 or en_sp_d[si0] != sp_d):
-                    out.append(ar.alloc(SetStackTop, None, sp_a))
+                    out.append(SetStackTop(None, sp_a))
                 if ip_s == 2 and (
                         en_ip_s[si0] != 2 or
                         en_ip_o[si0] != ip_o or
                         (en_ip_b[si0] is not ip_b and en_ip_b[si0] != ip_b)
                 ):
-                    out.append(ar.alloc(SetInstrPtr, None, ip_a))
+                    out.append(SetInstrPtr(None, ip_a))
             else:
                 # Jnz with 2 distinct reachable targets
                 si0, si1 = sc[0], sc[1]
@@ -558,9 +556,9 @@ def _rewrite_single_frame_blocks(
                 m1 = _edge_owed_mask(flow, si1, sp_s, sp_d, ip_s, ip_o, ip_b)
                 if m0 and m0 == m1:
                     if m0 & 1:
-                        out.append(ar.alloc(SetStackTop, None, sp_a))
+                        out.append(SetStackTop(None, sp_a))
                     if m0 & 2:
-                        out.append(ar.alloc(SetInstrPtr, None, ip_a))
+                        out.append(SetInstrPtr(None, ip_a))
                 else:
                     label = blk.label
                     if not isinstance(term, Jnz):
@@ -570,23 +568,21 @@ def _rewrite_single_frame_blocks(
                             continue
                         ow: list[Inst] = []
                         if m & 1:
-                            ow.append(ar.alloc(SetStackTop, None, sp_a))
+                            ow.append(SetStackTop(None, sp_a))
                         if m & 2:
-                            ow.append(ar.alloc(SetInstrPtr, None, ip_a))
+                            ow.append(SetInstrPtr(None, ip_a))
                         s_blk = blocks[si]
                         s_lbl = s_blk.label
                         n_edge += 1
-                        via = ar.alloc(
-                            Block,
+                        via = Block(
                             f'{label}.fs{n_edge}',
                             ow,
-                            ar.alloc(Jmp, s_lbl),
+                            Jmp(s_lbl),
                             cold=s_blk.cold or blk.cold,
                         )
                         edge_by_target.setdefault(s_lbl, []).append(via)
                         renamed[(label, s_lbl)] = via.label
-                        term = blk.term = ar.alloc(
-                            Jnz,
+                        term = blk.term = Jnz(
                             term.cond,
                             via.label if term.if_true == s_lbl else term.if_true,
                             via.label if term.if_false == s_lbl else term.if_false,
@@ -957,20 +953,17 @@ def _rewrite_multi_frame_blocks(
                         continue
                     s = succs[si]
                     n_edge += 1
-                    ar = fn.arena
-                    via = ar.alloc(
-                        Block,
+                    via = Block(
                         f'{label}.fs{n_edge}',
                         list(ow),
-                        ar.alloc(Jmp, s),
+                        Jmp(s),
                         cold=by_label[s].cold or blk.cold,
                     )
                     edge_by_target.setdefault(s, []).append(via)
                     renamed[(label, s)] = via.label
                     if not isinstance(term, Jnz):
                         raise TypeError(term)
-                    term = blk.term = ar.alloc(
-                        Jnz,
+                    term = blk.term = Jnz(
                         term.cond,
                         via.label if term.if_true == s else term.if_true,
                         via.label if term.if_false == s else term.if_false,

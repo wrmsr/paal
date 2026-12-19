@@ -32,7 +32,6 @@ instead of six or seven, two branches on the hot path instead of four; what runs
 """
 import typing as ta
 
-from ..arena import Arena
 from ..mir.nodes import Add
 from ..mir.nodes import And
 from ..mir.nodes import Arg
@@ -119,7 +118,6 @@ class Expander:
         self._immortal: ta.Collection[int] = fn.meta.get('immortal', ())
         self._defs: ta.Mapping[Temp, Inst] = definitions(fn) if self._immortal else {}
 
-        self._arena = Arena()
         self._blocks: list[Block] = []
         self._cur: Block | None = None
         self._n = 0
@@ -138,25 +136,21 @@ class Expander:
 
     # plumbing
 
-    @property
-    def arena(self) -> Arena:
-        return self._arena
-
     def _v(self, x: Value | int) -> Value:
-        return self._arena.alloc(Const, x) if isinstance(x, int) else x
+        return Const(x) if isinstance(x, int) else x
 
     def const(self, x: int) -> Const:
-        return self._arena.alloc(Const, x)
+        return Const(x)
 
     def jmp(self, target: str) -> None:
-        self.cur.term = self._arena.alloc(Jmp, target)
+        self.cur.term = Jmp(target)
 
     def jnz(self, cond: Value, if_true: str, if_false: str) -> None:
-        self.cur.term = self._arena.alloc(Jnz, cond, if_true, if_false)
+        self.cur.term = Jnz(cond, if_true, if_false)
 
     def tmp(self) -> Temp:
         self._n += 1
-        return self._arena.alloc(Temp, f'x{self._n}')
+        return Temp(f'x{self._n}')
 
     def label(self) -> str:
         self._n += 1
@@ -166,8 +160,7 @@ class Expander:
         # a block opened for an expansion's own branch inherits the coldness of the block being expanded (docs/54),
         # and its place in a loop
         prev = self._cur
-        self._cur = self._arena.alloc(
-            Block,
+        self._cur = Block(
             label,
             cold=(prev.cold if prev is not None else False) if cold is None else cold,
             loop=(prev.loop if prev is not None else False) if loop is None else loop,
@@ -229,7 +222,7 @@ class Expander:
 
     def bin(self, cls: type[Bin], a: Value | int, b: Value | int, ty: Ty = Ty.L) -> Temp:
         d = self.tmp()
-        self.emit(self._arena.alloc(cls, d, ty, self._v(a), self._v(b)))
+        self.emit(cls(d, ty, self._v(a), self._v(b)))
         return d
 
     def addr(self, base: Value, off: int) -> Value:
@@ -237,7 +230,7 @@ class Expander:
 
     def cmp(self, op: str, a: Value | int, b: Value | int, ty: Ty = Ty.W) -> Temp:
         d = self.tmp()
-        self.emit(self._arena.alloc(Cmp, d, ty, op, self._v(a), self._v(b)))
+        self.emit(Cmp(d, ty, op, self._v(a), self._v(b)))
         return d
 
     def load(
@@ -249,7 +242,7 @@ class Expander:
             atomic: ta.Literal['relaxed', 'acquire'] | None = None,
     ) -> Temp:
         d = self.tmp()
-        self.emit(self._arena.alloc(Load, d, ty, addr, op, atomic))
+        self.emit(Load(d, ty, addr, op, atomic))
         return d
 
     def store(
@@ -260,15 +253,14 @@ class Expander:
             *,
             atomic: ta.Literal['relaxed', 'release'] | None = None,
     ) -> None:
-        self.emit(self._arena.alloc(Store, ty, self._v(val), addr, None, atomic))
+        self.emit(Store(ty, self._v(val), addr, None, atomic))
 
     def copy(self, dst: Temp, src: Value) -> None:
-        self.emit(self._arena.alloc(Copy, dst, Ty.L, src))
+        self.emit(Copy(dst, Ty.L, src))
 
     def call(self, sym: str, args: ta.Sequence[Value], dst: Temp | None = None) -> None:
         ty = Ty.L if dst is not None else None
-        a = self._arena
-        self.emit(a.alloc(Call, dst, ty, a.alloc(Const, self._syms[sym]), tuple(a.alloc(Arg, Ty.L, x) for x in args)))
+        self.emit(Call(dst, ty, Const(self._syms[sym]), tuple(Arg(Ty.L, x) for x in args)))
 
     # structured control flow
 
@@ -318,7 +310,7 @@ class Expander:
         self.jmp(cont)
         self.open(cont, cold=hot)
         d = self.tmp()
-        self.emit(self._arena.alloc(Phi, d, ty, ((lt, vt), (lf, vf))))
+        self.emit(Phi(d, ty, ((lt, vt), (lf, vf))))
         return d
 
     def if_tag_clear(self, ref: Value, then: ta.Callable[[], None]) -> None:
@@ -389,7 +381,7 @@ class Expander:
         if vt is None or vf is None:
             return None
         d = self.tmp()
-        self.emit(self._arena.alloc(Phi, d, Ty.L, ((lt, vt), (lf, vf))))
+        self.emit(Phi(d, Ty.L, ((lt, vt), (lf, vf))))
         return d
 
     def unless_immortal(self, local: Value, slow: ta.Callable[[], None]) -> None:
@@ -494,7 +486,6 @@ class Expander:
             self._fn.ret,
             list(self._fn.params),
             meta=dict(self._fn.meta),
-            arena=self._arena,
         )
         # Track which expanded sub-blocks belong to each original block so incoming Phi predecessor labels stay exact
         # whenever a Macro expansion splits a predecessor block.
@@ -586,7 +577,7 @@ class Expander:
                         else:
                             new_inc.append((pred_lbl, val))
                     if changed:
-                        sb.insts[i] = self._arena.alloc(Phi, inst.dst, inst.ty, tuple(new_inc))
+                        sb.insts[i] = Phi(inst.dst, inst.ty, tuple(new_inc))
 
         out.blocks = self._blocks
         return out
@@ -604,7 +595,7 @@ def _dst(m: Macro) -> Temp:
 
 def _sr_borrow(e: Expander, m: Macro) -> None:
     (ref,) = m.args
-    e.emit(e.arena.alloc(Or, _dst(m), Ty.L, ref, e.const(e.lay.stackref_tag_refcnt)))
+    e.emit(Or(_dst(m), Ty.L, ref, e.const(e.lay.stackref_tag_refcnt)))
 
 
 def _sr_steal(e: Expander, m: Macro) -> None:
@@ -637,7 +628,7 @@ def _sr_new(e: Expander, m: Macro) -> None:
         raise RuntimeError('SrNew expansion assumes Py_TAG_REFCNT == 1')
     bits = e.load(e.addr(obj, lay.ob_gc_bits_offset), Ty.W, 'loadub', atomic='relaxed')
     deferred = e.cmp('cnew', e.bin(And, bits, lay.gc_bits_deferred, Ty.W), 0, Ty.L)
-    e.emit(e.arena.alloc(Or, _dst(m), Ty.L, obj, deferred))
+    e.emit(Or(_dst(m), Ty.L, obj, deferred))
     t, cont = e.label(), e.label()
     e.jnz(deferred, cont, t)
     e.open(t)
@@ -712,7 +703,7 @@ def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
     cold_lbl = e.cur.label
     e.jmp(cont)
     e.open(cont, cold=hot)
-    e.emit(e.arena.alloc(Phi, _dst(m), Ty.L, ((imm_lbl, obj), (fast_lbl, obj), (cold_lbl, d))))
+    e.emit(Phi(_dst(m), Ty.L, ((imm_lbl, obj), (fast_lbl, obj), (cold_lbl, d))))
 
 
 def _sr_try_new_compare_strong_branch(e: Expander, m: Macro, ok: str, miss: str) -> None:
@@ -752,7 +743,7 @@ def _sr_as_obj_borrow(e: Expander, m: Macro) -> None:
     if e.tag(ref) is Tag.UNTAGGED:
         e.copy(_dst(m), ref)
     else:
-        e.emit(e.arena.alloc(And, _dst(m), Ty.L, ref, e.const(e.lay.stackref_obj_mask)))
+        e.emit(And(_dst(m), Ty.L, ref, e.const(e.lay.stackref_obj_mask)))
 
 
 def _sr_as_obj_steal(e: Expander, m: Macro) -> None:
@@ -769,7 +760,7 @@ def _sr_as_obj_steal(e: Expander, m: Macro) -> None:
     if not e.inline_refcounts and e.tag(ref) is Tag.UNKNOWN:
         e.call('ll_sr_as_object_steal', [ref], dst)
         return
-    e.emit(e.arena.alloc(And, dst, Ty.L, ref, e.const(e.lay.stackref_obj_mask)))
+    e.emit(And(dst, Ty.L, ref, e.const(e.lay.stackref_obj_mask)))
     e.if_tag_set(ref, lambda: e.incref(dst, tid))
 
 
@@ -875,13 +866,13 @@ def _sr_predicate(addr: ta.Callable[[], int], op: str) -> ta.Callable[[Expander,
     def impl(e: Expander, m: Macro) -> None:
         (ref,) = m.args
         obj = ref if e.tag(ref) is Tag.UNTAGGED else e.bin(And, ref, e.lay.stackref_obj_mask)
-        e.emit(e.arena.alloc(Cmp, _dst(m), Ty.W, op, obj, e.const(addr())))
+        e.emit(Cmp(_dst(m), Ty.W, op, obj, e.const(addr())))
     return impl
 
 
 def _sr_is_null(e: Expander, m: Macro) -> None:
     (ref,) = m.args
-    e.emit(e.arena.alloc(Cmp, _dst(m), Ty.W, 'ceql', ref, e.const(e.lay.stackref_null)))
+    e.emit(Cmp(_dst(m), Ty.W, 'ceql', ref, e.const(e.lay.stackref_null)))
 
 
 def _incref(e: Expander, m: Macro) -> None:
