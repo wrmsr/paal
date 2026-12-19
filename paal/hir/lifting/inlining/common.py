@@ -742,13 +742,13 @@ def merge_deferred_phis(
     max_def = max((len(a) for a in added_deferred), default=0)
     for j in range(max_def):
         incoming = [
-            added[j] if j < len(added) else ctx.emit_at(ctx.arena.alloc(Null), block=end_blk)
+            added[j] if j < len(added) else ctx.emit_at(Null(), block=end_blk)
             for (end_blk, _), added in zip(ends, added_deferred)
         ]
         if all(v is incoming[0] for v in incoming):
             outer_inline.deferred.append(incoming[0])
         else:
-            phi = ta.cast(Phi, ctx.graph.add(ctx.arena.alloc(Phi, rep=Rep.REF)))
+            phi = ta.cast(Phi, ctx.graph.add(Phi(rep=Rep.REF)))
             phi.incoming.extend(incoming)
             cur.phis.append(phi)
             outer_inline.deferred.append(phi)

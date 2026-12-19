@@ -229,7 +229,7 @@ def detach_loop_resumed_blocks(graph: Graph) -> bool:
         repl: dict[Value, Value] = {}
         for rb, (keep_count, leave_state, b_after) in resumed_info.items():
             rb.ops = rb.ops[:keep_count]
-            rb.term = graph.arena.alloc(Leave, state=leave_state)
+            rb.term = Leave(state=leave_state)
             detached.add(rb)
 
             if rb in b_after.preds:
@@ -522,19 +522,17 @@ def elide_range_idx_boxes(graph: Graph) -> bool:
         if bad or not _split_critical_header_preds(graph, header, body, order, index, 'rng_be'):
             continue
 
-        c0 = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=0)))
-        c_false = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=False)))
-        c_true = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=True)))
+        c0 = ta.cast(Op, graph.add(ConstInt(value=0)))
+        c_false = ta.cast(Op, graph.add(ConstBool(value=False)))
+        c_true = ta.cast(Op, graph.add(ConstBool(value=True)))
         pre.ops.extend((c0, c_false))
         body_blk.ops.insert(1, c_true)
 
-        phi_val = ta.cast(Phi, graph.add(graph.arena.alloc(
-            Phi,
+        phi_val = ta.cast(Phi, graph.add(Phi(
             incoming=[c0 if p is pre else ridx for p in header.preds],
             rep=Rep.INT,
         )))
-        phi_live = ta.cast(Phi, graph.add(graph.arena.alloc(
-            Phi,
+        phi_live = ta.cast(Phi, graph.add(Phi(
             incoming=[c_false if p is pre else c_true for p in header.preds],
             rep=Rep.BOOL,
         )))
@@ -604,8 +602,8 @@ def elide_range_idx_boxes(graph: Graph) -> bool:
                 continue
 
             mat = ta.cast(Op, graph.add(
-                graph.arena.alloc(MaterializeLocal, index=idx, args=[phi_val, phi_live]) if src_b is header else
-                graph.arena.alloc(MaterializeLocal, index=idx, args=[ridx], type=int),
+                MaterializeLocal(index=idx, args=[phi_val, phi_live]) if src_b is header else
+                MaterializeLocal(index=idx, args=[ridx], type=int),
             ))
             if len(dst_b.preds) == 1:
                 dst_b.ops.insert(0, mat)
@@ -817,23 +815,21 @@ def elide_loop_scalar_local_boxes(graph: Graph) -> bool:
                     continue
 
                 if is_int:
-                    c0 = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=0)))
+                    c0 = ta.cast(Op, graph.add(ConstInt(value=0)))
                 else:
                     zero_f = 0.0
                     graph.pins.append(zero_f)
-                    c0 = ta.cast(Op, graph.add(graph.arena.alloc(ConstFloat, obj=zero_f)))
-                c_false = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=False)))
-                c_true = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=True)))
+                    c0 = ta.cast(Op, graph.add(ConstFloat(obj=zero_f)))
+                c_false = ta.cast(Op, graph.add(ConstBool(value=False)))
+                c_true = ta.cast(Op, graph.add(ConstBool(value=True)))
                 pre.ops.extend((c0, c_false))
                 def_blk.ops.insert(0, c_true)
 
-                phi_val = ta.cast(Phi, graph.add(graph.arena.alloc(
-                    Phi,
+                phi_val = ta.cast(Phi, graph.add(Phi(
                     incoming=[c0 if p is pre else raw for p in header.preds],
                     rep=expected_rep,
                 )))
-                phi_live = ta.cast(Phi, graph.add(graph.arena.alloc(
-                    Phi,
+                phi_live = ta.cast(Phi, graph.add(Phi(
                     incoming=[c_false if p is pre else c_true for p in header.preds],
                     rep=Rep.BOOL,
                 )))
@@ -920,9 +916,9 @@ def elide_loop_scalar_local_boxes(graph: Graph) -> bool:
                         continue
 
                     mat = ta.cast(Op, graph.add(
-                        graph.arena.alloc(MaterializeLocal, index=idx, args=[raw], type=mat_type)
+                        MaterializeLocal(index=idx, args=[raw], type=mat_type)
                         if src_after_sw else
-                        graph.arena.alloc(MaterializeLocal, index=idx, args=[phi_val, phi_live]),
+                        MaterializeLocal(index=idx, args=[phi_val, phi_live]),
                     ))
                     if len(dst_b.preds) == 1:
                         dst_b.ops.insert(0, mat)
@@ -1227,12 +1223,10 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
                 work.extend(succs)
 
             if ok:
-                ar = graph.arena
                 for op in state_ops:
                     st = op.state
                     if st is not None:
-                        op.state = ar.alloc(
-                            FrameState,
+                        op.state = FrameState(
                             st.instr,
                             st.stack,
                             tuple(sorted((*st.pending, (idx, raw)), key=lambda p: p[0])),
@@ -1251,8 +1245,7 @@ def elide_dead_materialize_locals(graph: Graph) -> bool:
                     setattr(
                         blk.term,
                         'state',
-                        ar.alloc(
-                            FrameState,
+                        FrameState(
                             tst.instr,
                             tst.stack,
                             tuple(sorted((*tst.pending, (idx, raw)), key=lambda p: p[0])),

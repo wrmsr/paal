@@ -137,10 +137,10 @@ def _match_is_same_step(
 
 def _clone_pure_ladder_op(graph: Graph, op: Op) -> Op:
     if isinstance(op, Const):
-        return ta.cast(Op, graph.add(graph.arena.alloc(Const, obj=op.obj, type=op.type)))
+        return ta.cast(Op, graph.add(Const(obj=op.obj, type=op.type)))
     if isinstance(op, Null):
-        return ta.cast(Op, graph.add(graph.arena.alloc(Null)))
-    return ta.cast(Op, graph.add(graph.arena.alloc(LoadLocal, index=ta.cast(LoadLocal, op).index)))
+        return ta.cast(Op, graph.add(Null()))
+    return ta.cast(Op, graph.add(LoadLocal(index=ta.cast(LoadLocal, op).index)))
 
 
 def _collect_is_same_ladder(
@@ -306,7 +306,7 @@ def _commit_is_same_ladder(
 
     for pred, src_lb, tgt in pred_targets:
         bi = tgt.preds.index(src_lb)
-        pred.term = graph.arena.alloc(Jump, target=tgt)
+        pred.term = Jump(target=tgt)
         tgt.preds.append(pred)
         for tphi in tgt.phis:
             tphi.incoming.append(tphi.incoming[bi])
@@ -657,20 +657,20 @@ def _commit_unboxed_number_phi(
             if k == 'int':
                 new_inc.append(payload)
             else:
-                ci = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=int(payload))))
+                ci = ta.cast(Op, graph.add(ConstInt(value=int(payload))))
                 pred.ops.append(ci)
                 new_inc.append(ci)
         else:
             if k == 'float':
                 new_inc.append(payload)
             elif k == 'int':
-                itf = ta.cast(Op, graph.add(graph.arena.alloc(IntToFloat, args=[payload])))
+                itf = ta.cast(Op, graph.add(IntToFloat(args=[payload])))
                 pred.ops.append(itf)
                 new_inc.append(itf)
             else:
                 fobj = float(payload)
                 graph.pins.append(fobj)
-                cf = ta.cast(Op, graph.add(graph.arena.alloc(ConstFloat, obj=fobj)))
+                cf = ta.cast(Op, graph.add(ConstFloat(obj=fobj)))
                 pred.ops.append(cf)
                 new_inc.append(cf)
 

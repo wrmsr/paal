@@ -109,47 +109,47 @@ def unbox_for_member(
         if v.rep is Rep.BOOL:
             return v
         if isinstance(v, Const) and type(v.obj) is bool:
-            return lf.emit(lf.arena.alloc(ConstBool, value=v.obj))
-        return lf.emit(lf.arena.alloc(BoolOf, args=[v], state=state))
+            return lf.emit(ConstBool(value=v.obj))
+        return lf.emit(BoolOf(args=[v], state=state))
 
     if kind in MEMBER_INT_KINDS:
         if v.rep is Rep.INT:
             return v
         if v.rep is Rep.BOOL:
-            return lf.emit(lf.arena.alloc(BoolToInt, args=[v]))
+            return lf.emit(BoolToInt(args=[v]))
         if (
             isinstance(v, Const) and
             isinstance(v.obj, int) and
             -_COMPACT_LIMIT <= int(v.obj) < _COMPACT_LIMIT
         ):
-            return lf.emit(lf.arena.alloc(ConstInt, value=int(v.obj)))
+            return lf.emit(ConstInt(value=int(v.obj)))
         vt = lf.taken_for(entry, profiled)
         if vt is bool:
-            bv = lf.emit(lf.arena.alloc(BoolOf, args=[v], state=state))
-            return lf.emit(lf.arena.alloc(BoolToInt, args=[bv]))
+            bv = lf.emit(BoolOf(args=[v], state=state))
+            return lf.emit(BoolToInt(args=[bv]))
         if vt is int:
             return lf.int_of(entry, state)
         if vt is not None and _is_plain_int_subclass(vt):
             lf.pin(vt)
-            return lf.emit(lf.arena.alloc(UnboxIntIndex, cls=vt, args=[v], state=state))
-        return lf.emit(lf.arena.alloc(UnboxIntIndex, cls=None, args=[v], state=state))
+            return lf.emit(UnboxIntIndex(cls=vt, args=[v], state=state))
+        return lf.emit(UnboxIntIndex(cls=None, args=[v], state=state))
 
     if v.rep is Rep.FLOAT:
         return v
     if v.rep is Rep.INT:
         return lf.float_of(entry, int, state)
     if v.rep is Rep.BOOL:
-        iv = lf.emit(lf.arena.alloc(BoolToInt, args=[v]))
+        iv = lf.emit(BoolToInt(args=[v]))
         return lf.float_of(Entry(iv), int, state)
     if isinstance(v, Const) and type(v.obj) is bool:
         fobj = float(v.obj)
         lf.pin(fobj)
-        return lf.emit(lf.arena.alloc(ConstFloat, obj=fobj))
+        return lf.emit(ConstFloat(obj=fobj))
 
     vt = lf.taken_for(entry, profiled)
     if vt is bool:
-        bv = lf.emit(lf.arena.alloc(BoolOf, args=[v], state=state))
-        iv = lf.emit(lf.arena.alloc(BoolToInt, args=[bv]))
+        bv = lf.emit(BoolOf(args=[v], state=state))
+        iv = lf.emit(BoolToInt(args=[bv]))
         return lf.float_of(Entry(iv), int, state)
     return lf.number_val(entry, vt, state)
 
@@ -220,8 +220,7 @@ class AttributeStoreRules:
             seen = lf.profile.operand_types(instr.offset)
             prof_val_t = seen[0] if seen and len(seen) >= 2 else None
             lf.pin(sp.base)
-            lf.emit(lf.arena.alloc(
-                GuardVersionSet,
+            lf.emit(GuardVersionSet(
                 base=sp.base,
                 attr=name,
                 kind=sp.kind,
@@ -239,8 +238,7 @@ class AttributeStoreRules:
                 state,
                 profiled=prof_val_t,
             )
-            lf.emit(lf.arena.alloc(
-                StoreMember,
+            lf.emit(StoreMember(
                 args=[owner.value, raw_val],
                 offset=sp.offset,
                 kind=sp.member_kind,
@@ -274,8 +272,7 @@ class AttributeStoreRules:
         state = lf.frame_state(instr)
         lf.pin(sp.base)
         lf.pin(name)
-        lf.emit(lf.arena.alloc(
-            GuardVersionSet,
+        lf.emit(GuardVersionSet(
             base=sp.base,
             attr=name,
             kind=sp.kind,
@@ -286,8 +283,7 @@ class AttributeStoreRules:
             state=state,
         ))
         steal = value.owned and value.value is not owner.value
-        was = lf.emit(lf.arena.alloc(
-            StoreField,
+        was = lf.emit(StoreField(
             args=[owner.value, value.value],
             instr=instr,
             version=0,
@@ -354,8 +350,7 @@ class AttributeStoreRules:
             if not plan.slot:
                 lf.pin(name)
             steal = value.owned and value.value is not owner.value
-            was = lf.emit(lf.arena.alloc(
-                StoreField,
+            was = lf.emit(StoreField(
                 args=[owner.value, value.value],
                 instr=instr,
                 version=plan.version,
@@ -382,8 +377,7 @@ class AttributeStoreRules:
         value, owner = st.stack[-2], st.stack[-1]
         if not plan.slot:
             lf.pin(name)
-        lf.emit(lf.arena.alloc(
-            StoreField,
+        lf.emit(StoreField(
             args=[owner.value, value.value],
             instr=instr,
             version=plan.version,
@@ -423,8 +417,7 @@ class AttributeStoreRules:
             state,
             profiled=prof_val_t,
         )
-        lf.emit(lf.arena.alloc(
-            StoreMember,
+        lf.emit(StoreMember(
             args=[owner.value, raw_val],
             offset=mplan.offset,
             kind=mplan.kind,
@@ -489,7 +482,7 @@ class AttributeStoreRules:
         for i, (cls, ver) in enumerate(zip(classes, versions)):
             def make_cond(c: type = cls, v: int = ver) -> Value:
                 lf.pin(c)
-                return lf.emit(lf.arena.alloc(IsTypeVersion, args=[owner_v], cls=c, version=v))
+                return lf.emit(IsTypeVersion(args=[owner_v], cls=c, version=v))
 
             def run_arm(c: type = cls, v: int = ver, checked: bool = i < last_i) -> bool:
                 if checked:
@@ -525,8 +518,7 @@ class AttributeStoreRules:
             lf.pin(name)
 
         steal = value.owned and value.value is not owner.value
-        was = lf.emit(lf.arena.alloc(
-            StoreField,
+        was = lf.emit(StoreField(
             args=[owner.value, value.value],
             instr=instr,
             version=plan.version,
@@ -588,8 +580,7 @@ class AttributeStoreRules:
 
         # under `except AttributeError: pass` - a cache cleared whether or not it was filled - the absent value is
         # the handler's body, with no exception made
-        lf.emit(lf.arena.alloc(
-            DeleteField,
+        lf.emit(DeleteField(
             args=[owner.value],
             instr=instr,
             attr=name,

@@ -321,15 +321,14 @@ def _commit_slice_iter(
         quiet_rels: list[Release],
         resumed_redirs: list[tuple[Block, Block, int]],
 ) -> None:
-    dup = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[sl.args[0]], type=vsi.kind)))
+    dup = ta.cast(Op, graph.add(Dup(args=[sl.args[0]], type=vsi.kind)))
     if isinstance(sl, Leaf):
         st_i, sp_i, nm_t = check.not_none(tuple_bounds)
-        c_start = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=st_i)))
-        c_stop = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=sp_i)))
+        c_start = ta.cast(Op, graph.add(ConstInt(value=st_i)))
+        c_stop = ta.cast(Op, graph.add(ConstInt(value=sp_i)))
         rep_ops: list[Op] = []
         if need_seq_gt:
-            rep_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(
-                GuardType,
+            rep_ops.append(ta.cast(Op, graph.add(GuardType(
                 cls=tuple,
                 version=check.not_none(gt_sl).version,
                 args=[sl.args[0]],
@@ -361,7 +360,7 @@ def _commit_slice_iter(
     for rb, jb, _ in resumed_redirs:
         cb = rb.ops[1]
         rb.ops = rb.ops[:1]
-        rb.term = graph.arena.alloc(Leave, state=check.not_none(cb.state))
+        rb.term = Leave(state=check.not_none(cb.state))
         by_jb.setdefault(jb, []).append(rb)
 
     for jb, rbs in by_jb.items():

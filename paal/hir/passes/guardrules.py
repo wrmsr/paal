@@ -120,7 +120,7 @@ def _g_is_type_version(ctx: ImmGuardCtx, op: IsTypeVersion) -> bool:
     arg = strip_dup(op.args[0])
     known_cls = arg.type if arg.type in IMMUTABLE_TYPES else ctx.seen_imm_cls.get(arg)
     if known_cls is not None:
-        folded = ta.cast(Op, ctx.graph.add(ctx.graph.arena.alloc(ConstBool, value=(known_cls is op.cls))))
+        folded = ta.cast(Op, ctx.graph.add(ConstBool(value=(known_cls is op.cls))))
         ctx.kept.append(folded)
         ctx.repl[op] = folded
         ctx.changed = True
@@ -134,7 +134,7 @@ def _g_type_of(ctx: ImmGuardCtx, op: TypeOf) -> bool:
     known_cls = arg.type if arg.type in IMMUTABLE_TYPES else ctx.seen_imm_cls.get(arg)
     if known_cls is not None and _is_immortal(known_cls):
         ctx.graph.pins.append(known_cls)
-        folded = ta.cast(Op, ctx.graph.add(ctx.graph.arena.alloc(Const, obj=known_cls, type=type)))
+        folded = ta.cast(Op, ctx.graph.add(Const(obj=known_cls, type=type)))
         ctx.kept.append(folded)
         ctx.repl[op] = folded
         ctx.changed = True

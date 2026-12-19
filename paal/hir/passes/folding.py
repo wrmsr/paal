@@ -324,7 +324,7 @@ class FoldConstants(Pass):
                 dead = term.orelse if term.cond.value else term.then
                 if dead in resumed:
                     continue
-                b.term = graph.arena.alloc(Jump, target=live)
+                b.term = Jump(target=live)
                 if dead is not live:
                     _remove_pred(dead, b)
                 pruned_cfg = True
@@ -386,7 +386,7 @@ class FoldConstants(Pass):
                 live = term.then if val else term.orelse
                 dead = term.orelse if val else term.then
                 if dead not in resumed:
-                    b.term = graph.arena.alloc(Jump, target=live)
+                    b.term = Jump(target=live)
                     if dead is not live:
                         _remove_pred(dead, b)
                     changed = True
@@ -478,7 +478,7 @@ class FoldConstants(Pass):
                     tgt = term.then if inc.value else term.orelse
                     if pred not in tgt.preds and b in tgt.preds:
                         bi = tgt.preds.index(b)
-                        pred.term = graph.arena.alloc(Jump, target=tgt)
+                        pred.term = Jump(target=tgt)
                         tgt.preds.append(pred)
                         for tphi in tgt.phis:
                             tphi.incoming.append(tphi.incoming[bi])

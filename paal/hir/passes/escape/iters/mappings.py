@@ -127,18 +127,18 @@ def _try_virtualize_direct_container_iter(
         c_own: Value = c_val
         del def_block.ops[steal_idx]
         viter = (
-            ta.cast(Op, graph.add(graph.arena.alloc(VirtualSetIter, frozen=frozen, args=[c_own])))
+            ta.cast(Op, graph.add(VirtualSetIter(frozen=frozen, args=[c_own])))
             if is_set else
-            ta.cast(Op, graph.add(graph.arena.alloc(VirtualDictIter, mode=0, frozen=frozen, args=[c_own])))
+            ta.cast(Op, graph.add(VirtualDictIter(mode=0, frozen=frozen, args=[c_own])))
         )
         def_block.ops[i_def] = viter
     else:
-        dup_op = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[c_val], type=c_type)))
+        dup_op = ta.cast(Op, graph.add(Dup(args=[c_val], type=c_type)))
         c_own = dup_op
         viter = (
-            ta.cast(Op, graph.add(graph.arena.alloc(VirtualSetIter, frozen=frozen, args=[c_own])))
+            ta.cast(Op, graph.add(VirtualSetIter(frozen=frozen, args=[c_own])))
             if is_set else
-            ta.cast(Op, graph.add(graph.arena.alloc(VirtualDictIter, mode=0, frozen=frozen, args=[c_own])))
+            ta.cast(Op, graph.add(VirtualDictIter(mode=0, frozen=frozen, args=[c_own])))
         )
         def_block.ops[i_def:i_def + 1] = [dup_op, viter]
 
@@ -199,8 +199,8 @@ def _try_virtualize_dict_view_iter(
             return False
         body_plans = checked_plans
 
-    d_own = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[d_val], type=frozendict if frozen else dict)))
-    vdi = ta.cast(Op, graph.add(graph.arena.alloc(VirtualDictIter, mode=mode, frozen=frozen, args=[d_own])))
+    d_own = ta.cast(Op, graph.add(Dup(args=[d_val], type=frozendict if frozen else dict)))
+    vdi = ta.cast(Op, graph.add(VirtualDictIter(mode=mode, frozen=frozen, args=[d_own])))
     new_def_ops: list[Op] = []
     for op in def_block.ops:
         if op is call_op:
@@ -218,7 +218,7 @@ def _try_virtualize_dict_view_iter(
         repl_items: dict[Value, Value] = {}
         for plan in body_plans:
             plan.pair_op.type = None
-            dval = ta.cast(Op, graph.add(graph.arena.alloc(DictIterVal)))
+            dval = ta.cast(Op, graph.add(DictIterVal()))
             new_body_ops: list[Op] = [plan.pair_op, dval]
             for op in plan.body.ops[1:]:
                 if op not in plan.to_del:

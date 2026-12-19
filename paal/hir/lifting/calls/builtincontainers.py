@@ -187,9 +187,9 @@ class BuiltinContainerEmitters:
 
         recv = st.stack[-2]
         arg_entry = lf.as_object(st.stack[-1])
-        lf.emit(lf.arena.alloc(ListAppend, args=[recv.value, arg_entry.value], owned=arg_entry.owned))
+        lf.emit(ListAppend(args=[recv.value, arg_entry.value], owned=arg_entry.owned))
         del st.stack[-3:]
-        st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
+        st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
         if lf.inline is not None:
             lf.inline.done = True
         if recv.owned:
@@ -227,14 +227,14 @@ class BuiltinContainerEmitters:
                     not obs[0].big_int
                 )
             ):
-                ival = lf.emit(lf.arena.alloc(UnboxInt, args=[arg_e.value], state=state))
+                ival = lf.emit(UnboxInt(args=[arg_e.value], state=state))
 
         if ival is None:
             return False
 
-        lf.emit(lf.arena.alloc(ArrayAppendInt, args=[recv.value, ival], state=state))
+        lf.emit(ArrayAppendInt(args=[recv.value, ival], state=state))
         del st.stack[-3:]
-        st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
+        st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
         if lf.inline is not None:
             lf.inline.done = True
 
@@ -255,7 +255,7 @@ class BuiltinContainerEmitters:
             return False
 
         recv = st.stack[-1]
-        pop_v = lf.emit(lf.arena.alloc(ArrayPopInt, args=[recv.value], state=lf.frame_state(instr)))
+        pop_v = lf.emit(ArrayPopInt(args=[recv.value], state=lf.frame_state(instr)))
         del st.stack[-2:]
         st.stack.append(Entry(pop_v))
         if lf.inline is not None:
@@ -288,13 +288,13 @@ class BuiltinContainerEmitters:
         if isinstance(arg_entry.value, VirtualTuple):
             for elem in arg_entry.value.args:
                 obj = lf.as_object(Entry(elem, owned=False))
-                lf.emit(lf.arena.alloc(ListAppend, args=[recv.value, obj.value], owned=obj.owned))
+                lf.emit(ListAppend(args=[recv.value, obj.value], owned=obj.owned))
 
         else:
-            lf.emit(lf.arena.alloc(ListExtend, args=[recv.value, arg_entry.value], state=state))
+            lf.emit(ListExtend(args=[recv.value, arg_entry.value], state=state))
 
         del st.stack[-3:]
-        st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
+        st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
         if lf.inline is not None:
             lf.inline.done = True
         lf.release(instr, [e.value for e in (recv, arg_entry) if e.owned and e.value.rep is Rep.REF])
@@ -318,8 +318,7 @@ class BuiltinContainerEmitters:
             return False
 
         recv, arg_e = st.stack[-2], st.stack[-1]
-        res_dj = lf.emit(lf.arena.alloc(
-            SetIsDisjoint,
+        res_dj = lf.emit(SetIsDisjoint(
             args=[recv.value, arg_e.value],
             state=lf.frame_state(instr),
         ))
@@ -344,18 +343,18 @@ class BuiltinContainerEmitters:
         if key_e.value.rep is Rep.INT:
             state = lf.frame_state(instr)
             if is_add:
-                lf.emit(lf.arena.alloc(SetAdd, key_type=int, args=[recv.value, key_e.value], state=state))
+                lf.emit(SetAdd(key_type=int, args=[recv.value, key_e.value], state=state))
                 del st.stack[-3:]
-                st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
+                st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
                 if lf.inline is not None:
                     lf.inline.done = True
                 if recv.owned:
                     lf.release(instr, [recv.value])
                 return True
 
-            was = lf.emit(lf.arena.alloc(SetDiscard, key_type=int, args=[recv.value, key_e.value], state=state))
+            was = lf.emit(SetDiscard(key_type=int, args=[recv.value, key_e.value], state=state))
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
+            st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
             if lf.inline is not None:
                 lf.inline.done = True
             rel_list: list[Value | None] = [was]
@@ -376,17 +375,17 @@ class BuiltinContainerEmitters:
 
         state = lf.frame_state(instr)
         if is_add:
-            lf.emit(lf.arena.alloc(SetAdd, args=[recv.value, key_e.value], state=state))
+            lf.emit(SetAdd(args=[recv.value, key_e.value], state=state))
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
+            st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
             if lf.inline is not None:
                 lf.inline.done = True
             lf.release(instr, [e.value for e in (recv, key_e) if e.owned and e.value.rep is Rep.REF])
             return True
 
-        was = lf.emit(lf.arena.alloc(SetDiscard, args=[recv.value, key_e.value], state=state))
+        was = lf.emit(SetDiscard(args=[recv.value, key_e.value], state=state))
         del st.stack[-3:]
-        st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
+        st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
         if lf.inline is not None:
             lf.inline.done = True
         rel_list = [was]
@@ -425,12 +424,11 @@ class BuiltinContainerEmitters:
                 (k1_cls is None or is_pure_key_cls(k1_cls))
             ):
                 if nargs == 1:
-                    def_e = Entry(lf.emit(lf.arena.alloc(Const, obj=None, type=_NONE_TYPE)))
+                    def_e = Entry(lf.emit(Const(obj=None, type=_NONE_TYPE)))
                 else:
                     def_e = st.stack[-1] = lf.as_object(st.stack[-1])
 
-                val = lf.emit(lf.arena.alloc(
-                    DictLookupTuple2,
+                val = lf.emit(DictLookupTuple2(
                     mode='get',
                     frozen=frozen,
                     k0_cls=k0_cls,
@@ -453,12 +451,11 @@ class BuiltinContainerEmitters:
             key_e = st.stack[-n_in + 2] = lf.as_object(key_e)
 
         if nargs == 1:
-            def_e = Entry(lf.emit(lf.arena.alloc(Const, obj=None, type=_NONE_TYPE)))
+            def_e = Entry(lf.emit(Const(obj=None, type=_NONE_TYPE)))
         else:
             def_e = st.stack[-1] = lf.as_object(st.stack[-1])
 
-        val = lf.emit(lf.arena.alloc(
-            DictGet,
+        val = lf.emit(DictGet(
             args=[recv.value, key_e.value, def_e.value],
             frozen=frozen,
             state=lf.frame_state(instr),
@@ -495,8 +492,7 @@ class BuiltinContainerEmitters:
             args = [recv.value, key_e.value, def_e.value]
             rel_entries = (recv, key_e, def_e)
 
-        val = lf.emit(lf.arena.alloc(
-            DictPop,
+        val = lf.emit(DictPop(
             args=args,
             has_default=nargs == 2,
             state=lf.frame_state(instr),
@@ -515,19 +511,19 @@ class BuiltinContainerEmitters:
 
         st = lf.state
         if cls is list:
-            made: Value = lf.emit(lf.arena.alloc(BuildList, args=[], owned=()))
+            made: Value = lf.emit(BuildList(args=[], owned=()))
             owned = True
 
         elif cls is dict:
-            made = lf.emit(lf.arena.alloc(BuildEmptyDict))
+            made = lf.emit(BuildEmptyDict())
             owned = True
 
         elif cls is set:
-            made = lf.emit(lf.arena.alloc(BuildEmptySet))
+            made = lf.emit(BuildEmptySet())
             owned = True
 
         else:
-            made = lf.emit(lf.arena.alloc(Const, obj=(), type=tuple))
+            made = lf.emit(Const(obj=(), type=tuple))
             owned = False
 
         del st.stack[-2:]
@@ -543,12 +539,12 @@ class BuiltinContainerEmitters:
         x = st.stack[-1]
         if isinstance(x.value, VirtualTuple):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(ConstInt, value=len(x.value.args)))))
+            st.stack.append(Entry(lf.emit(ConstInt(value=len(x.value.args)))))
             return True
 
         if isinstance(x.value, VirtualEmptyDict):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(ConstInt, value=0))))
+            st.stack.append(Entry(lf.emit(ConstInt(value=0))))
             return True
 
         cls = lf.known_type(x.value)
@@ -584,7 +580,7 @@ class BuiltinContainerEmitters:
         if kind is None and lf.inline is None:
             return False
 
-        length = lf.emit(lf.arena.alloc(Length, kind=kind, args=[x.value], state=lf.frame_state(instr)))
+        length = lf.emit(Length(kind=kind, args=[x.value], state=lf.frame_state(instr)))
         del st.stack[-3:]
         st.stack.append(Entry(length))
         if x.owned:
@@ -597,7 +593,7 @@ class BuiltinContainerEmitters:
         st = self._l.state
         self_entry = st.stack[-1]
         del st.stack[-2:]
-        st.stack.append(Entry(self._l.emit(self._l.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
+        st.stack.append(Entry(self._l.emit(Const(obj=None, type=_NONE_TYPE))))
         if self_entry.owned and self_entry.value.rep is Rep.REF:
             self._l.release(instr, [self_entry.value])
         return True
@@ -704,14 +700,14 @@ class BuiltinContainerEmitters:
         state = lf.frame_state(instr)
         if guard_callee is not None:
             held_e, expected = guard_callee
-            lf.emit(lf.arena.alloc(GuardIs, args=[held_e.value], obj=expected, state=state))
+            lf.emit(GuardIs(args=[held_e.value], obj=expected, state=state))
 
-        fn = lf.emit(lf.arena.alloc(ResolveMethod, args=[obj_e.value, name_e.value], state=state))
-        vbm = lf.emit(lf.arena.alloc(VirtualBoundMethod, args=[fn, obj_e.value], obj_owned=obj_e.owned))
+        fn = lf.emit(ResolveMethod(args=[obj_e.value, name_e.value], state=state))
+        vbm = lf.emit(VirtualBoundMethod(args=[fn, obj_e.value], obj_owned=obj_e.owned))
         del st.stack[-4:]
         st.stack.append(Entry(vbm, owned=False))
         if guard_callee is not None and guard_callee[0].owned:
-            lf.emit(lf.arena.alloc(Close, args=[guard_callee[0].value]))
+            lf.emit(Close(args=[guard_callee[0].value]))
         if name_e.owned:
             lf.release(instr, [name_e.value])
         return True
@@ -754,13 +750,12 @@ class BuiltinContainerEmitters:
             state = lf.frame_state(instr)
             if guard_callee is not None:
                 gc_e, gc_obj = guard_callee
-                lf.emit(lf.arena.alloc(GuardIs, args=[gc_e.value], obj=gc_obj, state=state))
+                lf.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=state))
                 lf.pin(gc_obj)
 
             lf.guard_type(owner.value, cls, mplan.version, state)
             raw_val = unbox_for_member(lf, val_e, mplan.kind, state)
-            lf.emit(lf.arena.alloc(
-                StoreMember,
+            lf.emit(StoreMember(
                 args=[owner.value, raw_val],
                 offset=mplan.offset,
                 kind=mplan.kind,
@@ -771,7 +766,7 @@ class BuiltinContainerEmitters:
             ))
             lf.pin(cls)
             del st.stack[-5:]
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
+            st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
             if body is not None and not (not body.in_loop and owner.value is body.ctor_inst):
                 body.done = True
 
@@ -791,7 +786,7 @@ class BuiltinContainerEmitters:
         slot = kind == 'slot'
         if guard_callee is not None:
             gc_e, gc_obj = guard_callee
-            lf.emit(lf.arena.alloc(GuardIs, args=[gc_e.value], obj=gc_obj, state=lf.frame_state(instr)))
+            lf.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=lf.frame_state(instr)))
             lf.pin(gc_obj)
 
         rel_inputs = [owner.value] if owner.owned else []
@@ -805,8 +800,7 @@ class BuiltinContainerEmitters:
         if val_e.owned and not steal:
             rel_inputs.append(val_e.value)
 
-        was = lf.emit(lf.arena.alloc(
-            StoreField,
+        was = lf.emit(StoreField(
             args=[owner.value, val_e.value],
             instr=instr,
             version=version,
@@ -819,7 +813,7 @@ class BuiltinContainerEmitters:
         ))
         lf.pin(cls)
         del st.stack[-5:]
-        st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
+        st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
 
         if body is not None:
             if not (not body.in_loop and owner.value is body.ctor_inst):
@@ -869,7 +863,7 @@ class BuiltinContainerEmitters:
 
         if guard_callee is not None:
             gc_e, gc_obj = guard_callee
-            lf.emit(lf.arena.alloc(GuardIs, args=[gc_e.value], obj=gc_obj, state=lf.frame_state(instr)))
+            lf.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=lf.frame_state(instr)))
             lf.pin(gc_obj)
 
         lf.call_out()
@@ -878,8 +872,7 @@ class BuiltinContainerEmitters:
         state = lf.frame_state(instr, next_instr=then)
         lf.guard_type(owner.value, cls, plan.version, state)
         lf.pin(attr)
-        res = lf.emit(lf.arena.alloc(
-            DeleteField,
+        res = lf.emit(DeleteField(
             args=[owner.value],
             instr=instr,
             attr=attr,

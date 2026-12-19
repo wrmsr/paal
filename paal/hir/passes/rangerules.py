@@ -547,7 +547,7 @@ def _range_int_compare(ctx: RangeCtx, op: IntCompare) -> RangeResult | None:
             elif cnd == 'gt':
                 const_b = False
     if const_b is not None:
-        cb: Op = ctx.graph.arena.alloc(ConstBool, value=const_b)
+        cb: Op = ConstBool(value=const_b)
         ctx.graph.add(cb)
         ctx.new_ops.append(cb)
         ctx.repl[op] = cb

@@ -116,7 +116,7 @@ def _rewrite_tuple_iter_kills(
 
             if isinstance(op, Close):
                 for e in elems:
-                    new_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[e]))))
+                    new_ops.append(ta.cast(Op, graph.add(Close(args=[e]))))
 
             elif isinstance(op, Release):
                 if op.args[0] is bt:
@@ -128,7 +128,7 @@ def _rewrite_tuple_iter_kills(
                             tail.append(a)
                     for m in range(len(elems)):
                         new_ops.append(ta.cast(Op, graph.add(
-                            graph.arena.alloc(Release, args=[*elems[m:], *tail], at=op.at, state=op.state),
+                            Release(args=[*elems[m:], *tail], at=op.at, state=op.state),
                         )))
                 else:
                     new_args: list[Value] = []
@@ -189,11 +189,11 @@ def _try_virtualize_tuple_iter(
         if own:
             elems.append(a)
         else:
-            dup = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[a], type=a.type)))
+            dup = ta.cast(Op, graph.add(Dup(args=[a], type=a.type)))
             dups.append(dup)
             elems.append(dup)
 
-    vti = ta.cast(Op, graph.add(graph.arena.alloc(VirtualTupleIter, reverse=vsi.reverse, args=elems)))
+    vti = ta.cast(Op, graph.add(VirtualTupleIter(reverse=vsi.reverse, args=elems)))
     def_block.ops[i_vsi:i_vsi + 1] = [*dups, vti]
     del def_block.ops[i_bt]
 

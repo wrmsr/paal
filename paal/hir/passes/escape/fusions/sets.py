@@ -112,8 +112,7 @@ class SetIorSubFusion(FusionRule):
         if kill_idx < 0:
             return None
 
-        fused: Op = ctx.graph.arena.alloc(
-            SetIorSub,
+        fused: Op = SetIorSub(
             args=[dst, op.args[0], op.args[1]],
             state=op.state,
         )
@@ -189,8 +188,7 @@ class SetAndLenFusion(FusionRule):
         if kill_idx < 0:
             return None
 
-        fused: Op = ctx.graph.arena.alloc(
-            SetAndLen,
+        fused: Op = SetAndLen(
             args=[op.args[0], op.args[1]],
             state=op.state,
         )

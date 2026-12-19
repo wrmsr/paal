@@ -375,9 +375,9 @@ def test_injector_oblivious_pass_customization() -> None:
     # `arith` group on a custom `FoldConstants(rules=...)` leaves it unfolded while default `FoldConstants()` folds it.
     def _make_graph() -> tuple[Graph, IntBinary]:
         g, b = _new_empty_graph()
-        c3: Op = g.arena.alloc(ConstInt, value=3)
-        c4: Op = g.arena.alloc(ConstInt, value=4)
-        add: Op = g.arena.alloc(IntBinary, op='add', args=[c3, c4])
+        c3: Op = ConstInt(value=3)
+        c4: Op = ConstInt(value=4)
+        add: Op = IntBinary(op='add', args=[c3, c4])
         g.add(c3)
         g.add(c4)
         g.add(add)
@@ -434,17 +434,17 @@ def test_fold_is_same_fresh_alloc_and_disjoint_types() -> None:
 def test_fold_mutated_barrier_clears_live_unboxes() -> None:
     g, b = _new_empty_graph()
     try:
-        src = g.add(g.arena.alloc(LoadLocal, index=0))
-        d_obj = g.add(g.arena.alloc(BuildDict, args=[], owned=()))
-        u_int = g.add(g.arena.alloc(UnboxInt, args=[src]))
-        c_val = g.add(g.arena.alloc(Const, obj=42, type=int))
-        k_ci = g.add(g.arena.alloc(ConstInt, value=7))
-        k_box = g.add(g.arena.alloc(BoxInt, args=[k_ci]))
+        src = g.add(LoadLocal(index=0))
+        d_obj = g.add(BuildDict(args=[], owned=()))
+        u_int = g.add(UnboxInt(args=[src]))
+        c_val = g.add(Const(obj=42, type=int))
+        k_ci = g.add(ConstInt(value=7))
+        k_box = g.add(BoxInt(args=[k_ci]))
         # `StoreDictItem` is both mutated in place (BoxInt key unwrapped -> MUTATED_OP) and a BOX_UNBOX_BARRIER!
-        sdi = g.add(g.arena.alloc(StoreDictItem, args=[d_obj, k_box, c_val]))
-        rebox = g.add(g.arena.alloc(BoxInt, args=[u_int]))
+        sdi = g.add(StoreDictItem(args=[d_obj, k_box, c_val]))
+        rebox = g.add(BoxInt(args=[u_int]))
         b.ops = [ta.cast(Op, o) for o in (src, d_obj, u_int, c_val, k_ci, k_box, sdi, rebox)]
-        b.term = g.arena.alloc(Return, value=rebox, owned=True)
+        b.term = Return(value=rebox, owned=True)
 
         FoldConstants().run(g)
         # `StoreDictItem` unwrapped `k_box` to `ConstInt(7)`, AND `rebox` must stay `BoxInt` (not `Dup(src)`).

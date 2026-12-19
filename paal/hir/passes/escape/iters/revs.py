@@ -130,16 +130,16 @@ def _try_virtualize_reversed_iter(graph: Graph, order: list[Block], def_block: B
     cls = seq.type if seq.type in (list, tuple) else None
     insert_ops: list[Op] = []
     if cls is None:
-        insert_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(GuardListOrTuple, args=[seq], state=st_call))))
+        insert_ops.append(ta.cast(Op, graph.add(GuardListOrTuple(args=[seq], state=st_call))))
 
     if seq_ent.owned:
         seq_own: Value = seq
     else:
-        dup_op = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[seq], type=cls)))
+        dup_op = ta.cast(Op, graph.add(Dup(args=[seq], type=cls)))
         seq_own = dup_op
         insert_ops.append(dup_op)
 
-    vsi = ta.cast(Op, graph.add(graph.arena.alloc(VirtualSeqIter, kind=cls, reverse=True, args=[seq_own])))
+    vsi = ta.cast(Op, graph.add(VirtualSeqIter(kind=cls, reverse=True, args=[seq_own])))
     insert_ops.append(vsi)
 
     end_del = i_def + 1 + len(skip_ops)

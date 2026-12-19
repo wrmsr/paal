@@ -1,7 +1,6 @@
 import types
 import typing as ta
 
-from ...arena import Arena
 from ...bytecode.decoding import DecodedInstr
 from ...utils import dataclasses as dc
 from .values import Value
@@ -11,7 +10,7 @@ from .values import Value
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class StackEntry:
     """
     One operand-stack entry. `owned`: the entry holds a reference of its own, which whoever consumes the entry gives
@@ -28,7 +27,7 @@ class StackEntry:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class CalleeFrame:
     """
     The frame the body of a call spliced into its caller would have - it has none - on arriving at `instr`, an
@@ -93,25 +92,7 @@ class CalleeFrame:
         for e in self.stack:
             yield e.value
 
-    def replaced(self, repl: ta.Mapping[Value, Value], arena: Arena | None = None) -> CalleeFrame:
-        if arena is not None:
-            return arena.alloc(
-                CalleeFrame,
-                self.func,
-                self.instr,
-                tuple(repl.get(v, v) if v is not None else None for v in self.locals),
-                tuple(arena.alloc(StackEntry, repl.get(e.value, e.value), e.owned, e.local, e.dup) for e in self.stack),
-                self.resumed,
-                self.done,
-                self.window,
-                self.quiet,
-                self.parent.replaced(repl, arena) if self.parent is not None else None,
-                self.next_offset,
-                self.push_null,
-                repl.get(self.ctor_inst, self.ctor_inst) if self.ctor_inst is not None else None,
-                self.discard_result,
-            )
-
+    def replaced(self, repl: ta.Mapping[Value, Value]) -> CalleeFrame:
         return CalleeFrame(
             self.func,
             self.instr,
@@ -128,28 +109,7 @@ class CalleeFrame:
             self.discard_result,
         )
 
-    def replace_borrowed_dup(self, dup_val: Value, src_val: Value, arena: Arena | None = None) -> CalleeFrame:
-        if arena is not None:
-            return arena.alloc(
-                CalleeFrame,
-                self.func,
-                self.instr,
-                tuple(src_val if v is dup_val else v for v in self.locals),
-                tuple(
-                    arena.alloc(StackEntry, src_val, e.owned, e.local, e.dup) if e.value is dup_val else e
-                    for e in self.stack
-                ),
-                self.resumed,
-                self.done,
-                self.window,
-                self.quiet,
-                self.parent.replace_borrowed_dup(dup_val, src_val, arena) if self.parent is not None else None,
-                self.next_offset,
-                self.push_null,
-                self.ctor_inst,
-                self.discard_result,
-            )
-
+    def replace_borrowed_dup(self, dup_val: Value, src_val: Value) -> CalleeFrame:
         return CalleeFrame(
             self.func,
             self.instr,
@@ -171,7 +131,7 @@ class CalleeFrame:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class FrameState:
     """
     The frame as the interpreter would have it on arriving at `instr`: what is on the operand stack, bottom first.
@@ -212,20 +172,9 @@ class FrameState:
         if self.callee is not None:
             yield from self.callee.values()
 
-    def replaced(self, repl: ta.Mapping[Value, Value], arena: Arena | None = None) -> FrameState:
+    def replaced(self, repl: ta.Mapping[Value, Value]) -> FrameState:
         if not any(v in repl for v in self.values()):
             return self
-
-        if arena is not None:
-            return arena.alloc(
-                FrameState,
-                self.instr,
-                tuple(arena.alloc(StackEntry, repl.get(e.value, e.value), e.owned, e.local, e.dup) for e in self.stack),
-                tuple((i, repl.get(v, v)) for i, v in self.pending),
-                tuple((i, repl.get(v, v)) for i, v in self.live),
-                tuple(repl.get(v, v) for v in self.drops),
-                self.callee.replaced(repl, arena) if self.callee is not None else None,
-            )
 
         return FrameState(
             self.instr,
@@ -236,7 +185,7 @@ class FrameState:
             self.callee.replaced(repl) if self.callee is not None else None,
         )
 
-    def replace_borrowed_dup(self, dup_val: Value, src_val: Value, arena: Arena | None = None) -> FrameState:
+    def replace_borrowed_dup(self, dup_val: Value, src_val: Value) -> FrameState:
         """
         Rewrite a hot-path-eliminated `dup_val = Dup(src_val)`:
         - `stack`: if `owned=True`, mark `dup=True` so cold leave paths take a fresh ref via `sr_dup(src_val)`.
@@ -246,20 +195,6 @@ class FrameState:
 
         if not any(v is dup_val for v in self.values()):
             return self
-
-        if arena is not None:
-            return arena.alloc(
-                FrameState,
-                self.instr,
-                tuple(
-                    arena.alloc(StackEntry, src_val, e.owned, e.local, e.dup or e.owned) if e.value is dup_val else e
-                    for e in self.stack
-                ),
-                self.pending,
-                self.live,
-                tuple(v for v in self.drops if v is not dup_val),
-                self.callee.replace_borrowed_dup(dup_val, src_val, arena) if self.callee is not None else None,
-            )
 
         return FrameState(
             self.instr,

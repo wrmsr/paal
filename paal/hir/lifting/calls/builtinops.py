@@ -206,7 +206,7 @@ class BuiltinOpEmitters:
 
         state = lf.frame_state(instr)
         fval = lf.number_val(arg, at, state) if (is_num and at is None) else lf.float_of(arg, at, state)
-        res = lf.emit(lf.arena.alloc(FloatSqrt, args=[fval], state=state))
+        res = lf.emit(FloatSqrt(args=[fval], state=state))
         del st.stack[-3:]
         st.stack.append(Entry(res))
         if arg.owned and arg.value.rep is Rep.REF:
@@ -231,7 +231,7 @@ class BuiltinOpEmitters:
 
         state = lf.frame_state(instr)
         fval = lf.number_val(arg, at, state) if (is_num and at is None) else lf.float_of(arg, at, state)
-        res = lf.emit(lf.arena.alloc(FloatTrig, op=op_name, args=[fval], state=state))
+        res = lf.emit(FloatTrig(op=op_name, args=[fval], state=state))
         del st.stack[-3:]
         st.stack.append(Entry(res))
         if arg.owned and arg.value.rep is Rep.REF:
@@ -252,12 +252,12 @@ class BuiltinOpEmitters:
         if arg.value.rep is Rep.INT or (arg.value.rep is Rep.REF and at is int):
             state = lf.frame_state(instr)
             iv = lf.int_of(arg, state)
-            res = lf.emit(lf.arena.alloc(IntAbs, args=[iv], state=state))
+            res = lf.emit(IntAbs(args=[iv], state=state))
 
         elif arg.value.rep is Rep.FLOAT or (arg.value.rep is Rep.REF and at is float):
             state = lf.frame_state(instr)
             fv = lf.float_of(arg, at, state)
-            res = lf.emit(lf.arena.alloc(FloatAbs, args=[fv]))
+            res = lf.emit(FloatAbs(args=[fv]))
 
         else:
             return False
@@ -288,13 +288,13 @@ class BuiltinOpEmitters:
             state = lf.frame_state(instr)
             lv = lf.int_of(left, state)
             rv = lf.int_of(right, state)
-            res = lf.emit(lf.arena.alloc(IntBinary, op=kind, args=[lv, rv], state=state))
+            res = lf.emit(IntBinary(op=kind, args=[lv, rv], state=state))
 
         elif is_flt_l and is_flt_r:
             state = lf.frame_state(instr)
             lv = lf.float_of(left, lt, state)
             rv = lf.float_of(right, rt, state)
-            res = lf.emit(lf.arena.alloc(FloatBinary, op=kind, args=[lv, rv], state=state))
+            res = lf.emit(FloatBinary(op=kind, args=[lv, rv], state=state))
 
         else:
             return False
@@ -321,7 +321,7 @@ class BuiltinOpEmitters:
             return False
 
         state = lf.frame_state(instr)
-        res = lf.emit(lf.arena.alloc(Ord, args=[arg.value], state=state))
+        res = lf.emit(Ord(args=[arg.value], state=state))
         del st.stack[-3:]
         st.stack.append(Entry(res))
         if arg.owned:
@@ -369,8 +369,7 @@ class BuiltinOpEmitters:
         state = lf.frame_state(instr)
         if guard_callee is not None:
             lf.pin(guard_callee[1])
-            lf.emit(lf.arena.alloc(
-                GuardCFunction,
+            lf.emit(GuardCFunction(
                 args=[guard_callee[0].value],
                 func=guard_callee[1],
                 state=state,
@@ -379,7 +378,7 @@ class BuiltinOpEmitters:
         if lf.known_type(b_e.value) is not bytes:
             lf.guard_type(b_e.value, bytes, ver, state)
 
-        res = lf.emit(lf.arena.alloc(BytesToInt, big_endian=big_endian, args=[b_e.value], state=state))
+        res = lf.emit(BytesToInt(big_endian=big_endian, args=[b_e.value], state=state))
         n_in = nargs + 2
         popped = st.stack[len(st.stack) - n_in:]
         del st.stack[len(st.stack) - n_in:]
@@ -405,7 +404,7 @@ class BuiltinOpEmitters:
 
         state = lf.frame_state(instr)
         iv = lf.int_of(arg, state)
-        res = lf.emit(lf.arena.alloc(Chr, args=[iv], state=state))
+        res = lf.emit(Chr(args=[iv], state=state))
         del st.stack[-3:]
         st.stack.append(Entry(res, owned=True))
         if arg.owned and arg.value.rep is Rep.REF:
@@ -428,12 +427,12 @@ class BuiltinOpEmitters:
                 st.stack.append(arg)
                 return True
             if cls is float:
-                f = lf.emit(lf.arena.alloc(IntToFloat, args=[v]))
+                f = lf.emit(IntToFloat(args=[v]))
                 del st.stack[-3:]
                 st.stack.append(Entry(f))
                 return True
             if cls is str:
-                s = lf.emit(lf.arena.alloc(IntToStr, args=[v]))
+                s = lf.emit(IntToStr(args=[v]))
                 del st.stack[-3:]
                 st.stack.append(Entry(s, owned=True))
                 return True
@@ -445,7 +444,7 @@ class BuiltinOpEmitters:
                 st.stack.append(arg)
                 return True
             if cls is int:
-                iv = lf.emit(lf.arena.alloc(FloatToInt, args=[v], state=lf.frame_state(instr)))
+                iv = lf.emit(FloatToInt(args=[v], state=lf.frame_state(instr)))
                 del st.stack[-3:]
                 st.stack.append(Entry(iv))
                 return True
@@ -471,12 +470,12 @@ class BuiltinOpEmitters:
             if arg.owned:
                 st.stack.append(arg)
             else:
-                st.stack.append(Entry(lf.emit(lf.arena.alloc(Dup, args=[v], type=cls)), owned=True))
+                st.stack.append(Entry(lf.emit(Dup(args=[v], type=cls)), owned=True))
             return True
 
         if cls is float and seen_cls is int:
-            u = lf.emit(lf.arena.alloc(UnboxInt, args=[v], state=lf.frame_state(instr)))
-            f = lf.emit(lf.arena.alloc(IntToFloat, args=[u]))
+            u = lf.emit(UnboxInt(args=[v], state=lf.frame_state(instr)))
+            f = lf.emit(IntToFloat(args=[u]))
             del st.stack[-3:]
             st.stack.append(Entry(f))
             if arg.owned:
@@ -486,7 +485,7 @@ class BuiltinOpEmitters:
         if cls is int and seen_cls is float:
             state = lf.frame_state(instr)
             fv = lf.float_of(arg, float, state)
-            iv = lf.emit(lf.arena.alloc(FloatToInt, args=[fv], state=state))
+            iv = lf.emit(FloatToInt(args=[fv], state=state))
             del st.stack[-3:]
             st.stack.append(Entry(iv))
             if arg.owned:
@@ -499,7 +498,7 @@ class BuiltinOpEmitters:
                 if not ver:
                     return False
                 lf.guard_type(v, int, ver, lf.frame_state(instr))
-            s = lf.emit(lf.arena.alloc(IntToStr, args=[v]))
+            s = lf.emit(IntToStr(args=[v]))
             del st.stack[-3:]
             st.stack.append(Entry(s, owned=True))
             if arg.owned:
@@ -514,36 +513,35 @@ class BuiltinOpEmitters:
         x = st.stack[-1]
         if isinstance(x.value, VirtualTuple):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=bool(x.value.args), type=bool))))
+            st.stack.append(Entry(lf.emit(Const(obj=bool(x.value.args), type=bool))))
             return True
 
         if isinstance(x.value, VirtualEmptyDict):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=False, type=bool))))
+            st.stack.append(Entry(lf.emit(Const(obj=False, type=bool))))
             return True
 
         if x.value.rep is Rep.INT:
-            flag = lf.emit(lf.arena.alloc(
-                IntCompare,
+            flag = lf.emit(IntCompare(
                 cond='ne',
-                args=[x.value, lf.emit(lf.arena.alloc(ConstInt, value=0))],
+                args=[x.value, lf.emit(ConstInt(value=0))],
             ))
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(BoxBool, args=[flag]))))
+            st.stack.append(Entry(lf.emit(BoxBool(args=[flag]))))
             return True
 
         if x.value.rep is Rep.BOOL:
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(BoxBool, args=[x.value]))))
+            st.stack.append(Entry(lf.emit(BoxBool(args=[x.value]))))
             return True
 
         if x.value.rep is not Rep.REF or x.local is not None:
             return False
 
         if is_truthy_or_none(x.value):
-            flag = lf.emit(lf.arena.alloc(BoolNot, args=[lf.emit(lf.arena.alloc(IsNone, args=[x.value]))]))
+            flag = lf.emit(BoolNot(args=[lf.emit(IsNone(args=[x.value]))]))
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(BoxBool, args=[flag]))))
+            st.stack.append(Entry(lf.emit(BoxBool(args=[flag]))))
             if x.owned:
                 lf.release(instr, [x.value])
             return True
@@ -553,7 +551,7 @@ class BuiltinOpEmitters:
             cal = lf.profile.read(Callees, instr.offset)
             arg_cls = cal.arg0_cls if cal is not None else None
             if arg_cls is _NONE_TYPE:
-                lf.emit(lf.arena.alloc(GuardIs, args=[x.value], obj=None, state=lf.frame_state(instr)))
+                lf.emit(GuardIs(args=[x.value], obj=None, state=lf.frame_state(instr)))
                 cls = _NONE_TYPE
 
             elif arg_cls is bool or (arg_cls is not None and arg_cls in TRUTHS):
@@ -569,15 +567,15 @@ class BuiltinOpEmitters:
 
         if cls is _NONE_TYPE:
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=False, type=bool))))
+            st.stack.append(Entry(lf.emit(Const(obj=False, type=bool))))
             if x.owned:
                 lf.release(instr, [x.value])
             return True
 
         if cls in TRUTHS:
-            flag = lf.emit(lf.arena.alloc(Truth, kind=cls, args=[x.value]))
+            flag = lf.emit(Truth(kind=cls, args=[x.value]))
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(BoxBool, args=[flag]))))
+            st.stack.append(Entry(lf.emit(BoxBool(args=[flag]))))
             if x.owned:
                 lf.release(instr, [x.value])
             return True
@@ -596,8 +594,7 @@ class BuiltinOpEmitters:
         if isinstance(arg.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             arg = st.stack[-1] = lf.as_object(arg)
 
-        ref = lf.emit(lf.arena.alloc(
-            WeakrefNew,
+        ref = lf.emit(WeakrefNew(
             args=[arg.value],
             instr=instr,
             type=weakref.ReferenceType,
@@ -620,7 +617,7 @@ class BuiltinOpEmitters:
             return False
 
         lf.guard_type(ref.value, weakref.ref, version, lf.frame_state(instr))
-        got = lf.emit(lf.arena.alloc(WeakrefGet, args=[ref.value]))
+        got = lf.emit(WeakrefGet(args=[ref.value]))
         del st.stack[-2:]
         st.stack.append(Entry(got, owned=True))
         if ref.owned:
@@ -645,23 +642,23 @@ class BuiltinOpEmitters:
 
         if num_cls is not None:
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=num_cls, type=type))))
+            st.stack.append(Entry(lf.emit(Const(obj=num_cls, type=type))))
             if callee is not None and callee.owned:
-                lf.emit(lf.arena.alloc(Close, args=[callee.value]))
+                lf.emit(Close(args=[callee.value]))
             return True
 
         if isinstance(x.value, VirtualTuple):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=tuple, type=type))))
+            st.stack.append(Entry(lf.emit(Const(obj=tuple, type=type))))
             if callee is not None and callee.owned:
-                lf.emit(lf.arena.alloc(Close, args=[callee.value]))
+                lf.emit(Close(args=[callee.value]))
             return True
 
         if isinstance(x.value, VirtualEmptyDict):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=dict, type=type))))
+            st.stack.append(Entry(lf.emit(Const(obj=dict, type=type))))
             if callee is not None and callee.owned:
-                lf.emit(lf.arena.alloc(Close, args=[callee.value]))
+                lf.emit(Close(args=[callee.value]))
             return True
 
         known = lf.known_type(x.value)
@@ -672,18 +669,18 @@ class BuiltinOpEmitters:
         if known is not None:
             lf.pin(known)
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=known, type=type))))
+            st.stack.append(Entry(lf.emit(Const(obj=known, type=type))))
             if callee is not None and callee.owned:
-                lf.emit(lf.arena.alloc(Close, args=[callee.value]))
+                lf.emit(Close(args=[callee.value]))
             if x.owned:
                 lf.release(instr, [x.value])
             return True
 
-        found = lf.emit(lf.arena.alloc(TypeOf, args=[x.value]))
+        found = lf.emit(TypeOf(args=[x.value]))
         del st.stack[-3:]
         st.stack.append(Entry(found, owned=True))
         if callee is not None and callee.owned:
-            lf.emit(lf.arena.alloc(Close, args=[callee.value]))
+            lf.emit(Close(args=[callee.value]))
         if x.owned:
             lf.release(instr, [x.value])
         return True
@@ -695,15 +692,13 @@ class BuiltinOpEmitters:
         if not meta_ver or not abc_ver:
             return False
 
-        lf.emit(lf.arena.alloc(
-            GuardClassVersion,
-            args=[lf.emit(lf.arena.alloc(Const, obj=abc.ABCMeta))],
+        lf.emit(GuardClassVersion(
+            args=[lf.emit(Const(obj=abc.ABCMeta))],
             version=meta_ver,
             state=state,
         ))
-        lf.emit(lf.arena.alloc(
-            GuardClassVersion,
-            args=[lf.emit(lf.arena.alloc(Const, obj=origin))],
+        lf.emit(GuardClassVersion(
+            args=[lf.emit(Const(obj=origin))],
             version=abc_ver,
             state=state,
         ))
@@ -725,8 +720,7 @@ class BuiltinOpEmitters:
                     if self._guard_abc_types(ak[1], state):
                         sga_ver, val_off, valid_off = lay
                         lf.guard_type(asked, type(asked.obj), sga_ver, state)
-                        lf.emit(lf.arena.alloc(
-                            GuardFieldIs,
+                        lf.emit(GuardFieldIs(
                             args=[asked],
                             offset=val_off,
                             valid_offset=valid_off,
@@ -739,13 +733,13 @@ class BuiltinOpEmitters:
         if isinstance(asked, ReadGlobal):
             now = asked.globals.get(asked.global_name, asked.builtins.get(asked.global_name))
             if _plain_classes(now):
-                lf.emit(lf.arena.alloc(GuardIs, args=[asked], obj=now, state=state))
+                lf.emit(GuardIs(args=[asked], obj=now, state=state))
                 lf.pin(now)
                 return True, False, _exact_plain_types(now)
 
             if (ak := _abc_or_sga_kind(now)) is not None:
                 if ak[0] == 'abc' and _rt.type_version(abc.ABCMeta) and _rt.type_version(ak[1]):
-                    lf.emit(lf.arena.alloc(GuardIs, args=[asked], obj=now, state=state))
+                    lf.emit(GuardIs(args=[asked], obj=now, state=state))
                     lf.pin(now)
                     self._guard_abc_types(ak[1], state)
                     return False, True, ()
@@ -757,12 +751,11 @@ class BuiltinOpEmitters:
                     _rt.type_version(ak[1])
                 ):
                     sga_ver, val_off, valid_off = lay
-                    lf.emit(lf.arena.alloc(GuardIs, args=[asked], obj=now, state=state))
+                    lf.emit(GuardIs(args=[asked], obj=now, state=state))
                     lf.pin(now)
                     self._guard_abc_types(ak[1], state)
                     lf.guard_type(asked, type(now), sga_ver, state)
-                    lf.emit(lf.arena.alloc(
-                        GuardFieldIs,
+                    lf.emit(GuardFieldIs(
                         args=[asked],
                         offset=val_off,
                         valid_offset=valid_off,
@@ -811,7 +804,7 @@ class BuiltinOpEmitters:
                 if plain_target:
                     ans = issubclass(obj_t, target_cls)
                     if ans or obj_t in IMMUTABLE_TYPES:
-                        answer = lf.emit(lf.arena.alloc(ConstBool, value=ans))
+                        answer = lf.emit(ConstBool(value=ans))
                         del st.stack[-4:]
                         st.stack.append(Entry(answer))
                         lf.release(
@@ -827,8 +820,7 @@ class BuiltinOpEmitters:
             obj, cls = st.stack[-2], st.stack[-1]
             state = lf.frame_state(instr)
             cached, abc_cached, exact_types = self._kept(cls.value, state)
-            answer = lf.emit(lf.arena.alloc(
-                IsInstanceKnown,
+            answer = lf.emit(IsInstanceKnown(
                 args=[obj.value, cls.value],
                 cached=cached,
                 abc_cached=abc_cached,
@@ -847,8 +839,7 @@ class BuiltinOpEmitters:
         obj, cls = st.stack[-2], st.stack[-1]
         state = lf.frame_state(instr)
         cached, abc_cached, exact_types = self._kept(cls.value, state)
-        answer = lf.emit(lf.arena.alloc(
-            IsInstance,
+        answer = lf.emit(IsInstance(
             args=[obj.value, cls.value],
             instr=instr,
             cached=cached,
@@ -877,7 +868,7 @@ class BuiltinOpEmitters:
         if lf.inline is not None:
             derived, cls = st.stack[-2], st.stack[-1]
             state = lf.frame_state(instr)
-            answer = lf.emit(lf.arena.alloc(IsSubclassKnown, args=[derived.value, cls.value], state=state))
+            answer = lf.emit(IsSubclassKnown(args=[derived.value, cls.value], state=state))
             del st.stack[-4:]
             st.stack.append(Entry(answer))
             lf.release(instr, [e.value for e in (derived, cls) if e.owned])
@@ -889,7 +880,7 @@ class BuiltinOpEmitters:
         lf.call_out()
         derived, cls = st.stack[-2], st.stack[-1]
         state = lf.frame_state(instr)
-        answer = lf.emit(lf.arena.alloc(IsSubclass, args=[derived.value, cls.value], instr=instr, state=state))
+        answer = lf.emit(IsSubclass(args=[derived.value, cls.value], instr=instr, state=state))
         del st.stack[-4:]
         st.stack.append(Entry(answer))
         lf.release(instr, [e.value for e in (derived, cls) if e.owned])
@@ -907,7 +898,7 @@ class BuiltinOpEmitters:
             return False
 
         st = lf.state
-        tok = lf.emit(lf.arena.alloc(AbcToken, addr=counter_addr, state=lf.frame_state(instr)))
+        tok = lf.emit(AbcToken(addr=counter_addr, state=lf.frame_state(instr)))
         del st.stack[-2:]
         st.stack.append(Entry(tok))
         return True
@@ -926,7 +917,7 @@ class BuiltinOpEmitters:
                 lf.profile.called_class(instr.offset) is type
             ):
                 held_t = st.stack[-3]
-                lf.emit(lf.arena.alloc(GuardIs, args=[callee], obj=type, state=lf.frame_state(instr)))
+                lf.emit(GuardIs(args=[callee], obj=type, state=lf.frame_state(instr)))
                 return self.type_of(instr, held_t)
             return False
 
@@ -967,7 +958,7 @@ class BuiltinOpEmitters:
                 return self._containers.object_delattr(instr, guard_callee=(held, object.__delattr__))
 
         if nargs == 1 and lf.profile.called_class(instr.offset) is type:
-            lf.emit(lf.arena.alloc(GuardIs, args=[callee], obj=type, state=lf.frame_state(instr)))
+            lf.emit(GuardIs(args=[callee], obj=type, state=lf.frame_state(instr)))
             return self.type_of(instr, held)
 
         return False

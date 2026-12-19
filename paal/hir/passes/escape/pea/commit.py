@@ -85,28 +85,27 @@ def _clone_prefix_op(graph: Graph, op: Op, repl: ta.Mapping[Value, Value]) -> Op
     """Clone a simple prefix op (`LoadLocal`, `Const`, `Null`, `SwapLocal`, `StoreLocal`, `Close`, `Release`)."""
 
     new_args = [repl.get(a, a) for a in op.args]
-    new_state = op.state.replaced(repl, graph.arena) if op.state is not None else None
+    new_state = op.state.replaced(repl) if op.state is not None else None
     if isinstance(op, LoadLocal):
-        return ta.cast(Op, graph.add(graph.arena.alloc(LoadLocal, index=op.index, type=op.type)))
+        return ta.cast(Op, graph.add(LoadLocal(index=op.index, type=op.type)))
 
     if isinstance(op, Const):
-        return ta.cast(Op, graph.add(graph.arena.alloc(Const, obj=op.obj, type=op.type)))
+        return ta.cast(Op, graph.add(Const(obj=op.obj, type=op.type)))
 
     if isinstance(op, Null):
-        return ta.cast(Op, graph.add(graph.arena.alloc(Null)))
+        return ta.cast(Op, graph.add(Null()))
 
     if isinstance(op, SwapLocal):
-        return ta.cast(Op, graph.add(graph.arena.alloc(SwapLocal, index=op.index, args=new_args, type=op.type)))
+        return ta.cast(Op, graph.add(SwapLocal(index=op.index, args=new_args, type=op.type)))
 
     if isinstance(op, StoreLocal):
-        return ta.cast(Op, graph.add(graph.arena.alloc(StoreLocal, index=op.index, args=new_args)))
+        return ta.cast(Op, graph.add(StoreLocal(index=op.index, args=new_args)))
 
     if isinstance(op, Close):
-        return ta.cast(Op, graph.add(graph.arena.alloc(Close, args=new_args)))
+        return ta.cast(Op, graph.add(Close(args=new_args)))
 
     if isinstance(op, Release):
-        return ta.cast(Op, graph.add(graph.arena.alloc(
-            Release,
+        return ta.cast(Op, graph.add(Release(
             args=new_args,
             at=op.at,
             state=new_state,
@@ -216,22 +215,22 @@ class _Committer:
             return v
 
         if isinstance(v, ConstBool):
-            op = ta.cast(Op, self._g.add(self._g.arena.alloc(ConstBool, value=v.value)))
+            op = ta.cast(Op, self._g.add(ConstBool(value=v.value)))
             blk_ops.append(op)
             return op
 
         if isinstance(v, ConstInt):
-            op = ta.cast(Op, self._g.add(self._g.arena.alloc(ConstInt, value=v.value)))
+            op = ta.cast(Op, self._g.add(ConstInt(value=v.value)))
             blk_ops.append(op)
             return op
 
         if isinstance(v, ConstFloat):
-            op = ta.cast(Op, self._g.add(self._g.arena.alloc(ConstFloat, obj=v.obj)))
+            op = ta.cast(Op, self._g.add(ConstFloat(obj=v.obj)))
             blk_ops.append(op)
             return op
 
         if isinstance(v, Const):
-            op = ta.cast(Op, self._g.add(self._g.arena.alloc(Const, obj=v.obj, type=v.type)))
+            op = ta.cast(Op, self._g.add(Const(obj=v.obj, type=v.type)))
             blk_ops.append(op)
             return op
 
@@ -254,40 +253,40 @@ class _Committer:
             if target_rep is Rep.REF and need_owned:
                 # Owned `Rep.REF` Phi requires 1 independent owned ref from EVERY incoming edge (including
                 # unmodified params and Consts) so `_close_owned_captures` is unconditionally balanced!
-                d = ta.cast(Op, self._g.add(self._g.arena.alloc(Dup, args=[v], type=v.type)))
+                d = ta.cast(Op, self._g.add(Dup(args=[v], type=v.type)))
                 blk_ops.append(d)
                 return d
             return v
 
         if isinstance(v, Const):
             if target_rep is Rep.INT and type(v.obj) is int:
-                ci = ta.cast(Op, self._g.add(self._g.arena.alloc(ConstInt, value=v.obj)))
+                ci = ta.cast(Op, self._g.add(ConstInt(value=v.obj)))
                 blk_ops.append(ci)
                 return ci
 
             if target_rep is Rep.FLOAT and type(v.obj) is float:
-                cf = ta.cast(Op, self._g.add(self._g.arena.alloc(ConstFloat, obj=v.obj)))
+                cf = ta.cast(Op, self._g.add(ConstFloat(obj=v.obj)))
                 blk_ops.append(cf)
                 return cf
 
             if target_rep is Rep.BOOL and type(v.obj) is bool:
-                cb = ta.cast(Op, self._g.add(self._g.arena.alloc(ConstBool, value=v.obj)))
+                cb = ta.cast(Op, self._g.add(ConstBool(value=v.obj)))
                 blk_ops.append(cb)
                 return cb
 
         if target_rep is Rep.REF:
             if v.rep is Rep.INT:
-                bx = ta.cast(Op, self._g.add(self._g.arena.alloc(BoxInt, args=[v], type=int)))
+                bx = ta.cast(Op, self._g.add(BoxInt(args=[v], type=int)))
                 blk_ops.append(bx)
                 return bx
 
             if v.rep is Rep.FLOAT:
-                bx = ta.cast(Op, self._g.add(self._g.arena.alloc(BoxFloat, args=[v], type=float)))
+                bx = ta.cast(Op, self._g.add(BoxFloat(args=[v], type=float)))
                 blk_ops.append(bx)
                 return bx
 
             if v.rep is Rep.BOOL:
-                bx = ta.cast(Op, self._g.add(self._g.arena.alloc(BoxBool, args=[v], type=bool)))
+                bx = ta.cast(Op, self._g.add(BoxBool(args=[v], type=bool)))
                 blk_ops.append(bx)
                 return bx
 
@@ -396,7 +395,7 @@ class _Committer:
             if sp.block not in edge_remaps:
                 edge_remaps[sp.block] = ensure_no_critical_preds(g, sp.block)
 
-            phi = ta.cast(Phi, g.add(g.arena.alloc(Phi, incoming=[], rep=sp.rep, type=sp.type)))
+            phi = ta.cast(Phi, g.add(Phi(incoming=[], rep=sp.rep, type=sp.type)))
             sp.resolved = phi
             sp.block.phis.append(phi)
             self._repl[sp.placeholder] = phi
@@ -428,7 +427,7 @@ class _Committer:
                         pi = b.preds.index(actual_p)
                         rv = self._resolve(new_v)
                         if need_dup and rv.rep is Rep.REF and not isinstance(rv, (Const, Null, BoxBool)):
-                            dup_p = ta.cast(Op, g.add(g.arena.alloc(Dup, args=[rv], type=rv.type)))
+                            dup_p = ta.cast(Op, g.add(Dup(args=[rv], type=rv.type)))
                             actual_p.ops.append(dup_p)
                             rv = dup_p
                         ir_phi.incoming[pi] = rv
@@ -577,7 +576,7 @@ class _Committer:
                             if not (isinstance(rv, Op) and rv in self._active_alloc_ops):
                                 self._owned_captures.add(rv)
                         else:
-                            dup_c = ta.cast(Op, g.add(g.arena.alloc(Dup, args=[rv], type=rv.type)))
+                            dup_c = ta.cast(Op, g.add(Dup(args=[rv], type=rv.type)))
                             new_ops.append(dup_c)
                             self._repl[cap_ph] = dup_c
                             self._owned_captures.add(dup_c)
@@ -699,25 +698,24 @@ class _Committer:
             cut_op = p_cold.ops[cut.cut_idx]
             cut_state = check.not_none(cut_op.state)
             p_cold.ops = p_cold.ops[:cut.cut_idx]
-            p_cold.term = g.arena.alloc(Leave, state=cut_state)
+            p_cold.term = Leave(state=cut_state)
 
         elif cut.mode == 'is_none_branch':
             b_none, cold_v = cut.extra
             rel_nn = check.isinstance(cut.leave_op, Release)
             rel_st = check.not_none(rel_nn.state)
-            is_n = ta.cast(Op, g.add(g.arena.alloc(IsNone, args=[cold_v])))
+            is_n = ta.cast(Op, g.add(IsNone(args=[cold_v])))
             p_cold.ops.append(is_n)
             b_cold_nn = g.new_block(note='cold_not_none')
-            b_cold_nn.ops.append(ta.cast(Op, g.add(g.arena.alloc(
-                Release,
+            b_cold_nn.ops.append(ta.cast(Op, g.add(Release(
                 args=[cold_v],
                 at=rel_nn.at,
                 state=rel_st,
                 quiet=rel_nn.quiet,
                 observed=rel_nn.observed,
             ))))
-            b_cold_nn.term = g.arena.alloc(Leave, state=rel_st)
-            p_cold.term = g.arena.alloc(Branch, cond=is_n, then=b_none, orelse=b_cold_nn)
+            b_cold_nn.term = Leave(state=rel_st)
+            p_cold.term = Branch(cond=is_n, then=b_none, orelse=b_cold_nn)
             b_none.preds.append(p_cold)
             b_cold_nn.preds.append(p_cold)
 
@@ -730,8 +728,8 @@ class _Committer:
                 cold_repl[pop] = cloned
             leave_op = check.not_none(cut.leave_op)
             leave_op_state = check.not_none(leave_op.state)
-            leave_st = leave_op_state.replaced(cold_repl, g.arena)
-            p_cold.term = g.arena.alloc(Leave, state=leave_st)
+            leave_st = leave_op_state.replaced(cold_repl)
+            p_cold.term = Leave(state=leave_st)
 
         # Detach `p_cold` from `b_join.preds`: if only 1 pred remains, collapse all Phis on `b_join`;
         # otherwise (3+ pred join such as nullable inline!) pop `cold_idx` from every Phi cleanly!
@@ -784,7 +782,7 @@ class _Committer:
         for _, oval, _quiet in extra_releases:
             rv = self._resolve(oval)
             if not self._is_always_alive_ref(rv):
-                out_ops.append(ta.cast(Op, g.add(g.arena.alloc(Close, args=[rv]))))
+                out_ops.append(ta.cast(Op, g.add(Close(args=[rv]))))
 
         fctx = FoldApplyCtx(self, cur_blk, out_ops, op, snap, deleted_ops, blk_vr_cache)
         ffn = self._fold_table.get(fo.kind) or self._fold_fallback

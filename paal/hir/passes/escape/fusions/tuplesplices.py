@@ -137,7 +137,7 @@ class TupleRebuildFusion(FusionRule):
             rel.args.append(src)
 
         extra_closes = [
-            ta.cast(Op, ctx.graph.add(ctx.graph.arena.alloc(Close, args=[a])))
+            ta.cast(Op, ctx.graph.add(Close(args=[a])))
             for a, own in zip(op.args, op.owned)
             if own
         ]
@@ -243,7 +243,7 @@ def _commit_tuple_splice(
     sp_kinds = tuple(pk for pk, _ in plan.parts)
     sp_args = [v for _, vs in plan.parts for v in vs]
     sp_state = rewound_state(base_state, plan.live_inner_owned)
-    sp = ta.cast(Op, graph.add(graph.arena.alloc(TupleSplice, kinds=sp_kinds, args=sp_args, state=sp_state)))
+    sp = ta.cast(Op, graph.add(TupleSplice(kinds=sp_kinds, args=sp_args, state=sp_state)))
 
     kept_ops: list[Op] = []
     for ko, snap in plan.kept_plan:
@@ -253,15 +253,14 @@ def _commit_tuple_splice(
 
     after_ops: list[Op] = []
     for a in (*extra_closes, *plan.defer_close):
-        after_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[a]))))
+        after_ops.append(ta.cast(Op, graph.add(Close(args=[a]))))
     if plan.defer_release:
         pr = check.not_none(post_rel_op)
-        after_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(
-            Release,
+        after_ops.append(ta.cast(Op, graph.add(Release(
             args=list(plan.defer_release),
             at=pr.at,
             quiet=True,
-            state=check.not_none(pr.state).replaced({old_result: sp}, graph.arena),
+            state=check.not_none(pr.state).replaced({old_result: sp}),
         ))))
 
     kill_post_idxs: set[int] = set()

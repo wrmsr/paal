@@ -120,10 +120,10 @@ def _try_virtualize_const_range_iter(graph: Graph, order: list[Block], def_block
     if body_loads is None:
         return False
 
-    c_start = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=r.start)))
-    c_stop = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=r.stop)))
-    c_step = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=r.step)))
-    vri = ta.cast(Op, graph.add(graph.arena.alloc(VirtualRangeIter, args=[c_start, c_stop, c_step], state=None)))
+    c_start = ta.cast(Op, graph.add(ConstInt(value=r.start)))
+    c_stop = ta.cast(Op, graph.add(ConstInt(value=r.stop)))
+    c_step = ta.cast(Op, graph.add(ConstInt(value=r.step)))
+    vri = ta.cast(Op, graph.add(VirtualRangeIter(args=[c_start, c_stop, c_step], state=None)))
     def_block.ops[i_gi:i_gi + 1] = [c_start, c_stop, c_step, vri]
 
     delete_kill_locs(scan.kill_locs)
@@ -241,26 +241,26 @@ def _try_virtualize_range_iter(
 
     def _unbox_arg(v: Value) -> Value:
         if isinstance(v, Const) and type(v.obj) is int and -COMPACT_INT_LIMIT < v.obj < COMPACT_INT_LIMIT:
-            ci = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=v.obj)))
+            ci = ta.cast(Op, graph.add(ConstInt(value=v.obj)))
             insert_ops.append(ci)
             return ci
-        u = ta.cast(Op, graph.add(graph.arena.alloc(UnboxInt, args=[v], state=st_call)))
+        u = ta.cast(Op, graph.add(UnboxInt(args=[v], state=st_call)))
         insert_ops.append(u)
         return u
 
     raw_args = call_op.args[2:]
     if nargs == 1:
-        c0 = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=0)))
+        c0 = ta.cast(Op, graph.add(ConstInt(value=0)))
         insert_ops.append(c0)
         start_v: Value = c0
         stop_v: Value = _unbox_arg(raw_args[0])
-        c1 = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=1)))
+        c1 = ta.cast(Op, graph.add(ConstInt(value=1)))
         insert_ops.append(c1)
         step_v: Value = c1
     elif nargs == 2:
         start_v = _unbox_arg(raw_args[0])
         stop_v = _unbox_arg(raw_args[1])
-        c1 = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=1)))
+        c1 = ta.cast(Op, graph.add(ConstInt(value=1)))
         insert_ops.append(c1)
         step_v = c1
     else:
@@ -269,8 +269,7 @@ def _try_virtualize_range_iter(
         step_v = _unbox_arg(raw_args[2])
 
     const_nonzero_step = isinstance(step_v, ConstInt) and step_v.value != 0
-    vri = ta.cast(Op, graph.add(graph.arena.alloc(
-        VirtualRangeIter,
+    vri = ta.cast(Op, graph.add(VirtualRangeIter(
         args=[start_v, stop_v, step_v],
         state=None if const_nonzero_step else st_call,
     )))
@@ -279,7 +278,7 @@ def _try_virtualize_range_iter(
         insert_ops.append(null_op)
     for ent in arg_ents:
         if ent.owned and not (isinstance(ent.value, Const) and is_immortal(ent.value.obj)):
-            insert_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[ent.value]))))
+            insert_ops.append(ta.cast(Op, graph.add(Close(args=[ent.value]))))
 
     def_block.ops[i_def:end_del] = insert_ops
     delete_kill_locs(scan.kill_locs)

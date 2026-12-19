@@ -192,7 +192,7 @@ def lift_body_instr(
             ctx.loop_callouts,
             ctx.monomorphized,
         ) = held
-        cur.term = lf.arena.alloc(Leave, state=lf.frame_state(instr))
+        cur.term = Leave(state=lf.frame_state(instr))
         return False
 
     return True
@@ -296,9 +296,9 @@ def body_number_of(lf: LiftContext, index: int, rep: Rep, arrival: BodyArrival, 
             type(cur.obj) is int and
             -COMPACT_LIMIT < cur.obj < COMPACT_LIMIT
         ):
-            twin = lf.emit_at(lf.arena.alloc(ConstInt, value=cur.obj), block=blk)
+            twin = lf.emit_at(ConstInt(value=cur.obj), block=blk)
         elif rep is Rep.FLOAT and isinstance(cur, Const) and type(cur.obj) is float:
-            twin = lf.emit_at(lf.arena.alloc(ConstFloat, obj=cur.obj), block=blk)
+            twin = lf.emit_at(ConstFloat(obj=cur.obj), block=blk)
         else:
             unbox = UnboxInt if rep is Rep.INT else UnboxFloat
             twin = lf.emit_at(unbox(args=[cur], state=lf.frame_state_at(first, st)), block=blk)
@@ -308,7 +308,7 @@ def body_number_of(lf: LiftContext, index: int, rep: Rep, arrival: BodyArrival, 
     if index in ctx.owned_locals:
         if any(e.value is cur and not e.owned for e in st.stack):
             raise NotInlinedError('borrowed numeric local on stack')
-        lf.emit_at(lf.arena.alloc(Close, args=[cur]), block=blk)
+        lf.emit_at(Close(args=[cur]), block=blk)
         ctx.owned_locals.discard(index)
 
     return twin
@@ -492,7 +492,7 @@ class _CfgSplicer:
                     val = (
                         arrival.ctx.deferred[j]
                         if j < len(arrival.ctx.deferred) else
-                        lf.emit_at(lf.arena.alloc(Null), block=arrival.block)
+                        lf.emit_at(Null(), block=arrival.block)
                     )
                     dphi.incoming.append(val)
 
@@ -502,7 +502,7 @@ class _CfgSplicer:
                     rep = check.not_none(local_phi.rep)
                     local_phi.incoming.append(body_number_of(lf, index, rep, arrival, first_instr))
                 elif cur is UNBOUND:
-                    local_phi.incoming.append(lf.emit_at(lf.arena.alloc(Null), block=arrival.block))
+                    local_phi.incoming.append(lf.emit_at(Null(), block=arrival.block))
                 elif index in arrival.ctx.owned_locals:
                     local_phi.incoming.append(ta.cast(Value, cur))
                 else:
@@ -536,7 +536,7 @@ class _CfgSplicer:
             edge = self._lf.graph.new_block('edge')
             edge.preds = [source]
             edge.loop = source.loop
-            edge.term = self._lf.arena.alloc(Jump, target=target)
+            edge.term = Jump(target=target)
         else:
             edge = source
 
@@ -547,7 +547,7 @@ class _CfgSplicer:
         return edge if two_way else target
 
     def _phi_of(self, target: Block, rep: Rep) -> Phi:
-        phi = ta.cast(Phi, self._lf.graph.add(self._lf.arena.alloc(Phi, rep=rep)))
+        phi = ta.cast(Phi, self._lf.graph.add(Phi(rep=rep)))
         target.phis.append(phi)
         return phi
 
@@ -830,24 +830,21 @@ class _CfgSplicer:
         body_edge_blk = lf.graph.new_block('for body')
         body_edge_blk.preds = [source]
         body_edge_blk.loop = source.loop
-        item_v_f = lf.emit_at(lf.arena.alloc(IterItem, type=elem_cls), block=body_edge_blk)
+        item_v_f = lf.emit_at(IterItem(type=elem_cls), block=body_edge_blk)
         body_state.stack.append(Entry(item_v_f, owned=True))
         if elem_cls is not None and (ever_f := _rt.type_version(elem_cls)):
             body_state.types[item_v_f] = TypeFact(elem_cls, ever_f)
-        body_edge_blk.term = lf.arena.alloc(
-            Jump,
+        body_edge_blk.term = Jump(
             target=self._edge(body_edge_blk, body_label, body_state, ctx, two_way=False),
         )
 
         exh_edge_blk = lf.graph.new_block('for exhausted')
         exh_edge_blk.preds = [source]
         exh_edge_blk.loop = self._start.loop or (exhausted_label in self._in_loop_blocks)
-        exh_edge_blk.term = lf.arena.alloc(
-            Jump,
+        exh_edge_blk.term = Jump(
             target=self._edge(exh_edge_blk, exhausted_label, st.copy(), ctx, two_way=False),
         )
-        source.term = lf.arena.alloc(
-            ForIter,
+        source.term = ForIter(
             instr=last,
             state=state,
             exhausted=exh_edge_blk,
@@ -889,9 +886,9 @@ class _CfgSplicer:
             if top.value.rep is Rep.BOOL:
                 cond: Value = top.value
             elif isinstance(top.value, Const) and type(top.value.obj) is bool:
-                cond = lf.emit_at(lf.arena.alloc(ConstBool, value=top.value.obj))
+                cond = lf.emit_at(ConstBool(value=top.value.obj))
             else:
-                cond = lf.emit_at(lf.arena.alloc(IsTrue, args=[top.value]))
+                cond = lf.emit_at(IsTrue(args=[top.value]))
             return _BranchCond(cond, ways, given_up, close_on_hot, cold_way, pre_state)
 
         if (
@@ -909,24 +906,24 @@ class _CfgSplicer:
 
             st.stack.pop()
             if isinstance(top.value, Const):
-                cond = lf.emit_at(lf.arena.alloc(ConstBool, value=top.value.obj is None))
+                cond = lf.emit_at(ConstBool(value=top.value.obj is None))
             elif isinstance(top.value, (VirtualTuple, VirtualEmptyDict)):
-                cond = lf.emit_at(lf.arena.alloc(ConstBool, value=False))
+                cond = lf.emit_at(ConstBool(value=False))
             else:
-                cond = lf.emit_at(lf.arena.alloc(IsNone, args=[top.value]))
+                cond = lf.emit_at(IsNone(args=[top.value]))
 
             if top.owned:
                 if lf.type_of(top) in NO_FINALIZER:
                     if cold_way is not None:
                         close_on_hot = top.value
                     else:
-                        lf.emit_at(lf.arena.alloc(Close, args=[top.value]))
+                        lf.emit_at(Close(args=[top.value]))
                 else:
                     given_up = top.value
             return _BranchCond(cond, ways, given_up, close_on_hot, cold_way, pre_state)
 
         if resumable:
-            lf.cur.term = lf.arena.alloc(Leave, state=lf.frame_state(last))
+            lf.cur.term = Leave(state=lf.frame_state(last))
             return None
 
         raise NotInlinedError(name)
@@ -952,8 +949,7 @@ class _CfgSplicer:
             chosen = ways[way_i]
             if given_up is not None and way_i == 1:
                 lf.release_at(last, [given_up], then=self._by_label[chosen].instrs[0])
-            source.term = lf.arena.alloc(
-                Jump,
+            source.term = Jump(
                 target=self._edge(source, chosen, lf.state, ctx, two_way=False),
             )
             return
@@ -976,7 +972,7 @@ class _CfgSplicer:
                 cold_blk = lf.graph.new_block('cold branch')
                 cold_blk.preds = [source]
                 cold_blk.loop = source.loop
-                cold_blk.term = lf.arena.alloc(Leave, state=pre_state)
+                cold_blk.term = Leave(state=pre_state)
                 targets.append(cold_blk)
 
             elif given_up is not None and way_i == 1:
@@ -989,8 +985,7 @@ class _CfgSplicer:
                 lf.cur, lf.state, lf.inline = edge, edge_st, edge_ctx
                 try:
                     lf.release_at(last, [given_up], then=self._by_label[label].instrs[0])
-                    lf.cur.term = lf.arena.alloc(
-                        Jump,
+                    lf.cur.term = Jump(
                         target=self._edge(lf.cur, label, lf.state, edge_ctx, two_way=False),
                     )
                 finally:
@@ -1001,9 +996,8 @@ class _CfgSplicer:
                 edge = lf.graph.new_block('edge')
                 edge.preds = [source]
                 edge.loop = source.loop
-                lf.emit_at(lf.arena.alloc(Close, args=[close_on_hot]), block=edge)
-                edge.term = lf.arena.alloc(
-                    Jump,
+                lf.emit_at(Close(args=[close_on_hot]), block=edge)
+                edge.term = Jump(
                     target=self._edge(edge, label, st, ctx, two_way=False),
                 )
                 targets.append(edge)
@@ -1011,7 +1005,7 @@ class _CfgSplicer:
             else:
                 targets.append(self._edge(source, label, st, ctx, two_way=True))
 
-        source.term = lf.arena.alloc(Branch, cond=cond, then=targets[0], orelse=targets[1])
+        source.term = Branch(cond=cond, then=targets[0], orelse=targets[1])
 
     def _step_terminator(
             self,
@@ -1035,15 +1029,13 @@ class _CfgSplicer:
             self._note_ctx(ctx)
             if block_live:
                 self._live_blocks.add(block.successors[0])
-            lf.cur.term = lf.arena.alloc(
-                Jump,
+            lf.cur.term = Jump(
                 target=self._edge(lf.cur, block.successors[0], lf.state, ctx, two_way=False),
             )
 
         elif control == 'jump':
             if last.opinfo.name == 'JUMP_BACKWARD':
-                lf.emit_at(lf.arena.alloc(
-                    BackEdge,
+                lf.emit_at(BackEdge(
                     instr=last,
                     state=lf.frame_state(last, next_instr=last),
                 ))
@@ -1051,8 +1043,7 @@ class _CfgSplicer:
                 ctx.ran_python = True
             if block_live:
                 self._live_blocks.add(block.successors[0])
-            lf.cur.term = lf.arena.alloc(
-                Jump,
+            lf.cur.term = Jump(
                 target=self._edge(lf.cur, block.successors[0], st, ctx, two_way=False),
             )
 
@@ -1065,14 +1056,13 @@ class _CfgSplicer:
         else:
             if not resumable:
                 raise NotInlinedError(last.opinfo.name)
-            lf.cur.term = lf.arena.alloc(Leave, state=lf.frame_state(last))
+            lf.cur.term = Leave(state=lf.frame_state(last))
 
     def run(self) -> tuple[int, bool]:
         lf = self._lf
         init_ctx = check.not_none(lf.inline)
         if self._entry_looped:
-            self._start.term = lf.arena.alloc(
-                Jump,
+            self._start.term = Jump(
                 target=self._edge(self._start, self._entry_label, lf.state, init_ctx, two_way=False),
             )
         else:
@@ -1094,7 +1084,7 @@ class _CfgSplicer:
                 raise NotInlinedError('body stack depth mismatch')
 
             if only_raises(self._by_label, block):
-                lf.cur.term = lf.arena.alloc(Leave, state=lf.frame_state(block.instrs[0]))
+                lf.cur.term = Leave(state=lf.frame_state(block.instrs[0]))
                 if self._only_raises_blks is not None:
                     self._only_raises_blks.add(lf.cur)
                 continue

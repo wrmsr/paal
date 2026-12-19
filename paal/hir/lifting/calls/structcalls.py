@@ -197,7 +197,7 @@ class StructCallRules:
         if v.rep is Rep.INT:
             return v
         if v.rep is Rep.BOOL:
-            return self._l.emit(self._l.arena.alloc(BoolToInt, args=[v]))
+            return self._l.emit(BoolToInt(args=[v]))
         return self._l.int_of(e, state)
 
     def _prep_field(self, e: Entry, fkind: str, state: FrameState) -> Value:
@@ -210,9 +210,9 @@ class StructCallRules:
             if v.rep is Rep.INT:
                 return v
             if v.rep is Rep.BOOL:
-                return lf.emit(lf.arena.alloc(BoolToInt, args=[v]))
+                return lf.emit(BoolToInt(args=[v]))
             if isinstance(v, Const) and is_s59_int(v.obj):
-                return lf.emit(lf.arena.alloc(ConstInt, value=v.obj))
+                return lf.emit(ConstInt(value=v.obj))
             # Keep wide/unknown REF int as Rep.REF so full 64-bit values never deopt on 59-bit UnboxInt.
             return v
 
@@ -220,11 +220,11 @@ class StructCallRules:
             if v.rep is Rep.FLOAT:
                 return v
             if v.rep is Rep.INT:
-                return lf.emit(lf.arena.alloc(IntToFloat, args=[v], exact=False))
+                return lf.emit(IntToFloat(args=[v], exact=False))
             if isinstance(v, Const) and type(v.obj) is int:
                 fobj = float(v.obj)
                 lf.pin(fobj)
-                return lf.emit(lf.arena.alloc(ConstFloat, obj=fobj))
+                return lf.emit(ConstFloat(obj=fobj))
             kt = lf.known_type(v)
             return lf.number_val(e, kt if kt in (float, int) else None, state)
 
@@ -232,12 +232,12 @@ class StructCallRules:
         if v.rep is Rep.BOOL:
             return v
         if v.rep is Rep.INT:
-            return lf.emit(lf.arena.alloc(
-                IntCompare, cond='ne', args=[v, lf.emit(lf.arena.alloc(ConstInt, value=0))],
+            return lf.emit(IntCompare(
+                cond='ne', args=[v, lf.emit(ConstInt(value=0))],
             ))
         if isinstance(v, Const) and type(v.obj) is bool:
-            return lf.emit(lf.arena.alloc(ConstBool, value=v.obj))
-        return lf.emit(lf.arena.alloc(BoolOf, args=[v], state=state))
+            return lf.emit(ConstBool(value=v.obj))
+        return lf.emit(BoolOf(args=[v], state=state))
 
     def _emit_pack(
             self,
@@ -256,8 +256,7 @@ class StructCallRules:
             return False
 
         prepared = [self._prep_field(e, f.kind, state) for e, f in zip(vals, plan.fields)]
-        res = lf.emit(lf.arena.alloc(
-            StructPack,
+        res = lf.emit(StructPack(
             plan=plan,
             checked_mask=(1 << len(plan.fields)) - 1,
             args=prepared,
@@ -312,8 +311,7 @@ class StructCallRules:
         off_v = self._prep_int(off_e, state)
         non_neg = isinstance(off_v, ConstInt) and off_v.value >= 0
         prepared = [self._prep_field(e, f.kind, state) for e, f in zip(fvals, plan.fields)]
-        lf.emit(lf.arena.alloc(
-            StructPackInto,
+        lf.emit(StructPackInto(
             plan=plan,
             checked_mask=(1 << len(plan.fields)) - 1,
             non_neg=non_neg,
@@ -323,7 +321,7 @@ class StructCallRules:
         if lf.inline is not None:
             lf.inline.done = True
         del st.stack[base_idx:]
-        st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=None, type=_NONE_TYPE)), owned=False))
+        st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE)), owned=False))
         rels = [e.value for e in window if e.owned and e.value.rep is Rep.REF]
         if rels:
             lf.release(instr, rels)
@@ -387,15 +385,14 @@ class StructCallRules:
             lf.guard_type(buf_e.value, buf_cls, bver, state)
 
         off_v = (
-            lf.emit(lf.arena.alloc(ConstInt, value=0))
+            lf.emit(ConstInt(value=0))
             if u_off_e is None else self._prep_int(u_off_e, state)
         )
         non_neg = u_off_e is None or (isinstance(off_v, ConstInt) and off_v.value >= 0)
 
         field_vals: list[Value] = []
         if buf_cls is bytes:
-            eff_off = lf.emit(lf.arena.alloc(
-                StructCheckOffset,
+            eff_off = lf.emit(StructCheckOffset(
                 size=plan.size,
                 exact=exact,
                 non_neg=non_neg,
@@ -403,8 +400,7 @@ class StructCallRules:
                 state=state,
             ))
             for f in plan.fields:
-                field_vals.append(lf.emit(lf.arena.alloc(
-                    StructUnpackBytes,
+                field_vals.append(lf.emit(StructUnpackBytes(
                     offset=f.offset,
                     kind=f.kind,
                     big_endian=f.big_endian,
@@ -414,8 +410,7 @@ class StructCallRules:
                 )))
         else:
             f0 = plan.fields[0]
-            field_vals.append(lf.emit(lf.arena.alloc(
-                StructUnpackByteArray,
+            field_vals.append(lf.emit(StructUnpackByteArray(
                 total_size=plan.size,
                 offset=f0.offset,
                 kind=f0.kind,
@@ -427,7 +422,7 @@ class StructCallRules:
                 state=state,
             )))
 
-        vt = lf.emit(lf.arena.alloc(VirtualTuple, args=field_vals))
+        vt = lf.emit(VirtualTuple(args=field_vals))
         del st.stack[base_idx:]
         st.stack.append(Entry(vt, owned=False))
         rels = [e.value for e in window if e.owned and e.value.rep is Rep.REF]

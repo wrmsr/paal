@@ -202,32 +202,32 @@ class FoldCtx:
         self.live_unboxes = live_unboxes
 
     def emit(self, cls: type[OpT], **kwargs: ta.Any) -> OpT:
-        op: OpT = self.graph.arena.alloc(cls, **kwargs)
+        op: OpT = cls(**kwargs)
         self.graph.add(op)
         self.new_ops.append(op)
         return op
 
     def emit_const_int(self, value: int) -> ConstInt:
-        op: ConstInt = self.graph.arena.alloc(ConstInt, value=value)
+        op: ConstInt = ConstInt(value=value)
         self.graph.add(op)
         self.new_ops.append(op)
         return op
 
     def emit_const_bool(self, value: bool) -> ConstBool:
-        op: ConstBool = self.graph.arena.alloc(ConstBool, value=value)
+        op: ConstBool = ConstBool(value=value)
         self.graph.add(op)
         self.new_ops.append(op)
         return op
 
     def emit_const_float(self, obj: float) -> ConstFloat:
-        op: ConstFloat = self.graph.arena.alloc(ConstFloat, obj=obj)
+        op: ConstFloat = ConstFloat(obj=obj)
         self.graph.add(op)
         self.new_ops.append(op)
         return op
 
     def emit_pinned_const(self, obj: object, typ: type) -> Const:
         self.graph.pins.append(obj)
-        op: Const = self.graph.arena.alloc(Const, obj=obj, type=typ)
+        op: Const = Const(obj=obj, type=typ)
         self.graph.add(op)
         self.new_ops.append(op)
         return op
@@ -889,8 +889,7 @@ class BytesSliceToIntFusion(FusionRule):
         for g in guards_between:
             g.state = sl_state
 
-        fused = ta.cast(Op, ctx.graph.add(ctx.graph.arena.alloc(
-            BytesSliceToInt,
+        fused = ta.cast(Op, ctx.graph.add(BytesSliceToInt(
             big_endian=bti.big_endian,
             none_mask=op.none_mask,
             args=list(op.args),
@@ -944,7 +943,7 @@ class StrOrdItemFusion(FusionRule):
         if scan is None or not scan.consumers:
             return None
 
-        ord_op = ta.cast(Op, ctx.graph.add(ctx.graph.arena.alloc(StrOrdItem, args=list(op.args), state=op.state)))
+        ord_op = ta.cast(Op, ctx.graph.add(StrOrdItem(args=list(op.args), state=op.state)))
         block.ops[idx] = ord_op
         kill_set: set[Op] = set(scan.kills)
         for ob, cons in scan.consumers:
@@ -955,9 +954,8 @@ class StrOrdItemFusion(FusionRule):
                 other = cons.args[1] if cons.args[0] is op else cons.args[0]
                 if not isinstance(other, Const) or not isinstance(other.obj, str):
                     continue
-                ci = ta.cast(Op, ctx.graph.add(ctx.graph.arena.alloc(ConstInt, value=ord(other.obj))))
-                cmp_op = ta.cast(Op, ctx.graph.add(ctx.graph.arena.alloc(
-                    IntCompare,
+                ci = ta.cast(Op, ctx.graph.add(ConstInt(value=ord(other.obj))))
+                cmp_op = ta.cast(Op, ctx.graph.add(IntCompare(
                     cond='ne' if cons.negate else 'eq',
                     args=[ord_op, ci],
                 )))

@@ -75,15 +75,13 @@ def emit_record_guards(
     if snap is not None and st is not None:
         st = build_patched_state(cm, out_ops, st, snap, blk_vr_cache)
 
-    out_ops.append(ta.cast(Op, g.add(g.arena.alloc(
-        GuardClassVersion,
+    out_ops.append(ta.cast(Op, g.add(GuardClassVersion(
         args=[desc.cls_val],
         version=desc.version,
         state=st,
     ))))
 
-    out_ops.append(ta.cast(Op, g.add(g.arena.alloc(
-        GuardFunction,
+    out_ops.append(ta.cast(Op, g.add(GuardFunction(
         func=desc.init_fn,
         code=desc.init_fn.__code__,
         defaults=desc.init_fn.__defaults__,
@@ -93,8 +91,7 @@ def emit_record_guards(
     ))))
 
     if desc.cell_obj is not None:
-        out_ops.append(ta.cast(Op, g.add(g.arena.alloc(
-            GuardCell,
+        out_ops.append(ta.cast(Op, g.add(GuardCell(
             cell=desc.cell_obj,
             obj=desc.cell_want,
             state=st,
@@ -136,7 +133,7 @@ def _emit_mat_tuple(cm: _Committer, out_ops: list[Op], mr: MatRequest, desc: Tup
         is_fresh_box = len(out_ops) > n_before and isinstance(ev, (BoxInt, BoxFloat, BoxBool))
         owned_flags.append(is_fresh_box)
 
-    bt = ta.cast(Op, g.add(g.arena.alloc(BuildTuple, args=elems, owned=tuple(owned_flags), type=tuple)))
+    bt = ta.cast(Op, g.add(BuildTuple(args=elems, owned=tuple(owned_flags), type=tuple)))
     out_ops.append(bt)
     return bt
 
@@ -155,8 +152,7 @@ def _emit_mat_list(cm: _Committer, out_ops: list[Op], mr: MatRequest) -> Value:
         owned_l.append(is_fresh_box)
 
     head_n = min(n_lst, 8)
-    bl = ta.cast(Op, g.add(g.arena.alloc(
-        BuildList,
+    bl = ta.cast(Op, g.add(BuildList(
         args=elems_l[:head_n],
         owned=tuple(owned_l[:head_n]),
         type=list,
@@ -164,8 +160,7 @@ def _emit_mat_list(cm: _Committer, out_ops: list[Op], mr: MatRequest) -> Value:
     out_ops.append(bl)
 
     for k in range(head_n, n_lst):
-        out_ops.append(ta.cast(Op, g.add(g.arena.alloc(
-            ListAppend,
+        out_ops.append(ta.cast(Op, g.add(ListAppend(
             args=[bl, elems_l[k]],
             owned=owned_l[k],
         ))))
@@ -176,7 +171,7 @@ def _emit_mat_list(cm: _Committer, out_ops: list[Op], mr: MatRequest) -> Value:
 def _emit_mat_dict(cm: _Committer, out_ops: list[Op], mr: MatRequest) -> Value:
     g = cm._g  # noqa: SLF001
     if not mr.fields:
-        bd = ta.cast(Op, g.add(g.arena.alloc(BuildEmptyDict, type=dict)))
+        bd = ta.cast(Op, g.add(BuildEmptyDict(type=dict)))
         out_ops.append(bd)
         return bd
 
@@ -184,7 +179,7 @@ def _emit_mat_dict(cm: _Committer, out_ops: list[Op], mr: MatRequest) -> Value:
     kv_owned: list[bool] = []
     for slot in mr.fields.values():
         k_meta = check.isinstance(slot.meta, Const)
-        k_op = ta.cast(Op, g.add(g.arena.alloc(Const, obj=k_meta.obj, type=type(k_meta.obj))))
+        k_op = ta.cast(Op, g.add(Const(obj=k_meta.obj, type=type(k_meta.obj))))
         out_ops.append(k_op)
 
         n_before = len(out_ops)
@@ -196,8 +191,7 @@ def _emit_mat_dict(cm: _Committer, out_ops: list[Op], mr: MatRequest) -> Value:
         kv_owned.append(False)
         kv_owned.append(is_fresh_box)
 
-    bd = ta.cast(Op, g.add(g.arena.alloc(
-        BuildDict,
+    bd = ta.cast(Op, g.add(BuildDict(
         args=kv_args,
         owned=tuple(kv_owned),
         type=dict,
@@ -214,8 +208,7 @@ def _emit_mat_alloc(
         mat_state: FrameState,
 ) -> Value:
     g = cm._g  # noqa: SLF001
-    ai = ta.cast(Op, g.add(g.arena.alloc(
-        AllocInstance,
+    ai = ta.cast(Op, g.add(AllocInstance(
         cls=desc.cls,
         version=desc.version,
         instr=desc.instr,
@@ -231,8 +224,7 @@ def _emit_mat_alloc(
             attr, is_slot = slot.meta if isinstance(slot.meta, tuple) else ('', True)
             fv = cm._coerce_to_rep(out_ops, slot.val, Rep.REF)  # noqa: SLF001
             is_fresh_box = isinstance(fv, (BoxInt, BoxFloat, BoxBool)) and fv in out_ops
-            out_ops.append(ta.cast(Op, g.add(g.arena.alloc(
-                StoreField,
+            out_ops.append(ta.cast(Op, g.add(StoreField(
                 args=[ai, fv],
                 offset=off,
                 attr=attr,
@@ -249,8 +241,7 @@ def _emit_mat_alloc(
             off, mkind = fk[1], fk[2]
             attr = slot.meta if isinstance(slot.meta, str) else ''
             mv = cm._emit_const_for_sentinel(out_ops, cm._resolve(slot.val))  # noqa: SLF001
-            out_ops.append(ta.cast(Op, g.add(g.arena.alloc(
-                StoreMember,
+            out_ops.append(ta.cast(Op, g.add(StoreMember(
                 args=[ai, mv],
                 offset=off,
                 kind=mkind,
@@ -275,8 +266,7 @@ def _emit_mat_record(
     if desc.cls.__dictoffset__ == 0:
         # Slotted dataclass: direct `AllocInstance` + `StoreField(fresh=True)` (frameless-safe & zero guards)
         instr = desc.alloc_op.state.instr if desc.alloc_op.state is not None else mat_state.instr
-        ai = ta.cast(Op, g.add(g.arena.alloc(
-            AllocInstance,
+        ai = ta.cast(Op, g.add(AllocInstance(
             cls=desc.cls,
             version=desc.version,
             instr=instr,
@@ -289,8 +279,7 @@ def _emit_mat_record(
             slot = mr.fields[('r', fidx)]
             fv = cm._coerce_to_rep(out_ops, slot.val, Rep.REF)  # noqa: SLF001
             is_fresh_box = isinstance(fv, (BoxInt, BoxFloat, BoxBool)) and fv in out_ops
-            out_ops.append(ta.cast(Op, g.add(g.arena.alloc(
-                StoreField,
+            out_ops.append(ta.cast(Op, g.add(StoreField(
                 args=[ai, fv],
                 offset=off,
                 attr='',
@@ -315,12 +304,11 @@ def _emit_mat_record(
             temp_boxes.append(fv)
 
     orig_cr = ta.cast(CallRecord, desc.alloc_op)
-    c_cls_cr = ta.cast(Op, g.add(g.arena.alloc(Const, obj=desc.cls, type=type)))
-    c_null_cr = ta.cast(Op, g.add(g.arena.alloc(Null)))
+    c_cls_cr = ta.cast(Op, g.add(Const(obj=desc.cls, type=type)))
+    c_null_cr = ta.cast(Op, g.add(Null()))
     out_ops.append(c_cls_cr)
     out_ops.append(c_null_cr)
-    cr = ta.cast(Op, g.add(g.arena.alloc(
-        CallRecord,
+    cr = ta.cast(Op, g.add(CallRecord(
         args=[c_cls_cr, c_null_cr, *fargs],
         ctor=desc.ctor,
         cell=orig_cr.cell,
@@ -331,7 +319,7 @@ def _emit_mat_record(
     )))
     out_ops.append(cr)
     for tb in temp_boxes:
-        out_ops.append(ta.cast(Op, g.add(g.arena.alloc(Close, args=[tb]))))
+        out_ops.append(ta.cast(Op, g.add(Close(args=[tb]))))
     return cr
 
 
@@ -369,11 +357,11 @@ def emit_mat_request(
     # If bound in frame local(s), transfer ownership of `mat_op` into the first local (zero Dup) and
     # `Dup(mat_op)` into any additional aliased locals so `f_locals[idx] is mat_op` holds with balanced refcounts.
     if mr.into_locals:
-        out_ops.append(ta.cast(Op, g.add(g.arena.alloc(StoreLocal, index=mr.into_locals[0], args=[mat_op]))))
+        out_ops.append(ta.cast(Op, g.add(StoreLocal(index=mr.into_locals[0], args=[mat_op]))))
         for extra_idx in mr.into_locals[1:]:
-            d = ta.cast(Op, g.add(g.arena.alloc(Dup, args=[mat_op], type=desc.cls)))
+            d = ta.cast(Op, g.add(Dup(args=[mat_op], type=desc.cls)))
             out_ops.append(d)
-            out_ops.append(ta.cast(Op, g.add(g.arena.alloc(StoreLocal, index=extra_idx, args=[d]))))
+            out_ops.append(ta.cast(Op, g.add(StoreLocal(index=extra_idx, args=[d]))))
 
     elif mr.is_nested_mat:
         cm._nested_mats.append(mat_op)  # noqa: SLF001
@@ -442,7 +430,7 @@ def build_virtual_snapshot_op(
             cache[vid] = cached
             return cached
 
-        vt = ta.cast(Op, g.add(g.arena.alloc(VirtualTuple, args=targs)))
+        vt = ta.cast(Op, g.add(VirtualTuple(args=targs)))
         out_ops.append(vt)
         cache[vid] = vt
         cm._dom_vr_cache.setdefault(dom_sig, []).append((cm._cur_blk, vt))  # noqa: SLF001
@@ -458,8 +446,7 @@ def build_virtual_snapshot_op(
             return cached
 
         largs = [nf_val, *lvals] if nf_val is not None else lvals
-        vl = ta.cast(Op, g.add(g.arena.alloc(
-            VirtualList,
+        vl = ta.cast(Op, g.add(VirtualList(
             args=largs,
             nullable=(nf_val is not None),
         )))
@@ -483,13 +470,12 @@ def build_virtual_snapshot_op(
 
         dargs: list[Value] = [nf_val] if nf_val is not None else []
         for k_obj, k_cls, v_snap in d_items:
-            k_op = ta.cast(Op, g.add(g.arena.alloc(Const, obj=k_obj, type=k_cls)))
+            k_op = ta.cast(Op, g.add(Const(obj=k_obj, type=k_cls)))
             out_ops.append(k_op)
             dargs.append(k_op)
             dargs.append(v_snap)
 
-        vd = ta.cast(Op, g.add(g.arena.alloc(
-            VirtualDict,
+        vd = ta.cast(Op, g.add(VirtualDict(
             args=dargs,
             nullable=(nf_val is not None),
         )))
@@ -507,11 +493,10 @@ def build_virtual_snapshot_op(
                 cache[vid] = cached
             return cached
 
-        c_cls_r = ta.cast(Op, g.add(g.arena.alloc(Const, obj=desc.cls, type=type)))
+        c_cls_r = ta.cast(Op, g.add(Const(obj=desc.cls, type=type)))
         out_ops.append(c_cls_r)
         rargs = [c_cls_r, nf_val, *fvals_r] if nf_val is not None else [c_cls_r, *fvals_r]
-        vr = ta.cast(Op, g.add(g.arena.alloc(
-            VirtualRecord,
+        vr = ta.cast(Op, g.add(VirtualRecord(
             args=rargs,
             ctor=desc.ctor,
             type=desc.cls,
@@ -545,11 +530,10 @@ def build_virtual_snapshot_op(
             cache[vid] = cached
         return cached
 
-    c_cls = ta.cast(Op, g.add(g.arena.alloc(Const, obj=desc.cls, type=type)))
+    c_cls = ta.cast(Op, g.add(Const(obj=desc.cls, type=type)))
     out_ops.append(c_cls)
     a_args = [c_cls, nf_val, *fvals_a] if nf_val is not None else [c_cls, *fvals_a]
-    vr_a = ta.cast(Op, g.add(g.arena.alloc(
-        VirtualRecord,
+    vr_a = ta.cast(Op, g.add(VirtualRecord(
         args=a_args,
         ctor=None,
         alloc_stores=alloc_stores,
@@ -578,7 +562,7 @@ def build_patched_state(
             k: cm._emit_const_for_sentinel(out_ops, cm._resolve(v))  # noqa: SLF001
             for k, v in snap.escaped_val_repl.items()
         }
-        cur = cur.replaced(resolved_erepl, cm._g.arena)  # noqa: SLF001
+        cur = cur.replaced(resolved_erepl)
 
     if snap.strip_drops:
         cur = FrameState(
@@ -648,7 +632,7 @@ def build_patched_state(
         if live_flag is not None:
             if isinstance(live_flag, BoolNot) and live_flag.number < 0:
                 arg = cm._resolve(live_flag.args[0])  # noqa: SLF001
-                bn = ta.cast(Op, cm._g.add(cm._g.arena.alloc(BoolNot, args=[arg])))  # noqa: SLF001
+                bn = ta.cast(Op, cm._g.add(BoolNot(args=[arg])))  # noqa: SLF001
                 out_ops.append(bn)
                 add_live = (lidx, bn)
             else:

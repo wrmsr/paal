@@ -43,7 +43,7 @@ def split_edge(graph: Graph, pred: Block, succ: Block) -> Block:
     """Split CFG edge `pred -> succ` by inserting a new jump block, preserving `succ.preds` / `succ.phis` alignment."""
 
     edge = graph.new_block(note='pea_edge')
-    edge.term = graph.arena.alloc(Jump, target=succ)
+    edge.term = Jump(target=succ)
     edge.preds.append(pred)
 
     # Redirect `pred.term` from `succ` -> `edge` (only the first matching slot if duplicate)
@@ -487,7 +487,7 @@ def close_owned_captures(cm: _Committer) -> None:
             # Close any owned ref whose last use was <= j and is NOT live_out and NOT used by `term`
             for v in list(cur_live):
                 if v not in live_out[b] and v not in term_uses and last_use.get(v, -1) <= j:
-                    new_ops.append(ta.cast(Op, g.add(g.arena.alloc(Close, args=[v]))))
+                    new_ops.append(ta.cast(Op, g.add(Close(args=[v]))))
                     cur_live.discard(v)
 
         # Handle terminator drops and outgoing-edge transitions
@@ -509,7 +509,7 @@ def close_owned_captures(cm: _Committer) -> None:
                         term.owned = True
                     cur_live.discard(v)
                 else:
-                    new_ops.append(ta.cast(Op, g.add(g.arena.alloc(Close, args=[v]))))
+                    new_ops.append(ta.cast(Op, g.add(Close(args=[v]))))
                     cur_live.discard(v)
 
         elif isinstance(term, Jump):
@@ -523,7 +523,7 @@ def close_owned_captures(cm: _Committer) -> None:
 
             for v in list(cur_live):
                 if v not in s_in and v not in xf and v not in s_phi_uses:
-                    new_ops.append(ta.cast(Op, g.add(g.arena.alloc(Close, args=[v]))))
+                    new_ops.append(ta.cast(Op, g.add(Close(args=[v]))))
                     cur_live.discard(v)
 
         elif isinstance(term, (Branch, ForIter, Send)) and cur_live:
@@ -550,8 +550,8 @@ def close_owned_captures(cm: _Committer) -> None:
             continue
 
         if len(s.preds) == 1 and s.preds[0] is b:
-            prefix_c = [ta.cast(Op, g.add(g.arena.alloc(Close, args=[v]))) for v in dying]
+            prefix_c = [ta.cast(Op, g.add(Close(args=[v]))) for v in dying]
             s.ops = prefix_c + s.ops
         else:
             eb = split_edge(g, b, s)
-            eb.ops = [ta.cast(Op, g.add(g.arena.alloc(Close, args=[v]))) for v in dying]
+            eb.ops = [ta.cast(Op, g.add(Close(args=[v]))) for v in dying]

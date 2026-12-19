@@ -348,7 +348,6 @@ class Lifter:
             never_called=never_called,
         )
         ctx.init_graph(graph)
-        ar = ctx.arena
 
         loops = [
             (i.target, i.offset)
@@ -368,7 +367,7 @@ class Lifter:
         if resumed or ctx.handlers:
             first = ctx.by_label[entry_label].instrs[0]
             ctx.dispatch_at = graph.new_block('dispatch')
-            ctx.dispatch = ar.alloc(Dispatch, start=graph.entry, start_offset=first.resume_offset)
+            ctx.dispatch = Dispatch(start=graph.entry, start_offset=first.resume_offset)
             ctx.dispatch_at.term = ctx.dispatch
             graph.entry.preds = [ctx.dispatch_at]
             graph.entry = ctx.dispatch_at
@@ -409,7 +408,7 @@ class Lifter:
         locals_: list[Local] = []
         for index in range(ctx.nlocalsplus):
             if index < nargs:
-                locals_.append(ctx.emit(ar.alloc(LoadLocal, index=index)))
+                locals_.append(ctx.emit(LoadLocal(index=index)))
             elif index < code.co_nlocals:
                 locals_.append(UNBOUND)
             else:
@@ -417,7 +416,7 @@ class Lifter:
 
         entered = State([], locals_, {}, {})
         if start is not None:
-            start.term = ar.alloc(Jump, target=self._joins.edge(start, entry_label, entered, two_way=False))
+            start.term = Jump(target=self._joins.edge(start, entry_label, entered, two_way=False))
         else:
             ctx.entry_states[entry_label] = entered
 

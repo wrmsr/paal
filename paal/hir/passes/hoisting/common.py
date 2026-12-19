@@ -482,7 +482,7 @@ def synth_pure_header_state(graph: Graph, header: Block, first_instr: ta.Any) ->
                 if not isinstance(op, PURE_SUCC_SCAN_OPS):
                     break
 
-    return graph.arena.alloc(FrameState, first_instr, (), cand.pending, cand.live, cand.drops, None)
+    return FrameState(first_instr, (), cand.pending, cand.live, cand.drops, None)
 
 
 def entry_state(graph: Graph, header: Block) -> FrameState | None:
@@ -984,7 +984,7 @@ def split_edge(graph: Graph, src: Block, dst: Block, note: str = 'edge') -> Bloc
     edge = graph.new_block(note)
     edge.loop = dst.loop
     edge.preds = [src]
-    edge.term = graph.arena.alloc(Jump, target=dst)
+    edge.term = Jump(target=dst)
 
     if isinstance(t, Jump):
         t.target = edge

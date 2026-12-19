@@ -527,7 +527,6 @@ class JoinAndLoopLifter:
         """
 
         ctx = self._ctx
-        ar = ctx.arena
         first = ends[0][1]
         mask = 0
         for _, s in ends:
@@ -564,7 +563,7 @@ class JoinAndLoopLifter:
             self._meet_stack_slot(block, ends, st, depth)
 
         for end, _ in ends:
-            end.term = ar.alloc(Jump, target=block)
+            end.term = Jump(target=block)
             block.preds.append(end)
 
         return st
@@ -577,7 +576,6 @@ class JoinAndLoopLifter:
             depth: int,
     ) -> None:
         ctx = self._ctx
-        ar = ctx.arena
         entries = [s.stack[depth] for _, s in ends]
         head = entries[0]
         if all(e.value is head.value and e.owned == head.owned and e.local == head.local for e in entries):
@@ -593,17 +591,17 @@ class JoinAndLoopLifter:
                     for e in entries
                 )
         ):
-            st.stack.append(Entry(ctx.emit_at(ar.alloc(
-                Const, obj=head.value.obj, type=head.value.type,
+            st.stack.append(Entry(ctx.emit_at(Const(
+                obj=head.value.obj, type=head.value.type,
             ), block=block)))
             return
 
         if isinstance(head.value, Null) and all(isinstance(e.value, Null) and e.local is None for e in entries):
-            st.stack.append(Entry(ctx.emit_at(ar.alloc(Null), block=block)))
+            st.stack.append(Entry(ctx.emit_at(Null(), block=block)))
             return
 
         reps = {e.value.rep for e in entries}
-        phi = ta.cast(Phi, ctx.graph.add(ar.alloc(Phi, rep=Rep.REF)))
+        phi = ta.cast(Phi, ctx.graph.add(Phi(rep=Rep.REF)))
         if len(reps) == 1 and head.value.rep is not Rep.REF and all(e.local is None for e in entries):
             phi.rep = head.value.rep
             phi.incoming = [e.value for e in entries]
@@ -656,7 +654,7 @@ class JoinAndLoopLifter:
             edge = ctx.graph.new_block('edge')
             edge.preds = [source]
             edge.loop = source.loop
-            edge.term = ctx.arena.alloc(Jump, target=target)
+            edge.term = Jump(target=target)
         else:
             edge = source
 
@@ -674,7 +672,6 @@ class JoinAndLoopLifter:
         """
 
         ctx = self._ctx
-        ar = ctx.arena
         st, blk = arrival.state, arrival.block
         cur = st.locals[index]
         if isinstance(cur, Value) and cur.rep is rep and index not in st.live:
@@ -688,7 +685,7 @@ class JoinAndLoopLifter:
 
         maybe_null = not isinstance(cur, Value)
         if not isinstance(cur, Value):
-            cur = st.locals[index] = ctx.emit_at(ar.alloc(LoadLocal, index=index), block=blk)
+            cur = st.locals[index] = ctx.emit_at(LoadLocal(index=index), block=blk)
         twins = st.ints if rep is Rep.INT else st.floats
         twin = twins.get(cur)
         if twin is not None:
@@ -700,9 +697,9 @@ class JoinAndLoopLifter:
                 type(cur.obj) is int and
                 -_COMPACT_LIMIT < cur.obj < _COMPACT_LIMIT
         ):
-            twin = ctx.emit_at(ar.alloc(ConstInt, value=cur.obj), block=blk)
+            twin = ctx.emit_at(ConstInt(value=cur.obj), block=blk)
         elif rep is Rep.FLOAT and isinstance(cur, Const) and type(cur.obj) is float:
-            twin = ctx.emit_at(ar.alloc(ConstFloat, obj=cur.obj), block=blk)
+            twin = ctx.emit_at(ConstFloat(obj=cur.obj), block=blk)
         else:
             unbox = UnboxInt if rep is Rep.INT else UnboxFloat
             twin = ctx.emit_at(
@@ -715,7 +712,6 @@ class JoinAndLoopLifter:
 
     def feed(self, label: str, join: _Join, arrival: _Arrival) -> None:
         ctx = self._ctx
-        ar = ctx.arena
         target = ctx.blocks[label]
         first = ctx.by_label[label].instrs[0]
         st, blk = arrival.state, arrival.block
@@ -761,18 +757,18 @@ class JoinAndLoopLifter:
 
                 elif cur is None or isinstance(cur, (Unbound, Safe)):
                     incoming[index] = ctx.emit_at(
-                        ar.alloc(ConstInt, value=0) if rep is Rep.INT else ar.alloc(ConstFloat, obj=_ZERO),
+                        ConstInt(value=0) if rep is Rep.INT else ConstFloat(obj=_ZERO),
                         block=blk,
                     )
-                    flags[index] = ctx.emit_at(ar.alloc(ConstBool, value=False), block=blk)
+                    flags[index] = ctx.emit_at(ConstBool(value=False), block=blk)
 
                 elif isinstance(cur, Value) and cur.rep is rep:
                     incoming[index] = cur
-                    flags[index] = st.live.get(index) or ctx.emit_at(ar.alloc(ConstBool, value=True), block=blk)
+                    flags[index] = st.live.get(index) or ctx.emit_at(ConstBool(value=True), block=blk)
 
                 else:
                     incoming[index] = self.number_of(index, rep, arrival, first)
-                    flags[index] = ctx.emit_at(ar.alloc(ConstBool, value=True), block=blk)
+                    flags[index] = ctx.emit_at(ConstBool(value=True), block=blk)
 
             elif isinstance(want, Safe):
                 if is_pending(cur):
@@ -787,7 +783,7 @@ class JoinAndLoopLifter:
                 if is_pending(cur):
                     cur = ctx.materialize_local(index, block=blk, state=st)
                 if not isinstance(cur, Value):
-                    cur = ctx.emit_at(ar.alloc(LoadLocal, index=index), block=blk)
+                    cur = ctx.emit_at(LoadLocal(index=index), block=blk)
                 incoming[index] = cur
 
             elif isinstance(want, Value):
@@ -939,7 +935,7 @@ class JoinAndLoopLifter:
         )
 
         def phi_of(rep: Rep) -> Phi:
-            phi = ta.cast(Phi, ctx.graph.add(ctx.arena.alloc(Phi, rep=rep)))
+            phi = ta.cast(Phi, ctx.graph.add(Phi(rep=rep)))
             target.phis.append(phi)
             ctx.phi_home[phi] = block.label
             return phi

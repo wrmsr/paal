@@ -783,7 +783,7 @@ def _apply_write_once_forwards(
             if isinstance(op, LoadField) and (src := field_fwd.get(op)) is not None:
                 while src in repl:
                     src = repl[src]
-                dup = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[src], type=op.type or src.type)))
+                dup = ta.cast(Op, graph.add(Dup(args=[src], type=op.type or src.type)))
                 kept.append(dup)
                 repl[op] = dup
             elif isinstance(op, LoadMember) and (msrc := member_fwd.get(op)) is not None:

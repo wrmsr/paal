@@ -172,11 +172,11 @@ def _emit_virtual_tuple_kills(graph: Graph, kill_op: Op, stolen: list[Value]) ->
     out: list[Op] = []
     if isinstance(kill_op, Close):
         for a in stolen:
-            out.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[a]))))
+            out.append(ta.cast(Op, graph.add(Close(args=[a]))))
     elif isinstance(kill_op, Release):
         for m in range(len(stolen)):
             out.append(ta.cast(Op, graph.add(
-                graph.arena.alloc(Release, args=stolen[m:], at=kill_op.at, state=kill_op.state),
+                Release(args=stolen[m:], at=kill_op.at, state=kill_op.state),
             )))
     return out
 
@@ -199,8 +199,8 @@ def _commit_tuple_compare_pair(
 ) -> None:
     first_i = min(i_l, i_r)
     last_kill = max(kill_indices)
-    vt_l = ta.cast(Op, graph.add(graph.arena.alloc(VirtualTuple, args=list(bt_l.args))))
-    vt_r = ta.cast(Op, graph.add(graph.arena.alloc(VirtualTuple, args=list(bt_r.args))))
+    vt_l = ta.cast(Op, graph.add(VirtualTuple(args=list(bt_l.args))))
+    vt_r = ta.cast(Op, graph.add(VirtualTuple(args=list(bt_r.args))))
     stolen_l = [a for a, own in zip(bt_l.args, bt_l.owned) if own]
     stolen_r = [a for a, own in zip(bt_r.args, bt_r.owned) if own]
 
@@ -213,8 +213,7 @@ def _commit_tuple_compare_pair(
             st = replace_virtual_tuple_state(st, bt_r, vt_r, stolen_r)
         return st
 
-    new_cmp = ta.cast(Op, graph.add(graph.arena.alloc(
-        TupleCompare,
+    new_cmp = ta.cast(Op, graph.add(TupleCompare(
         op=cmp_op.op,
         left_n=n,
         right_n=n,
@@ -592,8 +591,7 @@ def _rewrite_tuple2_lookup_op(
 ) -> Op | None:
     if isinstance(op, DictGet) and op.args[1] is bt:
         tstate = replace_virtual_tuple_state(op.state, bt, vt, stolen) if op.state is not None else None
-        return ta.cast(Op, graph.add(graph.arena.alloc(
-            DictLookupTuple2,
+        return ta.cast(Op, graph.add(DictLookupTuple2(
             mode='get',
             frozen=op.frozen,
             k0_cls=k0_cls,
@@ -604,8 +602,7 @@ def _rewrite_tuple2_lookup_op(
 
     if isinstance(op, DictItem) and op.landing is None and op.args[1] is bt:
         tstate = replace_virtual_tuple_state(op.state, bt, vt, stolen) if op.state is not None else None
-        return ta.cast(Op, graph.add(graph.arena.alloc(
-            DictLookupTuple2,
+        return ta.cast(Op, graph.add(DictLookupTuple2(
             mode='item',
             frozen=op.frozen,
             k0_cls=k0_cls,
@@ -616,8 +613,7 @@ def _rewrite_tuple2_lookup_op(
 
     if isinstance(op, Contains) and op.kind in (dict, frozendict) and op.args[0] is bt:
         tstate = replace_virtual_tuple_state(op.state, bt, vt, stolen) if op.state is not None else None
-        return ta.cast(Op, graph.add(graph.arena.alloc(
-            DictLookupTuple2,
+        return ta.cast(Op, graph.add(DictLookupTuple2(
             mode='contains',
             frozen=op.kind is frozendict,
             negate=op.negate,
@@ -639,7 +635,7 @@ def _commit_tuple2_dict_lookup(
         live_span: dict[Block, tuple[int, int, bool]],
         back_edges: list[BackEdge],
 ) -> None:
-    vt = ta.cast(Op, graph.add(graph.arena.alloc(VirtualTuple, args=list(bt.args))))
+    vt = ta.cast(Op, graph.add(VirtualTuple(args=list(bt.args))))
     stolen = [a for a, own in zip(bt.args, bt.owned) if own]
     k0_cls = bt.args[0].type if bt.args[0].type in (str, int, bytes, bool, type(None)) else None
     k1_cls = bt.args[1].type if bt.args[1].type in (str, int, bytes, bool, type(None)) else None
@@ -660,12 +656,12 @@ def _commit_tuple2_dict_lookup(
                 if stolen:
                     if isinstance(op, Close):
                         for a in stolen:
-                            new_mid.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[a]))))
+                            new_mid.append(ta.cast(Op, graph.add(Close(args=[a]))))
                     elif isinstance(op, Release):
                         rest = op.args[1:]
                         for m in range(len(stolen)):
                             new_mid.append(ta.cast(Op, graph.add(
-                                graph.arena.alloc(Release, args=[*stolen[m:], *rest], at=op.at, state=op.state),
+                                Release(args=[*stolen[m:], *rest], at=op.at, state=op.state),
                             )))
                 continue
 

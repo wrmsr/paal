@@ -42,8 +42,7 @@ def _add_pending_unboxed(
         return st2
 
     new_pend = tuple(sorted((*st2.pending, (idx, raw)), key=lambda p: p[0]))
-    return graph.arena.alloc(
-        FrameState,
+    return FrameState(
         st2.instr,
         st2.stack,
         new_pend,

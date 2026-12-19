@@ -150,7 +150,7 @@ def _append_cache_suspend(ops_out: list[Op], graph: Graph, lo: int, count: int) 
         prev.lo = nlo
         prev.count = nhi - nlo
         return
-    ops_out.append(ta.cast(Op, graph.add(graph.arena.alloc(ArrayCacheSuspend, lo=lo, count=count))))
+    ops_out.append(ta.cast(Op, graph.add(ArrayCacheSuspend(lo=lo, count=count))))
 
 
 def _append_cache_load(
@@ -179,8 +179,7 @@ def _append_cache_load(
     if ops_out and isinstance(ops_out[-1], ArrayCacheLoad):
         _merge_cache_load(ops_out[-1], owners, owner_classes, specs)
         return
-    ops_out.append(ta.cast(Op, graph.add(graph.arena.alloc(
-        ArrayCacheLoad,
+    ops_out.append(ta.cast(Op, graph.add(ArrayCacheLoad(
         args=owners,
         owner_classes=tuple(owner_classes),
         specs=tuple(specs),
@@ -777,8 +776,7 @@ def _acache_commit_loop(
             for oop in ob.ops:
                 if oop.state is not None and oop.state.drops and any(v in sdv for v in oop.state.drops):
                     st = oop.state
-                    oop.state = graph.arena.alloc(
-                        FrameState,
+                    oop.state = FrameState(
                         st.instr,
                         st.stack,
                         st.pending,
@@ -789,8 +787,7 @@ def _acache_commit_loop(
             if ob.term is not None and isinstance(ob.term, Leave) and ob.term.state is not None:
                 tst = ob.term.state
                 if tst.drops and any(v in sdv for v in tst.drops):
-                    ob.term.state = graph.arena.alloc(
-                        FrameState,
+                    ob.term.state = FrameState(
                         tst.instr,
                         tst.stack,
                         tst.pending,
@@ -893,13 +890,13 @@ def _acache_commit_loop(
                     else:
                         succ.ops.insert(
                             0,
-                            ta.cast(Op, graph.add(graph.arena.alloc(ArrayCacheSuspend, lo=lo_s, count=n_chosen))),
+                            ta.cast(Op, graph.add(ArrayCacheSuspend(lo=lo_s, count=n_chosen))),
                         )
                 else:
                     edge = split_edge(graph, b, succ, 'acache_exit')
                     if edge is not None:
                         edge.ops = [
-                            ta.cast(Op, graph.add(graph.arena.alloc(ArrayCacheSuspend, lo=lo_s, count=n_chosen))),
+                            ta.cast(Op, graph.add(ArrayCacheSuspend(lo=lo_s, count=n_chosen))),
                         ]
                         _register_edge_blk(b, succ, edge)
 
@@ -913,7 +910,7 @@ def _acache_commit_loop(
                         ins_p += 1
                     le.ops.insert(
                         ins_p,
-                        ta.cast(Op, graph.add(graph.arena.alloc(ArrayCacheSuspend, lo=lo_s, count=n_chosen))),
+                        ta.cast(Op, graph.add(ArrayCacheSuspend(lo=lo_s, count=n_chosen))),
                     )
 
     return True

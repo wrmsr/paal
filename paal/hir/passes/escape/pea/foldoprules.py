@@ -77,9 +77,9 @@ def _fo_store_none(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
     g = ctx.cm._g  # noqa: SLF001
     lidx = check.isinstance(fo.extra, int)
     # Always emit a fresh `Const(None)` right here so we never reuse a `Const` from a non-dominating branch!
-    c_none = ta.cast(Op, g.add(g.arena.alloc(Const, obj=None, type=type(None))))
+    c_none = ta.cast(Op, g.add(Const(obj=None, type=type(None))))
     ctx.out_ops.append(c_none)
-    ctx.out_ops.append(ta.cast(Op, g.add(g.arena.alloc(StoreLocal, index=lidx, args=[c_none]))))
+    ctx.out_ops.append(ta.cast(Op, g.add(StoreLocal(index=lidx, args=[c_none]))))
     ctx.deleted_ops.add(ctx.op)
     return ctx.cur_blk, ctx.out_ops
 
@@ -96,7 +96,7 @@ def _fo_replace_val(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
 def _fo_const_bool(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
     cm = ctx.cm
     g = cm._g  # noqa: SLF001
-    cb = ta.cast(Op, g.add(g.arena.alloc(ConstBool, value=bool(fo.const_val))))
+    cb = ta.cast(Op, g.add(ConstBool(value=bool(fo.const_val))))
     ctx.out_ops.append(cb)
     cm._repl[ctx.op] = cb  # noqa: SLF001
     ctx.deleted_ops.add(ctx.op)
@@ -106,7 +106,7 @@ def _fo_const_bool(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
 def _fo_const_int(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
     cm = ctx.cm
     g = cm._g  # noqa: SLF001
-    ci = ta.cast(Op, g.add(g.arena.alloc(ConstInt, value=int(fo.const_val))))
+    ci = ta.cast(Op, g.add(ConstInt(value=int(fo.const_val))))
     ctx.out_ops.append(ci)
     cm._repl[ctx.op] = ci  # noqa: SLF001
     ctx.deleted_ops.add(ctx.op)
@@ -116,7 +116,7 @@ def _fo_const_int(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
 def _fo_const_ref(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
     cm = ctx.cm
     g = cm._g  # noqa: SLF001
-    cr = ta.cast(Op, g.add(g.arena.alloc(Const, obj=fo.const_val, type=type(fo.const_val))))
+    cr = ta.cast(Op, g.add(Const(obj=fo.const_val, type=type(fo.const_val))))
     ctx.out_ops.append(cr)
     cm._repl[ctx.op] = cr  # noqa: SLF001
     ctx.deleted_ops.add(ctx.op)
@@ -131,7 +131,7 @@ def _fo_load_ref(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
     if isinstance(rv, Const):
         cm._repl[ctx.op] = rv  # noqa: SLF001
     else:
-        dup = ta.cast(Op, g.add(g.arena.alloc(Dup, args=[rv], type=rv.type or ctx.op.type)))
+        dup = ta.cast(Op, g.add(Dup(args=[rv], type=rv.type or ctx.op.type)))
         ctx.out_ops.append(dup)
         cm._repl[ctx.op] = dup  # noqa: SLF001
     ctx.deleted_ops.add(ctx.op)
@@ -145,11 +145,11 @@ def _fo_load_scalar_box(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]
     rv = cm._emit_const_for_sentinel(ctx.out_ops, cm._resolve(fo_val))  # noqa: SLF001
     # Emit a Box* op now; `_cleanup_scalar_box_loads` deletes it if only unbox/Close/cold-state uses remain!
     if rv.rep is Rep.INT:
-        bx = ta.cast(Op, g.add(g.arena.alloc(BoxInt, args=[rv], type=int)))
+        bx = ta.cast(Op, g.add(BoxInt(args=[rv], type=int)))
     elif rv.rep is Rep.FLOAT:
-        bx = ta.cast(Op, g.add(g.arena.alloc(BoxFloat, args=[rv], type=float)))
+        bx = ta.cast(Op, g.add(BoxFloat(args=[rv], type=float)))
     else:
-        bx = ta.cast(Op, g.add(g.arena.alloc(BoxBool, args=[rv], type=bool)))
+        bx = ta.cast(Op, g.add(BoxBool(args=[rv], type=bool)))
     ctx.out_ops.append(bx)
     cm._repl[ctx.op] = bx  # noqa: SLF001
     ctx.deleted_ops.add(ctx.op)
@@ -169,7 +169,7 @@ def _fo_nested_alias(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
     if is_borrowed_read or isinstance(rv, Const):
         cm._repl[ctx.op] = rv  # noqa: SLF001
     else:
-        dup = ta.cast(Op, g.add(g.arena.alloc(Dup, args=[rv], type=rv.type or ctx.op.type)))
+        dup = ta.cast(Op, g.add(Dup(args=[rv], type=rv.type or ctx.op.type)))
         ctx.out_ops.append(dup)
         cm._repl[ctx.op] = dup  # noqa: SLF001
     ctx.deleted_ops.add(ctx.op)
@@ -187,8 +187,7 @@ def _fo_release_dtors(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
             st = cm._build_patched_state(ctx.out_ops, st, ctx.snap, ctx.blk_vr_cache)  # noqa: SLF001
         rest = [a for a in op.args[1:] if a not in fo.strip_args]
         for m in range(len(caps)):
-            rel_m = ta.cast(Op, g.add(g.arena.alloc(
-                Release,
+            rel_m = ta.cast(Op, g.add(Release(
                 args=[*caps[m:], *rest],
                 at=op.at,
                 state=st,
@@ -199,7 +198,7 @@ def _fo_release_dtors(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
             cm._consumed_at_op.setdefault(rel_m, set()).add(caps[m])  # noqa: SLF001
     else:
         for c in caps:
-            cl_c = ta.cast(Op, g.add(g.arena.alloc(Close, args=[c])))
+            cl_c = ta.cast(Op, g.add(Close(args=[c])))
             ctx.out_ops.append(cl_c)
             cm._consumed_at_op.setdefault(cl_c, set()).add(c)  # noqa: SLF001
     ctx.deleted_ops.add(op)
@@ -229,13 +228,12 @@ def _fo_guard_cls_ver(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
     op = ctx.op
     fo_vid = check.not_none(fo.vid)
     desc = cm._plan.descs[fo_vid]  # noqa: SLF001
-    c_cls = ta.cast(Op, g.add(g.arena.alloc(Const, obj=desc.cls, type=type)))
+    c_cls = ta.cast(Op, g.add(Const(obj=desc.cls, type=type)))
     ctx.out_ops.append(c_cls)
     st = op.state
     if ctx.snap is not None and st is not None:
         st = cm._build_patched_state(ctx.out_ops, st, ctx.snap, ctx.blk_vr_cache)  # noqa: SLF001
-    gcv = ta.cast(Op, g.add(g.arena.alloc(
-        GuardClassVersion,
+    gcv = ta.cast(Op, g.add(GuardClassVersion(
         args=[c_cls],
         version=op.version,  # type: ignore[attr-defined]
         state=st,
@@ -251,17 +249,17 @@ def _fo_guard_not_none(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
     op = ctx.op
     cur_blk = ctx.cur_blk
     is_none_v = cm._emit_const_for_sentinel(ctx.out_ops, cm._resolve(check.not_none(fo.val)))  # noqa: SLF001
-    none_v = ta.cast(Op, g.add(g.arena.alloc(Const, obj=None, type=type(None))))
+    none_v = ta.cast(Op, g.add(Const(obj=None, type=type(None))))
     ctx.out_ops.append(none_v)
     st = op.state
     if ctx.snap is not None and st is not None:
         st = cm._build_patched_state(ctx.out_ops, st, ctx.snap, ctx.blk_vr_cache)  # noqa: SLF001
-    st = check.not_none(st).replaced({op.args[0]: none_v}, g.arena)
+    st = check.not_none(st).replaced({op.args[0]: none_v})
     cur_blk.ops = ctx.out_ops
     b_leave = g.new_block(note='pea_none_leave')
-    b_leave.term = g.arena.alloc(Leave, state=st)
+    b_leave.term = Leave(state=st)
     b_cont = g.new_block(note='pea_not_none_ok')
-    cur_blk.term = g.arena.alloc(Branch, cond=is_none_v, then=b_leave, orelse=b_cont)
+    cur_blk.term = Branch(cond=is_none_v, then=b_leave, orelse=b_cont)
     b_leave.preds.append(cur_blk)
     b_cont.preds.append(cur_blk)
     cm._idom[b_leave] = cur_blk  # noqa: SLF001
@@ -283,28 +281,28 @@ def _fo_checked_member(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
     if ctx.snap is not None and st is not None:
         st = cm._build_patched_state(ctx.out_ops, st, ctx.snap, ctx.blk_vr_cache)  # noqa: SLF001
     st = check.not_none(st)
-    c_lo = ta.cast(Op, g.add(g.arena.alloc(ConstInt, value=lo_b)))
-    c_hi = ta.cast(Op, g.add(g.arena.alloc(ConstInt, value=hi_b)))
+    c_lo = ta.cast(Op, g.add(ConstInt(value=lo_b)))
+    c_hi = ta.cast(Op, g.add(ConstInt(value=hi_b)))
     ctx.out_ops.append(c_lo)
     ctx.out_ops.append(c_hi)
-    cmp_lo = ta.cast(Op, g.add(g.arena.alloc(IntCompare, cond='ge', args=[mv, c_lo])))
+    cmp_lo = ta.cast(Op, g.add(IntCompare(cond='ge', args=[mv, c_lo])))
     ctx.out_ops.append(cmp_lo)
     cur_blk.ops = ctx.out_ops
     b_mid = g.new_block(note='pea_range_hi')
     b_leave = g.new_block(note='pea_range_leave')
-    b_leave.term = g.arena.alloc(Leave, state=st)
-    cur_blk.term = g.arena.alloc(Branch, cond=cmp_lo, then=b_mid, orelse=b_leave)
+    b_leave.term = Leave(state=st)
+    cur_blk.term = Branch(cond=cmp_lo, then=b_mid, orelse=b_leave)
     b_mid.preds.append(cur_blk)
     b_leave.preds.append(cur_blk)
     cm._idom[b_mid] = cur_blk  # noqa: SLF001
     cm._idom[b_leave] = cur_blk  # noqa: SLF001
 
-    cmp_hi = ta.cast(Op, g.add(g.arena.alloc(IntCompare, cond='le', args=[mv, c_hi])))
+    cmp_hi = ta.cast(Op, g.add(IntCompare(cond='le', args=[mv, c_hi])))
     b_mid.ops.append(cmp_hi)
     b_cont = g.new_block(note='pea_range_ok')
     b_leave2 = g.new_block(note='pea_range_leave2')
-    b_leave2.term = g.arena.alloc(Leave, state=st)
-    b_mid.term = g.arena.alloc(Branch, cond=cmp_hi, then=b_cont, orelse=b_leave2)
+    b_leave2.term = Leave(state=st)
+    b_mid.term = Branch(cond=cmp_hi, then=b_cont, orelse=b_leave2)
     b_cont.preds.append(b_mid)
     b_leave2.preds.append(b_mid)
     cm._idom[b_cont] = b_mid  # noqa: SLF001
@@ -321,8 +319,7 @@ def _fo_tuple2_eq(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
     st = op.state
     if ctx.snap is not None and st is not None:
         st = cm._build_patched_state(ctx.out_ops, st, ctx.snap, ctx.blk_vr_cache)  # noqa: SLF001
-    t2 = ta.cast(Op, g.add(g.arena.alloc(
-        Tuple2Eq,
+    t2 = ta.cast(Op, g.add(Tuple2Eq(
         args=[cm._resolve(a0), cm._resolve(a1), cm._resolve(other)],  # noqa: SLF001
         negate=op.negate,  # type: ignore[attr-defined]
         state=st,
@@ -341,8 +338,7 @@ def _fo_tuple2_cmp(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
     st = op.state
     if ctx.snap is not None and st is not None:
         st = cm._build_patched_state(ctx.out_ops, st, ctx.snap, ctx.blk_vr_cache)  # noqa: SLF001
-    tc = ta.cast(Op, g.add(g.arena.alloc(
-        TupleCompare,
+    tc = ta.cast(Op, g.add(TupleCompare(
         op=op.op,  # type: ignore[attr-defined]
         left_n=ln,
         right_n=rn,
@@ -367,8 +363,7 @@ def _fo_tuple2_dict(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
     dl_args = [cm._resolve(dct), rk0, rk1]  # noqa: SLF001
     if default_v is not None:
         dl_args.append(cm._resolve(default_v))  # noqa: SLF001
-    dl = ta.cast(Op, g.add(g.arena.alloc(
-        DictLookupTuple2,
+    dl = ta.cast(Op, g.add(DictLookupTuple2(
         mode=mode,
         frozen=frozen,
         negate=negate,

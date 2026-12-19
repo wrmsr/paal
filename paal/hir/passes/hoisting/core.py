@@ -147,8 +147,7 @@ def _drop_dead_live_pending(graph: Graph, entry: FrameState) -> FrameState:
     dead_live = {li for li, lv in entry.live if isinstance(lv, ConstBool) and not lv.value}
     if not dead_live:
         return entry
-    return graph.arena.alloc(
-        FrameState,
+    return FrameState(
         entry.instr,
         entry.stack,
         tuple((pi, pv) for pi, pv in entry.pending if pi not in dead_live),
@@ -284,7 +283,7 @@ def _finalize_hoisted_ref_fields(
                 if term_st is not None:
                     setattr(b.term, 'state', rewrite_state_hoisted_ref(term_st, h_map, h_op))
                 if isinstance(b.term, Return) and b.term.value is not h_op:
-                    cl_r = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[h_op])))
+                    cl_r = ta.cast(Op, graph.add(Close(args=[h_op])))
                     b.ops.append(cl_r)
                     where[cl_r] = b
 
@@ -297,7 +296,7 @@ def _finalize_hoisted_ref_fields(
             r_exit.term.state = rewrite_state_hoisted_ref(r_exit.term.state, h_map, h_op)
 
         for tgt in exit_targets:
-            cl_e = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[h_op])))
+            cl_e = ta.cast(Op, graph.add(Close(args=[h_op])))
             tgt.ops.insert(0, cl_e)
             where[cl_e] = tgt
 
@@ -366,15 +365,14 @@ def _hoist_array_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> None:
             if pair is None:
                 abuf = ta.cast(
                     Op,
-                    hctx.graph.add(hctx.graph.arena.alloc(
-                        ArrayBuf,
+                    hctx.graph.add(ArrayBuf(
                         typecode=tc,
                         fmt=op_fmt,
                         check_type=not exact_arr,
                         args=[arr],
                     )),
                 )
-                alen = ta.cast(Op, hctx.graph.add(hctx.graph.arena.alloc(ArrayLen, args=[arr, abuf])))
+                alen = ta.cast(Op, hctx.graph.add(ArrayLen(args=[arr, abuf])))
                 hctx.pre.ops.extend((abuf, alen))
                 hctx.where[abuf] = hctx.pre
                 hctx.where[alen] = hctx.pre
@@ -413,15 +411,14 @@ def _hoist_bytearray_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> None:
             if ba_pair is None:
                 bbuf = ta.cast(
                     Op,
-                    hctx.graph.add(hctx.graph.arena.alloc(
-                        ArrayBuf,
+                    hctx.graph.add(ArrayBuf(
                         typecode='ba',
                         fmt='',
                         check_type=False,
                         args=[ba],
                     )),
                 )
-                blen = ta.cast(Op, hctx.graph.add(hctx.graph.arena.alloc(ArrayLen, args=[ba, bbuf])))
+                blen = ta.cast(Op, hctx.graph.add(ArrayLen(args=[ba, bbuf])))
                 hctx.pre.ops.extend((bbuf, blen))
                 hctx.where[bbuf] = hctx.pre
                 hctx.where[blen] = hctx.pre
@@ -549,9 +546,9 @@ class HoistInvariants(Pass):
                     changed = True
 
             way = header.preds.index(pre)
-            entry = entry.replaced({phi: phi.incoming[way] for phi in header.phis}, graph.arena)
+            entry = entry.replaced({phi: phi.incoming[way] for phi in header.phis})
             if ll_repl:
-                entry = entry.replaced(ll_repl, graph.arena)
+                entry = entry.replaced(ll_repl)
             entry = _drop_dead_live_pending(graph, entry)
             if any(where.get(v) in body or v not in where for v in entry.values()):
                 if used_nc_hoist:

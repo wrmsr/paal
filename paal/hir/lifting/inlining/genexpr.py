@@ -317,13 +317,13 @@ class _GenexprFuser:
             r_call = ta.cast(Call, self._src_val)
             rargs = r_call.args[2:]
             if len(rargs) == 1:
-                start_v: Value = lf.emit_at(lf.arena.alloc(ConstInt, value=0))
+                start_v: Value = lf.emit_at(ConstInt(value=0))
                 stop_v: Value = lf.int_of(Entry(rargs[0]), call0_state)
-                return start_v, stop_v, 1, lf.emit_at(lf.arena.alloc(ConstInt, value=1))
+                return start_v, stop_v, 1, lf.emit_at(ConstInt(value=1))
             if len(rargs) == 2:
                 start_v = lf.int_of(Entry(rargs[0]), call0_state)
                 stop_v = lf.int_of(Entry(rargs[1]), call0_state)
-                return start_v, stop_v, 1, lf.emit_at(lf.arena.alloc(ConstInt, value=1))
+                return start_v, stop_v, 1, lf.emit_at(ConstInt(value=1))
 
             if not (isinstance(rargs[2], Const) and type(rargs[2].obj) is int and rargs[2].obj != 0):
                 raise NotInlinedError('non-constant range step')
@@ -332,15 +332,15 @@ class _GenexprFuser:
                 raise NotInlinedError('big range step')
             start_v = lf.int_of(Entry(rargs[0]), call0_state)
             stop_v = lf.int_of(Entry(rargs[1]), call0_state)
-            step_v: Value = lf.emit_at(lf.arena.alloc(ConstInt, value=step_const))
+            step_v: Value = lf.emit_at(ConstInt(value=step_const))
             return start_v, stop_v, step_const, step_v
 
         seq_k = check.not_none(plan.seq_cls)
         if plan.need_guard_ver:
             lf.guard_type(self._src_val, seq_k, plan.need_guard_ver, call0_state)
-        start_v = lf.emit_at(lf.arena.alloc(ConstInt, value=0))
-        stop_v = lf.emit_at(lf.arena.alloc(Length, kind=seq_k, args=[self._src_val], state=call0_state))
-        step_v = lf.emit_at(lf.arena.alloc(ConstInt, value=1))
+        start_v = lf.emit_at(ConstInt(value=0))
+        stop_v = lf.emit_at(Length(kind=seq_k, args=[self._src_val], state=call0_state))
+        step_v = lf.emit_at(ConstInt(value=1))
         return start_v, stop_v, 1, step_v
 
     def _emit_preheader(
@@ -355,9 +355,9 @@ class _GenexprFuser:
         init_acc: Value | None = None
         if self._reducer is sum:
             init_acc = (
-                lf.emit_at(lf.arena.alloc(ConstFloat, obj=0.0))
+                lf.emit_at(ConstFloat(obj=0.0))
                 if sum_rep is Rep.FLOAT else
-                lf.emit_at(lf.arena.alloc(ConstInt, value=0))
+                lf.emit_at(ConstInt(value=0))
             )
 
         hdr = lf.graph.new_block('genexpr hdr')
@@ -365,27 +365,27 @@ class _GenexprFuser:
         cmp_cond = 'lt' if step_const > 0 else 'gt'
         if self._reducer is sum and sum_rep is Rep.FLOAT:
             # `sum(float_expr for x in empty)` must return `int(0)`, not `0.0`: bail cleanly on empty.
-            non_empty = lf.emit_at(lf.arena.alloc(IntCompare, cond=cmp_cond, args=[start_v, stop_v]))
+            non_empty = lf.emit_at(IntCompare(cond=cmp_cond, args=[start_v, stop_v]))
             pre_hdr = lf.graph.new_block('genexpr pre')
             pre_hdr.loop = start_blk.loop
             pre_hdr.preds = [start_blk]
-            pre_hdr.term = lf.arena.alloc(Jump, target=hdr)
+            pre_hdr.term = Jump(target=hdr)
             empty_bail = lf.graph.new_block('genexpr empty float')
             empty_bail.loop = start_blk.loop
             empty_bail.preds = [start_blk]
-            empty_bail.term = lf.arena.alloc(Leave, state=call0_state)
-            start_blk.term = lf.arena.alloc(Branch, cond=non_empty, then=pre_hdr, orelse=empty_bail)
+            empty_bail.term = Leave(state=call0_state)
+            start_blk.term = Branch(cond=non_empty, then=pre_hdr, orelse=empty_bail)
             hdr.preds = [pre_hdr]
         else:
-            start_blk.term = lf.arena.alloc(Jump, target=hdr)
+            start_blk.term = Jump(target=hdr)
             hdr.preds = [start_blk]
 
-        idx_phi = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=Rep.INT)))
+        idx_phi = ta.cast(Phi, lf.graph.add(Phi(rep=Rep.INT)))
         idx_phi.incoming.append(start_v)
         hdr.phis.append(idx_phi)
 
         if self._reducer is sum:
-            acc_phi = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=sum_rep)))
+            acc_phi = ta.cast(Phi, lf.graph.add(Phi(rep=sum_rep)))
             acc_phi.incoming.append(check.not_none(init_acc))
             hdr.phis.append(acc_phi)
             self._acc_phi = acc_phi
@@ -399,8 +399,8 @@ class _GenexprFuser:
         exhausted_blk.loop = start_blk.loop
         exhausted_blk.preds = [hdr]
 
-        cond_v = lf.emit_at(lf.arena.alloc(IntCompare, cond=cmp_cond, args=[idx_phi, stop_v]), block=hdr)
-        hdr.term = lf.arena.alloc(Branch, cond=cond_v, then=body_entry, orelse=exhausted_blk)
+        cond_v = lf.emit_at(IntCompare(cond=cmp_cond, args=[idx_phi, stop_v]), block=hdr)
+        hdr.term = Branch(cond=cond_v, then=body_entry, orelse=exhausted_blk)
         return step_v, hdr, idx_phi, body_entry, exhausted_blk
 
     def _release_body_locals(self, blk_r: Block, st_r: State, ctx_r: Inline) -> None:
@@ -408,12 +408,12 @@ class _GenexprFuser:
         lf.cur, lf.state, lf.inline = blk_r, st_r, ctx_r
         for v_d in ctx_r.deferred:
             if not isinstance(v_d, (Const, Null, BoxBool)):
-                lf.emit_at(lf.arena.alloc(Close, args=[v_d]))
+                lf.emit_at(Close(args=[v_d]))
         ctx_r.deferred.clear()
         for li in sorted(ctx_r.owned_locals):
             lv = st_r.locals[li]
             if isinstance(lv, Value) and lv.rep is Rep.REF and not isinstance(lv, (Const, Null, BoxBool)):
-                lf.emit_at(lf.arena.alloc(Close, args=[lv]))
+                lf.emit_at(Close(args=[lv]))
         ctx_r.owned_locals.clear()
 
     def _bool_of_entry(self, en: Entry) -> Value:
@@ -422,18 +422,18 @@ class _GenexprFuser:
         if v.rep is Rep.BOOL:
             return v
         if v.rep is Rep.INT:
-            z = lf.emit_at(lf.arena.alloc(ConstInt, value=0))
-            return lf.emit_at(lf.arena.alloc(IntCompare, cond='ne', args=[v, z]))
+            z = lf.emit_at(ConstInt(value=0))
+            return lf.emit_at(IntCompare(cond='ne', args=[v, z]))
         if v.rep is Rep.FLOAT:
-            z_f = lf.emit_at(lf.arena.alloc(ConstFloat, obj=0.0))
-            return lf.emit_at(lf.arena.alloc(FloatCompare, cond='ne', args=[v, z_f]))
+            z_f = lf.emit_at(ConstFloat(obj=0.0))
+            return lf.emit_at(FloatCompare(cond='ne', args=[v, z_f]))
         if isinstance(v, Const) and type(v.obj) in (bool, int, float, str, type(None)):
-            return lf.emit_at(lf.arena.alloc(ConstBool, value=bool(v.obj)))
+            return lf.emit_at(ConstBool(value=bool(v.obj)))
         kt_y = lf.known_type(v)
         if kt_y is bool:
-            return lf.emit_at(lf.arena.alloc(IsTrue, args=[v]))
+            return lf.emit_at(IsTrue(args=[v]))
         if kt_y in (int, float, str, list, tuple, dict, set, bytes):
-            return lf.emit_at(lf.arena.alloc(Truth, kind=kt_y, args=[v]))
+            return lf.emit_at(Truth(kind=kt_y, args=[v]))
         raise NotInlinedError('genexpr non-trivial truth')
 
     def _send_edge(
@@ -466,7 +466,7 @@ class _GenexprFuser:
             edge_b = lf.graph.new_block('gx_edge')
             edge_b.loop = True
             edge_b.preds = [src_b]
-            edge_b.term = lf.arena.alloc(Jump, target=dst_h)
+            edge_b.term = Jump(target=dst_h)
             jn = self._b_joins.setdefault(dst_lbl, BodyJoin())
             jn.arrivals.append(BodyArrival(edge_b, st_e, ctx_e))
             dst_h.preds.append(edge_b)
@@ -506,7 +506,7 @@ class _GenexprFuser:
             reps_s = {a.state.stack[si_k].value.rep for a in jn.arrivals}
             if len(reps_s) != 1 or any(a.state.stack[si_k].owned for a in jn.arrivals):
                 raise NotInlinedError('genexpr diamond stack phi')
-            phi_s = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=next(iter(reps_s)))))
+            phi_s = ta.cast(Phi, lf.graph.add(Phi(rep=next(iter(reps_s)))))
             phi_s.incoming.extend(a.state.stack[si_k].value for a in jn.arrivals)
             hb.phis.append(phi_s)
             st_cur.stack[si_k] = Entry(phi_s)
@@ -521,7 +521,7 @@ class _GenexprFuser:
             reps_l = {v.rep for v in v_l}
             if len(reps_l) != 1:
                 raise NotInlinedError('genexpr diamond local rep')
-            phi_l = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=next(iter(reps_l)))))
+            phi_l = ta.cast(Phi, lf.graph.add(Phi(rep=next(iter(reps_l)))))
             phi_l.incoming.extend(v_l)
             hb.phis.append(phi_l)
             st_cur.locals[li_k] = phi_l
@@ -544,15 +544,15 @@ class _GenexprFuser:
         if bname in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE'):
             cond_b: Value = (
                 top_b.value if top_b.value.rep is Rep.BOOL else
-                lf.emit_at(lf.arena.alloc(IsTrue, args=[top_b.value]))
+                lf.emit_at(IsTrue(args=[top_b.value]))
             )
             t_lbl, f_lbl = (taken_l, fall_l) if bname == 'POP_JUMP_IF_TRUE' else (fall_l, taken_l)
         else:
             if top_b.value.rep is not Rep.REF:
                 raise NotInlinedError('genexpr non-ref none branch')
-            cond_b = lf.emit_at(lf.arena.alloc(IsNone, args=[top_b.value]))
+            cond_b = lf.emit_at(IsNone(args=[top_b.value]))
             if top_b.owned:
-                lf.emit_at(lf.arena.alloc(Close, args=[top_b.value]))
+                lf.emit_at(Close(args=[top_b.value]))
             t_lbl, f_lbl = (taken_l, fall_l) if bname == 'POP_JUMP_IF_NONE' else (fall_l, taken_l)
 
         hb_now = lf.cur
@@ -570,7 +570,7 @@ class _GenexprFuser:
         )
         t_blk = self._send_edge(hb_now, t_lbl, lf.state.copy(), ctx_cur, from_branch=True)
         f_blk = self._send_edge(hb_now, f_lbl, lf.state.copy(), ctx_f, from_branch=True)
-        hb_now.term = lf.arena.alloc(Branch, cond=cond_b, then=t_blk, orelse=f_blk)
+        hb_now.term = Branch(cond=cond_b, then=t_blk, orelse=f_blk)
 
     def _handle_yield(self, ctx_cur: Inline, sum_rep: Rep, call0_state: FrameState) -> None:
         lf = self._lf
@@ -584,14 +584,14 @@ class _GenexprFuser:
                     raise _RetryFloatError
                 yv = lf.int_of(y_entry, call0_state)
                 lf.release_number(y_entry)
-                acc_next: Value = lf.emit_at(lf.arena.alloc(
-                    IntBinary, op='add', args=[check.not_none(self._acc_phi), yv], state=call0_state,
+                acc_next: Value = lf.emit_at(IntBinary(
+                    op='add', args=[check.not_none(self._acc_phi), yv], state=call0_state,
                 ))
             else:
                 yv = lf.float_of(y_entry, float, call0_state)
                 lf.release_number(y_entry)
-                acc_next = lf.emit_at(lf.arena.alloc(
-                    FloatBinary, op='add', args=[check.not_none(self._acc_phi), yv],
+                acc_next = lf.emit_at(FloatBinary(
+                    op='add', args=[check.not_none(self._acc_phi), yv],
                 ))
 
             self._release_body_locals(hb_now, lf.state, ctx_cur)
@@ -604,7 +604,7 @@ class _GenexprFuser:
             y_entry.value.rep is Rep.REF and
             not isinstance(y_entry.value, (Const, Null, BoxBool))
         ):
-            lf.emit_at(lf.arena.alloc(Close, args=[y_entry.value]))
+            lf.emit_at(Close(args=[y_entry.value]))
 
         self._release_body_locals(hb_now, lf.state, ctx_cur)
         short_b = lf.graph.new_block('gx_short')
@@ -614,10 +614,10 @@ class _GenexprFuser:
         cont_b.loop = True
         cont_b.preds = [hb_now]
         if self._reducer is any:
-            hb_now.term = lf.arena.alloc(Branch, cond=bcond, then=short_b, orelse=cont_b)
+            hb_now.term = Branch(cond=bcond, then=short_b, orelse=cont_b)
             self._short_in.append((short_b, True))
         else:
-            hb_now.term = lf.arena.alloc(Branch, cond=bcond, then=cont_b, orelse=short_b)
+            hb_now.term = Branch(cond=bcond, then=cont_b, orelse=short_b)
             self._short_in.append((short_b, False))
 
         self._latch_in.append((cont_b, None))
@@ -675,13 +675,13 @@ class _GenexprFuser:
                 if not lift_body_instr(lf, last_b, lift_instr=self._lift_instr):
                     raise NotInlinedError('genexpr body last left')
                 hb_now = lf.cur
-                hb_now.term = lf.arena.alloc(
-                    Jump, target=self._send_edge(hb_now, bb.successors[0], lf.state, ctx_cur),
+                hb_now.term = Jump(
+                    target=self._send_edge(hb_now, bb.successors[0], lf.state, ctx_cur),
                 )
             elif ctrl_b == 'jump':
                 hb_now = lf.cur
-                hb_now.term = lf.arena.alloc(
-                    Jump, target=self._send_edge(hb_now, bb.successors[0], lf.state, ctx_cur),
+                hb_now.term = Jump(
+                    target=self._send_edge(hb_now, bb.successors[0], lf.state, ctx_cur),
                 )
             elif ctrl_b == 'branch':
                 self._handle_branch(bb, last_b, ctx_cur)
@@ -705,47 +705,47 @@ class _GenexprFuser:
         latch.loop = True
         latch.preds = [b_l for b_l, _ in self._latch_in]
         for b_l, _ in self._latch_in:
-            b_l.term = lf.arena.alloc(Jump, target=latch)
+            b_l.term = Jump(target=latch)
 
         if self._reducer is sum:
             acc_phi_s = check.not_none(self._acc_phi)
             if len(self._latch_in) == 1:
                 acc_latch: Value = check.not_none(self._latch_in[0][1])
             else:
-                acc_lphi = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=sum_rep)))
+                acc_lphi = ta.cast(Phi, lf.graph.add(Phi(rep=sum_rep)))
                 acc_lphi.incoming.extend(check.not_none(v_a) for _, v_a in self._latch_in)
                 latch.phis.append(acc_lphi)
                 acc_latch = acc_lphi
             acc_phi_s.incoming.append(acc_latch)
 
         lf.cur, lf.inline = latch, None
-        idx_next = lf.emit_at(lf.arena.alloc(IntBinary, op='add', args=[idx_phi, step_v], state=call0_state))
-        lf.emit_at(lf.arena.alloc(BackEdge, instr=self._call0_ins, state=call0_state, deopt_on_pending=True))
+        idx_next = lf.emit_at(IntBinary(op='add', args=[idx_phi, step_v], state=call0_state))
+        lf.emit_at(BackEdge(instr=self._call0_ins, state=call0_state, deopt_on_pending=True))
         idx_phi.incoming.append(idx_next)
         hdr.preds.append(latch)
-        latch.term = lf.arena.alloc(Jump, target=hdr)
+        latch.term = Jump(target=hdr)
 
         if self._branch_targets is not None:
             res_val: Value = lf.emit_at(
-                lf.arena.alloc(ConstBool, value=(self._reducer is all)), block=exhausted_blk,
+                ConstBool(value=(self._reducer is all)), block=exhausted_blk,
             )
             return exhausted_blk, res_val
         if self._reducer is sum:
             return exhausted_blk, check.not_none(self._acc_phi)
         if not self._short_in:
-            res_val = lf.emit_at(lf.arena.alloc(ConstBool, value=(self._reducer is all)), block=exhausted_blk)
+            res_val = lf.emit_at(ConstBool(value=(self._reducer is all)), block=exhausted_blk)
             return exhausted_blk, res_val
 
         done_blk = lf.graph.new_block('genexpr join')
         done_blk.loop = self._start_blk.loop
-        ex_val = lf.emit_at(lf.arena.alloc(ConstBool, value=(self._reducer is all)), block=exhausted_blk)
-        exhausted_blk.term = lf.arena.alloc(Jump, target=done_blk)
+        ex_val = lf.emit_at(ConstBool(value=(self._reducer is all)), block=exhausted_blk)
+        exhausted_blk.term = Jump(target=done_blk)
         done_blk.preds = [exhausted_blk]
-        res_phi = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=Rep.BOOL)))
+        res_phi = ta.cast(Phi, lf.graph.add(Phi(rep=Rep.BOOL)))
         res_phi.incoming.append(ex_val)
         for sb, sval in self._short_in:
-            sv = lf.emit_at(lf.arena.alloc(ConstBool, value=sval), block=sb)
-            sb.term = lf.arena.alloc(Jump, target=done_blk)
+            sv = lf.emit_at(ConstBool(value=sval), block=sb)
+            sb.term = Jump(target=done_blk)
             done_blk.preds.append(sb)
             res_phi.incoming.append(sv)
         done_blk.phis.append(res_phi)
@@ -757,15 +757,15 @@ class _GenexprFuser:
         ops_win = after.stack[len(after.stack) - self._window:]
         del after.stack[len(after.stack) - self._window:]
         lf.cur, lf.state = blk, after
-        after.stack.append(Entry(lf.emit_at(lf.arena.alloc(Const, obj=None, type=type(None))), owned=False))
-        after.stack.append(Entry(lf.emit_at(lf.arena.alloc(Null)), owned=False))
+        after.stack.append(Entry(lf.emit_at(Const(obj=None, type=type(None))), owned=False))
+        after.stack.append(Entry(lf.emit_at(Null()), owned=False))
         lf.release_at(
             self._release_ins,
             [e.value for e in ops_win if e.owned and e.value.rep is Rep.REF],
             then=lf.by_label[target_lbl].instrs[0],
         )
         target = self._joins.edge(lf.cur, target_lbl, after, two_way=False)
-        lf.cur.term = lf.arena.alloc(Jump, target=target)
+        lf.cur.term = Jump(target=target)
 
     def try_emit(self, sum_rep: Rep) -> bool:
         lf = self._lf
@@ -783,8 +783,8 @@ class _GenexprFuser:
                 elem_entry = Entry(idx_phi)
             else:
                 seq_k = check.not_none(self._plan.seq_cls)
-                item_v = lf.emit_at(lf.arena.alloc(
-                    Item, kind=seq_k, args=[self._src_val, idx_phi], state=call0_state,
+                item_v = lf.emit_at(Item(
+                    kind=seq_k, args=[self._src_val, idx_phi], state=call0_state,
                 ))
                 elem_entry = Entry(item_v, owned=True)
 
@@ -837,7 +837,7 @@ class _GenexprFuser:
                     short_blk.loop = self._start_blk.loop
                     short_blk.preds = [sb for sb, _ in self._short_in]
                     for sb, _ in self._short_in:
-                        sb.term = lf.arena.alloc(Jump, target=short_blk)
+                        sb.term = Jump(target=short_blk)
                 self._finish_branch_target(caller, short_blk, short_lbl_t)
             return True
 

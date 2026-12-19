@@ -214,7 +214,7 @@ class MutForwardCtx:
     changed: bool = False
 
     def emit_dup_forward(self, op: Op, src: Value, *, typ: type | None = None) -> None:
-        dup = ta.cast(Op, self.graph.add(self.graph.arena.alloc(Dup, args=[src], type=typ or op.type or src.type)))
+        dup = ta.cast(Op, self.graph.add(Dup(args=[src], type=typ or op.type or src.type)))
         self.kept.append(dup)
         self.repl[op] = dup
         self.state.alive[dup] = -1
@@ -693,7 +693,7 @@ def _ef_build_composite(ctx: MutForwardCtx, op: BuildTuple | BuildList | BuildDi
             if is_alive(a, st.alive):
                 st.titems[(op, idx)] = a
     elif isinstance(op, BuildList):
-        ci = ta.cast(Op, ctx.graph.add(ctx.graph.arena.alloc(ConstInt, value=len(op.args))))
+        ci = ta.cast(Op, ctx.graph.add(ConstInt(value=len(op.args))))
         ctx.kept.append(ci)
         st.mlens[op] = ci
 
@@ -726,7 +726,7 @@ def _ef_call_record(ctx: MutForwardCtx, op: CallRecord) -> None:
 @_rb_eff.on()
 def _ef_build_empty(ctx: MutForwardCtx, op: BuildEmptyDict | BuildEmptySet) -> None:
     ctx.state.alive[op] = -1
-    ci = ta.cast(Op, ctx.graph.add(ctx.graph.arena.alloc(ConstInt, value=0)))
+    ci = ta.cast(Op, ctx.graph.add(ConstInt(value=0)))
     ctx.kept.append(ci)
     ctx.state.mlens[op] = ci
 

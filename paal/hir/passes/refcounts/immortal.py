@@ -584,7 +584,7 @@ def _walk_dom_elide(
                     changed = True
                     continue
                 if arg0 in pure_dtor or arg0 in dom_pure:
-                    close_op = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[arg0])))
+                    close_op = ta.cast(Op, graph.add(Close(args=[arg0])))
                     kept.append(close_op)
                     changed = True
                     continue

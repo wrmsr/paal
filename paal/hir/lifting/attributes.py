@@ -144,7 +144,7 @@ class AttributeRules:
         ):
             method = getattr(int, name)
             lf.pin(method)
-            st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(Const, obj=method, type=type(method))))
+            st.stack[-1] = Entry(lf.emit(Const(obj=method, type=type(method))))
             st.stack.append(owner)
             return True
 
@@ -180,7 +180,7 @@ class AttributeRules:
         cls = known if known is not None else seen[0] if seen else None
         if cls is None:
             if name == '__class__' and not (instr.oparg & 1) and lf.paired_null(instr) is None:
-                res = lf.emit(self._l.arena.alloc(LoadClass, args=[v], state=lf.frame_state(instr)))
+                res = lf.emit(LoadClass(args=[v], state=lf.frame_state(instr)))
                 st.stack[-1] = Entry(res, owned=True)
                 if owner.owned:
                     lf.release(instr, [v])
@@ -192,7 +192,7 @@ class AttributeRules:
                     (tver := _rt.type_version(type))
             ):
                 lf.guard_type(v, type, tver, lf.frame_state(instr))
-                res = lf.emit(self._l.arena.alloc(LoadTypeName, args=[v], qualname=(name == '__qualname__')))
+                res = lf.emit(LoadTypeName(args=[v], qualname=(name == '__qualname__')))
                 st.stack[-1] = Entry(res, owned=True)
                 if owner.owned:
                     lf.release(instr, [v])
@@ -217,7 +217,7 @@ class AttributeRules:
                 (tver := _rt.type_version(type))
         ):
             lf.guard_type(v, type, tver, lf.frame_state(instr))
-            res = lf.emit(self._l.arena.alloc(LoadTypeName, args=[v], qualname=(name == '__qualname__')))
+            res = lf.emit(LoadTypeName(args=[v], qualname=(name == '__qualname__')))
             st.stack[-1] = Entry(res, owned=True)
             if owner.owned:
                 lf.release(instr, [v])
@@ -248,8 +248,8 @@ class AttributeRules:
         for i, cls in enumerate(classes):
             def make_cond(c: type = cls) -> Value:
                 lf.pin(c)
-                return lf.emit(self._l.arena.alloc(
-                    IsSame, args=[owner_v, lf.emit(self._l.arena.alloc(Const, obj=c, type=type))],
+                return lf.emit(IsSame(
+                    args=[owner_v, lf.emit(Const(obj=c, type=type))],
                 ))
 
             def run_arm(c: type = cls, checked: bool = i < last_i) -> bool:
@@ -303,7 +303,7 @@ class AttributeRules:
         for i, (cls, ver) in enumerate(zip(classes, versions)):
             def make_cond(c: type = cls, v: int = ver) -> Value:
                 lf.pin(c)
-                return lf.emit(self._l.arena.alloc(IsTypeVersion, args=[owner_v], cls=c, version=v))
+                return lf.emit(IsTypeVersion(args=[owner_v], cls=c, version=v))
 
             def run_arm(c: type = cls, v: int = ver, checked: bool = i < last_i) -> bool:
                 if checked:
@@ -367,8 +367,7 @@ class AttributeRules:
         state = lf.frame_state(instr)
         v = owner.value
         lf.pin(sp.base)
-        lf.emit(self._l.arena.alloc(
-            GuardVersionSet,
+        lf.emit(GuardVersionSet(
             base=sp.base,
             attr=name,
             kind=sp.kind,
@@ -381,8 +380,7 @@ class AttributeRules:
             state=state,
         ))
         if sp.kind == 'member':
-            val = lf.emit(self._l.arena.alloc(
-                LoadMember,
+            val = lf.emit(LoadMember(
                 args=[v],
                 offset=sp.offset,
                 kind=sp.member_kind,
@@ -398,8 +396,7 @@ class AttributeRules:
 
         if sp.kind == 'slot':
             lf.pin(name)
-            val = lf.emit(self._l.arena.alloc(
-                LoadField,
+            val = lf.emit(LoadField(
                 args=[v],
                 offset=sp.offset,
                 valid_offset=0,
@@ -409,13 +406,13 @@ class AttributeRules:
             ))
             st.stack[-1] = Entry(val, owned=True)
             if method_form:
-                st.stack.append(Entry(lf.emit(self._l.arena.alloc(Null))))
+                st.stack.append(Entry(lf.emit(Null())))
             if owner.owned:
                 lf.release(instr, [v])
             return True
 
         lf.pin(sp.method_func)
-        st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(Const, obj=sp.method_func, type=fixed_type(sp.method_func))))
+        st.stack[-1] = Entry(lf.emit(Const(obj=sp.method_func, type=fixed_type(sp.method_func))))
         st.stack.append(owner)
         if null is not None:
             lf.skip(null)
@@ -442,8 +439,7 @@ class AttributeRules:
             return False
         state = lf.frame_state(instr)
         if is_definition(found):
-            lf.emit(self._l.arena.alloc(
-                GuardGlobal,
+            lf.emit(GuardGlobal(
                 global_name=name,
                 obj=found,
                 globals=names,
@@ -451,10 +447,9 @@ class AttributeRules:
                 state=state,
             ))
             lf.pin(found)
-            value = Entry(lf.emit(self._l.arena.alloc(Const, obj=found, type=fixed_type(found))))
+            value = Entry(lf.emit(Const(obj=found, type=fixed_type(found))))
         else:
-            read = lf.emit(self._l.arena.alloc(
-                ReadGlobal,
+            read = lf.emit(ReadGlobal(
                 global_name=name,
                 globals=names,
                 builtins=names,
@@ -466,7 +461,7 @@ class AttributeRules:
         lf.pin(module)
         st.stack[-1] = value  # (the module was a constant: nothing of it to give up)
         if instr.oparg & 1:
-            st.stack.append(Entry(lf.emit(self._l.arena.alloc(Null))))
+            st.stack.append(Entry(lf.emit(Null())))
         return True
 
     # a class, itself
@@ -483,10 +478,10 @@ class AttributeRules:
     ) -> None:
         lf = self._l
         if not known:
-            lf.emit(self._l.arena.alloc(GuardIs, args=[owner], obj=cls, state=state))
+            lf.emit(GuardIs(args=[owner], obj=cls, state=state))
             lf.pin(cls)
 
-        lf.emit(self._l.arena.alloc(GuardClassVersion, args=[owner], version=version, state=state))
+        lf.emit(GuardClassVersion(args=[owner], version=version, state=state))
         if meta_version:
             # (a metaclass other than `type`: it has nothing of the name while it is as it was)
             lf.guard_type(owner, type(cls), meta_version, state)
@@ -514,7 +509,7 @@ class AttributeRules:
             if member is not None:
                 self._guard_class(owner.value, cls, member.version, member.meta_version, state, known=known)
                 lf.pin(member.member)
-                func = lf.emit(self._l.arena.alloc(Const, obj=member.member, type=fixed_type(member.member)))
+                func = lf.emit(Const(obj=member.member, type=fixed_type(member.member)))
                 st.stack[-1] = Entry(func)
                 if null is not None and skip_paired_null:
                     lf.skip(null)
@@ -522,7 +517,7 @@ class AttributeRules:
                 if member.bound:
                     st.stack.append(owner)  # (a classmethod's function, and the class)
                 else:
-                    st.stack.append(Entry(lf.emit(self._l.arena.alloc(Null))))
+                    st.stack.append(Entry(lf.emit(Null())))
                     if owner.owned:
                         lf.release(instr, [owner.value], then=lf.after(null) if null is not None else None)
 
@@ -537,11 +532,11 @@ class AttributeRules:
                 if found_new is object.__new__:
                     self._guard_class(owner.value, cls, ver, 0, state, known=known)
                     lf.pin(object.__new__)
-                    func = lf.emit(self._l.arena.alloc(Const, obj=object.__new__, type=fixed_type(object.__new__)))
+                    func = lf.emit(Const(obj=object.__new__, type=fixed_type(object.__new__)))
                     st.stack[-1] = Entry(func)
                     if null is not None and skip_paired_null:
                         lf.skip(null)
-                    st.stack.append(Entry(lf.emit(self._l.arena.alloc(Null))))
+                    st.stack.append(Entry(lf.emit(Null())))
                     if owner.owned:
                         lf.release(instr, [owner.value], then=lf.after(null) if null is not None else None)
                     return True
@@ -556,9 +551,8 @@ class AttributeRules:
         lf.pin(attr.value)
         if attr.value_version:
             # (the value's own type, where that can change: given a `__get__`, the read would be its to answer)
-            held = lf.emit(self._l.arena.alloc(Const, obj=attr.value))
-            lf.emit(self._l.arena.alloc(
-                GuardType,
+            held = lf.emit(Const(obj=attr.value))
+            lf.emit(GuardType(
                 args=[held],
                 cls=type(attr.value),
                 version=attr.value_version,
@@ -566,7 +560,7 @@ class AttributeRules:
             ))
             lf.pin(type(attr.value))
 
-        st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(Const, obj=attr.value, type=fixed_type(attr.value))))
+        st.stack[-1] = Entry(lf.emit(Const(obj=attr.value, type=fixed_type(attr.value))))
         if owner.owned:
             lf.release(instr, [owner.value])
         return True
@@ -591,9 +585,8 @@ class AttributeRules:
         if field.default_version:
             # What the class has of the name, behind the instance's own value, is of a type that can change: given
             # a `__set__` it would win over the instance's value. Its type is held to the version it was planned at.
-            held = lf.emit(self._l.arena.alloc(Const, obj=field.default))
-            lf.emit(self._l.arena.alloc(
-                GuardType,
+            held = lf.emit(Const(obj=field.default))
+            lf.emit(GuardType(
                 args=[held],
                 cls=type(field.default),
                 version=field.default_version,
@@ -603,7 +596,7 @@ class AttributeRules:
             lf.pin(type(field.default))
 
         if field.tuple_index >= 0:
-            return lf.emit(self._l.arena.alloc(LoadTupleItem, args=[owner], index=field.tuple_index, state=state))
+            return lf.emit(LoadTupleItem(args=[owner], index=field.tuple_index, state=state))
         if field.fallback:
             lf.pin(field.default)
         if cold_attr:
@@ -616,8 +609,7 @@ class AttributeRules:
         # an instance value with nothing of the name on the class, read under `except AttributeError: pass` - a
         # value made on first use and kept: its absence is the handler's body, entered with no exception made
         landing = lf.landing(instr, state) if not field.has_default and field.valid_offset else None
-        return lf.emit(self._l.arena.alloc(
-            LoadField,
+        return lf.emit(LoadField(
             args=[owner],
             offset=field.offset,
             valid_offset=field.valid_offset,
@@ -653,8 +645,7 @@ class AttributeRules:
                 use_md = lf.use_managed_dict(instr, cls)
                 if use_md:
                     lf.pin(name)
-                lf.emit(lf.arena.alloc(
-                    GuardUnshadowed,
+                lf.emit(GuardUnshadowed(
                     args=[owner.value],
                     cls=cls,
                     keys_version=method.keys_version,
@@ -665,13 +656,13 @@ class AttributeRules:
                 ))
 
             lf.pin(method.member)
-            st.stack[-1] = Entry(lf.emit(lf.arena.alloc(
-                Const, obj=method.member, type=fixed_type(method.member),
+            st.stack[-1] = Entry(lf.emit(Const(
+                obj=method.member, type=fixed_type(method.member),
             )))
             if method.bound_cls is not None:
                 lf.pin(method.bound_cls)
-                st.stack.append(Entry(lf.emit(lf.arena.alloc(
-                    Const, obj=method.bound_cls, type=fixed_type(method.bound_cls),
+                st.stack.append(Entry(lf.emit(Const(
+                    obj=method.bound_cls, type=fixed_type(method.bound_cls),
                 ))))
                 if owner.owned:
                     lf.release(instr, [owner.value], then=lf.after(null) if null is not None else None)
@@ -687,9 +678,9 @@ class AttributeRules:
             # (a type whose instances get a dict on first use - `io.StringIO`: the type's method, while the
             # instance has none)
             lf.guard_type(owner.value, cls, lazy.version, state)
-            lf.emit(lf.arena.alloc(GuardNoDict, args=[owner.value], offset=lazy.dict_offset, state=state))
+            lf.emit(GuardNoDict(args=[owner.value], offset=lazy.dict_offset, state=state))
             lf.pin(lazy.member)
-            st.stack[-1] = Entry(lf.emit(lf.arena.alloc(Const, obj=lazy.member, type=fixed_type(lazy.member))))
+            st.stack[-1] = Entry(lf.emit(Const(obj=lazy.member, type=fixed_type(lazy.member))))
             st.stack.append(owner)
             if null is not None and skip_paired_null:
                 lf.skip(null)
@@ -727,7 +718,7 @@ class AttributeRules:
         ):
             lf.pin(cls)
             if method_form:
-                lf.state.stack.append(Entry(lf.emit(lf.arena.alloc(Null))))
+                lf.state.stack.append(Entry(lf.emit(Null())))
             return True
 
         if prop.prop_obj is not None:
@@ -747,8 +738,7 @@ class AttributeRules:
         st = lf.state
         owner_entry = st.stack[-1]
         then = lf.after(instr)
-        result = lf.emit(lf.arena.alloc(
-            CallGetter,
+        result = lf.emit(CallGetter(
             args=[owner_entry.value],
             instr=instr,
             func_addr=id(prop.getter),
@@ -764,7 +754,7 @@ class AttributeRules:
             if owner_entry.owned and owner_entry.value.rep is Rep.REF:
                 lf.release(instr, [owner_entry.value])
         else:
-            lf.emit(lf.arena.alloc(CheckBreaker, instr=instr, state=lf.frame_state(then)))
+            lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
 
         lf.ran_python(then)
         return True
@@ -826,25 +816,24 @@ class AttributeRules:
                     )
                 )
             ):
-                lf.emit(lf.arena.alloc(
-                    GuardIs,
+                lf.emit(GuardIs(
                     args=[value],
                     obj=cur,
                     state=dc.replace(state, drops=(*state.drops, value)),
                 ))
                 lf.pin(cur)
-                lf.emit(lf.arena.alloc(Close, args=[value]))
+                lf.emit(Close(args=[value]))
                 lf.inline.monomorphized = True
-                st.stack[-1] = Entry(lf.emit(lf.arena.alloc(Const, obj=cur, type=fixed_type(cur))))
+                st.stack[-1] = Entry(lf.emit(Const(obj=cur, type=fixed_type(cur))))
                 if method_form:
-                    st.stack.append(Entry(lf.emit(lf.arena.alloc(Null))))
+                    st.stack.append(Entry(lf.emit(Null())))
                 return True
 
         if use_cold:
             st.clear_types()
         st.stack[-1] = Entry(value, owned=True)
         if method_form:
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(Null))))
+            st.stack.append(Entry(lf.emit(Null())))
         if owner.owned:
             lf.release(instr, [owner.value])
         return True
@@ -865,9 +854,8 @@ class AttributeRules:
         lf.guard_type(owner.value, cls, shared.version, state)
         lf.pin(shared.value)
         if shared.value_version:
-            held = lf.emit(lf.arena.alloc(Const, obj=shared.value))
-            lf.emit(lf.arena.alloc(
-                GuardType,
+            held = lf.emit(Const(obj=shared.value))
+            lf.emit(GuardType(
                 args=[held],
                 cls=type(shared.value),
                 version=shared.value_version,
@@ -880,8 +868,7 @@ class AttributeRules:
             # probe the managed dict via `ll_load_managed_dict` with `shared.value` as fallback (0 deopts!).
             lf.pin(name)
             lf.pin(cls)
-            got = lf.emit(lf.arena.alloc(
-                LoadField,
+            got = lf.emit(LoadField(
                 args=[owner.value],
                 offset=0,
                 valid_offset=shared.valid_offset,
@@ -896,8 +883,7 @@ class AttributeRules:
             st.stack[-1] = Entry(got, owned=True)
         else:
             if shared.keys_version:
-                lf.emit(lf.arena.alloc(
-                    GuardUnshadowed,
+                lf.emit(GuardUnshadowed(
                     args=[owner.value],
                     cls=cls,
                     keys_version=shared.keys_version,
@@ -907,12 +893,12 @@ class AttributeRules:
                     state=state,
                 ))
 
-            st.stack[-1] = Entry(lf.emit(lf.arena.alloc(
-                Const, obj=shared.value, type=fixed_type(shared.value),
+            st.stack[-1] = Entry(lf.emit(Const(
+                obj=shared.value, type=fixed_type(shared.value),
             )))
 
         if method_form:
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(Null))))
+            st.stack.append(Entry(lf.emit(Null())))
         if owner.owned:
             lf.release(instr, [owner.value])
         return True
@@ -939,7 +925,7 @@ class AttributeRules:
             if ver:
                 lf.guard_type(owner.value, cls, ver, state)
                 lf.pin(cls)
-                st.stack[-1] = Entry(lf.emit(lf.arena.alloc(Const, obj=cls, type=fixed_type(cls))))
+                st.stack[-1] = Entry(lf.emit(Const(obj=cls, type=fixed_type(cls))))
                 if owner.owned:
                     lf.release(instr, [owner.value])
                 return True
@@ -963,8 +949,7 @@ class AttributeRules:
 
         if (getset := plan_getset(cls, name)) is not None and not method_form:
             lf.guard_type(owner.value, cls, getset.version, state)
-            got = lf.emit(lf.arena.alloc(
-                LoadGetSet,
+            got = lf.emit(LoadGetSet(
                 args=[owner.value],
                 attr=name,
                 getter_addr=getset.getter_addr,
@@ -977,8 +962,7 @@ class AttributeRules:
 
         if (member := plan_member(cls, name)) is not None and not method_form and null is None:
             lf.guard_type(owner.value, cls, member.version, state)
-            got = lf.emit(lf.arena.alloc(
-                LoadMember,
+            got = lf.emit(LoadMember(
                 args=[owner.value],
                 offset=member.offset,
                 kind=member.kind,
@@ -1005,8 +989,7 @@ class AttributeRules:
                     use_md = lf.use_managed_dict(instr, cls)
                     if use_md:
                         lf.pin(name)
-                    lf.emit(lf.arena.alloc(
-                        GuardUnshadowed,
+                    lf.emit(GuardUnshadowed(
                         args=[owner.value],
                         cls=cls,
                         keys_version=method.keys_version,
@@ -1019,13 +1002,13 @@ class AttributeRules:
                 lf.pin(method.member)
                 if method.bound_cls is not None:
                     lf.pin(method.bound_cls)
-                    recv: Value = lf.emit(lf.arena.alloc(
-                        Const, obj=method.bound_cls, type=fixed_type(method.bound_cls),
+                    recv: Value = lf.emit(Const(
+                        obj=method.bound_cls, type=fixed_type(method.bound_cls),
                     ))
                 else:
                     recv = owner.value
 
-                bm = lf.emit(lf.arena.alloc(MakeBoundMethod, args=[recv], func=method.member))
+                bm = lf.emit(MakeBoundMethod(args=[recv], func=method.member))
                 st.stack[-1] = Entry(bm, owned=True)
                 if owner.owned:
                     lf.release(instr, [owner.value])
@@ -1073,8 +1056,7 @@ class AttributeRules:
         iname = sys.intern(name) if use_md else ''
         if iname:
             lf.pin(iname)
-        value = lf.emit(self._l.arena.alloc(
-            LoadField,
+        value = lf.emit(LoadField(
             args=[owner.value],
             offset=plan.offset,
             valid_offset=plan.valid_offset,

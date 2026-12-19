@@ -133,8 +133,7 @@ def fuse_guard_field_is(graph: Graph, order: list[Block]) -> bool:
                 i += 1
                 continue
 
-            gfi = ta.cast(Op, graph.add(graph.arena.alloc(
-                GuardFieldIs,
+            gfi = ta.cast(Op, graph.add(GuardFieldIs(
                 args=[lf.args[0]],
                 offset=lf.offset,
                 valid_offset=lf.valid_offset,
@@ -144,14 +143,14 @@ def fuse_guard_field_is(graph: Graph, order: list[Block]) -> bool:
             graph.pins.append(target)
             const_val: Value = lf
             if need_const:
-                const_val = graph.add(graph.arena.alloc(Const, obj=target, type=fixed_type(target)))
+                const_val = graph.add(Const(obj=target, type=fixed_type(target)))
             end_scan = kill_idx if kill_idx >= 0 else len(b.ops)
             for m in range(j + 1, end_scan):
                 mop = b.ops[m]
                 if isinstance(mop, Release) and any(a is lf for a in mop.args[1:]):
                     mop.args = [mop.args[0], *(a for a in mop.args[1:] if a is not lf)]
                 if mop.state is not None:
-                    mop.state = mop.state.replace_borrowed_dup(lf, const_val, graph.arena)
+                    mop.state = mop.state.replace_borrowed_dup(lf, const_val)
 
             if kill_idx >= 0:
                 del b.ops[kill_idx]

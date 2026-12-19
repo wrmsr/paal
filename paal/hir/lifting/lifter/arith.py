@@ -297,7 +297,7 @@ class ArithLifter:
         if lt is None:
             def cond_left() -> Value:
                 ctx.pin(float)
-                return ctx.emit(ctx.arena.alloc(IsTypeVersion, args=[left.value], cls=float, version=fver))
+                return ctx.emit(IsTypeVersion(args=[left.value], cls=float, version=fver))
 
             def arm_left_float() -> bool:
                 st_arm = ctx.state
@@ -308,7 +308,7 @@ class ArithLifter:
                 al, ar = st_arm.stack[-2], st_arm.stack[-1]
                 lv = ctx.float_of(al, float, s)
                 rv = lv if same_val else ctx.number_val(ar, rt, s)
-                res = ctx.emit(ctx.arena.alloc(FloatBinary, op=op, args=[lv, rv], state=s))
+                res = ctx.emit(FloatBinary(op=op, args=[lv, rv], state=s))
                 self._finish_binary_num(al, ar, res)
                 return True
 
@@ -317,7 +317,7 @@ class ArithLifter:
         if rt is None and not same_val:
             def cond_right() -> Value:
                 ctx.pin(float)
-                return ctx.emit(ctx.arena.alloc(IsTypeVersion, args=[right.value], cls=float, version=fver))
+                return ctx.emit(IsTypeVersion(args=[right.value], cls=float, version=fver))
 
             def arm_right_float() -> bool:
                 st_arm = ctx.state
@@ -326,7 +326,7 @@ class ArithLifter:
                 al, ar = st_arm.stack[-2], st_arm.stack[-1]
                 lv = ctx.int_to_float(ctx.int_of(al, s))
                 rv = ctx.float_of(ar, float, s)
-                res = ctx.emit(ctx.arena.alloc(FloatBinary, op=op, args=[lv, rv], state=s))
+                res = ctx.emit(FloatBinary(op=op, args=[lv, rv], state=s))
                 self._finish_binary_num(al, ar, res)
                 return True
 
@@ -338,7 +338,7 @@ class ArithLifter:
             al, ar = st_arm.stack[-2], st_arm.stack[-1]
             lv = ctx.int_of(al, s)
             rv = lv if same_val else ctx.int_of(ar, s)
-            res = ctx.emit(ctx.arena.alloc(IntBinary, op=op, args=[lv, rv], state=s))
+            res = ctx.emit(IntBinary(op=op, args=[lv, rv], state=s))
             self._finish_binary_num(al, ar, res)
             return True
 
@@ -358,10 +358,10 @@ class ArithLifter:
             return False
 
         def cond_li() -> Value:
-            return ctx.emit(ctx.arena.alloc(IsTypeVersion, args=[left.value], cls=int, version=iver))
+            return ctx.emit(IsTypeVersion(args=[left.value], cls=int, version=iver))
 
         def cond_ri() -> Value:
-            return ctx.emit(ctx.arena.alloc(IsTypeVersion, args=[right.value], cls=int, version=iver))
+            return ctx.emit(IsTypeVersion(args=[right.value], cls=int, version=iver))
 
         def arm_ii() -> bool:
             st_arm = ctx.state
@@ -371,7 +371,7 @@ class ArithLifter:
             al, ar = st_arm.stack[-2], st_arm.stack[-1]
             lv = ctx.int_of(al, s)
             rv = ctx.int_of(ar, s)
-            res = ctx.emit(ctx.arena.alloc(IntBinary, op=op, args=[lv, rv], state=s))
+            res = ctx.emit(IntBinary(op=op, args=[lv, rv], state=s))
             self._finish_binary_num(al, ar, res)
             return True
 
@@ -381,7 +381,7 @@ class ArithLifter:
             al, ar = st_arm.stack[-2], st_arm.stack[-1]
             lv = ctx.number_val(al, None, s)
             rv = ctx.number_val(ar, None, s)
-            res = ctx.emit(ctx.arena.alloc(FloatBinary, op=op, args=[lv, rv], state=s))
+            res = ctx.emit(FloatBinary(op=op, args=[lv, rv], state=s))
             self._finish_binary_num(al, ar, res)
             return True
 
@@ -406,15 +406,14 @@ class ArithLifter:
             state: FrameState,
     ) -> None:
         ctx = self._ctx
-        ar = ctx.arena
         if lt is bool and rt is bool and int_only in ('and', 'or', 'xor'):
             lb_v = left.value if left.value.rep is Rep.BOOL else ctx.emit(
-                ar.alloc(BoolOf, args=[ctx.boxed(left).value], state=state),
+                BoolOf(args=[ctx.boxed(left).value], state=state),
             )
             rb_v = right.value if right.value.rep is Rep.BOOL else ctx.emit(
-                ar.alloc(BoolOf, args=[ctx.boxed(right).value], state=state),
+                BoolOf(args=[ctx.boxed(right).value], state=state),
             )
-            res_bool = ctx.emit(ar.alloc(BoolBitop, op=int_only, args=[lb_v, rb_v]))
+            res_bool = ctx.emit(BoolBitop(op=int_only, args=[lb_v, rb_v]))
             self._finish_binary_num(left, right, res_bool)
             return
 
@@ -427,12 +426,11 @@ class ArithLifter:
             if is_big_input:
                 lb = ctx.boxed(left)
                 rb = ctx.boxed(right)
-                res_a = ctx.emit(ar.alloc(IntArithObj, op=int_only, args=[lb.value, rb.value], state=state))
+                res_a = ctx.emit(IntArithObj(op=int_only, args=[lb.value, rb.value], state=state))
                 self._finish_binary_num(lb, rb, res_a, owned=True)
                 return
 
-            res = ctx.emit(ar.alloc(
-                IntBinary,
+            res = ctx.emit(IntBinary(
                 op=int_only,
                 args=[ctx.int_of(left, state), ctx.int_of(right, state)],
                 state=state,
@@ -456,8 +454,7 @@ class ArithLifter:
                     (int_only == 'rshift' and isinstance(rv, ConstInt) and 0 <= rv.value < 59)
                 )
             )
-            res = ctx.emit(ar.alloc(
-                IntBinary,
+            res = ctx.emit(IntBinary(
                 op=int_only,
                 args=[lv, rv],
                 checked=not no_leave,
@@ -468,7 +465,7 @@ class ArithLifter:
 
         lb = ctx.boxed(left)
         rb = ctx.boxed(right)
-        res_b = ctx.emit(ar.alloc(IntBitop, op=int_only, args=[lb.value, rb.value], state=state))
+        res_b = ctx.emit(IntBitop(op=int_only, args=[lb.value, rb.value], state=state))
         self._finish_binary_num(lb, rb, res_b, owned=True)
 
     def _binary_seq_repeat(
@@ -494,7 +491,7 @@ class ArithLifter:
                 if ctx.type_of(seq_e) is not seq_cls:
                     ctx.guard_type(seq_e.value, seq_cls, ver, state)
                 n_val = ctx.int_of(n_e, state)
-                res = ctx.emit(ctx.arena.alloc(op_cls, args=[seq_e.value, n_val], state=state))
+                res = ctx.emit(op_cls(args=[seq_e.value, n_val], state=state))
                 self._finish_binary_num(left, right, res, owned=True)
                 return
 
@@ -508,7 +505,6 @@ class ArithLifter:
             state: FrameState,
     ) -> None:
         ctx = self._ctx
-        ar = ctx.arena
         st = ctx.state
         ba_ver = _rt.type_version(bytearray)
         b_ver = _rt.type_version(bytes)
@@ -517,14 +513,14 @@ class ArithLifter:
                 ctx.guard_type(left.value, bytearray, ba_ver, state)
             if ctx.type_of(right) is not bytes:
                 ctx.guard_type(right.value, bytes, b_ver, state)
-            ctx.emit(ar.alloc(ByteArrayExtend, args=[left.value, right.value], state=state))
+            ctx.emit(ByteArrayExtend(args=[left.value, right.value], state=state))
             del st.stack[-2:]
             if right.owned:
                 ctx.release(instr, [right.value])
             if left.owned:
                 st.stack.append(Entry(left.value, owned=True))
             else:
-                st.stack.append(Entry(ctx.emit(ar.alloc(Dup, args=[left.value], type=bytearray)), owned=True))
+                st.stack.append(Entry(ctx.emit(Dup(args=[left.value], type=bytearray)), owned=True))
             if ctx.inline is not None:
                 ctx.inline.done = True
             return
@@ -583,7 +579,6 @@ class ArithLifter:
     def binary_op(self, instr: DecodedInstr, lift_instr: LiftInstrFn) -> None:
         ctx = self._ctx
         st = ctx.state
-        ar = ctx.arena
         op = _ARITH.get(instr.oparg)
         int_only = _INT_ONLY_OPS.get(instr.oparg) if op is None else None
         if op is None and int_only is None:
@@ -604,7 +599,7 @@ class ArithLifter:
                 not ctx.observed and
                 self.exact_pair(left, right, set, state, rhs_cls=rt)
         ):
-            res_set = ctx.emit(ar.alloc(SetBinop, op=set_op, args=[left.value, right.value], state=state))
+            res_set = ctx.emit(SetBinop(op=set_op, args=[left.value, right.value], state=state))
             self._finish_binary_num(left, right, res_set, owned=True)
             return
 
@@ -618,12 +613,11 @@ class ArithLifter:
             if force_big or self.is_big_int_val(left.value) or self.is_big_int_val(right.value):
                 lb = ctx.boxed(left)
                 rb = ctx.boxed(right)
-                res_a = ctx.emit(ar.alloc(IntArithObj, op=op, args=[lb.value, rb.value], state=state))
+                res_a = ctx.emit(IntArithObj(op=op, args=[lb.value, rb.value], state=state))
                 self._finish_binary_num(lb, rb, res_a, owned=True)
                 return
 
-            res = ctx.emit(ar.alloc(
-                IntBinary,
+            res = ctx.emit(IntBinary(
                 op=op,
                 args=[ctx.int_of(left, state), ctx.int_of(right, state)],
                 state=state,
@@ -634,7 +628,7 @@ class ArithLifter:
         if {lt, rt} <= {int, bool} and bool in (lt, rt) and op in ('add', 'sub', 'mul'):
             lv = self._int_or_bool_val(left, lt, state)
             rv = self._int_or_bool_val(right, rt, state)
-            res = ctx.emit(ar.alloc(IntBinary, op=op, args=[lv, rv], state=state))
+            res = ctx.emit(IntBinary(op=op, args=[lv, rv], state=state))
             self._finish_binary_num(left, right, res)
             return
 
@@ -656,8 +650,7 @@ class ArithLifter:
 
         if {lt, rt} <= {int, float} and (float in (lt, rt) or op == 'div'):
             exact_div = op == 'div' and lt is int and rt is int
-            res = ctx.emit(ar.alloc(
-                FloatBinary,
+            res = ctx.emit(FloatBinary(
                 op=op,
                 args=[
                     ctx.float_of(left, lt, state, exact=exact_div),
@@ -670,17 +663,17 @@ class ArithLifter:
 
         if op == 'add' and not ctx.observed:
             if lt is str and rt is str and self.strs(left, right, state):
-                res = ctx.emit(ar.alloc(StrConcat, args=[left.value, right.value]))
+                res = ctx.emit(StrConcat(args=[left.value, right.value]))
                 self._finish_binary_num(left, right, res, owned=True)
                 return
 
             if lt is bytes and rt is bytes and self.exact_pair(left, right, bytes, state):
-                res = ctx.emit(ar.alloc(BytesConcat, args=[left.value, right.value]))
+                res = ctx.emit(BytesConcat(args=[left.value, right.value]))
                 self._finish_binary_num(left, right, res, owned=True)
                 return
 
             if lt is tuple and rt is tuple and self.exact_pair(left, right, tuple, state):
-                res_tc = ctx.emit(ar.alloc(TupleConcat, args=[left.value, right.value], state=state))
+                res_tc = ctx.emit(TupleConcat(args=[left.value, right.value], state=state))
                 del st.stack[-2:]
                 st.stack.append(Entry(res_tc, owned=True))
                 to_rel = [e.value for e in (left, right) if e.owned and e.value.rep is Rep.REF]
@@ -709,8 +702,7 @@ class ArithLifter:
         ):
             if op == 'div' or lt is float or rt is float:
                 exact_num = op == 'div'
-                res = ctx.emit(ar.alloc(
-                    FloatBinary,
+                res = ctx.emit(FloatBinary(
                     op=op,
                     args=[
                         ctx.number_val(left, lt, state, exact=exact_num),
@@ -742,12 +734,11 @@ class ArithLifter:
 
     def _int_or_bool_val(self, entry: Entry, tp: type | None, state: FrameState) -> Value:
         ctx = self._ctx
-        ar = ctx.arena
         if tp is bool:
             bv = entry.value if entry.value.rep is Rep.BOOL else ctx.emit(
-                ar.alloc(BoolOf, args=[ctx.boxed(entry).value], state=state),
+                BoolOf(args=[ctx.boxed(entry).value], state=state),
             )
-            return ctx.emit(ar.alloc(BoolToInt, args=[bv]))
+            return ctx.emit(BoolToInt(args=[bv]))
 
         return ctx.int_of(entry, state)
 
@@ -758,7 +749,6 @@ class ArithLifter:
         if ctx.observed:
             return False
         st = ctx.state
-        ar = ctx.arena
         container, start, stop = st.stack[-3], st.stack[-2], st.stack[-1]
         if not is_plain_ref_entry(container):
             return False
@@ -783,25 +773,25 @@ class ArithLifter:
         if ctx.type_of(container) is not cls:
             ctx.guard_type(container.value, cls, ver, state)
 
-        start_v = ctx.emit(ar.alloc(ConstInt, value=0)) if start_none else ctx.int_of(start, state)
+        start_v = ctx.emit(ConstInt(value=0)) if start_none else ctx.int_of(start, state)
         if cls is str:
             stop_v = (
-                ctx.emit(ar.alloc(Length, kind=str, args=[container.value], state=state))
+                ctx.emit(Length(kind=str, args=[container.value], state=state))
                 if stop_none else
                 ctx.int_of(stop, state)
             )
-            res: Value = ctx.emit(ar.alloc(StrSlice, args=[container.value, start_v, stop_v]))
+            res: Value = ctx.emit(StrSlice(args=[container.value, start_v, stop_v]))
         else:
-            stop_v = ctx.emit(ar.alloc(ConstInt, value=0)) if stop_none else ctx.int_of(stop, state)
+            stop_v = ctx.emit(ConstInt(value=0)) if stop_none else ctx.int_of(stop, state)
             none_mask = (1 if start_none else 0) | (2 if stop_none else 0)
             op_cls, pass_state = _SLICE_OPS[cls]
             if pass_state:
-                res = ctx.emit(ar.alloc(
-                    op_cls, args=[container.value, start_v, stop_v], none_mask=none_mask, state=state,
+                res = ctx.emit(op_cls(
+                    args=[container.value, start_v, stop_v], none_mask=none_mask, state=state,
                 ))
             else:
-                res = ctx.emit(ar.alloc(
-                    op_cls, args=[container.value, start_v, stop_v], none_mask=none_mask,
+                res = ctx.emit(op_cls(
+                    args=[container.value, start_v, stop_v], none_mask=none_mask,
                 ))
 
         del st.stack[-3:]
@@ -820,7 +810,6 @@ class ArithLifter:
             return False
 
         st = ctx.state
-        ar = ctx.arena
         value, container, start, stop = st.stack[-4], st.stack[-3], st.stack[-2], st.stack[-1]
         if not is_plain_ref_entry(container) or not is_plain_ref_entry(value):
             return False
@@ -847,11 +836,10 @@ class ArithLifter:
         if cls is not list:
             ctx.guard_type(container.value, list, ver, state)
 
-        start_v = ctx.emit(ar.alloc(ConstInt, value=0)) if start_none else ctx.int_of(start, state)
-        stop_v = ctx.emit(ar.alloc(ConstInt, value=0)) if stop_none else ctx.int_of(stop, state)
+        start_v = ctx.emit(ConstInt(value=0)) if start_none else ctx.int_of(start, state)
+        stop_v = ctx.emit(ConstInt(value=0)) if stop_none else ctx.int_of(stop, state)
         none_mask = (1 if start_none else 0) | (2 if stop_none else 0)
-        ctx.emit(ar.alloc(
-            StoreListSlice,
+        ctx.emit(StoreListSlice(
             args=[container.value, start_v, stop_v, value.value],
             none_mask=none_mask,
             state=state,
@@ -878,7 +866,6 @@ class ArithLifter:
     ) -> None:
         ctx = self._ctx
         st = ctx.state
-        ar = ctx.arena
         is_big_cmp = (
             instr.offset in ctx.big_ints or
             ctx.profile.operand_big_int(instr.offset) or
@@ -893,20 +880,19 @@ class ArithLifter:
             if (l_unbox and r_i64_const) or (r_unbox and l_i64_const):
                 lv = (
                     ctx.int_of(left, state) if l_unbox else
-                    ctx.emit(ar.alloc(ConstInt, value=ta.cast(Const, left.value).obj))
+                    ctx.emit(ConstInt(value=ta.cast(Const, left.value).obj))
                 )
                 rv = (
                     ctx.int_of(right, state) if r_unbox else
-                    ctx.emit(ar.alloc(ConstInt, value=ta.cast(Const, right.value).obj))
+                    ctx.emit(ConstInt(value=ta.cast(Const, right.value).obj))
                 )
-                res = ctx.emit(ar.alloc(IntCompare, cond=cond, args=[lv, rv]))
+                res = ctx.emit(IntCompare(cond=cond, args=[lv, rv]))
                 self._finish_binary_num(left, right, res)
                 return
 
             lb = ctx.boxed(left)
             rb = ctx.boxed(right)
-            res = ctx.emit(ar.alloc(
-                IntCompareObj,
+            res = ctx.emit(IntCompareObj(
                 cond=cond,
                 cls_l=int,
                 cls_r=int,
@@ -923,8 +909,7 @@ class ArithLifter:
             for e in (left, right)
         )
         if has_huge_const and is_plain_ref_entry(left) and is_plain_ref_entry(right):
-            res = ctx.emit(ar.alloc(
-                IntCompareObj,
+            res = ctx.emit(IntCompareObj(
                 cond=cond,
                 cls_l=int,
                 cls_r=int,
@@ -935,16 +920,16 @@ class ArithLifter:
             return
 
         lv = (
-            ctx.emit(ar.alloc(ConstInt, value=ta.cast(Const, left.value).obj))
+            ctx.emit(ConstInt(value=ta.cast(Const, left.value).obj))
             if l_i64_const else
             ctx.int_of(left, state)
         )
         rv = (
-            ctx.emit(ar.alloc(ConstInt, value=ta.cast(Const, right.value).obj))
+            ctx.emit(ConstInt(value=ta.cast(Const, right.value).obj))
             if r_i64_const else
             ctx.int_of(right, state)
         )
-        res = ctx.emit(ar.alloc(IntCompare, cond=cond, args=[lv, rv]))
+        res = ctx.emit(IntCompare(cond=cond, args=[lv, rv]))
         self._finish_binary_num(left, right, res)
 
     def _compare_plain_int_subclasses(
@@ -959,7 +944,6 @@ class ArithLifter:
     ) -> None:
         ctx = self._ctx
         st = ctx.state
-        ar = ctx.arena
         plain_hints = tuple(dict.fromkeys(
             c_hint for c_hint in (lt, rt)
             if c_hint is not None and c_hint not in (int, bool)
@@ -973,9 +957,8 @@ class ArithLifter:
             vers.append((c_hint, ver))
 
         for c_hint, ver in vers:
-            ctx.emit(ar.alloc(
-                GuardClassVersion,
-                args=[ctx.emit(ar.alloc(Const, obj=c_hint, type=type))],
+            ctx.emit(GuardClassVersion(
+                args=[ctx.emit(Const(obj=c_hint, type=type))],
                 version=ver,
                 state=state,
             ))
@@ -997,7 +980,7 @@ class ArithLifter:
         if has_unboxed and not is_big_cmp and not has_huge_const:
             lv = self._unbox_plain_int_cmp(left, lt, rt, state)
             rv = self._unbox_plain_int_cmp(right, rt, lt, state)
-            res = ctx.emit(ar.alloc(IntCompare, cond=cond, args=[lv, rv]))
+            res = ctx.emit(IntCompare(cond=cond, args=[lv, rv]))
             del st.stack[-2:]
             owned_sub = [
                 e.value
@@ -1018,8 +1001,7 @@ class ArithLifter:
 
         lb = ctx.boxed(left) if left.value.rep is not Rep.REF else left
         rb = ctx.boxed(right) if right.value.rep is not Rep.REF else right
-        res = ctx.emit(ar.alloc(
-            IntCompareObj,
+        res = ctx.emit(IntCompareObj(
             cond=cond,
             cls_l=lt if lt is not None else rt,
             cls_r=rt if rt is not None else lt,
@@ -1036,21 +1018,20 @@ class ArithLifter:
             state: FrameState,
     ) -> Value:
         ctx = self._ctx
-        ar = ctx.arena
         if entry.value.rep is Rep.INT or entry.value in ctx.state.ints:
             return ctx.int_of(entry, state)
         if entry.value.rep is Rep.BOOL:
-            return ctx.emit(ar.alloc(BoolToInt, args=[entry.value]))
+            return ctx.emit(BoolToInt(args=[entry.value]))
         if (
                 isinstance(entry.value, Const) and
                 self.is_plain_int_cmp(type(entry.value.obj)) and
                 -(1 << 63) <= int(entry.value.obj) < (1 << 63)
         ):
-            return ctx.emit(ar.alloc(ConstInt, value=int(entry.value.obj)))
+            return ctx.emit(ConstInt(value=int(entry.value.obj)))
         if tp is int:
             return ctx.int_of(entry, state)
         cls_hint = tp if tp is not None else other_tp
-        return ctx.emit(ar.alloc(UnboxIntIndex, cls=cls_hint, args=[entry.value], state=state))
+        return ctx.emit(UnboxIntIndex(cls=cls_hint, args=[entry.value], state=state))
 
     def _compare_fallbacks(
             self,
@@ -1065,7 +1046,6 @@ class ArithLifter:
     ) -> None:
         ctx = self._ctx
         st = ctx.state
-        ar = ctx.arena
         if (
                 cond is not None and
                 cond in _DUNDER_COMPARES and
@@ -1075,9 +1055,9 @@ class ArithLifter:
                 top = st.stack[-1]
                 if top.value.rep is not Rep.BOOL:
                     if isinstance(top.value, Const):
-                        st.stack[-1] = Entry(ctx.emit(ar.alloc(ConstBool, value=bool(top.value.obj))))
+                        st.stack[-1] = Entry(ctx.emit(ConstBool(value=bool(top.value.obj))))
                     else:
-                        st.stack[-1] = Entry(ctx.emit(ar.alloc(IsTrue, args=[top.value])))
+                        st.stack[-1] = Entry(ctx.emit(IsTrue(args=[top.value])))
             return
 
         if (
@@ -1099,8 +1079,7 @@ class ArithLifter:
             ctx.call_out()
             left, right = st.stack[-2], st.stack[-1]
             then = ctx.after(instr)
-            res = ctx.emit(ar.alloc(
-                Compare,
+            res = ctx.emit(Compare(
                 args=[left.value, right.value],
                 instr=instr,
                 op=instr.oparg >> 5,
@@ -1133,8 +1112,7 @@ class ArithLifter:
             left, right = st.stack[-2], st.stack[-1]
             as_bool = bool(instr.oparg & 16)
             then = ctx.after(instr)
-            res = ctx.emit(ar.alloc(
-                Compare,
+            res = ctx.emit(Compare(
                 args=[left.value, right.value],
                 instr=instr,
                 op=instr.oparg >> 5,
@@ -1160,17 +1138,16 @@ class ArithLifter:
     ) -> None:
         ctx = self._ctx
         st = ctx.state
-        ar = ctx.arena
         if isinstance(right.value, Const) and right.value.obj is None:
-            res_pe = ctx.emit(ar.alloc(PolyEq, mode='none', negate=neg, args=[left.value], state=state))
+            res_pe = ctx.emit(PolyEq(mode='none', negate=neg, args=[left.value], state=state))
         elif isinstance(left.value, Const) and left.value.obj is None:
-            res_pe = ctx.emit(ar.alloc(PolyEq, mode='none', negate=neg, args=[right.value], state=state))
+            res_pe = ctx.emit(PolyEq(mode='none', negate=neg, args=[right.value], state=state))
         elif ctx.known_type(right.value) is str:
-            res_pe = ctx.emit(ar.alloc(PolyEq, mode='str', negate=neg, args=[left.value, right.value], state=state))
+            res_pe = ctx.emit(PolyEq(mode='str', negate=neg, args=[left.value, right.value], state=state))
         elif ctx.known_type(left.value) is str:
-            res_pe = ctx.emit(ar.alloc(PolyEq, mode='str', negate=neg, args=[right.value, left.value], state=state))
+            res_pe = ctx.emit(PolyEq(mode='str', negate=neg, args=[right.value, left.value], state=state))
         else:
-            res_pe = ctx.emit(ar.alloc(PolyEq, mode='obj', negate=neg, args=[left.value, right.value], state=state))
+            res_pe = ctx.emit(PolyEq(mode='obj', negate=neg, args=[left.value, right.value], state=state))
         del st.stack[-2:]
         st.stack.append(Entry(res_pe))
         ctx.release(instr, [e.value for e in (left, right) if e.owned])
@@ -1178,7 +1155,6 @@ class ArithLifter:
     def compare_op(self, instr: DecodedInstr, lift_instr: LiftInstrFn) -> None:
         ctx = self._ctx
         st = ctx.state
-        ar = ctx.arena
         cond = _COMPARE.get(instr.oparg >> 5)
         left, right = st.stack[-2], st.stack[-1]
         profiled = ctx.profile.operand_types(instr.offset) or (None, None)
@@ -1202,8 +1178,7 @@ class ArithLifter:
             return
 
         if cond is not None and {lt, rt} <= {int, float} and float in (lt, rt):
-            res = ctx.emit(ar.alloc(
-                FloatCompare,
+            res = ctx.emit(FloatCompare(
                 cond=cond,
                 args=[
                     ctx.float_of(left, lt, state, exact=True),
@@ -1223,8 +1198,7 @@ class ArithLifter:
                 _is_num_or_plain_ref(left) and
                 _is_num_or_plain_ref(right)
         ):
-            res = ctx.emit(ar.alloc(
-                FloatCompare,
+            res = ctx.emit(FloatCompare(
                 cond=cond,
                 args=[
                     ctx.number_val(left, lt, state, exact=True),
@@ -1235,22 +1209,22 @@ class ArithLifter:
             return
 
         if cond in ('eq', 'ne') and lt is str and rt is str and self.strs(left, right, state):
-            res = ctx.emit(ar.alloc(StrEqual, negate=cond == 'ne', args=[left.value, right.value]))
+            res = ctx.emit(StrEqual(negate=cond == 'ne', args=[left.value, right.value]))
             self._finish_binary_num(left, right, res)
             return
 
         if cond in ('eq', 'ne') and lt is bytes and rt is bytes and self.exact_pair(left, right, bytes, state):
-            res = ctx.emit(ar.alloc(BytesEqual, negate=cond == 'ne', args=[left.value, right.value]))
+            res = ctx.emit(BytesEqual(negate=cond == 'ne', args=[left.value, right.value]))
             self._finish_binary_num(left, right, res)
             return
 
         if cond is not None and lt is tuple and rt is tuple and self.exact_pair(left, right, tuple, state):
             if cond in ('eq', 'ne'):
-                res = ctx.emit(ar.alloc(
-                    TupleEqual, negate=cond == 'ne', args=[left.value, right.value], state=state,
+                res = ctx.emit(TupleEqual(
+                    negate=cond == 'ne', args=[left.value, right.value], state=state,
                 ))
             else:
-                res = ctx.emit(ar.alloc(TupleCompare, op=cond, args=[left.value, right.value], state=state))
+                res = ctx.emit(TupleCompare(op=cond, args=[left.value, right.value], state=state))
             del st.stack[-2:]
             st.stack.append(Entry(res))
             ctx.release(instr, [e.value for e in (left, right) if e.owned])
@@ -1264,10 +1238,10 @@ class ArithLifter:
                 is_plain_ref_entry(right)
         ):
             if ctx.type_of(left) is not type(None):
-                ctx.emit(ar.alloc(GuardIs, args=[left.value], obj=None, state=state))
+                ctx.emit(GuardIs(args=[left.value], obj=None, state=state))
             if ctx.type_of(right) is not type(None):
-                ctx.emit(ar.alloc(GuardIs, args=[right.value], obj=None, state=state))
-            res = ctx.emit(ar.alloc(ConstBool, value=(cond == 'eq')))
+                ctx.emit(GuardIs(args=[right.value], obj=None, state=state))
+            res = ctx.emit(ConstBool(value=(cond == 'eq')))
             del st.stack[-2:]
             st.stack.append(Entry(res))
             ctx.release(instr, [e.value for e in (left, right) if e.owned])
@@ -1293,8 +1267,8 @@ class ArithLifter:
                 ctx.guard_type(left.value, lt, ver, state)
             if ctx.type_of(right) is not lt:
                 ctx.guard_type(right.value, lt, ver, state)
-            same = ctx.emit(ar.alloc(IsSame, args=[left.value, right.value]))
-            res = ctx.emit(ar.alloc(BoolNot, args=[same])) if cond == 'ne' else same
+            same = ctx.emit(IsSame(args=[left.value, right.value]))
+            res = ctx.emit(BoolNot(args=[same])) if cond == 'ne' else same
             del st.stack[-2:]
             st.stack.append(Entry(res))
             ctx.release(instr, [e.value for e in (left, right) if e.owned])

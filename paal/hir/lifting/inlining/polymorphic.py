@@ -105,7 +105,7 @@ def call_polymorphic(
         if st.stack[-n_in].owned or not is_dispatchable_callable(target, kw=kw):
             return False
         lf.pin(target)
-        st.stack[-n_in] = Entry(lf.emit_at(lf.arena.alloc(Const, obj=target, type=fixed_type(target))))
+        st.stack[-n_in] = Entry(lf.emit_at(Const(obj=target, type=fixed_type(target))))
         if kw:
             return call_kw_fn(instr, lift_instr) or calls.call_kw(instr)
         return calls.builtin(instr, lift_instr) or call_fn(instr, lift_instr) or calls.call(instr, lift_instr)
@@ -119,14 +119,14 @@ def call_polymorphic(
     for i, fn_obj in enumerate(unique_fns):
         def make_cond(target: object = fn_obj) -> Value:
             lf.pin(target)
-            const = lf.emit_at(lf.arena.alloc(Const, obj=target, type=fixed_type(target)))
-            return lf.emit_at(lf.arena.alloc(IsSame, args=[callee, const]))
+            const = lf.emit_at(Const(obj=target, type=fixed_type(target)))
+            return lf.emit_at(IsSame(args=[callee, const]))
 
         def run_arm(target: object = fn_obj) -> bool:
             arm_st = lf.state
             lf.pin(target)
-            arm_st.stack[-n_in] = Entry(lf.emit_at(lf.arena.alloc(
-                Const, obj=target, type=fixed_type(target),
+            arm_st.stack[-n_in] = Entry(lf.emit_at(Const(
+                obj=target, type=fixed_type(target),
             )))
             if poly_info is not None:
                 matches = [(owner_v, tf) for obj_m, owner_v, tf in poly_info if obj_m is target]
@@ -198,7 +198,7 @@ def split_polymorphic(
                 next_blk = lf.graph.new_block(arms[last_i][2] if i + 1 == last_i else f'check {i + 1}')
                 next_blk.preds = [dispatch]
                 next_blk.loop = start.loop
-                dispatch.term = lf.arena.alloc(Branch, cond=cond, then=arm_blk, orelse=next_blk)
+                dispatch.term = Branch(cond=cond, then=arm_blk, orelse=next_blk)
                 dispatch = next_blk
             else:
                 arm_blk = dispatch
@@ -257,11 +257,11 @@ def split_conjunction(
                 nxt = lf.graph.new_block(f'and chk {i + 1}')
                 nxt.preds = [dispatch]
                 nxt.loop = start.loop
-                dispatch.term = lf.arena.alloc(Branch, cond=cond, then=nxt, orelse=else_blk)
+                dispatch.term = Branch(cond=cond, then=nxt, orelse=else_blk)
                 else_blk.preds.append(dispatch)
                 dispatch = nxt
             else:
-                dispatch.term = lf.arena.alloc(Branch, cond=cond, then=then_blk, orelse=else_blk)
+                dispatch.term = Branch(cond=cond, then=then_blk, orelse=else_blk)
                 then_blk.preds.append(dispatch)
                 else_blk.preds.append(dispatch)
 
@@ -298,9 +298,9 @@ def _meet_inline_deferred(
         if vals[0] is not None and all(v is vals[0] for v in vals):
             ctx.deferred.append(vals[0])
         else:
-            phi = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=Rep.REF)))
+            phi = ta.cast(Phi, lf.graph.add(Phi(rep=Rep.REF)))
             phi.incoming = [
-                v if v is not None else lf.emit_at(lf.arena.alloc(Null), block=blk)
+                v if v is not None else lf.emit_at(Null(), block=blk)
                 for (blk, _, _), v in zip(ends, vals)
             ]
             block.phis.append(phi)
@@ -338,18 +338,18 @@ def _meet_inline_locals(
         ):
             reps = {ta.cast(Value, lv).rep for lv in lvs}
             if len(reps) == 1 and next(iter(reps)) is not Rep.REF:
-                phi = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=next(iter(reps)))))
+                phi = ta.cast(Phi, lf.graph.add(Phi(rep=next(iter(reps)))))
                 phi.incoming = [ta.cast(Value, lv) for lv in lvs]
                 block.phis.append(phi)
                 st.locals.append(phi)
                 continue
 
-        phi = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=Rep.REF)))
+        phi = ta.cast(Phi, lf.graph.add(Phi(rep=Rep.REF)))
         incoming: list[Value] = []
         for blk, s, c in ends:
             cur = s.locals[index]
             if cur is UNBOUND:
-                incoming.append(lf.emit_at(lf.arena.alloc(Null), block=blk))
+                incoming.append(lf.emit_at(Null(), block=blk))
             elif index in c.owned_locals:
                 incoming.append(ta.cast(Value, cur))
             else:
@@ -389,17 +389,17 @@ def _meet_inline_stack(
                 for e in entries
             )
         ):
-            st.stack.append(Entry(lf.emit_at(lf.arena.alloc(
-                Const, obj=head.value.obj, type=head.value.type,
+            st.stack.append(Entry(lf.emit_at(Const(
+                obj=head.value.obj, type=head.value.type,
             ), block=block)))
             continue
 
         if isinstance(head.value, Null) and all(isinstance(e.value, Null) and e.local is None for e in entries):
-            st.stack.append(Entry(lf.emit_at(lf.arena.alloc(Null), block=block)))
+            st.stack.append(Entry(lf.emit_at(Null(), block=block)))
             continue
 
         reps = {e.value.rep for e in entries}
-        phi = ta.cast(Phi, lf.graph.add(lf.arena.alloc(Phi, rep=Rep.REF)))
+        phi = ta.cast(Phi, lf.graph.add(Phi(rep=Rep.REF)))
         if (
             len(reps) == 1 and
             head.value.rep is not Rep.REF and
@@ -448,7 +448,7 @@ def meet_inline(
     _meet_inline_stack(lf, block, ends, st)
 
     for blk, _, _ in ends:
-        blk.term = lf.arena.alloc(Jump, target=block)
+        blk.term = Jump(target=block)
         block.preds.append(blk)
 
     return st, ctx

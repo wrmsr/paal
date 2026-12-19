@@ -95,33 +95,33 @@ def _r_store_fast_load_fast(lf: Lifter, instr: DecodedInstr) -> None:
 def _r_load_const(lf: Lifter, instr: DecodedInstr) -> None:
     ctx = lf.ctx
     obj = ctx.code.co_consts[instr.oparg]
-    ctx.state.stack.append(Entry(ctx.emit(ctx.arena.alloc(Const, obj=obj, type=type(obj)))))
+    ctx.state.stack.append(Entry(ctx.emit(Const(obj=obj, type=type(obj)))))
 
 
 @_rb.on_key('LOAD_SMALL_INT')
 def _r_load_small_int(lf: Lifter, instr: DecodedInstr) -> None:
     ctx = lf.ctx
-    ctx.state.stack.append(Entry(ctx.emit(ctx.arena.alloc(Const, obj=instr.oparg, type=int))))
+    ctx.state.stack.append(Entry(ctx.emit(Const(obj=instr.oparg, type=int))))
 
 
 @_rb.on_key('LOAD_COMMON_CONSTANT')
 def _r_load_common_constant(lf: Lifter, instr: DecodedInstr) -> None:
     ctx = lf.ctx
     obj = _COMMON_CONSTANTS[instr.oparg]
-    ctx.state.stack.append(Entry(ctx.emit(ctx.arena.alloc(Const, obj=obj, type=type(obj)))))
+    ctx.state.stack.append(Entry(ctx.emit(Const(obj=obj, type=type(obj)))))
 
 
 @_rb.on_key('PUSH_NULL')
 def _r_push_null(lf: Lifter, instr: DecodedInstr) -> None:
     ctx = lf.ctx
-    ctx.state.stack.append(Entry(ctx.emit(ctx.arena.alloc(Null))))
+    ctx.state.stack.append(Entry(ctx.emit(Null())))
 
 
 @_rb.on_key('COPY_FREE_VARS')
 def _r_copy_free_vars(lf: Lifter, instr: DecodedInstr) -> None:
     ctx = lf.ctx
     if ctx.inline is None and instr.oparg > 0:
-        ctx.emit(ctx.arena.alloc(CopyFreeVars, count=instr.oparg, base=ctx.nlocalsplus - instr.oparg))
+        ctx.emit(CopyFreeVars(count=instr.oparg, base=ctx.nlocalsplus - instr.oparg))
 
 
 @_rb.on_key('BUILD_TUPLE')

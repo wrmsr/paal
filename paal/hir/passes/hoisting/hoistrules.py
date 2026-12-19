@@ -261,7 +261,7 @@ class HoistLoopCtx:
             if set_op_state:
                 op.state = self.entry
             u_op.state = with_drop(self.entry, op)
-            new_cl = ta.cast(Op, self.graph.add(self.graph.arena.alloc(Close, args=[op])))
+            new_cl = ta.cast(Op, self.graph.add(Close(args=[op])))
             self.pre.ops.extend((op, u_op, new_cl))
             self.where[op] = self.pre
             self.where[u_op] = self.pre
@@ -300,7 +300,7 @@ class HoistLoopCtx:
             self.where[op] = self.pre
             self.where[b_op] = self.pre
             if cl_b is not None:
-                new_cl = ta.cast(Op, self.graph.add(self.graph.arena.alloc(Close, args=[op])))
+                new_cl = ta.cast(Op, self.graph.add(Close(args=[op])))
                 self.pre.ops.append(new_cl)
                 self.where[new_cl] = self.pre
             self.made[fkey] = b_op
@@ -451,7 +451,7 @@ def _h_load_field_cond(ctx: HoistLoopCtx, op: LoadField) -> bool:
                 op.state = ctx.entry
                 cl_gt.state = with_drop(ctx.entry, op)
                 cl_len.state = with_drop(ctx.entry, op)
-                new_cl = ta.cast(Op, ctx.graph.add(ctx.graph.arena.alloc(Close, args=[op])))
+                new_cl = ta.cast(Op, ctx.graph.add(Close(args=[op])))
                 ctx.pre.ops.extend((op, cl_gt, cl_len, new_cl))
                 ctx.where[op] = ctx.pre
                 ctx.where[cl_gt] = ctx.pre
@@ -462,12 +462,10 @@ def _h_load_field_cond(ctx: HoistLoopCtx, op: LoadField) -> bool:
             else:
                 ctx.repl[cl_len] = first_fl
 
-            arena = ctx.graph.arena
             for dop in cl_dops:
                 if dop.state is not None and any(v is op for v in dop.state.drops):
                     dst = dop.state
-                    dop.state = arena.alloc(
-                        FrameState,
+                    dop.state = FrameState(
                         dst.instr,
                         dst.stack,
                         dst.pending,
@@ -478,8 +476,7 @@ def _h_load_field_cond(ctx: HoistLoopCtx, op: LoadField) -> bool:
             for dlb in cl_dleaves:
                 if isinstance(dlb.term, Leave) and any(v is op for v in dlb.term.state.drops):
                     tst = dlb.term.state
-                    dlb.term.state = arena.alloc(
-                        FrameState,
+                    dlb.term.state = FrameState(
                         tst.instr,
                         tst.stack,
                         tst.pending,

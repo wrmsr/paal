@@ -63,19 +63,18 @@ def _dummy_state(
 def test_use_index_kill_detection_and_drop_scrubbing() -> None:
     g, b = _new_empty_graph()
 
-    prod: Op = g.arena.alloc(Const, obj=b'abcd', type=bytes)
-    other: Op = g.arena.alloc(Const, obj=b'xy', type=bytes)
+    prod: Op = Const(obj=b'abcd', type=bytes)
+    other: Op = Const(obj=b'xy', type=bytes)
     g.add(prod)
     g.add(other)
 
     # Intermediate Release with `prod` in tail args[1:] AND state.drops, followed by sole Close(prod).
-    mid_rel: Op = g.arena.alloc(
-        Release,
+    mid_rel: Op = Release(
         at=_DUMMY_INSTR,
         args=[other, prod],
         state=_dummy_state(drops=(prod, other)),
     )
-    kill: Op = g.arena.alloc(Close, args=[prod])
+    kill: Op = Close(args=[prod])
     g.add(mid_rel)
     g.add(kill)
 
@@ -100,17 +99,17 @@ def test_use_index_kill_detection_and_drop_scrubbing() -> None:
     assert mid_rel.state.drops == (other,)
 
     # Observed Release must NOT qualify as a clean kill.
-    obs_rel: Op = g.arena.alloc(Release, at=_DUMMY_INSTR, args=[prod], observed=True)
+    obs_rel: Op = Release(at=_DUMMY_INSTR, args=[prod], observed=True)
     b.ops[3] = obs_rel
     assert find_sole_kill_index(b.ops, 1, prod) == -1
 
     # Non-drop stack mention rejects kill scan.
-    bad_op: Op = g.arena.alloc(ConstInt, value=1, state=_dummy_state(stack=(StackEntry(prod, True),)))
+    bad_op: Op = ConstInt(value=1, state=_dummy_state(stack=(StackEntry(prod, True),)))
     b.ops = [prod, bad_op, kill]
     assert find_sole_kill_index(b.ops, 1, prod) == -1
 
     # Use after kill rejects kill scan.
-    post_use: Op = g.arena.alloc(Close, args=[prod])
+    post_use: Op = Close(args=[prod])
     b.ops = [prod, kill, post_use]
     assert find_sole_kill_index(b.ops, 1, prod) == -1
     g.dispose()
@@ -119,13 +118,13 @@ def test_use_index_kill_detection_and_drop_scrubbing() -> None:
 def test_fusion_ruleset_composition_and_run_fusions() -> None:
     g, b = _new_empty_graph()
 
-    buf: Op = g.arena.alloc(Const, obj=b'\x01\x02\x03\x04', type=bytes)
-    lo: Op = g.arena.alloc(ConstInt, value=0)
-    hi: Op = g.arena.alloc(ConstInt, value=4)
+    buf: Op = Const(obj=b'\x01\x02\x03\x04', type=bytes)
+    lo: Op = ConstInt(value=0)
+    hi: Op = ConstInt(value=4)
     st = _dummy_state()
-    sl: Op = g.arena.alloc(BytesSlice, args=[buf, lo, hi], state=st)
-    bti: Op = g.arena.alloc(BytesToInt, big_endian=True, args=[sl], state=st)
-    cl: Op = g.arena.alloc(Close, args=[sl])
+    sl: Op = BytesSlice(args=[buf, lo, hi], state=st)
+    bti: Op = BytesToInt(big_endian=True, args=[sl], state=st)
+    cl: Op = Close(args=[sl])
     for o in (buf, lo, hi, sl, bti, cl):
         g.add(o)
     b.ops = [buf, lo, hi, sl, bti, cl]
@@ -149,8 +148,7 @@ def test_fusion_ruleset_composition_and_run_fusions() -> None:
             scan = scan_graph_uses(ctx.order, op, skip_ops=frozenset((op, nxt)))
             if scan is None:
                 return None
-            fused: Op = ctx.graph.arena.alloc(
-                BytesSliceToInt,
+            fused: Op = BytesSliceToInt(
                 big_endian=nxt.big_endian,
                 args=list(op.args),
                 state=op.state,

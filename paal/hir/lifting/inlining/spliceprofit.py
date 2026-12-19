@@ -239,13 +239,12 @@ def try_drop_pure_leaf_resumed(
     if ext_mut_ops and _has_post_mutation_exit(blocks, ext_mut_ops):
         return
 
-    ar = lf.arena
     for op in to_strip_ops:
         st = check.not_none(op.state)
-        op.state = ar.alloc(FrameState, st.instr, st.stack, st.pending, st.live, st.drops, None)
+        op.state = FrameState(st.instr, st.stack, st.pending, st.live, st.drops, None)
     for lv in to_strip_leaves:
         st = check.not_none(lv.state)
-        lv.state = ar.alloc(FrameState, st.instr, st.stack, st.pending, st.live, st.drops, None)
+        lv.state = FrameState(st.instr, st.stack, st.pending, st.live, st.drops, None)
 
 
 ##
@@ -329,7 +328,7 @@ def enforce_nonneg_int_exits(
             if isinstance(val, Const):
                 if type(val.obj) is int and 0 <= val.obj < (1 << 59) and not way.result.owned:
                     lf.cur = way.block
-                    ci = lf.emit_at(lf.arena.alloc(ConstInt, value=val.obj))
+                    ci = lf.emit_at(ConstInt(value=val.obj))
                     exits[wi] = Exit(way.block, way.state, way.held, Entry(ci))
                     continue
                 raise NotInlinedError('dunder __len__ returns invalid const')
@@ -352,31 +351,29 @@ def enforce_nonneg_int_exits(
                     *way_leftovers,
                     *((val,) if way.result.owned else ()),
                 )
-                unboxed = lf.emit_at(lf.arena.alloc(
-                    UnboxInt,
+                unboxed = lf.emit_at(UnboxInt(
                     args=[val],
                     state=dc.replace(call_state, drops=pre_drops),
                 ))
                 if way.result.owned:
-                    lf.emit_at(lf.arena.alloc(Close, args=[val]))
+                    lf.emit_at(Close(args=[val]))
                 int_val: Value = unboxed
             elif val.rep is Rep.INT:
                 int_val = val
             else:
                 raise NotInlinedError('dunder __len__ returns non-int')
 
-            zero = lf.emit_at(lf.arena.alloc(ConstInt, value=0))
-            is_neg = lf.emit_at(lf.arena.alloc(IntCompare, cond='lt', args=[int_val, zero]))
+            zero = lf.emit_at(ConstInt(value=0))
+            is_neg = lf.emit_at(IntCompare(cond='lt', args=[int_val, zero]))
             bail_blk = lf.graph.new_block('len_neg')
             ok_blk = lf.graph.new_block('len_ok')
             bail_blk.preds = [way.block]
             ok_blk.preds = [way.block]
             bail_blk.loop = ok_blk.loop = way.block.loop
-            bail_blk.term = lf.arena.alloc(
-                Leave,
+            bail_blk.term = Leave(
                 state=dc.replace(call_state, drops=(*call_state.drops, *way_leftovers)),
             )
-            way.block.term = lf.arena.alloc(Branch, cond=is_neg, then=bail_blk, orelse=ok_blk)
+            way.block.term = Branch(cond=is_neg, then=bail_blk, orelse=ok_blk)
             exits[wi] = Exit(ok_blk, way.state, way.held, Entry(int_val))
     finally:
         lf.cur = saved_cur

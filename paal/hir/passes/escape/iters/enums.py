@@ -116,16 +116,16 @@ def _try_virtualize_enum_iter(graph: Graph, order: list[Block], def_block: Block
     cls = seq.type if seq.type in (list, tuple) else None
     insert_ops: list[Op] = []
     if cls is None:
-        insert_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(GuardListOrTuple, args=[seq], state=st_call))))
+        insert_ops.append(ta.cast(Op, graph.add(GuardListOrTuple(args=[seq], state=st_call))))
 
     if seq_ent.owned:
         seq_own: Value = seq
     else:
-        dup_op = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[seq], type=cls)))
+        dup_op = ta.cast(Op, graph.add(Dup(args=[seq], type=cls)))
         seq_own = dup_op
         insert_ops.append(dup_op)
 
-    vei = ta.cast(Op, graph.add(graph.arena.alloc(VirtualEnumIter, kind=cls, args=[seq_own])))
+    vei = ta.cast(Op, graph.add(VirtualEnumIter(kind=cls, args=[seq_own])))
     insert_ops.append(vei)
 
     end_del = i_def + 1 + len(skip_ops)
@@ -139,8 +139,8 @@ def _try_virtualize_enum_iter(graph: Graph, order: list[Block], def_block: Block
     repl_items: dict[Value, Value] = {}
     for plan in body_plans:
         plan.pair_op.type = None
-        eidx = ta.cast(Op, graph.add(graph.arena.alloc(EnumIdx)))
-        ebox = ta.cast(Op, graph.add(graph.arena.alloc(BoxInt, args=[eidx])))
+        eidx = ta.cast(Op, graph.add(EnumIdx()))
+        ebox = ta.cast(Op, graph.add(BoxInt(args=[eidx])))
         new_body_ops: list[Op] = [plan.pair_op, eidx, ebox]
         for op in plan.body.ops[1:]:
             if op not in plan.to_del:

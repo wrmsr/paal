@@ -225,8 +225,7 @@ class LeafRules:
         then = lf.after(instr)
         in_body = lf.inline is not None
 
-        result = lf.emit(self._l.arena.alloc(
-            Leaf,
+        result = lf.emit(Leaf(
             args=[taken[shape.inputs[name]].value for name in names],
             instr=instr,
             names=tuple(names),
@@ -251,7 +250,7 @@ class LeafRules:
             # (a flag is nobody's to give up; nor is the True or False an observed compile makes of it)
             st.stack.append(Entry(result, owned=shape.rep is Rep.REF))
         if instr.opinfo.name == 'GET_ITER':
-            st.stack.append(Entry(lf.emit(self._l.arena.alloc(Null)), owned=False))
+            st.stack.append(Entry(lf.emit(Null()), owned=False))
 
         if in_body:
             lf.release(instr, [

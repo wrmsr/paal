@@ -95,18 +95,18 @@ class SpecialAttrRules:
         state = lf.frame_state(instr)
         lf.guard_type(owner.value, cls, plan.version, state)
         lf.pin(plan.member)
-        st.stack[-1] = Entry(lf.emit(lf.arena.alloc(Const, obj=plan.member, type=fixed_type(plan.member))))
+        st.stack[-1] = Entry(lf.emit(Const(obj=plan.member, type=fixed_type(plan.member))))
         if plan.receiver == 'self':
             st.stack.append(owner)
 
         elif plan.receiver == 'class':
             lf.pin(cls)
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=cls, type=fixed_type(cls)))))
+            st.stack.append(Entry(lf.emit(Const(obj=cls, type=fixed_type(cls)))))
             if owner.owned:
                 lf.release(instr, [owner.value])
 
         else:
-            st.stack.append(Entry(lf.emit(lf.arena.alloc(Null))))
+            st.stack.append(Entry(lf.emit(Null())))
             if owner.owned:
                 lf.release(instr, [owner.value])
 
@@ -126,7 +126,7 @@ class SpecialAttrRules:
         for i, (cls, ver) in enumerate(zip(classes, versions)):
             def make_cond(c: type = cls, v: int = ver) -> Value:
                 lf.pin(c)
-                return lf.emit(lf.arena.alloc(IsTypeVersion, args=[owner_v], cls=c, version=v))
+                return lf.emit(IsTypeVersion(args=[owner_v], cls=c, version=v))
 
             def run_arm(c: type = cls, v: int = ver, checked: bool = i < last_i) -> bool:
                 if checked:
@@ -229,12 +229,12 @@ class SpecialAttrRules:
 
         state = lf.frame_state(instr)
         if need_cls_guard:
-            lf.emit(lf.arena.alloc(GuardIs, args=[cls.value], obj=plan.owner, state=state))
+            lf.emit(GuardIs(args=[cls.value], obj=plan.owner, state=state))
         lf.guard_type(me.value, of, plan.version, state)
         lf.pin(plan.owner)
         lf.pin(plan.found)
         del st.stack[-3:]
-        st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=plan.found, type=fixed_type(plan.found)))))
+        st.stack.append(Entry(lf.emit(Const(obj=plan.found, type=fixed_type(plan.found)))))
 
         to_rel = [e.value for e in (cls, me) if e.owned]
         if to_rel:
@@ -261,12 +261,12 @@ class SpecialAttrRules:
 
         state = lf.frame_state(instr)
         if not (isinstance(cls.value, Const) and cls.value.obj is plan.owner):
-            lf.emit(lf.arena.alloc(GuardIs, args=[cls.value], obj=plan.owner, state=state))
+            lf.emit(GuardIs(args=[cls.value], obj=plan.owner, state=state))
         lf.guard_type(me.value, of, plan.version, state)
         lf.pin(plan.owner)
         lf.pin(plan.found)
         del st.stack[-3:]
-        st.stack.append(Entry(lf.emit(lf.arena.alloc(Const, obj=plan.found, type=fixed_type(plan.found)))))
+        st.stack.append(Entry(lf.emit(Const(obj=plan.found, type=fixed_type(plan.found)))))
         st.stack.append(me)
         if cls.owned:
             lf.release(instr, [cls.value])
@@ -294,7 +294,7 @@ class SpecialAttrRules:
         for i, (cls_i, ver_i) in enumerate(zip(classes, versions)):
             def make_cond(c: type = cls_i, v: int = ver_i) -> Value:
                 lf.pin(c)
-                return lf.emit(lf.arena.alloc(IsTypeVersion, args=[me_v], cls=c, version=v))
+                return lf.emit(IsTypeVersion(args=[me_v], cls=c, version=v))
 
             def run_arm(c: type = cls_i, v: int = ver_i, checked: bool = i < last_i) -> bool:
                 if checked:

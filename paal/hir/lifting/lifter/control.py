@@ -248,7 +248,7 @@ class ControlLifter:
                 lift_instr(instr)
             ctx.materialize_locals()
             ctx.materialize_stack()
-            ctx.cur.term = ctx.arena.alloc(Leave, state=ctx.frame_state(block.instrs[cut]))
+            ctx.cur.term = Leave(state=ctx.frame_state(block.instrs[cut]))
             return
 
         if (end_lbl := self.await_target(block)) is not None:
@@ -302,8 +302,7 @@ class ControlLifter:
 
         if ctx.await_done:
             ctx.await_done = False
-            ctx.cur.term = ctx.arena.alloc(
-                Jump,
+            ctx.cur.term = Jump(
                 target=self._joins.edge(ctx.cur, end_lbl, ctx.state, two_way=False),
             )
             return
@@ -311,8 +310,7 @@ class ControlLifter:
         lift_instr(block.instrs[-3])
         lift_instr(block.instrs[-2])
         lift_instr(block.instrs[-1])
-        ctx.cur.term = ctx.arena.alloc(
-            Jump,
+        ctx.cur.term = Jump(
             target=self._joins.edge(ctx.cur, block.successors[0], ctx.state, two_way=False),
         )
 
@@ -336,8 +334,7 @@ class ControlLifter:
             return
         lift_instr(block.instrs[-2])
         lift_instr(block.instrs[-1])
-        ctx.cur.term = ctx.arena.alloc(
-            Jump,
+        ctx.cur.term = Jump(
             target=self._joins.edge(ctx.cur, block.successors[0], ctx.state, two_way=False),
         )
 
@@ -347,8 +344,7 @@ class ControlLifter:
         ctx = self._ctx
         if self._recorder is not None:
             lift_instr(last)
-        return ctx.arena.alloc(
-            Jump,
+        return Jump(
             target=self._joins.edge(ctx.cur, block.successors[0], ctx.state, two_way=False),
         )
 
@@ -358,12 +354,11 @@ class ControlLifter:
             if ctx.observed:
                 ctx.materialize_locals()
             ctx.materialize_stack()
-            ctx.emit(ctx.arena.alloc(BackEdge, instr=last, state=ctx.frame_state(last)))
+            ctx.emit(BackEdge(instr=last, state=ctx.frame_state(last)))
             if ctx.observed:
                 ctx.forget()
 
-        return ctx.arena.alloc(
-            Jump,
+        return Jump(
             target=self._joins.edge(ctx.cur, block.successors[0], ctx.state, two_way=False),
         )
 
@@ -372,20 +367,19 @@ class ControlLifter:
         entry = ctx.state.stack.pop()
         if entry.local is not None or type(entry.value) in _VIRTUAL_STACK_OPS:
             entry = ctx.boxed(entry)
-        return ctx.arena.alloc(Return, value=entry.value, owned=entry.owned)
+        return Return(value=entry.value, owned=entry.owned)
 
     def term_raise(self, block: DecodedBlock, last: DecodedInstr) -> Term:
         ctx = self._ctx
         ctx.materialize_locals()
         ctx.materialize_stack()
-        return ctx.arena.alloc(Raise, instr=last, state=ctx.frame_state(last))
+        return Raise(instr=last, state=ctx.frame_state(last))
 
     # complex terminators
 
     def branch(self, block: DecodedBlock, last: DecodedInstr) -> Term:
         ctx = self._ctx
         st = ctx.state
-        ar = ctx.arena
         taken, fall = block.successors
         name = last.opinfo.name
         top = st.stack[-1]
@@ -409,7 +403,7 @@ class ControlLifter:
                 if cold_way is not None:
                     pre_state = ctx.frame_state(last)
             st.stack.pop()
-            cond = top.value if top.value.rep is Rep.BOOL else ctx.emit(ar.alloc(IsTrue, args=[top.value]))
+            cond = top.value if top.value.rep is Rep.BOOL else ctx.emit(IsTrue(args=[top.value]))
 
         elif (
                 name in ('POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE') and
@@ -423,7 +417,7 @@ class ControlLifter:
                 if cold_way is not None:
                     pre_state = ctx.frame_state(last)
             st.stack.pop()
-            cond = ctx.emit(ar.alloc(IsNone, args=[top.value]))
+            cond = ctx.emit(IsNone(args=[top.value]))
             if top.owned and ctx.type_of(top) not in NO_FINALIZER:
                 given_up = top.value
             elif cold_way is not None and top.owned and top.value.rep is Rep.REF:
@@ -446,7 +440,7 @@ class ControlLifter:
                 cold_blk = ctx.graph.new_block('cold branch')
                 cold_blk.preds = [source]
                 cold_blk.loop = source.loop
-                cold_blk.term = ar.alloc(Leave, state=pre_state)
+                cold_blk.term = Leave(state=pre_state)
                 ways.append(cold_blk)
 
             elif ran:
@@ -459,14 +453,14 @@ class ControlLifter:
                 edge = ctx.graph.new_block('edge')
                 edge.preds = [source]
                 edge.loop = source.loop
-                ctx.emit_at(ar.alloc(Close, args=[close_on_hot]), block=edge)
-                edge.term = ar.alloc(Jump, target=self._joins.edge(edge, label, st.copy(), two_way=False))
+                ctx.emit_at(Close(args=[close_on_hot]), block=edge)
+                edge.term = Jump(target=self._joins.edge(edge, label, st.copy(), two_way=False))
                 ways.append(edge)
 
             else:
                 ways.append(self._joins.edge(source, label, st.copy(), two_way=True))
 
-        return ar.alloc(Branch, cond=cond, then=ways[0], orelse=ways[1])
+        return Branch(cond=cond, then=ways[0], orelse=ways[1])
 
     def _releasing_edge(self, source: Block, label: str, state: State, at: DecodedInstr, value: Value) -> Block:
         ctx = self._ctx
@@ -477,8 +471,7 @@ class ControlLifter:
         ctx.cur, ctx.state = edge, state
         try:
             ctx.release(at, [value], then=ctx.by_label[label].instrs[0])
-            ctx.cur.term = ctx.arena.alloc(
-                Jump,
+            ctx.cur.term = Jump(
                 target=self._joins.edge(ctx.cur, label, ctx.state, two_way=False),
             )
         finally:
@@ -492,7 +485,7 @@ class ControlLifter:
         edge.preds = [source]
         edge.loop = source.loop
         ctx.ran_python_at(ctx.by_label[label].instrs[0], block=edge, state=state)
-        edge.term = ctx.arena.alloc(Jump, target=self._joins.edge(edge, label, state, two_way=False))
+        edge.term = Jump(target=self._joins.edge(edge, label, state, two_way=False))
         return edge
 
     def yield_term(self, block: DecodedBlock, last: DecodedInstr) -> Term:
@@ -505,31 +498,29 @@ class ControlLifter:
             ResumePoint(last.offset + _CODEUNIT, self.enter_from_frame(label, 'resume')),
         )
         if last.opinfo.name == 'YIELD_VALUE':
-            return ctx.arena.alloc(Yield, instr=last, state=state)
-        return ctx.arena.alloc(Leave, state=state)
+            return Yield(instr=last, state=state)
+        return Leave(state=state)
 
     def enter_from_frame(self, label: str, note: str) -> Block:
         ctx = self._ctx
-        ar = ctx.arena
         target = ctx.by_label[label]
         entry = ctx.graph.new_block(note)
         entry.preds = [check.not_none(ctx.dispatch_at)]
         entry.loop = ctx.blocks[label].loop
         state = State(
             [
-                Entry(ctx.emit_at(ar.alloc(LoadStack, depth=d), block=entry), owned=True)
+                Entry(ctx.emit_at(LoadStack(depth=d), block=entry), owned=True)
                 for d in range(target.entry_depth)
             ],
             [None] * ctx.nlocalsplus,
             {},
             {},
         )
-        entry.term = ar.alloc(Jump, target=self._joins.edge(entry, label, state, two_way=False))
+        entry.term = Jump(target=self._joins.edge(entry, label, state, two_way=False))
         return entry
 
     def send_term(self, block: DecodedBlock, last: DecodedInstr) -> Term:
         ctx = self._ctx
-        ar = ctx.arena
         ctx.materialize_locals()
         ctx.materialize_stack()
         st = ctx.state
@@ -546,22 +537,21 @@ class ControlLifter:
             edge.loop = source.loop
             if idx_mut:
                 after.stack[-2] = Entry(
-                    ctx.emit_at(ar.alloc(LoadStack, depth=len(st.stack) - 2), block=edge),
+                    ctx.emit_at(LoadStack(depth=len(st.stack) - 2), block=edge),
                     owned=True,
                 )
             after.stack[-1] = Entry(
-                ctx.emit_at(ar.alloc(LoadStack, depth=len(st.stack) - 1), block=edge),
+                ctx.emit_at(LoadStack(depth=len(st.stack) - 1), block=edge),
                 owned=True,
             )
             ctx.ran_python_at(ctx.by_label[label].instrs[0], block=edge, state=after)
-            edge.term = ar.alloc(Jump, target=self._joins.edge(edge, label, after, two_way=False))
+            edge.term = Jump(target=self._joins.edge(edge, label, after, two_way=False))
             ways.append(edge)
 
-        return ar.alloc(Send, instr=last, state=state, finished=ways[0], yielded=ways[1])
+        return Send(instr=last, state=state, finished=ways[0], yielded=ways[1])
 
     def for_iter(self, block: DecodedBlock, last: DecodedInstr) -> Term:
         ctx = self._ctx
-        ar = ctx.arena
         if ctx.observed:
             ctx.materialize_locals()
         ctx.materialize_stack()
@@ -578,7 +568,7 @@ class ControlLifter:
         body_edge.loop = source.loop
         if idx_mut:
             body_state.stack[-1] = Entry(
-                ctx.emit_at(ar.alloc(LoadStack, depth=len(st.stack) - 1), block=body_edge),
+                ctx.emit_at(LoadStack(depth=len(st.stack) - 1), block=body_edge),
                 owned=True,
             )
 
@@ -603,7 +593,7 @@ class ControlLifter:
                 elem_cls = _ITER_ELEM_TYPES.get(it_cls)
 
         item_v = ctx.emit_at(
-            ar.alloc(LoadStack, depth=len(st.stack), non_null=True, type=elem_cls),
+            LoadStack(depth=len(st.stack), non_null=True, type=elem_cls),
             block=body_edge,
         )
         body_state.stack.append(Entry(item_v, owned=True))
@@ -612,24 +602,22 @@ class ControlLifter:
         if ctx.observed:
             ctx.forget(block=body_edge, state=body_state)
         body_target = self._joins.edge(body_edge, body_label, body_state, two_way=False)
-        body_edge.term = ar.alloc(Jump, target=body_target)
+        body_edge.term = Jump(target=body_target)
 
         exhausted_edge = ctx.graph.new_block('for exhausted')
         exhausted_edge.preds = [source]
         exhausted_state = st.copy()
         if idx_mut:
             exhausted_state.stack[-1] = Entry(
-                ctx.emit_at(ar.alloc(LoadStack, depth=len(st.stack) - 1), block=exhausted_edge),
+                ctx.emit_at(LoadStack(depth=len(st.stack) - 1), block=exhausted_edge),
                 owned=True,
             )
         if ctx.observed:
             ctx.forget(block=exhausted_edge, state=exhausted_state)
-        exhausted_edge.term = ar.alloc(
-            Jump,
+        exhausted_edge.term = Jump(
             target=self._joins.edge(exhausted_edge, exhausted_label, exhausted_state, two_way=False),
         )
-        return ar.alloc(
-            ForIter,
+        return ForIter(
             instr=last,
             state=state,
             exhausted=exhausted_edge,

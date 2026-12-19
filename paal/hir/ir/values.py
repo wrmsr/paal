@@ -31,7 +31,7 @@ class Value:
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class Phi(Value):
     """A value chosen by the edge a block was entered through: `incoming[i]` for the block's i-th predecessor."""
 

@@ -307,7 +307,7 @@ def _collect_splice_arg_vals(lf: LiftContext, caller: State, req: SpliceRequest)
         arg_vals.append(req.bound_self_val)
     elif req.bound_self is not NO_BOUND_SELF:
         lf.graph.pins.append(req.bound_self)
-        arg_vals.append(lf.emit_at(lf.arena.alloc(Const, obj=req.bound_self, type=fixed_type(req.bound_self))))
+        arg_vals.append(lf.emit_at(Const(obj=req.bound_self, type=fixed_type(req.bound_self))))
 
     if req.explicit_args is not None:
         arg_vals.extend(req.explicit_args)
@@ -342,7 +342,7 @@ def _emit_splice_guards(
     if req.guard_self is not None:
         lf.guard_type(req.guard_self[0], req.guard_self[1], req.guard_self[2], call_state)
     if req.guard_is is not None:
-        lf.emit_at(lf.arena.alloc(GuardIs, args=[req.guard_is[0]], obj=req.guard_is[1], state=call_state))
+        lf.emit_at(GuardIs(args=[req.guard_is[0]], obj=req.guard_is[1], state=call_state))
         lf.graph.pins.append(req.guard_is[1])
     if req.guard_other is not None and len(arg_vals) >= 2 and arg_vals[1].rep is Rep.REF:
         lf.guard_type(arg_vals[1], req.guard_other[0], req.guard_other[1], call_state)
@@ -351,28 +351,25 @@ def _emit_splice_guards(
 
     if req.guard_prop is not None:
         p_obj, p_ver, fget_off, fget_valid, p_getter = req.guard_prop
-        held = lf.emit_at(lf.arena.alloc(Const, obj=p_obj))
+        held = lf.emit_at(Const(obj=p_obj))
         lf.guard_type(held, type(p_obj), p_ver, call_state)
-        fget_val = lf.emit_at(lf.arena.alloc(
-            LoadField,
+        fget_val = lf.emit_at(LoadField(
             args=[held],
             offset=fget_off,
             valid_offset=fget_valid,
             state=call_state,
         ))
-        lf.emit_at(lf.arena.alloc(
-            GuardIs,
+        lf.emit_at(GuardIs(
             args=[fget_val],
             obj=p_getter,
             state=dc.replace(call_state, drops=(*call_state.drops, fget_val)),
         ))
-        lf.emit_at(lf.arena.alloc(Close, args=[fget_val]))
+        lf.emit_at(Close(args=[fget_val]))
         lf.graph.pins.append(p_obj)
 
     func_defaults = req.func.__defaults__
     func_kwdefaults = req.func.__kwdefaults__
-    lf.emit_at(lf.arena.alloc(
-        GuardFunction,
+    lf.emit_at(GuardFunction(
         func=req.func,
         version=plan.version,
         code=plan.code,
@@ -407,14 +404,13 @@ def _build_splice_params_and_ctx(
         params[slot] = arg_vals[bound.npos + j_kw]
 
     for i, default in bound.pos_defaults:
-        params[i] = lf.emit_at(lf.arena.alloc(Const, obj=default, type=fixed_type(default)))
+        params[i] = lf.emit_at(Const(obj=default, type=fixed_type(default)))
         lf.graph.pins.append(default)
 
     if bound.kw_defaults:
         kw_dict = check.not_none(func_kwdefaults)
         for i, pname, kw_val in bound.kw_defaults:
-            lf.emit_at(lf.arena.alloc(
-                GuardGlobal,
+            lf.emit_at(GuardGlobal(
                 global_name=pname,
                 obj=kw_val,
                 globals=kw_dict,
@@ -422,7 +418,7 @@ def _build_splice_params_and_ctx(
                 own=False,
                 state=call_state,
             ))
-            params[i] = lf.emit_at(lf.arena.alloc(Const, obj=kw_val, type=fixed_type(kw_val)))
+            params[i] = lf.emit_at(Const(obj=kw_val, type=fixed_type(kw_val)))
             lf.graph.pins.append(kw_val)
 
     va_from_list = req.varargs_tuple is not None and lf.known_type(req.varargs_tuple) is list
@@ -438,13 +434,13 @@ def _build_splice_params_and_ctx(
                 if isinstance(v, (VirtualTuple, VirtualEmptyDict)) else v
                 for v in extra
             ]
-            params.append(lf.emit_at(lf.arena.alloc(VirtualTuple, args=clean_extra)))
+            params.append(lf.emit_at(VirtualTuple(args=clean_extra)))
 
     varkw_slot = -1
     if plan.has_varkw:
         varkw_slot = len(params)
         if not bound.varkw_pairs:
-            params.append(lf.emit_at(lf.arena.alloc(VirtualEmptyDict)))
+            params.append(lf.emit_at(VirtualEmptyDict()))
         else:
             params.append(UNBOUND)
 
@@ -469,17 +465,15 @@ def _build_splice_params_and_ctx(
                 made.preds = [start]
                 made.loop = start.loop
 
-            start.term = lf.arena.alloc(
-                Branch,
-                cond=lf.emit_at(lf.arena.alloc(ConstBool, value=True)),
+            start.term = Branch(
+                cond=lf.emit_at(ConstBool(value=True)),
                 then=first,
                 orelse=resumed,
             )
             lf.cur = first
             ctx.resumed = resumed
             if va_from_list and req.varargs_tuple is not None:
-                va_tup = lf.emit_at(lf.arena.alloc(
-                    ListToTuple,
+                va_tup = lf.emit_at(ListToTuple(
                     args=[req.varargs_tuple],
                     state=call_state,
                 ))
@@ -513,13 +507,13 @@ def _build_splice_params_and_ctx(
         vk_args: list[Value] = []
         vk_owned: list[bool] = []
         for k_name, j_kw in bound.varkw_pairs:
-            k_const = lf.emit_at(lf.arena.alloc(Const, obj=k_name, type=str))
+            k_const = lf.emit_at(Const(obj=k_name, type=str))
             v_entry = lf.boxed(Entry(arg_vals[bound.npos + j_kw], owned=False))
             vk_args.append(k_const)
             vk_args.append(v_entry.value)
             vk_owned.append(False)
             vk_owned.append(v_entry.owned)
-        bd_kw = lf.emit_at(lf.arena.alloc(BuildDict, args=vk_args, owned=tuple(vk_owned)))
+        bd_kw = lf.emit_at(BuildDict(args=vk_args, owned=tuple(vk_owned)))
         params[varkw_slot] = bd_kw
         ctx.owned_locals.add(varkw_slot)
         lf.fresh_varkw_dicts.add(bd_kw)
@@ -563,8 +557,8 @@ def _emit_splice_exits(
             after.stack.append(Entry(req.ctor_inst, owned=True))
             extra_ret = [way.result.value] if way.result.owned and way.result.value.rep is Rep.REF else []
         elif plan.is_await_coro:
-            after.stack.append(Entry(lf.emit_at(lf.arena.alloc(Const, obj=None, type=type(None))), owned=False))
-            after.stack.append(Entry(lf.emit_at(lf.arena.alloc(Null)), owned=False))
+            after.stack.append(Entry(lf.emit_at(Const(obj=None, type=type(None))), owned=False))
+            after.stack.append(Entry(lf.emit_at(Null()), owned=False))
             after.stack.append(way.result)
             extra_ret = []
         else:
@@ -609,10 +603,10 @@ def _emit_resumed_exit(
     after.clear_types()
 
     res_obs = lf.observed and not req.discard_result
-    result = lf.emit_at(lf.arena.alloc(Resumed, depth=len(after.stack), observed=res_obs))
+    result = lf.emit_at(Resumed(depth=len(after.stack), observed=res_obs))
     if plan.is_await_coro:
-        after.stack.append(Entry(lf.emit_at(lf.arena.alloc(Const, obj=None, type=type(None))), owned=False))
-        after.stack.append(Entry(lf.emit_at(lf.arena.alloc(Null)), owned=False))
+        after.stack.append(Entry(lf.emit_at(Const(obj=None, type=type(None))), owned=False))
+        after.stack.append(Entry(lf.emit_at(Null()), owned=False))
         after.stack.append(Entry(result, owned=True))
     elif not req.discard_result:
         after.stack.append(Entry(result, owned=True))
@@ -625,7 +619,7 @@ def _emit_resumed_exit(
         then=then,
     )
     if req.instr.opinfo.name in ('CALL', 'CALL_KW', 'CALL_FUNCTION_EX', 'BINARY_OP'):
-        lf.emit_at(lf.arena.alloc(CheckBreaker, instr=req.instr, state=lf.frame_state(then)))
+        lf.emit_at(CheckBreaker(instr=req.instr, state=lf.frame_state(then)))
     lf.ran_python_at(then)
 
     if not req.discard_result:
@@ -641,7 +635,7 @@ def _emit_resumed_exit(
             elif rep is Rep.FLOAT:
                 number = lf.float_of(top, float, state)
             else:
-                number = lf.emit_at(lf.arena.alloc(BoolOf, args=[top.value], state=state))
+                number = lf.emit_at(BoolOf(args=[top.value], state=state))
 
             st.stack[-1] = Entry(number)
             lf.release_number(top)
@@ -894,7 +888,7 @@ def splice_function(
         )
 
     if resumed_at is not None and not resumes_at(lf, resumed_at):
-        start.term = lf.arena.alloc(Jump, target=check.not_none(start.term).successors()[0])
+        start.term = Jump(target=check.not_none(start.term).successors()[0])
         resumed_at = None
 
     if resumed_at is not None:

@@ -128,8 +128,8 @@ def _call_poly_profiled(
     for i, fn in enumerate(fns):
         def make_cond(target: types.FunctionType = fn) -> Value:
             lf.pin(target)
-            const = lf.emit_at(lf.arena.alloc(Const, obj=target, type=types.FunctionType))
-            return lf.emit_at(lf.arena.alloc(IsSame, args=[callee, const]))
+            const = lf.emit_at(Const(obj=target, type=types.FunctionType))
+            return lf.emit_at(IsSame(args=[callee, const]))
 
         def run_arm(target: types.FunctionType = fn) -> bool:
             lf.pin(target)
@@ -215,7 +215,7 @@ def _splice_profiled_call(
         if not isinstance(recv, Null) and may_be_null(recv, st):
             return False
         nparams = nargs if isinstance(recv, Null) else nargs + 1
-        lf.emit_at(lf.arena.alloc(GuardIs, args=[callee], obj=fn, state=lf.frame_state(instr)))
+        lf.emit_at(GuardIs(args=[callee], obj=fn, state=lf.frame_state(instr)))
         lf.pin(fn)
         if splicer.splice_function(instr, fn, nparams, window, lift_instr=lift_instr, kwnames=kwnames):
             return True
@@ -224,23 +224,20 @@ def _splice_profiled_call(
         if m_ver:
             gstate = lf.frame_state(instr)
             lf.guard_type(callee, types.MethodType, m_ver, gstate)
-            im_func = lf.emit_at(lf.arena.alloc(
-                LoadField,
+            im_func = lf.emit_at(LoadField(
                 args=[callee],
                 offset=METHOD_FUNC,
                 valid_offset=0,
                 state=gstate,
             ))
-            lf.emit_at(lf.arena.alloc(
-                GuardIs,
+            lf.emit_at(GuardIs(
                 args=[im_func],
                 obj=fn,
                 state=dc.replace(gstate, drops=(*gstate.drops, im_func)),
             ))
             lf.pin(fn)
-            lf.emit_at(lf.arena.alloc(Close, args=[im_func]))
-            im_self = lf.emit_at(lf.arena.alloc(
-                LoadField,
+            lf.emit_at(Close(args=[im_func]))
+            im_self = lf.emit_at(LoadField(
                 args=[callee],
                 offset=METHOD_SELF,
                 valid_offset=0,
@@ -445,13 +442,12 @@ def _emit_bound_guards(
             if not arena_ver:
                 return False
             lf.guard_type(ctor_arena, _rt.Arena, arena_ver, guard_state)
-        lf.emit_at(lf.arena.alloc(GuardClassVersion, args=[callee_v], version=ctor_ver, state=guard_state))
+        lf.emit_at(GuardClassVersion(args=[callee_v], version=ctor_ver, state=guard_state))
         if ctor_meta_ver:
             lf.guard_type(callee_v, type(ctor_cls), ctor_meta_ver, guard_state)
         lf.pin(ctor_cls)
 
-    lf.emit_at(lf.arena.alloc(
-        GuardFunction,
+    lf.emit_at(GuardFunction(
         func=func,
         version=version,
         code=code,
@@ -470,8 +466,7 @@ def _emit_bound_guards(
     if kw_defaults:
         kw_dict = check.not_none(func_kwdefaults)
         for _, pname, kw_val in kw_defaults:
-            lf.emit_at(lf.arena.alloc(
-                GuardGlobal,
+            lf.emit_at(GuardGlobal(
                 global_name=pname,
                 obj=kw_val,
                 globals=kw_dict,
@@ -499,11 +494,11 @@ def _assemble_bound_args(
         arg_vals.append(inst)
     elif bound_self is not NO_BOUND_SELF:
         lf.pin(bound_self)
-        arg_vals.append(lf.emit_at(lf.arena.alloc(Const, obj=bound_self, type=fixed_type(bound_self))))
+        arg_vals.append(lf.emit_at(Const(obj=bound_self, type=fixed_type(bound_self))))
 
     if explicit_args is not None:
         for a in explicit_args:
-            arg_vals.append(lf.emit_at(lf.arena.alloc(BoxBool, args=[a])) if a.rep is Rep.BOOL else a)
+            arg_vals.append(lf.emit_at(BoxBool(args=[a])) if a.rep is Rep.BOOL else a)
     else:
         args_end = len(st.stack) - (1 if kwnames else 0)
         n_stack_args = nparams - (1 if has_prefix else 0)
@@ -519,11 +514,11 @@ def _assemble_bound_args(
 
     for i, default in bound.pos_defaults:
         lf.pin(default)
-        bound_vals[i] = lf.emit_at(lf.arena.alloc(Const, obj=default, type=fixed_type(default)))
+        bound_vals[i] = lf.emit_at(Const(obj=default, type=fixed_type(default)))
 
     for i, _, kw_val in bound.kw_defaults:
         lf.pin(kw_val)
-        bound_vals[i] = lf.emit_at(lf.arena.alloc(Const, obj=kw_val, type=fixed_type(kw_val)))
+        bound_vals[i] = lf.emit_at(Const(obj=kw_val, type=fixed_type(kw_val)))
 
     return [check.not_none(v) for v in bound_vals]
 
@@ -591,7 +586,7 @@ def _try_unboxed_bound_args(
             ):
                 new_bargs.append(a.args[0])
             else:
-                new_bargs.append(lf.emit_at(lf.arena.alloc(UnboxInt, args=[a], state=call_state)))
+                new_bargs.append(lf.emit_at(UnboxInt(args=[a], state=call_state)))
         else:
             new_bargs.append(a)
     return new_bargs, cand_ub
@@ -680,8 +675,7 @@ def call_bound(
     lf.call_out(skip_top=window if explicit_args is not None else 0, keep_locals=fl_keep_locals)
     inst: Value | None = None
     if ctor_cls is not None:
-        inst = lf.emit_at(lf.arena.alloc(
-            AllocInstance,
+        inst = lf.emit_at(AllocInstance(
             cls=ctor_cls,
             version=ctor_ver,
             instr=instr,
@@ -690,13 +684,12 @@ def call_bound(
         ))
 
     bound_args = _assemble_bound_args(lf, st, bound, nparams, kwnames, explicit_args, bound_self, inst)
-    func_const = lf.emit_at(lf.arena.alloc(Const, obj=func, type=fixed_type(func)))
+    func_const = lf.emit_at(Const(obj=func, type=fixed_type(func)))
     win_entries = st.stack[len(st.stack) - window:]
     call_state = lf.frame_state(instr, next_instr=then)
     bound_args, ub_sig = _try_unboxed_bound_args(lf, state_addr, bound_args, total_params, call_state, ctor_cls, then)
 
-    result = lf.emit_at(lf.arena.alloc(
-        CallBound,
+    result = lf.emit_at(CallBound(
         args=[func_const, *bound_args],
         instr=instr,
         state=call_state,
@@ -720,7 +713,7 @@ def call_bound(
         )
     ])
     if lf.inline is None:
-        lf.emit_at(lf.arena.alloc(CheckBreaker, instr=instr, state=lf.frame_state(then)))
+        lf.emit_at(CheckBreaker(instr=instr, state=lf.frame_state(then)))
     lf.ran_python(then, defer_frame_guard=fl_keep_locals)
     return True
 
@@ -741,12 +734,11 @@ def _emit_ctor_guards_and_alloc(
     state = lf.frame_state(instr)
     if arena is not None and arena_ver:
         lf.guard_type(arena, _rt.Arena, arena_ver, state)
-    lf.emit_at(lf.arena.alloc(GuardClassVersion, args=[callee], version=ver, state=state))
+    lf.emit_at(GuardClassVersion(args=[callee], version=ver, state=state))
     if meta_ver:
         lf.guard_type(callee, type(cls), meta_ver, state)
     lf.pin(cls)
-    return lf.emit_at(lf.arena.alloc(
-        AllocInstance,
+    return lf.emit_at(AllocInstance(
         cls=cls,
         version=ver,
         instr=instr,
@@ -1237,7 +1229,7 @@ def _call_ex_virtual_vec(
 
     lf.call_out(skip_top=4)
     arg_refs = [
-        lf.emit_at(lf.arena.alloc(BoxBool, args=[a])) if a.rep is Rep.BOOL else a
+        lf.emit_at(BoxBool(args=[a])) if a.rep is Rep.BOOL else a
         for a in explicit
     ]
     window = st.stack[len(st.stack) - 4:]
@@ -1254,8 +1246,7 @@ def _call_ex_virtual_vec(
         to_release = []
         rel_window = window
 
-    result = lf.emit_at(lf.arena.alloc(
-        CallEx,
+    result = lf.emit_at(CallEx(
         args=call_args,
         instr=instr,
         state=lf.frame_state(instr, next_instr=then),
@@ -1275,7 +1266,7 @@ def _call_ex_virtual_vec(
     )
     lf.release_at(instr, to_release)
     if lf.inline is None:
-        lf.emit_at(lf.arena.alloc(CheckBreaker, instr=instr, state=lf.frame_state(then)))
+        lf.emit_at(CheckBreaker(instr=instr, state=lf.frame_state(then)))
     lf.ran_python(then)
     return True
 
@@ -1354,8 +1345,7 @@ def _call_ex_bound_or_generic(
         lf.call_out(skip_top=4)
         window = st.stack[len(st.stack) - 4:]
         then = lf.after(instr)
-        result = lf.emit_at(lf.arena.alloc(
-            CallEx,
+        result = lf.emit_at(CallEx(
             args=[func_v.args[0], func_v.args[1], window[2].value, window[3].value],
             instr=instr,
             state=lf.frame_state(instr, next_instr=then),
@@ -1371,15 +1361,14 @@ def _call_ex_bound_or_generic(
         to_release.extend(e.value for e in window[2:] if e.owned and e.value.rep is Rep.REF)
         lf.release_at(instr, to_release)
         if lf.inline is None:
-            lf.emit_at(lf.arena.alloc(CheckBreaker, instr=instr, state=lf.frame_state(then)))
+            lf.emit_at(CheckBreaker(instr=instr, state=lf.frame_state(then)))
         lf.ran_python(then)
         return True
 
     lf.call_out()
     window = st.stack[len(st.stack) - 4:]
     then = lf.after(instr)
-    result = lf.emit_at(lf.arena.alloc(
-        CallEx,
+    result = lf.emit_at(CallEx(
         args=[e.value for e in window],
         instr=instr,
         state=lf.frame_state(instr, next_instr=then),
@@ -1390,7 +1379,7 @@ def _call_ex_bound_or_generic(
     st.stack.append(Entry(result, owned=True))
     lf.release_at(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
     if lf.inline is None:
-        lf.emit_at(lf.arena.alloc(CheckBreaker, instr=instr, state=lf.frame_state(then)))
+        lf.emit_at(CheckBreaker(instr=instr, state=lf.frame_state(then)))
     lf.ran_python(then)
     return True
 

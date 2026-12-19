@@ -247,10 +247,9 @@ def _eliminate_diamond_self_stores(graph: Graph, order: list[Block]) -> bool:
         # - `b_other`: emit `sf_other = StoreField(obj, v_other)` with `sf.state.replaced({p_val: v_other})`.
         # - `b_join`: replace `p_val` with `sf_phi = phi(v_null, sf_other)`, delete `sf`, replace `sf -> sf_phi`.
         b_self.ops.pop()
-        v_null = ta.cast(Op, graph.add(graph.arena.alloc(Null)))
+        v_null = ta.cast(Op, graph.add(Null()))
         b_self.ops.append(v_null)
-        sf_other = ta.cast(Op, graph.add(graph.arena.alloc(
-            StoreField,
+        sf_other = ta.cast(Op, graph.add(StoreField(
             instr=sf.instr,
             offset=sf.offset,
             version=sf.version,
@@ -261,12 +260,12 @@ def _eliminate_diamond_self_stores(graph: Graph, order: list[Block]) -> bool:
             owned=sf.owned,
             consumed=sf.consumed,
             rep=sf.rep,
-            state=sf.state.replaced({p_val: v_other}, graph.arena),
+            state=sf.state.replaced({p_val: v_other}),
             args=[sf.args[0], v_other],
         )))
         b_other.ops.append(sf_other)
         inc_pair: list[Value] = [v_null, sf_other] if self_idx == 0 else [sf_other, v_null]
-        sf_phi = ta.cast(Phi, graph.add(graph.arena.alloc(Phi, incoming=inc_pair, rep=Rep.REF)))
+        sf_phi = ta.cast(Phi, graph.add(Phi(incoming=inc_pair, rep=Rep.REF)))
         b_join.phis = [sf_phi if phi is p_val else phi for phi in b_join.phis]
         del b_join.ops[0]
         graph.replace({sf: sf_phi})
@@ -306,7 +305,7 @@ def _split_critical_preds(graph: Graph, blk: Block, split_orig: dict[Block, Bloc
         edge = graph.new_block('edge')
         edge.loop = blk.loop
         edge.preds = [p]
-        edge.term = graph.arena.alloc(Jump, target=blk)
+        edge.term = Jump(target=blk)
         if isinstance(t, Branch):
             if t.then is blk:
                 t.then = edge
@@ -356,8 +355,7 @@ def _thread_cached_scalar_field(
     obj_val = rep_lf.args[0]
 
     # Emit preheader load + unbox + close!
-    lf0 = ta.cast(Op, graph.add(graph.arena.alloc(
-        LoadField,
+    lf0 = ta.cast(Op, graph.add(LoadField(
         offset=rep_lf.offset,
         valid_offset=rep_lf.valid_offset,
         managed_dict=rep_lf.managed_dict,
@@ -368,7 +366,7 @@ def _thread_cached_scalar_field(
         args=[obj_val],
     )))
     u0 = ta.cast(Op, graph.add(unbox_cls(args=[lf0], state=with_drop(entry, lf0))))
-    cl0 = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[lf0])))
+    cl0 = ta.cast(Op, graph.add(Close(args=[lf0])))
     pre.ops.extend((lf0, u0, cl0))
     where[lf0] = pre
     where[u0] = pre
@@ -377,7 +375,7 @@ def _thread_cached_scalar_field(
     # Thread SSA value through `body_rpo`!
     out_val: dict[Block, Value] = {}
     _split_critical_preds(graph, header, split_orig)
-    hdr_phi = ta.cast(Phi, graph.add(graph.arena.alloc(Phi, incoming=[], rep=want_rep)))
+    hdr_phi = ta.cast(Phi, graph.add(Phi(incoming=[], rep=want_rep)))
     header.phis.append(hdr_phi)
     where[hdr_phi] = header
 
@@ -395,7 +393,7 @@ def _thread_cached_scalar_field(
             else:
                 _split_critical_preds(graph, b, split_orig)
                 inc_vs = [out_val[split_orig.get(p, p)] for p in b.preds]
-                m_phi = ta.cast(Phi, graph.add(graph.arena.alloc(Phi, incoming=inc_vs, rep=want_rep)))
+                m_phi = ta.cast(Phi, graph.add(Phi(incoming=inc_vs, rep=want_rep)))
                 b.phis.append(m_phi)
                 where[m_phi] = b
                 cur_v = m_phi
@@ -495,7 +493,7 @@ def cache_loop_scalar_fields(graph: Graph, *, fact_matcher: CompiledMatcher | No
         if entry is None or entry.instr.offset in graph.despecialized:
             continue
         way = header.preds.index(pre)
-        entry = entry.replaced({phi: phi.incoming[way] for phi in header.phis}, graph.arena)
+        entry = entry.replaced({phi: phi.incoming[way] for phi in header.phis})
         if any(where.get(v) in body or v not in where for v in entry.values()):
             continue
 

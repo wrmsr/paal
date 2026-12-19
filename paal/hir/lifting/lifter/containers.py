@@ -118,7 +118,6 @@ class ContainerAndOpLifter:
             all(type(c) is str and len(c) == 1 and ord(c) < 128 for c in found)
         )
         const_struct = type(found) is struct.Struct
-        ar = ctx.arena
         if (
                 ctx.watched and
                 (is_definition(found) or const_range or const_ascii_frozenset or const_struct) and
@@ -127,8 +126,7 @@ class ContainerAndOpLifter:
                 _rt.global_watch_available()
         ):
             st = ctx.state
-            ctx.emit(ar.alloc(
-                GuardGlobal,
+            ctx.emit(GuardGlobal(
                 global_name=name,
                 obj=found,
                 globals=globals_,
@@ -137,9 +135,9 @@ class ContainerAndOpLifter:
                 state=ctx.frame_state(instr),
             ))
             ctx.pin(found)
-            st.stack.append(Entry(ctx.emit(ar.alloc(Const, obj=found, type=fixed_type(found)))))
+            st.stack.append(Entry(ctx.emit(Const(obj=found, type=fixed_type(found)))))
             if instr.oparg & 1:
-                st.stack.append(Entry(ctx.emit(ar.alloc(Null))))
+                st.stack.append(Entry(ctx.emit(Null())))
             return True
 
         if (
@@ -150,8 +148,7 @@ class ContainerAndOpLifter:
                 _rt.global_watch_available()
         ):
             st = ctx.state
-            value = ctx.emit(ar.alloc(
-                ReadGlobal,
+            value = ctx.emit(ReadGlobal(
                 global_name=name,
                 globals=globals_,
                 builtins=builtins_,
@@ -160,7 +157,7 @@ class ContainerAndOpLifter:
             ))
             st.stack.append(Entry(value, owned=True))
             if instr.oparg & 1:
-                st.stack.append(Entry(ctx.emit(ar.alloc(Null))))
+                st.stack.append(Entry(ctx.emit(Null())))
             return True
 
         if type(found) is not types.FunctionType or not is_plain_code(found.__code__):
@@ -171,12 +168,12 @@ class ContainerAndOpLifter:
         with_null = instr.oparg & 1
         at = len(st.stack) - 1 - with_null
         loaded = st.stack[at].value
-        ctx.emit(ar.alloc(GuardIs, args=[loaded], obj=found, state=ctx.frame_state(ctx.after(instr))))
+        ctx.emit(GuardIs(args=[loaded], obj=found, state=ctx.frame_state(ctx.after(instr))))
         ctx.pin(found)
-        ctx.emit(ar.alloc(Close, args=[loaded]))
-        st.stack[at] = Entry(ctx.emit(ar.alloc(Const, obj=found, type=type(found))))
+        ctx.emit(Close(args=[loaded]))
+        st.stack[at] = Entry(ctx.emit(Const(obj=found, type=type(found))))
         if with_null:
-            st.stack[at + 1] = Entry(ctx.emit(ar.alloc(Null)))
+            st.stack[at + 1] = Entry(ctx.emit(Null()))
         return True
 
     # kwargs elision & DICT_MERGE
@@ -202,12 +199,11 @@ class ContainerAndOpLifter:
             return False
 
         st = ctx.state
-        ar = ctx.arena
         state = ctx.frame_state(instr)
         if ctx.inline is not None:
             cur = st.locals[load.oparg]
             if isinstance(cur, BuildDict) and cur in ctx.fresh_varkw_dicts:
-                st.stack.append(Entry(ctx.emit(ar.alloc(VirtualDict, args=list(cur.args)))))
+                st.stack.append(Entry(ctx.emit(VirtualDict(args=list(cur.args)))))
                 ctx.take(load)
                 ctx.take(merge)
                 return True
@@ -228,8 +224,8 @@ class ContainerAndOpLifter:
         if entry.value.rep is not Rep.REF or entry.local is not None or isinstance(entry.value, VirtualTuple):
             return False
         if not isinstance(entry.value, VirtualEmptyDict):
-            ctx.emit(ar.alloc(GuardEmptyDict, args=[entry.value], state=state))
-        st.stack.append(Entry(ctx.emit(ar.alloc(Null))))
+            ctx.emit(GuardEmptyDict(args=[entry.value], state=state))
+        st.stack.append(Entry(ctx.emit(Null())))
         ctx.take(load)
         ctx.take(merge)
         return True
@@ -253,7 +249,7 @@ class ContainerAndOpLifter:
         ):
             src_e = st.stack.pop()
             dst_e = st.stack.pop()
-            ctx.emit(ctx.arena.alloc(Close, args=[dst_e.value]))
+            ctx.emit(Close(args=[dst_e.value]))
             st.stack.append(src_e)
             return True
         return False
@@ -293,8 +289,7 @@ class ContainerAndOpLifter:
             return False
 
         state = ctx.frame_state(instr)
-        res = ctx.emit(ctx.arena.alloc(
-            PolyEq,
+        res = ctx.emit(PolyEq(
             mode='empty_list' if opname == 'BUILD_LIST' else 'empty_dict',
             negate=cmp_cond == 'ne',
             args=[lhs.value],
@@ -324,7 +319,7 @@ class ContainerAndOpLifter:
 
         if n == 0:
             bl_state = ctx.frame_state(instr) if want_bl_state else None
-            made = ctx.emit(ctx.arena.alloc(BuildList, args=[], owned=(), state=bl_state))
+            made = ctx.emit(BuildList(args=[], owned=(), state=bl_state))
             st.stack.append(Entry(made, owned=True))
             return True
 
@@ -356,8 +351,7 @@ class ContainerAndOpLifter:
         ctx.call_out()
         taken = st.stack[len(st.stack) - n_in:]
         then = ctx.after(instr)
-        made = ctx.emit(ctx.arena.alloc(
-            MakeContainer,
+        made = ctx.emit(MakeContainer(
             args=[e.value for e in taken],
             instr=instr,
             shim=shape.shim,
@@ -377,7 +371,7 @@ class ContainerAndOpLifter:
             pieces = st.stack[len(st.stack) - n:]
             if all(is_plain_ref_entry(e) and ctx.known_type(e.value) is str for e in pieces):
                 del st.stack[len(st.stack) - n:]
-                res = ctx.emit(ctx.arena.alloc(StrConcat, args=[e.value for e in pieces], type=str))
+                res = ctx.emit(StrConcat(args=[e.value for e in pieces], type=str))
                 st.stack.append(Entry(res, owned=True))
                 ctx.release(instr, [e.value for e in pieces if e.owned])
                 return True
@@ -392,7 +386,7 @@ class ContainerAndOpLifter:
         st = ctx.state
         n = instr.oparg
         if n == 0:
-            st.stack.append(Entry(ctx.emit(ctx.arena.alloc(Const, obj=(), type=tuple))))
+            st.stack.append(Entry(ctx.emit(Const(obj=(), type=tuple))))
             return True
 
         if 1 <= n <= 8 and len(st.stack) >= n and not ctx.observed and not ctx.is_recording:
@@ -408,7 +402,7 @@ class ContainerAndOpLifter:
                 elems = st.stack[len(st.stack) - n:]
                 if all(not e.owned and type(e.value) not in _VIRTUAL_STACK_OPS for e in elems):
                     del st.stack[len(st.stack) - n:]
-                    st.stack.append(Entry(ctx.emit(ctx.arena.alloc(VirtualTuple, args=[e.value for e in elems]))))
+                    st.stack.append(Entry(ctx.emit(VirtualTuple(args=[e.value for e in elems]))))
                     return True
 
         if self._build_small_seq(instr, 'BUILD_TUPLE'):
@@ -432,7 +426,7 @@ class ContainerAndOpLifter:
         st = ctx.state
         n = instr.oparg
         if n == 0:
-            st.stack.append(Entry(ctx.emit(ctx.arena.alloc(BuildEmptyDict)), owned=True))
+            st.stack.append(Entry(ctx.emit(BuildEmptyDict()), owned=True))
             return True
 
         if 1 <= n <= 8 and len(st.stack) >= 2 * n:
@@ -440,8 +434,7 @@ class ContainerAndOpLifter:
             if all(ctx.type_of(raw_kv[2 * ki]) in (str, int, bytes, bool, type(None)) for ki in range(n)):
                 taken_kv = [ctx.boxed(e) for e in raw_kv]
                 del st.stack[len(st.stack) - 2 * n:]
-                made_bd = ctx.emit(ctx.arena.alloc(
-                    BuildDict,
+                made_bd = ctx.emit(BuildDict(
                     args=[e.value for e in taken_kv],
                     owned=tuple(e.owned for e in taken_kv),
                 ))
@@ -456,7 +449,6 @@ class ContainerAndOpLifter:
     def build_slice(self, instr: DecodedInstr) -> bool:
         ctx = self._ctx
         st = ctx.state
-        ar = ctx.arena
         if (
                 instr.oparg == 3 and
                 len(st.stack) >= 4 and
@@ -491,12 +483,11 @@ class ContainerAndOpLifter:
                         state = ctx.frame_state(instr)
                         if ctx.type_of(container) is not list:
                             ctx.guard_type(container.value, list, ver, state)
-                        start_v = ctx.emit(ar.alloc(ConstInt, value=0)) if start_none else ctx.int_of(start, state)
-                        stop_v = ctx.emit(ar.alloc(ConstInt, value=0)) if stop_none else ctx.int_of(stop, state)
+                        start_v = ctx.emit(ConstInt(value=0)) if start_none else ctx.int_of(start, state)
+                        stop_v = ctx.emit(ConstInt(value=0)) if stop_none else ctx.int_of(stop, state)
                         step_v = ctx.int_of(step, state)
                         none_mask = (1 if start_none else 0) | (2 if stop_none else 0)
-                        res = ctx.emit(ar.alloc(
-                            ListSliceStep,
+                        res = ctx.emit(ListSliceStep(
                             args=[container.value, start_v, stop_v, step_v],
                             none_mask=none_mask,
                             state=state,
@@ -561,9 +552,9 @@ class ContainerAndOpLifter:
         if top_v.rep is not Rep.BOOL:
             return False
         if isinstance(top_v, ConstBool):
-            st.stack[-1] = Entry(ctx.emit(ctx.arena.alloc(ConstBool, value=not top_v.value)))
+            st.stack[-1] = Entry(ctx.emit(ConstBool(value=not top_v.value)))
         else:
-            st.stack[-1] = Entry(ctx.emit(ctx.arena.alloc(BoolNot, args=[top_v])))
+            st.stack[-1] = Entry(ctx.emit(BoolNot(args=[top_v])))
         return True
 
     def list_to_tuple(self, instr: DecodedInstr) -> bool:
@@ -583,7 +574,7 @@ class ContainerAndOpLifter:
             if not ver:
                 return False
             ctx.guard_type(v, list, ver, state)
-        res = ctx.emit(ctx.arena.alloc(ListToTuple, args=[v], state=state))
+        res = ctx.emit(ListToTuple(args=[v], state=state))
         st.stack.pop()
         st.stack.append(Entry(res, owned=True))
         if top.owned:
@@ -593,7 +584,6 @@ class ContainerAndOpLifter:
     def unary_negative(self, instr: DecodedInstr) -> bool:
         ctx = self._ctx
         st = ctx.state
-        ar = ctx.arena
         top = st.stack[-1]
         profiled = ctx.profile.operand_types(instr.offset) or (None,)
         lt = ctx.guess(top, profiled[0])
@@ -605,8 +595,8 @@ class ContainerAndOpLifter:
                     not ArithLifter.is_big_int_val(top.value) and
                     ArithLifter.is_compact_entry(top, st)
             ):
-                zero = ctx.emit(ar.alloc(ConstInt, value=0))
-                res = ctx.emit(ar.alloc(IntBinary, op='sub', args=[zero, ctx.int_of(top, state)], state=state))
+                zero = ctx.emit(ConstInt(value=0))
+                res = ctx.emit(IntBinary(op='sub', args=[zero, ctx.int_of(top, state)], state=state))
                 st.stack.pop()
                 ctx.release_number(top)
                 st.stack.append(Entry(res))
@@ -614,14 +604,14 @@ class ContainerAndOpLifter:
 
             if type(top.value) not in _VIRTUAL_STACK_OPS:
                 tb = ctx.boxed(top)
-                res_u = ctx.emit(ar.alloc(IntUnary, op='neg', args=[tb.value], state=state))
+                res_u = ctx.emit(IntUnary(op='neg', args=[tb.value], state=state))
                 st.stack.pop()
                 ctx.release_number(tb)
                 st.stack.append(Entry(res_u, owned=True))
                 return True
 
         if lt is float:
-            res_f = ctx.emit(ar.alloc(FloatNeg, args=[ctx.float_of(top, lt, state)]))
+            res_f = ctx.emit(FloatNeg(args=[ctx.float_of(top, lt, state)]))
             st.stack.pop()
             ctx.release_number(top)
             st.stack.append(Entry(res_f))
@@ -632,7 +622,6 @@ class ContainerAndOpLifter:
     def unary_invert(self, instr: DecodedInstr) -> bool:
         ctx = self._ctx
         st = ctx.state
-        ar = ctx.arena
         top = st.stack[-1]
         profiled = ctx.profile.operand_types(instr.offset) or (None,)
         lt = ctx.guess(top, profiled[0])
@@ -642,8 +631,8 @@ class ContainerAndOpLifter:
         state = ctx.frame_state(instr)
         force_big = instr.offset in ctx.big_ints or ctx.profile.operand_big_int(instr.offset)
         if not force_big and not ArithLifter.is_big_int_val(top.value):
-            neg1 = ctx.emit(ar.alloc(ConstInt, value=-1))
-            res = ctx.emit(ar.alloc(IntBinary, op='xor', args=[ctx.int_of(top, state), neg1], state=state))
+            neg1 = ctx.emit(ConstInt(value=-1))
+            res = ctx.emit(IntBinary(op='xor', args=[ctx.int_of(top, state), neg1], state=state))
             st.stack.pop()
             ctx.release_number(top)
             st.stack.append(Entry(res))
@@ -651,7 +640,7 @@ class ContainerAndOpLifter:
 
         if type(top.value) not in _VIRTUAL_STACK_OPS:
             tb = ctx.boxed(top)
-            res_u = ctx.emit(ar.alloc(IntUnary, op='invert', args=[tb.value], state=state))
+            res_u = ctx.emit(IntUnary(op='invert', args=[tb.value], state=state))
             st.stack.pop()
             ctx.release_number(tb)
             st.stack.append(Entry(res_u, owned=True))
@@ -689,8 +678,7 @@ class ContainerAndOpLifter:
             return False
         orig_attr = st.stack[-2].value
         attr = ctx.boxed(st.stack[-2])
-        ctx.emit(ctx.arena.alloc(
-            SetFuncAttr,
+        ctx.emit(SetFuncAttr(
             args=[func.value, attr.value],
             oparg=instr.oparg,
             owned=attr.owned,
@@ -738,7 +726,7 @@ class ContainerAndOpLifter:
         top = st.stack[-1]
         v = top.value
         if v.rep is Rep.INT:
-            res = ctx.emit(ctx.arena.alloc(IntToStr, args=[v]))
+            res = ctx.emit(IntToStr(args=[v]))
             st.stack.pop()
             ctx.release_number(top)
             st.stack.append(Entry(res, owned=True))
@@ -753,7 +741,7 @@ class ContainerAndOpLifter:
                 return False
             ctx.guard_type(v, int, version, ctx.frame_state(instr))
 
-        res = ctx.emit(ctx.arena.alloc(IntToStr, args=[v]))
+        res = ctx.emit(IntToStr(args=[v]))
         st.stack[-1] = Entry(res, owned=True)
         if top.owned:
             ctx.release(instr, [v])
@@ -800,7 +788,6 @@ class ContainerAndOpLifter:
 
         ctx = self._ctx
         st = ctx.state
-        ar = ctx.arena
         left, right = st.stack[-2], st.stack[-1]
 
         pre_disjoint = self._types_disjoint(
@@ -820,7 +807,7 @@ class ContainerAndOpLifter:
                 type(right.value) not in _VIRTUAL_CONTAINER_OPS
         ):
             del st.stack[-2:]
-            flag = ctx.emit(ar.alloc(ConstBool, value=bool(instr.oparg & 1)))
+            flag = ctx.emit(ConstBool(value=bool(instr.oparg & 1)))
             st.stack.append(Entry(flag))
             rels = [entry.value for entry in (left, right) if entry.owned and entry.value.rep is Rep.REF]
             if rels:
@@ -843,16 +830,15 @@ class ContainerAndOpLifter:
             include_object_const=True,
         )
         if isinstance(left.value, Const) and isinstance(right.value, Const):
-            flag = ctx.emit(ar.alloc(
-                ConstBool,
+            flag = ctx.emit(ConstBool(
                 value=(left.value.obj is right.value.obj) ^ bool(instr.oparg & 1),
             ))
         elif disjoint:
-            flag = ctx.emit(ar.alloc(ConstBool, value=bool(instr.oparg & 1)))
+            flag = ctx.emit(ConstBool(value=bool(instr.oparg & 1)))
         else:
-            flag = ctx.emit(ar.alloc(IsSame, args=[left.value, right.value]))
+            flag = ctx.emit(IsSame(args=[left.value, right.value]))
             if instr.oparg & 1:
-                flag = ctx.emit(ar.alloc(BoolNot, args=[flag]))
+                flag = ctx.emit(BoolNot(args=[flag]))
 
         st.stack.append(Entry(flag))
         ctx.release(instr, [entry.value for entry in (left, right) if entry.owned])
@@ -863,16 +849,15 @@ class ContainerAndOpLifter:
 
         ctx = self._ctx
         st = ctx.state
-        ar = ctx.arena
         top = st.stack[-1]
         if isinstance(top.value, Const) and type(top.value.obj) is bool:
-            st.stack[-1] = Entry(ctx.emit(ar.alloc(ConstBool, value=top.value.obj)))
+            st.stack[-1] = Entry(ctx.emit(ConstBool(value=top.value.obj)))
             return True
 
         if ctx.type_of(top) is bool:
             return True
         if is_truthy_or_none(top.value):
-            flag = ctx.emit(ar.alloc(BoolNot, args=[ctx.emit(ar.alloc(IsNone, args=[top.value]))]))
+            flag = ctx.emit(BoolNot(args=[ctx.emit(IsNone(args=[top.value]))]))
             st.stack[-1] = Entry(flag)
             if top.owned:
                 ctx.release(instr, [top.value])
@@ -881,6 +866,6 @@ class ContainerAndOpLifter:
         seen = ctx.profile.operand_types(instr.offset)
         if not seen or seen[0] is not bool or top.value.rep is not Rep.REF or top.local is not None:
             return False
-        flag = ctx.emit(ar.alloc(BoolOf, args=[top.value], state=ctx.frame_state(instr)))
+        flag = ctx.emit(BoolOf(args=[top.value], state=ctx.frame_state(instr)))
         st.stack[-1] = Entry(flag)
         return True

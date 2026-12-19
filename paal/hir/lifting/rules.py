@@ -7,7 +7,6 @@ import abc
 import types
 import typing as ta
 
-from ...arena import Arena
 from ...bytecode.decoding import Block as DecodedBlock
 from ...bytecode.decoding import DecodedInstr
 from ...utils.abstract import Abstract
@@ -27,13 +26,6 @@ from .tracking import State
 
 
 class Lifting(Abstract):
-    @property
-    @abc.abstractmethod
-    def arena(self) -> Arena:
-        """The graph's arena, for allocating HIR nodes whose lifetime is bounded by the graph."""
-
-        raise NotImplementedError
-
     @property
     @abc.abstractmethod
     def state(self) -> State:

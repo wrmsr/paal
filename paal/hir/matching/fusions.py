@@ -188,8 +188,7 @@ def scrub_drops_in_range(
         if isinstance(mop, Release) and any(a is val for a in mop.args[1:]):
             mop.args = [mop.args[0], *(a for a in mop.args[1:] if a is not val)]
         if mop.state is not None and any(v is val for v in mop.state.drops):
-            mop.state = graph.arena.alloc(
-                FrameState,
+            mop.state = FrameState(
                 mop.state.instr,
                 mop.state.stack,
                 mop.state.pending,

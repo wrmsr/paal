@@ -340,7 +340,7 @@ def rewrite_iter_holders(
     repl_state: dict[Value, Value] = {old_iter: new_iter}
     for holder in state_holders:
         if holder.state is not None:
-            holder.state = holder.state.replaced(repl_state, graph.arena)
+            holder.state = holder.state.replaced(repl_state)
 
 
 def delete_kill_locs(kill_locs: list[tuple[Block, Op]]) -> None:
@@ -356,8 +356,8 @@ def rewrite_range_body_loads(graph: Graph, body_loads: list[tuple[Block, LoadSta
 
     repl_items: dict[Value, Value] = {}
     for body, item_op in body_loads:
-        ridx = ta.cast(Op, graph.add(graph.arena.alloc(RangeIdx)))
-        rbox = ta.cast(Op, graph.add(graph.arena.alloc(BoxInt, args=[ridx])))
+        ridx = ta.cast(Op, graph.add(RangeIdx()))
+        rbox = ta.cast(Op, graph.add(BoxInt(args=[ridx])))
         body.ops[0:1] = [ridx, rbox]
         repl_items[item_op] = rbox
     graph.replace(repl_items)

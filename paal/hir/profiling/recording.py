@@ -30,7 +30,7 @@ from .store import ProfileStore
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class Record(Op):
     """`probe`'s record of `instr`, about to run: args are the operands it watches; `words`, where it is kept."""
 
@@ -152,4 +152,4 @@ class Recorder:
             if any(isinstance(v, Null) for v in seen):
                 continue
             words = self._store.words(probe.name, instr.offset, probe.words(instr))
-            lf.emit(lf.arena.alloc(Record, probe=probe, instr=instr, args=seen, words=words))
+            lf.emit(Record(probe=probe, instr=instr, args=seen, words=words))

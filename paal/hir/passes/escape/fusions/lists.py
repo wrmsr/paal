@@ -150,8 +150,7 @@ class MapCtorFusion(FusionRule):
             ):
                 return None
 
-        fused = ta.cast(Op, ctx.graph.add(ctx.graph.arena.alloc(
-            CallMapCtor,
+        fused = ta.cast(Op, ctx.graph.add(CallMapCtor(
             args=[ctor_e.value, fn_e.value, seq_e.value],
             owned=(ctor_e.owned, fn_e.owned, seq_e.owned),
             instr=ctor_op.instr,
@@ -283,8 +282,8 @@ class ListReversePrefixFusion(FusionRule):
             if (mst := block.ops[m].state) is not None and any(v is op for v in mst.values()):
                 return None
 
-        rev = ta.cast(Op, ctx.graph.add(ctx.graph.arena.alloc(
-            ListReversePrefix, args=[lst, k_val], state=op.state,
+        rev = ta.cast(Op, ctx.graph.add(ListReversePrefix(
+            args=[lst, k_val], state=op.state,
         )))
         drop_idxs = {idx, add_idx, store_idx, kill_idx}
         new_ops = [o for m, o in enumerate(block.ops) if m not in drop_idxs]

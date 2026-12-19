@@ -440,7 +440,7 @@ class EliminateGuards(Pass):
                     arg = strip_dup(op.args[0])
                     kt = known_types.get(arg)
                     if kt is not None and (kt[0] != id(op.cls) or kt[1] == op.version):
-                        folded = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=(kt[0] == id(op.cls)))))
+                        folded = ta.cast(Op, graph.add(ConstBool(value=(kt[0] == id(op.cls)))))
                         kept.append(folded)
                         repl[op] = folded
                         changed = True
@@ -448,7 +448,7 @@ class EliminateGuards(Pass):
 
                     ik = (arg, id(op.cls), op.version)
                     if (kb := itv_bools.get(ik)) is not None:
-                        folded = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=kb)))
+                        folded = ta.cast(Op, graph.add(ConstBool(value=kb)))
                         kept.append(folded)
                         repl[op] = folded
                         changed = True
@@ -639,7 +639,7 @@ def _rewrite_fresh_stores(
         for op in b.ops:
             new_ops.append(op)
             if isinstance(op, StoreField) and op in sfs:
-                null_v = ta.cast(Op, graph.add(graph.arena.alloc(Null)))
+                null_v = ta.cast(Op, graph.add(Null()))
                 new_ops.append(null_v)
                 repl[op] = null_v
         b.ops = new_ops

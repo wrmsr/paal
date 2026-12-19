@@ -6,7 +6,6 @@ import types
 import typing as ta
 
 from .... import _rt
-from ....arena import Arena
 from ....bytecode.codeattrs import code_bytes
 from ....bytecode.codeattrs import code_cellvars
 from ....bytecode.consumers import consuming_call_across
@@ -202,7 +201,6 @@ class _LiftState:
     landings: dict[int, tuple[str, str, HandlerLandingInfo]] = dc.field(default_factory=dict)
     landing_entries: dict[str, Block] = dc.field(default_factory=dict)
     graph: Graph = dc.field(default=None)  # type: ignore[assignment]
-    arena: Arena = dc.field(default=None)  # type: ignore[assignment]
     blocks: dict[str, Block] = dc.field(default_factory=dict)
     preds: dict[str, int] = dc.field(default_factory=dict)
     phi_home: dict[Phi, str] = dc.field(default_factory=dict)
@@ -263,10 +261,6 @@ class LiftContext(Lifting):
     @property
     def st(self) -> _LiftState:
         return self._st
-
-    @property
-    def arena(self) -> Arena:
-        return self._st.arena
 
     @property
     def graph(self) -> Graph:
@@ -585,7 +579,6 @@ class LiftContext(Lifting):
 
     def init_graph(self, graph: Graph) -> None:
         self._st.graph = graph
-        self._st.arena = graph.arena
 
     def dispose_graph(self) -> None:
         """Dispose any partially constructed `Graph` when lifting aborts with an exception."""
@@ -593,7 +586,6 @@ class LiftContext(Lifting):
         graph = self._st.graph
         if graph is not None:
             self._st.graph = None  # type: ignore[assignment]
-            self._st.arena = None  # type: ignore[assignment]
             graph.dispose()
 
     # Local-function / range / type / cache queries
@@ -846,7 +838,6 @@ class LiftContext(Lifting):
             next_instr: DecodedInstr | None = None,
     ) -> FrameState:
         st = state if state is not None else self._st.state
-        ar = self._st.arena
         ctx = self._st.inline
         if ctx is not None:
             own = [*ctx.deferred, *(ta.cast(Value, st.locals[i]) for i in sorted(ctx.owned_locals))]
@@ -854,17 +845,16 @@ class LiftContext(Lifting):
             own += self._virtual_drops(st.stack)
             cs = ctx.call_state
             if ctx.resumed is None:
-                return ar.alloc(FrameState, cs.instr, cs.stack, cs.pending, cs.live, (*cs.drops, *own), cs.callee)
+                return FrameState(cs.instr, cs.stack, cs.pending, cs.live, (*cs.drops, *own), cs.callee)
 
             if any(v is not UNBOUND and not isinstance(v, Value) for v in st.locals):
                 raise NotInlinedError('a local of the body that is not a value')
 
-            callee = ar.alloc(
-                CalleeFrame,
+            callee = CalleeFrame(
                 check.not_none(ctx.func),
                 instr,
                 tuple(v if isinstance(v, Value) else None for v in st.locals),
-                tuple(ar.alloc(StackEntry, e.value, e.owned, e.local) for e in st.stack),
+                tuple(StackEntry(e.value, e.owned, e.local) for e in st.stack),
                 ctx.resumed,
                 ctx.done or (ctx.parent_frame is not None and ctx.parent_frame.done),
                 ctx.window,
@@ -874,12 +864,11 @@ class LiftContext(Lifting):
                 next_instr is not None and instr.opinfo.name == 'GET_ITER',
                 ctx.ctor_inst,
             )
-            return ar.alloc(FrameState, cs.instr, cs.stack, cs.pending, cs.live, (*cs.drops, *own), callee)
+            return FrameState(cs.instr, cs.stack, cs.pending, cs.live, (*cs.drops, *own), callee)
 
-        return ar.alloc(
-            FrameState,
+        return FrameState(
             instr,
-            tuple(ar.alloc(StackEntry, e.value, e.owned, e.local) for e in st.stack),
+            tuple(StackEntry(e.value, e.owned, e.local) for e in st.stack),
             tuple((i, ta.cast(Value, v)) for i, v in enumerate(st.locals) if is_pending(v)),
             tuple((i, flag) for i, flag in sorted(st.live.items()) if is_pending(st.locals[i])),
             tuple(self._virtual_drops(st.stack)),
@@ -890,10 +879,10 @@ class LiftContext(Lifting):
     def box_number(self, v: Value, *, block: Block | None = None, state: State | None = None) -> Value:
         st = state if state is not None else self._st.state
         if v.rep is Rep.INT:
-            box = self.emit_at(self._st.arena.alloc(BoxInt, args=[v]), block=block)
+            box = self.emit_at(BoxInt(args=[v]), block=block)
             st.ints[box] = v
         else:
-            box = self.emit_at(self._st.arena.alloc(BoxFloat, args=[v]), block=block)
+            box = self.emit_at(BoxFloat(args=[v]), block=block)
             st.floats[box] = v
         return box
 
@@ -905,7 +894,7 @@ class LiftContext(Lifting):
         flag = st.live.pop(index, None)
         obj: Value
         if flag is not None:
-            obj = self.emit_at(self._st.arena.alloc(MaterializeLocal, index=index, args=[v, flag]), block=block)
+            obj = self.emit_at(MaterializeLocal(index=index, args=[v, flag]), block=block)
             st.locals[index] = None
             return obj
 
@@ -914,8 +903,7 @@ class LiftContext(Lifting):
             self._st.inline.owned_locals.add(index)
         else:
             obj = self.emit_at(
-                self._st.arena.alloc(
-                    MaterializeLocal,
+                MaterializeLocal(
                     index=index,
                     args=[v],
                     type=int if v.rep is Rep.INT else float,
@@ -940,21 +928,19 @@ class LiftContext(Lifting):
         """`entry` as an object: a machine number boxed (an owned reference), a flag as True or False."""
 
         st = state if state is not None else self._st.state
-        ar = self._st.arena
         v = entry.value
         if entry.local is not None:
             return Entry(self.materialize_local(entry.local, block=block, state=st), owned=False)
 
         if isinstance(v, VirtualEmptyDict):
-            return Entry(self.emit_at(ar.alloc(BuildEmptyDict), block=block), owned=True)
+            return Entry(self.emit_at(BuildEmptyDict(), block=block), owned=True)
 
         if isinstance(v, VirtualDict):
             if not v.args:
-                return Entry(self.emit_at(ar.alloc(BuildEmptyDict), block=block), owned=True)
+                return Entry(self.emit_at(BuildEmptyDict(), block=block), owned=True)
             elems_d = [self.boxed(Entry(a, owned=False), block=block, state=st) for a in v.args]
             made_d = self.emit_at(
-                ar.alloc(
-                    BuildDict,
+                BuildDict(
                     args=[e.value for e in elems_d],
                     owned=tuple(e.owned for e in elems_d),
                 ),
@@ -964,10 +950,10 @@ class LiftContext(Lifting):
 
         if isinstance(v, VirtualTuple):
             if not v.args:
-                return Entry(self.emit_at(ar.alloc(Const, obj=(), type=tuple), block=block), owned=False)
+                return Entry(self.emit_at(Const(obj=(), type=tuple), block=block), owned=False)
             elems = [self.boxed(Entry(a, owned=False), block=block, state=st) for a in v.args]
             made = self.emit_at(
-                ar.alloc(BuildTuple, args=[e.value for e in elems], owned=tuple(e.owned for e in elems)),
+                BuildTuple(args=[e.value for e in elems], owned=tuple(e.owned for e in elems)),
                 block=block,
             )
             return Entry(made, owned=True)
@@ -976,7 +962,7 @@ class LiftContext(Lifting):
             return entry
         if v.rep in NUMBERS:
             return Entry(self.box_number(v, block=block, state=st), owned=True)
-        return Entry(self.emit_at(ar.alloc(BoxBool, args=[v]), block=block), owned=False)
+        return Entry(self.emit_at(BoxBool(args=[v]), block=block), owned=False)
 
     def as_object(self, entry: Entry) -> Entry:
         return self.boxed(entry)
@@ -996,7 +982,7 @@ class LiftContext(Lifting):
         if boxed.owned or isinstance(v, (Const, Null, BoxBool)):
             return v
 
-        dup = self.emit_at(self._st.arena.alloc(Dup, args=[v], type=v.type), block=block)
+        dup = self.emit_at(Dup(args=[v], type=v.type), block=block)
         if v in st.ints:
             st.ints[dup] = st.ints[v]
         if v in st.floats:
@@ -1037,25 +1023,23 @@ class LiftContext(Lifting):
         if twin is not None:
             return twin
 
-        ar = self._st.arena
         if isinstance(v, Const) and type(v.obj) is int and -_COMPACT_LIMIT < v.obj < _COMPACT_LIMIT:
-            twin = self.emit_at(ar.alloc(ConstInt, value=v.obj))
+            twin = self.emit_at(ConstInt(value=v.obj))
         else:
-            twin = self.emit_at(ar.alloc(UnboxInt, args=[v], state=state))
+            twin = self.emit_at(UnboxInt(args=[v], state=state))
 
         st.ints[v] = twin
         return twin
 
     def int_to_float(self, v: Value, *, exact: bool = False, state: FrameState | None = None) -> Value:
-        ar = self._st.arena
         if isinstance(v, ConstInt):
             if exact and abs(v.value) > _EXACT_FLOAT_INT:
-                return self.emit_at(ar.alloc(IntToFloat, args=[v], exact=True, state=state))
+                return self.emit_at(IntToFloat(args=[v], exact=True, state=state))
             obj = float(v.value)
             self._st.graph.pins.append(obj)
-            return self.emit_at(ar.alloc(ConstFloat, obj=obj))
+            return self.emit_at(ConstFloat(obj=obj))
 
-        return self.emit_at(ar.alloc(IntToFloat, args=[v], exact=exact, state=state if exact else None))
+        return self.emit_at(IntToFloat(args=[v], exact=exact, state=state if exact else None))
 
     def float_of(
             self,
@@ -1076,7 +1060,6 @@ class LiftContext(Lifting):
         if twin is not None:
             return twin
 
-        ar = self._st.arena
         if taken_for is int:
             if isinstance(v, Const) and type(v.obj) is int and (not exact or abs(v.obj) <= _EXACT_FLOAT_INT):
                 try:
@@ -1085,14 +1068,14 @@ class LiftContext(Lifting):
                     pass
                 else:
                     self._st.graph.pins.append(fobj)
-                    return self.emit_at(ar.alloc(ConstFloat, obj=fobj))
+                    return self.emit_at(ConstFloat(obj=fobj))
 
             return self.int_to_float(self.int_of(entry, state), exact=exact, state=state)
 
         if isinstance(v, Const) and type(v.obj) is float:
-            twin = self.emit_at(ar.alloc(ConstFloat, obj=v.obj))
+            twin = self.emit_at(ConstFloat(obj=v.obj))
         else:
-            twin = self.emit_at(ar.alloc(UnboxFloat, args=[v], state=state))
+            twin = self.emit_at(UnboxFloat(args=[v], state=state))
 
         st.floats[v] = twin
         return twin
@@ -1123,10 +1106,9 @@ class LiftContext(Lifting):
         if known is float:
             return self.float_of(entry, float, state, exact=exact)
 
-        ar = self._st.arena
         if isinstance(v, Const):
             if type(v.obj) is float:
-                twin: Value = self.emit_at(ar.alloc(ConstFloat, obj=v.obj))
+                twin: Value = self.emit_at(ConstFloat(obj=v.obj))
                 st.floats[v] = twin
                 return twin
 
@@ -1137,19 +1119,19 @@ class LiftContext(Lifting):
                     pass
                 else:
                     self._st.graph.pins.append(fobj)
-                    return self.emit_at(ar.alloc(ConstFloat, obj=fobj))
+                    return self.emit_at(ConstFloat(obj=fobj))
 
-        return self.emit_at(ar.alloc(UnboxNumber, args=[v], state=state))
+        return self.emit_at(UnboxNumber(args=[v], state=state))
 
     def release_number(self, entry: Entry) -> None:
         if entry.owned and entry.value.rep is Rep.REF:
-            self.emit_at(self._st.arena.alloc(Close, args=[entry.value]))
+            self.emit_at(Close(args=[entry.value]))
 
     def guard_type(self, v: Value, cls: type, version: int, state: FrameState) -> None:
         st = self._st.state
         if st.types.get(v) == TypeFact(cls, version):
             return
-        self.emit_at(self._st.arena.alloc(GuardType, args=[v], cls=cls, version=version, state=state))
+        self.emit_at(GuardType(args=[v], cls=cls, version=version, state=state))
         st.types[v] = TypeFact(cls, version)
         hints = self._st.hint_types
         if v not in hints:
@@ -1273,12 +1255,11 @@ class LiftContext(Lifting):
         """Nothing is known of the frame but what it holds: every local, and every stack entry, is read again."""
 
         st = state if state is not None else self._st.state
-        ar = self._st.arena
         st.locals = [None] * len(st.locals)
         st.live.clear()
         st.needs_frame_guard_mask = 0
         st.stack = [
-            Entry(self.emit_at(ar.alloc(LoadStack, depth=depth), block=block), owned=True)
+            Entry(self.emit_at(LoadStack(depth=depth), block=block), owned=True)
             for depth in range(len(st.stack))
         ]
         st.clear_types()
@@ -1291,7 +1272,7 @@ class LiftContext(Lifting):
 
     def guard_frame(self, then: DecodedInstr, *, block: Block | None = None, state: State | None = None) -> None:
         self.emit_at(
-            self._st.arena.alloc(GuardNoFrameObject, state=self.frame_state_at(then, state)),
+            GuardNoFrameObject(state=self.frame_state_at(then, state)),
             block=block,
         )
 
@@ -1318,9 +1299,7 @@ class LiftContext(Lifting):
         if n_in > len(st.stack):
             raise HirUnsupportedError('stack', f'{oi.name} at {instr.offset} takes more than the stack has')
 
-        ar = self._st.arena
-        op = ta.cast(Generic, self.emit_at(ar.alloc(
-            Generic,
+        op = ta.cast(Generic, self.emit_at(Generic(
             instr=instr,
             args=[e.value for e in st.stack[len(st.stack) - n_in:]],
             state=self.frame_state_at(instr),
@@ -1329,7 +1308,7 @@ class LiftContext(Lifting):
         del st.stack[len(st.stack) - n_in:]
         base = len(st.stack)
         for j in range(n_out):
-            st.stack.append(Entry(self.emit_at(ar.alloc(LoadStack, depth=base + j)), owned=True))
+            st.stack.append(Entry(self.emit_at(LoadStack(depth=base + j)), owned=True))
 
         if oi.name in _LOCAL_WRITERS:
             st.locals = [None] * len(st.locals)
@@ -1339,7 +1318,7 @@ class LiftContext(Lifting):
         if not quiet and oi.control == 'next':
             after = then if then is not None else self.after(instr)
             if self._inputs.calls_python is not None and self._inputs.calls_python(instr):
-                self.emit_at(ar.alloc(CheckBreaker, instr=instr, state=self.frame_state_at(after)))
+                self.emit_at(CheckBreaker(instr=instr, state=self.frame_state_at(after)))
             self.ran_python_at(after)
 
         return op
@@ -1375,7 +1354,7 @@ class LiftContext(Lifting):
             cur = self.materialize_local(index)
 
         elif not isinstance(cur, Value):
-            cur = st.locals[index] = self.emit_at(self._st.arena.alloc(LoadLocal, index=index))
+            cur = st.locals[index] = self.emit_at(LoadLocal(index=index))
 
         if borrow:
             st.stack.append(Entry(cur, owned=False))
@@ -1408,9 +1387,8 @@ class LiftContext(Lifting):
             self.load_fast(index, borrow=False, instr=instr)
             return
 
-        ar = self._st.arena
-        val = cur if isinstance(cur, Value) else self.emit_at(ar.alloc(LoadLocal, index=index))
-        self.emit_at(ar.alloc(GuardNonNull, args=[val], state=self.frame_state_at(instr)))
+        val = cur if isinstance(cur, Value) else self.emit_at(LoadLocal(index=index))
+        self.emit_at(GuardNonNull(args=[val], state=self.frame_state_at(instr)))
         st.locals[index] = val
         st.stack.append(Entry(self.owned(Entry(val, owned=False)), owned=True))
 
@@ -1444,7 +1422,6 @@ class LiftContext(Lifting):
             return False
 
         st = self._st.state
-        ar = self._st.arena
         if any(e.local == index for e in st.stack):
             self.materialize_local(index)
 
@@ -1456,16 +1433,16 @@ class LiftContext(Lifting):
         st.needs_frame_guard_mask &= ~(1 << index)
 
         if cur is UNBOUND and not stale:
-            st.stack.append(Entry(self.emit_at(ar.alloc(Null)), owned=False))
+            st.stack.append(Entry(self.emit_at(Null()), owned=False))
             return True
 
         if is_pending(cur):
-            self.emit_at(ar.alloc(StoreLocal, index=index, args=[self.emit_at(ar.alloc(Null))]))
+            self.emit_at(StoreLocal(index=index, args=[self.emit_at(Null())]))
             st.stack.append(Entry(ta.cast(Value, cur), owned=False))
             st.locals[index] = UNBOUND
             return True
 
-        old = self.emit_at(ar.alloc(SwapLocal, index=index, args=[self.emit_at(ar.alloc(Null))]))
+        old = self.emit_at(SwapLocal(index=index, args=[self.emit_at(Null())]))
         st.stack.append(Entry(old, owned=True))
         st.locals[index] = UNBOUND
         return True
@@ -1479,7 +1456,7 @@ class LiftContext(Lifting):
             raise NotInlinedError('LOAD_FAST_AND_CLEAR of maybe_unbound local')
         cur = st.locals[index]
         if cur is UNBOUND:
-            st.stack.append(Entry(self.emit_at(self._st.arena.alloc(Null)), owned=False))
+            st.stack.append(Entry(self.emit_at(Null()), owned=False))
         elif isinstance(cur, Value):
             was_owned = index in ctx.owned_locals
             ctx.owned_locals.discard(index)
@@ -1553,12 +1530,11 @@ class LiftContext(Lifting):
         else:
             st.locals[index] = value
 
-        ar = self._st.arena
         if old_safe:
-            self.emit_at(ar.alloc(StoreLocal, index=index, args=[value]))
+            self.emit_at(StoreLocal(index=index, args=[value]))
             return None
 
-        return self.emit_at(ar.alloc(SwapLocal, index=index, args=[value]))
+        return self.emit_at(SwapLocal(index=index, args=[value]))
 
     def store_fast_store_fast(self, instr: DecodedInstr) -> None:
         st = self._st.state
@@ -1615,7 +1591,6 @@ class LiftContext(Lifting):
         """Give up the references `instr` has taken out of the frame, which is now as the instruction leaves it."""
 
         st = self._st.state
-        ar = self._st.arena
         refs: list[Value] = []
         for v in held:
             if v is None or isinstance(v, (Const, Null, BoxBool)):
@@ -1625,7 +1600,7 @@ class LiftContext(Lifting):
                 continue
 
             if kt in NO_FINALIZER or v in st.ints or v in st.floats:
-                self.emit_at(ar.alloc(Close, args=[v]))
+                self.emit_at(Close(args=[v]))
             else:
                 refs.append(v)
 
@@ -1641,7 +1616,7 @@ class LiftContext(Lifting):
             next_i = then if then is not None else self.after(instr)
             state = self.frame_state_at(instr, next_instr=next_i)
             for at in range(len(refs)):
-                self.emit_at(ar.alloc(Release, args=refs[at:], state=state, at=instr, observed=False))
+                self.emit_at(Release(args=refs[at:], state=state, at=instr, observed=False))
             ctx.done = True
             ctx.ran_python = True
             st.clear_types()
@@ -1653,7 +1628,7 @@ class LiftContext(Lifting):
 
         state = self.frame_state_at(then if then is not None else self.after(instr))
         for at in range(len(refs)):
-            self.emit_at(ar.alloc(Release, args=refs[at:], state=state, at=instr, observed=self._inputs.observed))
+            self.emit_at(Release(args=refs[at:], state=state, at=instr, observed=self._inputs.observed))
         st.clear_types()
         if self._inputs.observed:
             self.forget()
@@ -1663,7 +1638,7 @@ class LiftContext(Lifting):
         if not entry.owned or entry.value.rep is not Rep.REF:
             pass
         elif self.type_of(entry) in NO_FINALIZER:
-            self.emit_at(self._st.arena.alloc(Close, args=[entry.value]))
+            self.emit_at(Close(args=[entry.value]))
         else:
             self.release(instr, [entry.value])
 
@@ -1674,10 +1649,8 @@ class LiftContext(Lifting):
         if ctx is not None:
             return self.load_free(instr, ctx)
 
-        ar = self._st.arena
-        cell = self.emit_at(ar.alloc(LoadLocal, index=instr.oparg))
-        value = self.emit_at(ar.alloc(
-            LoadField,
+        cell = self.emit_at(LoadLocal(index=instr.oparg))
+        value = self.emit_at(LoadField(
             args=[cell],
             offset=_CELL_REF,
             valid_offset=0,
@@ -1702,11 +1675,9 @@ class LiftContext(Lifting):
         ):
             st.stack[-1] = val = self.as_object(val)
 
-        ar = self._st.arena
         state = self.frame_state_at(instr)
-        cell = self.emit_at(ar.alloc(LoadLocal, index=instr.oparg))
-        was = self.emit_at(ar.alloc(
-            StoreField,
+        cell = self.emit_at(LoadLocal(index=instr.oparg))
+        was = self.emit_at(StoreField(
             args=[cell, val.value],
             instr=instr,
             version=ver,
@@ -1724,14 +1695,12 @@ class LiftContext(Lifting):
 
     def load_free(self, instr: DecodedInstr, body: Inline) -> bool:
         code = self._st.code
-        ar = self._st.arena
         at = instr.oparg - (code.co_nlocals + len(code_cellvars(code)))
         if body.local_cells is not None:
             if not 0 <= at < len(body.local_cells):
                 return False
             cell_val = body.local_cells[at]
-            value = self.emit_at(ar.alloc(
-                LoadField,
+            value = self.emit_at(LoadField(
                 args=[cell_val],
                 offset=_CELL_REF,
                 valid_offset=0,
@@ -1755,13 +1724,13 @@ class LiftContext(Lifting):
             return False
 
         if is_definition(held) or held is _HAS_DEFAULT_FACTORY:
-            self.emit_at(ar.alloc(GuardCell, cell=cell, obj=held, state=state))
+            self.emit_at(GuardCell(cell=cell, obj=held, state=state))
             self._st.graph.pins.append(held)
-            self._st.state.stack.append(Entry(self.emit_at(ar.alloc(Const, obj=held, type=fixed_type(held)))))
+            self._st.state.stack.append(Entry(self.emit_at(Const(obj=held, type=fixed_type(held)))))
             return True
 
-        where = self.emit_at(ar.alloc(Const, obj=cell))
-        value = self.emit_at(ar.alloc(LoadField, args=[where], offset=_CELL_REF, valid_offset=0, state=state))
+        where = self.emit_at(Const(obj=cell))
+        value = self.emit_at(LoadField(args=[where], offset=_CELL_REF, valid_offset=0, state=state))
         self._st.state.stack.append(Entry(value, owned=True))
         return True
 
@@ -1794,9 +1763,7 @@ class LiftContext(Lifting):
             return False
 
         st = self._st.state
-        ar = self._st.arena
-        self.emit_at(ar.alloc(
-            GuardGlobal,
+        self.emit_at(GuardGlobal(
             global_name=name,
             obj=found,
             globals=globals_,
@@ -1806,9 +1773,9 @@ class LiftContext(Lifting):
         self._st.graph.pins.append(found)
         if func is not None:
             self._st.graph.pins.append(func)
-        st.stack.append(Entry(self.emit_at(ar.alloc(Const, obj=found, type=fixed_type(found)))))
+        st.stack.append(Entry(self.emit_at(Const(obj=found, type=fixed_type(found)))))
         if instr.oparg & 1:
-            st.stack.append(Entry(self.emit_at(ar.alloc(Null))))
+            st.stack.append(Entry(self.emit_at(Null())))
         return True
 
     # CFG shape, exception landings, cold-branch pruning, and loop-kind queries
@@ -1935,9 +1902,7 @@ class LiftContext(Lifting):
                 return None
             resolved_globals.append((gname, gval))
 
-        ar = st.arena
-        self.emit_at(ar.alloc(
-            GuardGlobal,
+        self.emit_at(GuardGlobal(
             global_name=exc_name,
             obj=exc_cls,
             globals=globals_,
@@ -1947,8 +1912,7 @@ class LiftContext(Lifting):
         ))
         for gname, gval in resolved_globals:
             self.pin(gval)
-            self.emit_at(ar.alloc(
-                GuardGlobal,
+            self.emit_at(GuardGlobal(
                 global_name=gname,
                 obj=gval,
                 globals=globals_,

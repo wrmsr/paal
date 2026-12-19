@@ -129,14 +129,14 @@ def _try_virtualize_seq_iter(graph: Graph, order: list[Block], def_block: Block,
     if steal_next is not None:
         seq_own = seq
         del def_block.ops[steal_idx]
-        vsi = ta.cast(Op, graph.add(graph.arena.alloc(
-            VirtualSeqIter, kind=gi.kind, unboxed_int=unboxed_int, args=[seq_own],
+        vsi = ta.cast(Op, graph.add(VirtualSeqIter(
+            kind=gi.kind, unboxed_int=unboxed_int, args=[seq_own],
         )))
         def_block.ops[i_def] = vsi
     else:
-        seq_own = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[seq], type=gi.kind)))
-        vsi = ta.cast(Op, graph.add(graph.arena.alloc(
-            VirtualSeqIter, kind=gi.kind, unboxed_int=unboxed_int, args=[seq_own],
+        seq_own = ta.cast(Op, graph.add(Dup(args=[seq], type=gi.kind)))
+        vsi = ta.cast(Op, graph.add(VirtualSeqIter(
+            kind=gi.kind, unboxed_int=unboxed_int, args=[seq_own],
         )))
         def_block.ops[i_def:i_def + 1] = [seq_own, vsi]
 

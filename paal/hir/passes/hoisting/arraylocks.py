@@ -395,7 +395,7 @@ def _emit_loop_array_unlocks(
             # `Lowerer._leave` / `FramelessLowerer.emit_resume_exit` unlocks all array slots first.
             continue
         unlocks = [
-            ta.cast(Op, graph.add(graph.arena.alloc(ArrayUnlock, slot=slot)))
+            ta.cast(Op, graph.add(ArrayUnlock(slot=slot)))
             for _, slot in reversed(locked)
         ]
         tgt.ops[0:0] = unlocks
@@ -409,7 +409,7 @@ def _emit_loop_array_unlocks(
                     ins_at = idx_op
                     break
             unlocks = [
-                ta.cast(Op, graph.add(graph.arena.alloc(ArrayUnlock, slot=slot)))
+                ta.cast(Op, graph.add(ArrayUnlock(slot=slot)))
                 for _, slot in reversed(locked)
             ]
             b.ops[ins_at:ins_at] = unlocks

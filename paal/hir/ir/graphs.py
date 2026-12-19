@@ -1,7 +1,5 @@
 import typing as ta
 
-from ...arena import Arena
-from ...arena import arena_clear_list
 from ...bytecode.decoding import DecodedCode
 from ...bytecode.decoding import DecodedInstr
 from ...utils import dataclasses as dc
@@ -33,7 +31,7 @@ class Term:
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class Jump(Term):
     target: Block
 
@@ -46,7 +44,7 @@ class Jump(Term):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class Branch(Term):
     """To `then` when the flag `cond` is set, else to `orelse`."""
 
@@ -71,7 +69,7 @@ class Branch(Term):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Return(Term):
     """Return `value`; `owned`: its reference is this code's to hand over."""
 
@@ -86,7 +84,7 @@ class Return(Term):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class Leave(Term):
     """The interpreter takes the frame over at `state`: an instruction this code does not run itself."""
 
@@ -100,7 +98,7 @@ class Leave(Term):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class ForIter(Term):
     """
     FOR_ITER on the frame as `state` has it (lowering.loops): to `body` with the next item left on the frame's stack
@@ -135,7 +133,7 @@ class ForIter(Term):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class Raise(Term):
     """
     RAISE_VARARGS or RERAISE as the interpreter runs it, on the frame as `state` has it: the exception goes out of
@@ -153,7 +151,7 @@ class Raise(Term):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class Yield(Term):
     """
     YIELD_VALUE on the frame as `state` has it (lowering.ends): the frame is left as the interpreter leaves it - to
@@ -171,7 +169,7 @@ class Yield(Term):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class Send(Term):
     """
     SEND on the frame as `state` has it (lowering.ends): the receiver given the value on top of the stack. To
@@ -205,7 +203,7 @@ class ResumePoint(ta.NamedTuple):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class Dispatch(Term):
     """
     The ways into code that has more than one - the graph's first block ends in this.
@@ -253,7 +251,7 @@ NON_CLOBBERING_TERM_SET: frozenset[type[Term]] = frozenset(NON_CLOBBERING_TERM_T
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Block:
     number: int = dc.field() | dc.field_options(unboxed='i32')
     note: str = ''
@@ -299,11 +297,10 @@ class Graph:
     # a leave counted there is - a way out of the body, which the engine holds against the site's executions
     # before it gives the splice up (docs/81)
     spliced: set[int] = dc.field(default_factory=set)
-    # Append-only arena tracking every Block and Phi ever created on this graph (including pruned dead-loop blocks and
+    # Append-only lists tracking every Block and Phi ever created on this graph (including pruned dead-loop blocks and
     # detached/dead phis) so `dispose()` breaks 100% of non-GC IR cycles immediately by refcounting.
     _all_blocks: list[Block] = dc.field(default_factory=list, repr=False, compare=False)
     _all_phis: list[Phi] = dc.field(default_factory=list, repr=False, compare=False)
-    arena: Arena = dc.field(default_factory=Arena, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.blocks:
@@ -319,7 +316,7 @@ class Graph:
         return value
 
     def new_block(self, note: str = '') -> Block:
-        b = self.arena.alloc(Block, number=len(self.blocks), note=note)
+        b = Block(number=len(self.blocks), note=note)
         self.blocks.append(b)
         self._all_blocks.append(b)
         return b
@@ -344,20 +341,19 @@ class Graph:
 
             closed[old] = new
 
-        arena = self.arena
         for b in self.blocks:
             for phi in b.phis:
                 phi.replace_operands(closed)
             for op in b.ops:
                 if op.state is not None:
                     op.args = [closed.get(v, v) for v in op.args]
-                    op.state = op.state.replaced(closed, arena)
+                    op.state = op.state.replaced(closed)
                 else:
                     op.replace_operands(closed)
             if b.term is not None:
                 term = b.term
                 if isinstance(term, STATE_TERM_TYPES):
-                    term.state = term.state.replaced(closed, arena)
+                    term.state = term.state.replaced(closed)
                 else:
                     term.replace_operands(closed)
 
@@ -397,37 +393,34 @@ class Graph:
             block.term = None
         del blocks[mark:]
 
-    def dispose(self, *, close_arena: bool = True) -> None:
+    def dispose(self) -> None:
         """Break Block <-> Term / Phi cycles across every block and phi ever allocated on this graph."""
 
         for block in self._all_blocks:
             block.preds.clear()
             for phi in block.phis:
                 phi.incoming.clear()
-            arena_clear_list(block.phis)
-            arena_clear_list(block.ops)
+            block.phis.clear()
+            block.ops.clear()
             block.term = None
         for block in self.blocks:
             block.preds.clear()
             for phi in block.phis:
                 phi.incoming.clear()
-            arena_clear_list(block.phis)
-            arena_clear_list(block.ops)
+            block.phis.clear()
+            block.ops.clear()
             block.term = None
         for phi in self._all_phis:
             phi.incoming.clear()
         self.blocks.clear()
         self.entry = None  # type: ignore[assignment]
-        arena_clear_list(self._all_blocks)
-        arena_clear_list(self._all_phis)
+        self._all_blocks.clear()
+        self._all_phis.clear()
         self.pins.clear()
-        if close_arena:
-            self.arena.close()
 
     def __del__(self) -> None:
         if self._all_blocks or self._all_phis or self.blocks:
-            # Break cycles here; `Arena.__dealloc__` closes `self.arena` safely even if GC runs on a foreign thread.
-            self.dispose(close_arena=False)
+            self.dispose()
 
 
 def dominators(order: ta.Sequence[Block]) -> dict[Block, Block | None]:
