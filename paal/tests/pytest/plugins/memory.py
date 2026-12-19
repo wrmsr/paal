@@ -101,7 +101,7 @@ def _get_rss_bytes() -> int | None:
 
     try:
         ru = resource.getrusage(resource.RUSAGE_SELF)
-        if sys.platform == 'darwin':
+        if getattr(sys, 'platform') == 'darwin':
             return int(ru.ru_maxrss)
         return int(ru.ru_maxrss) * 1024
     except Exception:  # noqa: BLE001
