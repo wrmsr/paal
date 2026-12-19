@@ -1,6 +1,4 @@
-"""
-Allocation, lifecycle (Resumed/Unbox/Dup/Close/Release), and frame-local stepping rules for PEA.
-"""
+"""Allocation, lifecycle (Resumed/Unbox/Dup/Close/Release), and frame-local stepping rules for PEA."""
 from ....ir.ops import AllocInstance
 from ....ir.ops import BoolOf
 from ....ir.ops import BuildDict

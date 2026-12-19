@@ -1,6 +1,4 @@
-"""
-CFG edge splitting, dead box cleanup, and compositional linear SSA liveness cleanup for PEA commit.
-"""
+"""CFG edge splitting, dead box cleanup, and compositional linear SSA liveness cleanup for PEA commit."""
 import typing as ta
 
 from ....ir.graphs import STATE_TERM_TYPES
@@ -189,9 +187,7 @@ def cleanup_scalar_box_loads(
 
 
 def cleanup_dead_unwrapped_boxes(cm: _Committer) -> None:
-    """
-    Delete original `BoxInt`/`BoxFloat`/`BoxBool` ops unwrapped by active virtual objects if no real uses remain.
-    """
+    """Delete original `BoxInt`/`BoxFloat`/`BoxBool` ops unwrapped by active virtual objects if no real uses remain."""
 
     cands: dict[Op, Value] = {}
     for vid in cm._plan.active_vids:  # noqa: SLF001

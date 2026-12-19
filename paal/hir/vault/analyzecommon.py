@@ -1,6 +1,4 @@
-"""
-Shared context (`AnalyzeCtx`) and field/state validation helpers for relocatable vault graph analysis.
-"""
+"""Shared context (`AnalyzeCtx`) and field/state validation helpers for relocatable vault graph analysis."""
 import sys
 import types
 import typing as ta

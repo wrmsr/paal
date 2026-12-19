@@ -1,6 +1,4 @@
-"""
-Pure-Python MIR intrinsics for `tuple` indexing, slicing, concatenation, splicing, and ordering.
-"""
+"""Pure-Python MIR intrinsics for `tuple` indexing, slicing, concatenation, splicing, and ordering."""
 from ..compiler import StubRegistry
 from ..layouts import LL
 from ..layouts import LONG

@@ -1,6 +1,4 @@
-"""
-Re-export facade and unified registration for sequence MIR intrinsics (`bytes_`, `tuples`, `lists`, `arrays`).
-"""
+"""Re-export facade and unified registration for sequence MIR intrinsics (`bytes_`, `tuples`, `lists`, `arrays`)."""
 from ..compiler import StubRegistry
 from . import arrays
 from . import bytes_

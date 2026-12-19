@@ -1,6 +1,4 @@
-"""
-Attribute stores and deletes, plus primitive `PyMemberDef` unboxing helpers.
-"""
+"""Attribute stores and deletes, plus primitive `PyMemberDef` unboxing helpers."""
 import typing as ta
 
 from ... import _rt

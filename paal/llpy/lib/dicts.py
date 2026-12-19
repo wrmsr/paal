@@ -1,6 +1,4 @@
-"""
-Pure-Python MIR intrinsics for pure-key `dict` operations, 2-tuple lookups, and `@functools.cache` hits.
-"""
+"""Pure-Python MIR intrinsics for pure-key `dict` operations, 2-tuple lookups, and `@functools.cache` hits."""
 from ...cpy.layout import lru_cache_layout
 from ..compiler import StubRegistry
 from ..layouts import OBJ

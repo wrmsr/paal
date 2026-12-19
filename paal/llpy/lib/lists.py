@@ -1,6 +1,4 @@
-"""
-Pure-Python MIR intrinsics for `list` operations, `len`, `bisect`, and fast type calls.
-"""
+"""Pure-Python MIR intrinsics for `list` operations, `len`, `bisect`, and fast type calls."""
 import array
 
 from ...cpy.layout import array_layout

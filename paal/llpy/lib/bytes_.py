@@ -1,6 +1,4 @@
-"""
-Pure-Python MIR intrinsics for `str`, `bytes`, and `bytearray` indexing, slicing, and concatenation.
-"""
+"""Pure-Python MIR intrinsics for `str`, `bytes`, and `bytearray` indexing, slicing, and concatenation."""
 from ...cpy.layout import bytearray_layout
 from ..compiler import StubRegistry
 from ..layouts import LL

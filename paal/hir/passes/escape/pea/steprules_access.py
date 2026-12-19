@@ -1,6 +1,4 @@
-"""
-Field/container read, write, and virtual 2-tuple consumer stepping rules for PEA.
-"""
+"""Field/container read, write, and virtual 2-tuple consumer stepping rules for PEA."""
 import typing as ta
 
 from .....utils import check

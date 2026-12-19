@@ -1,6 +1,4 @@
-"""
-Pure-Python MIR intrinsics for `array.array`, `memoryview`, and loop-invariant array buffer caching.
-"""
+"""Pure-Python MIR intrinsics for `array.array`, `memoryview`, and loop-invariant array buffer caching."""
 import array
 import ctypes as ct
 

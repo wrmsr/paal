@@ -1,6 +1,4 @@
-"""
-Pure-Python MIR intrinsics for pure-key `set` and `frozenset` operations.
-"""
+"""Pure-Python MIR intrinsics for pure-key `set` and `frozenset` operations."""
 from ..compiler import StubRegistry
 from ..layouts import PyLong
 from ..layouts import PyObj

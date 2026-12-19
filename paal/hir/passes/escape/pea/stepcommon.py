@@ -1,6 +1,4 @@
-"""
-Shared context, result types, and pure helpers for PEA stepping rules (`_Stepper._step_op`).
-"""
+"""Shared context, result types, and pure helpers for PEA stepping rules (`_Stepper._step_op`)."""
 import enum
 import typing as ta
 

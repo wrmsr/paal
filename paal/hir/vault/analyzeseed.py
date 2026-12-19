@@ -1,6 +1,4 @@
-"""
-Graph seeding and top-level pre-lowering analysis orchestrator (`analyze_graph`) for relocatable vault compiles.
-"""
+"""Graph seeding and top-level pre-lowering analysis orchestrator (`analyze_graph`) for relocatable vault compiles."""
 import functools
 import sys
 import types

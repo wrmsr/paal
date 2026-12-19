@@ -1,6 +1,4 @@
-"""
-Deferred materialization and cold `FrameState` virtual-snapshot emission for PEA commit.
-"""
+"""Deferred materialization and cold `FrameState` virtual-snapshot emission for PEA commit."""
 import typing as ta
 
 from .....utils import check

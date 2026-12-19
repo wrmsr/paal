@@ -1,6 +1,4 @@
-"""
-Typed-Python AST -> SSA MIR lowerer (`_Compiler`) for `llpy`.
-"""
+"""Typed-Python AST -> SSA MIR lowerer (`_Compiler`) for `llpy`."""
 import ast
 import types
 import typing as ta

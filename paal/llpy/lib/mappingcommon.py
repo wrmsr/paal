@@ -1,6 +1,4 @@
-"""
-Shared pure-key constants, predicates, hashing, equality, and dict-index helpers for `paal.llpy.lib`.
-"""
+"""Shared pure-key constants, predicates, hashing, equality, and dict-index helpers for `paal.llpy.lib`."""
 from ..compiler import StubRegistry
 from ..layouts import LL
 from ..layouts import LONG

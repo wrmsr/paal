@@ -1,6 +1,4 @@
-"""
-Polymorphic pure containment stubs and re-export facade for dict, set, and attr MIR intrinsics.
-"""
+"""Polymorphic pure containment stubs and re-export facade for dict, set, and attr MIR intrinsics."""
 from ..compiler import StubRegistry
 from ..layouts import PyList
 from ..layouts import PyLong

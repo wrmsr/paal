@@ -1,6 +1,4 @@
-"""
-Pure-Python MIR intrinsics for `list.sort` and `sorted` (inline scalar comparison + merge sort).
-"""
+"""Pure-Python MIR intrinsics for `list.sort` and `sorted` (inline scalar comparison + merge sort)."""
 from ..compiler import StubRegistry
 from ..layouts import ENTRY
 from ..layouts import LL

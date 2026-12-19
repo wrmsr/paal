@@ -1,6 +1,4 @@
-"""
-Special-method (`LOAD_SPECIAL`) and `super()` (`LOAD_SUPER_ATTR`) lifting rules.
-"""
+"""Special-method (`LOAD_SPECIAL`) and `super()` (`LOAD_SUPER_ATTR`) lifting rules."""
 import typing as ta
 
 from ... import _rt

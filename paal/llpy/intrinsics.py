@@ -1,6 +1,4 @@
-"""
-Typed IR value helpers and intrinsic call lowering (`load_*`, `store_*`, refcounts, atomics, mutexes) for `llpy`.
-"""
+"""Typed IR value helpers and intrinsic call lowering (`load_*`, `store_*`, refcounts, atomics, mutexes) for `llpy`."""
 import ast
 import types
 import typing as ta

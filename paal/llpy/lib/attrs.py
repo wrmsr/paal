@@ -1,6 +1,4 @@
-"""
-Pure-Python MIR intrinsics for managed instance dicts, planned `STORE_ATTR`, and `ll_resolve_method`.
-"""
+"""Pure-Python MIR intrinsics for managed instance dicts, planned `STORE_ATTR`, and `ll_resolve_method`."""
 import ctypes as ct
 
 from ...symbols import cpython_symbol_addr

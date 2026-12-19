@@ -1,6 +1,4 @@
-"""
-Direct unit tests for the C++ HIR deopt mini-VM (`hir_deopt_vm`) and `DeoptTableBuilder` / `RawWords` byte I/O.
-"""
+"""Direct unit tests for the C++ HIR deopt mini-VM (`hir_deopt_vm`) and `DeoptTableBuilder` / `RawWords` byte I/O."""
 import ctypes as ct
 import gc
 import struct
