@@ -5,10 +5,16 @@ elimination with cold-deopt `StackEntry.dup` materialization) and borrowed `Copy
 import builtins
 import gc
 import sys
+import typing as ta
 import weakref
 
 import pytest
 
+from ...utils import dataclasses as pdc
+from ..ir.ops import VirtualDict
+from ..ir.ops import VirtualList
+from ..ir.optraits import NO_RELEASE_STATIC_OPS
+from ..ir.optraits import VIRTUAL_STATIC_VALUE_OPS
 from ..testing import check
 from ..testing import drive
 from ..testing import graph_of
@@ -347,3 +353,297 @@ def test_per_slot_local_inference_quiet_backed_releases_and_compact_compare() ->
             assert big_cmp_promote(big_b, big_a) is False
         assert wait_jit_idle()
         assert 'IntCompareObj gt' in graph_of(big_cmp_promote), graph_of(big_cmp_promote)
+
+
+def _count_leaked(
+        types_: tuple[type, ...],
+        body: ta.Callable[[], None],
+) -> tuple[int, list[str]]:
+    from ...testing import wait_jit_idle  # noqa: PLC0415
+
+    # Warm `body` (and any inner helpers/genexprs) past JIT compile/OSR thresholds before snapshotting.
+    for _ in range(10):
+        body()
+    assert wait_jit_idle()
+    gc.collect()
+    gc.disable()
+    try:
+        ids0 = {id(o) for o in gc.get_objects()}
+        body()
+        assert wait_jit_idle()
+        leaked = [
+            type(o).__name__
+            for o in gc.get_objects()
+            if id(o) not in ids0 and type(o) in types_
+        ]
+    finally:
+        gc.enable()
+    return len(leaked), leaked[:10]
+
+
+def test_pea_tuple_loop_escape_and_stack_virtuals_no_leak() -> None:
+    """
+    Regressions for PEA refcount leaks:
+    - Loop-carried `TupleDesc` escaping inside a loop must be tracked in `_verify_carried_virtuals`
+      (`hdr_field_phis[vid] = {}`) so it materializes before the loop instead of leaking a tuple per iteration.
+    - Virtual objects sitting on the operand stack (`state.stack`) across framed call-outs (`Generic`, `Call`,
+      `Leaf`, non-virtual `ForIter`, `Yield`) must be materialized before the call-out rather than re-materialized
+      and leaked on every execution/iteration.
+    - `VirtualList` and `VirtualDict` must be included in `VIRTUAL_STATIC_VALUE_OPS` and `NO_RELEASE_STATIC_OPS`.
+    """
+
+    from ...testing import wait_jit_idle  # noqa: PLC0415
+
+    assert VirtualList in VIRTUAL_STATIC_VALUE_OPS and VirtualDict in VIRTUAL_STATIC_VALUE_OPS
+    assert VirtualList in NO_RELEASE_STATIC_OPS and VirtualDict in NO_RELEASE_STATIC_OPS
+
+    @pdc.dataclass()
+    class _StackBox:
+        x: int
+
+    class _Elem:
+        def __init__(self, value: object) -> None:
+            self.value = value
+
+    def any_escaping_tuple(a: _Elem, b: _Elem) -> bool:
+        return any(isinstance(e.value, int) and e.value > 100 for e in (a, b))
+
+    def stack_lists_across_comp(items: dict[str, int]) -> tuple[list[int], list[int], dict[str, int]]:
+        return ([], [], {k: v for k, v in items.items()})  # noqa: C416
+
+    def stack_lists_nested_comp(
+            items: dict[str, int],
+            ends: list[dict[str, int]],
+    ) -> tuple[list[int], list[int], dict[str, int], dict[str, int]]:
+        return (
+            [],
+            [],
+            {k: v for k, v in items.items() if all(s.get(k) is v for s in ends)},
+            {k: v for k, v in items.items() if all(s.get(k) is v for s in ends)},
+        )
+
+    def stack_dict_across_comp(items: dict[str, int]) -> tuple[dict[str, int], dict[str, int]]:
+        return ({}, {k: v for k, v in items.items()})  # noqa: C416
+
+    def stack_record_across_comp(items: dict[str, int], n: int) -> tuple[_StackBox, dict[str, int]]:
+        return (_StackBox(n), {k: v for k, v in items.items()})  # noqa: C416
+
+    def stack_tuple_ref_across_comp(items: dict[str, int], s: object) -> tuple[tuple[object, int], dict[str, int]]:
+        return ((s, 1), {k: v for k, v in items.items()})  # noqa: C416
+
+    def stack_list_across_yield(items: dict[str, int]):
+        yield ([], {k: v for k, v in items.items()})  # noqa: C416
+
+    ea, eb = _Elem(5), _Elem(200)
+    items = {'x': 1, 'y': 2, 'z': 3}
+    ends = [items, {'x': 1, 'y': 2}]
+    marker = object()
+
+    with hir_session():
+        drive(any_escaping_tuple, [(ea, eb), (eb, ea), (ea, ea)])
+        drive(stack_lists_across_comp, [(items,)])
+        drive(stack_lists_nested_comp, [(items, ends)])
+        drive(stack_dict_across_comp, [(items,)])
+        drive(stack_record_across_comp, [(items, 42)])
+        drive(stack_tuple_ref_across_comp, [(items, marker)])
+        for _ in range(250):
+            assert list(stack_list_across_yield(items)) == [([], items)]
+        assert wait_jit_idle()
+
+        # Run a warm pass after all functions have promoted so no Tier-2 recompile fires inside the leak window.
+        for _ in range(100):
+            any_escaping_tuple(ea, eb)
+            stack_lists_across_comp(items)
+            stack_lists_nested_comp(items, ends)
+            stack_dict_across_comp(items)
+            stack_record_across_comp(items, 42)
+            stack_tuple_ref_across_comp(items, marker)
+            list(stack_list_across_yield(items))
+        assert wait_jit_idle()
+
+        assert 'VirtualList' not in graph_of(stack_lists_across_comp), graph_of(stack_lists_across_comp)
+        assert 'VirtualRecord' not in graph_of(stack_record_across_comp), graph_of(stack_record_across_comp)
+
+        def run_batch() -> None:
+            for _ in range(150):
+                assert any_escaping_tuple(ea, eb) is True
+                assert any_escaping_tuple(eb, ea) is True
+                assert any_escaping_tuple(ea, ea) is False
+                r1 = stack_lists_across_comp(items)
+                r2 = stack_lists_nested_comp(items, ends)
+                r3 = stack_dict_across_comp(items)
+                r4 = stack_record_across_comp(items, 42)
+                r5 = stack_tuple_ref_across_comp(items, marker)
+                r6 = list(stack_list_across_yield(items))
+                assert r1 == ([], [], items)
+                assert r2 == ([], [], {'x': 1, 'y': 2}, {'x': 1, 'y': 2})
+                assert r3 == ({}, items)
+                assert isinstance(r4[0], _StackBox) and r4[0].x == 42 and r4[1] == items
+                assert r5 == ((marker, 1), items)
+                assert r6 == [([], items)]
+                del r1, r2, r3, r4, r5, r6
+
+        rc_ea, rc_eb, rc_m = sys.getrefcount(ea), sys.getrefcount(eb), sys.getrefcount(marker)
+        n_leaked, sample = _count_leaked((list, dict, tuple, _StackBox), run_batch)
+        assert n_leaked == 0, f'leaked {n_leaked} objects: {sample}'
+        assert sys.getrefcount(ea) == rc_ea
+        assert sys.getrefcount(eb) == rc_eb
+        assert sys.getrefcount(marker) == rc_m
+
+
+def test_spliced_for_iter_callee_temps_and_framed_call_out_made_no_leak() -> None:
+    """
+    Regressions for lowering refcount leaks:
+    - `CalleeResumer.for_iter_callee` must close `ac.callee_temps` on every branch/error exit (`got_back`,
+      `gone_back`, `got_cold`, `gone_cold`, `raised_lbl`) so virtual containers on a spliced callee's frame do
+      not leak on loop iteration/exhaustion.
+    - Framed main-path `sync`/`call_out`/`emit_generic`/`_t_for_iter` must zero and `sr_close` any `made` stack
+      entries (`StackEntry.dup=True`, virtual values, unboxed `Rep.INT`/`Rep.FLOAT`) on normal continuation.
+    """
+
+    from ... import _rt  # noqa: PLC0415
+    from ...bytecode.decoding import decode  # noqa: PLC0415
+    from ...codeinfo import CodeInfo  # noqa: PLC0415
+    from ...cpy.ops import SrClose  # noqa: PLC0415
+    from ...symbols import SymbolTable  # noqa: PLC0415
+    from ...testing import wait_jit_idle  # noqa: PLC0415
+    from ..ir.graphs import ForIter  # noqa: PLC0415
+    from ..ir.ops import Call  # noqa: PLC0415
+    from ..ir.ops import Generic  # noqa: PLC0415
+    from ..ir.states import FrameState  # noqa: PLC0415
+    from ..ir.states import StackEntry  # noqa: PLC0415
+    from ..lifting.lifter import lift  # noqa: PLC0415
+    from ..lifting.plans import NO_CALL_PLANS  # noqa: PLC0415
+    from ..lowering import generic as hir_generic  # noqa: PLC0415
+    from ..lowering.mirlowering import Lowerer  # noqa: PLC0415
+    from ..profiling.profile import EmptyProfile  # noqa: PLC0415
+
+    # 1. Spliced callee with `VirtualDict 0` live across non-virtual `for_iter_callee`.
+    class _IterMap:
+        def __init__(self, pairs: list[tuple[str, int]], *, mode: str = 'ok') -> None:
+            self._pairs = pairs
+            self._mode = mode
+
+        def items(self):
+            for k, v in self._pairs:
+                if self._mode == 'boom':
+                    raise ValueError('iter-boom')
+                if self._mode == 'inspect':
+                    _ = sys._getframe(1).f_locals
+                yield (k, v)
+
+    def _spliced_filter(m: dict[str, int]) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for k, v in m.items():
+            if v > 100:
+                out[k] = v  # noqa: PERF403
+        return out
+
+    def call_spliced_filter(m: dict[str, int]) -> dict[str, int]:
+        return _spliced_filter(m)
+
+    with hir_session():
+        drive(call_spliced_filter, [({},), ({'a': 1, 'b': 2},)])
+        assert wait_jit_idle()
+        gs = graph_of(call_spliced_filter)
+        assert 'for_iter' in gs and 'VirtualDict' in gs, gs
+
+        def run_spliced() -> None:
+            for _ in range(150):
+                r_empty = call_spliced_filter({})
+                r_nonempty = call_spliced_filter({'a': 1, 'b': 2})
+                assert r_empty == {}
+                assert r_nonempty == {}
+                del r_empty, r_nonempty
+
+        n_leaked, sample = _count_leaked((dict,), run_spliced)
+        assert n_leaked == 0, f'leaked {n_leaked} dicts from for_iter_callee: {sample}'
+
+        # Verify exception & frame-inspection exit paths too.
+        with pytest.raises(ValueError, match='iter-boom'):
+            call_spliced_filter(_IterMap([('k', 1)], mode='boom'))  # type: ignore[arg-type]
+        inspected = call_spliced_filter(
+            _IterMap([('k', 1), ('big', 200)], mode='inspect'),  # type: ignore[arg-type]
+        )
+        assert inspected == {'big': 200}
+
+    # 2. Direct Lowerer check: `StackEntry.dup=True` below Call / Generic / ForIter emits exact `SrClose` ops.
+    def _sample_call_and_loop(x, fn, seq):
+        a = (x, fn(x, 1))
+        b = (x, {x, *seq})
+        c = (x, [fn(i) for i in seq])
+        return (a, b, c)
+
+    co = _sample_call_and_loop.__code__
+    ci = CodeInfo.from_raw(_rt.get_code_info(co))
+    dec = decode(co, refuse_instrumented=True)
+    g = lift(
+        co,
+        dec,
+        nlocalsplus=ci.nlocalsplus,
+        profile=EmptyProfile(),
+        dicts=(_sample_call_and_loop.__globals__, builtins.__dict__),
+        calls=NO_CALL_PLANS,
+        runnable=hir_generic.supported,
+        calls_python=hir_generic.runs_a_call,
+    )
+    helpers = SymbolTable(_rt.get_helper_addrs())
+
+    def _count_sr_close() -> tuple[int, int]:
+        lo = Lowerer(g, co, helpers=helpers, name='test_made', direct_entries=False, use_deps=False, arch='amd64')
+        ir = lo.lower()
+        try:
+            assert not lo.call_out_made
+            return sum(isinstance(i, SrClose) for b in ir.blocks for i in b.insts), len(ir.blocks)
+        finally:
+            ir.dispose()
+
+    try:
+        base_closes, base_blocks = _count_sr_close()
+        p_call = p_gen = p_for = 0
+        for blk in g.blocks:
+            for op in blk.ops:
+                if isinstance(op, Call) and op.state is not None and len(op.state.stack) > len(op.args) + 2:
+                    e0 = op.state.stack[0]
+                    op.state = FrameState(
+                        op.state.instr,
+                        (StackEntry(e0.value, False, None, True), *op.state.stack[1:]),
+                        op.state.pending,
+                        op.state.live,
+                        op.state.drops,
+                        op.state.callee,
+                    )
+                    p_call += 1
+                elif (
+                    isinstance(op, Generic)
+                    and op.state is not None
+                    and hir_generic.generic_preserved_limit(op.instr, len(op.state.stack)) > 0
+                ):
+                    e0 = op.state.stack[0]
+                    op.state = FrameState(
+                        op.state.instr,
+                        (StackEntry(e0.value, False, None, True), *op.state.stack[1:]),
+                        op.state.pending,
+                        op.state.live,
+                        op.state.drops,
+                        op.state.callee,
+                    )
+                    p_gen += 1
+            if isinstance(blk.term, ForIter) and len(blk.term.state.stack) > 2:
+                e0 = blk.term.state.stack[0]
+                blk.term.state = FrameState(
+                    blk.term.state.instr,
+                    (StackEntry(e0.value, False, None, True), *blk.term.state.stack[1:]),
+                    blk.term.state.pending,
+                    blk.term.state.live,
+                    blk.term.state.drops,
+                    blk.term.state.callee,
+                )
+                p_for += 1
+
+        assert p_call >= 1 and p_gen >= 1 and p_for >= 1
+        after_closes, after_blocks = _count_sr_close()
+        assert after_closes - base_closes == p_call + p_gen + 2 * p_for
+        assert after_blocks - base_blocks == 2 * p_for
+    finally:
+        g.dispose()
