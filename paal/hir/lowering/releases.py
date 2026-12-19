@@ -278,7 +278,14 @@ def emit_release(lo: Lowerer, op: Release, *, leave: bool) -> None:
     ref = lo.val(op.args[0])
     if op.observed:
         # the frame in order first, whatever the reference is to; then it is given up, and the code goes on
-        lo.sync(state)
+        if leave:
+            lo.sync(state)
+        else:
+            lo.begin_virt_cache()
+            try:
+                lo.sync(state, made_out=lo.call_out_made)
+            finally:
+                lo.end_virt_cache()
         b.set_instr_ptr(op.at.offset)
         b.sr_xclose(ref)
         if leave:

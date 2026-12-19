@@ -1188,12 +1188,14 @@ class CalleeResumer:
         lo.sides += 1
         b.block(cold_lbl, cold=True)
         res = self._finish_pushed(state, ac.ck_frame, ac.chain, finish_result, leaf_offset=leaf_offset)
-        self._emit_resumed_exit(state, outermost, res, ac.made, dropped=True)
+        self._emit_resumed_exit(state, outermost, res, ac.made, ac.callee_temps, dropped=True)
 
         b.block(back_lbl)
         lo.emit_deps_cold_check(cold_lbl)
         for form in ac.made:
             b.sr_close(form)
+        for tmp in ac.callee_temps:
+            b.sr_close(tmp)
         b.jmp(target_lbl)
 
     def for_iter_callee(self, term: ForIter, emitter: Emitter) -> None:
@@ -1237,7 +1239,7 @@ class CalleeResumer:
             b.jnz_nonnull(err, raised_lbl, gone)
             b.block(raised_lbl, cold=True)
             res_exc = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(0))
-            self._emit_resumed_exit(state, outermost, res_exc, ac.made, dropped=True)
+            self._emit_resumed_exit(state, outermost, res_exc, ac.made, ac.callee_temps, dropped=True)
 
             b.block(gone)
             self._emit_for_iter_callee_branch_exit(

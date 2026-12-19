@@ -83,7 +83,6 @@ from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import unpack_unboxed_sig
 from ..ir.optraits import NO_RELEASE_STATIC_OPS
-from ..ir.optraits import VIRTUAL_STATIC_VALUE_OPS
 from ..ir.optraits import VIRTUAL_VALUE_OPS
 from ..ir.optraits import is_virtual_composite
 from ..ir.optraits import is_virtual_ref_iter
@@ -126,6 +125,18 @@ _TYPE = _rt.get_type_layout()
 OOM_MESSAGE = ct.create_string_buffer(b'JIT: out of memory in compiled code')
 
 HeldSlots: ta.TypeAlias = dict[int, StackEntry]  # frame slot -> the stack entry it is known to hold
+CallOutMade: ta.TypeAlias = list[tuple[int, StackEntry, MirValue]]
+
+
+def is_made_stack_entry(entry: StackEntry) -> bool:
+    """Whether `frame_form(entry)` allocates/increfs a fresh owned stackref that must be closed on continuation."""
+
+    return (
+        entry.dup or
+        type(entry.value) in VIRTUAL_VALUE_OPS or
+        (entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT))
+    )
+
 
 # The two bools, by address: a flag is made the one or the other by arithmetic.
 _PY_TRUE_ADDR = id(True)
@@ -560,6 +571,7 @@ class _LowerState:
         'homes',
         'viter',
         'held',
+        'call_out_made',
         'active_callee',
         'deopt_table',
         'use_deopt_vm',
@@ -656,6 +668,7 @@ class _LowerState:
         self.homes: dict[Phi, Temp] = {}
         self.viter = VirtualIterHomes()
         self.held: HeldSlots = {}
+        self.call_out_made: CallOutMade = []
         self.active_callee: ActiveCallee | None = None
         self.deopt_table = DeoptTableBuilder()
         self.use_deopt_vm: bool = use_deopt_vm
@@ -1683,17 +1696,28 @@ class LowerContext:
 
         return out
 
-    def sync(self, state: FrameState, objects: ta.Mapping[int, MirValue] | None = None) -> None:
+    def sync(
+            self,
+            state: FrameState,
+            objects: ta.Mapping[int, MirValue] | None = None,
+            *,
+            made_out: CallOutMade | None = None,
+            close_limit: int | None = None,
+    ) -> None:
         """Bring the frame's operand stack up to `state`, and the stack pointer."""
 
         st = self.st
+        limit = len(state.stack) if close_limit is None else close_limit
         for depth, entry in enumerate(state.stack):
             slot = st.nlp + depth
             if st.held.get(slot) == entry:
                 continue
 
-            self.store_viter_slot(slot, entry, self.frame_form(entry, objects))
+            form = self.frame_form(entry, objects)
+            self.store_viter_slot(slot, entry, form)
             st.held[slot] = entry
+            if made_out is not None and depth < limit and is_made_stack_entry(entry):
+                made_out.append((slot, entry, form))
 
         self.set_frame_sp(len(state.stack))
 
@@ -1711,11 +1735,7 @@ class LowerContext:
 
                 form = self.frame_form(entry, objects)
                 b.store(form, self.slot(slot), ty=Ty.L)
-                if (
-                    entry.dup or
-                    type(entry.value) in VIRTUAL_VALUE_OPS or
-                    (entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT))
-                ):
+                if is_made_stack_entry(entry):
                     made.append(form)
         finally:
             st.virt_cache = None
@@ -2361,11 +2381,7 @@ class LowerContext:
 
                 form = self.frame_form(entry, objects)
                 b.store(form, self.slot(slot), ty=Ty.L)
-                if (
-                    entry.dup or
-                    type(entry.value) in VIRTUAL_STATIC_VALUE_OPS or
-                    (entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT))
-                ):
+                if is_made_stack_entry(entry):
                     made.append(form)
 
             if take:

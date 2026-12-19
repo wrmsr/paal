@@ -27,6 +27,7 @@ from ....ir.ops import Release
 from ....ir.ops import Resumed
 from ....ir.ops import UnpackItem
 from ....ir.optraits import INIT_PURE_OPS
+from ....ir.optraits import VIRTUAL_LOOP_ITER_SET
 from ....ir.reps import Rep
 from ....ir.states import CalleeFrame
 from ....ir.states import FrameState
@@ -346,12 +347,19 @@ class _Stepper:
                 ost.clobbered = True
                 ost.fields = None
 
-        # Non-observed `Release` always flushes `state.pending` on its slow path; other ops are allowed when
-        # `is_pending_safe_call` classifies them as `'fl'` (anywhere) or `'framed'` (cold block).
-        if (isinstance(op, Release) and not op.observed) or not st.locals_:
+        # Non-observed `Release` always flushes `state.pending` on its slow path and closes any materialized
+        # stack virtuals; other ops are allowed when `is_pending_safe_call` classifies them as `'fl'` (anywhere)
+        # or `'framed'` (cold block, locals only — framed `sync` would re-materialize stack virtuals on every hit).
+        if isinstance(op, Release) and not op.observed:
             return
 
         if is_pending_safe_call(op, allow_framed=False) is not None:
+            return
+
+        if op.state is not None and op.state.callee is None:
+            self._escape_stack_virtuals(blk, op, op.state, st)
+
+        if not st.locals_:
             return
 
         can_framed_here = (
@@ -529,10 +537,23 @@ class _Stepper:
                             self._materialize_half_virtual(vid, ost_s, st)
                         elif ost_s is not None and ost_s.kind == 'virtual':
                             self.materialize_object(vid, blk, None, st, state=term.state)
+            self._escape_stack_virtuals(blk, None, term.state, st)
             self._record_term_snapshot(blk, st)
             return
 
-        if isinstance(term, (Leave, Raise, ForIter)):
+        if isinstance(term, ForIter):
+            if (
+                term.state.callee is None and
+                (
+                    len(term.state.stack) < 2 or
+                    type(term.state.stack[-2].value) not in VIRTUAL_LOOP_ITER_SET
+                )
+            ):
+                self._escape_stack_virtuals(blk, None, term.state, st)
+            self._record_term_snapshot(blk, st)
+            return
+
+        if isinstance(term, (Leave, Raise)):
             self._record_term_snapshot(blk, st)
 
     ##
@@ -564,7 +585,34 @@ class _Stepper:
             st.locals_.pop(idx, None)
             st.slot_has_real.add(idx)
 
-    def _escape_at_term(self, vid: VId, blk: Block, st: VirtualState) -> None:
+    def _escape_stack_virtuals(
+            self,
+            blk: Block,
+            op: Op | None,
+            state: FrameState,
+            st: VirtualState,
+    ) -> None:
+        for entry in state.stack:
+            if entry.local is not None:
+                continue
+            v = entry.value
+            if v in st.aliases:
+                vid = st.aliases[v]
+                if op is not None:
+                    self._escape_at_op(vid, blk, op, st)
+                else:
+                    self._escape_at_term(vid, blk, st, state=state)
+            elif v in st.nullables:
+                self._a.never_virtual_vids.add(st.nullables[v].vid)
+
+    def _escape_at_term(
+            self,
+            vid: VId,
+            blk: Block,
+            st: VirtualState,
+            *,
+            state: FrameState | None = None,
+    ) -> None:
         ost = st.objects.get(vid)
         if ost is None or ost.kind == 'escaped':
             return
@@ -583,7 +631,7 @@ class _Stepper:
                 return
             bound_locals = tuple(sorted(idx for idx, _ in bound_entries))
 
-        self.materialize_object(vid, blk, None, st, state=None, into_locals=bound_locals)
+        self.materialize_object(vid, blk, None, st, state=state, into_locals=bound_locals)
         for idx in bound_locals:
             st.locals_.pop(idx, None)
             st.slot_has_real.add(idx)

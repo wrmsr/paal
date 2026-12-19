@@ -338,9 +338,11 @@ def _build_carried_object_phis(
             ost.kind != 'virtual' or
             ost.fields is None or
             vid in lm.forced_escape_vids or
-            vid in rebound_entry_vids or
-            isinstance(ost.desc, TupleDesc)
+            vid in rebound_entry_vids
         ):
+            continue
+        if isinstance(ost.desc, TupleDesc):
+            hdr_field_phis[vid] = {}
             continue
 
         f_phis: dict[FieldKey, tuple[SyntheticPhi, FieldSlot]] = {}

@@ -25,6 +25,7 @@ from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTupleIter
+from ..ir.states import StackEntry
 from ..matching import RuleBuilder
 from ..matching import RuleSet
 from ..matching import define_matcher
@@ -269,9 +270,15 @@ def _t_for_iter(ctx: TermLowerCtx, term: ForIter) -> None:
             vfn(VirtualIterLowerCtx(lo, term), viter)
             return
 
-    lo.sync(term.state)
+    made: list[tuple[int, StackEntry, MirValue]] = []
+    lo.begin_virt_cache()
+    try:
+        lo.sync(term.state, made_out=made, close_limit=max(0, len(term.state.stack) - 2))
+    finally:
+        lo.end_virt_cache()
     lo.note(term.instr)
     exhausted, body = lo.label(term.exhausted), lo.label(term.body)
+    ex_target, body_target = (lo.cont(), lo.cont()) if made else (exhausted, body)
     state = term.state
 
     def flush() -> None:
@@ -280,8 +287,8 @@ def _t_for_iter(ctx: TermLowerCtx, term: ForIter) -> None:
     for_iter(lo, Step(
         instr=term.instr,
         depth=term.instr.stack_depth,
-        exhausted=exhausted,
-        body=body,
+        exhausted=ex_target,
+        body=body_target,
         exhausted_at=term.exhausted_at,
         body_at=term.body_at,
         kind=term.kind,
@@ -289,6 +296,14 @@ def _t_for_iter(ctx: TermLowerCtx, term: ForIter) -> None:
         flush=None if lo.graph.observed else flush,
         state=state,
     ))
+    if made:
+        b = lo.b
+        for tramp_lbl, dst_lbl in ((body_target, body), (ex_target, exhausted)):
+            b.block(tramp_lbl)
+            for slot, _, form in made:
+                b.store(b.sr_null(), lo.slot(slot), ty=Ty.L)
+                b.sr_close(form)
+            b.jmp(dst_lbl)
 
 
 def _t_default(ctx: TermLowerCtx, term: Term) -> None:

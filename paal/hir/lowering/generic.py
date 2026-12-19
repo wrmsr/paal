@@ -214,6 +214,34 @@ class _At:
             b.sr_close(ref)
 
 
+def generic_preserved_limit(instr: DecodedInstr, depth: int) -> int:
+    """Number of bottom stack slots untouched (never closed or overwritten) by `lower_generic`."""
+
+    oi = instr.opinfo
+    base = depth - oi.pops(instr.oparg)
+    shape = next((i for i in oi.recipe if isinstance(i, _SHAPES)), None)
+    if shape is not None:
+        return depth if isinstance(shape, WithExceptStart) else base
+    if oi.name == 'LOAD_ATTR':
+        return base
+
+    closed_or_moved = {
+        step.ref
+        for step in oi.recipe
+        if isinstance(step, (Close, XClose, StoreLocal))
+    }
+    preserved = 0
+    for in_slot, out_slot in zip(oi.inputs, oi.outputs):
+        if in_slot != out_slot:
+            break
+        in_name = slot_name(in_slot)
+        if in_name != _UNUSED and in_name in closed_or_moved:
+            break
+        preserved += eval_size(slot_size_expr(in_slot), instr.oparg)
+
+    return base + preserved
+
+
 def lower_generic(e: Emitter, op: Generic) -> MirValue | None:
     instr = op.instr
     oi = instr.opinfo

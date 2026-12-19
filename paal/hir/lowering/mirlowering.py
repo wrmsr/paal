@@ -101,6 +101,7 @@ from .context import SMALL_INT_LO
 from .context import SMALL_INT_STRIDE
 from .context import SMALL_INT_ZERO
 from .context import WATCHED_WORD
+from .context import CallOutMade
 from .context import FramelessState
 from .context import HeldSlots
 from .context import LeavingRecord
@@ -108,6 +109,7 @@ from .context import LowerContext
 from .context import LowerInputs
 from .context import RefillSpec
 from .context import VirtualIterHomes
+from .context import is_made_stack_entry
 from .deoptemit import DeoptEmitter
 from .deoptvm import DEOPT_TABLE_PLACEHOLDER
 from .deoptvm import DeoptTableBuilder
@@ -640,8 +642,19 @@ class Lowerer(Emitter):
     def flush(self, state: FrameState) -> dict[int, MirValue]:
         return self._ctx.flush(state)
 
-    def sync(self, state: FrameState, objects: ta.Mapping[int, MirValue] | None = None) -> None:
-        self._ctx.sync(state, objects)
+    def sync(
+            self,
+            state: FrameState,
+            objects: ta.Mapping[int, MirValue] | None = None,
+            *,
+            made_out: CallOutMade | None = None,
+            close_limit: int | None = None,
+    ) -> None:
+        self._ctx.sync(state, objects, made_out=made_out, close_limit=close_limit)
+
+    @property
+    def call_out_made(self) -> CallOutMade:
+        return self._ctx.st.call_out_made
 
     def order_frame(self, state: FrameState) -> list[MirValue]:
         return self._ctx.order_frame(state)
@@ -828,20 +841,33 @@ class Lowerer(Emitter):
     def call_out(self, instr: DecodedInstr, state: FrameState, *, take: int = 0, pop: int = 0) -> None:
         ctx = self._ctx
         if state.callee is None:
-            if pop:
-                objects = ctx.flush(state)
-                base = len(state.stack) - pop
-                for depth, entry in enumerate(state.stack[:base]):
-                    slot = ctx.nlp + depth
-                    if ctx.held.get(slot) != entry:
-                        ctx.b.store(ctx.frame_form(entry, objects), ctx.slot(slot), ty=Ty.L)
-                        ctx.held[slot] = entry
+            st = ctx.st
+            ctx.begin_virt_cache()
+            try:
+                if pop:
+                    objects = ctx.flush(state)
+                    base = len(state.stack) - pop
+                    for depth, entry in enumerate(state.stack[:base]):
+                        slot = ctx.nlp + depth
+                        if ctx.held.get(slot) != entry:
+                            form = ctx.frame_form(entry, objects)
+                            ctx.b.store(form, ctx.slot(slot), ty=Ty.L)
+                            ctx.held[slot] = entry
+                            if is_made_stack_entry(entry):
+                                st.call_out_made.append((slot, entry, form))
 
-                ctx.forget_from(base)
-                ctx.set_frame_sp(base)
-            else:
-                objects_sync = ctx.flush(state) if state.pending else None
-                ctx.sync(state, objects_sync)
+                    ctx.forget_from(base)
+                    ctx.set_frame_sp(base)
+                else:
+                    objects_sync = ctx.flush(state) if state.pending else None
+                    ctx.sync(
+                        state,
+                        objects_sync,
+                        made_out=st.call_out_made,
+                        close_limit=len(state.stack) - take,
+                    )
+            finally:
+                ctx.end_virt_cache()
 
             ctx.b.set_instr_ptr(instr.offset)
             return
@@ -981,11 +1007,12 @@ class Lowerer(Emitter):
         instr = op.instr
         oi = instr.opinfo
         state = check.not_none(op.state)
-        if state.callee is None and state.pending:
+        if state.callee is None:
+            close_limit = generic.generic_preserved_limit(instr, len(state.stack))
             ctx.begin_virt_cache()
             try:
-                objects = ctx.flush(state)
-                ctx.sync(state, objects)
+                objects = ctx.flush(state) if state.pending else None
+                ctx.sync(state, objects, made_out=ctx.st.call_out_made, close_limit=close_limit)
             finally:
                 ctx.end_virt_cache()
         else:
@@ -1128,6 +1155,14 @@ class Lowerer(Emitter):
         if st.active_callee is not None:
             self._resuming.end_call_out(op, res)
 
+        if st.call_out_made:
+            for slot, entry, form in st.call_out_made:
+                if st.held.get(slot) == entry:
+                    b.store(b.sr_null(), ctx.slot(slot), ty=Ty.L)
+                    del st.held[slot]
+                b.sr_close(form)
+            st.call_out_made.clear()
+
         if op.rep is not None:
             st.t[op] = check.not_none(res)
 
@@ -1172,6 +1207,7 @@ class Lowerer(Emitter):
         b.heading('hir (block)', here=False)
         b.block(ctx.label(block))
         st.held = {}
+        check.state(not st.call_out_made)
 
         for phi in block.phis:
             st.t[phi] = b.load(st.homes[phi], ty=_TY[check.not_none(phi.rep)])

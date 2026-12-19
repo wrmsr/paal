@@ -835,6 +835,8 @@ VIRTUAL_NON_RANGE_ITER_OPS: frozenset[type[Op]] = VIRTUAL_LOOP_ITER_SET - frozen
 
 VIRTUAL_STATIC_VALUE_OPS: frozenset[type[Op]] = frozenset((
     _ops.VirtualTuple,
+    _ops.VirtualList,
+    _ops.VirtualDict,
     _ops.VirtualEmptyDict,
     _ops.VirtualBoundMethod,
     _ops.VirtualRecord,
@@ -867,6 +869,8 @@ NO_RELEASE_STATIC_OPS: frozenset[type[Op]] = frozenset((
     _ops.Null,
     _ops.BoxBool,
     _ops.VirtualTuple,
+    _ops.VirtualList,
+    _ops.VirtualDict,
     _ops.VirtualEmptyDict,
     _ops.VirtualRecord,
 ))
