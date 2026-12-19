@@ -46,10 +46,9 @@ from ...ir.values import Value
 from ...matching import CompiledMatcher
 from ..guards import NON_CLOBBERING_TERMS
 from ..guards import is_non_clobbering
-from .common import strip_dup
+from .common import strip_dup_cached
 from .quietrules import QuietCtx
 from .quietrules import default_quiet_effect_matcher
-from .quietrules import kill_owner
 
 
 ##
@@ -174,6 +173,7 @@ def _is_backed_write_val(
         del_field: bool,
         mut_fields: set[int],
         generic: bool,
+        dup_cache: dict[Value, Value],
 ) -> bool:
     stack_v: list[Value] = [v]
     seen_v: set[Value] = set()
@@ -182,7 +182,7 @@ def _is_backed_write_val(
         if cur in seen_v:
             continue
         seen_v.add(cur)
-        cur = strip_dup(cur)
+        cur = strip_dup_cached(cur, dup_cache)
 
         if cur in scalar_no_fin or isinstance(cur, (Const, Null, BoxBool)):
             continue
@@ -254,6 +254,7 @@ def _find_loop_backed_locals(
         has_dict_mut: bool,
         has_delete_field: bool,
         mutated_field_offsets: set[int],
+        dup_cache: dict[Value, Value],
 ) -> dict[Block, set[int]]:
     loop_backed_locals: dict[Block, set[int]] = {}
     if not any(
@@ -356,6 +357,7 @@ def _find_loop_backed_locals(
                             del_field=l_del_field,
                             mut_fields=l_mut_fields,
                             generic=False,
+                            dup_cache=dup_cache,
                     ):
                         ok_loop = False
                         break
@@ -371,6 +373,7 @@ def _find_loop_backed_locals(
                             del_field=has_delete_field,
                             mut_fields=mutated_field_offsets,
                             generic=has_generic,
+                            dup_cache=dup_cache,
                     ):
                         ok_loop = False
                         break
@@ -412,6 +415,7 @@ def mark_quiet_releases(
         if idx not in bad_locals and len(bvals) == 1 and bvals[0][0] is order[0]:
             entry_const_locals[bvals[0][1]] = idx
 
+    dup_cache: dict[Value, Value] = {}
     backed_locals: set[int] = set()
     for idx, bvals in writes_by_local.items():
         if idx in bad_locals:
@@ -428,6 +432,7 @@ def mark_quiet_releases(
                     del_field=has_delete_field,
                     mut_fields=mutated_field_offsets,
                     generic=has_generic,
+                    dup_cache=dup_cache,
                 )
                 for _, v in bvals
         ):
@@ -447,6 +452,7 @@ def mark_quiet_releases(
         has_dict_mut=has_dict_mut,
         has_delete_field=has_delete_field,
         mutated_field_offsets=mutated_field_offsets,
+        dup_cache=dup_cache,
     )
 
     dispatch = (
@@ -482,6 +488,7 @@ def mark_quiet_releases(
             for_iter_seq_loads=for_iter_seq_loads,
             backed_locals=backed_locals,
             loop_backed_locals=loop_backed_locals,
+            dup_cache=dup_cache,
         )
 
         if preds and all(p in out_backed for p in preds):
@@ -501,7 +508,7 @@ def mark_quiet_releases(
                         inc_ok = False
                         break
                 if inc_ok and has_live:
-                    ctx.backed[phi] = ('any_mut', None)
+                    ctx.set_backed(phi, 'any_mut', None)
 
         for op in b.ops:
             if isinstance(op, Release):
@@ -535,17 +542,13 @@ def mark_quiet_releases(
                     changed = True
 
                 if op.quiet and not op.observed:
-                    kill_owner(ctx.backed, op.args[0])
+                    ctx.kill_owner(op.args[0])
                 else:
-                    ctx.backed.clear()
-                    ctx.sfields.clear()
-                    ctx.val_in_local.clear()
+                    ctx.clear_all()
                 continue
 
             if not is_non_clobbering(op):
-                ctx.backed.clear()
-                ctx.sfields.clear()
-                ctx.val_in_local.clear()
+                ctx.clear_all()
                 continue
 
             fn = dispatch.get(type(op))

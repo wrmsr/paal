@@ -85,6 +85,30 @@ def strip_dup(v: Value) -> Value:
     return v
 
 
+def strip_dup_cached(v: Value, cache: dict[Value, Value]) -> Value:
+    """Amortized O(1) `strip_dup` with path compression over a per-pass cache."""
+
+    if not isinstance(v, Dup):
+        return v
+    hit = cache.get(v)
+    if hit is not None:
+        return hit
+
+    trail: list[Value] = []
+    cur: Value = v
+    while isinstance(cur, Dup):
+        hit = cache.get(cur)
+        if hit is not None:
+            cur = hit
+            break
+        trail.append(cur)
+        cur = cur.args[0]
+
+    for node in trail:
+        cache[node] = cur
+    return cur
+
+
 def op_has_ref(op: StoreField) -> bool:
     return op.keeps and not op.fresh and op.rep is Rep.REF
 
@@ -198,7 +222,7 @@ def classify_src(b: Block, i_def: int, src: Value) -> str | tuple[str, int]:
 
     # Check if `src` is a fresh owned SSA op defined earlier in the same block and track any move to a local slot.
     if type(src) in FRESH_OWNED_OPS or (isinstance(src, StoreField) and op_has_ref(src)):
-        for j in range(i_def):
+        for j in range(i_def - 1, -1, -1):
             if b.ops[j] is src:
                 kind: str | tuple[str, int] = 'ssa'
                 for k in range(j + 1, i_def):

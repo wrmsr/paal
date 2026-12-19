@@ -3,6 +3,7 @@ Tests for `OptimizeRefcounts` (immortal elision, pure-destructor `Release -> Clo
 elimination with cold-deopt `StackEntry.dup` materialization) and borrowed `CopyFreeVars`.
 """
 import builtins
+import cProfile
 import gc
 import sys
 import typing as ta
@@ -10,11 +11,19 @@ import weakref
 
 import pytest
 
+from ...bytecode.decoding import decode
 from ...utils import dataclasses as pdc
 from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualList
 from ..ir.optraits import NO_RELEASE_STATIC_OPS
 from ..ir.optraits import VIRTUAL_STATIC_VALUE_OPS
+from ..ir.verifying import verify
+from ..passes.escape.common import BytecodeLiveness
+from ..passes.escape.common import local_dead_at_offset
+from ..passes.pipelines import default_passes
+from ..passes.refcounts.core import OptimizeRefcounts
+from ..runtime.compiling import Inputs
+from ..runtime.compiling import build_graph
 from ..testing import check
 from ..testing import drive
 from ..testing import graph_of
@@ -647,3 +656,135 @@ def test_spliced_for_iter_callee_temps_and_framed_call_out_made_no_leak() -> Non
         assert after_blocks - base_blocks == 2 * p_for
     finally:
         g.dispose()
+
+
+def test_refcounts_and_escape_scale_linearly_on_repeated_tuple_unpacking() -> None:
+    """
+    Guard against O(N^2)/O(N^3) regressions in `OptimizeRefcounts` and `EscapeAnalysis` on long straight-line
+    blocks with repeated tuple construction/unpacking (`Dup` chains, `TupleItem`, `StoreLocal`, `local_dead_at`).
+    Uses deterministic `cProfile` call-count ratios (zero wall-clock dependence, immune to load/QEMU/sanitizers).
+    """
+
+    def make_fn(kind: str, n: int):
+        if kind == 'arith':
+            body = [f'    a = a + b + {i}' for i in range(n)] + ['    return a']
+        elif kind == 'arith_fresh':
+            body = ['    x0 = a + b'] + [f'    x{i} = x{i - 1} + {i}' for i in range(1, n)] + [f'    return x{n - 1}']
+        elif kind == 'tuple_same':
+            body = ['    t = (a, b)\n    a, b = t' for _ in range(n)] + ['    return a, b']
+        elif kind == 'tuple_direct':
+            body = ['    t = (a, b)\n    x, y = t\n    a, b = y, x' for _ in range(n)] + ['    return a, b']
+        else:
+            body = [f'    t{i} = (a, b)\n    a, b = t{i}' for i in range(n)] + ['    return a, b']
+        src = 'def f(a, b):\n' + '\n'.join(body)
+        ns: dict = {'__builtins__': builtins}
+        exec(compile(src, f'<hir-scale-{kind}-{n}>', 'exec'), ns)  # noqa: S102
+        return ns['f']
+
+    def measure_calls(kind: str, n: int) -> tuple[int, int, int]:
+        fn = make_fn(kind, n)
+        g = build_graph(fn.__code__, Inputs(), passes=())
+        try:
+            verify(g)
+            ref1_pr = cProfile.Profile()
+            ref2_pr = cProfile.Profile()
+            esc_pr = cProfile.Profile()
+            for p in default_passes():
+                if isinstance(p, OptimizeRefcounts):
+                    pr = ref2_pr if p._borrow_tuples else ref1_pr  # noqa: SLF001
+                    pr.enable()
+                    changed = p.run(g)
+                    pr.disable()
+                elif p.name == 'escape-analysis':
+                    esc_pr.enable()
+                    changed = p.run(g)
+                    esc_pr.disable()
+                else:
+                    changed = p.run(g)
+                if changed:
+                    verify(g)
+            return (
+                sum(e.callcount for e in ref1_pr.getstats()),
+                sum(e.callcount for e in ref2_pr.getstats()),
+                sum(e.callcount for e in esc_pr.getstats()),
+            )
+        finally:
+            g.dispose()
+
+    # Warm one-shot matcher/fusion caches before comparing N=25 vs N=100 (4x size, within PEA's single-round cap).
+    measure_calls('tuple_same', 4)
+
+    for kind in ('arith', 'arith_fresh', 'tuple_same', 'tuple_direct', 'tuple_fresh'):
+        c_small = measure_calls(kind, 25)
+        c_large = measure_calls(kind, 100)
+        for stage, small_n, large_n in zip(('ref#1', 'ref#2', 'escape'), c_small, c_large):
+            ratio = large_n / max(small_n, 1)
+            # True O(N) gives ~4.0x; O(N log N) gives ~4.5-5.5x; O(N^2) blows past ~14-16x.
+            assert ratio < 7.0, (
+                f'{kind} {stage} scaled superlinearly: n=25 calls={small_n}, n=100 calls={large_n}, ratio={ratio:.2f}x'
+            )
+
+    # Verify runtime & refcount parity on the tuple-unpacking shapes (`--hir-refs 8` checks every exit).
+    class Box:
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+        def __eq__(self, other: object) -> bool:
+            return isinstance(other, Box) and self.v == other.v
+
+        def __hash__(self) -> int:
+            return hash(self.v)
+
+    for kind in ('tuple_same', 'tuple_direct', 'tuple_fresh'):
+        fn = make_fn(kind, 4)
+        check(fn, [lambda: (Box(1), Box(2)), (10, 20)], [('a', 'b'), (None, [1, 2])])
+
+
+def test_bytecode_liveness_matches_per_offset_reference() -> None:
+    def tricky(a, b, c):
+        x = a + 1
+        try:
+            y = b + x
+            a, b = b, a
+            if c:
+                del y
+                return locals()
+            for i in range(c):
+                x = x + i
+                a = a + x
+        except ValueError:
+            return a + c
+        finally:
+            b = b + 1
+        return a + b
+
+    def gen_tricky(n):
+        x = n
+        y = x + 1
+        yield y
+        x = x + 2
+        return x
+
+    def tuple_chain(a, b):
+        t0 = (a, b)
+        a, b = t0
+        t1 = (a, b)
+        a, b = t1
+        a, b = b, a
+        return a, b
+
+    for fn in (tricky, gen_tricky, tuple_chain):
+        dec = decode(fn.__code__)
+        lv = BytecodeLiveness(dec)
+        by_label = {b.label: b for b in dec.blocks}
+        offset_map: dict[int, tuple[str, int]] = {}
+        for b in dec.blocks:
+            for idx_i, ins in enumerate(b.instrs):
+                offset_map.setdefault(ins.offset, (b.label, idx_i))
+                if ins.resume_offset != ins.offset:
+                    offset_map.setdefault(ins.resume_offset, (b.label, idx_i))
+        for li in range(fn.__code__.co_nlocals):
+            cache: dict[int, bool] = {}
+            for off in offset_map:
+                ref = local_dead_at_offset(dec, li, off, by_label=by_label, offset_map=offset_map, cache=cache)
+                assert lv.is_dead_at_offset(li, off) == ref, (fn.__name__, li, off)

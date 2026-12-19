@@ -37,6 +37,7 @@ from ....matching import CompiledMatcher
 from ....matching import RuleSet
 from ....matching import compile_matcher
 from ...guards import is_non_clobbering
+from ...refcounts.common import strip_dup_cached
 from ..common import is_pending_safe_call
 from ..common import state_has_ctor_inst
 from ..common import term_state_of
@@ -123,7 +124,7 @@ class _Stepper:
             return True
         if isinstance(v, (Const, Null, BoxBool)) or v in self._a.unmod_param_vals:
             return True
-        if val_guaranteed_nofin(v):
+        if val_guaranteed_nofin(v, self._a.nofin_cache):
             return True
         seen = _seen if _seen is not None else set()
         if v in seen:
@@ -132,7 +133,7 @@ class _Stepper:
         if v in st.read_origin:
             return self._val_is_nofin_or_param(st.read_origin[v], st, seen)
         if isinstance(v, Dup):
-            return self._val_is_nofin_or_param(v.args[0], st, seen)
+            return self._val_is_nofin_or_param(strip_dup_cached(v, self._a.dup_base_cache), st, seen)
         if isinstance(v, LoadField) and v.args and v.args[0] in self._a.frozen_unmod_params:
             gblk = self._a.frozen_unmod_params[v.args[0]]
             vblk = self._a.def_block.get(v)
@@ -213,7 +214,7 @@ class _Stepper:
         # and `op` (and verified in `_finalize_plan` not to be overwritten while `vid` remains virtual!).
         if not stolen and not self._a.has_local_touch_generic and v in self._a.local_backed_vals:
             lidx_b, sblk_b, sop_b = self._a.local_backed_vals[v]
-            if self._a.doms(sblk_b, blk) and (sblk_b is not blk or sblk_b.ops.index(sop_b) < blk.ops.index(op)):
+            if self._a.doms(sblk_b, blk) and (sblk_b is not blk or self._a.op_idx[sop_b] < self._a.op_idx[op]):
                 if self._a.local_write_counts.get(lidx_b, 0) == 1 and not self._a.block_loops.get(sblk_b):
                     self._a.vid_borrowed_locals.setdefault(vid, []).append((lidx_b, sblk_b, sop_b, blk, op))
                     return slot
@@ -367,12 +368,10 @@ class _Stepper:
             is_pending_safe_call(op, allow_framed=True) == 'framed'
         )
         blk_loops = self._a.block_loops.get(blk, set())
-        for lidx, lb in list(st.locals_.items()):
+        for lidx, lb in self._a.iter_live_virtual_locals(op.state, st.locals_):
             if lb.vid is not None:
                 ost_l = st.objects.get(lb.vid)
                 if ost_l is not None and ost_l.kind in ('virtual', 'half_virtual'):
-                    if op.state is not None and self._a.local_dead_at(lidx, op.state):
-                        continue
                     alloc_loops = self._a.block_loops.get(ost_l.desc.alloc_block, set())
                     if can_framed_here and (not blk_loops or blk_loops <= alloc_loops):
                         continue
@@ -390,8 +389,6 @@ class _Stepper:
                     st.locals_.pop(lidx, None)
                     st.slot_has_real.add(lidx)
             elif lb.nullable is not None:
-                if op.state is not None and self._a.local_dead_at(lidx, op.state):
-                    continue
                 if can_framed_here and not blk_loops:
                     continue
                 self._a.never_virtual_vids.add(lb.nullable.vid)
@@ -958,11 +955,7 @@ class _Stepper:
         """Collect virtual/nullable locals (`st.locals_`) that must be visible in `eff_state.pending`."""
 
         pending_locals: dict[int, tuple[VId, dict[FieldKey, FieldSlot], Value | None]] = {}
-        for lidx, lb in st.locals_.items():
-            if any(pi == lidx for pi, _ in eff_state.pending):
-                continue
-            if self._a.local_dead_at(lidx, eff_state):
-                continue
+        for lidx, lb in self._a.iter_live_virtual_locals(eff_state, st.locals_):
             if lb.vid is not None:
                 if lb.vid == exclude_vid or lb.vid in rewound_vids:
                     continue

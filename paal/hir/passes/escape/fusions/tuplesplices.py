@@ -101,17 +101,20 @@ class TupleRebuildFusion(FusionRule):
         if src is None or not ctx.uses.is_block_local(src, block):
             return None
 
-        # Verify GuardType(tuple, src), GuardTupleLen(n, src), and find the single Close(src) before `idx`.
+        # Verify GuardType(tuple, src), GuardTupleLen(n, src), and find the last Close(src) before `idx`.
+        # Stop at `src`'s own definition in `block.ops` (SSA dominance guarantees no guard/close precedes it).
         has_type = False
         has_len = False
         i_kill = -1
-        for j in range(idx):
+        for j in range(idx - 1, -1, -1):
             prev = block.ops[j]
+            if prev is src:
+                break
             if isinstance(prev, GuardType) and prev.cls is tuple and prev.args[0] is src:
                 has_type = True
             elif isinstance(prev, GuardTupleLen) and prev.size == n and prev.args[0] is src:
                 has_len = True
-            if isinstance(prev, Close) and prev.args[0] is src:
+            elif i_kill < 0 and isinstance(prev, Close) and prev.args[0] is src:
                 i_kill = j
 
         if not (has_type and has_len) or i_kill < 0:

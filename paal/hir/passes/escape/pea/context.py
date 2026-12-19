@@ -29,11 +29,11 @@ from ....ir.states import FrameState
 from ....ir.values import Phi
 from ....ir.values import Value
 from ..common import LOCAL_TOUCH_GENERICS
+from ..common import BytecodeLiveness
 from ..common import build_use_blocks
 from ..common import compute_rpo
 from ..common import doms
 from ..common import find_natural_loops
-from ..common import make_local_dead_checker
 from ..common import term_state_of
 from .effects import FoldOp
 from .effects import LocalExitMat
@@ -42,6 +42,7 @@ from .effects import ResumedCut
 from .effects import SnapshotReq
 from .effects import SyntheticPhi
 from .model import FieldKey
+from .model import LocalBinding
 from .model import ObjectDesc
 from .model import VId
 from .model import VirtualState
@@ -126,10 +127,13 @@ class PeaContext:
         self._use_blocks = build_use_blocks(self.order)
 
         self.def_block: dict[Value, Block] = {}
+        self.op_idx: dict[Op, int] = {}
         self.unmod_param_vals: set[Value] = set()
         self.frozen_unmod_params: dict[Value, Block] = {}
         self.local_backed_vals: dict[Value, tuple[int, Block, Op]] = {}
         self._local_writes: dict[int, list[tuple[Block, Op]]] = {}
+        self._local_first_write_in_blk: dict[tuple[int, Block], Op] = {}
+        self._local_last_write_idx_in_blk: dict[tuple[int, Block], int] = {}
         self.local_write_blocks: dict[int, set[Block]] = {}
         self.local_write_counts: dict[int, int] = {}
         self._index_defs_and_locals()
@@ -140,7 +144,10 @@ class PeaContext:
             for b in self.order
             for op in b.ops
         )
-        self._dead_checkers: dict[int, ta.Callable[[FrameState], bool]] = {}
+        self._liveness: BytecodeLiveness | None = None
+        self._liveness_built = False
+        self.nofin_cache: dict[Value, bool] = {}
+        self.dup_base_cache: dict[Value, Value] = {}
         self.hot_dom: set[Block] = self._compute_hot_dom()
 
         self.loop_meta: dict[Block, LoopMeta] = {}
@@ -216,8 +223,9 @@ class PeaContext:
         for b in self.order:
             for phi in b.phis:
                 self.def_block[phi] = b
-            for op in b.ops:
+            for j, op in enumerate(b.ops):
                 self.def_block[op] = b
+                self.op_idx[op] = j
                 if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)):
                     written_locals.add(op.index)
 
@@ -233,8 +241,10 @@ class PeaContext:
         }
 
         local_writes: dict[int, list[tuple[Block, Op]]] = {}
+        first_in_blk = self._local_first_write_in_blk
+        last_idx_in_blk = self._local_last_write_idx_in_blk
         for b in self.order:
-            for op in b.ops:
+            for j, op in enumerate(b.ops):
                 if (
                     isinstance(op, GuardType) and
                     op.args and
@@ -248,6 +258,10 @@ class PeaContext:
 
                 if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)):
                     local_writes.setdefault(op.index, []).append((b, op))
+                    key = (op.index, b)
+                    if key not in first_in_blk:
+                        first_in_blk[key] = op
+                    last_idx_in_blk[key] = j
                     if (
                         isinstance(op, (StoreLocal, SwapLocal)) and
                         op.args and
@@ -288,12 +302,35 @@ class PeaContext:
             return True
         return self.doms(db, blk)
 
+    def _get_liveness(self) -> BytecodeLiveness | None:
+        if not self._liveness_built:
+            self._liveness_built = True
+            if self.graph.decoded is not None:
+                self._liveness = BytecodeLiveness(self.graph.decoded)
+        return self._liveness
+
     def local_dead_at(self, local_idx: int, state: FrameState) -> bool:
-        chk = self._dead_checkers.get(local_idx)
-        if chk is None:
-            chk = make_local_dead_checker(self.graph.decoded, local_idx)
-            self._dead_checkers[local_idx] = chk
-        return chk(state)
+        lv = self._get_liveness()
+        if lv is None:
+            return any(p_idx == local_idx for p_idx, _ in state.pending)
+        return lv.is_dead(local_idx, state)
+
+    def iter_live_virtual_locals(
+            self,
+            state: FrameState | None,
+            locals_: ta.Mapping[int, LocalBinding],
+    ) -> list[tuple[int, LocalBinding]]:
+        if not locals_:
+            return []
+        if state is None:
+            return list(locals_.items())
+        lv = self._get_liveness()
+        if lv is None:
+            if not state.pending:
+                return list(locals_.items())
+            p_set = {pi for pi, _ in state.pending}
+            return [(li, lb) for li, lb in locals_.items() if li not in p_set]
+        return lv.iter_live_locals(state, locals_)
 
     def local_dead_at_block(self, local_idx: int, blk: Block) -> bool:
         """
@@ -357,12 +394,15 @@ class PeaContext:
         `sop` to `op` in `blk` (nor later in `blk` after `op`).
         """
 
-        w_list = self._local_writes.get(local_idx, ())
+        sidx = self.op_idx[sop]
         if sblk is blk:
-            return all(wop is sop for wb, wop in w_list if wb is blk)
+            key = (local_idx, blk)
+            first_w = self._local_first_write_in_blk.get(key)
+            if first_w is None:
+                return True
+            return first_w is sop and self._local_last_write_idx_in_blk[key] == sidx
 
-        sidx = sblk.ops.index(sop)
-        if any(sblk.ops.index(wop) > sidx for wb, wop in w_list if wb is sblk):
+        if self._local_last_write_idx_in_blk.get((local_idx, sblk), -1) > sidx:
             return False
 
         w_blks = self.local_write_blocks.get(local_idx, set())

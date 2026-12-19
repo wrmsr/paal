@@ -46,6 +46,9 @@ from ...lifting.tracking import NO_FINALIZER
 from ..guards import is_non_clobbering
 
 
+T = ta.TypeVar('T')
+
+
 ##
 
 
@@ -327,6 +330,171 @@ def local_dead_at_offset(
     return True
 
 
+_ALL_LIVE: tuple[bool, int] = (True, 0)
+
+
+def _union_live(a: tuple[bool, int], b: tuple[bool, int]) -> tuple[bool, int]:
+    aa, am = a
+    ba, bm = b
+    if not aa and not ba:
+        return (False, am | bm)
+    if aa and ba:
+        return (True, am & bm)
+    if aa:
+        return (True, am & ~bm)
+    return (True, bm & ~am)
+
+
+def _step_instr_live_back(all_live: bool, mask: int, name: str, arg: int) -> tuple[bool, int]:
+    if name in ('LOAD_LOCALS', 'YIELD_VALUE', 'SEND'):
+        return _ALL_LIVE
+
+    if name in (
+            'LOAD_FAST',
+            'LOAD_FAST_BORROW',
+            'LOAD_FAST_CHECK',
+            'LOAD_FAST_AND_CLEAR',
+            'DELETE_FAST',
+    ):
+        bit = 1 << arg
+        return (True, mask & ~bit) if all_live else (False, mask | bit)
+
+    if name in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
+        bits = (1 << (arg >> 4)) | (1 << (arg & 15))
+        return (True, mask & ~bits) if all_live else (False, mask | bits)
+
+    if name == 'STORE_FAST_LOAD_FAST':
+        gbit = 1 << (arg & 15)
+        kbit = 1 << (arg >> 4)
+        if all_live:
+            return (True, (mask & ~gbit) | kbit)
+        return (False, (mask | gbit) & ~kbit)
+
+    if name == 'STORE_FAST':
+        bit = 1 << arg
+        return (True, mask | bit) if all_live else (False, mask & ~bit)
+
+    if name == 'STORE_FAST_STORE_FAST':
+        bits = (1 << (arg >> 4)) | (1 << (arg & 15))
+        return (True, mask | bits) if all_live else (False, mask & ~bits)
+
+    return (all_live, mask)
+
+
+@ta.final
+class BytecodeLiveness:
+    """
+    Whole-function backward bitmask liveness over `DecodedCode`, computing exact equivalence to
+    `local_dead_at_offset(decoded, local_idx, start_offset)` for all locals and offsets in one fixpoint pass.
+    """
+
+    __slots__ = ('live_at_offset',)
+
+    def __init__(self, decoded: DecodedCode) -> None:
+        blocks = decoded.blocks
+        block_in: dict[str, tuple[bool, int]] = {b.label: (False, 0) for b in blocks}
+
+        changed = True
+        while changed:
+            changed = False
+            for blk in reversed(blocks):
+                all_live, mask = False, 0
+                for succ in blk.successors:
+                    all_live, mask = _union_live((all_live, mask), block_in.get(succ, _ALL_LIVE))
+
+                for ins in reversed(blk.instrs):
+                    all_live, mask = _step_instr_live_back(all_live, mask, ins.opinfo.name, ins.oparg)
+                    if ins.handler is not None:
+                        h_st = block_in.get(f'bb{ins.handler.target}', _ALL_LIVE)
+                        all_live, mask = _union_live((all_live, mask), h_st)
+
+                st = (all_live, mask)
+                if st != block_in[blk.label]:
+                    block_in[blk.label] = st
+                    changed = True
+
+        live_at_offset: dict[int, tuple[bool, int]] = {}
+        for blk in blocks:
+            n_ins = len(blk.instrs)
+            if not n_ins:
+                continue
+            per_ins: list[tuple[bool, int]] = [(False, 0)] * n_ins
+            all_live, mask = False, 0
+            for succ in blk.successors:
+                all_live, mask = _union_live((all_live, mask), block_in.get(succ, _ALL_LIVE))
+
+            for idx_i in range(n_ins - 1, -1, -1):
+                ins = blk.instrs[idx_i]
+                all_live, mask = _step_instr_live_back(all_live, mask, ins.opinfo.name, ins.oparg)
+                if ins.handler is not None:
+                    h_st = block_in.get(f'bb{ins.handler.target}', _ALL_LIVE)
+                    all_live, mask = _union_live((all_live, mask), h_st)
+                per_ins[idx_i] = (all_live, mask)
+
+            for idx_i, ins in enumerate(blk.instrs):
+                st = per_ins[idx_i]
+                live_at_offset.setdefault(ins.offset, st)
+                if ins.resume_offset != ins.offset:
+                    live_at_offset.setdefault(ins.resume_offset, st)
+
+        self.live_at_offset = live_at_offset
+
+    def is_dead_at_offset(self, local_idx: int, start_offset: int) -> bool:
+        st = self.live_at_offset.get(start_offset)
+        if st is None:
+            return False
+        all_live, mask = st
+        if all_live:
+            return ((mask >> local_idx) & 1) != 0
+        return ((mask >> local_idx) & 1) == 0
+
+    def is_dead(self, local_idx: int, state: FrameState) -> bool:
+        if any(p_idx == local_idx for p_idx, _ in state.pending):
+            return True
+        if any(e.local == local_idx for e in state.stack):
+            return False
+        return self.is_dead_at_offset(local_idx, state.instr.offset)
+
+    def iter_live_locals(self, state: FrameState, locals_: ta.Mapping[int, T]) -> list[tuple[int, T]]:
+        """Return `(lidx, val)` entries from `locals_` for which `not self.is_dead(lidx, state)`."""
+
+        if not locals_:
+            return []
+        st = self.live_at_offset.get(state.instr.offset)
+        if st is None:
+            all_live, mask = True, 0
+        else:
+            all_live, mask = st
+
+        pending_mask = 0
+        for pi, _ in state.pending:
+            pending_mask |= 1 << pi
+
+        stack_mask = 0
+        for e in state.stack:
+            if e.local is not None:
+                stack_mask |= 1 << e.local
+
+        if not all_live:
+            live_mask = (mask | stack_mask) & ~pending_mask
+            if live_mask == 0:
+                return []
+            if live_mask.bit_count() < len(locals_):
+                out: list[tuple[int, T]] = []
+                m = live_mask
+                while m:
+                    lsb = m & -m
+                    lidx = lsb.bit_length() - 1
+                    if (lb := locals_.get(lidx)) is not None:
+                        out.append((lidx, lb))
+                    m ^= lsb
+                return out
+            return [(lidx, lb) for lidx, lb in locals_.items() if (live_mask >> lidx) & 1]
+
+        dead_mask = (mask & ~stack_mask) | pending_mask
+        return [(lidx, lb) for lidx, lb in locals_.items() if not ((dead_mask >> lidx) & 1)]
+
+
 def make_local_dead_checker(decoded: DecodedCode | None, local_idx: int) -> ta.Callable[[FrameState], bool]:
     if decoded is None:
         return lambda state: any(p_idx == local_idx for p_idx, _ in state.pending)
@@ -376,20 +544,43 @@ def is_nofin_noweakref_cls(c: type | None) -> bool:
     return c.__weakrefoffset__ == 0 and not any('__del__' in base.__dict__ for base in c.__mro__)
 
 
-def val_guaranteed_nofin(v: Value) -> bool:
+def val_guaranteed_nofin(v: Value, cache: dict[Value, bool] | None = None) -> bool:
     """True iff SSA value `v` is guaranteed to have no `__del__` and no weakref callbacks."""
 
-    if v.rep in (Rep.INT, Rep.FLOAT, Rep.BOOL):
-        return True
-    if isinstance(v, (Const, Null, BoxBool, BoxInt, BoxFloat, VirtualRecord, VirtualTuple)):
-        return True
-    if is_nofin_noweakref_cls(v.type):
-        return True
-    if isinstance(v, AllocInstance):
-        return is_nofin_noweakref_cls(v.cls)
-    if isinstance(v, Dup):
-        return val_guaranteed_nofin(v.args[0])
-    return False
+    if cache is not None and (hit := cache.get(v)) is not None:
+        return hit
+
+    trail: list[Value] | None = [] if cache is not None else None
+    cur: Value = v
+    res = False
+    while True:
+        if cache is not None and (hit := cache.get(cur)) is not None:
+            res = hit
+            break
+        if cur.rep in (Rep.INT, Rep.FLOAT, Rep.BOOL):
+            res = True
+            break
+        if isinstance(cur, (Const, Null, BoxBool, BoxInt, BoxFloat, VirtualRecord, VirtualTuple)):
+            res = True
+            break
+        if is_nofin_noweakref_cls(cur.type):
+            res = True
+            break
+        if isinstance(cur, AllocInstance):
+            res = is_nofin_noweakref_cls(cur.cls)
+            break
+        if isinstance(cur, Dup):
+            if trail is not None:
+                trail.append(cur)
+            cur = cur.args[0]
+            continue
+        break
+
+    if cache is not None and trail is not None:
+        cache[cur] = res
+        for node in trail:
+            cache[node] = res
+    return res
 
 
 def is_pending_safe_call(

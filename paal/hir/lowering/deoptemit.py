@@ -372,6 +372,28 @@ class DeoptEmitter:
                 v_live = self.hir_val(prog, live[index]) if index in live else VREF_NONE
                 prog.flush_local_float(index, self.hir_val(prog, v), v_live)
 
+    def _emit_unflush_virtual_pending(
+            self,
+            prog: SiteProgram,
+            state: FrameState,
+    ) -> None:
+        """
+        Clear virtual-composite `state.pending` locals flushed before a resuming `Release` slow path: once
+        `check_frame_or_deps` confirms the frame was not observed, restoring NULL preserves PEA's `slot_has_real`
+        invariant so a later folded `SwapLocal`/`StoreLocal` cannot leak the materialized container.
+        """
+
+        live = dict(state.live)
+        for index, v in state.pending:
+            if not is_virtual_composite(v):
+                continue
+            if index in live:
+                j_skip = prog.jump_if_zero_placeholder(self.hir_val(prog, live[index]))
+                prog.flush_local_sr(index, V_SR_NULL)
+                prog.patch_jump(j_skip)
+            else:
+                prog.flush_local_sr(index, V_SR_NULL)
+
     def _emit_frame_form(
             self,
             prog: SiteProgram,
@@ -784,6 +806,7 @@ class DeoptEmitter:
             t_bad = prog.check_frame_or_deps(check_frame_obj=True, v_dep_valid=v_dep)
             j_left = prog.jump_if_nonzero_placeholder(t_bad)
             prog.xclose_many(made)
+            self._emit_unflush_virtual_pending(prog, state)
             prog.ret(V_NULL)
             prog.patch_jump(j_left)
 

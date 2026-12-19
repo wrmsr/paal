@@ -62,7 +62,7 @@ from .common import IMMORTAL_TYPES
 from .common import SCALAR_NO_FIN
 from .common import is_immortal
 from .common import is_pod_struct
-from .common import strip_dup
+from .common import strip_dup_cached
 
 
 ##
@@ -95,8 +95,14 @@ _LOCAL_MUTATING_GENERICS = frozenset({
 })
 
 
-def _add_with_stripped(v: Value, base: set[Value], dom: set[Value], added: list[Value]) -> None:
-    for arg in (v, strip_dup(v)):
+def _add_with_stripped(
+        v: Value,
+        base: set[Value],
+        dom: set[Value],
+        added: list[Value],
+        dup_cache: dict[Value, Value],
+) -> None:
+    for arg in (v, strip_dup_cached(v, dup_cache)):
         if arg not in base and arg not in dom:
             dom.add(arg)
             added.append(arg)
@@ -111,6 +117,7 @@ def _add_branch_facts(
         pure_dtor: set[Value],
         dom_pure: set[Value],
         added_pure: list[Value],
+        dup_cache: dict[Value, Value],
 ) -> None:
     if len(b.preds) != 1 or not isinstance(b.preds[0].term, Branch):
         return
@@ -120,8 +127,8 @@ def _add_branch_facts(
     cond = br.cond
     if isinstance(cond, IsNone):
         if dom_immortal is not None and added_imm is not None:
-            _add_with_stripped(cond.args[0], immortal, dom_immortal, added_imm)
-        _add_with_stripped(cond.args[0], pure_dtor, dom_pure, added_pure)
+            _add_with_stripped(cond.args[0], immortal, dom_immortal, added_imm, dup_cache)
+        _add_with_stripped(cond.args[0], pure_dtor, dom_pure, added_pure, dup_cache)
         return
 
     if not isinstance(cond, IsSame):
@@ -136,16 +143,16 @@ def _add_branch_facts(
 
     s_arg, s_const = c_pair
     if dom_immortal is not None and added_imm is not None and is_immortal(s_const.obj):
-        _add_with_stripped(s_arg, immortal, dom_immortal, added_imm)
+        _add_with_stripped(s_arg, immortal, dom_immortal, added_imm, dup_cache)
     if type(s_const.obj) in NO_FINALIZER or is_immortal(s_const.obj):
-        _add_with_stripped(s_arg, pure_dtor, dom_pure, added_pure)
+        _add_with_stripped(s_arg, pure_dtor, dom_pure, added_pure, dup_cache)
 
-    s_base = strip_dup(s_arg)
+    s_base = strip_dup_cached(s_arg, dup_cache)
     if isinstance(s_base, TypeOf) and isinstance(s_const.obj, type):
         if dom_immortal is not None and added_imm is not None and s_const.obj in IMMORTAL_TYPES:
-            _add_with_stripped(s_base.args[0], immortal, dom_immortal, added_imm)
+            _add_with_stripped(s_base.args[0], immortal, dom_immortal, added_imm, dup_cache)
         if s_const.obj in NO_FINALIZER:
-            _add_with_stripped(s_base.args[0], pure_dtor, dom_pure, added_pure)
+            _add_with_stripped(s_base.args[0], pure_dtor, dom_pure, added_pure, dup_cache)
 
 
 def _record_op_pure_facts(
@@ -154,6 +161,7 @@ def _record_op_pure_facts(
         pure_base: set[Value],
         dom_pure: set[Value],
         added_pure: list[Value],
+        dup_cache: dict[Value, Value],
         immortal: set[Value] | None = None,
         dom_immortal: set[Value] | None = None,
         added_imm: list[Value] | None = None,
@@ -170,7 +178,7 @@ def _record_op_pure_facts(
                 added_imm.append(arg)
         if type(op.obj) in NO_FINALIZER:
             if strip_guard_arg:
-                _add_with_stripped(arg, pure_base, dom_pure, added_pure)
+                _add_with_stripped(arg, pure_base, dom_pure, added_pure, dup_cache)
             elif arg not in pure_base and arg not in dom_pure:
                 dom_pure.add(arg)
                 added_pure.append(arg)
@@ -180,14 +188,14 @@ def _record_op_pure_facts(
         arg = op.args[0]
         if scalar_no_fin is not None and (op.cls in SCALAR_NO_FIN or is_pod_struct(op.cls)):
             scalar_no_fin.add(arg)
-            scalar_no_fin.add(strip_dup(arg))
+            scalar_no_fin.add(strip_dup_cached(arg, dup_cache))
         if immortal is not None and dom_immortal is not None and added_imm is not None and op.cls in IMMORTAL_TYPES:
             if arg not in immortal and arg not in dom_immortal:
                 dom_immortal.add(arg)
                 added_imm.append(arg)
         if op.cls in NO_FINALIZER:
             if strip_guard_arg:
-                _add_with_stripped(arg, pure_base, dom_pure, added_pure)
+                _add_with_stripped(arg, pure_base, dom_pure, added_pure, dup_cache)
             elif arg not in pure_base and arg not in dom_pure:
                 dom_pure.add(arg)
                 added_pure.append(arg)
@@ -196,28 +204,28 @@ def _record_op_pure_facts(
     if isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)) and not getattr(op, 'maybe_null', False):
         if scalar_no_fin is not None:
             scalar_no_fin.add(op.args[0])
-            scalar_no_fin.add(strip_dup(op.args[0]))
-        _add_with_stripped(op.args[0], pure_base, dom_pure, added_pure)
+            scalar_no_fin.add(strip_dup_cached(op.args[0], dup_cache))
+        _add_with_stripped(op.args[0], pure_base, dom_pure, added_pure, dup_cache)
         return True
 
     if isinstance(op, (IntBitop, IntArithObj)):
         for raw_a in op.args:
-            _add_with_stripped(raw_a, pure_base, dom_pure, added_pure)
+            _add_with_stripped(raw_a, pure_base, dom_pure, added_pure, dup_cache)
         return True
 
     if isinstance(op, IntCompareObj):
         for raw_a, hint_c in ((op.args[0], op.cls_l), (op.args[1], op.cls_r)):
             if hint_c in (int, bool):
-                _add_with_stripped(raw_a, pure_base, dom_pure, added_pure)
+                _add_with_stripped(raw_a, pure_base, dom_pure, added_pure, dup_cache)
         return True
 
     if isinstance(op, IntUnary) or (isinstance(op, (IntBitLength, IntBitCount)) and not op.unboxed):
-        _add_with_stripped(op.args[0], pure_base, dom_pure, added_pure)
+        _add_with_stripped(op.args[0], pure_base, dom_pure, added_pure, dup_cache)
         return True
 
     if isinstance(op, ResolveMethod):
         # ResolveMethod verifies PyUnicode_CheckExact(args[1]) before succeeding.
-        _add_with_stripped(op.args[1], pure_base, dom_pure, added_pure)
+        _add_with_stripped(op.args[1], pure_base, dom_pure, added_pure, dup_cache)
         return True
 
     return False
@@ -226,6 +234,7 @@ def _record_op_pure_facts(
 def _compute_exit_pure(
         order: list[Block],
         children: dict[Block, list[Block]],
+        dup_cache: dict[Value, Value],
 ) -> tuple[dict[Block, set[Value]], set[Op]]:
     # Compute per-block exit pure_dtor facts (dominator-inherited) so Phis whose incoming edges each prove
     # NO_FINALIZER (e.g. `Null` on one arm and `UnboxInt`-ed `int` on the other) become `pure_dtor`.
@@ -250,6 +259,7 @@ def _compute_exit_pure(
             pure_dtor=empty_set,
             dom_pure=cur_pure,
             added_pure=added,
+            dup_cache=dup_cache,
         )
         for op in b.ops:
             if isinstance(op, (StoreLocal, SwapLocal)) and op.args[0] in cur_pure:
@@ -259,6 +269,7 @@ def _compute_exit_pure(
                 pure_base=empty_set,
                 dom_pure=cur_pure,
                 added_pure=added,
+                dup_cache=dup_cache,
                 strip_guard_arg=True,
             )
 
@@ -363,15 +374,25 @@ def demote_and_elide_immortal(graph: Graph, order: list[Block], scalar_no_fin: s
                 elif phi.type in NO_FINALIZER:
                     pure_dtor.add(phi)
 
+        is_exit_blk = can_infer_locals and isinstance(b.term, (Raise, Return))
+        last_generic = -1
+        last_local_read: dict[int, int] = {}
+        if is_exit_blk:
+            for k, op2 in enumerate(b.ops):
+                if isinstance(op2, Generic):
+                    last_generic = k
+                elif isinstance(op2, (LoadLocal, SwapLocal, MaterializeLocal)):
+                    last_local_read[op2.index] = k
+
         for j, op in enumerate(b.ops):
             if can_infer_locals:
                 if isinstance(op, (StoreLocal, SwapLocal)):
                     idx = op.index
                     if idx >= graph.argcount:
-                        dead_exit_store = isinstance(b.term, (Raise, Return)) and not any(
-                            (isinstance(op2, (LoadLocal, SwapLocal, MaterializeLocal)) and op2.index == idx) or
-                            isinstance(op2, Generic)
-                            for op2 in b.ops[j + 1:]
+                        dead_exit_store = (
+                            is_exit_blk and
+                            last_generic <= j and
+                            last_local_read.get(idx, -1) <= j
                         )
                         if not dead_exit_store:
                             local_writes.setdefault(idx, []).append((op, op.args[0]))
@@ -418,7 +439,8 @@ def demote_and_elide_immortal(graph: Graph, order: list[Block], scalar_no_fin: s
             elif is_base_pure(op):
                 pure_dtor.add(op)
 
-    exit_pure, store_pure_before = _compute_exit_pure(order, children)
+    dup_cache: dict[Value, Value] = {}
+    exit_pure, store_pure_before = _compute_exit_pure(order, children, dup_cache)
     _propagate_fixed_point(
         all_dups=all_dups,
         all_phis=all_phis,
@@ -431,9 +453,10 @@ def demote_and_elide_immortal(graph: Graph, order: list[Block], scalar_no_fin: s
         local_writes=local_writes,
         local_reads_swaps=local_reads_swaps,
         unsafe_locals=unsafe_locals,
+        dup_cache=dup_cache,
     )
 
-    return _walk_dom_elide(graph, order, children, immortal, pure_dtor, scalar_no_fin)
+    return _walk_dom_elide(graph, order, children, immortal, pure_dtor, scalar_no_fin, dup_cache)
 
 
 def _propagate_fixed_point(
@@ -449,8 +472,14 @@ def _propagate_fixed_point(
         local_writes: dict[int, list[tuple[Op, Value]]],
         local_reads_swaps: dict[int, list[Value]],
         unsafe_locals: set[int],
+        dup_cache: dict[Value, Value],
 ) -> None:
     pure_locals: set[int] = set()
+    reads_by_local: dict[int, set[Value]] = (
+        {idx: set(vs) for idx, vs in local_reads_swaps.items()}
+        if can_infer_locals else
+        {}
+    )
     while True:
         grew = False
         for dup in all_dups:
@@ -494,9 +523,9 @@ def _propagate_fixed_point(
             for idx, writes in local_writes.items():
                 if idx in pure_locals or idx in unsafe_locals:
                     continue
-                reads_of_idx = set(local_reads_swaps.get(idx, ()))
+                reads_of_idx = reads_by_local.get(idx, ())
                 if all(
-                        v in pure_dtor or wop in store_pure_before or strip_dup(v) in reads_of_idx
+                        v in pure_dtor or wop in store_pure_before or strip_dup_cached(v, dup_cache) in reads_of_idx
                         for wop, v in writes
                 ):
                     pure_locals.add(idx)
@@ -516,6 +545,7 @@ def _walk_dom_elide(
         immortal: set[Value],
         pure_dtor: set[Value],
         scalar_no_fin: set[Value],
+        dup_cache: dict[Value, Value],
 ) -> bool:
     dom_immortal: set[Value] = set()
     dom_pure: set[Value] = set()
@@ -543,6 +573,7 @@ def _walk_dom_elide(
             pure_dtor=pure_dtor,
             dom_pure=dom_pure,
             added_pure=added_pure,
+            dup_cache=dup_cache,
         )
 
         kept: list[Op] = []
@@ -552,6 +583,7 @@ def _walk_dom_elide(
                     pure_base=pure_dtor,
                     dom_pure=dom_pure,
                     added_pure=added_pure,
+                    dup_cache=dup_cache,
                     immortal=immortal,
                     dom_immortal=dom_immortal,
                     added_imm=added_imm,
