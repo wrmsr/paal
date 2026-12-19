@@ -1350,6 +1350,111 @@ def test_repr_options_omcore_semantics() -> None:
     assert repr(CustomRepr(None, 'bye', 0)) == f'{CustomRepr.__qualname__}(y=bye!)'
 
 
+def test_repr_fn_or_none_and_short() -> None:
+    import array  # noqa: PLC0415
+
+    from ..generation.globals import SHORT_REPR_GLOBAL  # noqa: PLC0415
+    from ..generation.globals import short_repr  # noqa: PLC0415
+    from ..generation.keys import spec_key  # noqa: PLC0415
+    from ..names import CLASS_SPEC_ATTR  # noqa: PLC0415
+
+    class _Box:
+        def __repr__(self) -> str:
+            raise AssertionError('_Box.__repr__ must not be called by short_repr')
+
+    # Direct helper checks
+    assert short_repr(None) is None
+    assert short_repr([1, 2, 3]) == 'list<len=3>'
+    assert short_repr((1, 2)) == 'tuple<len=2>'
+    assert short_repr({'a': 1, 'b': 2}) == 'dict<len=2>'
+    assert short_repr({1, 2, 3, 4}) == 'set<len=4>'
+    assert short_repr(frozenset([1])) == 'frozenset<len=1>'
+    assert short_repr(b'abcde') == 'bytes<len=5>'
+    assert short_repr(bytearray(3)) == 'bytearray<len=3>'
+    assert short_repr(array.array('i', [10, 20])) == 'array<len=2>'
+    assert short_repr(_Box()) == '_Box(...)'
+
+    # Dataclass using both 'or_none' and 'short' (including .metadata form on required positional fields)
+    @dc.dataclass(slots=True)
+    class Rec:
+        name: str
+        node: object = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+        items: list[int] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+        mapping: dict[str, int] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+        tags: set[str] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+        note: str | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+
+    r0 = Rec('a', _Box())
+    assert repr(r0) == f"{Rec.__qualname__}(name='a', node=_Box(...))"
+
+    r1 = Rec('b', _Box(), items=[1, 2], mapping={'x': 1}, tags={'t'}, note='hi')
+    assert repr(r1) == (
+        f"{Rec.__qualname__}(name='b', node=_Box(...), items=list<len=2>, mapping=dict<len=1>, "
+        f"tags=set<len=1>, note='hi')"
+    )
+
+    r2 = Rec('c', None)
+    assert repr(r2) == f"{Rec.__qualname__}(name='c')"
+
+    # Class-level default_repr_fn supports 'or_none' and 'short' too.
+    @dc.dataclass(slots=True)
+    @dc.class_options(default_repr_fn='or_none')
+    class Opts:
+        a: int | None = None
+        b: str | None = None
+        c: list[int] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+
+    assert repr(Opts()) == f'{Opts.__qualname__}()'
+    assert repr(Opts(a=1, c=[10, 20])) == f'{Opts.__qualname__}(a=1, c=list<len=2>)'
+
+    # Validation rejects bogus strings and non-callables.
+    with pytest.raises(ValueError):  # noqa: PT011
+        dc.field_options(repr_fn='bogus')  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        dc.field_options(repr_fn=123)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):  # noqa: PT011
+        dc.class_options(default_repr_fn='bogus')  # type: ignore[arg-type]
+
+    # Spec keys distinguish None, 'or_none', 'short', and callable repr_fn.
+    @dc.dataclass()
+    class KNone:
+        x: object = None
+
+    @dc.dataclass()
+    class KOrNone:
+        x: object = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+
+    @dc.dataclass()
+    class KShort:
+        x: object = dc.field(default=None) | dc.field_options(repr_fn='short')
+
+    @dc.dataclass()
+    class KCallable:
+        x: object = dc.field(default=None) | dc.field_options(repr_fn=lambda o: repr(o))
+
+    keys = {spec_key(getattr(c, CLASS_SPEC_ATTR)) for c in (KNone, KOrNone, KShort, KCallable)}
+    assert len(keys) == 4
+
+    # Verify 'short' calls out to external helper (not inlined) and 'or_none' is inlined (no SpecVal/helper call).
+    from ..codegen.dumping import _capture_dataclass  # noqa: PLC0415
+    from ..generation.processor import Codegen  # noqa: PLC0415
+    from ..processing.driving import processing_options_context  # noqa: PLC0415
+
+    dumped = []
+    with processing_options_context(
+            Codegen(force=True, callback=lambda c, p, m: dumped.append(_capture_dataclass(c, p, m))),
+    ):
+        @dc.dataclass()
+        class CodegenCheck:
+            a: int | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+            b: object = dc.field(default=None) | dc.field_options(repr_fn='short')
+
+    src = '\n'.join(dumped[0].fn_lines)
+    assert 'if (v := self.a) is not None:' in src
+    assert f'if (s := {SHORT_REPR_GLOBAL.ident}(self.b)) is not None:' in src
+    assert 'repr.fn.' not in src
+
+
 def test_gen_replace_opt_in_and_semantics() -> None:
     import copy  # noqa: PLC0415
 

@@ -146,35 +146,37 @@ KIND = OPTIMIZING.kind  # what the optimizing tier's code is, in its metadata
 class Generated:
     """A code object's machine code for a target, and what it was made from."""
 
-    machine: bytes
-    graph: Graph
-    text: str  # the graph as lowered, printed
+    machine: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    graph: Graph = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    text: str = dc.field(metadata=dc.field_options(repr_fn='short').metadata)  # the graph as lowered, printed
     typed: int  # its instructions that are not bytecode instructions as they are
     generic: int  # ... and those that are
     leaves: int  # its typed instructions that can leave to the interpreter
     sides: int  # ... and those with a path of their own for what may run Python
     # the cells its guards on globals read - its own and those of the bodies spliced into it: kept for as long as
     # the code
-    body_cells: GlobalCacheCells | None
+    body_cells: GlobalCacheCells | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     # ... and the words its sites' caches are (lowering.sitewords)
-    site_words: SiteWords
+    site_words: SiteWords = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     # ... and the watcher-driven dependency block (lowering.deps), when any guard was watcher-backed
-    deps: DepSet | None = None
+    deps: DepSet | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     # optional frameless register-passing entry bytes + keepalives (body_cells, site_words, deps)
-    frameless_machine: bytes | None = None
-    frameless_keepalive: ta.Any = ()
+    frameless_machine: bytes | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    frameless_keepalive: ta.Any = dc.field(default=()) | dc.field_options(repr_fn='short')
     # compile-synthesized tuples (`classes_asked_about` on `paal-scratch`) to materialize on clean commit
-    deferred_tuples: tuple[tuple[ta.Any, tuple[ta.Any, ...]], ...] = ()
+    deferred_tuples: tuple[tuple[ta.Any, tuple[ta.Any, ...]], ...] = (
+        dc.field(default=()) | dc.field_options(repr_fn='short')
+    )
     # callee state addresses solely blocking `can_frameless` (so engine can retier once they gain frameless)
-    fl_wait_states: tuple[int, ...] = ()
+    fl_wait_states: tuple[int, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
     # optional typed unboxed-int frameless entry bytes + signature + keepalives
-    unboxed_machine: bytes | None = None
+    unboxed_machine: bytes | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     unboxed_sig: int = 0
-    unboxed_keepalive: ta.Any = ()
+    unboxed_keepalive: ta.Any = dc.field(default=()) | dc.field_options(repr_fn='short')
     # callee state addresses whose unboxed-int readiness was unsettled at compile time
-    ub_wait_states: tuple[int, ...] = ()
+    ub_wait_states: tuple[int, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
     # read-only flat deopt mini-VM table (`_rt.RawWords`) + total deopt table bytes across normal/fl/ub
-    deopt_table: ta.Any = None
+    deopt_table: ta.Any = dc.field(default=None) | dc.field_options(repr_fn='short')
     deopt_table_bytes: int = 0
 
 
@@ -299,25 +301,27 @@ class Inputs:
 
     tier: Tier = OPTIMIZING
     # how the function has run - and, for the bodies of the functions it calls, how those have
-    profile: Profile = EmptyProfile()
-    profiles: ProfileSource | None = None
+    profile: Profile = dc.field(default=EmptyProfile()) | dc.field_options(repr_fn='short')
+    profiles: ProfileSource | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     # what the compile's code records (profiling.recording)
-    recording: Recording | None = None
+    recording: Recording | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     # the globals and builtins the code is compiled for, and what `plan_sites` made of its calls
-    dicts: tuple[dict, dict] | None = None
-    site_plans: SitePlans | None = None
+    dicts: tuple[dict, dict] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    site_plans: SitePlans | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     # a frame that is looked at whenever Python runs; instructions lifted as themselves; what the engine says of
     # the sites whose bodies are spliced in
     observed: bool = False
-    despecialize: ta.AbstractSet[int] = frozenset()
-    big_ints: ta.AbstractSet[int] = frozenset()
-    managed_dict: ta.AbstractSet[int] = frozenset()
+    despecialize: ta.AbstractSet[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
+    big_ints: ta.AbstractSet[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
+    managed_dict: ta.AbstractSet[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
     spliced: SplicedSites = NO_SPLICED_SITES
     use_deps: bool = True
-    miss_store: ProfileStore | None = None
-    callee_stores: ta.Mapping[types.CodeType, ProfileStore] | None = None
-    frameless_cache: dict[int, bool] | None = None
-    unboxed_sig_cache: dict[int, int] | None = None
+    miss_store: ProfileStore | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    callee_stores: ta.Mapping[types.CodeType, ProfileStore] | None = (
+        dc.field(default=None) | dc.field_options(repr_fn='short')
+    )
+    frameless_cache: dict[int, bool] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    unboxed_sig_cache: dict[int, int] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     allow_instrumented: bool = False
 
 

@@ -129,31 +129,31 @@ class _StormFinding:
 class _ReviewState:
     """Mutable working snapshot carried through one `StormReviewer.review` decision."""
 
-    prev: ta.Mapping[str, ta.Any]
+    prev: ta.Mapping[str, ta.Any] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     tier: Tier
-    state: ta.Mapping[str, ta.Any]
-    before: ta.Mapping[int, int]
-    store: ta.Any
+    state: ta.Mapping[str, ta.Any] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    before: ta.Mapping[int, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    store: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     delta_deopts: int
     delta_calls: int
     observed: bool
-    reprofiling: frozenset[int]
-    despecialize: frozenset[int]
-    big_ints: frozenset[int]
-    int_binary_sites: frozenset[int]
-    managed_dict: frozenset[int]
-    inline_attr_sites: frozenset[int]
+    reprofiling: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    despecialize: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    big_ints: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    int_binary_sites: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    managed_dict: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    inline_attr_sites: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     storms: int
     retiers: int
     reprofiles: int
     instant_reprofiles: int
-    quiet: frozenset[int]
+    quiet: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     use_deps: bool
     dep_invalidations: int
     reprofile_done: bool = False
-    counts: dict[int, int] | None = None
-    decided: set[int] = dc.field(default_factory=set)
-    counted: tuple[int, ...] = ()
+    counts: dict[int, int] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    decided: set[int] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
+    counted: tuple[int, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
 
     @classmethod
     def from_prev(

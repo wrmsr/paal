@@ -25,7 +25,7 @@ def _register(**kwargs):
 ##
 
 
-IMPLEMENTATION_KEY = '5363e76b6d2b4a063620d51576d343c0c23bacdff0a92af006598bf2a00bfc22'
+IMPLEMENTATION_KEY = '3c353bb132fd208b512f651cc4977cd6e4e460dc00e4caf6dc1da471b91527d9'
 
 
 @_register(
@@ -279,22 +279,22 @@ def _process_dataclass__89642db40f4d557db8255bddbc05aba9c73d70fa():
 
 
 @_register(
-    installer_sha1='84a5f814a1e52ad73f39ce4e41cf83a75b04b36f',
+    installer_sha1='ee585edd39796ed28c9862c0cb1dcc0489aa2f89',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
-            "e, False, False), ((('data', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('relocations', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('l"
-            "abel_offsets', True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('alignm"
-            "ent', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), "
-            "(), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('data', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sh"
+            "ort'), (('relocations', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), "
+            "(('label_offsets', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('"
+            "alignment', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((Fal"
+            "se,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.asm.fragments', 'Fragment'),
     ),
 )
-def _process_dataclass__84a5f814a1e52ad73f39ce4e41cf83a75b04b36f():
+def _process_dataclass__ee585edd39796ed28c9862c0cb1dcc0489aa2f89():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -309,6 +309,7 @@ def _process_dataclass__84a5f814a1e52ad73f39ce4e41cf83a75b04b36f():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -389,12 +390,17 @@ def _process_dataclass__84a5f814a1e52ad73f39ce4e41cf83a75b04b36f():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.data)) is not None:
+                parts.append(f"data={s}")
+            if (s := __dc_gen__short_repr__(self.relocations)) is not None:
+                parts.append(f"relocations={s}")
+            if (s := __dc_gen__short_repr__(self.label_offsets)) is not None:
+                parts.append(f"label_offsets={s}")
+            parts.append(f"alignment={self.alignment!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"data={self.data!r}, "
-                f"relocations={self.relocations!r}, "
-                f"label_offsets={self.label_offsets!r}, "
-                f"alignment={self.alignment!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -404,21 +410,21 @@ def _process_dataclass__84a5f814a1e52ad73f39ce4e41cf83a75b04b36f():
 
 
 @_register(
-    installer_sha1='410f9084bb1a686b4cdaaf444142fb4801e76e1a',
+    installer_sha1='696db0647972d1c0692d62d32e2c19652ceabbf7',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, None, False, False, False,"
-            " False, False), ((('data', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
-            "), (('base', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('symbols'"
-            ", True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), ()"
-            ", ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            " False, False), ((('data', True, True, None, True, False, None, False, None), 'instance', 'missing', 'shor"
+            "t'), (('base', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('symbol"
+            "s', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,)"
+            ", (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.asm.linking', 'LinkedImage'),
     ),
 )
-def _process_dataclass__410f9084bb1a686b4cdaaf444142fb4801e76e1a():
+def _process_dataclass__696db0647972d1c0692d62d32e2c19652ceabbf7():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -429,6 +435,7 @@ def _process_dataclass__410f9084bb1a686b4cdaaf444142fb4801e76e1a():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -504,11 +511,15 @@ def _process_dataclass__410f9084bb1a686b4cdaaf444142fb4801e76e1a():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.data)) is not None:
+                parts.append(f"data={s}")
+            parts.append(f"base={self.base!r}")
+            if (s := __dc_gen__short_repr__(self.symbols)) is not None:
+                parts.append(f"symbols={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"data={self.data!r}, "
-                f"base={self.base!r}, "
-                f"symbols={self.symbols!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -639,23 +650,23 @@ def _process_dataclass__09e86ba2d4fdab8d529763e1f353f425b11201db():
 
 
 @_register(
-    installer_sha1='5eaf0583d73e390c4d4406904684b763a73e10dd',
+    installer_sha1='e10ae465ef944b10bc36e85d0b8408738290d30a',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, None, False, False, False,"
             " False, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
             "), (('sh_type', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('flags"
             "', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('data', True, True,"
-            " None, True, False, None, False, None), 'instance', 'missing', False), (('addralign', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, Fa"
-            "lse), ((), (), False, False), (), (False,), (False,), (None,)))"
+            " None, True, False, None, False, None), 'instance', 'missing', 'short'), (('addralign', True, True, None, "
+            "True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, "
+            "False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.asm.objfmts.elf.reading', 'ReadSection'),
     ),
 )
-def _process_dataclass__5eaf0583d73e390c4d4406904684b763a73e10dd():
+def _process_dataclass__e10ae465ef944b10bc36e85d0b8408738290d30a():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -666,6 +677,7 @@ def _process_dataclass__5eaf0583d73e390c4d4406904684b763a73e10dd():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -751,13 +763,16 @@ def _process_dataclass__5eaf0583d73e390c4d4406904684b763a73e10dd():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"name={self.name!r}")
+            parts.append(f"sh_type={self.sh_type!r}")
+            parts.append(f"flags={self.flags!r}")
+            if (s := __dc_gen__short_repr__(self.data)) is not None:
+                parts.append(f"data={s}")
+            parts.append(f"addralign={self.addralign!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"name={self.name!r}, "
-                f"sh_type={self.sh_type!r}, "
-                f"flags={self.flags!r}, "
-                f"data={self.data!r}, "
-                f"addralign={self.addralign!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -1590,27 +1605,27 @@ def _process_dataclass__fc08077dc2942f692254d34cb982fba336f83feb():
 
 
 @_register(
-    installer_sha1='a0c9c2b4ae37acf044bf13c91d766a4847a141df',
+    installer_sha1='490d297c5d729e8f5f9a57ccb912afb8de3794da',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, None, False, False, False"
             ", False, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
             "e), (('sh_type', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('flag"
             "s', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('data', True, True"
-            ", None, True, False, None, False, None), 'instance', 'missing', False), (('addralign', True, True, None, T"
-            "rue, False, None, False, None), 'instance', 'missing', False), (('entsize', True, True, None, True, False,"
-            " None, False, None), 'instance', 'value', False), (('link', True, True, None, True, False, None, False, No"
-            "ne), 'instance', 'value', False), (('info', True, True, None, True, False, None, False, None), 'instance',"
-            " 'value', False), (('size_override', True, True, None, True, False, None, False, None), 'instance', 'value"
-            "', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (F"
-            "alse,), (None,)))"
+            ", None, True, False, None, False, None), 'instance', 'missing', 'short'), (('addralign', True, True, None,"
+            " True, False, None, False, None), 'instance', 'missing', False), (('entsize', True, True, None, True, Fals"
+            "e, None, False, None), 'instance', 'value', False), (('link', True, True, None, True, False, None, False, "
+            "None), 'instance', 'value', False), (('info', True, True, None, True, False, None, False, None), 'instance"
+            "', 'value', False), (('size_override', True, True, None, True, False, None, False, None), 'instance', 'val"
+            "ue', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), "
+            "(False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.asm.objfmts.elf.writing', '_Blob'),
     ),
 )
-def _process_dataclass__a0c9c2b4ae37acf044bf13c91d766a4847a141df():
+def _process_dataclass__490d297c5d729e8f5f9a57ccb912afb8de3794da():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1623,6 +1638,7 @@ def _process_dataclass__a0c9c2b4ae37acf044bf13c91d766a4847a141df():
         __dc_gen__init__default__size_override__ = __dc_gen__spec__.fields[8].default
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -1692,17 +1708,20 @@ def _process_dataclass__a0c9c2b4ae37acf044bf13c91d766a4847a141df():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"name={self.name!r}")
+            parts.append(f"sh_type={self.sh_type!r}")
+            parts.append(f"flags={self.flags!r}")
+            if (s := __dc_gen__short_repr__(self.data)) is not None:
+                parts.append(f"data={s}")
+            parts.append(f"addralign={self.addralign!r}")
+            parts.append(f"entsize={self.entsize!r}")
+            parts.append(f"link={self.link!r}")
+            parts.append(f"info={self.info!r}")
+            parts.append(f"size_override={self.size_override!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"name={self.name!r}, "
-                f"sh_type={self.sh_type!r}, "
-                f"flags={self.flags!r}, "
-                f"data={self.data!r}, "
-                f"addralign={self.addralign!r}, "
-                f"entsize={self.entsize!r}, "
-                f"link={self.link!r}, "
-                f"info={self.info!r}, "
-                f"size_override={self.size_override!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -1854,7 +1873,7 @@ def _process_dataclass__c948d635954e173a55086806c8a47ba17d4d44a5():
 
 
 @_register(
-    installer_sha1='ac42341596cbb4dfad967702404257a11cadf596',
+    installer_sha1='f071701d504afb4bc5a5691c97b054d051d776a6',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, None, False, False, False,"
@@ -1863,15 +1882,15 @@ def _process_dataclass__c948d635954e173a55086806c8a47ba17d4d44a5():
             "ddr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('size', True, Tr"
             "ue, None, True, False, None, False, None), 'instance', 'missing', False), (('flags', True, True, None, Tru"
             "e, False, None, False, None), 'instance', 'missing', False), (('data', True, True, None, True, False, None"
-            ", False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), (), "
-            "False, False), (), (False,), (False,), (None,)))"
+            ", False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('add',), (False, False), ((), ()"
+            ", False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.asm.objfmts.macho.reading', 'ReadMachoSection'),
     ),
 )
-def _process_dataclass__ac42341596cbb4dfad967702404257a11cadf596():
+def _process_dataclass__f071701d504afb4bc5a5691c97b054d051d776a6():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1882,6 +1901,7 @@ def _process_dataclass__ac42341596cbb4dfad967702404257a11cadf596():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -1972,14 +1992,17 @@ def _process_dataclass__ac42341596cbb4dfad967702404257a11cadf596():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"sectname={self.sectname!r}")
+            parts.append(f"segname={self.segname!r}")
+            parts.append(f"addr={self.addr!r}")
+            parts.append(f"size={self.size!r}")
+            parts.append(f"flags={self.flags!r}")
+            if (s := __dc_gen__short_repr__(self.data)) is not None:
+                parts.append(f"data={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"sectname={self.sectname!r}, "
-                f"segname={self.segname!r}, "
-                f"addr={self.addr!r}, "
-                f"size={self.size!r}, "
-                f"flags={self.flags!r}, "
-                f"data={self.data!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -3440,7 +3463,7 @@ def _process_dataclass__726987274a57c4f54bf417e1a8b0569bf8b916a8():
 
 
 @_register(
-    installer_sha1='64755b4c45db52fb988af09e629ff81e09038f7a',
+    installer_sha1='5137c26f72a5f8d4541eb481b39b3ace91c0edc1',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, None, False, False, False"
@@ -3449,17 +3472,17 @@ def _process_dataclass__726987274a57c4f54bf417e1a8b0569bf8b916a8():
             " True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('size', True, True, N"
             "one, True, False, None, False, None), 'instance', 'missing', False), (('align_log2', True, True, None, Tru"
             "e, False, None, False, None), 'instance', 'missing', False), (('data', True, True, None, True, False, None"
-            ", False, None), 'instance', 'missing', False), (('relocs', True, True, None, True, False, None, False, Non"
-            "e), 'instance', 'factory', False), (('reloff', True, True, None, True, False, None, False, None), 'instanc"
-            "e', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (F"
-            "alse,), (False,), (None,)))"
+            ", False, None), 'instance', 'missing', 'short'), (('relocs', True, True, None, True, False, None, False, N"
+            "one), 'instance', 'factory', 'short'), (('reloff', True, True, None, True, False, None, False, None), 'ins"
+            "tance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), ()"
+            ", (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.asm.objfmts.macho.writing', '_Sec'),
     ),
 )
-def _process_dataclass__64755b4c45db52fb988af09e629ff81e09038f7a():
+def _process_dataclass__5137c26f72a5f8d4541eb481b39b3ace91c0edc1():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3471,6 +3494,7 @@ def _process_dataclass__64755b4c45db52fb988af09e629ff81e09038f7a():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -3536,16 +3560,20 @@ def _process_dataclass__64755b4c45db52fb988af09e629ff81e09038f7a():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"kind={self.kind!r}")
+            parts.append(f"index={self.index!r}")
+            parts.append(f"addr={self.addr!r}")
+            parts.append(f"size={self.size!r}")
+            parts.append(f"align_log2={self.align_log2!r}")
+            if (s := __dc_gen__short_repr__(self.data)) is not None:
+                parts.append(f"data={s}")
+            if (s := __dc_gen__short_repr__(self.relocs)) is not None:
+                parts.append(f"relocs={s}")
+            parts.append(f"reloff={self.reloff!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"kind={self.kind!r}, "
-                f"index={self.index!r}, "
-                f"addr={self.addr!r}, "
-                f"size={self.size!r}, "
-                f"align_log2={self.align_log2!r}, "
-                f"data={self.data!r}, "
-                f"relocs={self.relocs!r}, "
-                f"reloff={self.reloff!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -4475,21 +4503,21 @@ def _process_dataclass__bc4efafb1de5734e786cf732692c973753d582f5():
 
 
 @_register(
-    installer_sha1='3197535171cbd159d2c10b83dd0f60ecb8bb89ce',
+    installer_sha1='f856c50684c0bd911113f6efcdfb36faa16a4b95',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
             "e, False, False), ((('kind', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('buffer', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('labe"
-            "ls', True, True, None, True, False, None, False, None), 'instance', 'factory', False)), False), ((False,),"
-            " (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "se), (('buffer', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('la"
+            "bels', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short')), False), ((Fals"
+            "e,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.asm.text.parsing', '_SecState'),
     ),
 )
-def _process_dataclass__3197535171cbd159d2c10b83dd0f60ecb8bb89ce():
+def _process_dataclass__f856c50684c0bd911113f6efcdfb36faa16a4b95():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4500,6 +4528,7 @@ def _process_dataclass__3197535171cbd159d2c10b83dd0f60ecb8bb89ce():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -4545,11 +4574,15 @@ def _process_dataclass__3197535171cbd159d2c10b83dd0f60ecb8bb89ce():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"kind={self.kind!r}")
+            if (s := __dc_gen__short_repr__(self.buffer)) is not None:
+                parts.append(f"buffer={s}")
+            if (s := __dc_gen__short_repr__(self.labels)) is not None:
+                parts.append(f"labels={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"kind={self.kind!r}, "
-                f"buffer={self.buffer!r}, "
-                f"labels={self.labels!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 

@@ -73,6 +73,7 @@ def is_any_mut(tag: ta.Any) -> bool:
 
 
 @dc.dataclass(slots=True)
+@dc.class_options(default_repr_fn='short')
 class QuietCtx:
     block: Block
     backed: dict[Value, tuple[ta.Any, Value | None]]

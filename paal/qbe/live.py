@@ -161,33 +161,33 @@ def _count_words_f(out_w: array.array, f_w: array.array, base: int, nw: int) -> 
 @dc.dataclass(slots=True)
 @dc.class_options(no_gc=True, unboxed='auto')
 class _SparseLive:
-    tmp: list[Tmp]
-    mem: list[Addr]
-    cold_sites: list[ColdSite]
+    tmp: list[Tmp] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    mem: list[Addr] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    cold_sites: list[ColdSite] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     retregs: ta.Callable[[Ref, list[int] | None], int]
     argregs: ta.Callable[[Ref, list[int] | None], int]
-    use_r: list[int]
-    kill_r: list[int]
-    gen_r: list[int]
-    in_r: list[int]
-    out_r: list[int]
-    use_s: list[SparseBitIntSet]
-    kill_s: list[SparseBitIntSet | None]
-    gen_s: list[SparseBitIntSet]
-    out_s: list[SparseBitIntSet]
-    has_phi: bytearray
-    phidef_r: list[int]
-    phidef_s: list[SparseBitIntSet | None]
-    phiarg_r: dict[int, int]
-    phiarg_s: dict[int, SparseBitIntSet]
-    stamp: array.array
-    seen1: array.array
-    seen2: array.array
-    f_set: BitIntSet
-    over_state: bytearray
-    over_stamp: array.array
-    m2: list[int]
-    nlv: list[int]
+    use_r: list[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    kill_r: list[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    gen_r: list[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    in_r: list[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    out_r: list[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    use_s: list[SparseBitIntSet] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    kill_s: list[SparseBitIntSet | None] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    gen_s: list[SparseBitIntSet] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    out_s: list[SparseBitIntSet] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    has_phi: bytearray = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    phidef_r: list[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    phidef_s: list[SparseBitIntSet | None] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    phiarg_r: dict[int, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    phiarg_s: dict[int, SparseBitIntSet] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    stamp: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    seen1: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    seen2: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    f_set: BitIntSet = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    over_state: bytearray = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    over_stamp: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    m2: list[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    nlv: list[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     rglob: int = dc.field() | dc.field_options(unboxed=False)
     freg: int = dc.field() | dc.field_options(unboxed=False)
     nblk: int = dc.field() | dc.field_options(unboxed='i32')
@@ -799,35 +799,35 @@ def _fill_live_sparse(ctx: Context, f: Fn) -> None:
 @dc.dataclass(slots=True)
 @dc.class_options(no_gc=True, unboxed='auto')
 class _DenseLive:
-    tmp: list[Tmp]
-    mem: list[Addr]
-    cold_sites: list[ColdSite]
+    tmp: list[Tmp] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    mem: list[Addr] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    cold_sites: list[ColdSite] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     retregs: ta.Callable[[Ref, list[int] | None], int]
     argregs: ta.Callable[[Ref, list[int] | None], int]
-    use_r: list[int]
-    kill_r: list[int]
-    gen_r: list[int]
-    in_r: list[int]
-    out_r: list[int]
-    use_w: array.array
-    kill_w: array.array
-    gen_w: array.array
-    in_w: array.array
-    out_w: array.array
-    zero_blk: bytes
-    has_phi: bytearray
-    phidef_r: list[int]
-    phidef_w: list[array.array | None]
-    phiarg_r: dict[int, int]
-    phiarg_w: dict[int, array.array]
-    stamp: array.array
-    seen1: array.array
-    seen2: array.array
-    f_w: array.array
-    over_state: bytearray
-    over_stamp: array.array
-    m2: list[int]
-    nlv: list[int]
+    use_r: list[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    kill_r: list[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    gen_r: list[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    in_r: list[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    out_r: list[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    use_w: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    kill_w: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    gen_w: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    in_w: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    out_w: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    zero_blk: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    has_phi: bytearray = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    phidef_r: list[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    phidef_w: list[array.array | None] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    phiarg_r: dict[int, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    phiarg_w: dict[int, array.array] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    stamp: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    seen1: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    seen2: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    f_w: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    over_state: bytearray = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    over_stamp: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    m2: list[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    nlv: list[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     rglob: int = dc.field() | dc.field_options(unboxed=False)
     freg: int = dc.field() | dc.field_options(unboxed=False)
     nblk: int = dc.field() | dc.field_options(unboxed='i32')

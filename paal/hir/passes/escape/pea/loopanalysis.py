@@ -39,12 +39,18 @@ if ta.TYPE_CHECKING:
 
 @dc.dataclass(slots=True)
 class _HeaderPhis:
-    state: VirtualState
-    field_phis: dict[VId, dict[FieldKey, tuple[SyntheticPhi, FieldSlot]]]
-    local_phis: dict[int, tuple[VId, dict[FieldKey, tuple[SyntheticPhi, FieldSlot | None]]]]
-    live_phis: dict[int, SyntheticPhi]
-    phi_phis: dict[Phi, tuple[VId, dict[FieldKey, tuple[SyntheticPhi, FieldSlot]]]]
-    opt_phis: dict[Phi, VId]
+    state: VirtualState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    field_phis: dict[VId, dict[FieldKey, tuple[SyntheticPhi, FieldSlot]]] = (
+        dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    )
+    local_phis: dict[int, tuple[VId, dict[FieldKey, tuple[SyntheticPhi, FieldSlot | None]]]] = (
+        dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    )
+    live_phis: dict[int, SyntheticPhi] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    phi_phis: dict[Phi, tuple[VId, dict[FieldKey, tuple[SyntheticPhi, FieldSlot]]]] = (
+        dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    )
+    opt_phis: dict[Phi, VId] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 ##

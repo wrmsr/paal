@@ -103,9 +103,10 @@ def may_be_null(v: Value, st: State | None = None, _seen: set[Phi] | None = None
 
 @dc.dataclass(slots=True)
 class Entry:
-    value: Value
+    value: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     owned: bool = False
-    local: int | None = None  # a borrow of this pending local (`value` is its machine number)
+    # a borrow of this pending local (`value` is its machine number)
+    local: int | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
 
 
 class TypeFact(ta.NamedTuple):
@@ -115,19 +116,22 @@ class TypeFact(ta.NamedTuple):
 
 @dc.dataclass(slots=True)
 class State:
-    stack: list[Entry]
-    locals: list[Local]
-    ints: dict[Value, Value]    # an object -> its value as a machine int, where that is known here
-    floats: dict[Value, Value]  # ... as a double
+    stack: list[Entry] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    locals: list[Local] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    # an object -> its value as a machine int, where that is known here
+    ints: dict[Value, Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    floats: dict[Value, Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)  # ... as a double
     # an object -> the type a guard has found it to be an instance of, and the version it found the type at: good
     # until Python runs (which may change the type) - except for IMMUTABLE_TYPES, which never change
-    types: dict[Value, TypeFact] = dc.field(default_factory=dict)
+    types: dict[Value, TypeFact] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
     # a pending local -> the flag that says whether its number is its value now (FrameState.live), where that is not
     # simply so
-    live: dict[int, Value] = dc.field(default_factory=dict)
+    live: dict[int, Value] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
     # a polymorphic Phi(Const(fn1), ...) -> ((fn1, owner, TypeFact1), ...): cleared whenever Python runs so
     # polymorphic CALL dispatch can restore the exact receiver TypeFact inside each specialized arm
-    poly_types: dict[Value, tuple[tuple[object, Value, TypeFact], ...]] = dc.field(default_factory=dict)
+    poly_types: dict[Value, tuple[tuple[object, Value, TypeFact], ...]] = (
+        dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    )
     # Bitmask of local indices cached before Python ran: emit GuardNoFrameObject lazily only when a stale cached local
     # is read, relied on by a droppable store, or carried into a multi-predecessor join (freshly stored locals clear
     # their bit so back-to-back calls and chains don't spuriously emit frame guards).
@@ -188,14 +192,23 @@ class Inline:
     it returns: such a body reads, computes and returns (anything else and it is not spliced).
     """
 
-    call_state: FrameState  # the frame at the call (with what the callers of a nested splice hold)
+    # the frame at the call (with what the callers of a nested splice hold)
+    call_state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     nparams: int
     depth: int
     func: types.FunctionType | None  # the function whose body it is (None for unescaped local MAKE_FUNCTION splice)
-    local_cells: tuple[Value, ...] | None = None  # enclosing frame's cell Values for a local closure splice
-    owned_locals: set[int] = dc.field(default_factory=set)  # the body's locals holding a reference of their own
-    maybe_unbound: set[int] = dc.field(default_factory=set)  # owned_locals whose SSA value may be Null() at runtime
-    deferred: list[Value] = dc.field(default_factory=list)  # references the body has done with: given up after it
+    local_cells: tuple[Value, ...] | None = (
+        dc.field(default=None) | dc.field_options(repr_fn='short')
+    )  # enclosing frame's cell Values for a local closure splice
+    owned_locals: set[int] = (
+        dc.field(default_factory=set) | dc.field_options(repr_fn='short')
+    )  # the body's locals holding a reference of their own
+    maybe_unbound: set[int] = (
+        dc.field(default_factory=set) | dc.field_options(repr_fn='short')
+    )  # owned_locals whose SSA value may be Null() at runtime
+    deferred: list[Value] = (
+        dc.field(default_factory=list) | dc.field_options(repr_fn='short')
+    )  # references the body has done with: given up after it
     in_loop: bool = False  # inside a loop: release overwritten/popped refs in place instead of deferring
     # Where the body can say how far it has got (docs/79): the block of the caller's the code goes on at once the
     # call's result has been had another way. A frame
@@ -203,7 +216,7 @@ class Inline:
     # cannot go on - a guard missed, an instruction with no typed form - goes on in the interpreter *in the
     # callee*: what the body did before is not done again, so it may do what can be seen. Without (a body inside
     # a body): the way out is the call made again, and the body must be one that can be: it reads, computes, returns.
-    resumed: ta.Any = None  # (graphs.Block)
+    resumed: ta.Any = dc.field(default=None) | dc.field_options(repr_fn='short')  # (graphs.Block)
     # the body has done something that can be seen - a store or a call-out - on the way it is being lifted along:
     # from here the call cannot be made again, and a way out is the interpreter's, from the callee's frame
     done: bool = False
@@ -220,9 +233,9 @@ class Inline:
     counting: bool = False  # engine is currently measuring this splice's way-out rate (counted_sites)
     # enclosing spliced body's CalleeFrame snapshot at this nested call site (depth > 1), with its operand stack
     # truncated below this call's window
-    parent_frame: CalleeFrame | None = None
+    parent_frame: CalleeFrame | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     # newly allocated instance for a constructor splice (returned instead of `__init__`'s None)
-    ctor_inst: Value | None = None
+    ctor_inst: Value | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 
 _CMETHOD_TYPE: type = type(re.compile('').match)

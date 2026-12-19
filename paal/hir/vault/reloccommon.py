@@ -111,16 +111,21 @@ class UncacheableError(Exception):
 
 @dc.dataclass(slots=True)
 class _Analysis:
-    sym: RefSymbolizer
-    addr_map: dict[int, PatchSlot]
-    validations: list[ValidationRecord]
-    records: list[RecordSpec]
-    record_by_op: dict[int, int]  # id(CallRecord) -> record_index
-    op_version_slots: dict[int, dict[int, PatchSlot]]  # id(Op) -> {version_int: PatchSlot}
-    op_extra_imms: set[int]  # user-code ConstInt / IntBinary large immediates proven safe
-    pin_refs: list[ObjRef]
-    watch_dicts_refs: tuple[ObjRef, ObjRef] | None
-    obj_by_id: dict[int, object]
+    sym: RefSymbolizer = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    addr_map: dict[int, PatchSlot] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    validations: list[ValidationRecord] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    records: list[RecordSpec] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    # id(CallRecord) -> record_index
+    record_by_op: dict[int, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    op_version_slots: dict[int, dict[int, PatchSlot]] = (
+        dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    )  # id(Op) -> {version_int: PatchSlot}
+    op_extra_imms: set[int] = (
+        dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    )  # user-code ConstInt / IntBinary large immediates proven safe
+    pin_refs: list[ObjRef] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    watch_dicts_refs: tuple[ObjRef, ObjRef] | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
+    obj_by_id: dict[int, object] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 ##

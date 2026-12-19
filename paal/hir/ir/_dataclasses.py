@@ -25,29 +25,29 @@ def _register(**kwargs):
 ##
 
 
-IMPLEMENTATION_KEY = '5363e76b6d2b4a063620d51576d343c0c23bacdff0a92af006598bf2a00bfc22'
+IMPLEMENTATION_KEY = '3c353bb132fd208b512f651cc4977cd6e4e460dc00e4caf6dc1da471b91527d9'
 
 
 @_register(
-    installer_sha1='7942217516ae7abadef18afb0f2dd313e28e9ce2',
+    installer_sha1='3b2fbf85ca21534d148e8e6a2161812b798ced51',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, 'auto', False, False, Fal"
             "se, False, False), ((('number', True, True, None, True, True, 'i32', False, None), 'instance', 'missing', "
             "False), (('note', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('phis',"
-            " True, True, None, True, True, None, False, None), 'instance', 'factory', False), (('ops', True, True, Non"
-            "e, True, True, None, False, None), 'instance', 'factory', False), (('term', True, True, None, True, True, "
-            "None, False, None), 'instance', 'value', False), (('preds', True, True, None, True, True, None, False, Non"
-            "e), 'instance', 'factory', False), (('loop', True, True, None, True, True, None, False, None), 'instance',"
-            " 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,),"
-            " (False,), (None,)))"
+            " True, True, None, True, True, None, False, None), 'instance', 'factory', 'short'), (('ops', True, True, N"
+            "one, True, True, None, False, None), 'instance', 'factory', 'short'), (('term', True, True, None, True, Tr"
+            "ue, None, False, None), 'instance', 'value', 'short'), (('preds', True, True, None, True, True, None, Fals"
+            "e, None), 'instance', 'factory', 'short'), (('loop', True, True, None, True, True, None, False, None), 'in"
+            "stance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), ("
+            "False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.graphs', 'Block'),
     ),
 )
-def _process_dataclass__7942217516ae7abadef18afb0f2dd313e28e9ce2():
+def _process_dataclass__3b2fbf85ca21534d148e8e6a2161812b798ced51():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -63,6 +63,7 @@ def _process_dataclass__7942217516ae7abadef18afb0f2dd313e28e9ce2():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -103,15 +104,21 @@ def _process_dataclass__7942217516ae7abadef18afb0f2dd313e28e9ce2():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"number={self.number!r}")
+            parts.append(f"note={self.note!r}")
+            if (s := __dc_gen__short_repr__(self.phis)) is not None:
+                parts.append(f"phis={s}")
+            if (s := __dc_gen__short_repr__(self.ops)) is not None:
+                parts.append(f"ops={s}")
+            if (s := __dc_gen__short_repr__(self.term)) is not None:
+                parts.append(f"term={s}")
+            if (s := __dc_gen__short_repr__(self.preds)) is not None:
+                parts.append(f"preds={s}")
+            parts.append(f"loop={self.loop!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"number={self.number!r}, "
-                f"note={self.note!r}, "
-                f"phis={self.phis!r}, "
-                f"ops={self.ops!r}, "
-                f"term={self.term!r}, "
-                f"preds={self.preds!r}, "
-                f"loop={self.loop!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -121,21 +128,21 @@ def _process_dataclass__7942217516ae7abadef18afb0f2dd313e28e9ce2():
 
 
 @_register(
-    installer_sha1='987515721e2e09f288517234a2bcaee2c409466a',
+    installer_sha1='7a6d16095968d5dc2fb0d137c59f45731cd2ca45',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
-            ", False, False), ((('cond', True, True, None, True, True, None, False, None), 'instance', 'missing', False"
-            "), (('then', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('orelse', "
-            "True, True, None, True, True, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ("
-            "'none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('cond', True, True, None, True, True, None, False, None), 'instance', 'missing', 'shor"
+            "t'), (('then', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('orels"
+            "e', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short')), False), ((False,),"
+            " (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.graphs', 'Branch'),
     ),
 )
-def _process_dataclass__987515721e2e09f288517234a2bcaee2c409466a():
+def _process_dataclass__7a6d16095968d5dc2fb0d137c59f45731cd2ca45():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -144,6 +151,7 @@ def _process_dataclass__987515721e2e09f288517234a2bcaee2c409466a():
     ):
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -172,11 +180,16 @@ def _process_dataclass__987515721e2e09f288517234a2bcaee2c409466a():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.cond)) is not None:
+                parts.append(f"cond={s}")
+            if (s := __dc_gen__short_repr__(self.then)) is not None:
+                parts.append(f"then={s}")
+            if (s := __dc_gen__short_repr__(self.orelse)) is not None:
+                parts.append(f"orelse={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"cond={self.cond!r}, "
-                f"then={self.then!r}, "
-                f"orelse={self.orelse!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -186,23 +199,23 @@ def _process_dataclass__987515721e2e09f288517234a2bcaee2c409466a():
 
 
 @_register(
-    installer_sha1='db44ddd706c596f6697aa8ac7060c76809533681',
+    installer_sha1='f33fec1cbae16fe9cfd680d58a35ea6e54bacbee',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, True, False, False, False"
-            ", False, False), ((('start', True, True, None, True, True, None, False, None), 'instance', 'missing', Fals"
-            "e), (('start_offset', True, True, None, True, True, 'i32', False, None), 'instance', 'missing', False), (("
-            "'resumes', True, True, None, True, True, None, False, None), 'instance', 'factory', False), (('handlers', "
-            "True, True, None, True, True, None, False, None), 'instance', 'factory', False), (('landings', True, True,"
-            " None, True, True, None, False, None), 'instance', 'factory', False)), False), ((False,), (), ('none',), ("
-            "False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('start', True, True, None, True, True, None, False, None), 'instance', 'missing', 'sho"
+            "rt'), (('start_offset', True, True, None, True, True, 'i32', False, None), 'instance', 'missing', False), "
+            "(('resumes', True, True, None, True, True, None, False, None), 'instance', 'factory', 'short'), (('handler"
+            "s', True, True, None, True, True, None, False, None), 'instance', 'factory', 'short'), (('landings', True,"
+            " True, None, True, True, None, False, None), 'instance', 'factory', 'short')), False), ((False,), (), ('no"
+            "ne',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.graphs', 'Dispatch'),
     ),
 )
-def _process_dataclass__db44ddd706c596f6697aa8ac7060c76809533681():
+def _process_dataclass__f33fec1cbae16fe9cfd680d58a35ea6e54bacbee():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -215,6 +228,7 @@ def _process_dataclass__db44ddd706c596f6697aa8ac7060c76809533681():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -249,13 +263,19 @@ def _process_dataclass__db44ddd706c596f6697aa8ac7060c76809533681():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.start)) is not None:
+                parts.append(f"start={s}")
+            parts.append(f"start_offset={self.start_offset!r}")
+            if (s := __dc_gen__short_repr__(self.resumes)) is not None:
+                parts.append(f"resumes={s}")
+            if (s := __dc_gen__short_repr__(self.handlers)) is not None:
+                parts.append(f"handlers={s}")
+            if (s := __dc_gen__short_repr__(self.landings)) is not None:
+                parts.append(f"landings={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"start={self.start!r}, "
-                f"start_offset={self.start_offset!r}, "
-                f"resumes={self.resumes!r}, "
-                f"handlers={self.handlers!r}, "
-                f"landings={self.landings!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -265,25 +285,25 @@ def _process_dataclass__db44ddd706c596f6697aa8ac7060c76809533681():
 
 
 @_register(
-    installer_sha1='b0da20fe3116c2ab354f01c24e0ac9dd8f510ba6',
+    installer_sha1='61cc0b09a803dd026b1f66d33af99ad24782af8d',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
-            ", False, False), ((('instr', True, True, None, True, True, None, False, None), 'instance', 'missing', Fals"
-            "e), (('state', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('exhaust"
-            "ed', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('body', True, True"
-            ", None, True, True, None, False, None), 'instance', 'missing', False), (('exhausted_at', True, True, None,"
-            " True, True, None, False, None), 'instance', 'missing', False), (('body_at', True, True, None, True, True,"
-            " None, False, None), 'instance', 'missing', False), (('kind', True, True, None, True, True, None, False, N"
-            "one), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, Fals"
-            "e), (), (False,), (False,), (None,)))"
+            ", False, False), ((('instr', True, True, None, True, True, None, False, None), 'instance', 'missing', 'sho"
+            "rt'), (('state', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('exh"
+            "austed', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('body', True"
+            ", True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('exhausted_at', True, Tru"
+            "e, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('body_at', True, True, None, T"
+            "rue, True, None, False, None), 'instance', 'missing', 'short'), (('kind', True, True, None, True, True, No"
+            "ne, False, None), 'instance', 'value', 'or_none')), False), ((False,), (), ('none',), (False, False), ((),"
+            " (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.graphs', 'ForIter'),
     ),
 )
-def _process_dataclass__b0da20fe3116c2ab354f01c24e0ac9dd8f510ba6():
+def _process_dataclass__61cc0b09a803dd026b1f66d33af99ad24782af8d():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -293,6 +313,7 @@ def _process_dataclass__b0da20fe3116c2ab354f01c24e0ac9dd8f510ba6():
         __dc_gen__init__default__kind__ = __dc_gen__spec__.fields[6].default
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -333,15 +354,24 @@ def _process_dataclass__b0da20fe3116c2ab354f01c24e0ac9dd8f510ba6():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.exhausted)) is not None:
+                parts.append(f"exhausted={s}")
+            if (s := __dc_gen__short_repr__(self.body)) is not None:
+                parts.append(f"body={s}")
+            if (s := __dc_gen__short_repr__(self.exhausted_at)) is not None:
+                parts.append(f"exhausted_at={s}")
+            if (s := __dc_gen__short_repr__(self.body_at)) is not None:
+                parts.append(f"body_at={s}")
+            if (v := self.kind) is not None:
+                parts.append(f"kind={v!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"instr={self.instr!r}, "
-                f"state={self.state!r}, "
-                f"exhausted={self.exhausted!r}, "
-                f"body={self.body!r}, "
-                f"exhausted_at={self.exhausted_at!r}, "
-                f"body_at={self.body_at!r}, "
-                f"kind={self.kind!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -351,32 +381,32 @@ def _process_dataclass__b0da20fe3116c2ab354f01c24e0ac9dd8f510ba6():
 
 
 @_register(
-    installer_sha1='cbae408ca323b93d7a802c5b287ecf958e7e1df7',
+    installer_sha1='3252fed50656a565a9a9f5bbf15a41e9332accba',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('decoded', True, True, None, True, True, None, False, None), 'instance', 'missing', F"
-            "alse), (('nlocalsplus', True, True, None, True, True, None, False, None), 'instance', 'missing', False), ("
-            "('entry', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('argcount', T"
-            "rue, True, None, True, True, None, False, None), 'instance', 'value', False), (('blocks', True, True, None"
-            ", True, True, None, False, None), 'instance', 'factory', False), (('next_value', True, True, None, True, T"
-            "rue, None, False, None), 'instance', 'value', False), (('pins', True, True, None, True, True, None, False,"
-            " None), 'instance', 'factory', False), (('synth_tuples', True, True, None, True, True, None, False, None),"
-            " 'instance', 'factory', False), (('observed', True, True, None, True, True, None, False, None), 'instance'"
-            ", 'value', False), (('despecialized', True, True, None, True, True, None, False, None), 'instance', 'value"
-            "', False), (('never_called', True, True, None, True, True, None, False, None), 'instance', 'value', False)"
-            ", (('held_back', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('spliced"
-            "', True, True, None, True, True, None, False, None), 'instance', 'factory', False), (('_all_blocks', True,"
-            " False, None, False, True, None, False, None), 'instance', 'factory', False), (('_all_phis', True, False, "
-            "None, False, True, None, False, None), 'instance', 'factory', False)), False), ((False,), (), ('none',), ("
-            "False, True), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('decoded', True, True, None, True, True, None, False, None), 'instance', 'missing', '"
+            "short'), (('nlocalsplus', True, True, None, True, True, None, False, None), 'instance', 'missing', False),"
+            " (('entry', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('argcount"
+            "', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('blocks', True, True, "
+            "None, True, True, None, False, None), 'instance', 'factory', 'short'), (('next_value', True, True, None, T"
+            "rue, True, None, False, None), 'instance', 'value', False), (('pins', True, True, None, True, True, None, "
+            "False, None), 'instance', 'factory', 'short'), (('synth_tuples', True, True, None, True, True, None, False"
+            ", None), 'instance', 'factory', 'short'), (('observed', True, True, None, True, True, None, False, None), "
+            "'instance', 'value', False), (('despecialized', True, True, None, True, True, None, False, None), 'instanc"
+            "e', 'value', 'short'), (('never_called', True, True, None, True, True, None, False, None), 'instance', 'va"
+            "lue', 'short'), (('held_back', True, True, None, True, True, None, False, None), 'instance', 'value', Fals"
+            "e), (('spliced', True, True, None, True, True, None, False, None), 'instance', 'factory', 'short'), (('_al"
+            "l_blocks', True, False, None, False, True, None, False, None), 'instance', 'factory', False), (('_all_phis"
+            "', True, False, None, False, True, None, False, None), 'instance', 'factory', False)), False), ((False,), "
+            "(), ('none',), (False, True), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.graphs', 'Graph'),
     ),
 )
-def _process_dataclass__cbae408ca323b93d7a802c5b287ecf958e7e1df7():
+def _process_dataclass__3252fed50656a565a9a9f5bbf15a41e9332accba():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -398,6 +428,7 @@ def _process_dataclass__cbae408ca323b93d7a802c5b287ecf958e7e1df7():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -463,21 +494,31 @@ def _process_dataclass__cbae408ca323b93d7a802c5b287ecf958e7e1df7():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.decoded)) is not None:
+                parts.append(f"decoded={s}")
+            parts.append(f"nlocalsplus={self.nlocalsplus!r}")
+            if (s := __dc_gen__short_repr__(self.entry)) is not None:
+                parts.append(f"entry={s}")
+            parts.append(f"argcount={self.argcount!r}")
+            if (s := __dc_gen__short_repr__(self.blocks)) is not None:
+                parts.append(f"blocks={s}")
+            parts.append(f"next_value={self.next_value!r}")
+            if (s := __dc_gen__short_repr__(self.pins)) is not None:
+                parts.append(f"pins={s}")
+            if (s := __dc_gen__short_repr__(self.synth_tuples)) is not None:
+                parts.append(f"synth_tuples={s}")
+            parts.append(f"observed={self.observed!r}")
+            if (s := __dc_gen__short_repr__(self.despecialized)) is not None:
+                parts.append(f"despecialized={s}")
+            if (s := __dc_gen__short_repr__(self.never_called)) is not None:
+                parts.append(f"never_called={s}")
+            parts.append(f"held_back={self.held_back!r}")
+            if (s := __dc_gen__short_repr__(self.spliced)) is not None:
+                parts.append(f"spliced={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"decoded={self.decoded!r}, "
-                f"nlocalsplus={self.nlocalsplus!r}, "
-                f"entry={self.entry!r}, "
-                f"argcount={self.argcount!r}, "
-                f"blocks={self.blocks!r}, "
-                f"next_value={self.next_value!r}, "
-                f"pins={self.pins!r}, "
-                f"synth_tuples={self.synth_tuples!r}, "
-                f"observed={self.observed!r}, "
-                f"despecialized={self.despecialized!r}, "
-                f"never_called={self.never_called!r}, "
-                f"held_back={self.held_back!r}, "
-                f"spliced={self.spliced!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -487,20 +528,20 @@ def _process_dataclass__cbae408ca323b93d7a802c5b287ecf958e7e1df7():
 
 
 @_register(
-    installer_sha1='d28fca244496f1df04bdaae19d73890dd065b528',
+    installer_sha1='772b239a63d6741aa0616f5d49b5e474982b9624',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
-            ", False, False), ((('target', True, True, None, True, True, None, False, None), 'instance', 'missing', Fal"
-            "se),), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), ("
-            "None,)))"
+            ", False, False), ((('target', True, True, None, True, True, None, False, None), 'instance', 'missing', 'sh"
+            "ort'),), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,),"
+            " (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.graphs', 'Jump'),
     ),
 )
-def _process_dataclass__d28fca244496f1df04bdaae19d73890dd065b528():
+def _process_dataclass__772b239a63d6741aa0616f5d49b5e474982b9624():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -509,6 +550,7 @@ def _process_dataclass__d28fca244496f1df04bdaae19d73890dd065b528():
     ):
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -531,9 +573,12 @@ def _process_dataclass__d28fca244496f1df04bdaae19d73890dd065b528():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.target)) is not None:
+                parts.append(f"target={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"target={self.target!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -543,20 +588,20 @@ def _process_dataclass__d28fca244496f1df04bdaae19d73890dd065b528():
 
 
 @_register(
-    installer_sha1='0b8d95f4a9830badee21d01babd807eecd01d6b5',
+    installer_sha1='602d93ee1e3f51cf9ce5fdac30a59b7a708c5f5a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
-            ", False, False), ((('state', True, True, None, True, True, None, False, None), 'instance', 'missing', Fals"
-            "e),), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (N"
-            "one,)))"
+            ", False, False), ((('state', True, True, None, True, True, None, False, None), 'instance', 'missing', 'sho"
+            "rt'),), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), "
+            "(None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.graphs', 'Leave'),
     ),
 )
-def _process_dataclass__0b8d95f4a9830badee21d01babd807eecd01d6b5():
+def _process_dataclass__602d93ee1e3f51cf9ce5fdac30a59b7a708c5f5a():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -565,6 +610,7 @@ def _process_dataclass__0b8d95f4a9830badee21d01babd807eecd01d6b5():
     ):
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -587,9 +633,12 @@ def _process_dataclass__0b8d95f4a9830badee21d01babd807eecd01d6b5():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"state={self.state!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -599,13 +648,13 @@ def _process_dataclass__0b8d95f4a9830badee21d01babd807eecd01d6b5():
 
 
 @_register(
-    installer_sha1='fff309640faae755f35f48467396708b65a45073',
+    installer_sha1='9167ec0de2b283831a32783f9eed0ce35cb3ec96',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
-            ", False, False), ((('instr', True, True, None, True, True, None, False, None), 'instance', 'missing', Fals"
-            "e), (('state', True, True, None, True, True, None, False, None), 'instance', 'missing', False)), False), ("
-            "(False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('instr', True, True, None, True, True, None, False, None), 'instance', 'missing', 'sho"
+            "rt'), (('state', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short')), False"
+            "), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -613,7 +662,7 @@ def _process_dataclass__0b8d95f4a9830badee21d01babd807eecd01d6b5():
         ('paal.hir.ir.graphs', 'Yield'),
     ),
 )
-def _process_dataclass__fff309640faae755f35f48467396708b65a45073():
+def _process_dataclass__9167ec0de2b283831a32783f9eed0ce35cb3ec96():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -622,6 +671,7 @@ def _process_dataclass__fff309640faae755f35f48467396708b65a45073():
     ):
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -647,10 +697,14 @@ def _process_dataclass__fff309640faae755f35f48467396708b65a45073():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"instr={self.instr!r}, "
-                f"state={self.state!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -660,20 +714,20 @@ def _process_dataclass__fff309640faae755f35f48467396708b65a45073():
 
 
 @_register(
-    installer_sha1='9f59247172510fdaad15fcd97b2880e6b83358bb',
+    installer_sha1='4ab7d2a920191cb17e75824515290aadceeea1b6',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, 'auto', False, False, Fal"
-            "se, False, False), ((('value', True, True, None, True, True, None, False, None), 'instance', 'missing', Fa"
-            "lse), (('owned', True, True, None, True, True, None, False, None), 'instance', 'missing', False)), False),"
-            " ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "se, False, False), ((('value', True, True, None, True, True, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('owned', True, True, None, True, True, None, False, None), 'instance', 'missing', False)), False"
+            "), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.graphs', 'Return'),
     ),
 )
-def _process_dataclass__9f59247172510fdaad15fcd97b2880e6b83358bb():
+def _process_dataclass__4ab7d2a920191cb17e75824515290aadceeea1b6():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -682,6 +736,7 @@ def _process_dataclass__9f59247172510fdaad15fcd97b2880e6b83358bb():
     ):
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -707,10 +762,13 @@ def _process_dataclass__9f59247172510fdaad15fcd97b2880e6b83358bb():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.value)) is not None:
+                parts.append(f"value={s}")
+            parts.append(f"owned={self.owned!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"value={self.value!r}, "
-                f"owned={self.owned!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -720,22 +778,22 @@ def _process_dataclass__9f59247172510fdaad15fcd97b2880e6b83358bb():
 
 
 @_register(
-    installer_sha1='60177d7430a5b2d02d9aaaa942e71aab3c3e980a',
+    installer_sha1='1fa3f698d8bdec11b463e3e10bca3bfeb6f7f6c0',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
-            ", False, False), ((('instr', True, True, None, True, True, None, False, None), 'instance', 'missing', Fals"
-            "e), (('state', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('finishe"
-            "d', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('yielded', True, Tr"
-            "ue, None, True, True, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',)"
-            ", (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('instr', True, True, None, True, True, None, False, None), 'instance', 'missing', 'sho"
+            "rt'), (('state', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('fin"
+            "ished', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('yielded', Tr"
+            "ue, True, None, True, True, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ("
+            "'none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.graphs', 'Send'),
     ),
 )
-def _process_dataclass__60177d7430a5b2d02d9aaaa942e71aab3c3e980a():
+def _process_dataclass__1fa3f698d8bdec11b463e3e10bca3bfeb6f7f6c0():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -744,6 +802,7 @@ def _process_dataclass__60177d7430a5b2d02d9aaaa942e71aab3c3e980a():
     ):
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -775,12 +834,18 @@ def _process_dataclass__60177d7430a5b2d02d9aaaa942e71aab3c3e980a():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.finished)) is not None:
+                parts.append(f"finished={s}")
+            if (s := __dc_gen__short_repr__(self.yielded)) is not None:
+                parts.append(f"yielded={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"instr={self.instr!r}, "
-                f"state={self.state!r}, "
-                f"finished={self.finished!r}, "
-                f"yielded={self.yielded!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -835,30 +900,30 @@ def _process_dataclass__63ff663fb57933f538264fa0f14d295037d15bc2():
 
 
 @_register(
-    installer_sha1='6b8d8b8a3cde5b83f5a3dff7ba131a5e9a2ae097',
+    installer_sha1='7e6576cce1e0f8cc0c08546e3ce223c5d9b103d6',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('addr', True, True, None, True, True, None,"
-            " False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), "
-            "False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('addr', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), "
+            "(), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'AbcToken'),
     ),
 )
-def _process_dataclass__6b8d8b8a3cde5b83f5a3dff7ba131a5e9a2ae097():
+def _process_dataclass__7e6576cce1e0f8cc0c08546e3ce223c5d9b103d6():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -873,6 +938,7 @@ def _process_dataclass__6b8d8b8a3cde5b83f5a3dff7ba131a5e9a2ae097():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -910,14 +976,18 @@ def _process_dataclass__6b8d8b8a3cde5b83f5a3dff7ba131a5e9a2ae097():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"addr={self.addr!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"addr={self.addr!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -927,32 +997,32 @@ def _process_dataclass__6b8d8b8a3cde5b83f5a3dff7ba131a5e9a2ae097():
 
 
 @_register(
-    installer_sha1='6c9350b4f302afe8637b8adb4de5a3ed3b131979',
+    installer_sha1='c11b2531e2949f1c53eeebd885449c427a6c9f99',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('cls', True, True, None, True, True, None, "
-            "False, None), 'instance', 'missing', False), (('instr', True, True, None, True, True, None, False, None), "
-            "'instance', 'missing', False), (('version', True, True, None, True, True, None, False, None), 'instance', "
-            "'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), "
-            "(False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('cls', True, True, None, True, True, No"
+            "ne, False, None), 'instance', 'missing', False), (('instr', True, True, None, True, True, None, False, Non"
+            "e), 'instance', 'missing', 'short'), (('version', True, True, None, True, True, None, False, None), 'insta"
+            "nce', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (Fal"
+            "se,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'AllocInstance'),
     ),
 )
-def _process_dataclass__6c9350b4f302afe8637b8adb4de5a3ed3b131979():
+def _process_dataclass__c11b2531e2949f1c53eeebd885449c427a6c9f99():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -968,6 +1038,7 @@ def _process_dataclass__6c9350b4f302afe8637b8adb4de5a3ed3b131979():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -1011,16 +1082,21 @@ def _process_dataclass__6c9350b4f302afe8637b8adb4de5a3ed3b131979():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"cls={self.cls!r}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"version={self.version!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"cls={self.cls!r}, "
-                f"instr={self.instr!r}, "
-                f"version={self.version!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -1030,30 +1106,30 @@ def _process_dataclass__6c9350b4f302afe8637b8adb4de5a3ed3b131979():
 
 
 @_register(
-    installer_sha1='4fcda173aa070c17c5eccf1e61141ad5d1412337',
+    installer_sha1='2b2dc3c680e78e3aedd560c40d62d9396174d05c',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('val_fits', True, True, None, True, True, N"
-            "one, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), ()"
-            ", False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('val_fits', True, True, None, True, Tru"
+            "e, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), (()"
+            ", (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'ArrayAppendInt'),
     ),
 )
-def _process_dataclass__4fcda173aa070c17c5eccf1e61141ad5d1412337():
+def _process_dataclass__2b2dc3c680e78e3aedd560c40d62d9396174d05c():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1069,6 +1145,7 @@ def _process_dataclass__4fcda173aa070c17c5eccf1e61141ad5d1412337():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -1106,14 +1183,18 @@ def _process_dataclass__4fcda173aa070c17c5eccf1e61141ad5d1412337():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"val_fits={self.val_fits!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"val_fits={self.val_fits!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -1123,33 +1204,33 @@ def _process_dataclass__4fcda173aa070c17c5eccf1e61141ad5d1412337():
 
 
 @_register(
-    installer_sha1='5c590666678073dae728b6736f42521d0f8a7aa7',
+    installer_sha1='de33c95cfc2b6b3d64db5b0d52c104cfae759c74',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('typecode', True, True, None, True, True, N"
-            "one, False, None), 'instance', 'missing', False), (('fmt', True, True, None, True, True, None, False, None"
-            "), 'instance', 'value', False), (('lock_slot', True, True, None, True, True, None, False, None), 'instance"
-            "', 'value', False), (('check_type', True, True, None, True, True, None, False, None), 'instance', 'value',"
-            " False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,)"
-            ", (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('typecode', True, True, None, True, Tru"
+            "e, None, False, None), 'instance', 'missing', False), (('fmt', True, True, None, True, True, None, False, "
+            "None), 'instance', 'value', False), (('lock_slot', True, True, None, True, True, None, False, None), 'inst"
+            "ance', 'value', False), (('check_type', True, True, None, True, True, None, False, None), 'instance', 'val"
+            "ue', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (Fal"
+            "se,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'ArrayBuf'),
     ),
 )
-def _process_dataclass__5c590666678073dae728b6736f42521d0f8a7aa7():
+def _process_dataclass__de33c95cfc2b6b3d64db5b0d52c104cfae759c74():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1167,6 +1248,7 @@ def _process_dataclass__5c590666678073dae728b6736f42521d0f8a7aa7():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -1213,17 +1295,21 @@ def _process_dataclass__5c590666678073dae728b6736f42521d0f8a7aa7():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"typecode={self.typecode!r}")
+            parts.append(f"fmt={self.fmt!r}")
+            parts.append(f"lock_slot={self.lock_slot!r}")
+            parts.append(f"check_type={self.check_type!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"typecode={self.typecode!r}, "
-                f"fmt={self.fmt!r}, "
-                f"lock_slot={self.lock_slot!r}, "
-                f"check_type={self.check_type!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -1233,31 +1319,31 @@ def _process_dataclass__5c590666678073dae728b6736f42521d0f8a7aa7():
 
 
 @_register(
-    installer_sha1='b3944298789cc88f8858c8486e42183c011b2a2b',
+    installer_sha1='a88654850de2d9ec682b7ca63c587d5abd6f88ef',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('owner_classes', True, True, None, True, Tr"
-            "ue, None, False, None), 'instance', 'missing', False), (('specs', True, True, None, True, True, None, Fals"
-            "e, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), False"
-            ", False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('owner_classes', True, True, None, True"
+            ", True, None, False, None), 'instance', 'missing', False), (('specs', True, True, None, True, True, None, "
+            "False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), F"
+            "alse, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'ArrayCacheLoad'),
     ),
 )
-def _process_dataclass__b3944298789cc88f8858c8486e42183c011b2a2b():
+def _process_dataclass__a88654850de2d9ec682b7ca63c587d5abd6f88ef():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1272,6 +1358,7 @@ def _process_dataclass__b3944298789cc88f8858c8486e42183c011b2a2b():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -1312,15 +1399,19 @@ def _process_dataclass__b3944298789cc88f8858c8486e42183c011b2a2b():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"owner_classes={self.owner_classes!r}")
+            parts.append(f"specs={self.specs!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"owner_classes={self.owner_classes!r}, "
-                f"specs={self.specs!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -1330,31 +1421,31 @@ def _process_dataclass__b3944298789cc88f8858c8486e42183c011b2a2b():
 
 
 @_register(
-    installer_sha1='516b8794f98bb8ac2fd2da8cdbcfc4cc075b5add',
+    installer_sha1='8bbf3eeb53bbc4869888774ef2bb376d7ddf5669',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('lo', True, True, None, True, True, None, F"
-            "alse, None), 'instance', 'missing', False), (('count', True, True, None, True, True, None, False, None), '"
-            "instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), ("
-            "), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('lo', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'missing', False), (('count', True, True, None, True, True, None, False, None"
+            "), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False"
+            "), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'ArrayCacheSuspend'),
     ),
 )
-def _process_dataclass__516b8794f98bb8ac2fd2da8cdbcfc4cc075b5add():
+def _process_dataclass__8bbf3eeb53bbc4869888774ef2bb376d7ddf5669():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1369,6 +1460,7 @@ def _process_dataclass__516b8794f98bb8ac2fd2da8cdbcfc4cc075b5add():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -1409,15 +1501,19 @@ def _process_dataclass__516b8794f98bb8ac2fd2da8cdbcfc4cc075b5add():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"lo={self.lo!r}")
+            parts.append(f"count={self.count!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"lo={self.lo!r}, "
-                f"count={self.count!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -1427,26 +1523,26 @@ def _process_dataclass__516b8794f98bb8ac2fd2da8cdbcfc4cc075b5add():
 
 
 @_register(
-    installer_sha1='34676d251db50cd1a3e74a01aabc906ef4915cfc',
+    installer_sha1='553caad0c09357edb90627090702882f518f6fdb',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('check_type', True, True, None, True, True,"
-            " None, False, None), 'instance', 'value', False), (('cache_slot', True, True, None, True, True, None, Fals"
-            "e, None), 'instance', 'value', False), (('field_off', True, True, None, True, True, None, False, None), 'i"
-            "nstance', 'value', False), (('owner_cls', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (F"
-            "alse,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('check_type', True, True, None, True, T"
+            "rue, None, False, None), 'instance', 'value', False), (('cache_slot', True, True, None, True, True, None, "
+            "False, None), 'instance', 'value', False), (('field_off', True, True, None, True, True, None, False, None)"
+            ", 'instance', 'value', False), (('owner_cls', True, True, None, True, True, None, False, None), 'instance'"
+            ", 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,)"
+            ", (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1454,7 +1550,7 @@ def _process_dataclass__516b8794f98bb8ac2fd2da8cdbcfc4cc075b5add():
         ('paal.hir.ir.ops', 'StoreArrayDouble'),
     ),
 )
-def _process_dataclass__34676d251db50cd1a3e74a01aabc906ef4915cfc():
+def _process_dataclass__553caad0c09357edb90627090702882f518f6fdb():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1473,6 +1569,7 @@ def _process_dataclass__34676d251db50cd1a3e74a01aabc906ef4915cfc():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -1519,17 +1616,21 @@ def _process_dataclass__34676d251db50cd1a3e74a01aabc906ef4915cfc():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"check_type={self.check_type!r}")
+            parts.append(f"cache_slot={self.cache_slot!r}")
+            parts.append(f"field_off={self.field_off!r}")
+            parts.append(f"owner_cls={self.owner_cls!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"check_type={self.check_type!r}, "
-                f"cache_slot={self.cache_slot!r}, "
-                f"field_off={self.field_off!r}, "
-                f"owner_cls={self.owner_cls!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -1539,33 +1640,34 @@ def _process_dataclass__34676d251db50cd1a3e74a01aabc906ef4915cfc():
 
 
 @_register(
-    installer_sha1='5653e65d514b869a336806094c14118796249b0f',
+    installer_sha1='19ffaec779d0aaece1cf5fd6ae4762bf66b0eeba',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('fmt', True, True, None, True, True, None, "
-            "False, None), 'instance', 'value', False), (('check_type', True, True, None, True, True, None, False, None"
-            "), 'instance', 'value', False), (('cache_slot', True, True, None, True, True, None, False, None), 'instanc"
-            "e', 'value', False), (('field_off', True, True, None, True, True, None, False, None), 'instance', 'value',"
-            " False), (('owner_cls', True, True, None, True, True, None, False, None), 'instance', 'value', False)), Fa"
-            "lse), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('fmt', True, True, None, True, True, No"
+            "ne, False, None), 'instance', 'value', False), (('check_type', True, True, None, True, True, None, False, "
+            "None), 'instance', 'value', False), (('cache_slot', True, True, None, True, True, None, False, None), 'ins"
+            "tance', 'value', False), (('field_off', True, True, None, True, True, None, False, None), 'instance', 'val"
+            "ue', False), (('owner_cls', True, True, None, True, True, None, False, None), 'instance', 'value', False))"
+            ", False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,"
+            ")))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'ArrayIntItem'),
     ),
 )
-def _process_dataclass__5653e65d514b869a336806094c14118796249b0f():
+def _process_dataclass__19ffaec779d0aaece1cf5fd6ae4762bf66b0eeba():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1585,6 +1687,7 @@ def _process_dataclass__5653e65d514b869a336806094c14118796249b0f():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -1634,18 +1737,22 @@ def _process_dataclass__5653e65d514b869a336806094c14118796249b0f():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"fmt={self.fmt!r}")
+            parts.append(f"check_type={self.check_type!r}")
+            parts.append(f"cache_slot={self.cache_slot!r}")
+            parts.append(f"field_off={self.field_off!r}")
+            parts.append(f"owner_cls={self.owner_cls!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"fmt={self.fmt!r}, "
-                f"check_type={self.check_type!r}, "
-                f"cache_slot={self.cache_slot!r}, "
-                f"field_off={self.field_off!r}, "
-                f"owner_cls={self.owner_cls!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -1655,22 +1762,22 @@ def _process_dataclass__5653e65d514b869a336806094c14118796249b0f():
 
 
 @_register(
-    installer_sha1='847450a307b4abeae4cc4f9e08186939c98658bd',
+    installer_sha1='e67a0ac32f128c7a12441b775f57a2b48efc1713',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False)), False), ((False,), (), ('none',), (False, Fa"
-            "lse), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False)), False), ((False,), (), ('none',), (False"
+            ", False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1733,7 +1840,7 @@ def _process_dataclass__5653e65d514b869a336806094c14118796249b0f():
         ('paal.hir.ir.ops', 'WeakrefGet'),
     ),
 )
-def _process_dataclass__847450a307b4abeae4cc4f9e08186939c98658bd():
+def _process_dataclass__e67a0ac32f128c7a12441b775f57a2b48efc1713():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1748,6 +1855,7 @@ def _process_dataclass__847450a307b4abeae4cc4f9e08186939c98658bd():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -1782,13 +1890,17 @@ def _process_dataclass__847450a307b4abeae4cc4f9e08186939c98658bd():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -1798,30 +1910,30 @@ def _process_dataclass__847450a307b4abeae4cc4f9e08186939c98658bd():
 
 
 @_register(
-    installer_sha1='57442faaee36f8e257f90dfacb7ce08f519c5be6',
+    installer_sha1='ff52b010d7dd815281972e1e45c833385af45377',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('slot', True, True, None, True, True, None,"
-            " False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), "
-            "False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('slot', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), "
+            "(), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'ArrayUnlock'),
     ),
 )
-def _process_dataclass__57442faaee36f8e257f90dfacb7ce08f519c5be6():
+def _process_dataclass__ff52b010d7dd815281972e1e45c833385af45377():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1836,6 +1948,7 @@ def _process_dataclass__57442faaee36f8e257f90dfacb7ce08f519c5be6():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -1873,14 +1986,18 @@ def _process_dataclass__57442faaee36f8e257f90dfacb7ce08f519c5be6():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"slot={self.slot!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"slot={self.slot!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -1890,31 +2007,31 @@ def _process_dataclass__57442faaee36f8e257f90dfacb7ce08f519c5be6():
 
 
 @_register(
-    installer_sha1='44eebafe4a414a7523f11a7b6328b86418a71543',
+    installer_sha1='00ba9e98bf7f26f787304a732e719e3fe8861b68',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('deopt_on_pending', True, True, None, True, True, None, F"
-            "alse, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), Fals"
-            "e, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('deopt_on_pending', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), ()"
+            ", False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'BackEdge'),
     ),
 )
-def _process_dataclass__44eebafe4a414a7523f11a7b6328b86418a71543():
+def _process_dataclass__00ba9e98bf7f26f787304a732e719e3fe8861b68():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1930,6 +2047,7 @@ def _process_dataclass__44eebafe4a414a7523f11a7b6328b86418a71543():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -1970,15 +2088,20 @@ def _process_dataclass__44eebafe4a414a7523f11a7b6328b86418a71543():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"deopt_on_pending={self.deopt_on_pending!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"deopt_on_pending={self.deopt_on_pending!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -1988,30 +2111,30 @@ def _process_dataclass__44eebafe4a414a7523f11a7b6328b86418a71543():
 
 
 @_register(
-    installer_sha1='267250e8f92c9f44c62debfa21958e0c8de9bdee',
+    installer_sha1='8a60cc10ed878d2255e4aa3fff29e5ccb90e2771',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('right', True, True, None, True, True, None"
-            ", False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), F"
-            "alse, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('right', True, True, None, True, True, "
+            "None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), ("
+            "), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'BisectInt'),
     ),
 )
-def _process_dataclass__267250e8f92c9f44c62debfa21958e0c8de9bdee():
+def _process_dataclass__8a60cc10ed878d2255e4aa3fff29e5ccb90e2771():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -2027,6 +2150,7 @@ def _process_dataclass__267250e8f92c9f44c62debfa21958e0c8de9bdee():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -2064,14 +2188,18 @@ def _process_dataclass__267250e8f92c9f44c62debfa21958e0c8de9bdee():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"right={self.right!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"right={self.right!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -2081,23 +2209,23 @@ def _process_dataclass__267250e8f92c9f44c62debfa21958e0c8de9bdee():
 
 
 @_register(
-    installer_sha1='fe5dfe1ad054e2dc6ea7cf2f14290ee0bc8da488',
+    installer_sha1='4cfc6075156ba9360d7a8bd8410e5e4feae8a893',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('op', True, True, None, True, True, None, F"
-            "alse, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), Fa"
-            "lse, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('op', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), ()"
+            ", False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2110,7 +2238,7 @@ def _process_dataclass__267250e8f92c9f44c62debfa21958e0c8de9bdee():
         ('paal.hir.ir.ops', 'SetBinop'),
     ),
 )
-def _process_dataclass__fe5dfe1ad054e2dc6ea7cf2f14290ee0bc8da488():
+def _process_dataclass__4cfc6075156ba9360d7a8bd8410e5e4feae8a893():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -2125,6 +2253,7 @@ def _process_dataclass__fe5dfe1ad054e2dc6ea7cf2f14290ee0bc8da488():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -2162,14 +2291,18 @@ def _process_dataclass__fe5dfe1ad054e2dc6ea7cf2f14290ee0bc8da488():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"op={self.op!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"op={self.op!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -2179,23 +2312,23 @@ def _process_dataclass__fe5dfe1ad054e2dc6ea7cf2f14290ee0bc8da488():
 
 
 @_register(
-    installer_sha1='fb84d0d9206e80ca45ff01958d7528f3001709ad',
+    installer_sha1='0b59f9e7c84e22adf9fe7a07e276ea60d959b963',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('owned', True, True, None, True, True, None"
-            ", False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), F"
-            "alse, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('owned', True, True, None, True, True, "
+            "None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), ("
+            "), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2206,7 +2339,7 @@ def _process_dataclass__fe5dfe1ad054e2dc6ea7cf2f14290ee0bc8da488():
         ('paal.hir.ir.ops', 'StoreListInt'),
     ),
 )
-def _process_dataclass__fb84d0d9206e80ca45ff01958d7528f3001709ad():
+def _process_dataclass__0b59f9e7c84e22adf9fe7a07e276ea60d959b963():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -2222,6 +2355,7 @@ def _process_dataclass__fb84d0d9206e80ca45ff01958d7528f3001709ad():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -2259,14 +2393,18 @@ def _process_dataclass__fb84d0d9206e80ca45ff01958d7528f3001709ad():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"owned={self.owned!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"owned={self.owned!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -2276,23 +2414,23 @@ def _process_dataclass__fb84d0d9206e80ca45ff01958d7528f3001709ad():
 
 
 @_register(
-    installer_sha1='13072f5070bd5ca36506b48ae83e1670dc2a4cc6',
+    installer_sha1='e5eb3ed18bf58bbacfd71eaf9d0ecde8c1e15d1d',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('none_mask', True, True, None, True, True, "
-            "None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), ("
-            "), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('none_mask', True, True, None, True, Tr"
+            "ue, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), (("
+            "), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2304,7 +2442,7 @@ def _process_dataclass__fb84d0d9206e80ca45ff01958d7528f3001709ad():
         ('paal.hir.ir.ops', 'TupleSlice'),
     ),
 )
-def _process_dataclass__13072f5070bd5ca36506b48ae83e1670dc2a4cc6():
+def _process_dataclass__e5eb3ed18bf58bbacfd71eaf9d0ecde8c1e15d1d():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -2320,6 +2458,7 @@ def _process_dataclass__13072f5070bd5ca36506b48ae83e1670dc2a4cc6():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -2357,14 +2496,18 @@ def _process_dataclass__13072f5070bd5ca36506b48ae83e1670dc2a4cc6():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"none_mask={self.none_mask!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"none_mask={self.none_mask!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -2374,23 +2517,23 @@ def _process_dataclass__13072f5070bd5ca36506b48ae83e1670dc2a4cc6():
 
 
 @_register(
-    installer_sha1='5b70ac4719175305fba2954e1e0d78a139a3403b',
+    installer_sha1='9949331af694107553269fa6058604224a99507a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('negate', True, True, None, True, True, Non"
-            "e, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), "
-            "False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('negate', True, True, None, True, True,"
+            " None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), "
+            "(), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2401,7 +2544,7 @@ def _process_dataclass__13072f5070bd5ca36506b48ae83e1670dc2a4cc6():
         ('paal.hir.ir.ops', 'TupleEqual'),
     ),
 )
-def _process_dataclass__5b70ac4719175305fba2954e1e0d78a139a3403b():
+def _process_dataclass__9949331af694107553269fa6058604224a99507a():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -2417,6 +2560,7 @@ def _process_dataclass__5b70ac4719175305fba2954e1e0d78a139a3403b():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -2454,14 +2598,18 @@ def _process_dataclass__5b70ac4719175305fba2954e1e0d78a139a3403b():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"negate={self.negate!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"negate={self.negate!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -2471,31 +2619,31 @@ def _process_dataclass__5b70ac4719175305fba2954e1e0d78a139a3403b():
 
 
 @_register(
-    installer_sha1='1df76076a87fe18466bf3931212942c7826954e5',
+    installer_sha1='a2e18eba6c4752af3f35ca626035af0b41460d6e',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('big_endian', True, True, None, True, True,"
-            " None, False, None), 'instance', 'value', False), (('none_mask', True, True, None, True, True, None, False"
-            ", None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, F"
-            "alse), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('big_endian', True, True, None, True, T"
+            "rue, None, False, None), 'instance', 'value', False), (('none_mask', True, True, None, True, True, None, F"
+            "alse, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), Fals"
+            "e, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'BytesSliceToInt'),
     ),
 )
-def _process_dataclass__1df76076a87fe18466bf3931212942c7826954e5():
+def _process_dataclass__a2e18eba6c4752af3f35ca626035af0b41460d6e():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -2512,6 +2660,7 @@ def _process_dataclass__1df76076a87fe18466bf3931212942c7826954e5():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -2552,15 +2701,19 @@ def _process_dataclass__1df76076a87fe18466bf3931212942c7826954e5():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"big_endian={self.big_endian!r}")
+            parts.append(f"none_mask={self.none_mask!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"big_endian={self.big_endian!r}, "
-                f"none_mask={self.none_mask!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -2570,30 +2723,30 @@ def _process_dataclass__1df76076a87fe18466bf3931212942c7826954e5():
 
 
 @_register(
-    installer_sha1='94113bd905b3204c911dbc490369983e78406453',
+    installer_sha1='58e610f32b509368dce84f65a8bacbac63e134aa',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('big_endian', True, True, None, True, True,"
-            " None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), "
-            "(), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('big_endian', True, True, None, True, T"
+            "rue, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ("
+            "(), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'BytesToInt'),
     ),
 )
-def _process_dataclass__94113bd905b3204c911dbc490369983e78406453():
+def _process_dataclass__58e610f32b509368dce84f65a8bacbac63e134aa():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -2609,6 +2762,7 @@ def _process_dataclass__94113bd905b3204c911dbc490369983e78406453():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -2646,14 +2800,18 @@ def _process_dataclass__94113bd905b3204c911dbc490369983e78406453():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"big_endian={self.big_endian!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"big_endian={self.big_endian!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -2663,33 +2821,33 @@ def _process_dataclass__94113bd905b3204c911dbc490369983e78406453():
 
 
 @_register(
-    installer_sha1='7ce741ec6ecd497db39ad8b73dccc5461011d36a',
+    installer_sha1='ce85f3ab7ccdb35452d33188197a45855f4f6ba3',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('observed', True, True, None, True, True, None, False, No"
-            "ne), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value', Fals"
-            "e)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (No"
-            "ne,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, Fal"
+            "se, None), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instanc"
+            "e', 'value', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value'"
+            ", False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,"
+            "), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'Call'),
     ),
 )
-def _process_dataclass__7ce741ec6ecd497db39ad8b73dccc5461011d36a():
+def _process_dataclass__ce85f3ab7ccdb35452d33188197a45855f4f6ba3():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -2707,6 +2865,7 @@ def _process_dataclass__7ce741ec6ecd497db39ad8b73dccc5461011d36a():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -2753,17 +2912,22 @@ def _process_dataclass__7ce741ec6ecd497db39ad8b73dccc5461011d36a():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"observed={self.observed!r}")
+            parts.append(f"kw={self.kw!r}")
+            parts.append(f"vectorcall={self.vectorcall!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"observed={self.observed!r}, "
-                f"kw={self.kw!r}, "
-                f"vectorcall={self.vectorcall!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -2773,36 +2937,36 @@ def _process_dataclass__7ce741ec6ecd497db39ad8b73dccc5461011d36a():
 
 
 @_register(
-    installer_sha1='b41c8c1fbfe0725b8cfb2c9bb8ab04c2cec882c0',
+    installer_sha1='999fe6fbff714c3780ca51c1f4e089ddc3e677bd',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('observed', True, True, None, True, True, None, False, No"
-            "ne), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value', Fals"
-            "e), (('window_size', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('s"
-            "tate_addr', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('ctor', Tru"
-            "e, True, None, True, True, None, False, None), 'instance', 'value', False), (('unboxed_sig', True, True, N"
-            "one, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (Fals"
-            "e, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, Fal"
+            "se, None), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instanc"
+            "e', 'value', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value'"
+            ", False), (('window_size', True, True, None, True, True, None, False, None), 'instance', 'missing', False)"
+            ", (('state_addr', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('ctor"
+            "', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('unboxed_sig', True, T"
+            "rue, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',),"
+            " (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallBound'),
     ),
 )
-def _process_dataclass__b41c8c1fbfe0725b8cfb2c9bb8ab04c2cec882c0():
+def _process_dataclass__999fe6fbff714c3780ca51c1f4e089ddc3e677bd():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -2822,6 +2986,7 @@ def _process_dataclass__b41c8c1fbfe0725b8cfb2c9bb8ab04c2cec882c0():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -2880,21 +3045,26 @@ def _process_dataclass__b41c8c1fbfe0725b8cfb2c9bb8ab04c2cec882c0():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"observed={self.observed!r}")
+            parts.append(f"kw={self.kw!r}")
+            parts.append(f"vectorcall={self.vectorcall!r}")
+            parts.append(f"window_size={self.window_size!r}")
+            parts.append(f"state_addr={self.state_addr!r}")
+            parts.append(f"ctor={self.ctor!r}")
+            parts.append(f"unboxed_sig={self.unboxed_sig!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"observed={self.observed!r}, "
-                f"kw={self.kw!r}, "
-                f"vectorcall={self.vectorcall!r}, "
-                f"window_size={self.window_size!r}, "
-                f"state_addr={self.state_addr!r}, "
-                f"ctor={self.ctor!r}, "
-                f"unboxed_sig={self.unboxed_sig!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -2904,35 +3074,35 @@ def _process_dataclass__b41c8c1fbfe0725b8cfb2c9bb8ab04c2cec882c0():
 
 
 @_register(
-    installer_sha1='d9aee319ed26f280910bbbe47abfe420a20faa72',
+    installer_sha1='14935b0e07dba4a72db2433206dbc01530ad094a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('observed', True, True, None, True, True, None, False, No"
-            "ne), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value', Fals"
-            "e), (('kind', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('func_add"
-            "r', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('sure', True, True,"
-            " None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (Fa"
-            "lse, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, Fal"
+            "se, None), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instanc"
+            "e', 'value', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value'"
+            ", False), (('kind', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('fu"
+            "nc_addr', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('sure', True,"
+            " True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',"
+            "), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallBuiltin'),
     ),
 )
-def _process_dataclass__d9aee319ed26f280910bbbe47abfe420a20faa72():
+def _process_dataclass__14935b0e07dba4a72db2433206dbc01530ad094a():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -2951,6 +3121,7 @@ def _process_dataclass__d9aee319ed26f280910bbbe47abfe420a20faa72():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -3006,20 +3177,25 @@ def _process_dataclass__d9aee319ed26f280910bbbe47abfe420a20faa72():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"observed={self.observed!r}")
+            parts.append(f"kw={self.kw!r}")
+            parts.append(f"vectorcall={self.vectorcall!r}")
+            parts.append(f"kind={self.kind!r}")
+            parts.append(f"func_addr={self.func_addr!r}")
+            parts.append(f"sure={self.sure!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"observed={self.observed!r}, "
-                f"kw={self.kw!r}, "
-                f"vectorcall={self.vectorcall!r}, "
-                f"kind={self.kind!r}, "
-                f"func_addr={self.func_addr!r}, "
-                f"sure={self.sure!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -3029,40 +3205,40 @@ def _process_dataclass__d9aee319ed26f280910bbbe47abfe420a20faa72():
 
 
 @_register(
-    installer_sha1='d5802a3f2c76c2be45e34211ddbc4685f10455b2',
+    installer_sha1='5838199396d151aff58356680b84765eae48b5b9',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('observed', True, True, None, True, True, None, False, No"
-            "ne), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value', Fals"
-            "e), (('method', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('target"
-            "', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('pure', True, True, No"
-            "ne, True, True, None, False, None), 'instance', 'value', False), (('mutates', True, True, None, True, True"
-            ", None, False, None), 'instance', 'value', False), (('ll_helper', True, True, None, True, True, None, Fals"
-            "e, None), 'instance', 'value', False), (('arg_guards', True, True, None, True, True, None, False, None), '"
-            "instance', 'value', False), (('bound_descr', True, True, None, True, True, None, False, None), 'instance',"
-            " 'value', False), (('bound_ml', True, True, None, True, True, None, False, None), 'instance', 'value', Fal"
-            "se)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (N"
-            "one,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, Fal"
+            "se, None), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instanc"
+            "e', 'value', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value'"
+            ", False), (('method', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('"
+            "target', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('pure', True, Tr"
+            "ue, None, True, True, None, False, None), 'instance', 'value', False), (('mutates', True, True, None, True"
+            ", True, None, False, None), 'instance', 'value', False), (('ll_helper', True, True, None, True, True, None"
+            ", False, None), 'instance', 'value', 'or_none'), (('arg_guards', True, True, None, True, True, None, False"
+            ", None), 'instance', 'value', False), (('bound_descr', True, True, None, True, True, None, False, None), '"
+            "instance', 'value', 'short'), (('bound_ml', True, True, None, True, True, None, False, None), 'instance', "
+            "'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), "
+            "(False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallC'),
     ),
 )
-def _process_dataclass__d5802a3f2c76c2be45e34211ddbc4685f10455b2():
+def _process_dataclass__5838199396d151aff58356680b84765eae48b5b9():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3087,6 +3263,7 @@ def _process_dataclass__d5802a3f2c76c2be45e34211ddbc4685f10455b2():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -3157,25 +3334,32 @@ def _process_dataclass__d5802a3f2c76c2be45e34211ddbc4685f10455b2():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"observed={self.observed!r}")
+            parts.append(f"kw={self.kw!r}")
+            parts.append(f"vectorcall={self.vectorcall!r}")
+            parts.append(f"method={self.method!r}")
+            parts.append(f"target={self.target!r}")
+            parts.append(f"pure={self.pure!r}")
+            parts.append(f"mutates={self.mutates!r}")
+            if (v := self.ll_helper) is not None:
+                parts.append(f"ll_helper={v!r}")
+            parts.append(f"arg_guards={self.arg_guards!r}")
+            if (s := __dc_gen__short_repr__(self.bound_descr)) is not None:
+                parts.append(f"bound_descr={s}")
+            parts.append(f"bound_ml={self.bound_ml!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"observed={self.observed!r}, "
-                f"kw={self.kw!r}, "
-                f"vectorcall={self.vectorcall!r}, "
-                f"method={self.method!r}, "
-                f"target={self.target!r}, "
-                f"pure={self.pure!r}, "
-                f"mutates={self.mutates!r}, "
-                f"ll_helper={self.ll_helper!r}, "
-                f"arg_guards={self.arg_guards!r}, "
-                f"bound_descr={self.bound_descr!r}, "
-                f"bound_ml={self.bound_ml!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -3185,34 +3369,34 @@ def _process_dataclass__d5802a3f2c76c2be45e34211ddbc4685f10455b2():
 
 
 @_register(
-    installer_sha1='36c407446b044bc246478bf1086b0d18222a6ddd',
+    installer_sha1='af13c8b9f13ebab1c4e42ca84bb0fe0068b4aff2',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('observed', True, True, None, True, True, None, False, No"
-            "ne), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value', Fals"
-            "e), (('virtual', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('bound',"
-            " True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('"
-            "none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, Fal"
+            "se, None), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instanc"
+            "e', 'value', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value'"
+            ", False), (('virtual', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('b"
+            "ound', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), "
+            "(), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallEx'),
     ),
 )
-def _process_dataclass__36c407446b044bc246478bf1086b0d18222a6ddd():
+def _process_dataclass__af13c8b9f13ebab1c4e42ca84bb0fe0068b4aff2():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3232,6 +3416,7 @@ def _process_dataclass__36c407446b044bc246478bf1086b0d18222a6ddd():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -3284,19 +3469,24 @@ def _process_dataclass__36c407446b044bc246478bf1086b0d18222a6ddd():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"observed={self.observed!r}")
+            parts.append(f"kw={self.kw!r}")
+            parts.append(f"vectorcall={self.vectorcall!r}")
+            parts.append(f"virtual={self.virtual!r}")
+            parts.append(f"bound={self.bound!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"observed={self.observed!r}, "
-                f"kw={self.kw!r}, "
-                f"vectorcall={self.vectorcall!r}, "
-                f"virtual={self.virtual!r}, "
-                f"bound={self.bound!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -3306,33 +3496,33 @@ def _process_dataclass__36c407446b044bc246478bf1086b0d18222a6ddd():
 
 
 @_register(
-    installer_sha1='f7f6c9db39280f4c05322dc4b7734a8621df89c5',
+    installer_sha1='c97fc08b096eea925be3ebc0e282264d150668d6',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('func_addr', True, True, None, True, True, None, False, N"
-            "one), 'instance', 'missing', False), (('state_addr', True, True, None, True, True, None, False, None), 'in"
-            "stance', 'missing', False), (('observed', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (F"
-            "alse,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('func_addr', True, True, None, True, True, None, Fa"
+            "lse, None), 'instance', 'missing', False), (('state_addr', True, True, None, True, True, None, False, None"
+            "), 'instance', 'missing', False), (('observed', True, True, None, True, True, None, False, None), 'instanc"
+            "e', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False"
+            ",), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallGetter'),
     ),
 )
-def _process_dataclass__f7f6c9db39280f4c05322dc4b7734a8621df89c5():
+def _process_dataclass__c97fc08b096eea925be3ebc0e282264d150668d6():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3348,6 +3538,7 @@ def _process_dataclass__f7f6c9db39280f4c05322dc4b7734a8621df89c5():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -3394,17 +3585,22 @@ def _process_dataclass__f7f6c9db39280f4c05322dc4b7734a8621df89c5():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"func_addr={self.func_addr!r}")
+            parts.append(f"state_addr={self.state_addr!r}")
+            parts.append(f"observed={self.observed!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"func_addr={self.func_addr!r}, "
-                f"state_addr={self.state_addr!r}, "
-                f"observed={self.observed!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -3414,41 +3610,41 @@ def _process_dataclass__f7f6c9db39280f4c05322dc4b7734a8621df89c5():
 
 
 @_register(
-    installer_sha1='e7e504ee2bab95c59f9c3aef02dc9b09d84b2d89',
+    installer_sha1='9401975f52ad4ce9e8de5532586198d804edb707',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('observed', True, True, None, True, True, None, False, No"
-            "ne), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value', Fals"
-            "e), (('code_addr', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('sta"
-            "te_addr', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('exact', True"
-            ", True, None, True, True, None, False, None), 'instance', 'missing', False), (('has_self', True, True, Non"
-            "e, True, True, None, False, None), 'instance', 'value', False), (('is_function', True, True, None, True, T"
-            "rue, None, False, None), 'instance', 'value', False), (('self_known', True, True, None, True, True, None, "
-            "False, None), 'instance', 'value', False), (('is_generator', True, True, None, True, True, None, False, No"
-            "ne), 'instance', 'value', False), (('await_coro', True, True, None, True, True, None, False, None), 'insta"
-            "nce', 'value', False), (('unboxed_sig', True, True, None, True, True, None, False, None), 'instance', 'val"
-            "ue', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (Fal"
-            "se,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, Fal"
+            "se, None), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instanc"
+            "e', 'value', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value'"
+            ", False), (('code_addr', True, True, None, True, True, None, False, None), 'instance', 'missing', False), "
+            "(('state_addr', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('exact'"
+            ", True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('has_self', True, Tru"
+            "e, None, True, True, None, False, None), 'instance', 'value', False), (('is_function', True, True, None, T"
+            "rue, True, None, False, None), 'instance', 'value', False), (('self_known', True, True, None, True, True, "
+            "None, False, None), 'instance', 'value', False), (('is_generator', True, True, None, True, True, None, Fal"
+            "se, None), 'instance', 'value', False), (('await_coro', True, True, None, True, True, None, False, None), "
+            "'instance', 'value', False), (('unboxed_sig', True, True, None, True, True, None, False, None), 'instance'"
+            ", 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,)"
+            ", (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallKnown'),
     ),
 )
-def _process_dataclass__e7e504ee2bab95c59f9c3aef02dc9b09d84b2d89():
+def _process_dataclass__9401975f52ad4ce9e8de5532586198d804edb707():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3472,6 +3668,7 @@ def _process_dataclass__e7e504ee2bab95c59f9c3aef02dc9b09d84b2d89():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -3545,26 +3742,31 @@ def _process_dataclass__e7e504ee2bab95c59f9c3aef02dc9b09d84b2d89():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"observed={self.observed!r}")
+            parts.append(f"kw={self.kw!r}")
+            parts.append(f"vectorcall={self.vectorcall!r}")
+            parts.append(f"code_addr={self.code_addr!r}")
+            parts.append(f"state_addr={self.state_addr!r}")
+            parts.append(f"exact={self.exact!r}")
+            parts.append(f"has_self={self.has_self!r}")
+            parts.append(f"is_function={self.is_function!r}")
+            parts.append(f"self_known={self.self_known!r}")
+            parts.append(f"is_generator={self.is_generator!r}")
+            parts.append(f"await_coro={self.await_coro!r}")
+            parts.append(f"unboxed_sig={self.unboxed_sig!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"observed={self.observed!r}, "
-                f"kw={self.kw!r}, "
-                f"vectorcall={self.vectorcall!r}, "
-                f"code_addr={self.code_addr!r}, "
-                f"state_addr={self.state_addr!r}, "
-                f"exact={self.exact!r}, "
-                f"has_self={self.has_self!r}, "
-                f"is_function={self.is_function!r}, "
-                f"self_known={self.self_known!r}, "
-                f"is_generator={self.is_generator!r}, "
-                f"await_coro={self.await_coro!r}, "
-                f"unboxed_sig={self.unboxed_sig!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -3574,34 +3776,34 @@ def _process_dataclass__e7e504ee2bab95c59f9c3aef02dc9b09d84b2d89():
 
 
 @_register(
-    installer_sha1='65276b8227841a1a7d8d03a20607a6907fe7ed52',
+    installer_sha1='bc4b0f016705567a82c4af7c1b96c63150035b5d',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('observed', True, True, None, True, True, None, False, No"
-            "ne), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value', Fals"
-            "e), (('wrapper', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('key_c"
-            "ls', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), ()"
-            ", ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, Fal"
+            "se, None), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instanc"
+            "e', 'value', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value'"
+            ", False), (('wrapper', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), "
+            "(('key_cls', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((Fal"
+            "se,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallLruCache'),
     ),
 )
-def _process_dataclass__65276b8227841a1a7d8d03a20607a6907fe7ed52():
+def _process_dataclass__bc4b0f016705567a82c4af7c1b96c63150035b5d():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3620,6 +3822,7 @@ def _process_dataclass__65276b8227841a1a7d8d03a20607a6907fe7ed52():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -3672,19 +3875,25 @@ def _process_dataclass__65276b8227841a1a7d8d03a20607a6907fe7ed52():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"observed={self.observed!r}")
+            parts.append(f"kw={self.kw!r}")
+            parts.append(f"vectorcall={self.vectorcall!r}")
+            if (s := __dc_gen__short_repr__(self.wrapper)) is not None:
+                parts.append(f"wrapper={s}")
+            parts.append(f"key_cls={self.key_cls!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"observed={self.observed!r}, "
-                f"kw={self.kw!r}, "
-                f"vectorcall={self.vectorcall!r}, "
-                f"wrapper={self.wrapper!r}, "
-                f"key_cls={self.key_cls!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -3694,33 +3903,33 @@ def _process_dataclass__65276b8227841a1a7d8d03a20607a6907fe7ed52():
 
 
 @_register(
-    installer_sha1='61fb75e79e48c8188fcf86d89bc7cf791beebb0d',
+    installer_sha1='a7796b7a510fc85ccfe7029a0fa950ad280218e9',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('owned', True, True, None, True, True, None, False, None)"
-            ", 'instance', 'missing', False), (('window_size', True, True, None, True, True, None, False, None), 'insta"
-            "nce', 'value', False), (('observed', True, True, None, True, True, None, False, None), 'instance', 'value'"
-            ", False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,"
-            "), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('owned', True, True, None, True, True, None, False,"
+            " None), 'instance', 'missing', False), (('window_size', True, True, None, True, True, None, False, None), "
+            "'instance', 'value', False), (('observed', True, True, None, True, True, None, False, None), 'instance', '"
+            "value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), ("
+            "False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallMapCtor'),
     ),
 )
-def _process_dataclass__61fb75e79e48c8188fcf86d89bc7cf791beebb0d():
+def _process_dataclass__a7796b7a510fc85ccfe7029a0fa950ad280218e9():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3737,6 +3946,7 @@ def _process_dataclass__61fb75e79e48c8188fcf86d89bc7cf791beebb0d():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -3783,17 +3993,22 @@ def _process_dataclass__61fb75e79e48c8188fcf86d89bc7cf791beebb0d():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"owned={self.owned!r}")
+            parts.append(f"window_size={self.window_size!r}")
+            parts.append(f"observed={self.observed!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"owned={self.owned!r}, "
-                f"window_size={self.window_size!r}, "
-                f"observed={self.observed!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -3803,35 +4018,35 @@ def _process_dataclass__61fb75e79e48c8188fcf86d89bc7cf791beebb0d():
 
 
 @_register(
-    installer_sha1='b706bc4e115a1b17cfabb8b70719d6193c4b6575',
+    installer_sha1='3d91e3426be60420fb7655a8567fc9ee59e21d34',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('observed', True, True, None, True, True, None, False, No"
-            "ne), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value', Fals"
-            "e), (('ctor', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('cell', T"
-            "rue, True, None, True, True, None, False, None), 'instance', 'missing', False), (('pure', True, True, None"
-            ", True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, "
-            "False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, Fal"
+            "se, None), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instanc"
+            "e', 'value', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value'"
+            ", False), (('ctor', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('"
+            "cell', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('pure', True, Tr"
+            "ue, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), "
+            "(False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallRecord'),
     ),
 )
-def _process_dataclass__b706bc4e115a1b17cfabb8b70719d6193c4b6575():
+def _process_dataclass__3d91e3426be60420fb7655a8567fc9ee59e21d34():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3850,6 +4065,7 @@ def _process_dataclass__b706bc4e115a1b17cfabb8b70719d6193c4b6575():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -3905,20 +4121,26 @@ def _process_dataclass__b706bc4e115a1b17cfabb8b70719d6193c4b6575():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"observed={self.observed!r}")
+            parts.append(f"kw={self.kw!r}")
+            parts.append(f"vectorcall={self.vectorcall!r}")
+            if (s := __dc_gen__short_repr__(self.ctor)) is not None:
+                parts.append(f"ctor={s}")
+            parts.append(f"cell={self.cell!r}")
+            parts.append(f"pure={self.pure!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"observed={self.observed!r}, "
-                f"kw={self.kw!r}, "
-                f"vectorcall={self.vectorcall!r}, "
-                f"ctor={self.ctor!r}, "
-                f"cell={self.cell!r}, "
-                f"pure={self.pure!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -3928,23 +4150,23 @@ def _process_dataclass__b706bc4e115a1b17cfabb8b70719d6193c4b6575():
 
 
 @_register(
-    installer_sha1='8885c6970ae884f93d4e3bb17b7a44b17fdfeaf1',
+    installer_sha1='cbadb6fce025a2c97b8b5333189ea8a666d1fba9',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (),"
-            " False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('none',), (False, False), (("
+            "), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -3954,7 +4176,7 @@ def _process_dataclass__b706bc4e115a1b17cfabb8b70719d6193c4b6575():
         ('paal.hir.ir.ops', 'WeakrefNew'),
     ),
 )
-def _process_dataclass__8885c6970ae884f93d4e3bb17b7a44b17fdfeaf1():
+def _process_dataclass__cbadb6fce025a2c97b8b5333189ea8a666d1fba9():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3969,6 +4191,7 @@ def _process_dataclass__8885c6970ae884f93d4e3bb17b7a44b17fdfeaf1():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -4006,14 +4229,19 @@ def _process_dataclass__8885c6970ae884f93d4e3bb17b7a44b17fdfeaf1():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -4023,34 +4251,34 @@ def _process_dataclass__8885c6970ae884f93d4e3bb17b7a44b17fdfeaf1():
 
 
 @_register(
-    installer_sha1='307810e872493ab24f2c922977740da6b028a66b',
+    installer_sha1='7d42dcfac116b2939d754876af142dd2e7391e03',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('op', True, True, None, True, True, None, False, None), '"
-            "instance', 'missing', False), (('as_bool', True, True, None, True, True, None, False, None), 'instance', '"
-            "value', False), (('gives_up', True, True, None, True, True, None, False, None), 'instance', 'value', False"
-            "), (('observed', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('identit"
-            "y_side', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,)"
-            ", (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('op', True, True, None, True, True, None, False, No"
+            "ne), 'instance', 'missing', False), (('as_bool', True, True, None, True, True, None, False, None), 'instan"
+            "ce', 'value', False), (('gives_up', True, True, None, True, True, None, False, None), 'instance', 'value',"
+            " False), (('observed', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('i"
+            "dentity_side', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((F"
+            "alse,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'Compare'),
     ),
 )
-def _process_dataclass__307810e872493ab24f2c922977740da6b028a66b():
+def _process_dataclass__7d42dcfac116b2939d754876af142dd2e7391e03():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4069,6 +4297,7 @@ def _process_dataclass__307810e872493ab24f2c922977740da6b028a66b():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -4121,19 +4350,24 @@ def _process_dataclass__307810e872493ab24f2c922977740da6b028a66b():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"op={self.op!r}")
+            parts.append(f"as_bool={self.as_bool!r}")
+            parts.append(f"gives_up={self.gives_up!r}")
+            parts.append(f"observed={self.observed!r}")
+            parts.append(f"identity_side={self.identity_side!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"op={self.op!r}, "
-                f"as_bool={self.as_bool!r}, "
-                f"gives_up={self.gives_up!r}, "
-                f"observed={self.observed!r}, "
-                f"identity_side={self.identity_side!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -4143,32 +4377,31 @@ def _process_dataclass__307810e872493ab24f2c922977740da6b028a66b():
 
 
 @_register(
-    installer_sha1='f74fc3e62585641bb3c2f2f4c1f71987b40fcfd7',
+    installer_sha1='e9570889e224537af934c43f75d066e046c860d8',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('obj', True, True, None, True, True, None, "
-            "False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), F"
-            "alse, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('obj', True, True, None, True, True, No"
+            "ne, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('none',), (False, False), ((),"
+            " (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'Const'),
-        ('paal.hir.ir.ops', 'ConstFloat'),
         ('paal.hir.ir.ops', 'GuardIs'),
     ),
 )
-def _process_dataclass__f74fc3e62585641bb3c2f2f4c1f71987b40fcfd7():
+def _process_dataclass__e9570889e224537af934c43f75d066e046c860d8():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4183,6 +4416,7 @@ def _process_dataclass__f74fc3e62585641bb3c2f2f4c1f71987b40fcfd7():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -4220,14 +4454,19 @@ def _process_dataclass__f74fc3e62585641bb3c2f2f4c1f71987b40fcfd7():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.obj)) is not None:
+                parts.append(f"obj={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"obj={self.obj!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -4237,23 +4476,23 @@ def _process_dataclass__f74fc3e62585641bb3c2f2f4c1f71987b40fcfd7():
 
 
 @_register(
-    installer_sha1='3cdb42412438a0430600f54f8c7278a23a1cd0cd',
+    installer_sha1='389484708a67e095626ff300dddef0beb77edec7',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('value', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (),"
-            " False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('value', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((),"
+            " (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -4261,7 +4500,7 @@ def _process_dataclass__f74fc3e62585641bb3c2f2f4c1f71987b40fcfd7():
         ('paal.hir.ir.ops', 'ConstInt'),
     ),
 )
-def _process_dataclass__3cdb42412438a0430600f54f8c7278a23a1cd0cd():
+def _process_dataclass__389484708a67e095626ff300dddef0beb77edec7():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4276,6 +4515,7 @@ def _process_dataclass__3cdb42412438a0430600f54f8c7278a23a1cd0cd():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -4313,14 +4553,18 @@ def _process_dataclass__3cdb42412438a0430600f54f8c7278a23a1cd0cd():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"value={self.value!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"value={self.value!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -4330,32 +4574,129 @@ def _process_dataclass__3cdb42412438a0430600f54f8c7278a23a1cd0cd():
 
 
 @_register(
-    installer_sha1='89745fc98cb7b6ec5ff040b64f7d90f60b42b083',
+    installer_sha1='f54ff565b3700328ed54449c84e1bd4aa2d2265f',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('kind', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('negate', True, True, None, True, True, None, False, None), "
-            "'instance', 'value', False), (('key_type', True, True, None, True, True, None, False, None), 'instance', '"
-            "value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), ("
-            "False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('obj', True, True, None, True, True, No"
+            "ne, False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), ("
+            "), False, False), (), (False,), (False,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.ir.ops', 'ConstFloat'),
+    ),
+)
+def _process_dataclass__f54ff565b3700328ed54449c84e1bd4aa2d2265f():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
+
+        def __init__(
+            self,
+            *,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            obj,
+        ):
+            self.rep = rep
+            self.type = type
+            self.number = number
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
+            self.state = state
+            self.obj = obj
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'obj',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"obj={self.obj!r}")
+            return (
+                f"{self.__class__.__qualname__}("
+                f"{', '.join(parts)}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='1d1d51416e6c53c6605510fdf1de54d1bf36d406',
+    spec_keys=(
+        (
+            "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
+            ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
+            " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('kind', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'value', False), (('negate', True, True, None, True, True, None, False, Non"
+            "e), 'instance', 'value', False), (('key_type', True, True, None, True, True, None, False, None), 'instance"
+            "', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,"
+            "), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'Contains'),
     ),
 )
-def _process_dataclass__89745fc98cb7b6ec5ff040b64f7d90f60b42b083():
+def _process_dataclass__1d1d51416e6c53c6605510fdf1de54d1bf36d406():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4373,6 +4714,7 @@ def _process_dataclass__89745fc98cb7b6ec5ff040b64f7d90f60b42b083():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -4416,16 +4758,20 @@ def _process_dataclass__89745fc98cb7b6ec5ff040b64f7d90f60b42b083():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"kind={self.kind!r}")
+            parts.append(f"negate={self.negate!r}")
+            parts.append(f"key_type={self.key_type!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"kind={self.kind!r}, "
-                f"negate={self.negate!r}, "
-                f"key_type={self.key_type!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -4435,24 +4781,24 @@ def _process_dataclass__89745fc98cb7b6ec5ff040b64f7d90f60b42b083():
 
 
 @_register(
-    installer_sha1='3b88aa826cbcc0910f3efa707e2b2987c6fd333c',
+    installer_sha1='929d6be2f07d7074a3b0e365aa8370329caa64b0',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('negate', True, True, None, True, True, Non"
-            "e, False, None), 'instance', 'value', False), (('frozen', True, True, None, True, True, None, False, None)"
-            ", 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), "
-            "(), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('negate', True, True, None, True, True,"
+            " None, False, None), 'instance', 'value', False), (('frozen', True, True, None, True, True, None, False, N"
+            "one), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, Fals"
+            "e), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -4460,7 +4806,7 @@ def _process_dataclass__89745fc98cb7b6ec5ff040b64f7d90f60b42b083():
         ('paal.hir.ir.ops', 'ContainsSetInt'),
     ),
 )
-def _process_dataclass__3b88aa826cbcc0910f3efa707e2b2987c6fd333c():
+def _process_dataclass__929d6be2f07d7074a3b0e365aa8370329caa64b0():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4477,6 +4823,7 @@ def _process_dataclass__3b88aa826cbcc0910f3efa707e2b2987c6fd333c():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -4517,15 +4864,19 @@ def _process_dataclass__3b88aa826cbcc0910f3efa707e2b2987c6fd333c():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"negate={self.negate!r}")
+            parts.append(f"frozen={self.frozen!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"negate={self.negate!r}, "
-                f"frozen={self.frozen!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -4535,31 +4886,31 @@ def _process_dataclass__3b88aa826cbcc0910f3efa707e2b2987c6fd333c():
 
 
 @_register(
-    installer_sha1='d4d62755750d2cee7b59fced2ad17e45974ab501',
+    installer_sha1='5e16a2ef0a9513030ffa5726f4662a9b0c7b6562',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('count', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('base', True, True, None, True, True, None, False, None),"
-            " 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False),"
-            " (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('count', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', False), (('base', True, True, None, True, True, None, False, No"
+            "ne), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, Fal"
+            "se), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CopyFreeVars'),
     ),
 )
-def _process_dataclass__d4d62755750d2cee7b59fced2ad17e45974ab501():
+def _process_dataclass__5e16a2ef0a9513030ffa5726f4662a9b0c7b6562():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4574,6 +4925,7 @@ def _process_dataclass__d4d62755750d2cee7b59fced2ad17e45974ab501():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -4614,15 +4966,19 @@ def _process_dataclass__d4d62755750d2cee7b59fced2ad17e45974ab501():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"count={self.count!r}")
+            parts.append(f"base={self.base!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"count={self.count!r}, "
-                f"base={self.base!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -4632,35 +4988,35 @@ def _process_dataclass__d4d62755750d2cee7b59fced2ad17e45974ab501():
 
 
 @_register(
-    installer_sha1='a61a1d76442f7e0476c95b7780c70094df8db1b7',
+    installer_sha1='3f6706506513c432688e4fada14c1ac321bdaa4d',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('attr', True, True, None, True, True, None, False, None),"
-            " 'instance', 'missing', False), (('offset', True, True, None, True, True, None, False, None), 'instance', "
-            "'missing', False), (('valid_offset', True, True, None, True, True, None, False, None), 'instance', 'missin"
-            "g', False), (('landing', True, True, None, True, True, None, False, None), 'instance', 'value', False), (("
-            "'consumed', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('via_object_d"
-            "elattr', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,)"
-            ", (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('attr', True, True, None, True, True, None, False, "
+            "None), 'instance', 'missing', False), (('offset', True, True, None, True, True, None, False, None), 'insta"
+            "nce', 'missing', False), (('valid_offset', True, True, None, True, True, None, False, None), 'instance', '"
+            "missing', False), (('landing', True, True, None, True, True, None, False, None), 'instance', 'value', 'sho"
+            "rt'), (('consumed', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('via_"
+            "object_delattr', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ("
+            "(False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'DeleteField'),
     ),
 )
-def _process_dataclass__a61a1d76442f7e0476c95b7780c70094df8db1b7():
+def _process_dataclass__3f6706506513c432688e4fada14c1ac321bdaa4d():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4678,6 +5034,7 @@ def _process_dataclass__a61a1d76442f7e0476c95b7780c70094df8db1b7():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -4733,20 +5090,26 @@ def _process_dataclass__a61a1d76442f7e0476c95b7780c70094df8db1b7():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"attr={self.attr!r}")
+            parts.append(f"offset={self.offset!r}")
+            parts.append(f"valid_offset={self.valid_offset!r}")
+            if (s := __dc_gen__short_repr__(self.landing)) is not None:
+                parts.append(f"landing={s}")
+            parts.append(f"consumed={self.consumed!r}")
+            parts.append(f"via_object_delattr={self.via_object_delattr!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"attr={self.attr!r}, "
-                f"offset={self.offset!r}, "
-                f"valid_offset={self.valid_offset!r}, "
-                f"landing={self.landing!r}, "
-                f"consumed={self.consumed!r}, "
-                f"via_object_delattr={self.via_object_delattr!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -4756,31 +5119,31 @@ def _process_dataclass__a61a1d76442f7e0476c95b7780c70094df8db1b7():
 
 
 @_register(
-    installer_sha1='4696d816a0f111d12e56af38773a33ba94c793a5',
+    installer_sha1='74d32ed9a55c80542a1585f52c45da12c2d0f37c',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('key_type', True, True, None, True, True, N"
-            "one, False, None), 'instance', 'value', False), (('frozen', True, True, None, True, True, None, False, Non"
-            "e), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False)"
-            ", (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('key_type', True, True, None, True, Tru"
+            "e, None, False, None), 'instance', 'value', False), (('frozen', True, True, None, True, True, None, False,"
+            " None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, Fa"
+            "lse), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'DictGet'),
     ),
 )
-def _process_dataclass__4696d816a0f111d12e56af38773a33ba94c793a5():
+def _process_dataclass__74d32ed9a55c80542a1585f52c45da12c2d0f37c():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4797,6 +5160,7 @@ def _process_dataclass__4696d816a0f111d12e56af38773a33ba94c793a5():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -4837,15 +5201,19 @@ def _process_dataclass__4696d816a0f111d12e56af38773a33ba94c793a5():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"key_type={self.key_type!r}")
+            parts.append(f"frozen={self.frozen!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"key_type={self.key_type!r}, "
-                f"frozen={self.frozen!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -4855,32 +5223,32 @@ def _process_dataclass__4696d816a0f111d12e56af38773a33ba94c793a5():
 
 
 @_register(
-    installer_sha1='e18526ff14cce967828390f753b0baccf0a8d271',
+    installer_sha1='26bfe6149fc7a668fc1e710a42b90ddbcd95ecd4',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('landing', True, True, None, True, True, No"
-            "ne, False, None), 'instance', 'value', False), (('key_type', True, True, None, True, True, None, False, No"
-            "ne), 'instance', 'value', False), (('frozen', True, True, None, True, True, None, False, None), 'instance'"
-            ", 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,)"
-            ", (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('landing', True, True, None, True, True"
+            ", None, False, None), 'instance', 'value', 'short'), (('key_type', True, True, None, True, True, None, Fal"
+            "se, None), 'instance', 'value', False), (('frozen', True, True, None, True, True, None, False, None), 'ins"
+            "tance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (F"
+            "alse,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'DictItem'),
     ),
 )
-def _process_dataclass__e18526ff14cce967828390f753b0baccf0a8d271():
+def _process_dataclass__26bfe6149fc7a668fc1e710a42b90ddbcd95ecd4():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4898,6 +5266,7 @@ def _process_dataclass__e18526ff14cce967828390f753b0baccf0a8d271():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -4941,16 +5310,21 @@ def _process_dataclass__e18526ff14cce967828390f753b0baccf0a8d271():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.landing)) is not None:
+                parts.append(f"landing={s}")
+            parts.append(f"key_type={self.key_type!r}")
+            parts.append(f"frozen={self.frozen!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"landing={self.landing!r}, "
-                f"key_type={self.key_type!r}, "
-                f"frozen={self.frozen!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -4960,33 +5334,33 @@ def _process_dataclass__e18526ff14cce967828390f753b0baccf0a8d271():
 
 
 @_register(
-    installer_sha1='17a772bfdaa5c9937591c3d0dba2653f9f104c88',
+    installer_sha1='cc981e0484633020a0317d2488564266e56a6e38',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('mode', True, True, None, True, True, None,"
-            " False, None), 'instance', 'missing', False), (('frozen', True, True, None, True, True, None, False, None)"
-            ", 'instance', 'value', False), (('negate', True, True, None, True, True, None, False, None), 'instance', '"
-            "value', False), (('k0_cls', True, True, None, True, True, None, False, None), 'instance', 'value', False),"
-            " (('k1_cls', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((Fal"
-            "se,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('mode', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'missing', False), (('frozen', True, True, None, True, True, None, False, N"
+            "one), 'instance', 'value', False), (('negate', True, True, None, True, True, None, False, None), 'instance"
+            "', 'value', False), (('k0_cls', True, True, None, True, True, None, False, None), 'instance', 'value', Fal"
+            "se), (('k1_cls', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ("
+            "(False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'DictLookupTuple2'),
     ),
 )
-def _process_dataclass__17a772bfdaa5c9937591c3d0dba2653f9f104c88():
+def _process_dataclass__cc981e0484633020a0317d2488564266e56a6e38():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -5005,6 +5379,7 @@ def _process_dataclass__17a772bfdaa5c9937591c3d0dba2653f9f104c88():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -5054,18 +5429,22 @@ def _process_dataclass__17a772bfdaa5c9937591c3d0dba2653f9f104c88():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"mode={self.mode!r}")
+            parts.append(f"frozen={self.frozen!r}")
+            parts.append(f"negate={self.negate!r}")
+            parts.append(f"k0_cls={self.k0_cls!r}")
+            parts.append(f"k1_cls={self.k1_cls!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"mode={self.mode!r}, "
-                f"frozen={self.frozen!r}, "
-                f"negate={self.negate!r}, "
-                f"k0_cls={self.k0_cls!r}, "
-                f"k1_cls={self.k1_cls!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -5075,31 +5454,31 @@ def _process_dataclass__17a772bfdaa5c9937591c3d0dba2653f9f104c88():
 
 
 @_register(
-    installer_sha1='ca2a47e9294e62eec1ab995f0fdeb3cfcf41a84b',
+    installer_sha1='b3de4f2b115931f99150f195ff060ab456f61731',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('has_default', True, True, None, True, True"
-            ", None, False, None), 'instance', 'value', False), (('key_type', True, True, None, True, True, None, False"
-            ", None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, F"
-            "alse), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('has_default', True, True, None, True, "
+            "True, None, False, None), 'instance', 'value', False), (('key_type', True, True, None, True, True, None, F"
+            "alse, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), Fals"
+            "e, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'DictPop'),
     ),
 )
-def _process_dataclass__ca2a47e9294e62eec1ab995f0fdeb3cfcf41a84b():
+def _process_dataclass__b3de4f2b115931f99150f195ff060ab456f61731():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -5116,6 +5495,7 @@ def _process_dataclass__ca2a47e9294e62eec1ab995f0fdeb3cfcf41a84b():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -5156,15 +5536,19 @@ def _process_dataclass__ca2a47e9294e62eec1ab995f0fdeb3cfcf41a84b():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"has_default={self.has_default!r}")
+            parts.append(f"key_type={self.key_type!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"has_default={self.has_default!r}, "
-                f"key_type={self.key_type!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -5174,23 +5558,23 @@ def _process_dataclass__ca2a47e9294e62eec1ab995f0fdeb3cfcf41a84b():
 
 
 @_register(
-    installer_sha1='7202ec34c62bcc366ad2920cc5c912af805c93a5',
+    installer_sha1='6e949bdeee44f52cba629a5958f63d7cb17ebe88',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('cond', True, True, None, True, True, None,"
-            " False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), "
-            "False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('cond', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), "
+            "(), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -5198,7 +5582,7 @@ def _process_dataclass__ca2a47e9294e62eec1ab995f0fdeb3cfcf41a84b():
         ('paal.hir.ir.ops', 'IntCompare'),
     ),
 )
-def _process_dataclass__7202ec34c62bcc366ad2920cc5c912af805c93a5():
+def _process_dataclass__6e949bdeee44f52cba629a5958f63d7cb17ebe88():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -5213,6 +5597,7 @@ def _process_dataclass__7202ec34c62bcc366ad2920cc5c912af805c93a5():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -5250,14 +5635,18 @@ def _process_dataclass__7202ec34c62bcc366ad2920cc5c912af805c93a5():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"cond={self.cond!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"cond={self.cond!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -5267,30 +5656,30 @@ def _process_dataclass__7202ec34c62bcc366ad2920cc5c912af805c93a5():
 
 
 @_register(
-    installer_sha1='5dd58a226ec0a3d789a287fbd7a8dd47bb9d7bff',
+    installer_sha1='b4572fc1c913c5938e8250a3f863f1a510829ef7',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('kind', True, True, None, True, True, None,"
-            " False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), "
-            "False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('kind', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), "
+            "(), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'GetIter'),
     ),
 )
-def _process_dataclass__5dd58a226ec0a3d789a287fbd7a8dd47bb9d7bff():
+def _process_dataclass__b4572fc1c913c5938e8250a3f863f1a510829ef7():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -5305,6 +5694,7 @@ def _process_dataclass__5dd58a226ec0a3d789a287fbd7a8dd47bb9d7bff():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -5342,14 +5732,18 @@ def _process_dataclass__5dd58a226ec0a3d789a287fbd7a8dd47bb9d7bff():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"kind={self.kind!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"kind={self.kind!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -5359,30 +5753,30 @@ def _process_dataclass__5dd58a226ec0a3d789a287fbd7a8dd47bb9d7bff():
 
 
 @_register(
-    installer_sha1='f0a946a61228c47eff2e877013c269c19f49ab60',
+    installer_sha1='270a635a04d9b1b15dcdf835467c0bd1fce5f117',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('func', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), Fa"
-            "lse, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('func', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('none',), (False, False), ((), "
+            "(), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'GuardCFunction'),
     ),
 )
-def _process_dataclass__f0a946a61228c47eff2e877013c269c19f49ab60():
+def _process_dataclass__270a635a04d9b1b15dcdf835467c0bd1fce5f117():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -5398,6 +5792,7 @@ def _process_dataclass__f0a946a61228c47eff2e877013c269c19f49ab60():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -5435,14 +5830,19 @@ def _process_dataclass__f0a946a61228c47eff2e877013c269c19f49ab60():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.func)) is not None:
+                parts.append(f"func={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"func={self.func!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -5452,31 +5852,31 @@ def _process_dataclass__f0a946a61228c47eff2e877013c269c19f49ab60():
 
 
 @_register(
-    installer_sha1='38c2fa65eebfa6176f513d0944513c8082905080',
+    installer_sha1='311595dae66667c80164aaaf89ae9c4061adfa02',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('cell', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('obj', True, True, None, True, True, None, False, None), 'in"
-            "stance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), ("
-            "False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('cell', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'value', 'short'), (('obj', True, True, None, True, True, None, False, None"
+            "), 'instance', 'value', 'short')), False), ((False,), (), ('none',), (False, False), ((), (), False, False"
+            "), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'GuardCell'),
     ),
 )
-def _process_dataclass__38c2fa65eebfa6176f513d0944513c8082905080():
+def _process_dataclass__311595dae66667c80164aaaf89ae9c4061adfa02():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -5493,6 +5893,7 @@ def _process_dataclass__38c2fa65eebfa6176f513d0944513c8082905080():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -5533,15 +5934,21 @@ def _process_dataclass__38c2fa65eebfa6176f513d0944513c8082905080():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.cell)) is not None:
+                parts.append(f"cell={s}")
+            if (s := __dc_gen__short_repr__(self.obj)) is not None:
+                parts.append(f"obj={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"cell={self.cell!r}, "
-                f"obj={self.obj!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -5551,30 +5958,30 @@ def _process_dataclass__38c2fa65eebfa6176f513d0944513c8082905080():
 
 
 @_register(
-    installer_sha1='3a2345ccbd9447374cf10ad6734b4f071e94d395',
+    installer_sha1='ba00359a6102a972d637a39e2f1a125a5d0ccf80',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('version', True, True, None, True, True, No"
-            "ne, False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), ("
-            "), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('version', True, True, None, True, True"
+            ", None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), (("
+            "), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'GuardClassVersion'),
     ),
 )
-def _process_dataclass__3a2345ccbd9447374cf10ad6734b4f071e94d395():
+def _process_dataclass__ba00359a6102a972d637a39e2f1a125a5d0ccf80():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -5589,6 +5996,7 @@ def _process_dataclass__3a2345ccbd9447374cf10ad6734b4f071e94d395():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -5626,14 +6034,18 @@ def _process_dataclass__3a2345ccbd9447374cf10ad6734b4f071e94d395():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"version={self.version!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"version={self.version!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -5643,32 +6055,32 @@ def _process_dataclass__3a2345ccbd9447374cf10ad6734b4f071e94d395():
 
 
 @_register(
-    installer_sha1='4c0dec078e6ef55af9839b24d2f834a0b050a46b',
+    installer_sha1='f7f6a33e2c2ed20f78f717875b4d323aaccc596f',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('offset', True, True, None, True, True, Non"
-            "e, False, None), 'instance', 'missing', False), (('valid_offset', True, True, None, True, True, None, Fals"
-            "e, None), 'instance', 'missing', False), (('obj', True, True, None, True, True, None, False, None), 'insta"
-            "nce', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (Fal"
-            "se,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('offset', True, True, None, True, True,"
+            " None, False, None), 'instance', 'missing', False), (('valid_offset', True, True, None, True, True, None, "
+            "False, None), 'instance', 'missing', False), (('obj', True, True, None, True, True, None, False, None), 'i"
+            "nstance', 'value', 'short')), False), ((False,), (), ('none',), (False, False), ((), (), False, False), ()"
+            ", (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'GuardFieldIs'),
     ),
 )
-def _process_dataclass__4c0dec078e6ef55af9839b24d2f834a0b050a46b():
+def _process_dataclass__f7f6a33e2c2ed20f78f717875b4d323aaccc596f():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -5684,6 +6096,7 @@ def _process_dataclass__4c0dec078e6ef55af9839b24d2f834a0b050a46b():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -5727,16 +6140,21 @@ def _process_dataclass__4c0dec078e6ef55af9839b24d2f834a0b050a46b():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"offset={self.offset!r}")
+            parts.append(f"valid_offset={self.valid_offset!r}")
+            if (s := __dc_gen__short_repr__(self.obj)) is not None:
+                parts.append(f"obj={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"offset={self.offset!r}, "
-                f"valid_offset={self.valid_offset!r}, "
-                f"obj={self.obj!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -5746,34 +6164,34 @@ def _process_dataclass__4c0dec078e6ef55af9839b24d2f834a0b050a46b():
 
 
 @_register(
-    installer_sha1='7f86614a2ad2a0949f421bc610b23c9fad5510e5',
+    installer_sha1='46d3b6a93087c20d38bb76dff48d368a8dac75e4',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('func', True, True, None, True, True, None,"
-            " False, None), 'instance', 'missing', False), (('version', True, True, None, True, True, None, False, None"
-            "), 'instance', 'missing', False), (('code', True, True, None, True, True, None, False, None), 'instance', "
-            "'missing', False), (('defaults', True, True, None, True, True, None, False, None), 'instance', 'missing', "
-            "False), (('kwdefaults', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('"
-            "own', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), ("
-            "), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('func', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'missing', 'short'), (('version', True, True, None, True, True, None, False"
+            ", None), 'instance', 'missing', False), (('code', True, True, None, True, True, None, False, None), 'insta"
+            "nce', 'missing', 'short'), (('defaults', True, True, None, True, True, None, False, None), 'instance', 'mi"
+            "ssing', 'short'), (('kwdefaults', True, True, None, True, True, None, False, None), 'instance', 'value', '"
+            "short'), (('own', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), "
+            "((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'GuardFunction'),
     ),
 )
-def _process_dataclass__7f86614a2ad2a0949f421bc610b23c9fad5510e5():
+def _process_dataclass__46d3b6a93087c20d38bb76dff48d368a8dac75e4():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -5790,6 +6208,7 @@ def _process_dataclass__7f86614a2ad2a0949f421bc610b23c9fad5510e5():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -5842,19 +6261,27 @@ def _process_dataclass__7f86614a2ad2a0949f421bc610b23c9fad5510e5():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.func)) is not None:
+                parts.append(f"func={s}")
+            parts.append(f"version={self.version!r}")
+            if (s := __dc_gen__short_repr__(self.code)) is not None:
+                parts.append(f"code={s}")
+            if (s := __dc_gen__short_repr__(self.defaults)) is not None:
+                parts.append(f"defaults={s}")
+            if (s := __dc_gen__short_repr__(self.kwdefaults)) is not None:
+                parts.append(f"kwdefaults={s}")
+            parts.append(f"own={self.own!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"func={self.func!r}, "
-                f"version={self.version!r}, "
-                f"code={self.code!r}, "
-                f"defaults={self.defaults!r}, "
-                f"kwdefaults={self.kwdefaults!r}, "
-                f"own={self.own!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -5864,33 +6291,34 @@ def _process_dataclass__7f86614a2ad2a0949f421bc610b23c9fad5510e5():
 
 
 @_register(
-    installer_sha1='1541400167afbd0789554b0a02abd8175fff5e99',
+    installer_sha1='afb0e523fdcf733a249e138680cf53503b88057a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('global_name', True, True, None, True, True"
-            ", None, False, None), 'instance', 'missing', False), (('obj', True, True, None, True, True, None, False, N"
-            "one), 'instance', 'missing', False), (('globals', True, True, None, True, True, None, False, None), 'insta"
-            "nce', 'missing', False), (('builtins', True, True, None, True, True, None, False, None), 'instance', 'miss"
-            "ing', False), (('own', True, True, None, True, True, None, False, None), 'instance', 'value', False)), Fal"
-            "se), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('global_name', True, True, None, True, "
+            "True, None, False, None), 'instance', 'missing', False), (('obj', True, True, None, True, True, None, Fals"
+            "e, None), 'instance', 'missing', 'short'), (('globals', True, True, None, True, True, None, False, None), "
+            "'instance', 'missing', 'short'), (('builtins', True, True, None, True, True, None, False, None), 'instance"
+            "', 'missing', 'short'), (('own', True, True, None, True, True, None, False, None), 'instance', 'value', Fa"
+            "lse)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), ("
+            "None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'GuardGlobal'),
     ),
 )
-def _process_dataclass__1541400167afbd0789554b0a02abd8175fff5e99():
+def _process_dataclass__afb0e523fdcf733a249e138680cf53503b88057a():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -5906,6 +6334,7 @@ def _process_dataclass__1541400167afbd0789554b0a02abd8175fff5e99():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -5955,18 +6384,25 @@ def _process_dataclass__1541400167afbd0789554b0a02abd8175fff5e99():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"global_name={self.global_name!r}")
+            if (s := __dc_gen__short_repr__(self.obj)) is not None:
+                parts.append(f"obj={s}")
+            if (s := __dc_gen__short_repr__(self.globals)) is not None:
+                parts.append(f"globals={s}")
+            if (s := __dc_gen__short_repr__(self.builtins)) is not None:
+                parts.append(f"builtins={s}")
+            parts.append(f"own={self.own!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"global_name={self.global_name!r}, "
-                f"obj={self.obj!r}, "
-                f"globals={self.globals!r}, "
-                f"builtins={self.builtins!r}, "
-                f"own={self.own!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -5976,30 +6412,30 @@ def _process_dataclass__1541400167afbd0789554b0a02abd8175fff5e99():
 
 
 @_register(
-    installer_sha1='89be4f52cc972231ac222685efede1522132fcec',
+    installer_sha1='861333e3447749287db4f2f68cf02717ac94e4b5',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('offset', True, True, None, True, True, Non"
-            "e, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), "
-            "False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('offset', True, True, None, True, True,"
+            " None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), "
+            "(), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'GuardNoDict'),
     ),
 )
-def _process_dataclass__89be4f52cc972231ac222685efede1522132fcec():
+def _process_dataclass__861333e3447749287db4f2f68cf02717ac94e4b5():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -6015,6 +6451,7 @@ def _process_dataclass__89be4f52cc972231ac222685efede1522132fcec():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -6052,14 +6489,18 @@ def _process_dataclass__89be4f52cc972231ac222685efede1522132fcec():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"offset={self.offset!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"offset={self.offset!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -6069,23 +6510,23 @@ def _process_dataclass__89be4f52cc972231ac222685efede1522132fcec():
 
 
 @_register(
-    installer_sha1='92e199d47b15bc7ce2f97c537f2fdc300f72e60a',
+    installer_sha1='934f6268ccaf8971ee219e35d98cb6ee57fbbcfe',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('size', True, True, None, True, True, None,"
-            " False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), "
-            "False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('size', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), "
+            "(), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -6093,7 +6534,7 @@ def _process_dataclass__89be4f52cc972231ac222685efede1522132fcec():
         ('paal.hir.ir.ops', 'UnpackList'),
     ),
 )
-def _process_dataclass__92e199d47b15bc7ce2f97c537f2fdc300f72e60a():
+def _process_dataclass__934f6268ccaf8971ee219e35d98cb6ee57fbbcfe():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -6108,6 +6549,7 @@ def _process_dataclass__92e199d47b15bc7ce2f97c537f2fdc300f72e60a():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -6145,14 +6587,18 @@ def _process_dataclass__92e199d47b15bc7ce2f97c537f2fdc300f72e60a():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"size={self.size!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"size={self.size!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -6162,24 +6608,24 @@ def _process_dataclass__92e199d47b15bc7ce2f97c537f2fdc300f72e60a():
 
 
 @_register(
-    installer_sha1='56aaffc4b2a5bf8345fa2a3d48caeeb2e18670ed',
+    installer_sha1='2305aa1dcfdd4e639f42e9370b888812f84a3cba',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('cls', True, True, None, True, True, None, "
-            "False, None), 'instance', 'missing', False), (('version', True, True, None, True, True, None, False, None)"
-            ", 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False)"
-            ", (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('cls', True, True, None, True, True, No"
+            "ne, False, None), 'instance', 'missing', False), (('version', True, True, None, True, True, None, False, N"
+            "one), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, Fa"
+            "lse), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -6187,7 +6633,7 @@ def _process_dataclass__92e199d47b15bc7ce2f97c537f2fdc300f72e60a():
         ('paal.hir.ir.ops', 'IsTypeVersion'),
     ),
 )
-def _process_dataclass__56aaffc4b2a5bf8345fa2a3d48caeeb2e18670ed():
+def _process_dataclass__2305aa1dcfdd4e639f42e9370b888812f84a3cba():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -6202,6 +6648,7 @@ def _process_dataclass__56aaffc4b2a5bf8345fa2a3d48caeeb2e18670ed():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -6242,15 +6689,19 @@ def _process_dataclass__56aaffc4b2a5bf8345fa2a3d48caeeb2e18670ed():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"cls={self.cls!r}")
+            parts.append(f"version={self.version!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"cls={self.cls!r}, "
-                f"version={self.version!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -6260,34 +6711,34 @@ def _process_dataclass__56aaffc4b2a5bf8345fa2a3d48caeeb2e18670ed():
 
 
 @_register(
-    installer_sha1='7a912afdaf05482f3a79d32b8e6d0e1d18b2a1e8',
+    installer_sha1='f818fba2dc6c5ccccbde945d7d7353adb6a04bac',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('cls', True, True, None, True, True, None, "
-            "False, None), 'instance', 'missing', False), (('keys_version', True, True, None, True, True, None, False, "
-            "None), 'instance', 'missing', False), (('valid_offset', True, True, None, True, True, None, False, None), "
-            "'instance', 'missing', False), (('attr', True, True, None, True, True, None, False, None), 'instance', 'va"
-            "lue', False), (('managed_dict', True, True, None, True, True, None, False, None), 'instance', 'value', Fal"
-            "se)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (N"
-            "one,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('cls', True, True, None, True, True, No"
+            "ne, False, None), 'instance', 'missing', False), (('keys_version', True, True, None, True, True, None, Fal"
+            "se, None), 'instance', 'missing', False), (('valid_offset', True, True, None, True, True, None, False, Non"
+            "e), 'instance', 'missing', False), (('attr', True, True, None, True, True, None, False, None), 'instance',"
+            " 'value', False), (('managed_dict', True, True, None, True, True, None, False, None), 'instance', 'value',"
+            " False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,)"
+            ", (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'GuardUnshadowed'),
     ),
 )
-def _process_dataclass__7a912afdaf05482f3a79d32b8e6d0e1d18b2a1e8():
+def _process_dataclass__f818fba2dc6c5ccccbde945d7d7353adb6a04bac():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -6304,6 +6755,7 @@ def _process_dataclass__7a912afdaf05482f3a79d32b8e6d0e1d18b2a1e8():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -6353,18 +6805,22 @@ def _process_dataclass__7a912afdaf05482f3a79d32b8e6d0e1d18b2a1e8():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"cls={self.cls!r}")
+            parts.append(f"keys_version={self.keys_version!r}")
+            parts.append(f"valid_offset={self.valid_offset!r}")
+            parts.append(f"attr={self.attr!r}")
+            parts.append(f"managed_dict={self.managed_dict!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"cls={self.cls!r}, "
-                f"keys_version={self.keys_version!r}, "
-                f"valid_offset={self.valid_offset!r}, "
-                f"attr={self.attr!r}, "
-                f"managed_dict={self.managed_dict!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -6374,37 +6830,37 @@ def _process_dataclass__7a912afdaf05482f3a79d32b8e6d0e1d18b2a1e8():
 
 
 @_register(
-    installer_sha1='99d8bb1950a1bb03d7c8f4ef1f62a882a093de2b',
+    installer_sha1='d59ba4662c2c2476489df46d6a1b710a1329c1cd',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('base', True, True, None, True, True, None,"
-            " False, None), 'instance', 'missing', False), (('attr', True, True, None, True, True, None, False, None), "
-            "'instance', 'missing', False), (('kind', True, True, None, True, True, None, False, None), 'instance', 'mi"
-            "ssing', False), (('offset', True, True, None, True, True, None, False, None), 'instance', 'value', False),"
-            " (('member_kind', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('method"
-            "_func', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('versions', True,"
-            " True, None, True, True, None, False, None), 'instance', 'value', False), (('mask', True, True, None, True"
-            ", True, None, False, None), 'instance', 'value', False), (('extra_checks', True, True, None, True, True, N"
-            "one, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), ()"
-            ", False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('base', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'missing', False), (('attr', True, True, None, True, True, None, False, Non"
+            "e), 'instance', 'missing', False), (('kind', True, True, None, True, True, None, False, None), 'instance',"
+            " 'missing', False), (('offset', True, True, None, True, True, None, False, None), 'instance', 'value', Fal"
+            "se), (('member_kind', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('me"
+            "thod_func', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('versions',"
+            " True, True, None, True, True, None, False, None), 'instance', 'value', False), (('mask', True, True, None"
+            ", True, True, None, False, None), 'instance', 'value', False), (('extra_checks', True, True, None, True, T"
+            "rue, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ("
+            "(), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'GuardVersionSet'),
     ),
 )
-def _process_dataclass__99d8bb1950a1bb03d7c8f4ef1f62a882a093de2b():
+def _process_dataclass__d59ba4662c2c2476489df46d6a1b710a1329c1cd():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -6425,6 +6881,7 @@ def _process_dataclass__99d8bb1950a1bb03d7c8f4ef1f62a882a093de2b():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -6486,22 +6943,27 @@ def _process_dataclass__99d8bb1950a1bb03d7c8f4ef1f62a882a093de2b():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"base={self.base!r}")
+            parts.append(f"attr={self.attr!r}")
+            parts.append(f"kind={self.kind!r}")
+            parts.append(f"offset={self.offset!r}")
+            parts.append(f"member_kind={self.member_kind!r}")
+            if (s := __dc_gen__short_repr__(self.method_func)) is not None:
+                parts.append(f"method_func={s}")
+            parts.append(f"versions={self.versions!r}")
+            parts.append(f"mask={self.mask!r}")
+            parts.append(f"extra_checks={self.extra_checks!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"base={self.base!r}, "
-                f"attr={self.attr!r}, "
-                f"kind={self.kind!r}, "
-                f"offset={self.offset!r}, "
-                f"member_kind={self.member_kind!r}, "
-                f"method_func={self.method_func!r}, "
-                f"versions={self.versions!r}, "
-                f"mask={self.mask!r}, "
-                f"extra_checks={self.extra_checks!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -6511,30 +6973,30 @@ def _process_dataclass__99d8bb1950a1bb03d7c8f4ef1f62a882a093de2b():
 
 
 @_register(
-    installer_sha1='67425b16b125bb2817bc3924b529f4bcc1fbbb14',
+    installer_sha1='eac9c8fd96f5396e7a8cc4770a5eed9a1b61abae',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('checked', True, True, None, True, True, No"
-            "ne, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (),"
-            " False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('checked', True, True, None, True, True"
+            ", None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((),"
+            " (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'IntAbs'),
     ),
 )
-def _process_dataclass__67425b16b125bb2817bc3924b529f4bcc1fbbb14():
+def _process_dataclass__eac9c8fd96f5396e7a8cc4770a5eed9a1b61abae():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -6550,6 +7012,7 @@ def _process_dataclass__67425b16b125bb2817bc3924b529f4bcc1fbbb14():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -6587,14 +7050,18 @@ def _process_dataclass__67425b16b125bb2817bc3924b529f4bcc1fbbb14():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"checked={self.checked!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"checked={self.checked!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -6604,31 +7071,31 @@ def _process_dataclass__67425b16b125bb2817bc3924b529f4bcc1fbbb14():
 
 
 @_register(
-    installer_sha1='de40b40bfe88b292b1b840ba35c790f1ca402588',
+    installer_sha1='9a9a7320d47248700a075a602c20b7798f81463e',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('op', True, True, None, True, True, None, F"
-            "alse, None), 'instance', 'missing', False), (('checked', True, True, None, True, True, None, False, None),"
-            " 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), ("
-            "), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('op', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'missing', False), (('checked', True, True, None, True, True, None, False, No"
+            "ne), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False"
+            "), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'IntBinary'),
     ),
 )
-def _process_dataclass__de40b40bfe88b292b1b840ba35c790f1ca402588():
+def _process_dataclass__9a9a7320d47248700a075a602c20b7798f81463e():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -6644,6 +7111,7 @@ def _process_dataclass__de40b40bfe88b292b1b840ba35c790f1ca402588():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -6684,15 +7152,19 @@ def _process_dataclass__de40b40bfe88b292b1b840ba35c790f1ca402588():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"op={self.op!r}")
+            parts.append(f"checked={self.checked!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"op={self.op!r}, "
-                f"checked={self.checked!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -6702,23 +7174,23 @@ def _process_dataclass__de40b40bfe88b292b1b840ba35c790f1ca402588():
 
 
 @_register(
-    installer_sha1='3f079ef93fd30ada20e92be443d706be956eca62',
+    installer_sha1='58ef7877962ba8d108f7494df2fa88e0396a93a6',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('unboxed', True, True, None, True, True, No"
-            "ne, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (),"
-            " False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('unboxed', True, True, None, True, True"
+            ", None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((),"
+            " (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -6726,7 +7198,7 @@ def _process_dataclass__de40b40bfe88b292b1b840ba35c790f1ca402588():
         ('paal.hir.ir.ops', 'IntBitLength'),
     ),
 )
-def _process_dataclass__3f079ef93fd30ada20e92be443d706be956eca62():
+def _process_dataclass__58ef7877962ba8d108f7494df2fa88e0396a93a6():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -6742,6 +7214,7 @@ def _process_dataclass__3f079ef93fd30ada20e92be443d706be956eca62():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -6779,14 +7252,18 @@ def _process_dataclass__3f079ef93fd30ada20e92be443d706be956eca62():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"unboxed={self.unboxed!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"unboxed={self.unboxed!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -6796,32 +7273,32 @@ def _process_dataclass__3f079ef93fd30ada20e92be443d706be956eca62():
 
 
 @_register(
-    installer_sha1='b75cf69159f6300e92a8d8660c2bc2f985fe6a2e',
+    installer_sha1='a85a6c892246b296427a03b1667631189d7370e5',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('cond', True, True, None, True, True, None,"
-            " False, None), 'instance', 'missing', False), (('cls_l', True, True, None, True, True, None, False, None),"
-            " 'instance', 'value', False), (('cls_r', True, True, None, True, True, None, False, None), 'instance', 'va"
-            "lue', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (Fa"
-            "lse,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('cond', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'missing', False), (('cls_l', True, True, None, True, True, None, False, No"
+            "ne), 'instance', 'value', False), (('cls_r', True, True, None, True, True, None, False, None), 'instance',"
+            " 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,),"
+            " (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'IntCompareObj'),
     ),
 )
-def _process_dataclass__b75cf69159f6300e92a8d8660c2bc2f985fe6a2e():
+def _process_dataclass__a85a6c892246b296427a03b1667631189d7370e5():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -6838,6 +7315,7 @@ def _process_dataclass__b75cf69159f6300e92a8d8660c2bc2f985fe6a2e():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -6881,16 +7359,20 @@ def _process_dataclass__b75cf69159f6300e92a8d8660c2bc2f985fe6a2e():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"cond={self.cond!r}")
+            parts.append(f"cls_l={self.cls_l!r}")
+            parts.append(f"cls_r={self.cls_r!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"cond={self.cond!r}, "
-                f"cls_l={self.cls_l!r}, "
-                f"cls_r={self.cls_r!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -6900,30 +7382,30 @@ def _process_dataclass__b75cf69159f6300e92a8d8660c2bc2f985fe6a2e():
 
 
 @_register(
-    installer_sha1='a35bee38373863dca8fe6cea92ba8e6c6f873c61',
+    installer_sha1='5f5ea46ff2e6b890c120d7ca99d1e2ce70006d62',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('exact', True, True, None, True, True, None"
-            ", False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), F"
-            "alse, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('exact', True, True, None, True, True, "
+            "None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), ("
+            "), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'IntToFloat'),
     ),
 )
-def _process_dataclass__a35bee38373863dca8fe6cea92ba8e6c6f873c61():
+def _process_dataclass__5f5ea46ff2e6b890c120d7ca99d1e2ce70006d62():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -6939,6 +7421,7 @@ def _process_dataclass__a35bee38373863dca8fe6cea92ba8e6c6f873c61():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -6976,14 +7459,18 @@ def _process_dataclass__a35bee38373863dca8fe6cea92ba8e6c6f873c61():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"exact={self.exact!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"exact={self.exact!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -6993,33 +7480,33 @@ def _process_dataclass__a35bee38373863dca8fe6cea92ba8e6c6f873c61():
 
 
 @_register(
-    installer_sha1='0362cc5e4ddc1eeeef7b6110dff94f0abf0c140a',
+    installer_sha1='862ce510e17519a456a738c9347390b97e0031ca',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('cached', True, True, None, True, True, None, False, None"
-            "), 'instance', 'value', False), (('abc_cached', True, True, None, True, True, None, False, None), 'instanc"
-            "e', 'value', False), (('exact_types', True, True, None, True, True, None, False, None), 'instance', 'value"
-            "', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False"
-            ",), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('cached', True, True, None, True, True, None, False"
+            ", None), 'instance', 'value', False), (('abc_cached', True, True, None, True, True, None, False, None), 'i"
+            "nstance', 'value', False), (('exact_types', True, True, None, True, True, None, False, None), 'instance', "
+            "'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), "
+            "(False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'IsInstance'),
     ),
 )
-def _process_dataclass__0362cc5e4ddc1eeeef7b6110dff94f0abf0c140a():
+def _process_dataclass__862ce510e17519a456a738c9347390b97e0031ca():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -7037,6 +7524,7 @@ def _process_dataclass__0362cc5e4ddc1eeeef7b6110dff94f0abf0c140a():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -7083,17 +7571,22 @@ def _process_dataclass__0362cc5e4ddc1eeeef7b6110dff94f0abf0c140a():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"cached={self.cached!r}")
+            parts.append(f"abc_cached={self.abc_cached!r}")
+            parts.append(f"exact_types={self.exact_types!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"cached={self.cached!r}, "
-                f"abc_cached={self.abc_cached!r}, "
-                f"exact_types={self.exact_types!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -7103,32 +7596,32 @@ def _process_dataclass__0362cc5e4ddc1eeeef7b6110dff94f0abf0c140a():
 
 
 @_register(
-    installer_sha1='25587894f246ed2bb157f4f203286b73cdee6c6d',
+    installer_sha1='c5bc4c289796b7005814d6d8e738cd98421247b2',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('cached', True, True, None, True, True, Non"
-            "e, False, None), 'instance', 'value', False), (('abc_cached', True, True, None, True, True, None, False, N"
-            "one), 'instance', 'value', False), (('exact_types', True, True, None, True, True, None, False, None), 'ins"
-            "tance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (F"
-            "alse,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('cached', True, True, None, True, True,"
+            " None, False, None), 'instance', 'value', False), (('abc_cached', True, True, None, True, True, None, Fals"
+            "e, None), 'instance', 'value', False), (('exact_types', True, True, None, True, True, None, False, None), "
+            "'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), ()"
+            ", (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'IsInstanceKnown'),
     ),
 )
-def _process_dataclass__25587894f246ed2bb157f4f203286b73cdee6c6d():
+def _process_dataclass__c5bc4c289796b7005814d6d8e738cd98421247b2():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -7146,6 +7639,7 @@ def _process_dataclass__25587894f246ed2bb157f4f203286b73cdee6c6d():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -7189,16 +7683,20 @@ def _process_dataclass__25587894f246ed2bb157f4f203286b73cdee6c6d():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"cached={self.cached!r}")
+            parts.append(f"abc_cached={self.abc_cached!r}")
+            parts.append(f"exact_types={self.exact_types!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"cached={self.cached!r}, "
-                f"abc_cached={self.abc_cached!r}, "
-                f"exact_types={self.exact_types!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -7208,31 +7706,31 @@ def _process_dataclass__25587894f246ed2bb157f4f203286b73cdee6c6d():
 
 
 @_register(
-    installer_sha1='670fd97f174fb63b377fdd8cf4f90a8cfe70f4fd',
+    installer_sha1='b47a4f5bcaa885396d7aa1ff37a4c8fd4d9bccc5',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('kind', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('borrowed', True, True, None, True, True, None, False, None)"
-            ", 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), "
-            "(), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('kind', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'value', False), (('borrowed', True, True, None, True, True, None, False, N"
+            "one), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, Fals"
+            "e), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'Item'),
     ),
 )
-def _process_dataclass__670fd97f174fb63b377fdd8cf4f90a8cfe70f4fd():
+def _process_dataclass__b47a4f5bcaa885396d7aa1ff37a4c8fd4d9bccc5():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -7249,6 +7747,7 @@ def _process_dataclass__670fd97f174fb63b377fdd8cf4f90a8cfe70f4fd():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -7289,15 +7788,19 @@ def _process_dataclass__670fd97f174fb63b377fdd8cf4f90a8cfe70f4fd():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"kind={self.kind!r}")
+            parts.append(f"borrowed={self.borrowed!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"kind={self.kind!r}, "
-                f"borrowed={self.borrowed!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -7307,33 +7810,33 @@ def _process_dataclass__670fd97f174fb63b377fdd8cf4f90a8cfe70f4fd():
 
 
 @_register(
-    installer_sha1='57973510e90861c277f91344f74df3d5c382d65a',
+    installer_sha1='b0066c6312a60378402ebae99f92cb1dd1a03ae8',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('names', True, True, None, True, True, None, False, None)"
-            ", 'instance', 'missing', False), (('pops', True, True, None, True, True, None, False, None), 'instance', '"
-            "missing', False), (('gives_up', True, True, None, True, True, None, False, None), 'instance', 'value', Fal"
-            "se), (('observed', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False),"
-            " ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('names', True, True, None, True, True, None, False,"
+            " None), 'instance', 'missing', False), (('pops', True, True, None, True, True, None, False, None), 'instan"
+            "ce', 'missing', False), (('gives_up', True, True, None, True, True, None, False, None), 'instance', 'value"
+            "', False), (('observed', True, True, None, True, True, None, False, None), 'instance', 'value', False)), F"
+            "alse), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'Leaf'),
     ),
 )
-def _process_dataclass__57973510e90861c277f91344f74df3d5c382d65a():
+def _process_dataclass__b0066c6312a60378402ebae99f92cb1dd1a03ae8():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -7350,6 +7853,7 @@ def _process_dataclass__57973510e90861c277f91344f74df3d5c382d65a():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -7399,18 +7903,23 @@ def _process_dataclass__57973510e90861c277f91344f74df3d5c382d65a():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"names={self.names!r}")
+            parts.append(f"pops={self.pops!r}")
+            parts.append(f"gives_up={self.gives_up!r}")
+            parts.append(f"observed={self.observed!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"names={self.names!r}, "
-                f"pops={self.pops!r}, "
-                f"gives_up={self.gives_up!r}, "
-                f"observed={self.observed!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -7420,23 +7929,23 @@ def _process_dataclass__57973510e90861c277f91344f74df3d5c382d65a():
 
 
 @_register(
-    installer_sha1='58b6914fc67afcede70dad6b634981fcfcfea066',
+    installer_sha1='9b5ceea9401b17f28f90c9bb12cb8dd56a13a6aa',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('kind', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), Fa"
-            "lse, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('kind', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), ()"
+            ", False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -7446,7 +7955,7 @@ def _process_dataclass__57973510e90861c277f91344f74df3d5c382d65a():
         ('paal.hir.ir.ops', 'VirtualEnumIter'),
     ),
 )
-def _process_dataclass__58b6914fc67afcede70dad6b634981fcfcfea066():
+def _process_dataclass__9b5ceea9401b17f28f90c9bb12cb8dd56a13a6aa():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -7462,6 +7971,7 @@ def _process_dataclass__58b6914fc67afcede70dad6b634981fcfcfea066():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -7499,14 +8009,18 @@ def _process_dataclass__58b6914fc67afcede70dad6b634981fcfcfea066():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"kind={self.kind!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"kind={self.kind!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -7516,41 +8030,41 @@ def _process_dataclass__58b6914fc67afcede70dad6b634981fcfcfea066():
 
 
 @_register(
-    installer_sha1='3ed5c8b38e1360966b1f978d26ee0436b107c4ff',
+    installer_sha1='45147a61664575a86319507d58a5941e07a230d5',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('offset', True, True, None, True, True, Non"
-            "e, False, None), 'instance', 'missing', False), (('valid_offset', True, True, None, True, True, None, Fals"
-            "e, None), 'instance', 'missing', False), (('attr', True, True, None, True, True, None, False, None), 'inst"
-            "ance', 'value', False), (('managed_dict', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', False), (('has_default', True, True, None, True, True, None, False, None), 'instance', 'value', Fal"
-            "se), (('default', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('landin"
-            "g', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('cold_attr', True, Tr"
-            "ue, None, True, True, None, False, None), 'instance', 'value', False), (('cold_instr', True, True, None, T"
-            "rue, True, None, False, None), 'instance', 'value', False), (('cold_method_form', True, True, None, True, "
-            "True, None, False, None), 'instance', 'value', False), (('cold_next_offset', True, True, None, True, True,"
-            " None, False, None), 'instance', 'value', False), (('keys_version', True, True, None, True, True, None, Fa"
-            "lse, None), 'instance', 'value', False), (('cls', True, True, None, True, True, None, False, None), 'insta"
-            "nce', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (Fal"
-            "se,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('offset', True, True, None, True, True,"
+            " None, False, None), 'instance', 'missing', False), (('valid_offset', True, True, None, True, True, None, "
+            "False, None), 'instance', 'missing', False), (('attr', True, True, None, True, True, None, False, None), '"
+            "instance', 'value', False), (('managed_dict', True, True, None, True, True, None, False, None), 'instance'"
+            ", 'value', False), (('has_default', True, True, None, True, True, None, False, None), 'instance', 'value',"
+            " False), (('default', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('"
+            "landing', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('cold_attr', "
+            "True, True, None, True, True, None, False, None), 'instance', 'value', False), (('cold_instr', True, True,"
+            " None, True, True, None, False, None), 'instance', 'value', 'short'), (('cold_method_form', True, True, No"
+            "ne, True, True, None, False, None), 'instance', 'value', False), (('cold_next_offset', True, True, None, T"
+            "rue, True, None, False, None), 'instance', 'value', False), (('keys_version', True, True, None, True, True"
+            ", None, False, None), 'instance', 'value', False), (('cls', True, True, None, True, True, None, False, Non"
+            "e), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False)"
+            ", (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'LoadField'),
     ),
 )
-def _process_dataclass__3ed5c8b38e1360966b1f978d26ee0436b107c4ff():
+def _process_dataclass__45147a61664575a86319507d58a5941e07a230d5():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -7576,6 +8090,7 @@ def _process_dataclass__3ed5c8b38e1360966b1f978d26ee0436b107c4ff():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -7649,26 +8164,33 @@ def _process_dataclass__3ed5c8b38e1360966b1f978d26ee0436b107c4ff():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"offset={self.offset!r}")
+            parts.append(f"valid_offset={self.valid_offset!r}")
+            parts.append(f"attr={self.attr!r}")
+            parts.append(f"managed_dict={self.managed_dict!r}")
+            parts.append(f"has_default={self.has_default!r}")
+            if (s := __dc_gen__short_repr__(self.default)) is not None:
+                parts.append(f"default={s}")
+            if (s := __dc_gen__short_repr__(self.landing)) is not None:
+                parts.append(f"landing={s}")
+            parts.append(f"cold_attr={self.cold_attr!r}")
+            if (s := __dc_gen__short_repr__(self.cold_instr)) is not None:
+                parts.append(f"cold_instr={s}")
+            parts.append(f"cold_method_form={self.cold_method_form!r}")
+            parts.append(f"cold_next_offset={self.cold_next_offset!r}")
+            parts.append(f"keys_version={self.keys_version!r}")
+            parts.append(f"cls={self.cls!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"offset={self.offset!r}, "
-                f"valid_offset={self.valid_offset!r}, "
-                f"attr={self.attr!r}, "
-                f"managed_dict={self.managed_dict!r}, "
-                f"has_default={self.has_default!r}, "
-                f"default={self.default!r}, "
-                f"landing={self.landing!r}, "
-                f"cold_attr={self.cold_attr!r}, "
-                f"cold_instr={self.cold_instr!r}, "
-                f"cold_method_form={self.cold_method_form!r}, "
-                f"cold_next_offset={self.cold_next_offset!r}, "
-                f"keys_version={self.keys_version!r}, "
-                f"cls={self.cls!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -7678,32 +8200,32 @@ def _process_dataclass__3ed5c8b38e1360966b1f978d26ee0436b107c4ff():
 
 
 @_register(
-    installer_sha1='dd804f7a60910810a751d50ea7942ec14453309f',
+    installer_sha1='9dc6bc3c7c26fc17af9acb4aac5cc3078ff7e359',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('attr', True, True, None, True, True, None,"
-            " False, None), 'instance', 'missing', False), (('getter_addr', True, True, None, True, True, None, False, "
-            "None), 'instance', 'missing', False), (('closure_addr', True, True, None, True, True, None, False, None), "
-            "'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), "
-            "(), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('attr', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'missing', False), (('getter_addr', True, True, None, True, True, None, Fal"
+            "se, None), 'instance', 'missing', False), (('closure_addr', True, True, None, True, True, None, False, Non"
+            "e), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, Fals"
+            "e), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'LoadGetSet'),
     ),
 )
-def _process_dataclass__dd804f7a60910810a751d50ea7942ec14453309f():
+def _process_dataclass__9dc6bc3c7c26fc17af9acb4aac5cc3078ff7e359():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -7718,6 +8240,7 @@ def _process_dataclass__dd804f7a60910810a751d50ea7942ec14453309f():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -7761,16 +8284,20 @@ def _process_dataclass__dd804f7a60910810a751d50ea7942ec14453309f():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"attr={self.attr!r}")
+            parts.append(f"getter_addr={self.getter_addr!r}")
+            parts.append(f"closure_addr={self.closure_addr!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"attr={self.attr!r}, "
-                f"getter_addr={self.getter_addr!r}, "
-                f"closure_addr={self.closure_addr!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -7780,23 +8307,23 @@ def _process_dataclass__dd804f7a60910810a751d50ea7942ec14453309f():
 
 
 @_register(
-    installer_sha1='e80b505401e0dfda6035282ee43279bbc027c6c3',
+    installer_sha1='a35a8c618fe297b9c94c624ec3b74b947a04c55a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('index', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (),"
-            " False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('index', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((),"
+            " (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -7807,7 +8334,7 @@ def _process_dataclass__dd804f7a60910810a751d50ea7942ec14453309f():
         ('paal.hir.ir.ops', 'UnpackItem'),
     ),
 )
-def _process_dataclass__e80b505401e0dfda6035282ee43279bbc027c6c3():
+def _process_dataclass__a35a8c618fe297b9c94c624ec3b74b947a04c55a():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -7822,6 +8349,7 @@ def _process_dataclass__e80b505401e0dfda6035282ee43279bbc027c6c3():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -7859,14 +8387,18 @@ def _process_dataclass__e80b505401e0dfda6035282ee43279bbc027c6c3():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"index={self.index!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"index={self.index!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -7876,32 +8408,33 @@ def _process_dataclass__e80b505401e0dfda6035282ee43279bbc027c6c3():
 
 
 @_register(
-    installer_sha1='b7ac4f7db4d4858a70b3188dda3e729ce3e436cd',
+    installer_sha1='8da124db30f1fb717a9aab695a56a94218011a98',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('offset', True, True, None, True, True, Non"
-            "e, False, None), 'instance', 'missing', False), (('kind', True, True, None, True, True, None, False, None)"
-            ", 'instance', 'missing', False), (('attr', True, True, None, True, True, None, False, None), 'instance', '"
-            "value', False), (('cls', True, True, None, True, True, None, False, None), 'instance', 'value', False)), F"
-            "alse), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('offset', True, True, None, True, True,"
+            " None, False, None), 'instance', 'missing', False), (('kind', True, True, None, True, True, None, False, N"
+            "one), 'instance', 'missing', False), (('attr', True, True, None, True, True, None, False, None), 'instance"
+            "', 'value', False), (('cls', True, True, None, True, True, None, False, None), 'instance', 'value', False)"
+            "), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None"
+            ",)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'LoadMember'),
     ),
 )
-def _process_dataclass__b7ac4f7db4d4858a70b3188dda3e729ce3e436cd():
+def _process_dataclass__8da124db30f1fb717a9aab695a56a94218011a98():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -7918,6 +8451,7 @@ def _process_dataclass__b7ac4f7db4d4858a70b3188dda3e729ce3e436cd():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -7964,17 +8498,21 @@ def _process_dataclass__b7ac4f7db4d4858a70b3188dda3e729ce3e436cd():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"offset={self.offset!r}")
+            parts.append(f"kind={self.kind!r}")
+            parts.append(f"attr={self.attr!r}")
+            parts.append(f"cls={self.cls!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"offset={self.offset!r}, "
-                f"kind={self.kind!r}, "
-                f"attr={self.attr!r}, "
-                f"cls={self.cls!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -7984,31 +8522,31 @@ def _process_dataclass__b7ac4f7db4d4858a70b3188dda3e729ce3e436cd():
 
 
 @_register(
-    installer_sha1='fe7636cdaf0c194aa0d4337c524b63c4800704d3',
+    installer_sha1='b993d12feaeeea8a5f4cba59ea1324ebff509c2b',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('depth', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('non_null', True, True, None, True, True, None, False, No"
-            "ne), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False"
-            "), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('depth', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', False), (('non_null', True, True, None, True, True, None, False"
+            ", None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, F"
+            "alse), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'LoadStack'),
     ),
 )
-def _process_dataclass__fe7636cdaf0c194aa0d4337c524b63c4800704d3():
+def _process_dataclass__b993d12feaeeea8a5f4cba59ea1324ebff509c2b():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -8024,6 +8562,7 @@ def _process_dataclass__fe7636cdaf0c194aa0d4337c524b63c4800704d3():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -8064,15 +8603,19 @@ def _process_dataclass__fe7636cdaf0c194aa0d4337c524b63c4800704d3():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"depth={self.depth!r}")
+            parts.append(f"non_null={self.non_null!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"depth={self.depth!r}, "
-                f"non_null={self.non_null!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -8082,24 +8625,24 @@ def _process_dataclass__fe7636cdaf0c194aa0d4337c524b63c4800704d3():
 
 
 @_register(
-    installer_sha1='02ca012d0bf5e80e459ac20a56f336d532875788',
+    installer_sha1='0bf34c708bf0576c098d77529c4fedd089bc901f',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('index', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('borrowed', True, True, None, True, True, None, False, No"
-            "ne), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False"
-            "), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('index', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', False), (('borrowed', True, True, None, True, True, None, False"
+            ", None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, F"
+            "alse), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -8107,7 +8650,7 @@ def _process_dataclass__fe7636cdaf0c194aa0d4337c524b63c4800704d3():
         ('paal.hir.ir.ops', 'TupleItem'),
     ),
 )
-def _process_dataclass__02ca012d0bf5e80e459ac20a56f336d532875788():
+def _process_dataclass__0bf34c708bf0576c098d77529c4fedd089bc901f():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -8123,6 +8666,7 @@ def _process_dataclass__02ca012d0bf5e80e459ac20a56f336d532875788():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -8163,15 +8707,19 @@ def _process_dataclass__02ca012d0bf5e80e459ac20a56f336d532875788():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"index={self.index!r}")
+            parts.append(f"borrowed={self.borrowed!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"index={self.index!r}, "
-                f"borrowed={self.borrowed!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -8181,30 +8729,30 @@ def _process_dataclass__02ca012d0bf5e80e459ac20a56f336d532875788():
 
 
 @_register(
-    installer_sha1='59c94bafdb625b0dd37b738d73d7998b428a0df7',
+    installer_sha1='a6406dd83d1192be68f1de4fab453ac448c7cc5c',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('qualname', True, True, None, True, True, N"
-            "one, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), ()"
-            ", False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('qualname', True, True, None, True, Tru"
+            "e, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), (()"
+            ", (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'LoadTypeName'),
     ),
 )
-def _process_dataclass__59c94bafdb625b0dd37b738d73d7998b428a0df7():
+def _process_dataclass__a6406dd83d1192be68f1de4fab453ac448c7cc5c():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -8220,6 +8768,7 @@ def _process_dataclass__59c94bafdb625b0dd37b738d73d7998b428a0df7():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -8257,14 +8806,18 @@ def _process_dataclass__59c94bafdb625b0dd37b738d73d7998b428a0df7():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"qualname={self.qualname!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"qualname={self.qualname!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -8274,30 +8827,30 @@ def _process_dataclass__59c94bafdb625b0dd37b738d73d7998b428a0df7():
 
 
 @_register(
-    installer_sha1='814ddb2b4cc9a4cd5cf9aa11f2398b3e5c993115',
+    installer_sha1='be53f9db5dd8b0e32807b8686555aeb8f1297694',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('func', True, True, None, True, True, None,"
-            " False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), "
-            "False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('func', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('none',), (False, False), (()"
+            ", (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'MakeBoundMethod'),
     ),
 )
-def _process_dataclass__814ddb2b4cc9a4cd5cf9aa11f2398b3e5c993115():
+def _process_dataclass__be53f9db5dd8b0e32807b8686555aeb8f1297694():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -8312,6 +8865,7 @@ def _process_dataclass__814ddb2b4cc9a4cd5cf9aa11f2398b3e5c993115():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -8349,14 +8903,19 @@ def _process_dataclass__814ddb2b4cc9a4cd5cf9aa11f2398b3e5c993115():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.func)) is not None:
+                parts.append(f"func={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"func={self.func!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -8366,33 +8925,33 @@ def _process_dataclass__814ddb2b4cc9a4cd5cf9aa11f2398b3e5c993115():
 
 
 @_register(
-    installer_sha1='51f4d82f60abcf279005a807f3b7370fbb7110de',
+    installer_sha1='c11d27829737aea604713cdc77329615f85b3dc1',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('shim', True, True, None, True, True, None, False, None),"
-            " 'instance', 'missing', False), (('gives_up', True, True, None, True, True, None, False, None), 'instance'"
-            ", 'value', False), (('observed', True, True, None, True, True, None, False, None), 'instance', 'value', Fa"
-            "lse)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), ("
-            "None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('shim', True, True, None, True, True, None, False, "
+            "None), 'instance', 'missing', False), (('gives_up', True, True, None, True, True, None, False, None), 'ins"
+            "tance', 'value', False), (('observed', True, True, None, True, True, None, False, None), 'instance', 'valu"
+            "e', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (Fals"
+            "e,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'MakeContainer'),
     ),
 )
-def _process_dataclass__51f4d82f60abcf279005a807f3b7370fbb7110de():
+def _process_dataclass__c11d27829737aea604713cdc77329615f85b3dc1():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -8409,6 +8968,7 @@ def _process_dataclass__51f4d82f60abcf279005a807f3b7370fbb7110de():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -8455,17 +9015,22 @@ def _process_dataclass__51f4d82f60abcf279005a807f3b7370fbb7110de():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"shim={self.shim!r}")
+            parts.append(f"gives_up={self.gives_up!r}")
+            parts.append(f"observed={self.observed!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"shim={self.shim!r}, "
-                f"gives_up={self.gives_up!r}, "
-                f"observed={self.observed!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -8475,31 +9040,31 @@ def _process_dataclass__51f4d82f60abcf279005a807f3b7370fbb7110de():
 
 
 @_register(
-    installer_sha1='7efbcf00914884e8f4b8b3420e3b47e4d694933e',
+    installer_sha1='9a49faeebd6bc85bb246c4de954b55eecef16233',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('func', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('state_addr', True, True, None, True, True, None, False, Non"
-            "e), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False)"
-            ", (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('func', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'value', 'short'), (('state_addr', True, True, None, True, True, None, Fals"
+            "e, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, "
+            "False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'MakeGen1'),
     ),
 )
-def _process_dataclass__7efbcf00914884e8f4b8b3420e3b47e4d694933e():
+def _process_dataclass__9a49faeebd6bc85bb246c4de954b55eecef16233():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -8516,6 +9081,7 @@ def _process_dataclass__7efbcf00914884e8f4b8b3420e3b47e4d694933e():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -8556,15 +9122,20 @@ def _process_dataclass__7efbcf00914884e8f4b8b3420e3b47e4d694933e():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.func)) is not None:
+                parts.append(f"func={s}")
+            parts.append(f"state_addr={self.state_addr!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"func={self.func!r}, "
-                f"state_addr={self.state_addr!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -8574,31 +9145,31 @@ def _process_dataclass__7efbcf00914884e8f4b8b3420e3b47e4d694933e():
 
 
 @_register(
-    installer_sha1='be9ac417c23aca82eb5ee519149d75bb4e990781',
+    installer_sha1='6f7900957dfc489f96fbaa92d515e1dc3eacf014',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('mode', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('negate', True, True, None, True, True, None, False, None), "
-            "'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), ()"
-            ", (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('mode', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'value', False), (('negate', True, True, None, True, True, None, False, Non"
+            "e), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False)"
+            ", (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'PolyEq'),
     ),
 )
-def _process_dataclass__be9ac417c23aca82eb5ee519149d75bb4e990781():
+def _process_dataclass__6f7900957dfc489f96fbaa92d515e1dc3eacf014():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -8615,6 +9186,7 @@ def _process_dataclass__be9ac417c23aca82eb5ee519149d75bb4e990781():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -8655,15 +9227,19 @@ def _process_dataclass__be9ac417c23aca82eb5ee519149d75bb4e990781():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"mode={self.mode!r}")
+            parts.append(f"negate={self.negate!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"mode={self.mode!r}, "
-                f"negate={self.negate!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -8673,33 +9249,33 @@ def _process_dataclass__be9ac417c23aca82eb5ee519149d75bb4e990781():
 
 
 @_register(
-    installer_sha1='1f3f3a182fbcb2762c0b1a3905603fade41b0bbe',
+    installer_sha1='29d1056c29c1f3534b31d298b5ae804ce032405b',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('global_name', True, True, None, True, True"
-            ", None, False, None), 'instance', 'missing', False), (('globals', True, True, None, True, True, None, Fals"
-            "e, None), 'instance', 'missing', False), (('builtins', True, True, None, True, True, None, False, None), '"
-            "instance', 'missing', False), (('own', True, True, None, True, True, None, False, None), 'instance', 'valu"
-            "e', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (Fals"
-            "e,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('global_name', True, True, None, True, "
+            "True, None, False, None), 'instance', 'missing', False), (('globals', True, True, None, True, True, None, "
+            "False, None), 'instance', 'missing', 'short'), (('builtins', True, True, None, True, True, None, False, No"
+            "ne), 'instance', 'missing', 'short'), (('own', True, True, None, True, True, None, False, None), 'instance"
+            "', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,"
+            "), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'ReadGlobal'),
     ),
 )
-def _process_dataclass__1f3f3a182fbcb2762c0b1a3905603fade41b0bbe():
+def _process_dataclass__29d1056c29c1f3534b31d298b5ae804ce032405b():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -8715,6 +9291,7 @@ def _process_dataclass__1f3f3a182fbcb2762c0b1a3905603fade41b0bbe():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -8761,17 +9338,23 @@ def _process_dataclass__1f3f3a182fbcb2762c0b1a3905603fade41b0bbe():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"global_name={self.global_name!r}")
+            if (s := __dc_gen__short_repr__(self.globals)) is not None:
+                parts.append(f"globals={s}")
+            if (s := __dc_gen__short_repr__(self.builtins)) is not None:
+                parts.append(f"builtins={s}")
+            parts.append(f"own={self.own!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"global_name={self.global_name!r}, "
-                f"globals={self.globals!r}, "
-                f"builtins={self.builtins!r}, "
-                f"own={self.own!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -8781,32 +9364,32 @@ def _process_dataclass__1f3f3a182fbcb2762c0b1a3905603fade41b0bbe():
 
 
 @_register(
-    installer_sha1='f426847b1d9a8325007040b5a490ebfc1cfd22d4',
+    installer_sha1='b7c2658e95f0afd4d93282d7748946908ca9fdd1',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('at', True, True, None, True, True, None, F"
-            "alse, None), 'instance', 'missing', False), (('observed', True, True, None, True, True, None, False, None)"
-            ", 'instance', 'value', False), (('quiet', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (F"
-            "alse,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('at', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, False,"
+            " None), 'instance', 'value', False), (('quiet', True, True, None, True, True, None, False, None), 'instanc"
+            "e', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False"
+            ",), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'Release'),
     ),
 )
-def _process_dataclass__f426847b1d9a8325007040b5a490ebfc1cfd22d4():
+def _process_dataclass__b7c2658e95f0afd4d93282d7748946908ca9fdd1():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -8823,6 +9406,7 @@ def _process_dataclass__f426847b1d9a8325007040b5a490ebfc1cfd22d4():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -8866,16 +9450,21 @@ def _process_dataclass__f426847b1d9a8325007040b5a490ebfc1cfd22d4():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.at)) is not None:
+                parts.append(f"at={s}")
+            parts.append(f"observed={self.observed!r}")
+            parts.append(f"quiet={self.quiet!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"at={self.at!r}, "
-                f"observed={self.observed!r}, "
-                f"quiet={self.quiet!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -8885,31 +9474,31 @@ def _process_dataclass__f426847b1d9a8325007040b5a490ebfc1cfd22d4():
 
 
 @_register(
-    installer_sha1='7a65a988d0d0babdc9fe322f7881c935f49433a0',
+    installer_sha1='a2fd9ffda4172912e2e363bccdbd180c2cbe9c05',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('depth', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('observed', True, True, None, True, True, None, False, No"
-            "ne), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False"
-            "), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('depth', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', False), (('observed', True, True, None, True, True, None, False"
+            ", None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, F"
+            "alse), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'Resumed'),
     ),
 )
-def _process_dataclass__7a65a988d0d0babdc9fe322f7881c935f49433a0():
+def _process_dataclass__a2fd9ffda4172912e2e363bccdbd180c2cbe9c05():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -8925,6 +9514,7 @@ def _process_dataclass__7a65a988d0d0babdc9fe322f7881c935f49433a0():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -8965,15 +9555,19 @@ def _process_dataclass__7a65a988d0d0babdc9fe322f7881c935f49433a0():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"depth={self.depth!r}")
+            parts.append(f"observed={self.observed!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"depth={self.depth!r}, "
-                f"observed={self.observed!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -8983,23 +9577,23 @@ def _process_dataclass__7a65a988d0d0babdc9fe322f7881c935f49433a0():
 
 
 @_register(
-    installer_sha1='66b9a6182971801cdaf337c0528a5a8bc489f2a3',
+    installer_sha1='6cdbc499cb3bc4795fb744d79e48c7397e092f2e',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('key_type', True, True, None, True, True, N"
-            "one, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), ()"
-            ", False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('key_type', True, True, None, True, Tru"
+            "e, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), (()"
+            ", (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -9007,7 +9601,7 @@ def _process_dataclass__7a65a988d0d0babdc9fe322f7881c935f49433a0():
         ('paal.hir.ir.ops', 'SetDiscard'),
     ),
 )
-def _process_dataclass__66b9a6182971801cdaf337c0528a5a8bc489f2a3():
+def _process_dataclass__6cdbc499cb3bc4795fb744d79e48c7397e092f2e():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -9023,6 +9617,7 @@ def _process_dataclass__66b9a6182971801cdaf337c0528a5a8bc489f2a3():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -9060,14 +9655,18 @@ def _process_dataclass__66b9a6182971801cdaf337c0528a5a8bc489f2a3():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"key_type={self.key_type!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"key_type={self.key_type!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -9077,31 +9676,31 @@ def _process_dataclass__66b9a6182971801cdaf337c0528a5a8bc489f2a3():
 
 
 @_register(
-    installer_sha1='adffcf01ca896943e784af24c5e299b5a7b9abb7',
+    installer_sha1='8586737c5610538598b80a8325ac29ea7b863984',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('oparg', True, True, None, True, True, None"
-            ", False, None), 'instance', 'value', False), (('owned', True, True, None, True, True, None, False, None), "
-            "'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), ()"
-            ", (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('oparg', True, True, None, True, True, "
+            "None, False, None), 'instance', 'value', False), (('owned', True, True, None, True, True, None, False, Non"
+            "e), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False)"
+            ", (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'SetFuncAttr'),
     ),
 )
-def _process_dataclass__adffcf01ca896943e784af24c5e299b5a7b9abb7():
+def _process_dataclass__8586737c5610538598b80a8325ac29ea7b863984():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -9118,6 +9717,7 @@ def _process_dataclass__adffcf01ca896943e784af24c5e299b5a7b9abb7():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -9158,15 +9758,19 @@ def _process_dataclass__adffcf01ca896943e784af24c5e299b5a7b9abb7():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"oparg={self.oparg!r}")
+            parts.append(f"owned={self.owned!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"oparg={self.oparg!r}, "
-                f"owned={self.owned!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -9176,34 +9780,34 @@ def _process_dataclass__adffcf01ca896943e784af24c5e299b5a7b9abb7():
 
 
 @_register(
-    installer_sha1='56f16b49f8df19eee2410c287b14018b94fd13c7',
+    installer_sha1='30701cb95e60edd327cb254daadd240870891b5c',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('fmt', True, True, None, True, True, None, "
-            "False, None), 'instance', 'value', False), (('val_fits', True, True, None, True, True, None, False, None),"
-            " 'instance', 'value', False), (('check_type', True, True, None, True, True, None, False, None), 'instance'"
-            ", 'value', False), (('cache_slot', True, True, None, True, True, None, False, None), 'instance', 'value', "
-            "False), (('field_off', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('o"
-            "wner_cls', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False"
-            ",), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('fmt', True, True, None, True, True, No"
+            "ne, False, None), 'instance', 'value', False), (('val_fits', True, True, None, True, True, None, False, No"
+            "ne), 'instance', 'value', False), (('check_type', True, True, None, True, True, None, False, None), 'insta"
+            "nce', 'value', False), (('cache_slot', True, True, None, True, True, None, False, None), 'instance', 'valu"
+            "e', False), (('field_off', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('owner_cls', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((F"
+            "alse,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'StoreArrayInt'),
     ),
 )
-def _process_dataclass__56f16b49f8df19eee2410c287b14018b94fd13c7():
+def _process_dataclass__30701cb95e60edd327cb254daadd240870891b5c():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -9224,6 +9828,7 @@ def _process_dataclass__56f16b49f8df19eee2410c287b14018b94fd13c7():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -9276,19 +9881,23 @@ def _process_dataclass__56f16b49f8df19eee2410c287b14018b94fd13c7():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"fmt={self.fmt!r}")
+            parts.append(f"val_fits={self.val_fits!r}")
+            parts.append(f"check_type={self.check_type!r}")
+            parts.append(f"cache_slot={self.cache_slot!r}")
+            parts.append(f"field_off={self.field_off!r}")
+            parts.append(f"owner_cls={self.owner_cls!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"fmt={self.fmt!r}, "
-                f"val_fits={self.val_fits!r}, "
-                f"check_type={self.check_type!r}, "
-                f"cache_slot={self.cache_slot!r}, "
-                f"field_off={self.field_off!r}, "
-                f"owner_cls={self.owner_cls!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -9298,31 +9907,31 @@ def _process_dataclass__56f16b49f8df19eee2410c287b14018b94fd13c7():
 
 
 @_register(
-    installer_sha1='c350ca2a1a80e5975e404dc3cb77b2390196609e',
+    installer_sha1='1231a85dd18cd05f4a6e0dd672812f9031db6fdd',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('owned', True, True, None, True, True, None"
-            ", False, None), 'instance', 'value', False), (('key_type', True, True, None, True, True, None, False, None"
-            "), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False),"
-            " (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('owned', True, True, None, True, True, "
+            "None, False, None), 'instance', 'value', False), (('key_type', True, True, None, True, True, None, False, "
+            "None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, Fal"
+            "se), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'StoreDictItem'),
     ),
 )
-def _process_dataclass__c350ca2a1a80e5975e404dc3cb77b2390196609e():
+def _process_dataclass__1231a85dd18cd05f4a6e0dd672812f9031db6fdd():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -9339,6 +9948,7 @@ def _process_dataclass__c350ca2a1a80e5975e404dc3cb77b2390196609e():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -9379,15 +9989,19 @@ def _process_dataclass__c350ca2a1a80e5975e404dc3cb77b2390196609e():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"owned={self.owned!r}")
+            parts.append(f"key_type={self.key_type!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"owned={self.owned!r}, "
-                f"key_type={self.key_type!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -9397,38 +10011,38 @@ def _process_dataclass__c350ca2a1a80e5975e404dc3cb77b2390196609e():
 
 
 @_register(
-    installer_sha1='b782ffa0ddfd27ddee308abd718ba9287aa028a5',
+    installer_sha1='162890fcb17ed3f968d7ab8b6d310bd75f9274d8',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, None"
-            ", False, None), 'instance', 'missing', False), (('version', True, True, None, True, True, None, False, Non"
-            "e), 'instance', 'missing', False), (('offset', True, True, None, True, True, None, False, None), 'instance"
-            "', 'missing', False), (('attr', True, True, None, True, True, None, False, None), 'instance', 'value', Fal"
-            "se), (('cls', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('slot', Tru"
-            "e, True, None, True, True, None, False, None), 'instance', 'value', False), (('keeps', True, True, None, T"
-            "rue, True, None, False, None), 'instance', 'value', False), (('fresh', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('owned', True, True, None, True, True, None, False, None), '"
-            "instance', 'value', False), (('consumed', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (F"
-            "alse,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('version', True, True, None, True, True, None, Fals"
+            "e, None), 'instance', 'missing', False), (('offset', True, True, None, True, True, None, False, None), 'in"
+            "stance', 'missing', False), (('attr', True, True, None, True, True, None, False, None), 'instance', 'value"
+            "', False), (('cls', True, True, None, True, True, None, False, None), 'instance', 'value', 'or_none'), (('"
+            "slot', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('keeps', True, Tru"
+            "e, None, True, True, None, False, None), 'instance', 'value', False), (('fresh', True, True, None, True, T"
+            "rue, None, False, None), 'instance', 'value', False), (('owned', True, True, None, True, True, None, False"
+            ", None), 'instance', 'value', False), (('consumed', True, True, None, True, True, None, False, None), 'ins"
+            "tance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (F"
+            "alse,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'StoreField'),
     ),
 )
-def _process_dataclass__b782ffa0ddfd27ddee308abd718ba9287aa028a5():
+def _process_dataclass__162890fcb17ed3f968d7ab8b6d310bd75f9274d8():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -9450,6 +10064,7 @@ def _process_dataclass__b782ffa0ddfd27ddee308abd718ba9287aa028a5():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -9514,23 +10129,29 @@ def _process_dataclass__b782ffa0ddfd27ddee308abd718ba9287aa028a5():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"version={self.version!r}")
+            parts.append(f"offset={self.offset!r}")
+            parts.append(f"attr={self.attr!r}")
+            if (v := self.cls) is not None:
+                parts.append(f"cls={v!r}")
+            parts.append(f"slot={self.slot!r}")
+            parts.append(f"keeps={self.keeps!r}")
+            parts.append(f"fresh={self.fresh!r}")
+            parts.append(f"owned={self.owned!r}")
+            parts.append(f"consumed={self.consumed!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"instr={self.instr!r}, "
-                f"version={self.version!r}, "
-                f"offset={self.offset!r}, "
-                f"attr={self.attr!r}, "
-                f"cls={self.cls!r}, "
-                f"slot={self.slot!r}, "
-                f"keeps={self.keeps!r}, "
-                f"fresh={self.fresh!r}, "
-                f"owned={self.owned!r}, "
-                f"consumed={self.consumed!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -9540,34 +10161,34 @@ def _process_dataclass__b782ffa0ddfd27ddee308abd718ba9287aa028a5():
 
 
 @_register(
-    installer_sha1='9014c50a3bf87baa946093ccf775fc4bf9deebb9',
+    installer_sha1='5c8962bd0169a3dc01d2b3050da030826abd10a6',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('offset', True, True, None, True, True, Non"
-            "e, False, None), 'instance', 'missing', False), (('kind', True, True, None, True, True, None, False, None)"
-            ", 'instance', 'missing', False), (('attr', True, True, None, True, True, None, False, None), 'instance', '"
-            "value', False), (('checked', True, True, None, True, True, None, False, None), 'instance', 'value', False)"
-            ", (('cls', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('via_object_se"
-            "tattr', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,),"
-            " (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('offset', True, True, None, True, True,"
+            " None, False, None), 'instance', 'missing', False), (('kind', True, True, None, True, True, None, False, N"
+            "one), 'instance', 'missing', False), (('attr', True, True, None, True, True, None, False, None), 'instance"
+            "', 'value', False), (('checked', True, True, None, True, True, None, False, None), 'instance', 'value', Fa"
+            "lse), (('cls', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('via_objec"
+            "t_setattr', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((Fals"
+            "e,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'StoreMember'),
     ),
 )
-def _process_dataclass__9014c50a3bf87baa946093ccf775fc4bf9deebb9():
+def _process_dataclass__5c8962bd0169a3dc01d2b3050da030826abd10a6():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -9586,6 +10207,7 @@ def _process_dataclass__9014c50a3bf87baa946093ccf775fc4bf9deebb9():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -9638,19 +10260,23 @@ def _process_dataclass__9014c50a3bf87baa946093ccf775fc4bf9deebb9():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"offset={self.offset!r}")
+            parts.append(f"kind={self.kind!r}")
+            parts.append(f"attr={self.attr!r}")
+            parts.append(f"checked={self.checked!r}")
+            parts.append(f"cls={self.cls!r}")
+            parts.append(f"via_object_setattr={self.via_object_setattr!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"offset={self.offset!r}, "
-                f"kind={self.kind!r}, "
-                f"attr={self.attr!r}, "
-                f"checked={self.checked!r}, "
-                f"cls={self.cls!r}, "
-                f"via_object_setattr={self.via_object_setattr!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -9660,32 +10286,32 @@ def _process_dataclass__9014c50a3bf87baa946093ccf775fc4bf9deebb9():
 
 
 @_register(
-    installer_sha1='a1883af8eb121fc49ba808db296658ed39aecae1',
+    installer_sha1='d3ec670e2a4cb0b282c77018cffefe62b25fce0f',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('size', True, True, None, True, True, None,"
-            " False, None), 'instance', 'missing', False), (('exact', True, True, None, True, True, None, False, None),"
-            " 'instance', 'value', False), (('non_neg', True, True, None, True, True, None, False, None), 'instance', '"
-            "value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), ("
-            "False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('size', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'missing', False), (('exact', True, True, None, True, True, None, False, No"
+            "ne), 'instance', 'value', False), (('non_neg', True, True, None, True, True, None, False, None), 'instance"
+            "', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,"
+            "), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'StructCheckOffset'),
     ),
 )
-def _process_dataclass__a1883af8eb121fc49ba808db296658ed39aecae1():
+def _process_dataclass__d3ec670e2a4cb0b282c77018cffefe62b25fce0f():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -9702,6 +10328,7 @@ def _process_dataclass__a1883af8eb121fc49ba808db296658ed39aecae1():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -9745,16 +10372,20 @@ def _process_dataclass__a1883af8eb121fc49ba808db296658ed39aecae1():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"size={self.size!r}")
+            parts.append(f"exact={self.exact!r}")
+            parts.append(f"non_neg={self.non_neg!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"size={self.size!r}, "
-                f"exact={self.exact!r}, "
-                f"non_neg={self.non_neg!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -9764,31 +10395,31 @@ def _process_dataclass__a1883af8eb121fc49ba808db296658ed39aecae1():
 
 
 @_register(
-    installer_sha1='84d5a7165b7d08ccbae137efc84ac92762f170ec',
+    installer_sha1='4768731534c25031254c9efe94da9367e483f0a0',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('plan', True, True, None, True, True, None,"
-            " False, None), 'instance', 'missing', False), (('checked_mask', True, True, None, True, True, None, False,"
-            " None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, Fa"
-            "lse), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('plan', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'missing', False), (('checked_mask', True, True, None, True, True, None, Fa"
+            "lse, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False"
+            ", False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'StructPack'),
     ),
 )
-def _process_dataclass__84d5a7165b7d08ccbae137efc84ac92762f170ec():
+def _process_dataclass__4768731534c25031254c9efe94da9367e483f0a0():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -9804,6 +10435,7 @@ def _process_dataclass__84d5a7165b7d08ccbae137efc84ac92762f170ec():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -9844,15 +10476,19 @@ def _process_dataclass__84d5a7165b7d08ccbae137efc84ac92762f170ec():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"plan={self.plan!r}")
+            parts.append(f"checked_mask={self.checked_mask!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"plan={self.plan!r}, "
-                f"checked_mask={self.checked_mask!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -9862,32 +10498,32 @@ def _process_dataclass__84d5a7165b7d08ccbae137efc84ac92762f170ec():
 
 
 @_register(
-    installer_sha1='0caf2fd5c5374f605e6a372444d7257373b4a8a5',
+    installer_sha1='de9f579bf72055b9019c9a1e36f745e9c24c43b7',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('plan', True, True, None, True, True, None,"
-            " False, None), 'instance', 'missing', False), (('checked_mask', True, True, None, True, True, None, False,"
-            " None), 'instance', 'value', False), (('non_neg', True, True, None, True, True, None, False, None), 'insta"
-            "nce', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (Fal"
-            "se,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('plan', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'missing', False), (('checked_mask', True, True, None, True, True, None, Fa"
+            "lse, None), 'instance', 'value', False), (('non_neg', True, True, None, True, True, None, False, None), 'i"
+            "nstance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), "
+            "(False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'StructPackInto'),
     ),
 )
-def _process_dataclass__0caf2fd5c5374f605e6a372444d7257373b4a8a5():
+def _process_dataclass__de9f579bf72055b9019c9a1e36f745e9c24c43b7():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -9904,6 +10540,7 @@ def _process_dataclass__0caf2fd5c5374f605e6a372444d7257373b4a8a5():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -9947,16 +10584,20 @@ def _process_dataclass__0caf2fd5c5374f605e6a372444d7257373b4a8a5():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"plan={self.plan!r}")
+            parts.append(f"checked_mask={self.checked_mask!r}")
+            parts.append(f"non_neg={self.non_neg!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"plan={self.plan!r}, "
-                f"checked_mask={self.checked_mask!r}, "
-                f"non_neg={self.non_neg!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -9966,34 +10607,34 @@ def _process_dataclass__0caf2fd5c5374f605e6a372444d7257373b4a8a5():
 
 
 @_register(
-    installer_sha1='0d9ad3e7eecf3abce7e4589a360d58c868f455fe',
+    installer_sha1='1a66d3ef8ff88dd931ad9217ef7582e91b765709',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('total_size', True, True, None, True, True,"
-            " None, False, None), 'instance', 'missing', False), (('offset', True, True, None, True, True, None, False,"
-            " None), 'instance', 'missing', False), (('kind', True, True, None, True, True, None, False, None), 'instan"
-            "ce', 'missing', False), (('big_endian', True, True, None, True, True, None, False, None), 'instance', 'val"
-            "ue', False), (('exact', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('"
-            "non_neg', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,"
-            "), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('total_size', True, True, None, True, T"
+            "rue, None, False, None), 'instance', 'missing', False), (('offset', True, True, None, True, True, None, Fa"
+            "lse, None), 'instance', 'missing', False), (('kind', True, True, None, True, True, None, False, None), 'in"
+            "stance', 'missing', False), (('big_endian', True, True, None, True, True, None, False, None), 'instance', "
+            "'value', False), (('exact', True, True, None, True, True, None, False, None), 'instance', 'value', False),"
+            " (('non_neg', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((Fa"
+            "lse,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'StructUnpackByteArray'),
     ),
 )
-def _process_dataclass__0d9ad3e7eecf3abce7e4589a360d58c868f455fe():
+def _process_dataclass__1a66d3ef8ff88dd931ad9217ef7582e91b765709():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -10011,6 +10652,7 @@ def _process_dataclass__0d9ad3e7eecf3abce7e4589a360d58c868f455fe():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -10063,19 +10705,23 @@ def _process_dataclass__0d9ad3e7eecf3abce7e4589a360d58c868f455fe():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"total_size={self.total_size!r}")
+            parts.append(f"offset={self.offset!r}")
+            parts.append(f"kind={self.kind!r}")
+            parts.append(f"big_endian={self.big_endian!r}")
+            parts.append(f"exact={self.exact!r}")
+            parts.append(f"non_neg={self.non_neg!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"total_size={self.total_size!r}, "
-                f"offset={self.offset!r}, "
-                f"kind={self.kind!r}, "
-                f"big_endian={self.big_endian!r}, "
-                f"exact={self.exact!r}, "
-                f"non_neg={self.non_neg!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -10085,32 +10731,32 @@ def _process_dataclass__0d9ad3e7eecf3abce7e4589a360d58c868f455fe():
 
 
 @_register(
-    installer_sha1='31bff897b87d06de9f63c405b058d35755ca523d',
+    installer_sha1='7eef1e5fbfce3892ee47af98aba319541337eef9',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('offset', True, True, None, True, True, Non"
-            "e, False, None), 'instance', 'missing', False), (('kind', True, True, None, True, True, None, False, None)"
-            ", 'instance', 'missing', False), (('big_endian', True, True, None, True, True, None, False, None), 'instan"
-            "ce', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (Fals"
-            "e,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('offset', True, True, None, True, True,"
+            " None, False, None), 'instance', 'missing', False), (('kind', True, True, None, True, True, None, False, N"
+            "one), 'instance', 'missing', False), (('big_endian', True, True, None, True, True, None, False, None), 'in"
+            "stance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), ("
+            "False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'StructUnpackBytes'),
     ),
 )
-def _process_dataclass__31bff897b87d06de9f63c405b058d35755ca523d():
+def _process_dataclass__7eef1e5fbfce3892ee47af98aba319541337eef9():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -10126,6 +10772,7 @@ def _process_dataclass__31bff897b87d06de9f63c405b058d35755ca523d():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -10169,16 +10816,20 @@ def _process_dataclass__31bff897b87d06de9f63c405b058d35755ca523d():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"offset={self.offset!r}")
+            parts.append(f"kind={self.kind!r}")
+            parts.append(f"big_endian={self.big_endian!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"offset={self.offset!r}, "
-                f"kind={self.kind!r}, "
-                f"big_endian={self.big_endian!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -10188,32 +10839,32 @@ def _process_dataclass__31bff897b87d06de9f63c405b058d35755ca523d():
 
 
 @_register(
-    installer_sha1='814ece20f90f703cebe49e20c28fdbd34e7b9d09',
+    installer_sha1='8e37a1e08bf8307647b71a7126574f790d26d2dd',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('op', True, True, None, True, True, None, F"
-            "alse, None), 'instance', 'missing', False), (('left_n', True, True, None, True, True, None, False, None), "
-            "'instance', 'value', False), (('right_n', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (F"
-            "alse,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('op', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'missing', False), (('left_n', True, True, None, True, True, None, False, Non"
+            "e), 'instance', 'value', False), (('right_n', True, True, None, True, True, None, False, None), 'instance'"
+            ", 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,)"
+            ", (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'TupleCompare'),
     ),
 )
-def _process_dataclass__814ece20f90f703cebe49e20c28fdbd34e7b9d09():
+def _process_dataclass__8e37a1e08bf8307647b71a7126574f790d26d2dd():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -10230,6 +10881,7 @@ def _process_dataclass__814ece20f90f703cebe49e20c28fdbd34e7b9d09():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -10273,16 +10925,20 @@ def _process_dataclass__814ece20f90f703cebe49e20c28fdbd34e7b9d09():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"op={self.op!r}")
+            parts.append(f"left_n={self.left_n!r}")
+            parts.append(f"right_n={self.right_n!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"op={self.op!r}, "
-                f"left_n={self.left_n!r}, "
-                f"right_n={self.right_n!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -10292,30 +10948,30 @@ def _process_dataclass__814ece20f90f703cebe49e20c28fdbd34e7b9d09():
 
 
 @_register(
-    installer_sha1='cdb9f13add1e887b5cef1ac13b372076c7376901',
+    installer_sha1='9508c24f4897c8685de9f99705bc7d461071c278',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('kinds', True, True, None, True, True, None"
-            ", False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), F"
-            "alse, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('kinds', True, True, None, True, True, "
+            "None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), ("
+            "), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'TupleSplice'),
     ),
 )
-def _process_dataclass__cdb9f13add1e887b5cef1ac13b372076c7376901():
+def _process_dataclass__9508c24f4897c8685de9f99705bc7d461071c278():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -10331,6 +10987,7 @@ def _process_dataclass__cdb9f13add1e887b5cef1ac13b372076c7376901():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -10368,14 +11025,18 @@ def _process_dataclass__cdb9f13add1e887b5cef1ac13b372076c7376901():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"kinds={self.kinds!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"kinds={self.kinds!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -10385,23 +11046,23 @@ def _process_dataclass__cdb9f13add1e887b5cef1ac13b372076c7376901():
 
 
 @_register(
-    installer_sha1='9b9726ec60808de49b8b1c2159a18150202b0c0e',
+    installer_sha1='a695a7eb5319a5fde90c595f62fb86e132d7de27',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('maybe_null', True, True, None, True, True,"
-            " None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), "
-            "(), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('maybe_null', True, True, None, True, T"
+            "rue, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ("
+            "(), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -10409,7 +11070,7 @@ def _process_dataclass__cdb9f13add1e887b5cef1ac13b372076c7376901():
         ('paal.hir.ir.ops', 'UnboxInt'),
     ),
 )
-def _process_dataclass__9b9726ec60808de49b8b1c2159a18150202b0c0e():
+def _process_dataclass__a695a7eb5319a5fde90c595f62fb86e132d7de27():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -10425,6 +11086,7 @@ def _process_dataclass__9b9726ec60808de49b8b1c2159a18150202b0c0e():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -10462,14 +11124,18 @@ def _process_dataclass__9b9726ec60808de49b8b1c2159a18150202b0c0e():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"maybe_null={self.maybe_null!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"maybe_null={self.maybe_null!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -10479,30 +11145,30 @@ def _process_dataclass__9b9726ec60808de49b8b1c2159a18150202b0c0e():
 
 
 @_register(
-    installer_sha1='162675f94185c7ec6a6b4dd965885f6850ef3e41',
+    installer_sha1='faa61101bbee3d1c6b99ffdc0448bb375215536f',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('cls', True, True, None, True, True, None, "
-            "False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), Fal"
-            "se, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('cls', True, True, None, True, True, No"
+            "ne, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (),"
+            " False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'UnboxIntIndex'),
     ),
 )
-def _process_dataclass__162675f94185c7ec6a6b4dd965885f6850ef3e41():
+def _process_dataclass__faa61101bbee3d1c6b99ffdc0448bb375215536f():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -10518,6 +11184,7 @@ def _process_dataclass__162675f94185c7ec6a6b4dd965885f6850ef3e41():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -10555,14 +11222,18 @@ def _process_dataclass__162675f94185c7ec6a6b4dd965885f6850ef3e41():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"cls={self.cls!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"cls={self.cls!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -10572,30 +11243,30 @@ def _process_dataclass__162675f94185c7ec6a6b4dd965885f6850ef3e41():
 
 
 @_register(
-    installer_sha1='2cb8cd7963bc3608e6b36bc6ab8a14ca9831e7ce',
+    installer_sha1='79ece28adb6c19c5dc4a02f62a7b31dbcd13bedf',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('obj_owned', True, True, None, True, True, "
-            "None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), ("
-            "), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('obj_owned', True, True, None, True, Tr"
+            "ue, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), (("
+            "), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'VirtualBoundMethod'),
     ),
 )
-def _process_dataclass__2cb8cd7963bc3608e6b36bc6ab8a14ca9831e7ce():
+def _process_dataclass__79ece28adb6c19c5dc4a02f62a7b31dbcd13bedf():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -10611,6 +11282,7 @@ def _process_dataclass__2cb8cd7963bc3608e6b36bc6ab8a14ca9831e7ce():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -10648,14 +11320,18 @@ def _process_dataclass__2cb8cd7963bc3608e6b36bc6ab8a14ca9831e7ce():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"obj_owned={self.obj_owned!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"obj_owned={self.obj_owned!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -10665,23 +11341,23 @@ def _process_dataclass__2cb8cd7963bc3608e6b36bc6ab8a14ca9831e7ce():
 
 
 @_register(
-    installer_sha1='f3ef47254e1502c5616b3c4c2ef9329492209c12',
+    installer_sha1='2c0f709b144f9de4b15b9f9fb10ce309cdba69f1',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('nullable', True, True, None, True, True, N"
-            "one, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), ()"
-            ", False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('nullable', True, True, None, True, Tru"
+            "e, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), (()"
+            ", (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -10689,7 +11365,7 @@ def _process_dataclass__2cb8cd7963bc3608e6b36bc6ab8a14ca9831e7ce():
         ('paal.hir.ir.ops', 'VirtualList'),
     ),
 )
-def _process_dataclass__f3ef47254e1502c5616b3c4c2ef9329492209c12():
+def _process_dataclass__2c0f709b144f9de4b15b9f9fb10ce309cdba69f1():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -10705,6 +11381,7 @@ def _process_dataclass__f3ef47254e1502c5616b3c4c2ef9329492209c12():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -10742,14 +11419,18 @@ def _process_dataclass__f3ef47254e1502c5616b3c4c2ef9329492209c12():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"nullable={self.nullable!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"nullable={self.nullable!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -10759,31 +11440,31 @@ def _process_dataclass__f3ef47254e1502c5616b3c4c2ef9329492209c12():
 
 
 @_register(
-    installer_sha1='fc2126e45a9cd90383b476ccc1dbbc506ee124ac',
+    installer_sha1='1ffe2e4551288c0b68f1a70755970da68bbd4335',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('mode', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('frozen', True, True, None, True, True, None, False, None), "
-            "'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), ()"
-            ", (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('mode', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'value', False), (('frozen', True, True, None, True, True, None, False, Non"
+            "e), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False)"
+            ", (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'VirtualDictIter'),
     ),
 )
-def _process_dataclass__fc2126e45a9cd90383b476ccc1dbbc506ee124ac():
+def _process_dataclass__1ffe2e4551288c0b68f1a70755970da68bbd4335():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -10800,6 +11481,7 @@ def _process_dataclass__fc2126e45a9cd90383b476ccc1dbbc506ee124ac():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -10840,15 +11522,19 @@ def _process_dataclass__fc2126e45a9cd90383b476ccc1dbbc506ee124ac():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"mode={self.mode!r}")
+            parts.append(f"frozen={self.frozen!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"mode={self.mode!r}, "
-                f"frozen={self.frozen!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -10858,33 +11544,33 @@ def _process_dataclass__fc2126e45a9cd90383b476ccc1dbbc506ee124ac():
 
 
 @_register(
-    installer_sha1='764c327dfaf852ca5b8f00bd5b41fa690b16963c',
+    installer_sha1='8e0a00257ea49d063294ac593b0eca4904b9ffb0',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('ctor', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('alloc_stores', True, True, None, True, True, None, False, N"
-            "one), 'instance', 'value', False), (('owned_mask', True, True, None, True, True, None, False, None), 'inst"
-            "ance', 'value', False), (('nullable', True, True, None, True, True, None, False, None), 'instance', 'value"
-            "', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False"
-            ",), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('ctor', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'value', 'short'), (('alloc_stores', True, True, None, True, True, None, Fa"
+            "lse, None), 'instance', 'value', False), (('owned_mask', True, True, None, True, True, None, False, None),"
+            " 'instance', 'value', False), (('nullable', True, True, None, True, True, None, False, None), 'instance', "
+            "'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), "
+            "(False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'VirtualRecord'),
     ),
 )
-def _process_dataclass__764c327dfaf852ca5b8f00bd5b41fa690b16963c():
+def _process_dataclass__8e0a00257ea49d063294ac593b0eca4904b9ffb0():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -10903,6 +11589,7 @@ def _process_dataclass__764c327dfaf852ca5b8f00bd5b41fa690b16963c():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -10949,17 +11636,22 @@ def _process_dataclass__764c327dfaf852ca5b8f00bd5b41fa690b16963c():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.ctor)) is not None:
+                parts.append(f"ctor={s}")
+            parts.append(f"alloc_stores={self.alloc_stores!r}")
+            parts.append(f"owned_mask={self.owned_mask!r}")
+            parts.append(f"nullable={self.nullable!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"ctor={self.ctor!r}, "
-                f"alloc_stores={self.alloc_stores!r}, "
-                f"owned_mask={self.owned_mask!r}, "
-                f"nullable={self.nullable!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -10969,33 +11661,33 @@ def _process_dataclass__764c327dfaf852ca5b8f00bd5b41fa690b16963c():
 
 
 @_register(
-    installer_sha1='4b8ab35a55b9609db3edb7050d789b53f9e73468',
+    installer_sha1='dd19c600803029733a96a7ee72a3e512a9e16d81',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('kind', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('reverse', True, True, None, True, True, None, False, None),"
-            " 'instance', 'value', False), (('sliced', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', False), (('none_mask', True, True, None, True, True, None, False, None), 'instance', 'value', False"
-            "), (('unboxed_int', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False)"
-            ", ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('kind', True, True, None, True, True, N"
+            "one, False, None), 'instance', 'value', False), (('reverse', True, True, None, True, True, None, False, No"
+            "ne), 'instance', 'value', False), (('sliced', True, True, None, True, True, None, False, None), 'instance'"
+            ", 'value', False), (('none_mask', True, True, None, True, True, None, False, None), 'instance', 'value', F"
+            "alse), (('unboxed_int', True, True, None, True, True, None, False, None), 'instance', 'value', False)), Fa"
+            "lse), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'VirtualSeqIter'),
     ),
 )
-def _process_dataclass__4b8ab35a55b9609db3edb7050d789b53f9e73468():
+def _process_dataclass__dd19c600803029733a96a7ee72a3e512a9e16d81():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -11015,6 +11707,7 @@ def _process_dataclass__4b8ab35a55b9609db3edb7050d789b53f9e73468():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -11064,18 +11757,22 @@ def _process_dataclass__4b8ab35a55b9609db3edb7050d789b53f9e73468():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"kind={self.kind!r}")
+            parts.append(f"reverse={self.reverse!r}")
+            parts.append(f"sliced={self.sliced!r}")
+            parts.append(f"none_mask={self.none_mask!r}")
+            parts.append(f"unboxed_int={self.unboxed_int!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"kind={self.kind!r}, "
-                f"reverse={self.reverse!r}, "
-                f"sliced={self.sliced!r}, "
-                f"none_mask={self.none_mask!r}, "
-                f"unboxed_int={self.unboxed_int!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -11085,30 +11782,30 @@ def _process_dataclass__4b8ab35a55b9609db3edb7050d789b53f9e73468():
 
 
 @_register(
-    installer_sha1='755d0b3e14efcbeefb02828b2eb8d5a0e3c73516',
+    installer_sha1='e431a4265e39e928cf5dd066bbb77d37d39b2a83',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('frozen', True, True, None, True, True, Non"
-            "e, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), "
-            "False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('frozen', True, True, None, True, True,"
+            " None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), "
+            "(), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'VirtualSetIter'),
     ),
 )
-def _process_dataclass__755d0b3e14efcbeefb02828b2eb8d5a0e3c73516():
+def _process_dataclass__e431a4265e39e928cf5dd066bbb77d37d39b2a83():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -11124,6 +11821,7 @@ def _process_dataclass__755d0b3e14efcbeefb02828b2eb8d5a0e3c73516():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -11161,14 +11859,18 @@ def _process_dataclass__755d0b3e14efcbeefb02828b2eb8d5a0e3c73516():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"frozen={self.frozen!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"frozen={self.frozen!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -11178,30 +11880,30 @@ def _process_dataclass__755d0b3e14efcbeefb02828b2eb8d5a0e3c73516():
 
 
 @_register(
-    installer_sha1='eb78f2144b97011f3e15083f100086dded996f6a',
+    installer_sha1='877aeb8844d4fccd5ca62486d0b9bb674f6e0ac1',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
-            "e, True, None, False, None), 'instance', 'factory', False), (('state', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('ARG_REPS', True, True, None, True, False, None, False, None"
-            "), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var"
-            "', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', Fa"
-            "lse), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCR"
-            "ATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, T"
-            "rue, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, Tr"
-            "ue, False, None, False, None), 'class_var', 'value', False), (('reverse', True, True, None, True, True, No"
-            "ne, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (),"
-            " False, False), (), (False,), (False,), (None,)))"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('reverse', True, True, None, True, True"
+            ", None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((),"
+            " (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'VirtualTupleIter'),
     ),
 )
-def _process_dataclass__eb78f2144b97011f3e15083f100086dded996f6a():
+def _process_dataclass__877aeb8844d4fccd5ca62486d0b9bb674f6e0ac1():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -11217,6 +11919,7 @@ def _process_dataclass__eb78f2144b97011f3e15083f100086dded996f6a():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -11254,14 +11957,18 @@ def _process_dataclass__eb78f2144b97011f3e15083f100086dded996f6a():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"reverse={self.reverse!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"args={self.args!r}, "
-                f"state={self.state!r}, "
-                f"reverse={self.reverse!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -11271,30 +11978,30 @@ def _process_dataclass__eb78f2144b97011f3e15083f100086dded996f6a():
 
 
 @_register(
-    installer_sha1='77b547cf8b99714d405599568999adb19a914b8e',
+    installer_sha1='6524652e221ae7a57826497b8169a1bd23388c6d',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
             "e, False, False), ((('func', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('instr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('local"
-            "s', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('stack', True, Tru"
-            "e, None, True, False, None, False, None), 'instance', 'missing', False), (('resumed', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'missing', False), (('done', True, True, None, True, False, Non"
-            "e, False, None), 'instance', 'value', False), (('window', True, True, None, True, False, 'i32', False, Non"
-            "e), 'instance', 'value', False), (('quiet', True, True, None, True, False, None, False, None), 'instance',"
-            " 'value', False), (('parent', True, True, None, True, False, None, False, None), 'instance', 'value', Fals"
-            "e), (('next_offset', True, True, None, True, False, 'i32', False, None), 'instance', 'value', False), (('p"
-            "ush_null', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('ctor_inst', "
-            "True, True, None, True, False, None, False, None), 'instance', 'value', False), (('discard_result', True, "
-            "True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',)"
-            ", (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "se), (('instr', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('loc"
+            "als', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('stack', True,"
+            " True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('resumed', True, True, No"
+            "ne, True, False, None, False, None), 'instance', 'missing', 'short'), (('done', True, True, None, True, Fa"
+            "lse, None, False, None), 'instance', 'value', False), (('window', True, True, None, True, False, 'i32', Fa"
+            "lse, None), 'instance', 'value', False), (('quiet', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'value', False), (('parent', True, True, None, True, False, None, False, None), 'instance', 'valu"
+            "e', 'short'), (('next_offset', True, True, None, True, False, 'i32', False, None), 'instance', 'value', Fa"
+            "lse), (('push_null', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('ct"
+            "or_inst', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('discard_res"
+            "ult', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), "
+            "(), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.states', 'CalleeFrame'),
     ),
 )
-def _process_dataclass__77b547cf8b99714d405599568999adb19a914b8e():
+def _process_dataclass__6524652e221ae7a57826497b8169a1bd23388c6d():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -11313,6 +12020,7 @@ def _process_dataclass__77b547cf8b99714d405599568999adb19a914b8e():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -11438,21 +12146,29 @@ def _process_dataclass__77b547cf8b99714d405599568999adb19a914b8e():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"func={self.func!r}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            if (s := __dc_gen__short_repr__(self.locals)) is not None:
+                parts.append(f"locals={s}")
+            if (s := __dc_gen__short_repr__(self.stack)) is not None:
+                parts.append(f"stack={s}")
+            if (s := __dc_gen__short_repr__(self.resumed)) is not None:
+                parts.append(f"resumed={s}")
+            parts.append(f"done={self.done!r}")
+            parts.append(f"window={self.window!r}")
+            parts.append(f"quiet={self.quiet!r}")
+            if (s := __dc_gen__short_repr__(self.parent)) is not None:
+                parts.append(f"parent={s}")
+            parts.append(f"next_offset={self.next_offset!r}")
+            parts.append(f"push_null={self.push_null!r}")
+            if (s := __dc_gen__short_repr__(self.ctor_inst)) is not None:
+                parts.append(f"ctor_inst={s}")
+            parts.append(f"discard_result={self.discard_result!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"func={self.func!r}, "
-                f"instr={self.instr!r}, "
-                f"locals={self.locals!r}, "
-                f"stack={self.stack!r}, "
-                f"resumed={self.resumed!r}, "
-                f"done={self.done!r}, "
-                f"window={self.window!r}, "
-                f"quiet={self.quiet!r}, "
-                f"parent={self.parent!r}, "
-                f"next_offset={self.next_offset!r}, "
-                f"push_null={self.push_null!r}, "
-                f"ctor_inst={self.ctor_inst!r}, "
-                f"discard_result={self.discard_result!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -11462,24 +12178,24 @@ def _process_dataclass__77b547cf8b99714d405599568999adb19a914b8e():
 
 
 @_register(
-    installer_sha1='376bc1dbc83eb84292b7e50aa6933ac25b0bc775',
+    installer_sha1='c6d88d7633124afe1917e56e0c257600878a1aa6',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, None, False, False, False,"
-            " False, False), ((('instr', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
-            "e), (('stack', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('pending'"
-            ", True, True, None, True, False, None, False, None), 'instance', 'value', False), (('live', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'value', False), (('drops', True, True, None, True, False"
-            ", None, False, None), 'instance', 'value', False), (('callee', True, True, None, True, False, None, False,"
-            " None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, Fal"
-            "se), (), (False,), (False,), (None,)))"
+            " False, False), ((('instr', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sho"
+            "rt'), (('stack', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('pend"
+            "ing', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('live', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'value', 'short'), (('drops', True, True, None, Tru"
+            "e, False, None, False, None), 'instance', 'value', 'short'), (('callee', True, True, None, True, False, No"
+            "ne, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('add',), (False, False), ((), ()"
+            ", False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.states', 'FrameState'),
     ),
 )
-def _process_dataclass__376bc1dbc83eb84292b7e50aa6933ac25b0bc775():
+def _process_dataclass__c6d88d7633124afe1917e56e0c257600878a1aa6():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -11495,6 +12211,7 @@ def _process_dataclass__376bc1dbc83eb84292b7e50aa6933ac25b0bc775():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -11585,14 +12302,22 @@ def _process_dataclass__376bc1dbc83eb84292b7e50aa6933ac25b0bc775():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            if (s := __dc_gen__short_repr__(self.stack)) is not None:
+                parts.append(f"stack={s}")
+            if (s := __dc_gen__short_repr__(self.pending)) is not None:
+                parts.append(f"pending={s}")
+            if (s := __dc_gen__short_repr__(self.live)) is not None:
+                parts.append(f"live={s}")
+            if (s := __dc_gen__short_repr__(self.drops)) is not None:
+                parts.append(f"drops={s}")
+            if (s := __dc_gen__short_repr__(self.callee)) is not None:
+                parts.append(f"callee={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"instr={self.instr!r}, "
-                f"stack={self.stack!r}, "
-                f"pending={self.pending!r}, "
-                f"live={self.live!r}, "
-                f"drops={self.drops!r}, "
-                f"callee={self.callee!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -11602,22 +12327,22 @@ def _process_dataclass__376bc1dbc83eb84292b7e50aa6933ac25b0bc775():
 
 
 @_register(
-    installer_sha1='a1ebf9f173cc641272df651ce747b67ccffd411c',
+    installer_sha1='516cdcbcc937663dba241dd3dcea8b9d8b39a4c7',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
-            "e, False, False), ((('value', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
-            "lse), (('owned', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('local'"
-            ", True, True, None, True, False, None, False, None), 'instance', 'value', False), (('dup', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False,"
-            " False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('value', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('owned', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('loca"
+            "l', True, True, None, True, False, None, False, None), 'instance', 'value', 'or_none'), (('dup', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), ("
+            "False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.states', 'StackEntry'),
     ),
 )
-def _process_dataclass__a1ebf9f173cc641272df651ce747b67ccffd411c():
+def _process_dataclass__516cdcbcc937663dba241dd3dcea8b9d8b39a4c7():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -11631,6 +12356,7 @@ def _process_dataclass__a1ebf9f173cc641272df651ce747b67ccffd411c():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -11711,12 +12437,16 @@ def _process_dataclass__a1ebf9f173cc641272df651ce747b67ccffd411c():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.value)) is not None:
+                parts.append(f"value={s}")
+            parts.append(f"owned={self.owned!r}")
+            if (v := self.local) is not None:
+                parts.append(f"local={v!r}")
+            parts.append(f"dup={self.dup!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"value={self.value!r}, "
-                f"owned={self.owned!r}, "
-                f"local={self.local!r}, "
-                f"dup={self.dup!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -11726,22 +12456,22 @@ def _process_dataclass__a1ebf9f173cc641272df651ce747b67ccffd411c():
 
 
 @_register(
-    installer_sha1='37101cad5ff6395313040623d8704c625ee96b74',
+    installer_sha1='7447a3e842ae09d657046e9e5b4ff7adcaace4ad',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
             ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
             " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('incoming', True, True, None,"
-            " True, True, None, False, None), 'instance', 'factory', False)), False), ((False,), (), ('none',), (False,"
-            " False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            " True, True, None, False, None), 'instance', 'factory', 'short')), False), ((False,), (), ('none',), (Fals"
+            "e, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.values', 'Phi'),
     ),
 )
-def _process_dataclass__37101cad5ff6395313040623d8704c625ee96b74():
+def _process_dataclass__7447a3e842ae09d657046e9e5b4ff7adcaace4ad():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -11755,6 +12485,7 @@ def _process_dataclass__37101cad5ff6395313040623d8704c625ee96b74():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __init__(
             self,
@@ -11786,12 +12517,15 @@ def _process_dataclass__37101cad5ff6395313040623d8704c625ee96b74():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.incoming)) is not None:
+                parts.append(f"incoming={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rep={self.rep!r}, "
-                f"type={self.type!r}, "
-                f"number={self.number!r}, "
-                f"incoming={self.incoming!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 

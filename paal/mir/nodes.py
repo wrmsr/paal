@@ -418,8 +418,8 @@ class ColdExit(Term):
 @dc.class_options(no_gc=True, unboxed='auto')
 class Block:
     label: str
-    insts: list[Inst] = dc.field(default_factory=list)
-    term: Term | None = None
+    insts: list[Inst] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
+    term: Term | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     # a cold block (docs/54): a guard's miss, a generic fallback, a deopt, an error pad - rendered after every hot
     # block, so the hot path is contiguous machine code (every block ends in its own terminator: order is layout only)
     cold: bool = False
@@ -438,12 +438,12 @@ class Param:
 @dc.dataclass(slots=True)
 class Function:
     name: str
-    ret: Ty | None
-    params: list[Param]
-    blocks: list[Block] = dc.field(default_factory=list)
+    ret: Ty | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
+    params: list[Param] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    blocks: list[Block] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
 
     # facts a producer records for passes (e.g. the frame layout the lowering used); never rendered
-    meta: dict[str, ta.Any] = dc.field(default_factory=dict)
+    meta: dict[str, ta.Any] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
 
     def dispose(self) -> None:
         for b in self.blocks:

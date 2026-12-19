@@ -158,16 +158,16 @@ class SwitchBranch:
 class SwitchNode(DecisionNode):
     path: Path
     kind: SwitchKind
-    branches: tuple[SwitchBranch, ...]
-    fallthrough: DecisionNode
+    branches: tuple[SwitchBranch, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    fallthrough: DecisionNode = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 @dc.dataclass(frozen=True, slots=True)
 class CompiledRuleTree:
     name: str
-    rules: tuple[Rule[ta.Any, ta.Any], ...]
-    root_trees: tuple[tuple[ta.Any, DecisionNode], ...]
-    fallback_tree: DecisionNode | None
+    rules: tuple[Rule[ta.Any, ta.Any], ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    root_trees: tuple[tuple[ta.Any, DecisionNode], ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    fallback_tree: DecisionNode | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     dispatch_by: DispatchBy = 'type'
 
 

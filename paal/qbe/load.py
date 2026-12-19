@@ -76,7 +76,7 @@ def _mask(w: int) -> int:
 class _Loc:
     type: int = LROOT
     off: int = 0
-    blk: Blk | None = None
+    blk: Blk | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 
 @dc.dataclass(slots=True)
@@ -93,9 +93,9 @@ class _Insert:
     num: int = 0
     bid: int = 0
     off: int = 0
-    ins: Ins | None = None
-    phi_m: _Slice | None = None
-    phi_p: Phi | None = None
+    ins: Ins | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    phi_m: _Slice | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    phi_p: Phi | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 
 # the bytes a load reads, per op (0: not a load); -1 for `load`, whose class says

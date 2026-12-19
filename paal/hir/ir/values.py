@@ -35,7 +35,7 @@ class Value:
 class Phi(Value):
     """A value chosen by the edge a block was entered through: `incoming[i]` for the block's i-th predecessor."""
 
-    incoming: list[Value] = dc.field(default_factory=list)
+    incoming: list[Value] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
 
     def operands(self) -> ta.Sequence[Value]:
         return self.incoming

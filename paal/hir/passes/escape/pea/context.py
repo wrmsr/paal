@@ -79,24 +79,30 @@ def make_placeholder(rep: Rep, typ: type | None = None) -> Value:
 class LoopMeta:
     """Per-natural-loop convergence metadata tracked across bounded speculative fixpoint iterations."""
 
-    header: Block
-    body: set[Block]
-    entry_preds: list[Block]
-    back_preds: list[Block]
+    header: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    body: set[Block] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    entry_preds: list[Block] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    back_preds: list[Block] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     # Objects forced to escape before entering `header` on re-iteration
-    forced_escape_vids: set[VId] = dc.field(default_factory=set)
+    forced_escape_vids: set[VId] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
     # Locals forced to materialize before entering `header`
-    forced_escape_locals: set[int] = dc.field(default_factory=set)
+    forced_escape_locals: set[int] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
     # Refined loop-header field reps from prior pass: (tag, vid_or_local_idx, field_key) -> Rep
-    refined_reps: dict[tuple[str, int, FieldKey], Rep] = dc.field(default_factory=dict)
+    refined_reps: dict[tuple[str, int, FieldKey], Rep] = (
+        dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    )
     # Loop-header synthetic vid allocated for rebound locals: local_idx -> (vid, desc)
-    rebound_locals: dict[int, tuple[VId, ObjectDesc]] = dc.field(default_factory=dict)
+    rebound_locals: dict[int, tuple[VId, ObjectDesc]] = (
+        dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    )
     # Loop-header IR Phis rebound across back-edges (sharing `syn_vid` with a matching rebound local if present!)
-    rebound_phis: dict[Phi, tuple[VId, ObjectDesc, bool]] = dc.field(default_factory=dict)
+    rebound_phis: dict[Phi, tuple[VId, ObjectDesc, bool]] = (
+        dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    )
     # Loop-header IR Phis forced to materialize on entry/back-edges
-    forced_escape_phis: set[Phi] = dc.field(default_factory=set)
+    forced_escape_phis: set[Phi] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
     # Local slots that may hold a real Python object on >=1 back-edge (so loop body cannot assume slot is NULL/virtual)
-    real_slots: set[int] = dc.field(default_factory=set)
+    real_slots: set[int] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
 
 
 ##

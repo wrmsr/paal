@@ -202,15 +202,15 @@ class MutLoadState:
 
 @dc.dataclass(slots=True)
 class MutForwardCtx:
-    graph: Graph
-    order: list[Block]
-    block: Block
+    graph: Graph = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    order: list[Block] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     idx: int
-    state: MutLoadState
-    val_local: dict[Value, int]
-    repl: dict[Value, Value]
-    kept: list[Op]
-    skip_ops: set[Op]
+    state: MutLoadState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    val_local: dict[Value, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    repl: dict[Value, Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    kept: list[Op] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    skip_ops: set[Op] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     changed: bool = False
 
     def emit_dup_forward(self, op: Op, src: Value, *, typ: type | None = None) -> None:

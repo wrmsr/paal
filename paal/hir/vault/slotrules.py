@@ -50,14 +50,16 @@ from .validation import get_unshadowed_keys_version
 class SlotResolveCtx:
     """Immutable bundle of live Process-2 addresses and tables used to materialize `PatchSlot`s."""
 
-    ctx: ResolveContext
-    helpers: ta.Mapping[str, int]
-    site_word_addrs: ta.Sequence[int]
-    subtype_table_addrs: ta.Sequence[int]
-    body_cells: GlobalCacheCells | None
-    deps: DepSet | None
-    live_records: ta.Sequence[tuple[RecordCtor, GlobalCacheCells | None]]
-    extra_pins: list[object]
+    ctx: ResolveContext = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    helpers: ta.Mapping[str, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    site_word_addrs: ta.Sequence[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    subtype_table_addrs: ta.Sequence[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    body_cells: GlobalCacheCells | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    deps: DepSet | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    live_records: ta.Sequence[tuple[RecordCtor, GlobalCacheCells | None]] = (
+        dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    )
+    extra_pins: list[object] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     deopt_table_addr: int = 0
 
 

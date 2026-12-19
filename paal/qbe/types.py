@@ -363,7 +363,9 @@ class BSet:
     # `cap`: capacity in bits (whole words); `r`: members under NBIT (up to bit 63 on arm64)
     cap: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     r: int = dc.field(default=0) | dc.field_options(unboxed=False)
-    s: SparseBitIntSet = dc.field(default_factory=SparseBitIntSet)  # members >= NBIT, stored shifted by -NBIT
+    s: SparseBitIntSet = (
+        dc.field(default_factory=SparseBitIntSet) | dc.field_options(repr_fn='short')
+    )  # members >= NBIT, stored shifted by -NBIT
 
     def __post_init__(self) -> None:
         if self.cap:
@@ -519,9 +521,9 @@ class Phi:
     to: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
     cls: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     visit: int = dc.field(default=0) | dc.field_options(unboxed='i32')
-    arg: list[Ref] = dc.field(default_factory=list)
-    blk: list[Blk] = dc.field(default_factory=list)
-    link: Phi | None = None
+    arg: list[Ref] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
+    blk: list[Blk] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
+    link: Phi | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     @property
     def narg(self) -> int:
@@ -549,8 +551,8 @@ class Jmp:
 class Use:
     type: int = dc.field(default=UXXX) | dc.field_options(unboxed='i32')
     bid: int = dc.field(default=0) | dc.field_options(unboxed='i32')
-    u_ins: Ins | None = None  # union u.ins
-    u_phi: Phi | None = None  # union u.phi
+    u_ins: Ins | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')  # union u.ins
+    u_phi: Phi | None = dc.field(default=None) | dc.field_options(repr_fn='short')  # union u.phi
 
 
 ##
@@ -636,7 +638,7 @@ class Alias:
     sym: Sym = dc.field(default=SYM_ZERO) | dc.field_options(inline=True)  # union u.sym
     loc_sz: int = dc.field(default=0) | dc.field_options(unboxed='i32')  # union u.loc.sz (-1 if > NBit)
     loc_m: int = 0  # union u.loc.m (64-bit unsigned bitmask, e.g. MASK64; stays boxed)
-    slot: Alias | None = None
+    slot: Alias | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     def set_from(self, o: Alias) -> None:
         self.type = o.type
@@ -666,7 +668,7 @@ class Hint:
 @dc.class_options(no_gc=True, unboxed=True)
 class Tmp:
     name: str = ''
-    def_: Ins | None = None
+    def_: Ins | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     # -1 mirrors NULL use vector (uses not tracked)
     use_off: int = dc.field(default=-1) | dc.field_options(unboxed='i32')
     use_cap: int = dc.field(default=0) | dc.field_options(unboxed='i32')
@@ -765,10 +767,10 @@ class ColdSite:
     handler_indirect: bool = False
     ctx_indirect: bool = False
     is_ret: bool = True
-    vals: list[Ref] = dc.field(default_factory=list)
-    val_cls: list[int] = dc.field(default_factory=list)
-    val_is_addr: list[bool] = dc.field(default_factory=list)
-    locs: list[StackMapLoc] = dc.field(default_factory=list)
+    vals: list[Ref] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
+    val_cls: list[int] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
+    val_is_addr: list[bool] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
+    locs: list[StackMapLoc] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     live_regs: int = 0
 
 
@@ -778,18 +780,20 @@ class ColdSite:
 
 @dc.dataclass(slots=True)
 class Fn:
-    start: Blk | None = None
-    tmp: list[Tmp] = dc.field(default_factory=list)
-    con: list[Con] = dc.field(default_factory=list)
+    start: Blk | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    tmp: list[Tmp] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
+    con: list[Con] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     # newcon/getcon's search of `con`, indexed (first index per key; brought up to date lazily - util._index_cons)
-    con_index: dict[tuple[int, int, int, int], int] = dc.field(default_factory=dict)
-    con_bits: dict[int, int] = dc.field(default_factory=dict)
+    con_index: dict[tuple[int, int, int, int], int] = (
+        dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    )
+    con_bits: dict[int, int] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
     con_indexed: int = 1  # (con[0] is UNDEF, which the scans skip)
-    mem: list[Mem] = dc.field(default_factory=list)
+    mem: list[Mem] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     nblk: int = 0
     retty: int = -1  # index in typ[], -1 if no aggregate return
     retr: Ref = R
-    rpo: list[Blk] = dc.field(default_factory=list)
+    rpo: list[Blk] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     reg: int = 0  # bits
     slot: int = 0
     first_spill_slot: int = -1
@@ -799,7 +803,7 @@ class Fn:
     leaf: bool = False
     name: str = ''
     lnk: Lnk = dc.field(default_factory=Lnk)
-    cold_sites: list[ColdSite] = dc.field(default_factory=list)
+    cold_sites: list[ColdSite] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
 
     # All allocated blocks and phis, including ones later pruned or detached from the CFG. The Driver owns the function
     # and unlinks their cycles after emission; walking start/rpo alone would miss dead loops, old dominator links, and
@@ -889,7 +893,7 @@ class Typ:
     isunion: bool = False
     align: int = 0
     size: int = 0
-    fields: list[list[Field]] = dc.field(default_factory=list)
+    fields: list[list[Field]] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
 
     @property
     def nunion(self) -> int:
@@ -922,33 +926,33 @@ class Dat:
 @dc.dataclass(slots=True)
 @dc.class_options(no_gc=True, unboxed=True)
 class Blk:
-    phi: Phi | None = None
-    ins: list[Ins] = dc.field(default_factory=list)
+    phi: Phi | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    ins: list[Ins] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     jmp: Jmp = dc.field(default_factory=Jmp)
-    s1: Blk | None = None
-    s2: Blk | None = None
-    link: Blk | None = None
+    s1: Blk | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    s2: Blk | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    link: Blk | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     id: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     visit: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
-    idom: Blk | None = None
-    dom: Blk | None = None
-    dlink: Blk | None = None
-    fron: list[Blk] | None = None
+    idom: Blk | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    dom: Blk | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    dlink: Blk | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    fron: list[Blk] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     depth: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
-    pred: list[Blk] = dc.field(default_factory=list)
-    in_: BSet = dc.field(default_factory=BSet)
-    out: BSet = dc.field(default_factory=BSet)
-    gen: BSet = dc.field(default_factory=BSet)
+    pred: list[Blk] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
+    in_: BSet = dc.field(default_factory=BSet) | dc.field_options(repr_fn='short')
+    out: BSet = dc.field(default_factory=BSet) | dc.field_options(repr_fn='short')
+    gen: BSet = dc.field(default_factory=BSet) | dc.field_options(repr_fn='short')
     nlive0: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     nlive1: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     loop: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     name: str = ''
 
     # the IL comments kept for this block (options['comments']): written after its label, never part of the IR
-    comments: list[str] | None = None
+    comments: list[str] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     @property
     def nins(self) -> int:

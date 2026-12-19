@@ -6,6 +6,7 @@ from ...pygen import PyWriter
 from ..generation.base import Generation
 from ..generation.base import Generator
 from ..generation.globals import RECURSIVE_REPR_GLOBAL
+from ..generation.globals import SHORT_REPR_GLOBAL
 from ..generation.ops import AddMethodOp
 from ..generation.ops import OpRef
 from ..generation.ops import Ref
@@ -81,19 +82,27 @@ def build_repr_method(
 
         else:
             drf: OpRef[ReprFn] | None = None
-            if cs.default_repr_fn is not None:
-                drf = OpRef('repr.default_fn')
-                bindings[drf] = SpecVal(('default_repr_fn',))
 
             w.line('parts = []')
             for f in repr_specs:
-                fn: OpRef[ReprFn] | None = drf
-                if f.repr_fn is not None:
-                    fn = OpRef(f'repr.fn.{f.name}')
-                    bindings[fn] = SpecVal(('fields', cs.field_indexes_by_name[f.name], 'repr_fn'))
-
+                eff_fn = f.repr_fn if f.repr_fn is not None else cs.default_repr_fn
                 pfx = '' if (cs.terse_repr and f.name not in kw_only_names) else f'{f.name}='
-                if fn is not None:
+                if eff_fn == 'or_none':
+                    with w.block(f'if (v := self.{f.name}) is not None:'):
+                        w.line(f'parts.append(f"{pfx}{{v!r}}")')
+                elif eff_fn == 'short':
+                    short_id = add_ref(SHORT_REPR_GLOBAL, refs).ident
+                    with w.block(f'if (s := {short_id}(self.{f.name})) is not None:'):
+                        w.line(f'parts.append(f"{pfx}{{s}}")')
+                elif eff_fn is not None:
+                    if f.repr_fn is not None:
+                        fn: OpRef[ReprFn] = OpRef(f'repr.fn.{f.name}')
+                        bindings[fn] = SpecVal(('fields', cs.field_indexes_by_name[f.name], 'repr_fn'))
+                    else:
+                        if drf is None:
+                            drf = OpRef('repr.default_fn')
+                            bindings[drf] = SpecVal(('default_repr_fn',))
+                        fn = drf
                     fn_id = add_ref(fn, refs).ident()
                     with w.block(f'if (s := {fn_id}(self.{f.name})) is not None:'):
                         w.line(f'parts.append(f"{pfx}{{s}}")')
@@ -118,7 +127,7 @@ class _ReprCacheKey:
 
 @register_generator_type
 class ReprGenerator(Generator):
-    cache_version = 1
+    cache_version = 2
     cache_schema = (_ReprCacheKey,)
 
     def cache_key(self, ctx: ProcessingContext) -> _ReprCacheKey:

@@ -155,8 +155,10 @@ class _Range:
 @dc.class_options(no_gc=True, unboxed=True)
 class _Store:
     ip: int = dc.field(default=0) | dc.field_options(unboxed='i32')
-    i: Ins | None = None
-    i1: Ins | None = None  # the companion blit1, when i is a blit0 (C reaches it via i+1)
+    i: Ins | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    i1: Ins | None = (
+        dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    )  # the companion blit1, when i is a blit0 (C reaches it via i+1)
 
 
 @dc.dataclass(slots=True, eq=False)
@@ -166,8 +168,8 @@ class _Slot:
     m: int = 0
     l: int = 0
     r: _Range = dc.field(default_factory=_Range)
-    s: _Slot | None = None
-    st: list[_Store] = dc.field(default_factory=list)
+    s: _Slot | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    st: list[_Store] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
 
     @property
     def nst(self) -> int:

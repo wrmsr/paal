@@ -105,7 +105,7 @@ class OpInfo:
     # the pyops uop the recipe was derived from / validated against
     semantic_uop: str
     # the opcode-semantics IR
-    recipe: tuple[Intrinsic, ...]
+    recipe: tuple[Intrinsic, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
     @property
     def terminator(self) -> bool:

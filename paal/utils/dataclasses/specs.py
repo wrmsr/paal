@@ -19,6 +19,17 @@ from .unboxed import UnboxedType
 T = ta.TypeVar('T')
 
 ReprFn: ta.TypeAlias = ta.Callable[[ta.Any], str | None]
+ReprFnKind: ta.TypeAlias = ta.Literal['or_none', 'short']
+ReprFnSpec: ta.TypeAlias = ReprFn | ReprFnKind
+
+REPR_FN_KINDS: frozenset[str] = frozenset(('or_none', 'short'))
+
+
+def _check_repr_fn(fn: ta.Any) -> None:
+    if isinstance(fn, str):
+        check.arg(fn in REPR_FN_KINDS)
+    else:
+        check.callable(fn)
 
 
 ##
@@ -50,7 +61,7 @@ class ClassOptions:
     # Repr customization
     repr_id: bool | None = None
     terse_repr: bool | None = None
-    default_repr_fn: ReprFn | None = None
+    default_repr_fn: ReprFnSpec | None = None
 
     def __post_init__(self) -> None:
         check.isinstance(self.no_gc, (bool, None))
@@ -65,7 +76,7 @@ class ClassOptions:
         check.isinstance(self.repr_id, (bool, None))
         check.isinstance(self.terse_repr, (bool, None))
         if self.default_repr_fn is not None:
-            check.callable(self.default_repr_fn)
+            _check_repr_fn(self.default_repr_fn)
 
 
 @dc.dataclass(frozen=True, kw_only=True)
@@ -74,7 +85,7 @@ class FieldOptions:
 
     unboxed: UnboxedType | ta.Literal[False] | None = None
     inline: bool | None = None
-    repr_fn: ReprFn | None = None
+    repr_fn: ReprFnSpec | None = None
     repr_priority: int | None = None
 
     def __post_init__(self) -> None:
@@ -82,7 +93,7 @@ class FieldOptions:
             check.arg(self.unboxed is False or self.unboxed in UNBOXED_TYPES)
         check.isinstance(self.inline, (bool, None))
         if self.repr_fn is not None:
-            check.callable(self.repr_fn)
+            _check_repr_fn(self.repr_fn)
         check.isinstance(self.repr_priority, (int, None))
 
 
@@ -101,7 +112,7 @@ def class_options(
 
         repr_id: bool | None = None,
         terse_repr: bool | None = None,
-        default_repr_fn: ReprFn | None = None,
+        default_repr_fn: ReprFnSpec | None = None,
 ) -> ta.Callable[[T], T]:
     updates = {
         k: v
@@ -141,13 +152,24 @@ def class_options(
     return inner
 
 
+class FieldOptionsModifier(field_modifier):
+    def __init__(self, options: FieldOptions, fn: ta.Callable[[dc.Field], dc.Field]) -> None:
+        super().__init__(fn)
+
+        self.options = options
+
+    @property
+    def metadata(self) -> ta.Mapping[ta.Any, ta.Any]:
+        return types.MappingProxyType({FieldOptions: self.options})
+
+
 def field_options(
         *,
         unboxed: UnboxedType | ta.Literal[False] | None = None,
         inline: bool | None = None,
-        repr_fn: ReprFn | None = None,
+        repr_fn: ReprFnSpec | None = None,
         repr_priority: int | None = None,
-) -> field_modifier:
+) -> FieldOptionsModifier:
     updates = {
         k: v
         for k, v in (
@@ -160,14 +182,13 @@ def field_options(
     }
 
     # Validate eagerly at modifier creation time too.
-    FieldOptions(
+    opts = FieldOptions(
         unboxed=unboxed,
         inline=inline,
         repr_fn=repr_fn,
         repr_priority=repr_priority,
     )
 
-    @field_modifier
     def inner(f: dc.Field) -> dc.Field:
         cur = f.metadata.get(FieldOptions, FieldOptions()) if f.metadata else FieldOptions()
         f.metadata = types.MappingProxyType({
@@ -176,7 +197,7 @@ def field_options(
         })
         return f
 
-    return inner
+    return FieldOptionsModifier(opts, inner)
 
 
 ##
@@ -218,7 +239,7 @@ class FieldSpec:
     # ext
     unboxed: UnboxedType | ta.Literal[False] | None = None
     inline: bool = False
-    repr_fn: ReprFn | None = None
+    repr_fn: ReprFnSpec | None = None
     repr_priority: int | None = None
 
     # derived
@@ -250,7 +271,7 @@ class ClassSpec:
     gen_replace: bool = False
     repr_id: bool = False
     terse_repr: bool = False
-    default_repr_fn: ReprFn | None = None
+    default_repr_fn: ReprFnSpec | None = None
 
     # derived
     fields_by_name: ta.Mapping[str, FieldSpec] = dc.field(init=False)

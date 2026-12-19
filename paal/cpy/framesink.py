@@ -84,13 +84,13 @@ def _splice_edge_blocks_and_count(
 
 @dc.dataclass(slots=True)
 class _SingleFrameFlow:
-    en_sp_s: bytearray
-    en_sp_d: array.array
-    en_sp_a: list[tuple[Value, ...]]
-    en_ip_s: bytearray
-    en_ip_o: array.array
-    en_ip_b: list[Value | None]
-    en_ip_a: list[tuple[Value, ...]]
+    en_sp_s: bytearray = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    en_sp_d: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    en_sp_a: list[tuple[Value, ...]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    en_ip_s: bytearray = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    en_ip_o: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    en_ip_b: list[Value | None] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    en_ip_a: list[tuple[Value, ...]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 def _collect_single_frame_addrs(

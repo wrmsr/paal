@@ -36,9 +36,9 @@ from ..matching import define_matcher
 class FlowTypeCtx:
     """Mutable per-block narrowed type environment for `step_flow_type`."""
 
-    cur: dict[ta.Any, type]
-    pins_by_id: ta.Mapping[int, object]
-    type_by_version: ta.Mapping[int, type] | None = None
+    cur: dict[ta.Any, type] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    pins_by_id: ta.Mapping[int, object] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    type_by_version: ta.Mapping[int, type] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 
 def strip_dup(v: ta.Any) -> ta.Any:

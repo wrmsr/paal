@@ -138,6 +138,8 @@ class Cached:
     p: int
     _: dc.KW_ONLY
     q: str = 'z'
+    extra: list[int] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    note: str | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
 """
         exec(compile(src, f'<{mod_name}>', 'exec'), ns)  # noqa: S102
         return (ns['Plain'], ns['Row'], ns['Cached'])
@@ -170,8 +172,10 @@ class Cached:
         assert dc.replace(rows[0], x=99) == row_cls(99, _Sym(3, 4), _Sym(5, 6))
 
         c = cached_cls(5, q='abc')
-        assert hash(c) == hash((5, 'abc'))
+        assert hash(c) == hash((5, 'abc', None, None))
         assert repr(c) == f"{cached_cls.__qualname__}(5, q='abc')"
+        c2 = cached_cls(5, q='abc', extra=[1, 2, 3], note='ok')
+        assert repr(c2) == f"{cached_cls.__qualname__}(5, q='abc', extra=list<len=3>, note='ok')"
 
 
 def test_opaque_bindings_reuse_installer_and_clone_pycodeobjects(

@@ -32,11 +32,11 @@ class _Known:
 
 @dc.dataclass(frozen=True, slots=True)
 class _KnownRegistry:
-    knowns: tuple[_Known, ...]
-    by_type: ta.Mapping[object, _Known]
-    by_fullname: ta.Mapping[str, _Known]
-    fullnames_by_type: ta.Mapping[object, str]
-    types_by_fullname: ta.Mapping[str, object]
+    knowns: tuple[_Known, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    by_type: ta.Mapping[object, _Known] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    by_fullname: ta.Mapping[str, _Known] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    fullnames_by_type: ta.Mapping[object, str] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    types_by_fullname: ta.Mapping[str, object] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 ##

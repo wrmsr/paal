@@ -151,33 +151,37 @@ class LiftInputs:
     """Immutable inputs and tuning configuration for a single bytecode-to-HIR lift."""
 
     code: types.CodeType
-    decoded: DecodedCode
+    decoded: DecodedCode = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     nlocalsplus: int
-    profile: Profile
-    profiles: ta.Callable[[types.CodeType], Profile | None] | None = None
+    profile: Profile = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    profiles: ta.Callable[[types.CodeType], Profile | None] | None = (
+        dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    )
     observed: bool = False
-    dicts: tuple[dict, dict] | None = None
+    dicts: tuple[dict, dict] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     watched: bool = False
-    despecialized: frozenset[int] = frozenset()
-    big_ints: frozenset[int] = frozenset()
-    managed_dict: frozenset[int] = frozenset()
-    calls: CallPlans = NO_CALL_PLANS
+    despecialized: frozenset[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
+    big_ints: frozenset[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
+    managed_dict: frozenset[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
+    calls: CallPlans = dc.field(default=NO_CALL_PLANS) | dc.field_options(repr_fn='short')
     plan_callee: ta.Callable[
         [types.CodeType, Profile, DecodedCode],
         tuple[CallPlans, ta.Sequence[object]],
-    ] | None = None
+    ] | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     spliced: SplicedSites = NO_SPLICED_SITES
     speculates: bool = True
     direct_entries: bool = True
-    runnable: ta.Callable[[DecodedInstr], bool] | None = None
-    calls_python: ta.Callable[[DecodedInstr], bool] | None = None
-    check_abort: ta.Callable[[], None] | None = None
-    frameless_cache: dict[int, bool] | None = None
-    unboxed_sig_cache: dict[int, int] | None = None
+    runnable: ta.Callable[[DecodedInstr], bool] | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    calls_python: ta.Callable[[DecodedInstr], bool] | None = (
+        dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    )
+    check_abort: ta.Callable[[], None] | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    frameless_cache: dict[int, bool] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    unboxed_sig_cache: dict[int, int] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     allow_instrumented: bool = False
     inlining: InliningConfig = DEFAULT_INLINING_CONFIG
     is_recording: bool = False
-    counted_splice_offsets: ta.AbstractSet[int] = frozenset()
+    counted_splice_offsets: ta.AbstractSet[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
 
 
 @dc.dataclass(slots=True)
@@ -185,48 +189,58 @@ class _LiftState:
     """Mutable working state shared across all lifting collaborators (zero collaborator refs)."""
 
     code: types.CodeType
-    decoded: DecodedCode
-    profile: Profile
-    call_plans: CallPlans
-    big_ints: frozenset[int]
-    by_label: dict[str, DecodedBlock]
-    ordered: list[DecodedInstr]
-    at: dict[int, int]
-    callee_despecialized: frozenset[int] = frozenset()
-    callee_managed_dict: frozenset[int] = frozenset()
-    inline: Inline | None = None
-    dispatch: Dispatch | None = None
-    dispatch_at: Block | None = None
-    handlers: set[str] = dc.field(default_factory=set)
-    landings: dict[int, tuple[str, str, HandlerLandingInfo]] = dc.field(default_factory=dict)
-    landing_entries: dict[str, Block] = dc.field(default_factory=dict)
-    graph: Graph = dc.field(default=None)  # type: ignore[assignment]
-    blocks: dict[str, Block] = dc.field(default_factory=dict)
-    preds: dict[str, int] = dc.field(default_factory=dict)
-    phi_home: dict[Phi, str] = dc.field(default_factory=dict)
-    typed_loop_phis: dict[Phi, type] = dc.field(default_factory=dict)
-    entry_states: dict[str, State] = dc.field(default_factory=dict)
-    joins: dict[str, _Join] = dc.field(default_factory=dict)
-    loops: dict[str, dict[int, Rep | None]] = dc.field(default_factory=dict)
-    loop_unprofiled_ints: dict[str, set[int]] = dc.field(default_factory=dict)
-    loop_members: dict[str, frozenset[str]] = dc.field(default_factory=dict)
-    loop_reentered: set[str] = dc.field(default_factory=set)
-    loop_number_locals: frozenset[int] = frozenset()
-    cur: Block = dc.field(default=None)  # type: ignore[assignment]
-    state: State = dc.field(default=None)  # type: ignore[assignment]
-    sites_of: DecodedCode | None = None
-    sites: dict[int, tuple[DecodedBlock, int]] = dc.field(default_factory=dict)
-    null_done: tuple[types.CodeType, int] | None = None
+    decoded: DecodedCode = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    profile: Profile = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    call_plans: CallPlans = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    big_ints: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    by_label: dict[str, DecodedBlock] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    ordered: list[DecodedInstr] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    at: dict[int, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    callee_despecialized: frozenset[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
+    callee_managed_dict: frozenset[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
+    inline: Inline | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    dispatch: Dispatch | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    dispatch_at: Block | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    handlers: set[str] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
+    landings: dict[int, tuple[str, str, HandlerLandingInfo]] = (
+        dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    )
+    landing_entries: dict[str, Block] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    graph: Graph = dc.field(default=None) | dc.field_options(repr_fn='short')  # type: ignore[assignment]
+    blocks: dict[str, Block] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    preds: dict[str, int] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    phi_home: dict[Phi, str] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    typed_loop_phis: dict[Phi, type] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    entry_states: dict[str, State] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    joins: dict[str, _Join] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    loops: dict[str, dict[int, Rep | None]] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    loop_unprofiled_ints: dict[str, set[int]] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    loop_members: dict[str, frozenset[str]] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    loop_reentered: set[str] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
+    loop_number_locals: frozenset[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
+    cur: Block = dc.field(default=None) | dc.field_options(repr_fn='short')  # type: ignore[assignment]
+    state: State = dc.field(default=None) | dc.field_options(repr_fn='short')  # type: ignore[assignment]
+    sites_of: DecodedCode | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    sites: dict[int, tuple[DecodedBlock, int]] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    null_done: tuple[types.CodeType, int] | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     resumed: bool = False
-    await_end: DecodedInstr | None = None
+    await_end: DecodedInstr | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     await_done: bool = False
-    taken: set[tuple[types.CodeType, int]] = dc.field(default_factory=set)
-    fresh_varkw_dicts: set[Value] = dc.field(default_factory=set)
-    local_funcs: dict[Value, tuple[types.CodeType, tuple[Value, ...] | None]] = dc.field(default_factory=dict)
-    local_genexprs: dict[Value, tuple[types.CodeType, tuple[Value, ...] | None]] = dc.field(default_factory=dict)
-    range_args: dict[Value, tuple[Value, Value, Value]] = dc.field(default_factory=dict)
-    hint_types: dict[Value, type | None] = dc.field(default_factory=dict)
-    callee_plans: dict[types.CodeType, tuple[CallPlans, ta.Sequence[object]]] = dc.field(default_factory=dict)
+    taken: set[tuple[types.CodeType, int]] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
+    fresh_varkw_dicts: set[Value] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
+    local_funcs: dict[Value, tuple[types.CodeType, tuple[Value, ...] | None]] = (
+        dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    )
+    local_genexprs: dict[Value, tuple[types.CodeType, tuple[Value, ...] | None]] = (
+        dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    )
+    range_args: dict[Value, tuple[Value, Value, Value]] = (
+        dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    )
+    hint_types: dict[Value, type | None] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    callee_plans: dict[types.CodeType, tuple[CallPlans, ta.Sequence[object]]] = (
+        dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    )
     budget: SpliceBudget = dc.field(default_factory=SpliceBudget)
 
 

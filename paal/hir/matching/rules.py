@@ -104,7 +104,7 @@ class Rule(ta.Generic[CtxT, ResT]):
 class RuleSet(ta.Generic[CtxT, ResT]):
     """Immutable, composable collection of typed `Rule`s."""
 
-    rules: tuple[Rule[CtxT, ResT], ...] = ()
+    rules: tuple[Rule[CtxT, ResT], ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
     name: str = ''
     dispatch_by: DispatchBy = 'type'
 

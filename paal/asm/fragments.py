@@ -17,9 +17,9 @@ from .relocations import Relocation
 @dc.dataclass(frozen=True, slots=True)
 @dc.class_options(no_gc=True, unboxed='auto')
 class Fragment:
-    data: bytes
-    relocations: ta.Sequence[Relocation] = ()
-    label_offsets: ta.Mapping[Label, int] = dc.field(default_factory=dict)
+    data: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    relocations: ta.Sequence[Relocation] = dc.field(default=()) | dc.field_options(repr_fn='short')
+    label_offsets: ta.Mapping[Label, int] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
     alignment: int = 1
 
     def named_label_offsets(self) -> dict[str, int]:

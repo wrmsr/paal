@@ -93,8 +93,8 @@ class LoadedCode:
     """Result of successfully materializing a `CachedArtifact` in Process 2."""
 
     mem: _rt.CodeMemory
-    metadata: dict[str, ta.Any]
-    artifact: CachedArtifact
+    metadata: dict[str, ta.Any] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    artifact: CachedArtifact = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 class LiveHelpersCache:

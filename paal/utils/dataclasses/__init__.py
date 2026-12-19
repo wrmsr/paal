@@ -92,11 +92,15 @@ from .soa import (  # noqa
 )
 
 from .specs import (  # noqa
+    REPR_FN_KINDS,
     ReprFn,
+    ReprFnKind,
+    ReprFnSpec,
     FieldType,
 
     ClassOptions,
     FieldOptions,
+    FieldOptionsModifier,
     ClassSpec,
     FieldSpec,
 

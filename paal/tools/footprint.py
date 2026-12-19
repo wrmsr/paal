@@ -102,8 +102,10 @@ class ExecutedCode:
     qualname: str
     kind: str
     entry: int
-    code: bytes
-    counts: ta.Mapping[int, int]  # offset of an instruction that ran -> how many times
+    code: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    counts: ta.Mapping[int, int] = (
+        dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    )  # offset of an instruction that ran -> how many times
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -116,10 +118,17 @@ class CFunction:
 @dc.dataclass(frozen=True, slots=True)
 class Footprint:
     instructions: int
-    regions: tuple[Region, ...]        # by instructions, descending
-    functions: tuple[FunctionCode, ...]  # generated code entered, by executed bytes, descending
-    c_functions: tuple[CFunction, ...] = ()  # the instructions outside generated code, by function, descending
-    executed: tuple[ExecutedCode, ...] = ()  # (measure(detail=True))
+    # by instructions, descending
+    regions: tuple[Region, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    functions: tuple[FunctionCode, ...] = (
+        dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    )  # generated code entered, by executed bytes, descending
+    c_functions: tuple[CFunction, ...] = (
+        dc.field(default=()) | dc.field_options(repr_fn='short')
+    )  # the instructions outside generated code, by function, descending
+    executed: tuple[ExecutedCode, ...] = (
+        dc.field(default=()) | dc.field_options(repr_fn='short')
+    )  # (measure(detail=True))
 
     def region(self, name: str) -> Region:
         return next((r for r in self.regions if r.name == name), Region(name, 0, 0, 0))

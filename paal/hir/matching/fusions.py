@@ -200,8 +200,8 @@ def scrub_drops_in_range(
 
 @dc.dataclass(frozen=True, slots=True)
 class GraphUseScan:
-    consumers: tuple[tuple[Block, Op], ...]
-    kills: tuple[Op, ...]
+    consumers: tuple[tuple[Block, Op], ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    kills: tuple[Op, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 def scan_graph_uses(
@@ -296,8 +296,10 @@ class FusionRule(Abstract):
 class FusionRuleSet:
     """Immutable, composable collection of `FusionRule`s indexed by exact producer `type(op)` in a `frozendict`."""
 
-    rules: tuple[FusionRule, ...]
-    by_producer: ta.Mapping[type[Op], tuple[FusionRule, ...]]
+    rules: tuple[FusionRule, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    by_producer: ta.Mapping[type[Op], tuple[FusionRule, ...]] = (
+        dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    )
     name: str = ''
 
     @classmethod

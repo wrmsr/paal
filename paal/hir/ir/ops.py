@@ -92,8 +92,8 @@ def describe(obj: object) -> str:
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True)
 class Op(Value):
-    args: list[Value] = dc.field(default_factory=list)
-    state: FrameState | None = None
+    args: list[Value] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
+    state: FrameState | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     # What an instruction says of itself, for the verifier and the lowering (the older instructions are listed in
     # tables there): the representation each argument must have, and whether it can leave to the interpreter -
@@ -190,7 +190,7 @@ class Release(Op):
     on from `state`.
     """
 
-    at: DecodedInstr
+    at: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     # In a compile that takes the frame to be looked at whenever Python runs (the lifter's `observed`): the frame is
     # put in order as `state` first whatever the reference is to, the reference given up, and the code goes on -
     # reading the frame again, which is the lifter's to arrange.
@@ -249,7 +249,7 @@ class LoadStack(Op):
 class Const(Op):
     """An object the code object keeps alive (a constant of its, or an immortal), as a borrowed stack reference."""
 
-    obj: ta.Any
+    obj: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     rep: Rep | None = Rep.REF
 
     def attrs(self) -> str:
@@ -344,7 +344,7 @@ class GuardVersionSet(Op):
     kind: str  # 'member' | 'slot' | 'store_member' | 'store_slot' | 'method'
     offset: int = 0
     member_kind: str = ''
-    method_func: ta.Any = None
+    method_func: ta.Any = dc.field(default=None) | dc.field_options(repr_fn='short')
     versions: tuple[int, ...] = ()
     mask: int = 0
     extra_checks: tuple[tuple[str, str, int, str], ...] = ()
@@ -425,13 +425,13 @@ class LoadField(Op):
     # The class has a plain value of the name too, which an instance that never set its own reads (a dataclass
     # field's default): where the slot is empty the result is `default` (kept alive by the graph), not a leave.
     has_default: bool = False
-    default: ta.Any = None
+    default: ta.Any = dc.field(default=None) | dc.field_options(repr_fn='short')
     # ... or the read's absence is expected, and goes on in this code (see Landing) instead of leaving
-    landing: Landing | None = None
+    landing: Landing | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     # Non-data descriptor on the class (e.g. `@cached_property`, `@dispatch.method(instance_cache=True)`):
     # on an empty inline slot, run `PyObject_GetAttr` on a cold side path instead of deopting/storming.
     cold_attr: str = ''
-    cold_instr: DecodedInstr | None = None
+    cold_instr: DecodedInstr | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     cold_method_form: bool = False
     cold_next_offset: int = -1
     # Class-default read with managed-dict fallback (`offset == 0`): when inline values are valid and shared keys
@@ -501,11 +501,11 @@ class StoreField(Op):
     when it is done; the frame is not touched.
     """
 
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     version: int
     offset: int
     attr: str = ''
-    cls: type | None = None
+    cls: type | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     slot: bool = False
     keeps: bool = False
     fresh: bool = False
@@ -604,11 +604,11 @@ class DeleteField(Op):
     that an absent attribute's raise is elided into (see Landing); else the delete raises, as it does.
     """
 
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     attr: str
     offset: int
     valid_offset: int
-    landing: Landing | None = None
+    landing: Landing | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     consumed: int = 1
     via_object_delattr: bool = False
 
@@ -625,7 +625,7 @@ class DeleteField(Op):
 class GuardIs(Op):
     """args[0] is the very object `obj` (kept alive by the graph). Else leave through `state`."""
 
-    obj: ta.Any
+    obj: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
     def attrs(self) -> str:
         return describe(self.obj)
@@ -656,7 +656,7 @@ class GuardFieldIs(Op):
 
     offset: int
     valid_offset: int
-    obj: ta.Any = None
+    obj: ta.Any = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     ARG_REPS = (Rep.REF,)
     LEAVES = True
@@ -673,7 +673,7 @@ class GuardCFunction(Op):
     as `func` (e.g. a local `from_bytes = int.from_bytes`); else leave through `state`. Immutable once created.
     """
 
-    func: ta.Any = None
+    func: ta.Any = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     ARG_REPS = (Rep.REF,)
     LEAVES = True
@@ -692,8 +692,8 @@ class GuardCell(Op):
     word is compared, not followed.
     """
 
-    cell: ta.Any = None
-    obj: ta.Any = None
+    cell: ta.Any = dc.field(default=None) | dc.field_options(repr_fn='short')
+    obj: ta.Any = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     LEAVES = True
 
@@ -713,9 +713,9 @@ class GuardGlobal(Op):
     """
 
     global_name: str
-    obj: ta.Any
-    globals: dict
-    builtins: dict
+    obj: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    globals: dict = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    builtins: dict = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     # the dicts are the compiled function's own, not a spliced callee's: right only in code whose entry checks that
     # the frame runs with them (a spliced callee's are its function's, which a guard on the function vouches for)
     own: bool = False
@@ -736,8 +736,8 @@ class ReadGlobal(Op):
     """
 
     global_name: str
-    globals: dict
-    builtins: dict
+    globals: dict = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    builtins: dict = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     own: bool = True
     rep: Rep | None = Rep.REF
 
@@ -761,11 +761,11 @@ class GuardFunction(Op):
     gives. Either way a vectorcall of someone else's leaves: the call is the interpreter's.
     """
 
-    func: ta.Any
+    func: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     version: int
-    code: ta.Any
-    defaults: tuple | None
-    kwdefaults: dict | None = None
+    code: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    defaults: tuple | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    kwdefaults: dict | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     own: bool = False
 
     def attrs(self) -> str:
@@ -2153,7 +2153,7 @@ class DictItem(Op):
     uncertain hash collision or on KeyError unless `landing` elides `except KeyError:`.
     """
 
-    landing: Landing | None = None
+    landing: Landing | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     key_type: type | None = None
     frozen: bool = False
     rep: Rep | None = Rep.REF
@@ -2378,7 +2378,7 @@ class MakeBoundMethod(Op):
     returns `PyMethod_New(func, args[0])` directly without dict/MRO lookup. Runs no Python.
     """
 
-    func: types.FunctionType
+    func: types.FunctionType = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     rep: Rep | None = Rep.REF
     type: type | None = types.MethodType
 
@@ -2403,7 +2403,7 @@ class IsInstance(Op):
     caches packed `(abc_counter << 32) | tp_version_tag` words inline.
     """
 
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     cached: bool = False
     abc_cached: bool = False
     exact_types: tuple[type, ...] = ()
@@ -2426,7 +2426,7 @@ class IsSubclass(Op):
     on a cold side path when Python `__subclasscheck__` may run or an exception may be raised.
     """
 
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     rep: Rep | None = Rep.BOOL
 
     ARG_REPS = (Rep.REF, Rep.REF)
@@ -2451,7 +2451,7 @@ class Call(Op):
 
     MEETS = True  # (a function's way - through its direct entry, where it has one - and any other callable's)
 
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     observed: bool = False  # the result is left in the frame as well, where what follows reads it from (the lifter's)
     # CALL_KW: the window's last entry is the tuple of the keyword arguments' names (rt_call_kw_py binds them)
     kw: bool = False
@@ -2485,7 +2485,7 @@ class CallGetter(Op):
     The value is what the getter returned: a reference of the code's own.
     """
 
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     func_addr: int
     state_addr: int
     observed: bool = False  # the result is left in the frame as well (the lifter's)
@@ -2592,7 +2592,7 @@ class CallMapCtor(Op):
     `rt_call_map_ctor`, bypassing `map` / iterator allocation and `partial_vectorcall` / `paal_eval_frame`.
     """
 
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     owned: tuple[bool, bool, bool]
     window_size: int = 6
     observed: bool = False
@@ -2653,9 +2653,9 @@ class CallC(Call):
     target: CTarget | None = None
     pure: bool = False
     mutates: bool = False
-    ll_helper: str | None = None
+    ll_helper: str | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     arg_guards: tuple[tuple[int, tuple[type, ...]], ...] = ()
-    bound_descr: object | None = None
+    bound_descr: object | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     bound_ml: int = 0
 
     MEETS = True
@@ -2679,7 +2679,7 @@ class CallLruCache(Call):
     Python callbacks; leaves cleanly through `state` on cache miss or non-str/int argument.
     """
 
-    wrapper: object
+    wrapper: object = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     key_cls: type | None = None
 
     def attrs(self) -> str:
@@ -2720,7 +2720,7 @@ class CallRecord(Call):
     Anything else is the callable's vectorcall. The window as for `CallC`: lent, and the caller's to give up.
     """
 
-    ctor: RecordCtor
+    ctor: RecordCtor = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     cell: int
     pure: bool = False
 
@@ -2746,7 +2746,7 @@ class BackEdge(Op):
     `instr`.
     """
 
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     deopt_on_pending: bool = False
 
     LEAVES = True
@@ -2762,7 +2762,7 @@ class CheckBreaker(Op):
     instrumented (a debugger arrived during the call) the code leaves through `state`, to the instruction after.
     """
 
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
     LEAVES = True
 
@@ -2829,7 +2829,7 @@ class WeakrefNew(Op):
     the fast path; raises `TypeError` on the cold error path if `args[0]` does not support weak references.
     """
 
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     rep: Rep | None = Rep.REF
     type: type | None = None
 
@@ -2943,7 +2943,7 @@ class MakeGen1(Op):
     `state` if the generator code is not ready or monitored.
     """
 
-    func: ta.Any = None
+    func: ta.Any = dc.field(default=None) | dc.field_options(repr_fn='short')
     state_addr: int = 0
     rep: Rep | None = Rep.REF
     type: type | None = types.GeneratorType
@@ -3154,7 +3154,7 @@ class AllocInstance(Op):
     """
 
     cls: type
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     version: int = 0
     rep: Rep | None = Rep.REF
 
@@ -3223,7 +3223,7 @@ class VirtualRecord(Op):
     `ctor is not None`, or `tp_alloc` + `alloc_stores` when `ctor is None`) only on cold leave/push paths.
     """
 
-    ctor: RecordCtor | None = None
+    ctor: RecordCtor | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     alloc_stores: tuple[tuple[int, str, str], ...] = ()
     owned_mask: int = 0
     nullable: bool = False  # If True, `args = [cls_const, is_none_bool, f0, ...]` -> cold path returns None if is_none
@@ -3457,7 +3457,7 @@ class Leaf(Op):
     frame is in order then, each one's slot emptied first, so a finalizer finds the frame as it should.
     """
 
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     names: tuple[str, ...]
     pops: int
     gives_up: tuple[tuple[int, int], ...] = ()
@@ -3475,7 +3475,7 @@ class Compare(Op):
     (oparg & 16) its result made a bool (PyObject_IsTrue). Works both at top level and inside spliced bodies.
     """
 
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     op: int
     as_bool: bool = False
     gives_up: tuple[bool, bool] = (False, False)
@@ -3501,7 +3501,7 @@ class MakeContainer(Op):
     `len(args)` entries on the frame's stack via `shim`. Works both at top level and inside spliced bodies.
     """
 
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     shim: str
     gives_up: tuple[bool, ...] = ()
     observed: bool = False
@@ -3522,7 +3522,7 @@ class Generic(Op):
     the record: the frame is where it finds them. A branch instruction's value is its flag.
     """
 
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
     def attrs(self) -> str:
         return f'{self.instr.opinfo.name} {self.instr.oparg} @{self.instr.offset}'

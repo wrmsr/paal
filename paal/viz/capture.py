@@ -226,14 +226,14 @@ class FunctionView:
     arch: str
     tier: str
     engine_kind: str
-    source: str
+    source: str = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     source_lineno: int
-    bytecode: str
-    hir: str
-    qbe_il: str
-    asm: str
-    frameless_qbe_il: str = ''
-    frameless_asm: str = ''
+    bytecode: str = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    hir: str = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    qbe_il: str = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    asm: str = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    frameless_qbe_il: str = dc.field(default='') | dc.field_options(repr_fn='short')
+    frameless_asm: str = dc.field(default='') | dc.field_options(repr_fn='short')
     code_bytes: int = 0
     frameless_bytes: int = 0
     typed: int = 0
@@ -243,16 +243,16 @@ class FunctionView:
     compile_ms: float = 0.0
     deopts: int = 0
     native_calls: int = 0
-    deopt_sites: dict[str, int] = dc.field(default_factory=dict)
-    guards: dict[str, int] = dc.field(default_factory=dict)
+    deopt_sites: dict[str, int] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    guards: dict[str, int] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
     deps_count: int = 0
     spliced_sites: tuple[int, ...] = ()
     despecialized: tuple[int, ...] = ()
     big_int_sites: tuple[int, ...] = ()
     from_vault: bool = False
     has_loop: bool = False
-    qbe_blocks: tuple[dict[str, ta.Any], ...] = ()
-    asm_blocks: tuple[dict[str, ta.Any], ...] = ()
+    qbe_blocks: tuple[dict[str, ta.Any], ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
+    asm_blocks: tuple[dict[str, ta.Any], ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
     error: str = ''
 
     def to_dict(self) -> dict[str, ta.Any]:

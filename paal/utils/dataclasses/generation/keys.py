@@ -62,6 +62,14 @@ def _spec_getters() -> tuple[ta.Callable[..., ta.Any], ta.Callable[..., ta.Any]]
     )
 
 
+def _repr_fn_key(fn: ta.Any) -> str | bool:
+    if fn is None:
+        return False
+    if isinstance(fn, str):
+        return fn
+    return True
+
+
 def spec_key(cs: ClassSpec) -> tuple[ta.Any, ...]:
     get_class, get_field = _spec_getters()
 
@@ -77,13 +85,13 @@ def spec_key(cs: ClassSpec) -> tuple[ta.Any, ...]:
             literal_key(get_field(f)),
             f.field_type.value,
             dk,
-            f.repr_fn is not None,
+            _repr_fn_key(f.repr_fn),
         )
 
     return (
         literal_key(get_class(cs)),
         tuple(_field_spec_key(f) for f in cs.fields),
-        cs.default_repr_fn is not None,
+        _repr_fn_key(cs.default_repr_fn),
     )
 
 

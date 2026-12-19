@@ -84,26 +84,28 @@ if ta.TYPE_CHECKING:
 class SpliceRequest:
     """Bundled call-site parameters for a single function splice attempt."""
 
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     func: types.FunctionType
     nparams: int
     window: int
-    kwnames: tuple[object, ...] = ()
-    explicit_args: tuple[Value, ...] | None = None
-    bound_self: object = NO_BOUND_SELF
-    bound_self_val: Value | None = None
-    ctor_inst: Value | None = None
-    extra_drop: Value | None = None
+    kwnames: tuple[object, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
+    explicit_args: tuple[Value, ...] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    bound_self: object = dc.field(default=NO_BOUND_SELF) | dc.field_options(repr_fn='short')
+    bound_self_val: Value | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    ctor_inst: Value | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    extra_drop: Value | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     swap_pair: bool = False
     rotate_setitem: bool = False
     discard_result: bool = False
-    guard_self: tuple[Value, type, int] | None = None
-    guard_other: tuple[type, int] | None = None
-    guard_prop: tuple[object, int, int, int, object] | None = None
-    guard_is: tuple[Value, object] | None = None
+    guard_self: tuple[Value, type, int] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    guard_other: tuple[type, int] | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    guard_prop: tuple[object, int, int, int, object] | None = (
+        dc.field(default=None) | dc.field_options(repr_fn='short')
+    )
+    guard_is: tuple[Value, object] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     forbid_not_implemented: bool = False
     require_nonneg_int: bool = False
-    varargs_tuple: Value | None = None
+    varargs_tuple: Value | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 
 @dc.dataclass(slots=True)
@@ -111,14 +113,14 @@ class _SplicePlan:
     code: types.CodeType
     depth: int
     version: int
-    await_end: DecodedInstr | None
+    await_end: DecodedInstr | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     is_await_coro: bool
-    virtual_arg_roots: set[Value]
+    virtual_arg_roots: set[Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     has_varargs: bool
     has_varkw: bool
-    bound: BoundParams
-    decoded: DecodedCode
-    order: list[DecodedBlock]
+    bound: BoundParams = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    decoded: DecodedCode = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    order: list[DecodedBlock] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     live_instrs: int
 
 

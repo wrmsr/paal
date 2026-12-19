@@ -25,7 +25,7 @@ def _register(**kwargs):
 ##
 
 
-IMPLEMENTATION_KEY = '5363e76b6d2b4a063620d51576d343c0c23bacdff0a92af006598bf2a00bfc22'
+IMPLEMENTATION_KEY = '3c353bb132fd208b512f651cc4977cd6e4e460dc00e4caf6dc1da471b91527d9'
 
 
 @_register(
@@ -169,23 +169,23 @@ def _process_dataclass__2b90501a7cba2c177506943cb256d26603e3e65c():
 
 
 @_register(
-    installer_sha1='cd58c852068d0bff1f0c6389a4ca3533d13d8cbd',
+    installer_sha1='31fa37b49f02ecc23452dc735ba15e03208d025c',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
-            ", False, False), ((('knowns', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
-            "lse), (('by_type', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('by"
-            "_fullname', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('fullnames"
-            "_by_type', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('types_by_f"
-            "ullname', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((Fal"
-            "se,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('knowns', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('by_type', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), ("
+            "('by_fullname', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('ful"
+            "lnames_by_type', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('ty"
+            "pes_by_fullname', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), Fal"
+            "se), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.utils.reflect.known', '_KnownRegistry'),
     ),
 )
-def _process_dataclass__cd58c852068d0bff1f0c6389a4ca3533d13d8cbd():
+def _process_dataclass__31fa37b49f02ecc23452dc735ba15e03208d025c():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -196,6 +196,7 @@ def _process_dataclass__cd58c852068d0bff1f0c6389a4ca3533d13d8cbd():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -281,13 +282,20 @@ def _process_dataclass__cd58c852068d0bff1f0c6389a4ca3533d13d8cbd():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.knowns)) is not None:
+                parts.append(f"knowns={s}")
+            if (s := __dc_gen__short_repr__(self.by_type)) is not None:
+                parts.append(f"by_type={s}")
+            if (s := __dc_gen__short_repr__(self.by_fullname)) is not None:
+                parts.append(f"by_fullname={s}")
+            if (s := __dc_gen__short_repr__(self.fullnames_by_type)) is not None:
+                parts.append(f"fullnames_by_type={s}")
+            if (s := __dc_gen__short_repr__(self.types_by_fullname)) is not None:
+                parts.append(f"types_by_fullname={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"knowns={self.knowns!r}, "
-                f"by_type={self.by_type!r}, "
-                f"by_fullname={self.by_fullname!r}, "
-                f"fullnames_by_type={self.fullnames_by_type!r}, "
-                f"types_by_fullname={self.types_by_fullname!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 

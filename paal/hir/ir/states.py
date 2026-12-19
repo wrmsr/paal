@@ -18,11 +18,11 @@ class StackEntry:
     `Dup` eliminated from the hot path; cold leaving/side paths materialize a fresh owned reference via `sr_dup`.
     """
 
-    value: Value
+    value: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     owned: bool = False
     # a borrow of this pending local (see FrameState): where the frame is put in order the entry is a borrow of the
     # object the local gets there - the same one - and `value` is the local's machine number
-    local: int | None = None
+    local: int | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     dup: bool = False
 
 
@@ -42,10 +42,11 @@ class CalleeFrame:
     """
 
     func: types.FunctionType
-    instr: DecodedInstr
-    locals: tuple[Value | None, ...]
-    stack: tuple[StackEntry, ...]
-    resumed: ta.Any  # the graph's block (graphs.Block) the caller goes on at
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    locals: tuple[Value | None, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    stack: tuple[StackEntry, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    # the graph's block (graphs.Block) the caller goes on at
+    resumed: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     done: bool = False
     # how many entries of the caller's stack, from the top, the spliced instruction takes: a CALL's window, the
     # one owner of an attribute read whose getter is the body
@@ -54,7 +55,7 @@ class CalleeFrame:
     # in code made for that, and kept the splice
     quiet: bool = False
     # an enclosing spliced body's frame (depth > 1), whose operand stack is truncated below this call's window
-    parent: CalleeFrame | None = None
+    parent: CalleeFrame | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     # byte offset of the instruction following `instr` in this callee's code (for resuming in the interpreter after
     # an in-body call-out or nested splice returns); -1 where none is needed
     next_offset: int = dc.field(default=-1) | dc.field_options(unboxed='i32')
@@ -63,7 +64,7 @@ class CalleeFrame:
     push_null: bool = False
     # newly allocated instance for a constructor splice (outermost frame only): returned on normal interpreter finish
     # of `__init__` (which returns None) and closed on exception
-    ctor_inst: Value | None = None
+    ctor_inst: Value | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     # whether the callee's return value is discarded on resuming this parent frame (STORE_ATTR property setter)
     discard_result: bool = False
 
@@ -140,21 +141,22 @@ class FrameState:
     (one whose release runs nothing). Putting the frame in order gives each such local its object.
     """
 
-    instr: DecodedInstr
-    stack: tuple[StackEntry, ...] = ()
-    pending: tuple[tuple[int, Value], ...] = ()  # (local index, its current value), by index
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    stack: tuple[StackEntry, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
+    # (local index, its current value), by index
+    pending: tuple[tuple[int, Value], ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
     # For a pending local that is not one every way here - round a loop it is first stored to inside, say, where on
     # the way in it has no value at all: the flag that says whether the number is its value now. Where the flag is
     # clear the local is what its slot shows (nothing, maybe) and the number means nothing.
-    live: tuple[tuple[int, Value], ...] = ()
+    live: tuple[tuple[int, Value], ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
     # References held by code this frame does not show - the body of a call spliced in, whose frame never was: given
     # up on the way out. The interpreter makes the call itself, from `instr`.
-    drops: tuple[Value, ...] = ()
+    drops: tuple[Value, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
     # ... unless the body says where it has got to (`callee`): then `instr` is the call still, the frame as the
     # call found it, and the way out is the callee's - its frame made and finished by the interpreter - after which
     # this frame's code goes on, past the call. `drops` are given up all the same: the callee's frame is given
     # references of its own.
-    callee: CalleeFrame | None = None
+    callee: CalleeFrame | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     def active_depth(self) -> int:
         """The operand-stack depth of the frame currently executing (the innermost spliced callee, or this frame)."""

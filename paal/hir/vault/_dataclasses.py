@@ -25,42 +25,43 @@ def _register(**kwargs):
 ##
 
 
-IMPLEMENTATION_KEY = '5363e76b6d2b4a063620d51576d343c0c23bacdff0a92af006598bf2a00bfc22'
+IMPLEMENTATION_KEY = '3c353bb132fd208b512f651cc4977cd6e4e460dc00e4caf6dc1da471b91527d9'
 
 
 @_register(
-    installer_sha1='f95fcf8e421e77abf36e318b6da371323eb1a6cb',
+    installer_sha1='a6d6bbebf8b320dc94f2be7b4faca3438238fac2',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
             "e, False, False), ((('code', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('sym', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('helpers"
-            "', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('addr_map', True, T"
-            "rue, None, True, False, None, False, None), 'instance', 'missing', False), (('validations', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'missing', False), (('seen_validations', True, True, None"
-            ", True, False, None, False, None), 'instance', 'missing', False), (('records', True, True, None, True, Fal"
-            "se, None, False, None), 'instance', 'missing', False), (('record_by_op', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'missing', False), (('op_version_slots', True, True, None, True, False, None"
-            ", False, None), 'instance', 'missing', False), (('op_extra_imms', True, True, None, True, False, None, Fal"
-            "se, None), 'instance', 'missing', False), (('pin_refs', True, True, None, True, False, None, False, None),"
-            " 'instance', 'missing', False), (('seen_pin_refs', True, True, None, True, False, None, False, None), 'ins"
-            "tance', 'missing', False), (('obj_by_id', True, True, None, True, False, None, False, None), 'instance', '"
-            "missing', False), (('cls_by_ref', True, True, None, True, False, None, False, None), 'instance', 'missing'"
-            ", False), (('pins_by_id', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
-            ", (('pins_types', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('typ"
-            "e_by_version', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('graph_"
-            "candidate_names', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('vse"
-            "t_specs', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('vset_slot_s"
-            "pecs', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('guarded_types'"
-            ", True, True, None, True, False, None, False, None), 'instance', 'factory', False)), False), ((False,), ()"
-            ", ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "se), (('sym', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('helpe"
+            "rs', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('addr_map', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('validations', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('seen_validations', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('records', True, True, None,"
+            " True, False, None, False, None), 'instance', 'missing', 'short'), (('record_by_op', True, True, None, Tru"
+            "e, False, None, False, None), 'instance', 'missing', 'short'), (('op_version_slots', True, True, None, Tru"
+            "e, False, None, False, None), 'instance', 'missing', 'short'), (('op_extra_imms', True, True, None, True, "
+            "False, None, False, None), 'instance', 'missing', 'short'), (('pin_refs', True, True, None, True, False, N"
+            "one, False, None), 'instance', 'missing', 'short'), (('seen_pin_refs', True, True, None, True, False, None"
+            ", False, None), 'instance', 'missing', 'short'), (('obj_by_id', True, True, None, True, False, None, False"
+            ", None), 'instance', 'missing', 'short'), (('cls_by_ref', True, True, None, True, False, None, False, None"
+            "), 'instance', 'missing', 'short'), (('pins_by_id', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'missing', 'short'), (('pins_types', True, True, None, True, False, None, False, None), 'instance"
+            "', 'missing', 'short'), (('type_by_version', True, True, None, True, False, None, False, None), 'instance'"
+            ", 'missing', 'short'), (('graph_candidate_names', True, True, None, True, False, None, False, None), 'inst"
+            "ance', 'missing', 'short'), (('vset_specs', True, True, None, True, False, None, False, None), 'instance',"
+            " 'missing', 'short'), (('vset_slot_specs', True, True, None, True, False, None, False, None), 'instance', "
+            "'missing', 'short'), (('guarded_types', True, True, None, True, False, None, False, None), 'instance', 'fa"
+            "ctory', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (Fals"
+            "e,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.analyzecommon', 'AnalyzeCtx'),
     ),
 )
-def _process_dataclass__f95fcf8e421e77abf36e318b6da371323eb1a6cb():
+def _process_dataclass__a6d6bbebf8b320dc94f2be7b4faca3438238fac2():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -71,6 +72,7 @@ def _process_dataclass__f95fcf8e421e77abf36e318b6da371323eb1a6cb():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -188,29 +190,51 @@ def _process_dataclass__f95fcf8e421e77abf36e318b6da371323eb1a6cb():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"code={self.code!r}")
+            if (s := __dc_gen__short_repr__(self.sym)) is not None:
+                parts.append(f"sym={s}")
+            if (s := __dc_gen__short_repr__(self.helpers)) is not None:
+                parts.append(f"helpers={s}")
+            if (s := __dc_gen__short_repr__(self.addr_map)) is not None:
+                parts.append(f"addr_map={s}")
+            if (s := __dc_gen__short_repr__(self.validations)) is not None:
+                parts.append(f"validations={s}")
+            if (s := __dc_gen__short_repr__(self.seen_validations)) is not None:
+                parts.append(f"seen_validations={s}")
+            if (s := __dc_gen__short_repr__(self.records)) is not None:
+                parts.append(f"records={s}")
+            if (s := __dc_gen__short_repr__(self.record_by_op)) is not None:
+                parts.append(f"record_by_op={s}")
+            if (s := __dc_gen__short_repr__(self.op_version_slots)) is not None:
+                parts.append(f"op_version_slots={s}")
+            if (s := __dc_gen__short_repr__(self.op_extra_imms)) is not None:
+                parts.append(f"op_extra_imms={s}")
+            if (s := __dc_gen__short_repr__(self.pin_refs)) is not None:
+                parts.append(f"pin_refs={s}")
+            if (s := __dc_gen__short_repr__(self.seen_pin_refs)) is not None:
+                parts.append(f"seen_pin_refs={s}")
+            if (s := __dc_gen__short_repr__(self.obj_by_id)) is not None:
+                parts.append(f"obj_by_id={s}")
+            if (s := __dc_gen__short_repr__(self.cls_by_ref)) is not None:
+                parts.append(f"cls_by_ref={s}")
+            if (s := __dc_gen__short_repr__(self.pins_by_id)) is not None:
+                parts.append(f"pins_by_id={s}")
+            if (s := __dc_gen__short_repr__(self.pins_types)) is not None:
+                parts.append(f"pins_types={s}")
+            if (s := __dc_gen__short_repr__(self.type_by_version)) is not None:
+                parts.append(f"type_by_version={s}")
+            if (s := __dc_gen__short_repr__(self.graph_candidate_names)) is not None:
+                parts.append(f"graph_candidate_names={s}")
+            if (s := __dc_gen__short_repr__(self.vset_specs)) is not None:
+                parts.append(f"vset_specs={s}")
+            if (s := __dc_gen__short_repr__(self.vset_slot_specs)) is not None:
+                parts.append(f"vset_slot_specs={s}")
+            if (s := __dc_gen__short_repr__(self.guarded_types)) is not None:
+                parts.append(f"guarded_types={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"code={self.code!r}, "
-                f"sym={self.sym!r}, "
-                f"helpers={self.helpers!r}, "
-                f"addr_map={self.addr_map!r}, "
-                f"validations={self.validations!r}, "
-                f"seen_validations={self.seen_validations!r}, "
-                f"records={self.records!r}, "
-                f"record_by_op={self.record_by_op!r}, "
-                f"op_version_slots={self.op_version_slots!r}, "
-                f"op_extra_imms={self.op_extra_imms!r}, "
-                f"pin_refs={self.pin_refs!r}, "
-                f"seen_pin_refs={self.seen_pin_refs!r}, "
-                f"obj_by_id={self.obj_by_id!r}, "
-                f"cls_by_ref={self.cls_by_ref!r}, "
-                f"pins_by_id={self.pins_by_id!r}, "
-                f"pins_types={self.pins_types!r}, "
-                f"type_by_version={self.type_by_version!r}, "
-                f"graph_candidate_names={self.graph_candidate_names!r}, "
-                f"vset_specs={self.vset_specs!r}, "
-                f"vset_slot_specs={self.vset_slot_specs!r}, "
-                f"guarded_types={self.guarded_types!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -786,39 +810,39 @@ def _process_dataclass__be64a32f5646c25787b6fa364013a8c1b29f5fca():
 
 
 @_register(
-    installer_sha1='6474140731d45f2df274ed0603dabb0220c50e70',
+    installer_sha1='36b1b758c82e5a009162f456d7f5e0ef5f07cc3d',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
             ", False, False), ((('epoch', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('code_digest', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'variant', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('text_bytes"
-            "', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('pt_offset', True, "
-            "True, None, True, False, None, False, None), 'instance', 'missing', False), (('patch_slots', True, True, N"
-            "one, True, False, None, False, None), 'instance', 'missing', False), (('arm64_relocs', True, True, None, T"
-            "rue, False, None, False, None), 'instance', 'missing', False), (('validations', True, True, None, True, Fa"
-            "lse, None, False, None), 'instance', 'missing', False), (('site_words', True, True, None, True, False, Non"
-            "e, False, None), 'instance', 'missing', False), (('body_cells', True, True, None, True, False, None, False"
-            ", None), 'instance', 'missing', False), (('dep_globals', True, True, None, True, False, None, False, None)"
-            ", 'instance', 'missing', False), (('dep_types', True, True, None, True, False, None, False, None), 'instan"
-            "ce', 'missing', False), (('dep_funcs', True, True, None, True, False, None, False, None), 'instance', 'mis"
-            "sing', False), (('records', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
-            "e), (('pin_refs', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('hir"
-            "_meta', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('watch_dicts_r"
-            "efs', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('frameless', True,"
-            " True, None, True, False, None, False, None), 'instance', 'value', False), (('subtype_tables', True, True,"
-            " None, True, False, None, False, None), 'instance', 'value', False), (('unboxed', True, True, None, True, "
-            "False, None, False, None), 'instance', 'value', False), (('unboxed_sig', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'value', False), (('deopt_table', True, True, None, True, False, None, False"
-            ", None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, Fa"
-            "lse), (), (False,), (False,), (None,)))"
+            "se), (('code_digest', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), "
+            "(('variant', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('text_byt"
+            "es', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('pt_offset', Tr"
+            "ue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('patch_slots', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'missing', False), (('arm64_relocs', True, True, Non"
+            "e, True, False, None, False, None), 'instance', 'missing', 'short'), (('validations', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'missing', False), (('site_words', True, True, None, True, Fals"
+            "e, None, False, None), 'instance', 'missing', False), (('body_cells', True, True, None, True, False, None,"
+            " False, None), 'instance', 'missing', False), (('dep_globals', True, True, None, True, False, None, False,"
+            " None), 'instance', 'missing', False), (('dep_types', True, True, None, True, False, None, False, None), '"
+            "instance', 'missing', False), (('dep_funcs', True, True, None, True, False, None, False, None), 'instance'"
+            ", 'missing', False), (('records', True, True, None, True, False, None, False, None), 'instance', 'missing'"
+            ", False), (('pin_refs', True, True, None, True, False, None, False, None), 'instance', 'missing', False), "
+            "(('hir_meta', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('watch_d"
+            "icts_refs', True, True, None, True, False, None, False, None), 'instance', 'value', 'or_none'), (('framele"
+            "ss', True, True, None, True, False, None, False, None), 'instance', 'value', 'or_none'), (('subtype_tables"
+            "', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('unboxed', True, True"
+            ", None, True, False, None, False, None), 'instance', 'value', 'or_none'), (('unboxed_sig', True, True, Non"
+            "e, True, False, None, False, None), 'instance', 'value', False), (('deopt_table', True, True, None, True, "
+            "False, None, False, None), 'instance', 'value', 'or_none')), False), ((False,), (), ('add',), (False, Fals"
+            "e), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.artifact', 'CachedArtifact'),
     ),
 )
-def _process_dataclass__6474140731d45f2df274ed0603dabb0220c50e70():
+def _process_dataclass__36b1b758c82e5a009162f456d7f5e0ef5f07cc3d():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -835,6 +859,7 @@ def _process_dataclass__6474140731d45f2df274ed0603dabb0220c50e70():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -1005,30 +1030,39 @@ def _process_dataclass__6474140731d45f2df274ed0603dabb0220c50e70():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"epoch={self.epoch!r}")
+            if (s := __dc_gen__short_repr__(self.code_digest)) is not None:
+                parts.append(f"code_digest={s}")
+            parts.append(f"variant={self.variant!r}")
+            if (s := __dc_gen__short_repr__(self.text_bytes)) is not None:
+                parts.append(f"text_bytes={s}")
+            parts.append(f"pt_offset={self.pt_offset!r}")
+            parts.append(f"patch_slots={self.patch_slots!r}")
+            if (s := __dc_gen__short_repr__(self.arm64_relocs)) is not None:
+                parts.append(f"arm64_relocs={s}")
+            parts.append(f"validations={self.validations!r}")
+            parts.append(f"site_words={self.site_words!r}")
+            parts.append(f"body_cells={self.body_cells!r}")
+            parts.append(f"dep_globals={self.dep_globals!r}")
+            parts.append(f"dep_types={self.dep_types!r}")
+            parts.append(f"dep_funcs={self.dep_funcs!r}")
+            parts.append(f"records={self.records!r}")
+            parts.append(f"pin_refs={self.pin_refs!r}")
+            parts.append(f"hir_meta={self.hir_meta!r}")
+            if (v := self.watch_dicts_refs) is not None:
+                parts.append(f"watch_dicts_refs={v!r}")
+            if (v := self.frameless) is not None:
+                parts.append(f"frameless={v!r}")
+            parts.append(f"subtype_tables={self.subtype_tables!r}")
+            if (v := self.unboxed) is not None:
+                parts.append(f"unboxed={v!r}")
+            parts.append(f"unboxed_sig={self.unboxed_sig!r}")
+            if (v := self.deopt_table) is not None:
+                parts.append(f"deopt_table={v!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"epoch={self.epoch!r}, "
-                f"code_digest={self.code_digest!r}, "
-                f"variant={self.variant!r}, "
-                f"text_bytes={self.text_bytes!r}, "
-                f"pt_offset={self.pt_offset!r}, "
-                f"patch_slots={self.patch_slots!r}, "
-                f"arm64_relocs={self.arm64_relocs!r}, "
-                f"validations={self.validations!r}, "
-                f"site_words={self.site_words!r}, "
-                f"body_cells={self.body_cells!r}, "
-                f"dep_globals={self.dep_globals!r}, "
-                f"dep_types={self.dep_types!r}, "
-                f"dep_funcs={self.dep_funcs!r}, "
-                f"records={self.records!r}, "
-                f"pin_refs={self.pin_refs!r}, "
-                f"hir_meta={self.hir_meta!r}, "
-                f"watch_dicts_refs={self.watch_dicts_refs!r}, "
-                f"frameless={self.frameless!r}, "
-                f"subtype_tables={self.subtype_tables!r}, "
-                f"unboxed={self.unboxed!r}, "
-                f"unboxed_sig={self.unboxed_sig!r}, "
-                f"deopt_table={self.deopt_table!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -1229,24 +1263,24 @@ def _process_dataclass__5f45be0dadd3ab0ce11b392c5a140502124b40d0():
 
 
 @_register(
-    installer_sha1='8fea1ce9005f3767c74c4a5b309b0befc2b0be8c',
+    installer_sha1='bf932091965238a4b84a5c07937422c149abadce',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
             ", False, False), ((('const_slots', True, True, None, True, False, None, False, None), 'instance', 'missing"
             "', False), (('n_sites', True, True, None, True, False, None, False, None), 'instance', 'missing', False), "
             "(('n_locs', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('sites_byt"
-            "es', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('locs_bytes', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('code_bytes', True, True,"
-            " None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), ("
-            "False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "es', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('locs_bytes', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('code_bytes', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('add"
+            "',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.artifact', 'DeoptTableSpec'),
     ),
 )
-def _process_dataclass__8fea1ce9005f3767c74c4a5b309b0befc2b0be8c():
+def _process_dataclass__bf932091965238a4b84a5c07937422c149abadce():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1257,6 +1291,7 @@ def _process_dataclass__8fea1ce9005f3767c74c4a5b309b0befc2b0be8c():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -1347,14 +1382,19 @@ def _process_dataclass__8fea1ce9005f3767c74c4a5b309b0befc2b0be8c():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"const_slots={self.const_slots!r}")
+            parts.append(f"n_sites={self.n_sites!r}")
+            parts.append(f"n_locs={self.n_locs!r}")
+            if (s := __dc_gen__short_repr__(self.sites_bytes)) is not None:
+                parts.append(f"sites_bytes={s}")
+            if (s := __dc_gen__short_repr__(self.locs_bytes)) is not None:
+                parts.append(f"locs_bytes={s}")
+            if (s := __dc_gen__short_repr__(self.code_bytes)) is not None:
+                parts.append(f"code_bytes={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"const_slots={self.const_slots!r}, "
-                f"n_sites={self.n_sites!r}, "
-                f"n_locs={self.n_locs!r}, "
-                f"sites_bytes={self.sites_bytes!r}, "
-                f"locs_bytes={self.locs_bytes!r}, "
-                f"code_bytes={self.code_bytes!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -1897,29 +1937,29 @@ def _process_dataclass__995dd8d81dd15b373d1bf1d2a1e18a5979d8e400():
 
 
 @_register(
-    installer_sha1='65e40a9ac25fa3b7749360b84b80d7b702916ef0',
+    installer_sha1='f2373aa58fc8b166e55fa82a5d13bdafae45eb67',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
             ", False, False), ((('text_bytes', True, True, None, True, False, None, False, None), 'instance', 'missing'"
-            ", False), (('pt_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False),"
-            " (('patch_slots', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('arm"
-            "64_relocs', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('site_word"
-            "s', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('body_cells', True"
-            ", True, None, True, False, None, False, None), 'instance', 'missing', False), (('dep_globals', True, True,"
-            " None, True, False, None, False, None), 'instance', 'missing', False), (('dep_types', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'missing', False), (('dep_funcs', True, True, None, True, False"
-            ", None, False, None), 'instance', 'missing', False), (('subtype_tables', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'value', False), (('deopt_table', True, True, None, True, False, None, False"
-            ", None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, Fa"
-            "lse), (), (False,), (False,), (None,)))"
+            ", 'short'), (('pt_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
+            "), (('patch_slots', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('a"
+            "rm64_relocs', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('site_"
+            "words', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('body_cells', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('dep_globals', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'missing', False), (('dep_types', True, True, None"
+            ", True, False, None, False, None), 'instance', 'missing', False), (('dep_funcs', True, True, None, True, F"
+            "alse, None, False, None), 'instance', 'missing', False), (('subtype_tables', True, True, None, True, False"
+            ", None, False, None), 'instance', 'value', False), (('deopt_table', True, True, None, True, False, None, F"
+            "alse, None), 'instance', 'value', 'or_none')), False), ((False,), (), ('add',), (False, False), ((), (), F"
+            "alse, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.artifact', 'FramelessPart'),
     ),
 )
-def _process_dataclass__65e40a9ac25fa3b7749360b84b80d7b702916ef0():
+def _process_dataclass__f2373aa58fc8b166e55fa82a5d13bdafae45eb67():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1932,6 +1972,7 @@ def _process_dataclass__65e40a9ac25fa3b7749360b84b80d7b702916ef0():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -2047,19 +2088,24 @@ def _process_dataclass__65e40a9ac25fa3b7749360b84b80d7b702916ef0():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.text_bytes)) is not None:
+                parts.append(f"text_bytes={s}")
+            parts.append(f"pt_offset={self.pt_offset!r}")
+            parts.append(f"patch_slots={self.patch_slots!r}")
+            if (s := __dc_gen__short_repr__(self.arm64_relocs)) is not None:
+                parts.append(f"arm64_relocs={s}")
+            parts.append(f"site_words={self.site_words!r}")
+            parts.append(f"body_cells={self.body_cells!r}")
+            parts.append(f"dep_globals={self.dep_globals!r}")
+            parts.append(f"dep_types={self.dep_types!r}")
+            parts.append(f"dep_funcs={self.dep_funcs!r}")
+            parts.append(f"subtype_tables={self.subtype_tables!r}")
+            if (v := self.deopt_table) is not None:
+                parts.append(f"deopt_table={v!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"text_bytes={self.text_bytes!r}, "
-                f"pt_offset={self.pt_offset!r}, "
-                f"patch_slots={self.patch_slots!r}, "
-                f"arm64_relocs={self.arm64_relocs!r}, "
-                f"site_words={self.site_words!r}, "
-                f"body_cells={self.body_cells!r}, "
-                f"dep_globals={self.dep_globals!r}, "
-                f"dep_types={self.dep_types!r}, "
-                f"dep_funcs={self.dep_funcs!r}, "
-                f"subtype_tables={self.subtype_tables!r}, "
-                f"deopt_table={self.deopt_table!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -4226,21 +4272,22 @@ def _process_dataclass__311f20d7395d6de0c8e723d92e38c75a9f47e696():
 
 
 @_register(
-    installer_sha1='574a6b7d2e88caf6abae453929cd08b9c20a36e4',
+    installer_sha1='71abd06f8610ac786d69230ccef7b2b372e8a7fb',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('cur', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
-            "e), (('pins_by_id', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('t"
-            "ype_by_version', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), "
-            "((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('cur', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sho"
+            "rt'), (('pins_by_id', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), "
+            "(('type_by_version', True, True, None, True, False, None, False, None), 'instance', 'value', 'short')), Fa"
+            "lse), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,"
+            ")))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.flowtypes', 'FlowTypeCtx'),
     ),
 )
-def _process_dataclass__574a6b7d2e88caf6abae453929cd08b9c20a36e4():
+def _process_dataclass__71abd06f8610ac786d69230ccef7b2b372e8a7fb():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4250,6 +4297,7 @@ def _process_dataclass__574a6b7d2e88caf6abae453929cd08b9c20a36e4():
         __dc_gen__init__default__type_by_version__ = __dc_gen__spec__.fields[2].default
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -4295,11 +4343,16 @@ def _process_dataclass__574a6b7d2e88caf6abae453929cd08b9c20a36e4():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.cur)) is not None:
+                parts.append(f"cur={s}")
+            if (s := __dc_gen__short_repr__(self.pins_by_id)) is not None:
+                parts.append(f"pins_by_id={s}")
+            if (s := __dc_gen__short_repr__(self.type_by_version)) is not None:
+                parts.append(f"type_by_version={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"cur={self.cur!r}, "
-                f"pins_by_id={self.pins_by_id!r}, "
-                f"type_by_version={self.type_by_version!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -4444,21 +4497,21 @@ def _process_dataclass__a2e51683f55f142b79a23d05ab16bff11f0eca1e():
 
 
 @_register(
-    installer_sha1='7ccd97b8a27e70797d61f94437013e3d999d1776',
+    installer_sha1='8300ad663a79c9ab978a1ace56f0aba2ce843e41',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
             "e, False, False), ((('mem', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
-            "e), (('metadata', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('art"
-            "ifact', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False"
-            ",), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e), (('metadata', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('a"
+            "rtifact', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((F"
+            "alse,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.loader', 'LoadedCode'),
     ),
 )
-def _process_dataclass__7ccd97b8a27e70797d61f94437013e3d999d1776():
+def _process_dataclass__8300ad663a79c9ab978a1ace56f0aba2ce843e41():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4467,6 +4520,7 @@ def _process_dataclass__7ccd97b8a27e70797d61f94437013e3d999d1776():
     ):
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -4512,11 +4566,15 @@ def _process_dataclass__7ccd97b8a27e70797d61f94437013e3d999d1776():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"mem={self.mem!r}")
+            if (s := __dc_gen__short_repr__(self.metadata)) is not None:
+                parts.append(f"metadata={s}")
+            if (s := __dc_gen__short_repr__(self.artifact)) is not None:
+                parts.append(f"artifact={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"mem={self.mem!r}, "
-                f"metadata={self.metadata!r}, "
-                f"artifact={self.artifact!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -6217,22 +6275,22 @@ def _process_dataclass__d60643cfec4888173533662335091ed424a82686():
 
 
 @_register(
-    installer_sha1='f9b754b06c3972ef98ebf5b9b7c66e8106fdfc84',
+    installer_sha1='3be7e65c4dd52d02f04b1c4e98fea4f1a189b7b9',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
             "e, False, False), ((('code', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('own_globals', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('o"
-            "wn_builtins', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('cache', T"
-            "rue, True, None, True, False, None, False, None), 'instance', 'factory', False)), False), ((False,), (), ("
-            "'set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "se), (('own_globals', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (("
+            "'own_builtins', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('cache"
+            "', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short')), False), ((False,),"
+            " (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.refs', 'ResolveContext'),
     ),
 )
-def _process_dataclass__f9b754b06c3972ef98ebf5b9b7c66e8106fdfc84():
+def _process_dataclass__3be7e65c4dd52d02f04b1c4e98fea4f1a189b7b9():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -6245,6 +6303,7 @@ def _process_dataclass__f9b754b06c3972ef98ebf5b9b7c66e8106fdfc84():
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -6294,12 +6353,17 @@ def _process_dataclass__f9b754b06c3972ef98ebf5b9b7c66e8106fdfc84():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"code={self.code!r}")
+            if (s := __dc_gen__short_repr__(self.own_globals)) is not None:
+                parts.append(f"own_globals={s}")
+            if (s := __dc_gen__short_repr__(self.own_builtins)) is not None:
+                parts.append(f"own_builtins={s}")
+            if (s := __dc_gen__short_repr__(self.cache)) is not None:
+                parts.append(f"cache={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"code={self.code!r}, "
-                f"own_globals={self.own_globals!r}, "
-                f"own_builtins={self.own_builtins!r}, "
-                f"cache={self.cache!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -6632,28 +6696,28 @@ def _process_dataclass__aa0bcbbfe7fcbbc46f036527e41d70240c49589d():
 
 
 @_register(
-    installer_sha1='53f3deb212bc262a2cade11cf51a6b8f05dec520',
+    installer_sha1='ef8cfab93040a29d9e63e741423d1104a36e34bd',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('sym', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
-            "e), (('addr_map', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('val"
-            "idations', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('records', "
-            "True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('record_by_op', True, "
-            "True, None, True, False, None, False, None), 'instance', 'missing', False), (('op_version_slots', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'missing', False), (('op_extra_imms', True, True, N"
-            "one, True, False, None, False, None), 'instance', 'missing', False), (('pin_refs', True, True, None, True,"
-            " False, None, False, None), 'instance', 'missing', False), (('watch_dicts_refs', True, True, None, True, F"
-            "alse, None, False, None), 'instance', 'missing', False), (('obj_by_id', True, True, None, True, False, Non"
-            "e, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (False, False), (()"
-            ", (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('sym', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sho"
+            "rt'), (('addr_map', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (("
+            "'validations', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('reco"
+            "rds', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('record_by_op'"
+            ", True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('op_version_slots'"
+            ", True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('op_extra_imms', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('pin_refs', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('watch_dicts_refs', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'missing', 'or_none'), (('obj_by_id', True, True, No"
+            "ne, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('set_none',"
+            "), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.reloccommon', '_Analysis'),
     ),
 )
-def _process_dataclass__53f3deb212bc262a2cade11cf51a6b8f05dec520():
+def _process_dataclass__ef8cfab93040a29d9e63e741423d1104a36e34bd():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -6662,6 +6726,7 @@ def _process_dataclass__53f3deb212bc262a2cade11cf51a6b8f05dec520():
     ):
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -6735,18 +6800,30 @@ def _process_dataclass__53f3deb212bc262a2cade11cf51a6b8f05dec520():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.sym)) is not None:
+                parts.append(f"sym={s}")
+            if (s := __dc_gen__short_repr__(self.addr_map)) is not None:
+                parts.append(f"addr_map={s}")
+            if (s := __dc_gen__short_repr__(self.validations)) is not None:
+                parts.append(f"validations={s}")
+            if (s := __dc_gen__short_repr__(self.records)) is not None:
+                parts.append(f"records={s}")
+            if (s := __dc_gen__short_repr__(self.record_by_op)) is not None:
+                parts.append(f"record_by_op={s}")
+            if (s := __dc_gen__short_repr__(self.op_version_slots)) is not None:
+                parts.append(f"op_version_slots={s}")
+            if (s := __dc_gen__short_repr__(self.op_extra_imms)) is not None:
+                parts.append(f"op_extra_imms={s}")
+            if (s := __dc_gen__short_repr__(self.pin_refs)) is not None:
+                parts.append(f"pin_refs={s}")
+            if (v := self.watch_dicts_refs) is not None:
+                parts.append(f"watch_dicts_refs={v!r}")
+            if (s := __dc_gen__short_repr__(self.obj_by_id)) is not None:
+                parts.append(f"obj_by_id={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"sym={self.sym!r}, "
-                f"addr_map={self.addr_map!r}, "
-                f"validations={self.validations!r}, "
-                f"records={self.records!r}, "
-                f"record_by_op={self.record_by_op!r}, "
-                f"op_version_slots={self.op_version_slots!r}, "
-                f"op_extra_imms={self.op_extra_imms!r}, "
-                f"pin_refs={self.pin_refs!r}, "
-                f"watch_dicts_refs={self.watch_dicts_refs!r}, "
-                f"obj_by_id={self.obj_by_id!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -6756,27 +6833,27 @@ def _process_dataclass__53f3deb212bc262a2cade11cf51a6b8f05dec520():
 
 
 @_register(
-    installer_sha1='2658d628e3491a194d73275c1476752b4cffd0ea',
+    installer_sha1='0d58d689b3a459f5ee81096767595e19968b877a',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
-            ", False, False), ((('ctx', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
-            "), (('helpers', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('site_"
-            "word_addrs', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('subtype_"
-            "table_addrs', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('body_ce"
-            "lls', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('deps', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'missing', False), (('live_records', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'missing', False), (('extra_pins', True, True, None, True"
-            ", False, None, False, None), 'instance', 'missing', False), (('deopt_table_addr', True, True, None, True, "
-            "False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), "
-            "((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('ctx', True, True, None, True, False, None, False, None), 'instance', 'missing', 'shor"
+            "t'), (('helpers', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('s"
+            "ite_word_addrs', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('su"
+            "btype_table_addrs', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (("
+            "'body_cells', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('deps'"
+            ", True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('live_records', Tr"
+            "ue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('extra_pins', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('deopt_table_addr', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), "
+            "(False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.slotrules', 'SlotResolveCtx'),
     ),
 )
-def _process_dataclass__2658d628e3491a194d73275c1476752b4cffd0ea():
+def _process_dataclass__0d58d689b3a459f5ee81096767595e19968b877a():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -6788,6 +6865,7 @@ def _process_dataclass__2658d628e3491a194d73275c1476752b4cffd0ea():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -6893,17 +6971,27 @@ def _process_dataclass__2658d628e3491a194d73275c1476752b4cffd0ea():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.ctx)) is not None:
+                parts.append(f"ctx={s}")
+            if (s := __dc_gen__short_repr__(self.helpers)) is not None:
+                parts.append(f"helpers={s}")
+            if (s := __dc_gen__short_repr__(self.site_word_addrs)) is not None:
+                parts.append(f"site_word_addrs={s}")
+            if (s := __dc_gen__short_repr__(self.subtype_table_addrs)) is not None:
+                parts.append(f"subtype_table_addrs={s}")
+            if (s := __dc_gen__short_repr__(self.body_cells)) is not None:
+                parts.append(f"body_cells={s}")
+            if (s := __dc_gen__short_repr__(self.deps)) is not None:
+                parts.append(f"deps={s}")
+            if (s := __dc_gen__short_repr__(self.live_records)) is not None:
+                parts.append(f"live_records={s}")
+            if (s := __dc_gen__short_repr__(self.extra_pins)) is not None:
+                parts.append(f"extra_pins={s}")
+            parts.append(f"deopt_table_addr={self.deopt_table_addr!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"ctx={self.ctx!r}, "
-                f"helpers={self.helpers!r}, "
-                f"site_word_addrs={self.site_word_addrs!r}, "
-                f"subtype_table_addrs={self.subtype_table_addrs!r}, "
-                f"body_cells={self.body_cells!r}, "
-                f"deps={self.deps!r}, "
-                f"live_records={self.live_records!r}, "
-                f"extra_pins={self.extra_pins!r}, "
-                f"deopt_table_addr={self.deopt_table_addr!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -6913,22 +7001,22 @@ def _process_dataclass__2658d628e3491a194d73275c1476752b4cffd0ea():
 
 
 @_register(
-    installer_sha1='51ca5395a68cac7494b8b1e3bf85e204f5c1cbf6',
+    installer_sha1='f775f9af5aba364080f8de52d71643f63ba71840',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
             ", False, False), ((('epoch', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
             "se), (('arch', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('code_e"
             "xtra_index', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('parts', "
-            "True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), "
-            "('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), ()"
+            ", ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.stubs_cache', 'CachedStubBundle'),
     ),
 )
-def _process_dataclass__51ca5395a68cac7494b8b1e3bf85e204f5c1cbf6():
+def _process_dataclass__f775f9af5aba364080f8de52d71643f63ba71840():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -6939,6 +7027,7 @@ def _process_dataclass__51ca5395a68cac7494b8b1e3bf85e204f5c1cbf6():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -7019,12 +7108,15 @@ def _process_dataclass__51ca5395a68cac7494b8b1e3bf85e204f5c1cbf6():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"epoch={self.epoch!r}")
+            parts.append(f"arch={self.arch!r}")
+            parts.append(f"code_extra_index={self.code_extra_index!r}")
+            if (s := __dc_gen__short_repr__(self.parts)) is not None:
+                parts.append(f"parts={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"epoch={self.epoch!r}, "
-                f"arch={self.arch!r}, "
-                f"code_extra_index={self.code_extra_index!r}, "
-                f"parts={self.parts!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -7034,23 +7126,23 @@ def _process_dataclass__51ca5395a68cac7494b8b1e3bf85e204f5c1cbf6():
 
 
 @_register(
-    installer_sha1='6e87bd0e767f2fa0f6fc999f4f97ac0244cd3e7f',
+    installer_sha1='083f55522d4e3a0af18a0471e20c98611d15105f',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
             ", False, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
-            "e), (('text', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('pt_offs"
-            "et', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('patch_slots', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('arm64_relocs', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',)"
-            ", (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e), (('text', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('pt_of"
+            "fset', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('patch_slots', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('arm64_relocs', True"
+            ", True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('"
+            "add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.stubs_cache', 'CachedStubPart'),
     ),
 )
-def _process_dataclass__6e87bd0e767f2fa0f6fc999f4f97ac0244cd3e7f():
+def _process_dataclass__083f55522d4e3a0af18a0471e20c98611d15105f():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -7061,6 +7153,7 @@ def _process_dataclass__6e87bd0e767f2fa0f6fc999f4f97ac0244cd3e7f():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -7146,13 +7239,18 @@ def _process_dataclass__6e87bd0e767f2fa0f6fc999f4f97ac0244cd3e7f():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"name={self.name!r}")
+            if (s := __dc_gen__short_repr__(self.text)) is not None:
+                parts.append(f"text={s}")
+            parts.append(f"pt_offset={self.pt_offset!r}")
+            if (s := __dc_gen__short_repr__(self.patch_slots)) is not None:
+                parts.append(f"patch_slots={s}")
+            if (s := __dc_gen__short_repr__(self.arm64_relocs)) is not None:
+                parts.append(f"arm64_relocs={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"name={self.name!r}, "
-                f"text={self.text!r}, "
-                f"pt_offset={self.pt_offset!r}, "
-                f"patch_slots={self.patch_slots!r}, "
-                f"arm64_relocs={self.arm64_relocs!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 

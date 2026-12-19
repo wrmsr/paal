@@ -17,8 +17,8 @@ class CodeInfo:
     nlocalsplus: int
     stacksize: int
     flags: int
-    bytecode: bytes
-    consts: tuple[ta.Any, ...]
+    bytecode: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    consts: tuple[ta.Any, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     names: tuple[str, ...]
     varnames: tuple[str, ...]
     cellvars: tuple[str, ...]
@@ -26,7 +26,7 @@ class CodeInfo:
     filename: str
     qualname: str
     firstlineno: int
-    exceptiontable: bytes
+    exceptiontable: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
     @classmethod
     def from_raw(cls, raw: ta.Mapping[str, ta.Any]) -> CodeInfo:

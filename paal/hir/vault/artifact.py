@@ -292,9 +292,9 @@ class DeoptTableSpec:
     const_slots: tuple[PatchSlot, ...]
     n_sites: int
     n_locs: int
-    sites_bytes: bytes
-    locs_bytes: bytes
-    code_bytes: bytes
+    sites_bytes: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    locs_bytes: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    code_bytes: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -331,17 +331,17 @@ class HirMetadataSpec:
 class FramelessPart:
     """Relocatable secondary register-passing `fast_frameless_entry` body bundled inside a `CachedArtifact`."""
 
-    text_bytes: bytes
+    text_bytes: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     pt_offset: int
     patch_slots: tuple[PatchSlot, ...]
-    arm64_relocs: tuple[Arm64RelocSpec, ...]
+    arm64_relocs: tuple[Arm64RelocSpec, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     site_words: tuple[SiteWordsSpec, ...]
     body_cells: tuple[BodyCellSpec, ...]
     dep_globals: tuple[DepGlobalSpec, ...]
     dep_types: tuple[DepTypeSpec, ...]
     dep_funcs: tuple[DepFuncSpec, ...]
     subtype_tables: tuple[SubtypeTableSpec, ...] = ()
-    deopt_table: DeoptTableSpec | None = None
+    deopt_table: DeoptTableSpec | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -349,12 +349,12 @@ class CachedArtifact:
     """Complete relocatable, self-validating compiled HIR artifact for one code variant."""
 
     epoch: str
-    code_digest: bytes
+    code_digest: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     variant: VariantSpec
-    text_bytes: bytes
+    text_bytes: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     pt_offset: int
     patch_slots: tuple[PatchSlot, ...]
-    arm64_relocs: tuple[Arm64RelocSpec, ...]
+    arm64_relocs: tuple[Arm64RelocSpec, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     validations: tuple[ValidationRecord, ...]
     site_words: tuple[SiteWordsSpec, ...]
     body_cells: tuple[BodyCellSpec, ...]
@@ -364,12 +364,12 @@ class CachedArtifact:
     records: tuple[RecordSpec, ...]
     pin_refs: tuple[ObjRef, ...]
     hir_meta: HirMetadataSpec
-    watch_dicts_refs: tuple[ObjRef, ObjRef] | None = None
-    frameless: FramelessPart | None = None
+    watch_dicts_refs: tuple[ObjRef, ObjRef] | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    frameless: FramelessPart | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     subtype_tables: tuple[SubtypeTableSpec, ...] = ()
-    unboxed: FramelessPart | None = None
+    unboxed: FramelessPart | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     unboxed_sig: int = 0
-    deopt_table: DeoptTableSpec | None = None
+    deopt_table: DeoptTableSpec | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
 
 
 ##

@@ -628,8 +628,8 @@ def if_graph(ifb: Blk) -> tuple[Blk, Blk, Blk] | None:
 class _Jmp:
     type: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     arg: Ref = R
-    s1: Blk | None = None
-    s2: Blk | None = None
+    s1: Blk | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    s2: Blk | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 
 def _jmpeq(a: _Jmp, b: _Jmp) -> bool:

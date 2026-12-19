@@ -413,9 +413,9 @@ class ResolveContext:
     """Process-2 resolution context for one code object reload."""
 
     code: types.CodeType
-    own_globals: dict[str, ta.Any] | None = None
-    own_builtins: dict[str, ta.Any] | None = None
-    cache: dict[ObjRef, object] = dc.field(default_factory=dict)
+    own_globals: dict[str, ta.Any] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    own_builtins: dict[str, ta.Any] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    cache: dict[ObjRef, object] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
 
 
 def _unwrap_descriptor(val: object, unwrap: str) -> object:

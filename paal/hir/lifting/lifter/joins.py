@@ -113,16 +113,16 @@ def _invalid_for_predicted_rep(rep: Rep, vals: ta.Sequence[Local]) -> bool:
 
 @dc.dataclass(slots=True)
 class _LocalJoinInfo:
-    vals: list[Local]
+    vals: list[Local] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     bound: bool
     rep: Rep | None
     droppable: bool
     stored: bool
     predicted: Rep | None
-    lives: list[Value | None]
+    lives: list[Value | None] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     flagged: bool
     same_local: bool
-    same_pending_val: Value | None
+    same_pending_val: Value | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 class JoinAndLoopLifter:

@@ -64,7 +64,7 @@ class _Blob:
     name: str
     sh_type: int
     flags: int
-    data: bytes
+    data: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     addralign: int
     entsize: int = 0
     link: int = 0

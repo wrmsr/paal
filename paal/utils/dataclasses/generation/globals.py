@@ -4,6 +4,7 @@ Centralized runtime global helpers referenced by generated dataclass installers.
 Core stdlib/dataclass helpers are registered here; extension packages (`soa`, future packed/dense containers) register
 their own helpers via `register_fn_global` so all generated globals share `IDENT_PREFIX` with zero circular imports.
 """
+import collections.abc as cabc
 import dataclasses as dc
 import reprlib
 import types
@@ -154,4 +155,14 @@ FROZEN_INSTANCE_ERROR_GLOBAL = register_fn_global('FrozenInstanceError', dc.Froz
 HAS_DEFAULT_FACTORY_GLOBAL = register_fn_global('HAS_DEFAULT_FACTORY', dci.HAS_DEFAULT_FACTORY)
 MISSING_GLOBAL = register_fn_global('MISSING', dc.MISSING)
 
+
+def short_repr(v: ta.Any) -> str | None:
+    if v is None:
+        return None
+    if isinstance(v, (cabc.Mapping, cabc.Set, cabc.Sequence)):
+        return f'{v.__class__.__name__}<len={len(v)}>'
+    return f'{v.__class__.__name__}(...)'
+
+
 RECURSIVE_REPR_GLOBAL = register_fn_global('recursive_repr', reprlib.recursive_repr)
+SHORT_REPR_GLOBAL = register_fn_global('short_repr', short_repr)

@@ -33,7 +33,7 @@ class Term:
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True)
 class Jump(Term):
-    target: Block
+    target: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
     def successors(self) -> ta.Sequence[Block]:
         return (self.target,)
@@ -48,9 +48,9 @@ class Jump(Term):
 class Branch(Term):
     """To `then` when the flag `cond` is set, else to `orelse`."""
 
-    cond: Value
-    then: Block
-    orelse: Block
+    cond: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    then: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    orelse: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
     def successors(self) -> ta.Sequence[Block]:
         return (self.then, self.orelse)
@@ -73,7 +73,7 @@ class Branch(Term):
 class Return(Term):
     """Return `value`; `owned`: its reference is this code's to hand over."""
 
-    value: Value
+    value: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     owned: bool
 
     def operands(self) -> ta.Sequence[Value]:
@@ -88,7 +88,7 @@ class Return(Term):
 class Leave(Term):
     """The interpreter takes the frame over at `state`: an instruction this code does not run itself."""
 
-    state: FrameState
+    state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
     def operands(self) -> ta.Sequence[Value]:
         return tuple(self.state.values())
@@ -105,16 +105,16 @@ class ForIter(Term):
     above the iterator, to `exhausted` with the stack as it was.
     """
 
-    instr: DecodedInstr
-    state: FrameState
-    exhausted: Block
-    body: Block
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    exhausted: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    body: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     # the first instruction of the bytecode's block each way: where the interpreter goes on if it must
-    exhausted_at: DecodedInstr
-    body_at: DecodedInstr
+    exhausted_at: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    body_at: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     # what the loop has been seen made over - the profile's finding at its GET_ITER: 'list', 'tuple', 'range',
     # 'generator'; None where it says nothing, or more than one thing (lowering.loops)
-    kind: str | None = None
+    kind: str | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
 
     def successors(self) -> ta.Sequence[Block]:
         return (self.exhausted, self.body)
@@ -140,8 +140,8 @@ class Raise(Term):
     the frame, or through a landing pad to a handler (lowering.ends).
     """
 
-    instr: DecodedInstr
-    state: FrameState
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
     def operands(self) -> ta.Sequence[Value]:
         return tuple(self.state.values())
@@ -158,8 +158,8 @@ class Yield(Term):
     be resumed by this code (`Dispatch`) or by the interpreter - and the value on top of its stack returned.
     """
 
-    instr: DecodedInstr
-    state: FrameState
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
     def operands(self) -> ta.Sequence[Value]:
         return tuple(self.state.values())
@@ -176,10 +176,10 @@ class Send(Term):
     `yielded` with what it yielded in that value's place, to `finished` with what it returned.
     """
 
-    instr: DecodedInstr
-    state: FrameState
-    finished: Block
-    yielded: Block
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    finished: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    yielded: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
     def successors(self) -> ta.Sequence[Block]:
         return (self.finished, self.yielded)
@@ -218,14 +218,14 @@ class Dispatch(Term):
     from this block; they are its successors because that is where they are entered from - outside.
     """
 
-    start: Block
+    start: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     start_offset: int = dc.field() | dc.field_options(unboxed='i32')
-    resumes: list[ResumePoint] = dc.field(default_factory=list)
-    handlers: list[ResumePoint] = dc.field(default_factory=list)
+    resumes: list[ResumePoint] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
+    handlers: list[ResumePoint] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     # Where a raise this code elides goes on (ops.Landing): past a handler's match, with the frame as the match
     # would have left it. Entered from the instruction that would have raised - the read that found its attribute
     # absent - and, like a handler, from the frame: by the bytecode offset of the block gone on with.
-    landings: list[ResumePoint] = dc.field(default_factory=list)
+    landings: list[ResumePoint] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
 
     def successors(self) -> ta.Sequence[Block]:
         return (
@@ -255,10 +255,11 @@ NON_CLOBBERING_TERM_SET: frozenset[type[Term]] = frozenset(NON_CLOBBERING_TERM_T
 class Block:
     number: int = dc.field() | dc.field_options(unboxed='i32')
     note: str = ''
-    phis: list[Phi] = dc.field(default_factory=list)
-    ops: list[Op] = dc.field(default_factory=list)
-    term: Term | None = None
-    preds: list[Block] = dc.field(default_factory=list)  # a phi's incoming values are in this order
+    phis: list[Phi] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
+    ops: list[Op] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
+    term: Term | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    # a phi's incoming values are in this order
+    preds: list[Block] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     loop: bool = False  # in a loop's body
 
     @property
@@ -271,32 +272,32 @@ class Block:
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 class Graph:
-    decoded: DecodedCode
+    decoded: DecodedCode = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     nlocalsplus: int
-    entry: Block
+    entry: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     argcount: int = 0
-    blocks: list[Block] = dc.field(default_factory=list)
+    blocks: list[Block] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     next_value: int = 0
     # objects the lowered code refers to by address and the code object does not keep alive itself: the compiled
     # code's metadata holds them for as long as the code
-    pins: list[ta.Any] = dc.field(default_factory=list)
+    pins: list[ta.Any] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     # `id(tup)` for tuples synthesized during lifting on `paal-scratch` (e.g. `classes_asked_about`): lowered via a
     # deferred 8-byte cell populated with a clean-heap tuple on commit so scratch GC pages are never pinned.
-    synth_tuples: set[int] = dc.field(default_factory=set)
+    synth_tuples: set[int] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
     # lifted to read the frame again after anything that can run Python, asking nothing (the lifter's `observed`)
     observed: bool = False
     # The instructions (by offset) lifted as themselves whatever the profile says: code made from an earlier graph
     # kept leaving for the interpreter there (the engine's storms). A pass must not put a way out back at one.
-    despecialized: frozenset[int] = frozenset()
+    despecialized: frozenset[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
     # CALL/CALL_KW offsets with `Callees` recording `kind == 'never'` (0 executions during tier-1 profiling):
     # eligible for cold-branch frameless bailout so never-taken error/resize calls never disqualify the hot path.
-    never_called: frozenset[int] = frozenset()
+    never_called: frozenset[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
     # calls of known functions left as calls for want of the callee's profile - which a later compile may have
     held_back: int = 0
     # the instructions (by offset) whose place a body spliced in has taken, with ways out of its own (docs/79): what
     # a leave counted there is - a way out of the body, which the engine holds against the site's executions
     # before it gives the splice up (docs/81)
-    spliced: set[int] = dc.field(default_factory=set)
+    spliced: set[int] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
     # Append-only lists tracking every Block and Phi ever created on this graph (including pruned dead-loop blocks and
     # detached/dead phis) so `dispose()` breaks 100% of non-GC IR cycles immediately by refcounting.
     _all_blocks: list[Block] = dc.field(default_factory=list, repr=False, compare=False)

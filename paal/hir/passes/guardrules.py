@@ -59,17 +59,17 @@ def strip_dup(v: Value) -> Value:
 
 @dc.dataclass(slots=True)
 class ImmGuardCtx:
-    graph: Graph
-    seen_is: set[tuple[Value, int]]
-    seen_imm_cls: dict[Value, type]
-    seen_unbox: dict[tuple[type, Value], Op]
-    seen_nonnull: set[Value]
-    repl: dict[Value, Value]
-    added_is: list[tuple[Value, int]]
-    added_imm: list[Value]
-    added_unbox: list[tuple[type, Value]]
-    added_nn: list[Value]
-    kept: list[Op]
+    graph: Graph = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    seen_is: set[tuple[Value, int]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    seen_imm_cls: dict[Value, type] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    seen_unbox: dict[tuple[type, Value], Op] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    seen_nonnull: set[Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    repl: dict[Value, Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    added_is: list[tuple[Value, int]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    added_imm: list[Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    added_unbox: list[tuple[type, Value]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    added_nn: list[Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    kept: list[Op] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     changed: bool = False
 
 

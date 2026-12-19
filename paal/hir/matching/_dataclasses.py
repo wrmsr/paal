@@ -25,7 +25,7 @@ def _register(**kwargs):
 ##
 
 
-IMPLEMENTATION_KEY = '5363e76b6d2b4a063620d51576d343c0c23bacdff0a92af006598bf2a00bfc22'
+IMPLEMENTATION_KEY = '3c353bb132fd208b512f651cc4977cd6e4e460dc00e4caf6dc1da471b91527d9'
 
 
 @_register(
@@ -580,21 +580,21 @@ def _process_dataclass__83a0d44d0e3dbc0eb72bf6a1655ca16599ee0f3b():
 
 
 @_register(
-    installer_sha1='269f5d505b9658b12d61c0c20c39ea742c095643',
+    installer_sha1='c400fd31d9bb194c19c210bc00b99a335f2a6504',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
-            ", False, False), ((('rules', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('by_producer', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'name', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,)"
-            ", (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('rules', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sh"
+            "ort'), (('by_producer', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')"
+            ", (('name', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((Fal"
+            "se,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.matching.fusions', 'FusionRuleSet'),
     ),
 )
-def _process_dataclass__269f5d505b9658b12d61c0c20c39ea742c095643():
+def _process_dataclass__c400fd31d9bb194c19c210bc00b99a335f2a6504():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -606,6 +606,7 @@ def _process_dataclass__269f5d505b9658b12d61c0c20c39ea742c095643():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -681,11 +682,15 @@ def _process_dataclass__269f5d505b9658b12d61c0c20c39ea742c095643():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.rules)) is not None:
+                parts.append(f"rules={s}")
+            if (s := __dc_gen__short_repr__(self.by_producer)) is not None:
+                parts.append(f"by_producer={s}")
+            parts.append(f"name={self.name!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rules={self.rules!r}, "
-                f"by_producer={self.by_producer!r}, "
-                f"name={self.name!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -695,20 +700,21 @@ def _process_dataclass__269f5d505b9658b12d61c0c20c39ea742c095643():
 
 
 @_register(
-    installer_sha1='8dc7875dd1913ed088bda144bb6493e44c069685',
+    installer_sha1='c3e2c6ba9ed26ac785feac332f5a20301e477526',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
             ", False, False), ((('consumers', True, True, None, True, False, None, False, None), 'instance', 'missing',"
-            " False), (('kills', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), Fal"
-            "se), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            " 'short'), (('kills', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')),"
+            " False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,))"
+            ")"
         ),
     ),
     cls_names=(
         ('paal.hir.matching.fusions', 'GraphUseScan'),
     ),
 )
-def _process_dataclass__8dc7875dd1913ed088bda144bb6493e44c069685():
+def _process_dataclass__c3e2c6ba9ed26ac785feac332f5a20301e477526():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -719,6 +725,7 @@ def _process_dataclass__8dc7875dd1913ed088bda144bb6493e44c069685():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -789,10 +796,14 @@ def _process_dataclass__8dc7875dd1913ed088bda144bb6493e44c069685():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.consumers)) is not None:
+                parts.append(f"consumers={s}")
+            if (s := __dc_gen__short_repr__(self.kills)) is not None:
+                parts.append(f"kills={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"consumers={self.consumers!r}, "
-                f"kills={self.kills!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -3581,21 +3592,21 @@ def _process_dataclass__70464fcc54241dae2cbac03e084b6d09462cf04b():
 
 
 @_register(
-    installer_sha1='6888830d427f4a2cdcfbbc779397e8defa285952',
+    installer_sha1='b49413810506379a947b04e72a42b73d1fe9948e',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
-            ", False, False), ((('rules', True, True, None, True, False, None, False, None), 'instance', 'value', False"
-            "), (('name', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('dispatch_b"
-            "y', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), ()"
-            ", ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('rules', True, True, None, True, False, None, False, None), 'instance', 'value', 'shor"
+            "t'), (('name', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('dispatch"
+            "_by', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), "
+            "(), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.matching.rules', 'RuleSet'),
     ),
 )
-def _process_dataclass__6888830d427f4a2cdcfbbc779397e8defa285952():
+def _process_dataclass__b49413810506379a947b04e72a42b73d1fe9948e():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3609,6 +3620,7 @@ def _process_dataclass__6888830d427f4a2cdcfbbc779397e8defa285952():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -3684,11 +3696,14 @@ def _process_dataclass__6888830d427f4a2cdcfbbc779397e8defa285952():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            if (s := __dc_gen__short_repr__(self.rules)) is not None:
+                parts.append(f"rules={s}")
+            parts.append(f"name={self.name!r}")
+            parts.append(f"dispatch_by={self.dispatch_by!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"rules={self.rules!r}, "
-                f"name={self.name!r}, "
-                f"dispatch_by={self.dispatch_by!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -3698,28 +3713,28 @@ def _process_dataclass__6888830d427f4a2cdcfbbc779397e8defa285952():
 
 
 @_register(
-    installer_sha1='b393fc94ab2b11afe444fe3f6e623aa72083ed32',
+    installer_sha1='7dd62d03e38b9eb834c0cb6d90cbdd2ebdd5007f',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
             ", False, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
             "e), (('fingerprint', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
-            "table', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('fallback', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('module', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'missing', False), (('stats', True, True, None, True, Fal"
-            "se, None, False, None), 'instance', 'value', False), (('prebuilt', True, True, None, True, False, None, Fa"
-            "lse, None), 'instance', 'value', False), (('dispatch_by', True, True, None, True, False, None, False, None"
-            "), 'instance', 'value', False), (('_source', True, True, None, True, False, None, False, None), 'instance'"
-            ", 'value', False), (('_ruleset', True, True, None, True, False, None, False, None), 'instance', 'value', F"
-            "alse)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), ("
-            "None,)))"
+            "table', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('fallback', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', 'or_none'), (('module', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'missing', False), (('stats', True, True, None, Tru"
+            "e, False, None, False, None), 'instance', 'value', 'or_none'), (('prebuilt', True, True, None, True, False"
+            ", None, False, None), 'instance', 'value', False), (('dispatch_by', True, True, None, True, False, None, F"
+            "alse, None), 'instance', 'value', False), (('_source', True, True, None, True, False, None, False, None), "
+            "'instance', 'value', 'short'), (('_ruleset', True, True, None, True, False, None, False, None), 'instance'"
+            ", 'value', 'short')), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,"
+            "), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.matching.runtime', 'CompiledMatcher'),
     ),
 )
-def _process_dataclass__b393fc94ab2b11afe444fe3f6e623aa72083ed32():
+def _process_dataclass__7dd62d03e38b9eb834c0cb6d90cbdd2ebdd5007f():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3735,6 +3750,7 @@ def _process_dataclass__b393fc94ab2b11afe444fe3f6e623aa72083ed32():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -3845,18 +3861,25 @@ def _process_dataclass__b393fc94ab2b11afe444fe3f6e623aa72083ed32():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"name={self.name!r}")
+            parts.append(f"fingerprint={self.fingerprint!r}")
+            if (s := __dc_gen__short_repr__(self.table)) is not None:
+                parts.append(f"table={s}")
+            if (v := self.fallback) is not None:
+                parts.append(f"fallback={v!r}")
+            parts.append(f"module={self.module!r}")
+            if (v := self.stats) is not None:
+                parts.append(f"stats={v!r}")
+            parts.append(f"prebuilt={self.prebuilt!r}")
+            parts.append(f"dispatch_by={self.dispatch_by!r}")
+            if (s := __dc_gen__short_repr__(self._source)) is not None:
+                parts.append(f"_source={s}")
+            if (s := __dc_gen__short_repr__(self._ruleset)) is not None:
+                parts.append(f"_ruleset={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"name={self.name!r}, "
-                f"fingerprint={self.fingerprint!r}, "
-                f"table={self.table!r}, "
-                f"fallback={self.fallback!r}, "
-                f"module={self.module!r}, "
-                f"stats={self.stats!r}, "
-                f"prebuilt={self.prebuilt!r}, "
-                f"dispatch_by={self.dispatch_by!r}, "
-                f"_source={self._source!r}, "
-                f"_ruleset={self._ruleset!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -4296,23 +4319,23 @@ def _process_dataclass__5b821eb5b0ec8224ffaeaeab2f739f09d5718b57():
 
 
 @_register(
-    installer_sha1='c0003f5465901eddd0a5677796830d50b2d0bb6f',
+    installer_sha1='95fe4404546d600df2e515546bfee04824b7ea2a',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
             ", False, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
-            "e), (('rules', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('root_t"
-            "rees', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('fallback_tree'"
-            ", True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('dispatch_by', True,"
-            " True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',"
-            "), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e), (('rules', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('root"
+            "_trees', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('fallback_t"
+            "ree', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('dispatch_by',"
+            " True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ("
+            "'add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.matching.tree', 'CompiledRuleTree'),
     ),
 )
-def _process_dataclass__c0003f5465901eddd0a5677796830d50b2d0bb6f():
+def _process_dataclass__95fe4404546d600df2e515546bfee04824b7ea2a():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4324,6 +4347,7 @@ def _process_dataclass__c0003f5465901eddd0a5677796830d50b2d0bb6f():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -4409,13 +4433,18 @@ def _process_dataclass__c0003f5465901eddd0a5677796830d50b2d0bb6f():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"name={self.name!r}")
+            if (s := __dc_gen__short_repr__(self.rules)) is not None:
+                parts.append(f"rules={s}")
+            if (s := __dc_gen__short_repr__(self.root_trees)) is not None:
+                parts.append(f"root_trees={s}")
+            if (s := __dc_gen__short_repr__(self.fallback_tree)) is not None:
+                parts.append(f"fallback_tree={s}")
+            parts.append(f"dispatch_by={self.dispatch_by!r}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"name={self.name!r}, "
-                f"rules={self.rules!r}, "
-                f"root_trees={self.root_trees!r}, "
-                f"fallback_tree={self.fallback_tree!r}, "
-                f"dispatch_by={self.dispatch_by!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 
@@ -5290,22 +5319,22 @@ def _process_dataclass__3793f292af20dd239e98e46747ac70ddfdac59c7():
 
 
 @_register(
-    installer_sha1='79de43f3d184d1582636ae6127e9285a541f672e',
+    installer_sha1='d1a1fa0b001f018530d9cf88cc27eb8275cb8eec',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
             ", False, False), ((('path', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
             "e), (('kind', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('branche"
-            "s', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('fallthrough', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('a"
-            "dd',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "s', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('fallthrough', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (),"
+            " ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.matching.tree', 'SwitchNode'),
     ),
 )
-def _process_dataclass__79de43f3d184d1582636ae6127e9285a541f672e():
+def _process_dataclass__d1a1fa0b001f018530d9cf88cc27eb8275cb8eec():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -5316,6 +5345,7 @@ def _process_dataclass__79de43f3d184d1582636ae6127e9285a541f672e():
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
 
         def __eq__(
             self,
@@ -5396,12 +5426,16 @@ def _process_dataclass__79de43f3d184d1582636ae6127e9285a541f672e():
 
         @__dc_gen__recursive_repr__()
         def __repr__(self):
+            parts = []
+            parts.append(f"path={self.path!r}")
+            parts.append(f"kind={self.kind!r}")
+            if (s := __dc_gen__short_repr__(self.branches)) is not None:
+                parts.append(f"branches={s}")
+            if (s := __dc_gen__short_repr__(self.fallthrough)) is not None:
+                parts.append(f"fallthrough={s}")
             return (
                 f"{self.__class__.__qualname__}("
-                f"path={self.path!r}, "
-                f"kind={self.kind!r}, "
-                f"branches={self.branches!r}, "
-                f"fallthrough={self.fallthrough!r}"
+                f"{', '.join(parts)}"
                 ")"
             )
 

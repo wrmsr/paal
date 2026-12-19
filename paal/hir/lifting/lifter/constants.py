@@ -320,16 +320,19 @@ def _build_dict_has_unique_str_keys(bd: BuildDict) -> bool:
 
 @dc.dataclass(slots=True)
 class _Arrival:
-    block: Block  # the edge's own block: where its phi values are made
-    state: State
+    # the edge's own block: where its phi values are made
+    block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    state: State = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 @dc.dataclass(slots=True)
 class _Join:
-    arrivals: list[_Arrival] = dc.field(default_factory=list)
+    arrivals: list[_Arrival] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     # (None: the entry is one constant whichever way the block is entered - it is that, and no phi)
-    stack_phis: list[Phi | None] = dc.field(default_factory=list)
-    local_phis: dict[int, Phi] = dc.field(default_factory=dict)
-    live_phis: dict[int, Phi] = dc.field(default_factory=dict)  # (the flags of locals not pending every way in)
-    entry_locals: list[Local] = dc.field(default_factory=list)
+    stack_phis: list[Phi | None] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
+    local_phis: dict[int, Phi] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    live_phis: dict[int, Phi] = (
+        dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    )  # (the flags of locals not pending every way in)
+    entry_locals: list[Local] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     opened: bool = False

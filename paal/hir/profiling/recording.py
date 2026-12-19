@@ -35,7 +35,7 @@ class Record(Op):
     """`probe`'s record of `instr`, about to run: args are the operands it watches; `words`, where it is kept."""
 
     probe: Probe
-    instr: DecodedInstr
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     words: int
 
     TRAITS = OpTraits.NON_CLOBBERING

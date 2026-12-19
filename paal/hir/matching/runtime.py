@@ -194,14 +194,16 @@ class CompiledMatcher(ta.Generic[CtxT, ResT]):
 
     name: str
     fingerprint: str
-    table: ta.Mapping[ta.Any, ta.Callable[..., ResT | None]]
-    fallback: ta.Callable[..., ResT | None] | None
+    table: ta.Mapping[ta.Any, ta.Callable[..., ResT | None]] = (
+        dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    )
+    fallback: ta.Callable[..., ResT | None] | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
     module: types.ModuleType
-    stats: MatcherStats | None = None
+    stats: MatcherStats | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     prebuilt: bool = False
     dispatch_by: DispatchBy = 'type'
-    _source: CompiledSource | None = None
-    _ruleset: RuleSet[CtxT, ResT] | None = None
+    _source: CompiledSource | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    _ruleset: RuleSet[CtxT, ResT] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     @property
     def source(self) -> CompiledSource:

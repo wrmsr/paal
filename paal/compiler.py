@@ -16,14 +16,14 @@ from .utils import dataclasses as dc
 @dc.dataclass(frozen=True, slots=True)
 class CompiledCode:
     mem: _rt.CodeMemory
-    metadata: ta.Mapping[str, ta.Any]
+    metadata: ta.Mapping[str, ta.Any] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 @dc.dataclass(frozen=True, slots=True)
 class CompileFailure:
     reason: str
     detail: str
-    instructions: tuple[str, ...]
+    instructions: tuple[str, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 CompileResult: ta.TypeAlias = CompiledCode | CompileFailure

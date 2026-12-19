@@ -184,26 +184,28 @@ _OPERAND_MISS_ARITY: ta.Mapping[str, int] = frozendict({
 class LowerInputs:
     """Immutable configuration and inputs for one HIR -> MIR lowering invocation."""
 
-    graph: Graph
+    graph: Graph = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     code: types.CodeType
-    helpers: dict[str, int]
+    helpers: dict[str, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     name: str
-    notes: dict[int, str] | None = None
-    header: str | None = None
-    site_plans: SitePlans | None = None
-    force_leave: int | None = None
-    force_side: int | None = None
+    notes: dict[int, str] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    header: str | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    site_plans: SitePlans | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    force_leave: int | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    force_side: int | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     direct_entries: bool = False
     use_deps: bool = True
-    arch: str | None = None
+    arch: str | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     frameless: bool = False
-    coro_start: Block | None = None
+    coro_start: Block | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     unboxed_sig: int = 0
     fast: bool = False
-    miss_store: ProfileStore | None = None
-    callee_stores: ta.Mapping[types.CodeType, ProfileStore] | None = None
-    check_abort: ta.Callable[[], None] | None = None
-    unboxed_sig_cache: dict[int, int] | None = None
+    miss_store: ProfileStore | None = dc.field(default=None) | dc.field_options(repr_fn='short')
+    callee_stores: ta.Mapping[types.CodeType, ProfileStore] | None = (
+        dc.field(default=None) | dc.field_options(repr_fn='short')
+    )
+    check_abort: ta.Callable[[], None] | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    unboxed_sig_cache: dict[int, int] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     relocating: bool = False
 
 
@@ -247,10 +249,10 @@ class LeavingRecord:
     """Deferred cold deopt block queued during hot-path lowering."""
 
     label: str
-    state: FrameState
-    held: ta.Mapping[int, StackEntry]
-    refill: RefillSpec | None = None
-    miss_targets: tuple[MissTarget, ...] = ()
+    state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    held: ta.Mapping[int, StackEntry] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    refill: RefillSpec | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
+    miss_targets: tuple[MissTarget, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -258,9 +260,9 @@ class VtiErrTramp:
     """Cold error-path trampoline closing live virtual tuple iterators, owned virtual records, and drops."""
 
     label: str
-    vtis: tuple[VirtualTupleIter, ...]
-    owned_vrs: tuple[VirtualRecord, ...]
-    drops: tuple[Value, ...]
+    vtis: tuple[VirtualTupleIter, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    owned_vrs: tuple[VirtualRecord, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    drops: tuple[Value, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     base_label: str
 
 
@@ -269,8 +271,8 @@ class FlErrTramp:
     """Cold frameless throw trampoline forwarding to `FramelessHelper.emit_resume_exit`."""
 
     label: str
-    instr: DecodedInstr
-    state: FrameState
+    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -278,7 +280,7 @@ class MissTramp:
     """Cold miss-recording trampoline used when `hir_deopt_vm` is unavailable."""
 
     label: str
-    targets: tuple[MissTarget, ...]
+    targets: tuple[MissTarget, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     base_miss: str
 
 
@@ -286,17 +288,19 @@ class MissTramp:
 class VirtualIterHomes:
     """C-stack homes allocated for scalarized virtual iterators across loop iterations."""
 
-    idx: dict[VirtualSeqIter | VirtualTupleIter | VirtualEnumIter, Temp] = dc.field(default_factory=dict)
-    end: dict[VirtualSeqIter, Temp] = dc.field(default_factory=dict)
-    range_cur: dict[VirtualRangeIter, Temp] = dc.field(default_factory=dict)
-    range_rem: dict[VirtualRangeIter, Temp] = dc.field(default_factory=dict)
-    range_step: dict[VirtualRangeIter, Temp] = dc.field(default_factory=dict)
-    dict_pos: dict[VirtualDictIter, Temp] = dc.field(default_factory=dict)
-    dict_used: dict[VirtualDictIter, Temp] = dc.field(default_factory=dict)
-    dict_rem: dict[VirtualDictIter, Temp] = dc.field(default_factory=dict)
-    set_pos: dict[VirtualSetIter, Temp] = dc.field(default_factory=dict)
-    set_used: dict[VirtualSetIter, Temp] = dc.field(default_factory=dict)
-    set_rem: dict[VirtualSetIter, Temp] = dc.field(default_factory=dict)
+    idx: dict[VirtualSeqIter | VirtualTupleIter | VirtualEnumIter, Temp] = (
+        dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    )
+    end: dict[VirtualSeqIter, Temp] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    range_cur: dict[VirtualRangeIter, Temp] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    range_rem: dict[VirtualRangeIter, Temp] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    range_step: dict[VirtualRangeIter, Temp] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    dict_pos: dict[VirtualDictIter, Temp] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    dict_used: dict[VirtualDictIter, Temp] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    dict_rem: dict[VirtualDictIter, Temp] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    set_pos: dict[VirtualSetIter, Temp] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    set_used: dict[VirtualSetIter, Temp] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
+    set_rem: dict[VirtualSetIter, Temp] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
     enum_idx_home: Temp | None = None
     dict_val_home: Temp | None = None
     range_idx_home: Temp | None = None

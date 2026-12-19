@@ -80,10 +80,10 @@ class _SavedMap:
 class _RMap:
     """Active register map backed by flat `array('i')` buffers (`reg[t] -> r` or `-1`) plus unboxed u32 bitmasks."""
 
-    reg: array.array
-    ts: array.array
-    rt: array.array
-    w: array.array
+    reg: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    ts: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    rt: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    w: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     n: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     wmask_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')
     wmask_hi: int = dc.field(default=0) | dc.field_options(unboxed='u32')
@@ -124,20 +124,20 @@ def _sfind(snap_ts: array.array, snap_rs: array.array, off: int, n: int, t: int)
 @dc.dataclass(slots=True)
 @dc.class_options(no_gc=True, unboxed=True)
 class _Rega:
-    _ctx: Context
-    _tmp: list[Tmp]
-    _mem: list[Mem]
-    _pm: list[_Pm]
-    _pm_status: array.array
-    _pm_cyc: array.array
-    _m0_ts: array.array
-    _m0_rs: array.array
-    _ra_k: array.array
-    _ra_v: array.array
-    _prio_keys: array.array
-    _rl_buf: array.array
-    _snap_ts: array.array
-    _snap_rs: array.array
+    _ctx: Context = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    _tmp: list[Tmp] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    _mem: list[Mem] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    _pm: list[_Pm] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    _pm_status: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    _pm_cyc: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    _m0_ts: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    _m0_rs: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    _ra_k: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    _ra_v: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    _prio_keys: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    _rl_buf: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    _snap_ts: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    _snap_rs: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     _rsave_mask: int = dc.field(default=0) | dc.field_options(unboxed=False)
     _gpr_mask: int = dc.field(default=0) | dc.field_options(unboxed=False)
     _fpr_mask: int = dc.field(default=0) | dc.field_options(unboxed=False)
@@ -159,7 +159,7 @@ class _Rega:
     _fpr_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')
     _fpr_hi: int = dc.field(default=0) | dc.field_options(unboxed='u32')
     _two_addr: bool = dc.field(default=False) | dc.field_options(unboxed='bool')
-    _fn: Fn | None = None
+    _fn: Fn | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     @classmethod
     def create(cls, ctx: Context) -> _Rega:

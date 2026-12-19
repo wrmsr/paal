@@ -64,11 +64,13 @@ class HandlerInfo:
 @dc.class_options(no_gc=True, unboxed='auto')
 class DecodedInstr:
     offset: int         # bytecode offset (identifies jump targets)
-    opinfo: OpInfo
+    opinfo: OpInfo = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     oparg: int
     stack_depth: int    # number of live operand-stack slots BEFORE this instruction
-    target: int | None  # jump/branch target offset (absolute), else None
-    handler: HandlerInfo | None = None  # the exception handler protecting this instruction, if any
+    # jump/branch target offset (absolute), else None
+    target: int | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
+    # the exception handler protecting this instruction, if any
+    handler: HandlerInfo | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
 
     # where the interpreter must resume to execute this instruction (docs/43): the first EXTENDED_ARG of its prefix,
     # if it has one (-1: none, resume at `offset`). The decoder folds the prefix into `oparg`; ceval resuming at the
@@ -86,14 +88,15 @@ class Block:
     label: str        # 'bb{leader_offset}'
     offset: int       # leader (first) bytecode offset
     entry_depth: int  # operand-stack depth on entry (all predecessors agree)
-    instrs: tuple[DecodedInstr, ...]
+    instrs: tuple[DecodedInstr, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     successors: tuple[str, ...]  # resolved block labels; see _control_successors for the per-control ordering
 
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.class_options(no_gc=True, unboxed='auto')
 class DecodedCode:
-    blocks: tuple[Block, ...]  # reachable blocks, entry first, in a deterministic order
+    # reachable blocks, entry first, in a deterministic order
+    blocks: tuple[Block, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     entry_label: str
     stacksize: int  # co_stacksize
 
@@ -130,7 +133,7 @@ _is_instrumented = is_instrumented
 @dc.dataclass(frozen=True, slots=True)
 class _Raw:
     offset: int
-    opinfo: OpInfo
+    opinfo: OpInfo = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
     oparg: int
     target: int | None
     prefix_offset: int = -1  # the instruction's first EXTENDED_ARG, if any

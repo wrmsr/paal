@@ -65,7 +65,7 @@ class ReadMachoSection:
     addr: int
     size: int
     flags: int
-    data: bytes
+    data: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
 
 
 class MachoObject:

@@ -42,26 +42,26 @@ class AnalyzeCtx:
     """Mutable state shared across compiled pre-lowering op analysis rules."""
 
     code: types.CodeType
-    sym: RefSymbolizer
-    helpers: ta.Mapping[str, int]
-    addr_map: dict[int, PatchSlot]
-    validations: list[ValidationRecord]
-    seen_validations: set[ValidationRecord]
-    records: list[RecordSpec]
-    record_by_op: dict[int, int]
-    op_version_slots: dict[int, dict[int, PatchSlot]]
-    op_extra_imms: set[int]
-    pin_refs: list[ObjRef]
-    seen_pin_refs: set[ObjRef]
-    obj_by_id: dict[int, object]
-    cls_by_ref: dict[ObjRef, type]
-    pins_by_id: dict[int, object]
-    pins_types: list[type]
-    type_by_version: dict[int, type]
-    graph_candidate_names: list[str]
-    vset_specs: set[tuple[type, str, str, int, str]]
-    vset_slot_specs: set[tuple[type, int]]
-    guarded_types: dict[ta.Any, type] = dc.field(default_factory=dict)
+    sym: RefSymbolizer = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    helpers: ta.Mapping[str, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    addr_map: dict[int, PatchSlot] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    validations: list[ValidationRecord] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    seen_validations: set[ValidationRecord] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    records: list[RecordSpec] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    record_by_op: dict[int, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    op_version_slots: dict[int, dict[int, PatchSlot]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    op_extra_imms: set[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    pin_refs: list[ObjRef] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    seen_pin_refs: set[ObjRef] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    obj_by_id: dict[int, object] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    cls_by_ref: dict[ObjRef, type] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    pins_by_id: dict[int, object] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    pins_types: list[type] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    type_by_version: dict[int, type] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    graph_candidate_names: list[str] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    vset_specs: set[tuple[type, str, str, int, str]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    vset_slot_specs: set[tuple[type, int]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    guarded_types: dict[ta.Any, type] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
 
     def add_val(self, v: ValidationRecord) -> None:
         if v not in self.seen_validations:
