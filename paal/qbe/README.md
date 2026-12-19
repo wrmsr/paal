@@ -1,5 +1,7 @@
 # qbe
 
+*(the mitochondria of the paal)*
+
 A pure-Python compiler backend that began as a translation of [qbe](https://c9x.me/compile/), the minimal C compiler
 backend (upstream `e786f06`), and is now its own: it no longer tracks the C sources, and nothing here needs a clone
 of them.
