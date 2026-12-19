@@ -131,25 +131,25 @@ _LEN_CONST_TYPES = (
 
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
-_INT_OPS: ta.Mapping[str, ta.Callable[[int, int], bool]] = {
+_INT_OPS: ta.Mapping[str, ta.Callable[[int, int], bool]] = frozendict({
     'lt': lambda a, b: a < b,
     'le': lambda a, b: a <= b,
     'eq': lambda a, b: a == b,
     'ne': lambda a, b: a != b,
     'gt': lambda a, b: a > b,
     'ge': lambda a, b: a >= b,
-}
+})
 
-_FLOAT_OPS: ta.Mapping[str, ta.Callable[[float, float], bool]] = {
+_FLOAT_OPS: ta.Mapping[str, ta.Callable[[float, float], bool]] = frozendict({
     'lt': lambda a, b: a < b,
     'le': lambda a, b: a <= b,
     'eq': lambda a, b: a == b,
     'ne': lambda a, b: a != b,
     'gt': lambda a, b: a > b,
     'ge': lambda a, b: a >= b,
-}
+})
 
-_INT_ARITH: ta.Mapping[str, ta.Callable[[int, int], int]] = {
+_INT_ARITH: ta.Mapping[str, ta.Callable[[int, int], int]] = frozendict({
     'add': lambda a, b: a + b,
     'sub': lambda a, b: a - b,
     'mul': lambda a, b: a * b,
@@ -162,7 +162,7 @@ _INT_ARITH: ta.Mapping[str, ta.Callable[[int, int], int]] = {
     'mod': lambda a, b: a % b,
     'min': min,
     'max': max,
-}
+})
 
 
 class _FoldSentinel:

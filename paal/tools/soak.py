@@ -207,7 +207,7 @@ FULL_MODULES: tuple[str, ...] = (
 )
 
 # tests that differ under the JIT for a reason that is the JIT's to have (CAVEATS.md): said, not counted
-KNOWN: ta.Mapping[str, str] = {
+KNOWN: ta.Mapping[str, str] = frozendict({
     'test_slots (test.test_descr.ClassPropertiesAndMethods.test_slots)':
         'counts gc.get_objects() around a statement while the compile thread allocates',
     'test_callback_in_cycle_resurrection (test.test_weakref.ReferencesTestCase.test_callback_in_cycle_resurrection)':
@@ -241,7 +241,7 @@ KNOWN: ta.Mapping[str, str] = {
             'any second thread that allocates does it, with no JIT)'
         for cls in ('CSimpleQueueTest', 'PySimpleQueueTest')
     },
-}
+})
 
 
 def _known(test: str) -> str | None:

@@ -32,12 +32,12 @@ from ..types import StackMapLoc
 ##
 
 
-_TARGETS = {
+_TARGETS = frozendict({
     'amd64_sysv': (amd64_targ.t_amd64_sysv, Arch.AMD64, AsmDialect.ELF),
     'amd64_apple': (amd64_targ.t_amd64_apple, Arch.AMD64, AsmDialect.MACHO),
     'arm64': (arm64_targ.t_arm64, Arch.ARM64, AsmDialect.ELF),
     'arm64_apple': (arm64_targ.t_arm64_apple, Arch.ARM64, AsmDialect.MACHO),
-}
+})
 
 
 def _make_ctx(target_name: str, *, textonly: bool = True) -> util.Context:

@@ -23,7 +23,7 @@ from ..objects import disassemble_object
 from ..sweeps import disassemble
 
 
-_ENCODERS: dict = {Arch.AMD64: encode_amd64_instruction, Arch.ARM64: encode_arm64_instruction}
+_ENCODERS: frozendict = frozendict({Arch.AMD64: encode_amd64_instruction, Arch.ARM64: encode_arm64_instruction})
 
 
 def _corpus_text_data(arch, target, path):

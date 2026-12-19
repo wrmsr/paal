@@ -24,21 +24,21 @@ from ..relocations import SymbolRefModifier
 
 
 def _build_register_map() -> ta.Mapping[str, Arm64Register]:
-    return {r.name: r for r in vars(Arm64Registers).values() if isinstance(r, Arm64Register)}
+    return frozendict({r.name: r for r in vars(Arm64Registers).values() if isinstance(r, Arm64Register)})
 
 
 _REGISTERS: ta.Mapping[str, Arm64Register] = _build_register_map()
 
-_CONDITIONS: ta.Mapping[str, Arm64Condition] = {c.name.lower(): c for c in Arm64Condition}
+_CONDITIONS: ta.Mapping[str, Arm64Condition] = frozendict({c.name.lower(): c for c in Arm64Condition})
 
-_BARRIERS: ta.Mapping[str, Arm64Barrier] = {b.name.lower(): b for b in Arm64Barrier}
+_BARRIERS: ta.Mapping[str, Arm64Barrier] = frozendict({b.name.lower(): b for b in Arm64Barrier})
 
 # the ELF arm64 :modifier: relocation operators
-_RELOC_OPERATORS: ta.Mapping[str, SymbolRefModifier] = {
+_RELOC_OPERATORS: ta.Mapping[str, SymbolRefModifier] = frozendict({
     'lo12': SymbolRefModifier.PAGEOFF,
     'got': SymbolRefModifier.GOT_PAGE,
     'got_lo12': SymbolRefModifier.GOT_PAGEOFF,
-}
+})
 
 _TLS_OPERATORS = (
     'tprel',
@@ -78,12 +78,12 @@ def _split_addend(tok: str) -> tuple[str, int]:
 
 
 # the darwin arm64 @-suffix relocation operators (the ELF :modifier: forms are handled by _parse_reloc_operator)
-_AT_OPERATORS: ta.Mapping[str, SymbolRefModifier] = {
+_AT_OPERATORS: ta.Mapping[str, SymbolRefModifier] = frozendict({
     'page': SymbolRefModifier.PAGE,
     'pageoff': SymbolRefModifier.PAGEOFF,
     'gotpage': SymbolRefModifier.GOT_PAGE,
     'gotpageoff': SymbolRefModifier.GOT_PAGEOFF,
-}
+})
 
 _AT_TLS_OPERATORS = (
     'tlvppage',

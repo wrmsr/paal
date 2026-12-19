@@ -166,16 +166,16 @@ _SELKIND: ta.Sequence[int] = tuple(
 )
 
 # The jump an integer's (in)equality with zero is, by the compare's class and its condition: jnz and its kin (ops.J).
-_JZERO: ta.Mapping[int, ta.Mapping[int, int]] = {
-    KW: {
+_JZERO: ta.Mapping[int, ta.Mapping[int, int]] = frozendict({
+    KW: frozendict({
         CIEQ: J.jz,
         CINE: J.jnz,
-    },
-    KL: {
+    }),
+    KL: frozendict({
         CIEQ: J.jzl,
         CINE: J.jnzl,
-    },
-}
+    }),
+})
 
 # The integer instructions that take a constant second argument as an immediate - not in qbe, which moves every
 # constant but a compare's into a register first - and which of its immediate forms each takes.

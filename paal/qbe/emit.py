@@ -92,12 +92,12 @@ def emitfnlnk(ctx: Context, n: str, l: Lnk, f: ta.TextIO) -> None:
 
 
 # (decl, mask) per Dat type
-_DAT_DI: ta.Mapping[int, tuple[str, int]] = {
+_DAT_DI: ta.Mapping[int, tuple[str, int]] = frozendict({
     DB: ('\t.byte', 0xFF),
     DH: ('\t.short', 0xFFFF),
     DW: ('\t.int', 0xFFFFFFFF),
     DL: ('\t.quad', MASK64),
-}
+})
 
 
 class _dat_zero(ContextKey[int]):  # noqa

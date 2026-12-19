@@ -77,7 +77,7 @@ if ta.TYPE_CHECKING:
     sr = int
     bool_ = bool
     void = None
-    MTYPES: dict[str, MType]
+    MTYPES: ta.Mapping[str, MType]
 else:
     i64 = MType('i64', Ty.L, 64, signed=True)
     u64 = MType('u64', Ty.L, 64, signed=False)
@@ -93,7 +93,7 @@ else:
     bool_ = MType('bool_', Ty.W, 1, signed=False)
     void = MType('void', None, 0, signed=False)
 
-    MTYPES = {
+    MTYPES = frozendict({
         'i64': i64,
         'u64': u64,
         'i32': i32,
@@ -109,7 +109,7 @@ else:
         'bool': bool_,
         'void': void,
         'None': void,
-    }
+    })
 
 
 class Ptr:
@@ -149,7 +149,7 @@ class ArrayField:
 # CPython C-API / libc and _rt symbol signature registries
 
 
-C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
+C_SIGS: ta.Mapping[str, tuple[ta.Any, tuple[ta.Any, ...]]] = frozendict({
     # Refcounting & GC
     'Py_IncRef': (void, (ptr,)),
     'Py_DecRef': (void, (ptr,)),
@@ -313,9 +313,9 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'memset': (ptr, (ptr, i32, u64)),
     'memchr': (ptr, (ptr, i32, u64)),
     'pow': (f64, (f64, f64)),
-}
+})
 
-RT_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
+RT_SIGS: ta.Mapping[str, tuple[ta.Any, tuple[ta.Any, ...]]] = frozendict({
     'rt_try_incref_compare': (sr, (ptr, ptr)),
     'rt_try_incref_compare_strong': (ptr, (ptr, ptr, ptr)),
     'rt_feedback_note_type': (void, (ptr,)),
@@ -325,7 +325,7 @@ RT_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'hir_send_ended': (i32, (ptr, ptr, ptr, ptr, ptr)),
     'll_gen_next_fast': (ptr, (ptr, ptr, u64)),
     'll_gen_sum_int': (ptr, (ptr, ptr, i64, u64, ptr, ptr)),
-}
+})
 
 
 class _Namespace:

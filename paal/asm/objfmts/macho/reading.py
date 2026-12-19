@@ -25,10 +25,10 @@ from .structs import Section64
 ##
 
 
-_ARCH: ta.Mapping[int, Arch] = {
+_ARCH: ta.Mapping[int, Arch] = frozendict({
     consts.CPU_TYPE_X86_64: Arch.AMD64,
     consts.CPU_TYPE_ARM64: Arch.ARM64,
-}
+})
 
 
 ##

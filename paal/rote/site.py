@@ -389,10 +389,10 @@ def _python_callable(lo: Host, instr: DecodedInstr, generic: str) -> None:
 
 
 # per family: emits, at the head, a jump to `generic` for what the specializer could do nothing with under the hook
-HOPELESS: dict[str, ta.Callable[[Host, DecodedInstr, str], None]] = {
+HOPELESS: ta.Mapping[str, ta.Callable[[Host, DecodedInstr, str], None]] = frozendict({
     'CALL': _python_callable,
     'CALL_KW': _python_callable,
-}
+})
 
 
 ##

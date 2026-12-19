@@ -49,7 +49,7 @@ Snapshot: ta.TypeAlias = ta.Mapping[int, tuple[type | None, ...]]
 _NONE = type(None)
 
 # a specialized form -> the types of its operands, where the form itself guards on exactly them
-_OPERANDS: ta.Mapping[str, tuple[type | None, ...]] = {
+_OPERANDS: ta.Mapping[str, tuple[type | None, ...]] = frozendict({
     'BINARY_OP_ADD_INT': (int, int),
     'BINARY_OP_SUBTRACT_INT': (int, int),
     'BINARY_OP_MULTIPLY_INT': (int, int),
@@ -69,14 +69,14 @@ _OPERANDS: ta.Mapping[str, tuple[type | None, ...]] = {
     'CONTAINS_OP_DICT': (None, dict),
     'STORE_SUBSCR_LIST_INT': (None, list, int),
     'STORE_SUBSCR_DICT': (None, dict, None),
-}
+})
 
 # a loop's specialized step -> what the loop was made over: said of the GET_ITER before it
-_LOOPS: ta.Mapping[str, tuple[type, ...]] = {
+_LOOPS: ta.Mapping[str, tuple[type, ...]] = frozendict({
     'FOR_ITER_LIST': (list,),
     'FOR_ITER_TUPLE': (tuple,),
     'FOR_ITER_RANGE': (range,),
-}
+})
 
 
 def _forms(code: types.CodeType) -> dict[int, str]:

@@ -111,11 +111,11 @@ def always_true(tkn: Token | None) -> bool:
     return tkn.text in {'true', '1'}
 
 
-NON_ESCAPING_DEALLOCS = {
+NON_ESCAPING_DEALLOCS = frozenset({
     '_PyFloat_ExactDealloc',
     '_PyLong_ExactDealloc',
     '_PyUnicode_ExactDealloc',
-}
+})
 
 
 class Emitter:

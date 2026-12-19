@@ -18,10 +18,10 @@ from .. import _rt
 ##
 
 
-_RET_42 = {
+_RET_42 = frozendict({
     'amd64': bytes.fromhex('b82a000000c3'),         # mov eax, 42; ret
     'arm64': bytes.fromhex('400580d2c0035fd6'),     # mov x0, #42; ret
-}
+})
 
 
 def _code() -> bytes:

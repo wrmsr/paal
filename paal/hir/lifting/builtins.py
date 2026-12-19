@@ -259,7 +259,7 @@ _PURE_ITERS: frozenset[type] = frozenset({
     _DICT_REV_ITEMITER_TYPE,
 })
 
-_ITER_TYPES: dict[type, type] = {
+_ITER_TYPES: ta.Mapping[type, type] = frozendict({
     list: _LIST_ITER_TYPE,
     tuple: _TUPLE_ITER_TYPE,
     range: _RANGE_ITER_TYPE,
@@ -291,7 +291,7 @@ _ITER_TYPES: dict[type, type] = {
     _DICT_REV_KEYITER_TYPE: _DICT_REV_KEYITER_TYPE,
     _DICT_REV_VALITER_TYPE: _DICT_REV_VALITER_TYPE,
     _DICT_REV_ITEMITER_TYPE: _DICT_REV_ITEMITER_TYPE,
-}
+})
 
 _SELF_ITERS: frozenset[type] = frozenset(cls for cls, it_cls in _ITER_TYPES.items() if cls is it_cls)
 

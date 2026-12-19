@@ -28,7 +28,7 @@ from ..utils import dataclasses as dc
 ##
 
 
-_SUPPORTED = set(OP_INFO_BY_NAME) | set(_SKIP) | {'CACHE', 'EXTENDED_ARG'}
+_SUPPORTED: frozenset[str] = frozenset(OP_INFO_BY_NAME) | _SKIP | {'CACHE', 'EXTENDED_ARG'}
 
 
 def _walk(code: types.CodeType) -> ta.Iterator[types.CodeType]:

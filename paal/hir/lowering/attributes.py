@@ -43,7 +43,7 @@ _OBJ = object_layout()
 _TYPE = _rt.get_type_layout()
 _S59_LIMIT = 1 << 59
 
-_LOAD_MEMBER_SPEC: dict[str, tuple[Ty, str | None]] = {
+_LOAD_MEMBER_SPEC: frozendict[str, tuple[Ty, str | None]] = frozendict({
     'i8': (Ty.L, 'loadsb'),
     'u8': (Ty.L, 'loadub'),
     'i16': (Ty.L, 'loadsh'),
@@ -53,17 +53,17 @@ _LOAD_MEMBER_SPEC: dict[str, tuple[Ty, str | None]] = {
     'i64': (Ty.L, None),
     'u64': (Ty.L, None),
     'f64': (Ty.D, None),
-}
+})
 
 # (bias, unsigned_limit, store_ty, store_op) for narrow integer StoreMember range checks.
-_STORE_INT_RANGE: dict[str, tuple[int, int, Ty, str | None]] = {
+_STORE_INT_RANGE: frozendict[str, tuple[int, int, Ty, str | None]] = frozendict({
     'i8': (128, 256, Ty.W, 'storeb'),
     'u8': (0, 256, Ty.W, 'storeb'),
     'i16': (32768, 65536, Ty.W, 'storeh'),
     'u16': (0, 65536, Ty.W, 'storeh'),
     'i32': (0x80000000, 0x100000000, Ty.W, None),
     'u32': (0, 0x100000000, Ty.W, None),
-}
+})
 
 
 @lowers(IsTypeVersion)

@@ -46,12 +46,12 @@ from ..util import Context
 from . import harness
 
 
-_TARGETS = {
+_TARGETS = frozendict({
     'arm64': (arm64_targ.t_arm64, Arch.ARM64, AsmDialect.ELF),
     'arm64_apple': (arm64_targ.t_arm64_apple, Arch.ARM64, AsmDialect.MACHO),
     'amd64_sysv': (amd64_targ.t_amd64_sysv, Arch.AMD64, AsmDialect.ELF),
     'amd64_apple': (amd64_targ.t_amd64_apple, Arch.AMD64, AsmDialect.MACHO),
-}
+})
 
 # thread-local storage: asm supports none of it, so both ways refuse these
 _TLS = frozenset(['tls.ssa'])

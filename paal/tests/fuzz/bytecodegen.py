@@ -671,12 +671,12 @@ def refcount_probe(sentinels):
     return {'funcs': [fspec.to_dict()], 'harness_source': harness}
 
 
-_BC_BUILDERS: ta.Mapping[str, ta.Callable[[random.Random, int], dict[str, ta.Any]]] = {
+_BC_BUILDERS: ta.Mapping[str, ta.Callable[[random.Random, int], dict[str, ta.Any]]] = frozendict({
     'bc_cfg': _build_bc_cfg,
     'bc_exc': _build_bc_exc,
     'bc_ops': _build_bc_ops,
     'bc_gen': _build_bc_gen,
-}
+})
 
 
 def generate_bytecode_case(

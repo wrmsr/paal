@@ -1,7 +1,7 @@
 """The definition each micro-op emitter was written against (generated: python -m paal.rote.pins)."""
 
 
-PINS: dict[str, str] = {
+PINS: frozendict[str, str] = frozendict({
     '_BINARY_OP_ADD_FLOAT': '4dea19af0d60',
     '_BINARY_OP_ADD_INT': 'a9850ce0184a',
     '_BINARY_OP_ADD_UNICODE': 'd89e080961a3',
@@ -127,4 +127,4 @@ PINS: dict[str, str] = {
     '_UNPACK_SEQUENCE_LIST': '7b82f1c0b99b',
     '_UNPACK_SEQUENCE_TUPLE': '6a4aa34d2e37',
     '_UNPACK_SEQUENCE_TWO_TUPLE': '8505d43821ce',
-}
+})

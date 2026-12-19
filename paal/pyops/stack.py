@@ -15,7 +15,7 @@ from .cwriter import CWriter
 ##
 
 
-UNUSED = {'unused'}
+UNUSED = frozenset({'unused'})
 
 # Set this to true for voluminous output showing state of stack and locals
 PRINT_STACKS = False

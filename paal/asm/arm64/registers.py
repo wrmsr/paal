@@ -213,12 +213,12 @@ class Arm64Registers:
 ##
 
 
-def _build_register_table() -> dict[tuple[Arm64RegisterKind, int], Arm64Register]:
-    return {
+def _build_register_table() -> ta.Mapping[tuple[Arm64RegisterKind, int], Arm64Register]:
+    return frozendict({
         (r.kind, r.index): r
         for r in vars(Arm64Registers).values()
         if isinstance(r, Arm64Register)
-    }
+    })
 
 
 _REGISTERS_BY_KIND_AND_INDEX: ta.Mapping[tuple[Arm64RegisterKind, int], Arm64Register] = _build_register_table()

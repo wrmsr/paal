@@ -83,12 +83,12 @@ def _lnk_section(ctx: Context, lnk: Lnk, default: SectionKind) -> SectionKind:
     return _section_kind(lnk.sec if lnk.secf is None else f'{lnk.sec},{lnk.secf}')
 
 
-_DAT_SIZES: ta.Mapping[int, int] = {
+_DAT_SIZES: ta.Mapping[int, int] = frozendict({
     DB: 1,
     DH: 2,
     DW: 4,
     DL: 8,
-}
+})
 
 
 def _abs_kind(arch: Arch, size: int) -> RelocationKind:

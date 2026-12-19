@@ -554,7 +554,7 @@ def _build_specs_by_mnemonic() -> ta.Mapping[str, tuple[Arm64InstructionSpec, ..
     out: dict[str, list[Arm64InstructionSpec]] = {}
     for s in ARM64_INSTRUCTION_SPECS:
         out.setdefault(s.mnemonic, []).append(s)
-    return {k: tuple(v) for k, v in out.items()}
+    return frozendict({k: tuple(v) for k, v in out.items()})
 
 
 ARM64_SPECS_BY_MNEMONIC: ta.Mapping[str, tuple[Arm64InstructionSpec, ...]] = _build_specs_by_mnemonic()

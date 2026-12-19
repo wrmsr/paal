@@ -102,24 +102,24 @@ from .types import XMM15
 ##
 
 
-_REGISTERS: ta.Mapping[str, Amd64Register] = {
+_REGISTERS: ta.Mapping[str, Amd64Register] = frozendict({
     r.name: r for r in vars(Amd64Registers).values() if isinstance(r, Amd64Register)
-}
+})
 
 _GPR = Amd64RegisterClass.GPR
-_WIDTH_SUFFIXES: ta.Mapping[int, str] = {
+_WIDTH_SUFFIXES: ta.Mapping[int, str] = frozendict({
     8: 'b',
     16: 'w',
     32: 'l',
     64: 'q',
-}
+})
 
 # gas and llvm-mc take a sized mov's immediate modulo its operand size (asm's text frontend does too)
-_TRUNCATING_MOVS: ta.Mapping[str, int] = {
+_TRUNCATING_MOVS: ta.Mapping[str, int] = frozendict({
     'movb': 8,
     'movw': 16,
     'movl': 32,
-}
+})
 
 _CLSTOA = (
     'l',
@@ -128,16 +128,16 @@ _CLSTOA = (
     'sd',
 )
 
-_JCC: ta.Mapping[int, tuple[str, str]] = {c: (f'j{s}', f'j{n}') for c, (s, n) in _CTOA.items()}
+_JCC: ta.Mapping[int, tuple[str, str]] = frozendict({c: (f'j{s}', f'j{n}') for c, (s, n) in _CTOA.items()})
 
-_SIZES: ta.Mapping[str, int] = {
+_SIZES: ta.Mapping[str, int] = frozendict({
     'D': _SLONG,  # (does not matter for floats)
     'S': _SLONG,
     'L': _SLONG,
     'W': _SWORD,
     'H': _SSHORT,
     'B': _SBYTE,
-}
+})
 
 
 ##
@@ -192,7 +192,7 @@ def _compile(s: str) -> tuple[_Line, ...]:
     return tuple(out)
 
 
-_GP_REGISTERS = {r: tuple(_REGISTERS[n] for n in names) for r, names in _RNAME.items()}
+_GP_REGISTERS = frozendict({r: tuple(_REGISTERS[n] for n in names) for r, names in _RNAME.items()})
 _FP_REGISTERS = tuple(_REGISTERS[f'xmm{r}'] for r in range(XMM15 - XMM0 + 1))
 
 _TEMPLATES: dict[str, tuple[_Line, ...]] = {}

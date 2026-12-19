@@ -26,27 +26,27 @@ from ..tracking import State
 
 
 # what a loop is made over -> the step the lowering has for it (lowering.loops)
-_LOOP_KINDS: ta.Mapping[type, str] = {
+_LOOP_KINDS: ta.Mapping[type, str] = frozendict({
     list: 'list',
     tuple: 'tuple',
     range: 'range',
     types.GeneratorType: 'generator',
-}
+})
 
-_ITER_LOOP_KINDS: ta.Mapping[type, str] = {
+_ITER_LOOP_KINDS: ta.Mapping[type, str] = frozendict({
     type(iter([])): 'list',
     type(iter(())): 'tuple',
     type(iter(range(0))): 'range',
     types.GeneratorType: 'generator',
-}
+})
 
 # Exact element type unconditionally yielded by a built-in C iterator (never a subclass).
-_ITER_ELEM_TYPES: ta.Mapping[type, type] = {
+_ITER_ELEM_TYPES: ta.Mapping[type, type] = frozendict({
     type(iter(range(0))): int,
     type(iter(b'')): int,
     type(iter(bytearray())): int,
     type(iter('')): str,
-}
+})
 
 _VIRTUAL_STACK_OPS = frozenset({
     VirtualTuple,
@@ -68,17 +68,17 @@ _CO_VARARGS = 0x04
 _CO_VARKEYWORDS = 0x08
 
 # BINARY_OP's oparg (the NB_ codes, in place or not) -> the operation
-_ARITH: ta.Mapping[int, str] = {
+_ARITH: ta.Mapping[int, str] = frozendict({
     0: 'add', 13: 'add',
     10: 'sub', 23: 'sub',
     5: 'mul', 18: 'mul',
     11: 'div', 24: 'div',
     8: 'pow', 21: 'pow',
-}
+})
 
 _BITWISE_OPARGS = frozenset({1, 14, 7, 20, 12, 25, 3, 16, 9, 22})
 
-_INT_ONLY_OPS: ta.Mapping[int, str] = {
+_INT_ONLY_OPS: ta.Mapping[int, str] = frozendict({
     1: 'and', 14: 'and',
     7: 'or', 20: 'or',
     12: 'xor', 25: 'xor',
@@ -86,7 +86,7 @@ _INT_ONLY_OPS: ta.Mapping[int, str] = {
     9: 'rshift', 22: 'rshift',
     2: 'floordiv', 15: 'floordiv',
     6: 'mod', 19: 'mod',
-}
+})
 
 _INT_ARITH = frozenset({
     'add',
@@ -94,39 +94,39 @@ _INT_ARITH = frozenset({
     'mul',
 })
 
-_SET_BINOPS: ta.Mapping[int, str] = {
+_SET_BINOPS: ta.Mapping[int, str] = frozendict({
     7: 'or', 20: 'ior',
     1: 'and', 14: 'iand',
     10: 'sub', 23: 'isub',
     12: 'xor', 25: 'ixor',
-}
+})
 
-_DUNDER_BINOPS: ta.Mapping[int, str] = {
+_DUNDER_BINOPS: ta.Mapping[int, str] = frozendict({
     0: '__add__',
     5: '__mul__',
     10: '__sub__',
     11: '__truediv__',
-}
+})
 
 _INT_BINARY_OPS = _INT_ARITH | frozenset(_INT_ONLY_OPS.values())
 
-_COMPARE: ta.Mapping[int, str] = {
+_COMPARE: ta.Mapping[int, str] = frozendict({
     0: 'lt',
     1: 'le',
     2: 'eq',
     3: 'ne',
     4: 'gt',
     5: 'ge',
-}
+})
 
-_DUNDER_COMPARES: ta.Mapping[str, str] = {
+_DUNDER_COMPARES: ta.Mapping[str, str] = frozendict({
     'lt': '__lt__',
     'le': '__le__',
     'eq': '__eq__',
     'ne': '__ne__',
     'gt': '__gt__',
     'ge': '__ge__',
-}
+})
 
 _POLY_EQ_BUILTINS = frozenset({
     type(None),
@@ -259,11 +259,11 @@ _SPECULATED = frozenset({
 })
 
 # the instructions that store the top of the stack to a local: the local's index, of their oparg
-_STORES: ta.Mapping[str, ta.Callable[[int], int]] = {
+_STORES: ta.Mapping[str, ta.Callable[[int], int]] = frozendict({
     'STORE_FAST': lambda arg: arg,
     'STORE_FAST_LOAD_FAST': lambda arg: arg >> 4,
     'STORE_FAST_STORE_FAST': lambda arg: arg >> 4,
-}
+})
 
 
 # How many of a function's locals are machine numbers at once. Each is a value carried round every loop it lives

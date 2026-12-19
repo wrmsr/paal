@@ -33,6 +33,6 @@ from .opinfo import (
 ##
 
 
-OP_INFO_BY_NAME: dict[str, OpInfo] = {oi.name: oi for oi in OP_INFOS}
+OP_INFO_BY_NAME: frozendict[str, OpInfo] = frozendict({oi.name: oi for oi in OP_INFOS})
 
 PURE_OP_INFOS: list[OpInfo] = [oi for oi in OP_INFOS if oi.pure]

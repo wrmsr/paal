@@ -46,7 +46,7 @@ from .bench_real.registry import WorkloadModule
 
 
 # each workload: source defining `work(arg)`, the arg, and the inner-loop trip count (so all do comparable work/call).
-NUMERIC_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
+NUMERIC_WORKLOADS: ta.Mapping[str, tuple[str, ta.Any]] = frozendict({
 
     'int_loop': (
         'def work(n):\n'
@@ -134,7 +134,7 @@ NUMERIC_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         2000,
     ),
 
-}
+})
 
 
 # Shared definitions for the glue suite: plain (managed-dict) classes, a __slots__ class, two classes sharing a method
@@ -189,7 +189,7 @@ _GLUE_PRELUDE = (
 )
 
 
-GLUE_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
+GLUE_WORKLOADS: ta.Mapping[str, tuple[str, ta.Any]] = frozendict({
 
     'attr_sum': (  # attribute reads on plain instances + in-place add
         _GLUE_PRELUDE +
@@ -271,7 +271,7 @@ GLUE_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         Expr('ORDERS'),
     ),
 
-}
+})
 
 
 # A second glue suite (docs/43): the everyday shapes the first one leaves out - building objects (class instantiation,
@@ -292,7 +292,7 @@ _GLUE2_PRELUDE = _GLUE_PRELUDE + (
     'SPARSE = {i: i for i in range(0, 200, 2)}\n'
 )
 
-GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
+GLUE2_WORKLOADS: ta.Mapping[str, tuple[str, ta.Any]] = frozendict({
 
     'make_objects': (  # class instantiation: CALL on a class, __init__ with three attribute writes
         _GLUE2_PRELUDE +
@@ -467,25 +467,25 @@ GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         Expr('ORDERS'),
     ),
 
-}
+})
 
 
 WorkloadSource: ta.TypeAlias = str | WorkloadModule
 
 
-SUITES: dict[str, ta.Mapping[str, tuple[WorkloadSource, ta.Any]]] = {
+SUITES: ta.Mapping[str, ta.Mapping[str, tuple[WorkloadSource, ta.Any]]] = frozendict({
     'glue': GLUE_WORKLOADS,
     'glue2': GLUE2_WORKLOADS,
     'game': GAME_WORKLOADS,
     'numeric': NUMERIC_WORKLOADS,
     'real': REAL_WORKLOADS,  # (needs the omcore dev dependency; not in 'all')
-    'all': {
+    'all': frozendict({
         **GLUE_WORKLOADS,
         **GLUE2_WORKLOADS,
         **GAME_WORKLOADS,
         **NUMERIC_WORKLOADS,
-    },
-}
+    }),
+})
 
 
 def _make(src: WorkloadSource, arg: ta.Any) -> tuple[ta.Callable[[ta.Any], ta.Any], ta.Any]:

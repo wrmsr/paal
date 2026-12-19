@@ -10,7 +10,7 @@ from ..relocations import RelocationKind
 ##
 
 
-DATA_ITEM_SIZES: ta.Mapping[str, int] = {
+DATA_ITEM_SIZES: ta.Mapping[str, int] = frozendict({
     '.byte': 1,
     '.short': 2,
     '.value': 2,
@@ -18,7 +18,7 @@ DATA_ITEM_SIZES: ta.Mapping[str, int] = {
     '.int': 4,
     '.long': 4,
     '.quad': 8,
-}
+})
 
 
 def abs_kind(arch: Arch, size: int) -> RelocationKind:

@@ -82,12 +82,12 @@ if ta.TYPE_CHECKING:
 ##
 
 
-_SLICE_OPS: ta.Mapping[type, tuple[type[BytesSlice | ByteArraySlice | TupleSlice | ListSlice], bool]] = {
+_SLICE_OPS: ta.Mapping[type, tuple[type[BytesSlice | ByteArraySlice | TupleSlice | ListSlice], bool]] = frozendict({
     bytes: (BytesSlice, True),
     bytearray: (ByteArraySlice, True),
     tuple: (TupleSlice, True),
     list: (ListSlice, False),
-}
+})
 
 
 def _is_i64_int_const(v: Value) -> bool:

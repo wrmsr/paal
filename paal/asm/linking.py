@@ -44,13 +44,13 @@ _ARM_JUMP26 = Arm64RelocationKind.JUMP26
 _ARM_ADR_PAGE21 = Arm64RelocationKind.ADR_PAGE21
 _ARM_ADD_LO12 = Arm64RelocationKind.ADD_LO12
 _ARM_ABS64 = Arm64RelocationKind.ABS64
-_ARM_LDST_SCALES: ta.Mapping[RelocationKind, int] = {
+_ARM_LDST_SCALES: ta.Mapping[RelocationKind, int] = frozendict({
     Arm64RelocationKind.LDST8_LO12: 1,
     Arm64RelocationKind.LDST16_LO12: 2,
     Arm64RelocationKind.LDST32_LO12: 4,
     Arm64RelocationKind.LDST64_LO12: 8,
     Arm64RelocationKind.LDST128_LO12: 16,
-}
+})
 
 
 class Linker(Abstract):

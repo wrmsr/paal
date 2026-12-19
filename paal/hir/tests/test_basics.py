@@ -93,7 +93,7 @@ def nested(n):  # noqa: ANN001, ANN201
 
 _ITEMS = [Item(i, i + 1) for i in range(40)]
 
-_CASES: dict[str, tuple[ta.Callable[..., ta.Any], list[ta.Any], list[ta.Any]]] = {
+_CASES: ta.Mapping[str, tuple[ta.Callable[..., ta.Any], list[ta.Any], list[ta.Any]]] = frozendict({
     'chain': (chain, [(2.5, 1.25, 3.5)], [(1, 2, 3), ('a', 'b', 2), (1.5, 2, 3), (2**40, 1, 2), (1.0, 'x', 2)]),
     'edge': (
         edge,
@@ -109,7 +109,7 @@ _CASES: dict[str, tuple[ta.Callable[..., ta.Any], list[ta.Any], list[ta.Any]]] =
     'raises': (raises, [(1,), (5,)], [(None,), ('a',), (2.5,)]),
     'swaps': (swaps, [(1, 2), ('a', 'b')], [(None, 2.5)]),
     'nested': (nested, [(12,)], [(0,), (1,), (40,)]),
-}
+})
 
 
 @pytest.mark.parametrize('name', sorted(_CASES))

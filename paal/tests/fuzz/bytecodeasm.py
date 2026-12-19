@@ -65,7 +65,7 @@ _TERMINATORS: frozenset[str] = frozenset({
 })
 
 # Exact CPython 3.15 COMPARE_OP oparg values: base (no bool coerce) and bool-coerced (+16).
-COMPARE_OPARGS: ta.Mapping[tuple[str, bool], int] = {
+COMPARE_OPARGS: ta.Mapping[tuple[str, bool], int] = frozendict({
     ('<', False): 2,
     ('<', True): 18,
     ('<=', False): 42,
@@ -78,7 +78,7 @@ COMPARE_OPARGS: ta.Mapping[tuple[str, bool], int] = {
     ('>', True): 148,
     ('>=', False): 172,
     ('>=', True): 188,
-}
+})
 
 # CPython 3.15 LOAD_COMMON_CONSTANT indices (0..11).
 COMMON_CONSTANT_COUNT = 12

@@ -43,14 +43,14 @@ from .rangerules import default_range_matcher
 ##
 
 
-_NEGATE_COND: ta.Mapping[str, str] = {
+_NEGATE_COND: ta.Mapping[str, str] = frozendict({
     'lt': 'ge',
     'le': 'gt',
     'gt': 'le',
     'ge': 'lt',
     'eq': 'ne',
     'ne': 'eq',
-}
+})
 
 
 def _narrow_compare(

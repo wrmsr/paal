@@ -26,10 +26,10 @@ from ..util import Context
 from . import harness
 
 
-_TARGETS = {
+_TARGETS = frozendict({
     'arm64': arm64_targ.t_arm64,
     'amd64_sysv': amd64_targ.t_amd64_sysv,
-}
+})
 
 
 def _read(path):

@@ -25,11 +25,11 @@ Configable: ta.TypeAlias = pytest.FixtureRequest | pytest.Config
 ##
 
 
-SWITCH_STATE_OPT_PREFIXES: ta.Mapping[SwitchState, str] = {
+SWITCH_STATE_OPT_PREFIXES: ta.Mapping[SwitchState, str] = frozendict({
     SwitchState.ENABLED: '--',
     SwitchState.DISABLED: '--no-',
     SwitchState.ONLY: '--only-',
-}
+})
 
 
 def _get_obj_config(obj: Configable) -> pytest.Config:

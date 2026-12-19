@@ -219,7 +219,7 @@ def _scan_declared_types(
     return out
 
 
-_C_SYMBOL_ALIASES: dict[str, str] = {
+_C_SYMBOL_ALIASES: ta.Mapping[str, str] = frozendict({
     'PyUnicode_Equal': '_PyUnicode_Equal',
     'PyUnicode_JoinArray': '_PyUnicode_JoinArray',
     'PyDict_SetItem_KnownHash': '_PyDict_SetItem_KnownHash',
@@ -256,7 +256,7 @@ _C_SYMBOL_ALIASES: dict[str, str] = {
     'PyObject_LookupSpecialMethod': '_PyObject_LookupSpecialMethod',
     'PyEval_SpecialMethodCanSuggest': '_PyEval_SpecialMethodCanSuggest',
     'Py_HandlePending': '_Py_HandlePending',
-}
+})
 
 
 _RESOLVED_C_SYMS: dict[str, int] = {}

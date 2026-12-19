@@ -32,10 +32,10 @@ _CASES = [
 
 # TLS (unsupported) plus the files exercising not-yet-reproduced atom-model relocations
 _EXPECTED_UNSUPPORTED = frozenset(['tls.ssa'])
-_KNOWN_DIVERGENT = {
+_KNOWN_DIVERGENT = frozendict({
     'amd64_apple': frozenset(['abi8.ssa', 'dark.ssa', 'fpcnv.ssa', 'isel5.ssa', 'ldbits.ssa', 'queen.ssa']),
     'arm64_apple': frozenset(['queen.ssa']),
-}
+})
 
 
 def _ids():

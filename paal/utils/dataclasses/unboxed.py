@@ -35,7 +35,7 @@ UNBOXED_TYPES: frozenset[str] = frozenset({
     'f64',
 })
 
-UNBOXED_MEMBER_ALIGNS: ta.Mapping[str, int] = {
+UNBOXED_MEMBER_ALIGNS: ta.Mapping[str, int] = frozendict({
     'bool': 1,
     'i8': 1,
     'u8': 1,
@@ -48,13 +48,13 @@ UNBOXED_MEMBER_ALIGNS: ta.Mapping[str, int] = {
     'f32': 4,
     'f64': 8,
     'obj': 8,
-}
+})
 
-_AUTO_UNBOXED_BY_NAME: ta.Mapping[str, UnboxedType] = {
+_AUTO_UNBOXED_BY_NAME: ta.Mapping[str, UnboxedType] = frozendict({
     'bool': 'bool',
     'int': 'i64',
     'float': 'f64',
-}
+})
 
 
 def infer_auto_unboxed(cls: type, f: dc.Field) -> str:

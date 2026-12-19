@@ -57,7 +57,7 @@ COUNTED_ENOUGH = 64
 COUNT_FOR = 256
 
 _REPROF_TAGS: tuple[str, ...] = (Receivers.name, OperandTypes.name, Callees.name)
-_REPROF_BITS: ta.Mapping[str, int] = {Receivers.name: 0, OperandTypes.name: 1, Callees.name: 2}
+_REPROF_BITS: ta.Mapping[str, int] = frozendict({Receivers.name: 0, OperandTypes.name: 1, Callees.name: 2})
 _BIT_OPARGS: frozenset[int] = frozenset((1, 3, 7, 9, 12, 14, 16, 20, 22, 25))
 
 

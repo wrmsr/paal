@@ -78,10 +78,10 @@ SEMI = r';'
 COLON = r':'
 BACKSLASH = r'\\'
 
-operators = {op: pattern for op, pattern in globals().items() if op == op.upper()}
+operators = frozendict({op: pattern for op, pattern in globals().items() if op == op.upper()})
 for op in operators:
     globals()[op] = op
-opmap = {pattern.replace('\\', '') or '\\': op for op, pattern in operators.items()}
+opmap = frozendict({pattern.replace('\\', '') or '\\': op for op, pattern in operators.items()})
 
 # Macros
 macro = r'#.*\n'
@@ -226,10 +226,10 @@ LABEL = 'LABEL'
 kwds.append(LABEL)
 SPILLED = 'SPILLED'
 kwds.append(SPILLED)
-keywords = {name.lower(): name for name in kwds}
+keywords = frozendict({name.lower(): name for name in kwds})
 
 ANNOTATION = 'ANNOTATION'
-annotations = {
+annotations = frozenset({
     'specializing',
     'override',
     'register',
@@ -239,7 +239,7 @@ annotations = {
     'tier1',
     'tier2',
     'no_save_ip',
-}
+})
 
 
 def make_syntax_error(

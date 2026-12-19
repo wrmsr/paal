@@ -57,13 +57,13 @@ def fresh_list_truth(n):  # noqa: ANN001, ANN202
     return 1 if [_Fin() for _ in range(n)] else 0
 
 
-_TRAINING: dict[str, list] = {
+_TRAINING: frozendict[str, list] = frozendict({
     'bool': [True, False, True],
     'int': [0, 1, -5, 10 ** 30, 0],
     'none': [None, None],
     'str': ['', 'a', 'xyz'],
     'list': [[], [1], [1, 2]],
-}
+})
 
 _OTHERS: list[object] = [
     True, False, 0, 3, -(10 ** 30), None, '', 'x', [], [0], (), (1,), {}, 0.0, 2.5, _Truthy(0), _Truthy(1), _Sized(),

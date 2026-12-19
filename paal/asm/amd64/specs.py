@@ -568,7 +568,7 @@ def _build_specs_by_mnemonic() -> ta.Mapping[str, tuple[Amd64Encoding, ...]]:
     out: dict[str, list[Amd64Encoding]] = {}
     for s in sorted(AMD64_INSTRUCTION_SPECS, key=lambda s: -s.priority):
         out.setdefault(s.mnemonic, []).append(s)
-    return {k: tuple(v) for k, v in out.items()}
+    return frozendict({k: tuple(v) for k, v in out.items()})
 
 
 AMD64_SPECS_BY_MNEMONIC: ta.Mapping[str, tuple[Amd64Encoding, ...]] = _build_specs_by_mnemonic()

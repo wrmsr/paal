@@ -41,10 +41,10 @@ from .artifact import Arm64RelocSpec
 _PT_SYM = '__pt'
 _HDR = struct.Struct('<I')
 
-_ASM_ARCHES = {
+_ASM_ARCHES = frozendict({
     'arm64': Arch.ARM64,
     'amd64': Arch.AMD64,
-}
+})
 
 
 def _make_qbe_target(arch: str) -> ta.Any:

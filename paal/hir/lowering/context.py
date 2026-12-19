@@ -163,7 +163,7 @@ _RECEIVER_MISS_OPS = frozenset({
     'TO_BOOL',
 })
 
-_OPERAND_MISS_ARITY: ta.Mapping[str, int] = {
+_OPERAND_MISS_ARITY: ta.Mapping[str, int] = frozendict({
     'BINARY_OP': 2,
     'COMPARE_OP': 2,
     'CONTAINS_OP': 2,
@@ -173,7 +173,7 @@ _OPERAND_MISS_ARITY: ta.Mapping[str, int] = {
     'UNPACK_SEQUENCE': 1,
     'DELETE_ATTR': 1,
     'STORE_SUBSCR': 3,
-}
+})
 
 
 ##

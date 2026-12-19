@@ -4,7 +4,7 @@ import logging
 ##
 
 
-NOISY_LOGGER_LEVELS: dict[str, int] = {
+NOISY_LOGGER_LEVELS: frozendict[str, int] = frozendict({
     'boto3.resources.action': logging.WARNING,
     'datadog.dogstatsd': logging.WARNING,
     'elasticsearch': logging.WARNING,
@@ -13,7 +13,7 @@ NOISY_LOGGER_LEVELS: dict[str, int] = {
     'kazoo.client': logging.WARNING,
     'markdown_it': logging.INFO,
     'requests.packages.urllib3.connectionpool': logging.WARNING,
-}
+})
 
 
 def silence_noisy_loggers() -> None:

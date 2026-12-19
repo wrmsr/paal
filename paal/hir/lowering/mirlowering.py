@@ -142,30 +142,30 @@ _LONG = _rt.get_long_layout()
 _FLOAT = _rt.get_float_layout()
 _TYPE = _rt.get_type_layout()
 
-_TY: ta.Mapping[Rep, Ty] = {
+_TY: ta.Mapping[Rep, Ty] = frozendict({
     Rep.REF: Ty.L,
     Rep.INT: Ty.L,
     Rep.FLOAT: Ty.D,
     Rep.BOOL: Ty.W,
-}
+})
 
-_INT_COMPARES: ta.Mapping[str, str] = {
+_INT_COMPARES: ta.Mapping[str, str] = frozendict({
     'lt': 'csltl',
     'le': 'cslel',
     'eq': 'ceql',
     'ne': 'cnel',
     'gt': 'csgtl',
     'ge': 'csgel',
-}
+})
 
-_FLOAT_COMPARES: ta.Mapping[str, str] = {
+_FLOAT_COMPARES: ta.Mapping[str, str] = frozendict({
     'lt': 'cltd',
     'le': 'cled',
     'eq': 'ceqd',
     'ne': 'cned',
     'gt': 'cgtd',
     'ge': 'cged',
-}
+})
 
 _IMMUTABLETYPE = 1 << 8
 _ONE_FLOAT = 1.0

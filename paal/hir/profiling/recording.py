@@ -58,7 +58,7 @@ class Recording(ta.NamedTuple):
 
     probes: tuple[Probe, ...]
     store: ProfileStore
-    only: ta.Mapping[str, ta.AbstractSet[int]] = {}
+    only: ta.Mapping[str, ta.AbstractSet[int]] = frozendict()
 
 
 _TYPED_CALL_NAMES: frozenset[str] = frozenset({

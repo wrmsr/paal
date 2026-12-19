@@ -37,25 +37,25 @@ _ALLOC_ORDER: ta.Sequence[SectionKind] = (
     SectionKind.BSS,
 )
 
-_SECTION_NAMES: ta.Mapping[SectionKind, str] = {
+_SECTION_NAMES: ta.Mapping[SectionKind, str] = frozendict({
     SectionKind.TEXT: '.text',
     SectionKind.RODATA: '.rodata',
     SectionKind.DATA: '.data',
     SectionKind.BSS: '.bss',
-}
+})
 
-_SECTION_FLAGS: ta.Mapping[SectionKind, int] = {
+_SECTION_FLAGS: ta.Mapping[SectionKind, int] = frozendict({
     SectionKind.TEXT: consts.SHF_ALLOC | consts.SHF_EXECINSTR,
     SectionKind.RODATA: consts.SHF_ALLOC,
     SectionKind.DATA: consts.SHF_ALLOC | consts.SHF_WRITE,
     SectionKind.BSS: consts.SHF_ALLOC | consts.SHF_WRITE,
-}
+})
 
-_SYMBOL_TYPES: ta.Mapping[SymbolKind, int] = {
+_SYMBOL_TYPES: ta.Mapping[SymbolKind, int] = frozendict({
     SymbolKind.NONE: consts.STT_NOTYPE,
     SymbolKind.FUNCTION: consts.STT_FUNC,
     SymbolKind.OBJECT: consts.STT_OBJECT,
-}
+})
 
 
 @dc.dataclass(slots=True)

@@ -37,7 +37,7 @@ from ..unboxed import infer_auto_unboxed
 ##
 
 
-_ZERO_EXPR_BY_UNBOXED: ta.Mapping[str, str] = {
+_ZERO_EXPR_BY_UNBOXED: ta.Mapping[str, str] = frozendict({
     'bool': 'False',
     'i8': '0',
     'u8': '0',
@@ -49,7 +49,7 @@ _ZERO_EXPR_BY_UNBOXED: ta.Mapping[str, str] = {
     'u64': '0',
     'f32': '0.0',
     'f64': '0.0',
-}
+})
 
 
 def _cls_key(parts: ta.Sequence[str]) -> str:

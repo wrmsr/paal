@@ -63,7 +63,7 @@ from .verifyrules import default_verify_op_matcher
 
 
 # what an instruction's arguments must be, by position
-_ARG_REPS: ta.Mapping[type, tuple[Rep, ...]] = {
+_ARG_REPS: ta.Mapping[type, tuple[Rep, ...]] = frozendict({
     Dup: (Rep.REF,),
     Close: (Rep.REF,),
     StoreLocal: (Rep.REF,),
@@ -88,7 +88,7 @@ _ARG_REPS: ta.Mapping[type, tuple[Rep, ...]] = {
     IsSame: (Rep.REF, Rep.REF),
     BoolNot: (Rep.BOOL,),
     BoolOf: (Rep.REF,),
-}
+})
 
 
 def _check_virtual_args(op: Op) -> None:

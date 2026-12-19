@@ -42,7 +42,7 @@ from .common import steal_ref
 ##
 
 
-_TUPLE_ORDER_CODES: dict[str, int] = {'lt': 0, 'le': 1, 'gt': 2, 'ge': 3}
+_TUPLE_ORDER_CODES: frozendict[str, int] = frozendict({'lt': 0, 'le': 1, 'gt': 2, 'ge': 3})
 
 
 @lowers(TupleEqual)

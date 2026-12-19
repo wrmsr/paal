@@ -57,13 +57,13 @@ class Arm64RelocationKind(RelocationKind):
     GOT_LO12 = 'got_lo12'        # 64-bit load of a GOT entry :got_lo12:
 
 
-_LDST_LO12_BY_SCALE: ta.Mapping[int, Arm64RelocationKind] = {
+_LDST_LO12_BY_SCALE: ta.Mapping[int, Arm64RelocationKind] = frozendict({
     1: Arm64RelocationKind.LDST8_LO12,
     2: Arm64RelocationKind.LDST16_LO12,
     4: Arm64RelocationKind.LDST32_LO12,
     8: Arm64RelocationKind.LDST64_LO12,
     16: Arm64RelocationKind.LDST128_LO12,
-}
+})
 
 
 # What a field makes of an operand: the instruction-word bits, and the relocation a symbolic operand leaves. A plain

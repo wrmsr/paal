@@ -68,13 +68,13 @@ _PACK_U32 = struct.Struct('<I').pack
 _KX = Arm64RegisterKind.X
 _KSP = Arm64RegisterKind.SP
 
-_LDST_LO12_BY_SCALE: ta.Mapping[int, Arm64RelocationKind] = {
+_LDST_LO12_BY_SCALE: ta.Mapping[int, Arm64RelocationKind] = frozendict({
     1: Arm64RelocationKind.LDST8_LO12,
     2: Arm64RelocationKind.LDST16_LO12,
     4: Arm64RelocationKind.LDST32_LO12,
     8: Arm64RelocationKind.LDST64_LO12,
     16: Arm64RelocationKind.LDST128_LO12,
-}
+})
 
 # A single-pass match+encode function for a non-register operand:
 #   - returns `int` (word bits, no relocation) on match
@@ -420,7 +420,7 @@ def _build_forms() -> ta.Mapping[str, tuple[tuple[_Form, ...], ...]]:
             tuple(f for f in forms if len(f.matchers) == n)
             for n in range(max(len(f.matchers) for f in forms) + 1)
         )
-    return out
+    return frozendict(out)
 
 
 def _build_index_for(specs: ta.Sequence[Arm64InstructionSpec]) -> _Index:
@@ -448,7 +448,7 @@ def _build_index_for(specs: ta.Sequence[Arm64InstructionSpec]) -> _Index:
 
 
 def _build_indexes() -> ta.Mapping[str, _Index]:
-    return {mnemonic: _build_index_for(specs) for mnemonic, specs in ARM64_SPECS_BY_MNEMONIC.items()}
+    return frozendict({mnemonic: _build_index_for(specs) for mnemonic, specs in ARM64_SPECS_BY_MNEMONIC.items()})
 
 
 _FORMS: ta.Mapping[str, tuple[tuple[_Form, ...], ...]] = _build_forms()

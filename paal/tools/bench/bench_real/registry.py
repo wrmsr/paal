@@ -27,9 +27,9 @@ def _available(package: str) -> bool:
         return False
 
 
-def _workloads() -> dict[str, tuple[WorkloadModule, int]]:
+def _workloads() -> ta.Mapping[str, tuple[WorkloadModule, int]]:
     if not _available('omcore'):
-        return {}
+        return frozendict()
     sizes = {
         'marshal': 60,
         'json_stream': 3,
@@ -52,7 +52,7 @@ def _workloads() -> dict[str, tuple[WorkloadModule, int]]:
         sizes.update(minitui_pdcmark=1, minitui=2, qr=3)
     if _available('omxtra'):
         sizes.update(astvm=1)
-    return {name: (WorkloadModule(name), units) for name, units in sizes.items()}
+    return frozendict({name: (WorkloadModule(name), units) for name, units in sizes.items()})
 
 
 REAL_WORKLOADS = _workloads()

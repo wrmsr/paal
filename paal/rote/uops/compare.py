@@ -32,28 +32,28 @@ _NE = _UNORDERED | _LESS | _GREATER
 _GT = _GREATER
 _GE = _GREATER | _EQUAL
 
-_INT_TESTS: ta.Mapping[int, str] = {
+_INT_TESTS: ta.Mapping[int, str] = frozendict({
     _LT: 'csltl',
     _LE: 'cslel',
     _EQ: 'ceql',
     _NE: 'cnel',
     _GT: 'csgtl',
     _GE: 'csgel',
-}
+})
 # (a NaN operand is the unordered bit: only != has it, and only cned holds of a NaN)
-_FLOAT_TESTS: ta.Mapping[int, str] = {
+_FLOAT_TESTS: ta.Mapping[int, str] = frozendict({
     _LT: 'cltd',
     _LE: 'cled',
     _EQ: 'ceqd',
     _NE: 'cned',
     _GT: 'cgtd',
     _GE: 'cged',
-}
+})
 # (of _PyUnicode_Equal's 0 or 1: the specializer takes two strs for == and != alone)
-_STR_TESTS: ta.Mapping[int, str] = {
+_STR_TESTS: ta.Mapping[int, str] = frozendict({
     _EQ: 'cnew',
     _NE: 'ceqw',
-}
+})
 
 
 def _test(s: Site, tests: ta.Mapping[int, str]) -> str:

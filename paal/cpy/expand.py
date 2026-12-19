@@ -903,7 +903,7 @@ def _set_instr_ptr(e: Expander, m: Macro) -> None:
     e.store(e.addr(bytecode, offset.value), e.addr(frame, e.lay.frame_instr_ptr_offset))
 
 
-_IMPLS: dict[type[Macro], ta.Callable[[Expander, Macro], None]] = {
+_IMPLS: ta.Mapping[type[Macro], ta.Callable[[Expander, Macro], None]] = frozendict({
     SrBorrow: _sr_borrow,
     SrSteal: _sr_steal,
     SrDup: _sr_dup,
@@ -924,7 +924,7 @@ _IMPLS: dict[type[Macro], ta.Callable[[Expander, Macro], None]] = {
     Decref: _decref,
     SetStackTop: _set_stacktop,
     SetInstrPtr: _set_instr_ptr,
-}
+})
 
 
 def expand(

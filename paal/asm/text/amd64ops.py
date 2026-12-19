@@ -21,14 +21,14 @@ from .expressions import eval_int_expression
 
 
 def _build_register_map() -> ta.Mapping[str, Amd64Register]:
-    return {r.name: r for r in vars(Amd64Registers).values() if isinstance(r, Amd64Register)}
+    return frozendict({r.name: r for r in vars(Amd64Registers).values() if isinstance(r, Amd64Register)})
 
 
 _REGISTERS: ta.Mapping[str, Amd64Register] = _build_register_map()
-_REGISTERS_PCT: ta.Mapping[str, Amd64Register] = {
+_REGISTERS_PCT: ta.Mapping[str, Amd64Register] = frozendict({
     **{f'%{k}': v for k, v in _REGISTERS.items()},
     '%rip': RIP,
-}
+})
 
 
 @dc.dataclass(frozen=True, slots=True)

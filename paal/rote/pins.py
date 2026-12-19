@@ -47,9 +47,9 @@ def write() -> None:
         '"""The definition each micro-op emitter was written against (generated: python -m paal.rote.pins)."""',
         '',
         '',
-        'PINS: dict[str, str] = {',
+        'PINS: frozendict[str, str] = frozendict({',
         *(f'    {name!r}: {fp!r},' for name, fp in current().items()),
-        '}',
+        '})',
         '',
     ]
     with open(os.path.join(os.path.dirname(__file__), '_pins.py'), 'w') as f:

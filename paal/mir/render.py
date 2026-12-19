@@ -112,20 +112,20 @@ _CLS_S = il.Cls.S
 _CLS_D = il.Cls.D
 _MNEMONICS = il.MNEMONICS
 
-_CLS: ta.Mapping[Ty, il.Cls] = {
+_CLS: ta.Mapping[Ty, il.Cls] = frozendict({
     Ty.W: _CLS_W,
     Ty.L: _CLS_L,
     Ty.S: _CLS_S,
     Ty.D: _CLS_D,
-}
+})
 
 _BIN_CLASSES: tuple[type[Bin], ...] = (
     Add, Sub, Mul, Div, Udiv, Rem, Urem, And, Or, Xor, Shl, Sar, Shr,
 )
-_BIN_OPS_O: dict[type, O] = {cls: _MNEMONICS[cls.op] for cls in _BIN_CLASSES}
+_BIN_OPS_O: ta.Mapping[type, O] = frozendict({cls: _MNEMONICS[cls.op] for cls in _BIN_CLASSES})
 
-_LOAD_OPS: ta.Mapping[Ty, O] = {ty: _MNEMONICS[f'load{ty.value}'] for ty in Ty}
-_STORE_OPS: ta.Mapping[Ty, O] = {ty: _MNEMONICS[f'store{ty.value}'] for ty in Ty}
+_LOAD_OPS: ta.Mapping[Ty, O] = frozendict({ty: _MNEMONICS[f'load{ty.value}'] for ty in Ty})
+_STORE_OPS: ta.Mapping[Ty, O] = frozendict({ty: _MNEMONICS[f'store{ty.value}'] for ty in Ty})
 
 
 class _Records:
@@ -379,16 +379,16 @@ def render_function(fn: Function) -> str:
 # Direct MIR -> qbe.types.Fn construction (zero il.Record allocations, zero Builder dispatch).
 
 
-_TY_K: dict[Ty, int] = {
+_TY_K: ta.Mapping[Ty, int] = frozendict({
     Ty.W: KW,
     Ty.L: KL,
     Ty.S: KS,
     Ty.D: KD,
-}
-_MNEMONICS_INT: dict[str, int] = {k: int(v) for k, v in il.MNEMONICS.items()}
-_BIN_OPS_INT: dict[type, int] = {cls: int(_MNEMONICS[cls.op]) for cls in _BIN_CLASSES}
-_LOAD_OPS_INT: dict[Ty, int] = {ty: int(il.MNEMONICS[f'load{ty.value}']) for ty in Ty}
-_STORE_OPS_INT: dict[Ty, int] = {ty: int(il.MNEMONICS[f'store{ty.value}']) for ty in Ty}
+})
+_MNEMONICS_INT: ta.Mapping[str, int] = frozendict({k: int(v) for k, v in il.MNEMONICS.items()})
+_BIN_OPS_INT: ta.Mapping[type, int] = frozendict({cls: int(_MNEMONICS[cls.op]) for cls in _BIN_CLASSES})
+_LOAD_OPS_INT: ta.Mapping[Ty, int] = frozendict({ty: int(il.MNEMONICS[f'load{ty.value}']) for ty in Ty})
+_STORE_OPS_INT: ta.Mapping[Ty, int] = frozendict({ty: int(il.MNEMONICS[f'store{ty.value}']) for ty in Ty})
 
 _OADD = int(O.add)
 _OLOADL = _LOAD_OPS_INT[Ty.L]

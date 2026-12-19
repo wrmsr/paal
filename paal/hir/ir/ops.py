@@ -525,12 +525,12 @@ MEMBER_INT_KINDS: frozenset[str] = frozenset({
 })
 MEMBER_FLOAT_KINDS: frozenset[str] = frozenset({'f32', 'f64'})
 MEMBER_KINDS: frozenset[str] = MEMBER_INT_KINDS | MEMBER_FLOAT_KINDS | frozenset({'bool'})
-MEMBER_BYTE_SIZES: ta.Mapping[str, int] = {
+MEMBER_BYTE_SIZES: ta.Mapping[str, int] = frozendict({
     'i8': 1, 'u8': 1, 'bool': 1,
     'i16': 2, 'u16': 2,
     'i32': 4, 'u32': 4, 'f32': 4,
     'i64': 8, 'u64': 8, 'f64': 8,
-}
+})
 MEMBER_LOAD_LEAVES: frozenset[str] = frozenset({'i64', 'u64'})
 MEMBER_STORE_LEAVES: frozenset[str] = frozenset({'i8', 'u8', 'i16', 'u16', 'i32', 'u32', 'u64'})
 

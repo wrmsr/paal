@@ -101,7 +101,7 @@ def op_name(op: int) -> str:
     return optab[op].name
 
 
-def _build_mnemonics() -> dict[str, O]:
+def _build_mnemonics() -> ta.Mapping[str, O]:
     ops = {optab[i].name: O(i) for i in range(1, NOP) if is_pub_op(i) and optab[i].name}
     # the parser's own spellings (parse.c's loads and allocs), read as these ops
     ops.update(
@@ -112,7 +112,7 @@ def _build_mnemonics() -> dict[str, O]:
         alloc1=O.alloc4,
         alloc2=O.alloc4,
     )
-    return ops
+    return frozendict(ops)
 
 
 # Every instruction mnemonic the parser reads (all but phi, call and blit, which are records of their own), to the op it

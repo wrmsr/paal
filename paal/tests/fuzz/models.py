@@ -59,7 +59,7 @@ MALFORMED_MODE = EngineMode(
     threshold=0,
 )
 
-BUILTIN_MODES: ta.Mapping[str, EngineMode] = {
+BUILTIN_MODES: ta.Mapping[str, EngineMode] = frozendict({
     m.name: m
     for m in (
         CEVAL_MODE,
@@ -71,7 +71,7 @@ BUILTIN_MODES: ta.Mapping[str, EngineMode] = {
         ROTE_MODE,
         MALFORMED_MODE,
     )
-}
+})
 
 
 def resolve_mode(

@@ -24,23 +24,23 @@ from .structs import read_string
 ##
 
 
-_MACHINE_ARCH: ta.Mapping[int, Arch] = {
+_MACHINE_ARCH: ta.Mapping[int, Arch] = frozendict({
     consts.EM_X86_64: Arch.AMD64,
     consts.EM_AARCH64: Arch.ARM64,
     consts.EM_RISCV: Arch.RV64,
-}
+})
 
-_BINDINGS: ta.Mapping[int, SymbolBinding] = {
+_BINDINGS: ta.Mapping[int, SymbolBinding] = frozendict({
     consts.STB_LOCAL: SymbolBinding.LOCAL,
     consts.STB_GLOBAL: SymbolBinding.GLOBAL,
-}
+})
 
-_KINDS: ta.Mapping[int, SymbolKind] = {
+_KINDS: ta.Mapping[int, SymbolKind] = frozendict({
     consts.STT_NOTYPE: SymbolKind.NONE,
     consts.STT_FUNC: SymbolKind.FUNCTION,
     consts.STT_OBJECT: SymbolKind.OBJECT,
     consts.STT_SECTION: SymbolKind.NONE,
-}
+})
 
 
 ##

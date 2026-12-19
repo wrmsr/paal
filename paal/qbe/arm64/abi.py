@@ -140,12 +140,12 @@ _FPREG = (
     0,
 )
 
-_STORE = {
+_STORE = frozendict({
     KW: O.storew,
     KL: O.storel,
     KS: O.stores,
     KD: O.stored,
-}
+})
 
 
 class _Params:

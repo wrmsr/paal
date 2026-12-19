@@ -70,7 +70,7 @@ TOP_RANGE: IntRange = (S59_MIN, S59_MAX)
 
 LENGTH_MAX: int = _rt.get_long_layout()['compact_value_limit'] - 1
 
-MEMBER_RANGES: ta.Mapping[str, IntRange] = {
+MEMBER_RANGES: ta.Mapping[str, IntRange] = frozendict({
     'i8': (-128, 127),
     'u8': (0, 255),
     'i16': (-32768, 32767),
@@ -79,7 +79,7 @@ MEMBER_RANGES: ta.Mapping[str, IntRange] = {
     'u32': (0, (1 << 32) - 1),
     'u64': (0, S59_MAX),
     'i64': TOP_RANGE,
-}
+})
 
 _MEMBER_STORE_KINDS: tuple[str, ...] = tuple(sorted(MEMBER_STORE_LEAVES))
 

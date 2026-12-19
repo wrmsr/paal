@@ -96,7 +96,7 @@ TCOLDMAP = NOP + 53
 TCOLDEXIT = NOP + 54
 
 
-def _build_kwmap() -> dict[str, int]:
+def _build_kwmap() -> ta.Mapping[str, int]:
     kw = {
         'loadw': TLOADW,
         'loadl': TLOADL,
@@ -146,12 +146,12 @@ def _build_kwmap() -> dict[str, int]:
             check(name not in kw, f'keyword clash: {name}')
             kw[name] = O(i)  # (the enum member: an op token is the op itself, and records carry it)
 
-    return kw
+    return frozendict(kw)
 
 
 _KWMAP: ta.Mapping[str, int] = _build_kwmap()
 
-_SIMPLE_TOKS: ta.Mapping[str, int] = {
+_SIMPLE_TOKS: ta.Mapping[str, int] = frozendict({
     ',': TCOMMA,
     '(': TLPAREN,
     ')': TRPAREN,
@@ -159,7 +159,7 @@ _SIMPLE_TOKS: ta.Mapping[str, int] = {
     '}': TRBRACE,
     '=': TEQ,
     '+': TPLUS,
-}
+})
 
 _FLT_PAT = re.compile(
     r'[+-]?(?:'
@@ -172,7 +172,7 @@ _FLT_PAT = re.compile(
     re.IGNORECASE,
 )
 
-_TTOA: ta.Mapping[int, str] = {
+_TTOA: ta.Mapping[int, str] = frozendict({
     TLBL: 'label',
     TCOMMA: ',',
     TEQ: '=',
@@ -181,13 +181,13 @@ _TTOA: ta.Mapping[int, str] = {
     TRPAREN: ')',
     TLBRACE: '{',
     TRBRACE: '}',
-}
+})
 
 _ALPHA_REST = re.compile(r'[A-Za-z$._0-9]*')  # what the C lexer's loop accepts after a token's first character
 _INT_PAT = re.compile(r'-?[0-9]+')
 _WS_PAT = re.compile(r'[ \t]*')
 
-_CLS_TOKS: ta.Mapping[int, il.Cls] = {
+_CLS_TOKS: ta.Mapping[int, il.Cls] = frozendict({
     TSB: il.Cls.SB,
     TUB: il.Cls.UB,
     TSH: il.Cls.SH,
@@ -196,18 +196,18 @@ _CLS_TOKS: ta.Mapping[int, il.Cls] = {
     TL: il.Cls.L,
     TS: il.Cls.S,
     TD: il.Cls.D,
-}
+})
 
-_FIELD_TOKS: ta.Mapping[int, il.Size] = {
+_FIELD_TOKS: ta.Mapping[int, il.Size] = frozendict({
     TD: il.Size.D,
     TL: il.Size.L,
     TS: il.Size.S,
     TW: il.Size.W,
     TH: il.Size.H,
     TB: il.Size.B,
-}
+})
 
-_DATA_TOKS: ta.Mapping[int, il.Size] = {
+_DATA_TOKS: ta.Mapping[int, il.Size] = frozendict({
     TL: il.Size.L,
     TW: il.Size.W,
     TH: il.Size.H,
@@ -215,7 +215,7 @@ _DATA_TOKS: ta.Mapping[int, il.Size] = {
     TS: il.Size.S,
     TD: il.Size.D,
     TZ: il.Size.Z,
-}
+})
 
 _VARARGS = il.VarArgs()
 _NO_LINKAGE = il.Linkage()

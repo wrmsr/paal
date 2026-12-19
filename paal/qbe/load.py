@@ -99,7 +99,7 @@ class _Insert:
 
 
 # the bytes a load reads, per op (0: not a load); -1 for `load`, whose class says
-_LOAD_SIZES: ta.Mapping[int, int] = {
+_LOAD_SIZES: ta.Mapping[int, int] = frozendict({
     O.loadsb: 1,
     O.loadub: 1,
     O.loadsh: 2,
@@ -107,7 +107,7 @@ _LOAD_SIZES: ta.Mapping[int, int] = {
     O.loadsw: 4,
     O.loaduw: 4,
     O.load: -1,
-}
+})
 _LOADSZ: ta.Sequence[int] = tuple(_LOAD_SIZES.get(op, 0) for op in range(NOP))
 
 
@@ -127,12 +127,12 @@ def storesz(s: Ins) -> int:
     return sz
 
 
-_LD_BY_SZ: ta.Mapping[int, int] = {
+_LD_BY_SZ: ta.Mapping[int, int] = frozendict({
     1: O.loadub,
     2: O.loaduh,
     4: O.loaduw,
     8: O.load,
-}
+})
 
 
 # What a backward scan for a slice's contents sees in an instruction, per op.

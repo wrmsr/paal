@@ -175,7 +175,7 @@ _MATCH: ta.Sequence[int] = (
     (1 << _PBI1) | (1 << _POBI1) | (1 << _POBIS),
 )
 
-_MATCHER: ta.Mapping[int, ta.Sequence[int]] = {
+_MATCHER: ta.Mapping[int, ta.Sequence[int]] = frozendict({
     _PBI1: (1, 3, 1, 3, 2, 0),
     _PBIS: (
         5, 1, 8, 5, 27, 1, 5, 1, 2, 5, 13, 3, 1, 1, 3, 3, 3, 2, 0, 1,
@@ -194,7 +194,7 @@ _MATCHER: ta.Mapping[int, ta.Sequence[int]] = {
         3, 1, 1, 3, 0, 45,
     ),
     _POIS: (1, 3, 0, 1, 3, 3, 3, 2, 0),
-}
+})
 
 # end of generated code
 ##

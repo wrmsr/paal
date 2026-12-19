@@ -13,10 +13,10 @@ from .sweeps import disassemble
 Symbolizer: ta.TypeAlias = ta.Callable[[int], str | None]
 
 # comment syntax per arch (matching the arch's assembler dialect, so listings stay reassemblable modulo comments)
-_COMMENT: ta.Mapping[Arch, str] = {
+_COMMENT: ta.Mapping[Arch, str] = frozendict({
     Arch.AMD64: '#',
     Arch.ARM64: '//',
-}
+})
 
 
 def format_listing(

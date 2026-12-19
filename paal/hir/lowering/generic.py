@@ -90,7 +90,7 @@ _UNPACK_IN_LINE = 8
 _EQUALITY = (2, 3)
 
 # a stack reference's own operations, by the builder's name for each
-_SR_OPS: ta.Mapping[type[Intrinsic], str] = {
+_SR_OPS: ta.Mapping[type[Intrinsic], str] = frozendict({
     Borrow: 'sr_borrow',
     Dup: 'sr_dup',
     New: 'sr_new',
@@ -104,7 +104,7 @@ _SR_OPS: ta.Mapping[type[Intrinsic], str] = {
     IsNotNone: 'sr_is_not_none',
     Close: 'sr_close',
     XClose: 'sr_xclose',
-}
+})
 
 # the steps of a recipe the slot-by-slot walk makes itself
 _STEPS: tuple[type[Intrinsic], ...] = (
@@ -721,7 +721,7 @@ def _swap(at: _At, shape: SwapOp) -> None:
     at.e.set_sp(at.depth)
 
 
-_SHAPE_RULES: ta.Mapping[type[Intrinsic], ta.Callable[[_At, ta.Any], None]] = {
+_SHAPE_RULES: ta.Mapping[type[Intrinsic], ta.Callable[[_At, ta.Any], None]] = frozendict({
     BuildContainer: _build,
     CompareOp: _compare,
     UnpackSequence: _unpack,
@@ -734,4 +734,4 @@ _SHAPE_RULES: ta.Mapping[type[Intrinsic], ta.Callable[[_At, ta.Any], None]] = {
     EndAsyncFor: _end_async_for,
     GetIter: _get_iter,
     SwapOp: _swap,
-}
+})

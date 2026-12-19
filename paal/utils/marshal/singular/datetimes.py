@@ -48,11 +48,11 @@ class TimeMarshalerUnmarshaler(DuplexHandler):
         return datetime.time.fromisoformat(check.isinstance(v, str))
 
 
-_DATETIME_HANDLERS: ta.Final[dict[str, DuplexHandler]] = {
+_DATETIME_HANDLERS: ta.Final[ta.Mapping[str, DuplexHandler]] = frozendict({
     'datetime': DatetimeMarshalerUnmarshaler(),
     'date': DateMarshalerUnmarshaler(),
     'time': TimeMarshalerUnmarshaler(),
-}
+})
 
 
 @ta.final

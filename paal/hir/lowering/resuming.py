@@ -59,13 +59,13 @@ _DISCARD_RESULT = 1 << 29
 _PUSH_NULL = 1 << 30
 _HAS_CTORS = 2
 
-_RESUMING_BINOPS: ta.Mapping[int, str] = {
+_RESUMING_BINOPS: ta.Mapping[int, str] = frozendict({
     0: 'PyNumber_Add',
     5: 'PyNumber_Multiply',
     10: 'PyNumber_Subtract',
     11: 'PyNumber_TrueDivide',
     26: 'PyObject_GetItem',
-}
+})
 
 
 # Tagged sentinels passed to `hir_push_callee` so VirtualEmptyDict / VirtualTuple(1..2) are served from the

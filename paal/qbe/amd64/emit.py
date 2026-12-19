@@ -219,19 +219,19 @@ def _omap_format(op: int, cls: int) -> str | None:
 
 
 # that search's answer for every op in the table and each of the four classes
-_OMAP_FORMATS: ta.Mapping[tuple[int, int], str] = {
+_OMAP_FORMATS: ta.Mapping[tuple[int, int], str] = frozendict({
     (int(op), cls): fmt
     for op in sorted({o for o, _, _ in _OMAP if o != NOP})
     for cls in (KW, KL, KS, KD)
     if (fmt := _omap_format(op, cls)) is not None
-}
+})
 
-_CMOV: ta.Mapping[int, tuple[str, str]] = {
+_CMOV: ta.Mapping[int, tuple[str, str]] = frozendict({
     c: (f'cmov{s0} %0, %=', f'cmov{s1} %1, %=')
     for c, s0, s1 in _CMP
-}
+})
 
-_RNAME: ta.Mapping[int, tuple[str, str, str, str]] = {
+_RNAME: ta.Mapping[int, tuple[str, str, str, str]] = frozendict({
     1: ('rax', 'eax', 'ax', 'al'),
     10: ('rbx', 'ebx', 'bx', 'bl'),
     2: ('rcx', 'ecx', 'cx', 'cl'),
@@ -248,16 +248,16 @@ _RNAME: ta.Mapping[int, tuple[str, str, str, str]] = {
     12: ('r13', 'r13d', 'r13w', 'r13b'),
     13: ('r14', 'r14d', 'r14w', 'r14b'),
     14: ('r15', 'r15d', 'r15w', 'r15b'),
-}
+})
 
 
-_NEGMASK = {
+_NEGMASK = frozendict({
     KS: 0x80000000,
     KD: 0x8000000000000000,
-}
+})
 
 
-_CTOA: ta.Mapping[int, tuple[str, str]] = {c: (s, n) for c, s, n in _CMP}
+_CTOA: ta.Mapping[int, tuple[str, str]] = frozendict({c: (s, n) for c, s, n in _CMP})
 
 
 class _Amd64Emitfn:

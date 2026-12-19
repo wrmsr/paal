@@ -80,7 +80,7 @@ st = 'hello world'
 """
 
 # name -> (setup statements run once before the loop, the loop body)
-CONSTRUCTS: ta.Mapping[str, tuple[str, str]] = {
+CONSTRUCTS: ta.Mapping[str, tuple[str, str]] = frozendict({
     'pass': ('', 'pass'),
     'local_copy': ('x = 1', 'y = x'),
     'int_add': ('x = 0', 'x = x + 1'),
@@ -133,7 +133,7 @@ CONSTRUCTS: ta.Mapping[str, tuple[str, str]] = {
     'for_gen': ('', 'for v in gen(8):\n            pass'),
     'try_noraise': ('x = 1', 'try:\n            y = x\n        except ValueError:\n            y = 0'),
     'closure_load': ('c = 5\n    def inner():\n        return c', 'inner()'),
-}
+})
 
 
 def _source(name: str) -> str:

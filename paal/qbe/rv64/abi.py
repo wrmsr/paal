@@ -180,12 +180,12 @@ def rv64_argregs(r: Ref, p: list[int] | None) -> int:
     return b | (t5 << T5)
 
 
-_ST = {
+_ST = frozendict({
     KW: O.storew,
     KL: O.storel,
     KS: O.stores,
     KD: O.stored,
-}
+})
 
 
 class _Rv64Abi:

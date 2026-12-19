@@ -453,7 +453,7 @@ PAAL_OPS: tuple[OpRow, ...] = (
 ALL_OPS: tuple[OpRow, ...] = OPS + PAAL_OPS
 
 
-_ARGCLS_LETTERS: ta.Mapping[str, int] = {
+_ARGCLS_LETTERS: ta.Mapping[str, int] = frozendict({
     'w': KW,
     'l': KL,
     's': KS,
@@ -461,7 +461,7 @@ _ARGCLS_LETTERS: ta.Mapping[str, int] = {
     'x': KX,
     'e': KE,
     'm': KM,
-}
+})
 
 
 def _build_optab() -> list[Op]:

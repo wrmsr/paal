@@ -96,22 +96,22 @@ _AMD64_RELAXING = frozenset(m for m in _AMD64_BRANCHES if m not in ('callq', 'ca
 
 # gas and llvm-mc take a sized mov's immediate modulo its operand size (gas warns): qbe stores a 64-bit constant to a
 # stack slot as `movl $N, slot` then `movl $N>>32, 4+slot`, relying on it for the low half
-_AMD64_TRUNCATING_MOV_MASKS: ta.Mapping[str, int] = {
+_AMD64_TRUNCATING_MOV_MASKS: ta.Mapping[str, int] = frozendict({
     'movb': 0xff,
     'movw': 0xffff,
     'movl': 0xffffffff,
-}
+})
 
-_WIDTH_SUFFIX: ta.Mapping[int, str] = {
+_WIDTH_SUFFIX: ta.Mapping[int, str] = frozendict({
     8: 'b',
     16: 'w',
     32: 'l',
     64: 'q',
-}
-_CVT_WIDTH_SUFFIX: ta.Mapping[int, str] = {
+})
+_CVT_WIDTH_SUFFIX: ta.Mapping[int, str] = frozendict({
     32: 'l',
     64: 'q',
-}
+})
 
 
 class Amd64TextBackend(TextBackend):
@@ -298,9 +298,9 @@ class Amd64TextBackend(TextBackend):
 
 
 # the arm64 branch mnemonics whose final operand is a (label or symbol) target
-_ARM64_BRANCH_ALIASES: ta.Mapping[str, str] = {
+_ARM64_BRANCH_ALIASES: ta.Mapping[str, str] = frozendict({
     f'b{c.name.lower()}': f'b.{c.name.lower()}' for c in Arm64Condition
-}
+})
 
 _ARM64_LABEL_BRANCHES: ta.AbstractSet[str] = frozenset([
     'b',

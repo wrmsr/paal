@@ -82,7 +82,7 @@ class Recipe:
 
 # Insertion order is preserved into the generated table (author-controlled, deterministic). Formatted to match the
 # generated _op_infos.py: every field/element on its own line; empty () and no-arg nodes stay inline.
-RECIPES: dict[str, Recipe] = {
+RECIPES: frozendict[str, Recipe] = frozendict({
 
     'LOAD_SMALL_INT': Recipe(
         semantic_uop='_LOAD_SMALL_INT',
@@ -1680,4 +1680,4 @@ RECIPES: dict[str, Recipe] = {
         ),
     ),
 
-}
+})

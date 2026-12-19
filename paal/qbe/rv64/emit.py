@@ -179,7 +179,7 @@ def _build_rname() -> ta.Mapping[int, str]:
         rn[FA0 + n] = f'fa{n}'
     for n in range(12):
         rn[FS0 + n] = f'fs{n}'
-    return rn
+    return frozendict(rn)
 
 
 _RNAME = _build_rname()

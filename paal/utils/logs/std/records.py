@@ -102,7 +102,7 @@ class LoggingContextInfoRecordAdapters:
                     type=t,
                     default=d,
                 )
-            cls.record_attrs = rd
+            cls.record_attrs = frozendict(rd)
 
     class RequiredAdapter(Adapter[T], Abstract):
         @property
@@ -166,17 +166,17 @@ class LoggingContextInfoRecordAdapters:
             dd: ta.Dict[str, ta.Any] = {a.name: a.default for a in cls.record_attrs.values()}
             if any(d is cls.NOT_SET for d in dd.values()):
                 raise TypeError(cls.record_attrs)
-            cls.record_defaults = dd
+            cls.record_defaults = frozendict(dd)
 
     #
 
     class Name(RequiredAdapter[LoggingContextInfos.Name]):
         info_cls: ta.ClassVar[ta.Type[LoggingContextInfos.Name]] = LoggingContextInfos.Name
 
-        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Any]] = dict(
+        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Any]] = frozendict({
             # Name of the logger used to log the call. Unmodified by ctor.
-            name=str,
-        )
+            'name': str,
+        })
 
         def _info_to_record(self, info: LoggingContextInfos.Name) -> ta.Mapping[str, ta.Any]:
             return dict(
@@ -191,14 +191,14 @@ class LoggingContextInfoRecordAdapters:
     class Level(RequiredAdapter[LoggingContextInfos.Level]):
         info_cls: ta.ClassVar[ta.Type[LoggingContextInfos.Level]] = LoggingContextInfos.Level
 
-        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Any]] = dict(
+        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Any]] = frozendict({
             # Text logging level for the message ('DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'). Set to
             # `getLevelName(level)`.
-            levelname=str,
+            'levelname': str,
 
             # Numeric logging level for the message (DEBUG, INFO, WARNING, ERROR, CRITICAL). Unmodified by ctor.
-            levelno=int,
-        )
+            'levelno': int,
+        })
 
         def _info_to_record(self, info: LoggingContextInfos.Level) -> ta.Mapping[str, ta.Any]:
             return dict(
@@ -212,16 +212,16 @@ class LoggingContextInfoRecordAdapters:
     class Msg(RequiredAdapter[LoggingContextInfos.Msg]):
         info_cls: ta.ClassVar[ta.Type[LoggingContextInfos.Msg]] = LoggingContextInfos.Msg
 
-        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Any]] = dict(
+        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Any]] = frozendict({
             # The format string passed in the original logging call. Merged with args to produce message, or an
             # arbitrary object (see Using arbitrary objects as messages). Unmodified by ctor.
-            msg=str,
+            'msg': str,
 
             # The tuple of arguments merged into msg to produce message, or a dict whose values are used for the merge
             # (when there is only one argument, and it is a dictionary). Ctor will transform a 1-tuple containing a
             # Mapping into just the mapping, but is otherwise unmodified.
-            args=ta.Union[tuple, dict, None],
-        )
+            'args': ta.Union[tuple, dict, None],
+        })
 
         def _info_to_record(self, info: LoggingContextInfos.Msg) -> ta.Mapping[str, ta.Any]:
             return dict(
@@ -238,7 +238,7 @@ class LoggingContextInfoRecordAdapters:
     class Time(RequiredAdapter[LoggingContextInfos.Time]):
         info_cls: ta.ClassVar[ta.Type[LoggingContextInfos.Time]] = LoggingContextInfos.Time
 
-        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Any]] = dict(
+        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Any]] = frozendict({
             # Time when the LogRecord was created. Set to `time.time_ns() / 1e9` for >=3.13.0b1, otherwise simply
             # `time.time()`.
             #
@@ -246,14 +246,14 @@ class LoggingContextInfoRecordAdapters:
             #  - https://github.com/python/cpython/commit/1316692e8c7c1e1f3b6639e51804f9db5ed892ea
             #  - https://github.com/python/cpython/commit/1500a23f33f5a6d052ff1ef6383d9839928b8ff1
             #
-            created=float,
+            'created': float,
 
             # Millisecond portion of the time when the LogRecord was created.
-            msecs=float,
+            'msecs': float,
 
             # Time in milliseconds when the LogRecord was created, relative to the time the logging module was loaded.
-            relativeCreated=float,
-        )
+            'relativeCreated': float,
+        })
 
         def _info_to_record(self, info: LoggingContextInfos.Time) -> ta.Mapping[str, ta.Any]:
             return dict(
@@ -270,13 +270,13 @@ class LoggingContextInfoRecordAdapters:
     class Exc(OptionalAdapter[LoggingContextInfos.Exc]):
         info_cls: ta.ClassVar[ta.Type[LoggingContextInfos.Exc]] = LoggingContextInfos.Exc
 
-        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Tuple[ta.Any, ta.Any]]] = dict(
+        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Tuple[ta.Any, ta.Any]]] = frozendict({
             # Exception tuple (à la sys.exc_info) or, if no exception has occurred, None. Unmodified by ctor.
-            exc_info=(ta.Optional[LoggingExcInfoTuple], None),
+            'exc_info': (ta.Optional[LoggingExcInfoTuple], None),
 
             # Used to cache the traceback text. Simply set to None by ctor, later set by Formatter.format.
-            exc_text=(ta.Optional[str], None),
-        )
+            'exc_text': (ta.Optional[str], None),
+        })
 
         def _info_to_record(self, info: LoggingContextInfos.Exc) -> ta.Mapping[str, ta.Any]:
             return dict(
@@ -299,26 +299,26 @@ class LoggingContextInfoRecordAdapters:
 
         _STACK_INFO_PREFIX: ta.ClassVar[str] = 'Stack (most recent call last):\n'
 
-        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Tuple[ta.Any, ta.Any]]] = dict(
+        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Tuple[ta.Any, ta.Any]]] = frozendict({
             # Full pathname of the source file where the logging call was issued (if available). Unmodified by ctor. May
             # default to "(unknown file)" by Logger.findCaller / Logger._log.
-            pathname=(str, _UNKNOWN_PATH_NAME),
+            'pathname': (str, _UNKNOWN_PATH_NAME),
 
             # Source line number where the logging call was issued (if available). Unmodified by ctor. May default to 0
             # by Logger.findCaller / Logger._log.
-            lineno=(int, 0),
+            'lineno': (int, 0),
 
             # Name of function containing the logging call. Set by ctor to `func` arg, unmodified. May default to
             # "(unknown function)" by Logger.findCaller / Logger._log.
-            funcName=(str, _UNKNOWN_FUNC_NAME),
+            'funcName': (str, _UNKNOWN_FUNC_NAME),
 
             # Stack frame information (where available) from the bottom of the stack in the current thread, up to and
             # including the stack frame of the logging call which resulted in the creation of this record. Set by ctor
             # to `sinfo` arg, unmodified. Mostly set, if requested, by `Logger.findCaller`, to
             # `traceback.print_stack(f)`, but prepended with the literal "Stack (most recent call last):\n", and
             # stripped of exactly one trailing `\n` if present.
-            stack_info=(ta.Optional[str], None),
-        )
+            'stack_info': (ta.Optional[str], None),
+        })
 
         def _info_to_record(self, caller: LoggingContextInfos.Caller) -> ta.Mapping[str, ta.Any]:
             if (sinfo := caller.stack_info) is not None:
@@ -361,15 +361,15 @@ class LoggingContextInfoRecordAdapters:
     class SourceFile(Adapter[LoggingContextInfos.SourceFile]):
         info_cls: ta.ClassVar[ta.Type[LoggingContextInfos.SourceFile]] = LoggingContextInfos.SourceFile
 
-        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Any]] = dict(
+        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Any]] = frozendict({
             # Filename portion of pathname. Set to `os.path.basename(pathname)` if successful, otherwise defaults to
             # pathname.
-            filename=str,
+            'filename': str,
 
             # Module (name portion of filename). Set to `os.path.splitext(filename)[0]`, otherwise defaults to
             # "Unknown module".
-            module=str,
-        )
+            'module': str,
+        })
 
         _UNKNOWN_MODULE: ta.ClassVar[str] = 'Unknown module'
 
@@ -406,13 +406,13 @@ class LoggingContextInfoRecordAdapters:
     class Thread(OptionalAdapter[LoggingContextInfos.Thread]):
         info_cls: ta.ClassVar[ta.Type[LoggingContextInfos.Thread]] = LoggingContextInfos.Thread
 
-        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Tuple[ta.Any, ta.Any]]] = dict(
+        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Tuple[ta.Any, ta.Any]]] = frozendict({
             # Thread ID if available, and `logging.logThreads` is truthy.
-            thread=(ta.Optional[int], None),
+            'thread': (ta.Optional[int], None),
 
             # Thread name if available, and `logging.logThreads` is truthy.
-            threadName=(ta.Optional[str], None),
-        )
+            'threadName': (ta.Optional[str], None),
+        })
 
         def _info_to_record(self, info: LoggingContextInfos.Thread) -> ta.Mapping[str, ta.Any]:
             if logging.logThreads:
@@ -439,11 +439,11 @@ class LoggingContextInfoRecordAdapters:
     class Process(OptionalAdapter[LoggingContextInfos.Process]):
         info_cls: ta.ClassVar[ta.Type[LoggingContextInfos.Process]] = LoggingContextInfos.Process
 
-        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Tuple[ta.Any, ta.Any]]] = dict(
+        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Tuple[ta.Any, ta.Any]]] = frozendict({
             # Process ID if available - that is, if `hasattr(os, 'getpid')` - and `logging.logProcesses` is truthy,
             # otherwise None.
-            process=(ta.Optional[int], None),
-        )
+            'process': (ta.Optional[int], None),
+        })
 
         def _info_to_record(self, info: LoggingContextInfos.Process) -> ta.Mapping[str, ta.Any]:
             if logging.logProcesses:
@@ -466,7 +466,7 @@ class LoggingContextInfoRecordAdapters:
     class Multiprocessing(OptionalAdapter[LoggingContextInfos.Multiprocessing]):
         info_cls: ta.ClassVar[ta.Type[LoggingContextInfos.Multiprocessing]] = LoggingContextInfos.Multiprocessing
 
-        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Tuple[ta.Any, ta.Any]]] = dict(
+        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Tuple[ta.Any, ta.Any]]] = frozendict({
             # Process name if available. Set to None if `logging.logMultiprocessing` is not truthy. Otherwise, set to
             # 'MainProcess', then `sys.modules.get('multiprocessing').current_process().name` if that works, otherwise
             # remains as 'MainProcess'.
@@ -476,8 +476,8 @@ class LoggingContextInfoRecordAdapters:
             #   Errors may occur if multiprocessing has not finished loading yet - e.g. if a custom import hook causes
             #   third-party code to run when multiprocessing calls import. See issue 8200 for an example
             #
-            processName=(ta.Optional[str], None),
-        )
+            'processName': (ta.Optional[str], None),
+        })
 
         def _info_to_record(self, info: LoggingContextInfos.Multiprocessing) -> ta.Mapping[str, ta.Any]:
             if logging.logMultiprocessing:
@@ -500,11 +500,11 @@ class LoggingContextInfoRecordAdapters:
     class AsyncioTask(OptionalAdapter[LoggingContextInfos.AsyncioTask]):
         info_cls: ta.ClassVar[ta.Type[LoggingContextInfos.AsyncioTask]] = LoggingContextInfos.AsyncioTask
 
-        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Union[ta.Any, ta.Tuple[ta.Any, ta.Any]]]] = dict(
+        _record_attrs: ta.ClassVar[ta.Mapping[str, ta.Union[ta.Any, ta.Tuple[ta.Any, ta.Any]]]] = frozendict({
             # Absent <3.12, otherwise asyncio.Task name if available, and `logging.logAsyncioTasks` is truthy. Set to
             # `sys.modules.get('asyncio').current_task().get_name()`, otherwise None.
-            taskName=(ta.Optional[str], None),
-        )
+            'taskName': (ta.Optional[str], None),
+        })
 
         def _info_to_record(self, info: LoggingContextInfos.AsyncioTask) -> ta.Mapping[str, ta.Any]:
             if getattr(logging, 'logAsyncioTasks', None):  # Absent <3.12
@@ -539,9 +539,9 @@ _LOGGING_CONTEXT_INFO_RECORD_ADAPTERS_: ta.Sequence[LoggingContextInfoRecordAdap
     LoggingContextInfoRecordAdapters.AsyncioTask(),
 ]
 
-_LOGGING_CONTEXT_INFO_RECORD_ADAPTERS: ta.Mapping[ta.Type[LoggingContextInfo], LoggingContextInfoRecordAdapters.Adapter] = {  # noqa
+_LOGGING_CONTEXT_INFO_RECORD_ADAPTERS: ta.Mapping[ta.Type[LoggingContextInfo], LoggingContextInfoRecordAdapters.Adapter] = frozendict({  # noqa
     ad.info_cls: ad for ad in _LOGGING_CONTEXT_INFO_RECORD_ADAPTERS_
-}
+})
 
 
 ##
@@ -551,19 +551,19 @@ _LOGGING_CONTEXT_INFO_RECORD_ADAPTERS: ta.Mapping[ta.Type[LoggingContextInfo], L
 #  - https://github.com/python/cpython/blob/39b2f82717a69dde7212bc39b673b0f55c99e6a3/Lib/logging/__init__.py#L514 (3.8)
 #  - https://github.com/python/cpython/blob/f070f54c5f4a42c7c61d1d5d3b8f3b7203b4a0fb/Lib/logging/__init__.py#L554 (~3.14)  # noqa
 #
-_KNOWN_STD_LOGGING_FORMATTER_RECORD_ATTRS: ta.Dict[str, ta.Any] = dict(
+_KNOWN_STD_LOGGING_FORMATTER_RECORD_ATTRS: ta.Mapping[str, ta.Any] = frozendict({
     # The logged message, computed as msg % args. Set to `record.getMessage()`.
-    message=str,
+    'message': str,
 
     # Human-readable time when the LogRecord was created. By default this is of the form '2003-07-08 16:49:45,896' (the
     # numbers after the comma are millisecond portion of the time). Set to `self.formatTime(record, self.datefmt)` if
     # `self.usesTime()`, otherwise unset.
-    asctime=str,
+    'asctime': str,
 
     # Used to cache the traceback text. If unset (falsey) on the record and `exc_info` is truthy, set to
     # `self.formatException(record.exc_info)` - otherwise unmodified.
-    exc_text=ta.Optional[str],
-)
+    'exc_text': ta.Optional[str],
+})
 
 
 ##

@@ -127,7 +127,7 @@ class _PadSpec:
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
 # stackref-primitive intrinsic type -> the FrameFunctionBuilder method emitting it as a runtime op (paal/cpy/ops.py)
-_SR_OPS: dict[type[Intrinsic], str] = {
+_SR_OPS: ta.Mapping[type[Intrinsic], str] = frozendict({
     Borrow: 'sr_borrow',
     Dup: 'sr_dup',
     New: 'sr_new',
@@ -141,7 +141,7 @@ _SR_OPS: dict[type[Intrinsic], str] = {
     IsNotNone: 'sr_is_not_none',
     Close: 'sr_close',
     XClose: 'sr_xclose',
-}
+})
 
 # ops that call arbitrary Python and are followed by the post-call debugger/breaker check (docs/41, 72)
 _CALLS_PYTHON = frozenset({

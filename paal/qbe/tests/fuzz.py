@@ -83,7 +83,7 @@ _CMPS: ta.Sequence[str] = ('ceq', 'cne', 'cslt', 'csle', 'csgt', 'csge', 'cult',
 _EXTS: ta.Sequence[str] = ('extsw', 'extuw', 'extsb', 'extub', 'extsh', 'extuh')
 _MASKS: ta.Sequence[int] = (1, 2, 3, 4, 7, 8, 64, 255, 256, 1 << 31, 1 << 32, 1 << 63)
 
-_SIZES: ta.Mapping[str, int] = {'b': 1, 'h': 2, 'w': 4, 'l': 8}
+_SIZES: ta.Mapping[str, int] = frozendict({'b': 1, 'h': 2, 'w': 4, 'l': 8})
 
 
 ##
@@ -412,16 +412,16 @@ _DEF = re.compile(r'(%\w+) =(\w) (\w+) (.*)')
 _CMP = re.compile(r'c(s|u|)(eq|ne|lt|le|gt|ge)([wl])')
 _CALL_ARG = re.compile(r'\(l (.*)\)')
 
-_COMPARE: ta.Mapping[str, ta.Callable[[int, int], bool]] = {
+_COMPARE: ta.Mapping[str, ta.Callable[[int, int], bool]] = frozendict({
     'eq': lambda x, y: x == y,
     'ne': lambda x, y: x != y,
     'lt': lambda x, y: x < y,
     'le': lambda x, y: x <= y,
     'gt': lambda x, y: x > y,
     'ge': lambda x, y: x >= y,
-}
+})
 
-_ARITH: ta.Mapping[str, ta.Callable[[int, int, int], int]] = {
+_ARITH: ta.Mapping[str, ta.Callable[[int, int, int], int]] = frozendict({
     'add': lambda x, y, bits: x + y,
     'sub': lambda x, y, bits: x - y,
     'and': lambda x, y, bits: x & y,
@@ -431,7 +431,7 @@ _ARITH: ta.Mapping[str, ta.Callable[[int, int, int], int]] = {
     'shl': lambda x, y, bits: x << (y % bits),
     'shr': lambda x, y, bits: x >> (y % bits),
     'sar': lambda x, y, bits: _signed(x, bits) >> (y % bits),
-}
+})
 
 
 def _run(fn: _Function, mem: bytearray, args: ta.Sequence[int]) -> int:  # noqa: C901
@@ -524,10 +524,10 @@ def expected(il: str) -> str:
 # Running one
 
 
-_TARGETS: ta.Mapping[str, ta.Callable[[], ta.Any]] = {
+_TARGETS: ta.Mapping[str, ta.Callable[[], ta.Any]] = frozendict({
     'arm64': arm64_targ.t_arm64,
     'amd64': amd64_targ.t_amd64_sysv,
-}
+})
 
 
 def compile_text(il: str, target: str) -> str:

@@ -615,7 +615,7 @@ def work(n):
 """
 
 
-GAME_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
+GAME_WORKLOADS: ta.Mapping[str, tuple[str, ta.Any]] = frozendict({
     'nbody': (_NBODY, 400),
     'fannkuch': (_FANNKUCH, 7),
     'spectral_norm': (_SPECTRAL_NORM, 40),
@@ -626,4 +626,4 @@ GAME_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
     'ray_nt': (_RAY_NT, 16),
     'records': (_RECORDS, Expr('ORDERS')),
     'scheduler': (_SCHEDULER, 300),
-}
+})

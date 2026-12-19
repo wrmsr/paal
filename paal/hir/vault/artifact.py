@@ -464,7 +464,7 @@ _DC_CLASSES: tuple[type, ...] = (
     ValueEqualCheck,
 )
 
-_DC_TO_TAG: dict[type, int] = {cls: i for i, cls in enumerate(_DC_CLASSES)}
+_DC_TO_TAG: ta.Mapping[type, int] = frozendict({cls: i for i, cls in enumerate(_DC_CLASSES)})
 _DC_FIELDS: tuple[tuple[str, ...], ...] = tuple(
     tuple(f.name for f in dc.fields(cls)) for cls in _DC_CLASSES
 )

@@ -57,12 +57,12 @@ _PACK_U16 = struct.Struct('<H').pack
 _PACK_U32 = struct.Struct('<I').pack
 _PACK_U64 = struct.Struct('<Q').pack
 _PACK_B_U32 = struct.Struct('<BI').pack
-_ZERO_BYTES: ta.Mapping[int, bytes] = {
+_ZERO_BYTES: ta.Mapping[int, bytes] = frozendict({
     1: b'\x00',
     2: b'\x00\x00',
     4: b'\x00\x00\x00\x00',
     8: b'\x00' * 8,
-}
+})
 
 _GPR = Amd64RegisterClass.GPR
 _XMM = Amd64RegisterClass.XMM
@@ -230,7 +230,7 @@ def _build_forms() -> ta.Mapping[str, tuple[tuple[_Form, ...], ...]]:
             tuple(f for f in forms if len(f.matchers) == n)
             for n in range(max(len(f.matchers) for f in forms) + 1)
         )
-    return out
+    return frozendict(out)
 
 
 _FORMS: ta.Mapping[str, tuple[tuple[_Form, ...], ...]] = _build_forms()

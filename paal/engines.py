@@ -48,10 +48,10 @@ class Engine(ta.Protocol):
 _ROOT_PKG = __name__.partition('.')[0]
 
 # Builtin default engine specs: name -> 'module:attribute' of a zero-argument callable that makes the engine.
-DEFAULT_ENGINE_SPECS: ta.Mapping[str, str] = {
+DEFAULT_ENGINE_SPECS: ta.Mapping[str, str] = frozendict({
     'hir': f'{_ROOT_PKG}.hir.runtime.engine:HirEngine',
     'rote': f'{_ROOT_PKG}.rote.engine:RoteEngine',
-}
+})
 
 
 class EngineRegistry:

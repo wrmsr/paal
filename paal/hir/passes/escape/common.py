@@ -56,7 +56,7 @@ is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda o
 
 COMPACT_INT_LIMIT: int = 1 << 59
 
-MEMBER_INT_BOUNDS: ta.Mapping[str, tuple[int, int]] = {
+MEMBER_INT_BOUNDS: ta.Mapping[str, tuple[int, int]] = frozendict({
     'i8': (-128, 127),
     'u8': (0, 255),
     'i16': (-32768, 32767),
@@ -64,7 +64,7 @@ MEMBER_INT_BOUNDS: ta.Mapping[str, tuple[int, int]] = {
     'i32': (-(1 << 31), (1 << 31) - 1),
     'u32': (0, (1 << 32) - 1),
     'u64': (0, COMPACT_INT_LIMIT - 1),
-}
+})
 
 DEEP_STACK_GENERICS: frozenset[str] = frozenset({
     'LIST_APPEND',

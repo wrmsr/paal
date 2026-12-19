@@ -16,7 +16,7 @@ from .disasm.objects import disassemble_object
 ##
 
 
-_ARCHES = {'amd64': Arch.AMD64, 'arm64': Arch.ARM64, 'rv64': Arch.RV64}
+_ARCHES = frozendict({'amd64': Arch.AMD64, 'arm64': Arch.ARM64, 'rv64': Arch.RV64})
 
 
 def _read(path: str) -> bytes:

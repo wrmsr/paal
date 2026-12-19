@@ -318,7 +318,7 @@ _STORES: ta.Sequence[Access] = (
     Access('stores', 4, 's'), Access('stored', 8, 'd'),
 )
 
-_C_TYPES: ta.Mapping[str, str] = {'w': 'uint32_t', 'l': 'uint64_t', 's': 'float', 'd': 'double'}
+_C_TYPES: ta.Mapping[str, str] = frozendict({'w': 'uint32_t', 'l': 'uint64_t', 's': 'float', 'd': 'double'})
 
 _STORED = 0xF1E2D3C4B5A69788  # what the stores store (its low bytes)
 

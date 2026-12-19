@@ -49,12 +49,12 @@ _SECTION_ORDER: ta.Sequence[SectionKind] = (
     SectionKind.BSS,
 )
 
-_SECT_SEG_NAMES: ta.Mapping[SectionKind, tuple[str, str]] = {
+_SECT_SEG_NAMES: ta.Mapping[SectionKind, tuple[str, str]] = frozendict({
     SectionKind.TEXT: ('__text', '__TEXT'),
     SectionKind.RODATA: ('__const', '__TEXT'),
     SectionKind.DATA: ('__data', '__DATA'),
     SectionKind.BSS: ('__bss', '__DATA'),
-}
+})
 
 
 def _section_flags(kind: SectionKind) -> int:

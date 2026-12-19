@@ -66,8 +66,8 @@ OPTIMIZING = Tier(
     then=None,
 )
 
-TIERS: ta.Mapping[str, Tier] = {t.name: t for t in (FIRST, OPTIMIZING)}
-BY_KIND: ta.Mapping[str, Tier] = {t.kind: t for t in TIERS.values()}
+TIERS: ta.Mapping[str, Tier] = frozendict({t.name: t for t in (FIRST, OPTIMIZING)})
+BY_KIND: ta.Mapping[str, Tier] = frozendict({t.kind: t for t in TIERS.values()})
 
 # where a function starts
 ENTRY = FIRST

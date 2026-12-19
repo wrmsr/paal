@@ -35,16 +35,16 @@ _STRUCT_BYTES_SVAL_OFF: int = LL['bytes_sval_offset']
 
 _STRUCT_S59_LIMIT: int = 1 << 59
 
-_STRUCT_PACK_INT_RANGE: dict[str, tuple[int, int, str | None]] = {
+_STRUCT_PACK_INT_RANGE: ta.Mapping[str, tuple[int, int, str | None]] = frozendict({
     'i8': (1 << 7, 1 << 8, 'storeb'),
     'u8': (0, 1 << 8, 'storeb'),
     'i16': (1 << 15, 1 << 16, 'storeh'),
     'u16': (0, 1 << 16, 'storeh'),
     'i32': (1 << 31, 1 << 32, None),
     'u32': (0, 1 << 32, None),
-}
+})
 
-_STRUCT_UNPACK_LE: dict[str, tuple[Ty, str | None]] = {
+_STRUCT_UNPACK_LE: ta.Mapping[str, tuple[Ty, str | None]] = frozendict({
     'i8': (Ty.L, 'loadsb'),
     'u8': (Ty.L, 'loadub'),
     'i16': (Ty.L, 'loadsh'),
@@ -54,7 +54,7 @@ _STRUCT_UNPACK_LE: dict[str, tuple[Ty, str | None]] = {
     'i64': (Ty.L, None),
     'u64': (Ty.L, None),
     'f64': (Ty.D, None),
-}
+})
 
 
 def _bswap16(e: Emitter, v: MirValue) -> MirValue:

@@ -24,10 +24,10 @@ from ..pipeline import legalize
 ##
 
 
-_SYMS = {name: 0x1000 + i * 16 for i, name in enumerate((
+_SYMS = frozendict({name: 0x1000 + i * 16 for i, name in enumerate((
     'Py_IncRef', 'Py_DecRef', 'll_sr_dup', 'll_sr_new', 'll_sr_close', 'll_sr_as_object_steal',
     'rt_try_incref_compare', 'rt_try_incref_compare_strong',
-))}
+))})
 
 
 def _build(*, immortal: bool):  # noqa: ANN202

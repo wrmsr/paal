@@ -78,11 +78,11 @@ def g(xs, ys, d, st, keep, stop):
     return j
 """
 
-_FORMS = {
+_FORMS = frozenset({
     'BINARY_OP_SUBSCR_LIST_INT', 'BINARY_OP_SUBSCR_TUPLE_INT', 'BINARY_OP_SUBSCR_DICT', 'STORE_SUBSCR_LIST_INT',
     'STORE_SUBSCR_DICT', 'CONTAINS_OP_DICT', 'CONTAINS_OP_SET', 'UNPACK_SEQUENCE_TWO_TUPLE', 'UNPACK_SEQUENCE_LIST',
     'COMPARE_OP_INT', 'TO_BOOL_LIST',
-}
+})
 
 
 def _fresh(src: str, name: str) -> ta.Any:

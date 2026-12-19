@@ -36,10 +36,10 @@ def pytest_addhooks(pluginmanager):
 
 _PAAL = pathlib.Path(__file__).resolve().parent
 
-_SUITES = {
+_SUITES = frozendict({
     'qbe': _PAAL / 'qbe',
     'asm': _PAAL / 'asm',
-}
+})
 
 
 def _env(name: str) -> bool:

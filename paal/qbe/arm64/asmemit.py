@@ -111,35 +111,35 @@ from .types import V30
 ##
 
 
-_REGISTERS: ta.Mapping[str, Arm64Register] = {
+_REGISTERS: ta.Mapping[str, Arm64Register] = frozendict({
     r.name: r
     for r in vars(Arm64Registers).values()
     if isinstance(r, Arm64Register)
-}
+})
 
 _X16 = Arm64Registers.X16
 _X29 = Arm64Registers.X29
 _X30 = Arm64Registers.X30
 _SP = Arm64Registers.SP
 
-_CONDITIONS: ta.Mapping[str, Arm64Condition] = {c.name.lower(): c for c in Arm64Condition}
+_CONDITIONS: ta.Mapping[str, Arm64Condition] = frozendict({c.name.lower(): c for c in Arm64Condition})
 
-_BCC: ta.Mapping[int, tuple[str, str]] = {c: (f'b.{s}', f'b.{n}') for c, (s, n) in _CTOA.items()}
+_BCC: ta.Mapping[int, tuple[str, str]] = frozendict({c: (f'b.{s}', f'b.{n}') for c, (s, n) in _CTOA.items()})
 
-_KOVERRIDES: ta.Mapping[str, int] = {
+_KOVERRIDES: ta.Mapping[str, int] = frozendict({
     'W': KW,
     'L': KL,
     'S': KS,
     'D': KD,
-}
+})
 
 
-_REGISTER_TABLE = {
+_REGISTER_TABLE = frozendict({
     **{(r, k): _REGISTERS[_rname(r, k)] for r in range(R0, LR + 1) for k in (KX, KW, KL)},
     **{(r, k): _REGISTERS[_rname(r, k)] for r in range(V0, V30 + 1) for k in (KX, KS, KD)},
     **{(_V31, k): _REGISTERS[_rname(_V31, k)] for k in (KS, KD)},
     (SP, KL): _SP,
-}
+})
 
 
 def _reg(r: int, k: int) -> Arm64Register:

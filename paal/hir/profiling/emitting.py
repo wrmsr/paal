@@ -100,11 +100,11 @@ def is_pure_key_const_tuple(obj: object, depth: int = 0) -> bool:
 
 
 # what a value that is not held as an object is, by how it is held
-_REP_TYPES: ta.Mapping[Rep, type] = {
+_REP_TYPES: ta.Mapping[Rep, type] = frozendict({
     Rep.INT: int,
     Rep.FLOAT: float,
     Rep.BOOL: bool,
-}
+})
 
 
 def known_type(v: Value) -> type | None:

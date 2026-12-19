@@ -87,11 +87,11 @@ _DEFAULT_PYENV_ROOT = os.path.expanduser('~/.pyenv')
 _HOOK_DIR = os.path.join(os.path.dirname(__file__), 'pyperf_site')
 _VENV_VERSION_MARKER = '.paal-pyperf-version'
 
-_DEFAULT_EXTERNAL_WARMUP: dict[str, float] = {
+_DEFAULT_EXTERNAL_WARMUP: ta.Mapping[str, float] = frozendict({
     'cinderx': 2.0,
     'pypy': 2.0,
     'graalpy': 5.0,
-}
+})
 
 # GC-only benchmarks excluded alongside tag='startup' in the ex-gc/startup summary row (all raw data is still recorded).
 _GC_BENCHMARKS: frozenset[str] = frozenset({'btree_gc_only', 'gc_collect', 'gc_traversal'})

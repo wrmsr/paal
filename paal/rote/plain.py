@@ -22,6 +22,6 @@ def _load_small_int(lo: Host, instr: DecodedInstr) -> Env:
     return {}
 
 
-PLAIN: ta.Mapping[str, ta.Callable[[Host, DecodedInstr], Env]] = {
+PLAIN: ta.Mapping[str, ta.Callable[[Host, DecodedInstr], Env]] = frozendict({
     'LOAD_SMALL_INT': _load_small_int,
-}
+})

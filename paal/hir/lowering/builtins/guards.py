@@ -28,7 +28,7 @@ from .common import deque_len_call
 ##
 
 
-_SIZES: dict[type, int] = {
+_SIZES: frozendict[type, int] = frozendict({
     list: OBJ.var_size_offset,
     tuple: OBJ.var_size_offset,
     bytes: OBJ.var_size_offset,
@@ -39,7 +39,7 @@ _SIZES: dict[type, int] = {
     frozendict: OBJ.dict_used_offset,
     set: OBJ.set_used_offset,
     frozenset: OBJ.set_used_offset,
-}
+})
 
 
 @lowers(PolyEq)

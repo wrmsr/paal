@@ -27,7 +27,7 @@ from .common import write_header
 
 # Constants used instead of size for macro expansions.
 # Note: 1, 2, 4 must match actual cache entry sizes.
-OPARG_KINDS = {
+OPARG_KINDS = frozendict({
     'OPARG_SIMPLE': 0,
     'OPARG_CACHE_1': 1,
     'OPARG_CACHE_2': 2,
@@ -40,7 +40,7 @@ OPARG_KINDS = {
     'OPERAND1_1': 10,
     'OPERAND1_2': 11,
     'OPERAND1_4': 12,
-}
+})
 
 FLAGS = [
     'ARG',

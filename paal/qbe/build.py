@@ -112,16 +112,16 @@ PDAT = 4
 
 NPRED = 63
 
-_FIELD_LAYOUT: ta.Mapping[il.Size, tuple[int, int, int]] = {  # (field type, size, log2 alignment)
+_FIELD_LAYOUT: ta.Mapping[il.Size, tuple[int, int, int]] = frozendict({  # (field type, size, log2 alignment)
     il.Size.D: (FD, 8, 3),
     il.Size.L: (FL, 8, 3),
     il.Size.S: (FS, 4, 2),
     il.Size.W: (FW, 4, 2),
     il.Size.H: (FH, 2, 1),
     il.Size.B: (FB, 1, 0),
-}
+})
 
-_DAT_TYPES: ta.Mapping[il.Size, int] = {
+_DAT_TYPES: ta.Mapping[il.Size, int] = frozendict({
     il.Size.L: DL,
     il.Size.W: DW,
     il.Size.H: DH,
@@ -129,13 +129,13 @@ _DAT_TYPES: ta.Mapping[il.Size, int] = {
     il.Size.S: DW,
     il.Size.D: DL,
     il.Size.Z: DZ,
-}
+})
 
 _INT_MIN = -(1 << 63)
 _INT_MAX = (1 << 63) - 1
 
 # a class specifier's class (an aggregate's is found by name)
-_CLS_K: ta.Mapping[il.ClsSpec, int] = {c: int(c) for c in il.Cls}
+_CLS_K: ta.Mapping[il.ClsSpec, int] = frozendict({c: int(c) for c in il.Cls})
 
 _OSTOREB = int(O.storeb)
 _OSTORED = int(O.stored)

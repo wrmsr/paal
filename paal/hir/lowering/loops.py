@@ -51,11 +51,11 @@ _ARR = array_layout()
 _LL = _rt.get_ll_layout()
 
 # what a loop was seen made over (the lifter's reading of the profile) -> the paths in line for it
-KINDS: ta.Mapping[type, str] = {
+KINDS: ta.Mapping[type, str] = frozendict({
     list: 'list',
     tuple: 'tuple',
     range: 'range',
-}
+})
 
 
 class Step(ta.NamedTuple):
@@ -1116,12 +1116,12 @@ def _range(e: Emitter, step: Step, it: MirValue, slot: MirValue, has_next: str, 
     b.jmp(has_next)
 
 
-_INLINE: ta.Mapping[str, ta.Callable[..., None]] = {'list': _list, 'tuple': _tuple, 'range': _range}
-_TYPES: ta.Mapping[str, ta.Callable[[], int]] = {
+_INLINE: ta.Mapping[str, ta.Callable[..., None]] = frozendict({'list': _list, 'tuple': _tuple, 'range': _range})
+_TYPES: ta.Mapping[str, ta.Callable[[], int]] = frozendict({
     'list': lambda: _OBJ.listiter_type_addr,
     'tuple': lambda: _OBJ.tupleiter_type_addr,
     'range': lambda: _OBJ.rangeiter_type_addr,
-}
+})
 
 
 @lowers(BackEdge)

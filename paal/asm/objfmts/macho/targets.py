@@ -61,10 +61,10 @@ def _arm64() -> MachoTarget:
     }, addend_in_place=False)
 
 
-_TARGETS: ta.Mapping[Arch, MachoTarget] = {
+_TARGETS: ta.Mapping[Arch, MachoTarget] = frozendict({
     Arch.AMD64: _amd64(),
     Arch.ARM64: _arm64(),
-}
+})
 
 
 def macho_target(arch: Arch) -> MachoTarget:

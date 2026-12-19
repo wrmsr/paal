@@ -57,13 +57,13 @@ C_MAGIC_STYLE = MagicStyle(
 )
 
 
-MAGIC_STYLES: ta.Mapping[str, MagicStyle] = {
+MAGIC_STYLES: ta.Mapping[str, MagicStyle] = frozendict({
     s.name: s
     for s in (
         PY_MAGIC_STYLE,
         C_MAGIC_STYLE,
     )
-}
+})
 
 
 ##

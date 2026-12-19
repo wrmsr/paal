@@ -102,7 +102,7 @@ _HAS_CTORS: int = 2
 _F64_STRUCT = struct.Struct('<d')
 _U64_STRUCT = struct.Struct('<Q')
 
-_ALLOC_KIND_MAP: ta.Mapping[str, int] = {
+_ALLOC_KIND_MAP: ta.Mapping[str, int] = frozendict({
     'obj': REC_FIELD_OBJ,
     'bool': REC_FIELD_U8,
     'i8': REC_FIELD_U8,
@@ -115,15 +115,15 @@ _ALLOC_KIND_MAP: ta.Mapping[str, int] = {
     'u64': REC_FIELD_U64,
     'f64': REC_FIELD_U64,
     'f32': REC_FIELD_F32,
-}
+})
 
-_BINOP_RERUN_KIND: ta.Mapping[int, int] = {
+_BINOP_RERUN_KIND: ta.Mapping[int, int] = frozendict({
     0: RERUN_BINOP_ADD,
     5: RERUN_BINOP_MUL,
     10: RERUN_BINOP_SUB,
     11: RERUN_BINOP_TRUEDIV,
     26: RERUN_BINOP_GETITEM,
-}
+})
 
 
 class DeoptEmitter:

@@ -51,10 +51,10 @@ def _arm64() -> ElfTarget:
     })
 
 
-_TARGETS: ta.Mapping[Arch, ElfTarget] = {
+_TARGETS: ta.Mapping[Arch, ElfTarget] = frozendict({
     Arch.AMD64: _amd64(),
     Arch.ARM64: _arm64(),
-}
+})
 
 
 def elf_target(arch: Arch) -> ElfTarget:

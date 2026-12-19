@@ -531,12 +531,12 @@ _PURE_KEY_TYPES: frozenset[type] = frozenset({
     bytes,
 })
 
-_PRIM_KIND_TYPE: dict[str, type] = {
+_PRIM_KIND_TYPE: ta.Mapping[str, type] = frozendict({
     'int': int,
     'float': float,
     'str': str,
     'bytes': bytes,
-}
+})
 
 
 def _pure_key_token(obj: object) -> tuple[type, object] | None:

@@ -46,7 +46,7 @@ _LONG = _rt.get_long_layout()
 _LL = _rt.get_ll_layout()
 _TYPE = _rt.get_type_layout()
 
-_GUARD_TYPE_ADDRS: dict[type, int] = {
+_GUARD_TYPE_ADDRS: frozendict[type, int] = frozendict({
     int: _LONG['int_type_addr'],
     float: _LL['float_type_addr'],
     bool: _OBJ.bool_type_addr,
@@ -57,7 +57,7 @@ _GUARD_TYPE_ADDRS: dict[type, int] = {
     list: _OBJ.list_type_addr,
     tuple: _OBJ.tuple_type_addr,
     type(None): _OBJ.none_type_addr,
-}
+})
 
 
 ##

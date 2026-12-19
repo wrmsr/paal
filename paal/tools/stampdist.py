@@ -586,7 +586,7 @@ _GZIP_FNAME = 0x08
 _GZIP_FCOMMENT = 0x10
 
 # The header's XFL byte records whether the best or the fastest compression was used.
-_GZIP_LEVELS_BY_XFL: ta.Mapping[int, int] = {2: 9, 4: 1}
+_GZIP_LEVELS_BY_XFL: ta.Mapping[int, int] = frozendict({2: 9, 4: 1})
 _GZIP_DEFAULT_LEVEL = 6
 
 _TAR_BLOCK_SIZE = 512
@@ -792,10 +792,10 @@ class SdistArchive(Archive):
 ##
 
 
-_ARCHIVE_TYPES_BY_SUFFIX: ta.Mapping[str, ta.Callable[[bytes], Archive]] = {
+_ARCHIVE_TYPES_BY_SUFFIX: ta.Mapping[str, ta.Callable[[bytes], Archive]] = frozendict({
     '.whl': WheelArchive,
     '.tar.gz': SdistArchive,
-}
+})
 
 
 def is_dist_file_name(file_name: str) -> bool:

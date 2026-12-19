@@ -41,7 +41,7 @@ class Val:
     cval: int | float | bool | None = None
 
 
-_LOAD_INTRINSICS: dict[str, MType] = {
+_LOAD_INTRINSICS: ta.Mapping[str, MType] = frozendict({
     'load_i64': MTYPES['i64'],
     'load_u64': MTYPES['u64'],
     'load_i32': MTYPES['i32'],
@@ -53,9 +53,9 @@ _LOAD_INTRINSICS: dict[str, MType] = {
     'load_f64': MTYPES['f64'],
     'load_ptr': MTYPES['ptr'],
     'load_sr': MTYPES['sr'],
-}
+})
 
-_ATOMIC_LOAD_RELAXED_INTRINSICS: dict[str, MType] = {
+_ATOMIC_LOAD_RELAXED_INTRINSICS: ta.Mapping[str, MType] = frozendict({
     'atomic_load_i8_relaxed': MTYPES['i8'],
     'atomic_load_u8_relaxed': MTYPES['u8'],
     'atomic_load_i16_relaxed': MTYPES['i16'],
@@ -64,9 +64,9 @@ _ATOMIC_LOAD_RELAXED_INTRINSICS: dict[str, MType] = {
     'atomic_load_u64_relaxed': MTYPES['u64'],
     'atomic_load_i64_relaxed': MTYPES['i64'],
     'atomic_load_ptr_relaxed': MTYPES['ptr'],
-}
+})
 
-_ATOMIC_STORE_RELAXED_INTRINSICS: dict[str, MType] = {
+_ATOMIC_STORE_RELAXED_INTRINSICS: ta.Mapping[str, MType] = frozendict({
     'atomic_store_i8_relaxed': MTYPES['i8'],
     'atomic_store_u8_relaxed': MTYPES['u8'],
     'atomic_store_i16_relaxed': MTYPES['i16'],
@@ -75,9 +75,9 @@ _ATOMIC_STORE_RELAXED_INTRINSICS: dict[str, MType] = {
     'atomic_store_u64_relaxed': MTYPES['u64'],
     'atomic_store_i64_relaxed': MTYPES['i64'],
     'atomic_store_ptr_relaxed': MTYPES['ptr'],
-}
+})
 
-_STORE_INTRINSICS: dict[str, MType] = {
+_STORE_INTRINSICS: ta.Mapping[str, MType] = frozendict({
     'store_i64': MTYPES['i64'],
     'store_u64': MTYPES['u64'],
     'store_i32': MTYPES['i32'],
@@ -89,7 +89,7 @@ _STORE_INTRINSICS: dict[str, MType] = {
     'store_f64': MTYPES['f64'],
     'store_ptr': MTYPES['ptr'],
     'store_sr': MTYPES['sr'],
-}
+})
 
 _I64 = MTYPES['i64']
 _U64 = MTYPES['u64']

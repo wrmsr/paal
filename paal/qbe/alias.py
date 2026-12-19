@@ -223,7 +223,14 @@ def _noresult(i: Ins, fn: Fn) -> None:
 # provenance); and the bytes a store writes (0: not a store).
 _ESC0: ta.Sequence[bool] = tuple(not is_load(op) and op != O.blit0 for op in range(NOP))
 _ESC1: ta.Sequence[bool] = tuple(not is_store(op) and op not in (O.argc, O.blit0) for op in range(NOP))
-_STORE_SIZES: ta.Mapping[int, int] = {O.storeb: 1, O.storeh: 2, O.storew: 4, O.stores: 4, O.storel: 8, O.stored: 8}
+_STORE_SIZES: ta.Mapping[int, int] = frozendict({
+    O.storeb: 1,
+    O.storeh: 2,
+    O.storew: 4,
+    O.stores: 4,
+    O.storel: 8,
+    O.stored: 8,
+})
 STORESZ: ta.Sequence[int] = tuple(_STORE_SIZES.get(op, 0) for op in range(NOP))
 
 _OALLOC4 = int(O.alloc4)

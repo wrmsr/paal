@@ -13,7 +13,7 @@ from ...json import json_dumps_compact
 
 
 class JsonLoggingFormatter(logging.Formatter):
-    KEYS: ta.Mapping[str, bool] = {
+    KEYS: ta.Mapping[str, bool] = frozendict({
         'name': False,
         'msg': False,
         'args': False,
@@ -34,7 +34,7 @@ class JsonLoggingFormatter(logging.Formatter):
         'threadName': False,
         'processName': False,
         'process': False,
-    }
+    })
 
     def __init__(
             self,

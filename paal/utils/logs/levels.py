@@ -13,9 +13,9 @@ LogLevel = int  # ta.TypeAlias
 class NamedLogLevel(int):
     # logging.getLevelNamesMapping (or, as that is unavailable <3.11, logging._nameToLevel) includes the deprecated
     # aliases.
-    _NAMES_BY_INT: ta.ClassVar[ta.Mapping[LogLevel, str]] = dict(sorted(logging._levelToName.items(), key=lambda t: -t[0]))  # noqa
+    _NAMES_BY_INT: ta.ClassVar[ta.Mapping[LogLevel, str]] = frozendict(sorted(logging._levelToName.items(), key=lambda t: -t[0]))  # noqa
 
-    _INTS_BY_NAME: ta.ClassVar[ta.Mapping[str, LogLevel]] = {v: k for k, v in _NAMES_BY_INT.items()}
+    _INTS_BY_NAME: ta.ClassVar[ta.Mapping[str, LogLevel]] = frozendict({v: k for k, v in _NAMES_BY_INT.items()})
 
     _NAME_INT_PAIRS: ta.ClassVar[ta.Sequence[ta.Tuple[str, LogLevel]]] = list(_INTS_BY_NAME.items())
 

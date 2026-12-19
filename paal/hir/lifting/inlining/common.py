@@ -70,19 +70,19 @@ class InliningConfig:
 DEFAULT_INLINING_CONFIG = InliningConfig()
 
 
-ITER_LOOP_KINDS: ta.Mapping[type, str] = {
+ITER_LOOP_KINDS: ta.Mapping[type, str] = frozendict({
     type(iter([])): 'list',
     type(iter(())): 'tuple',
     type(iter(range(0))): 'range',
     types.GeneratorType: 'generator',
-}
+})
 
-ITER_ELEM_TYPES: ta.Mapping[type, type] = {
+ITER_ELEM_TYPES: ta.Mapping[type, type] = frozendict({
     type(iter(range(0))): int,
     type(iter(b'')): int,
     type(iter(bytearray())): int,
     type(iter('')): str,
-}
+})
 
 COMPACT_LIMIT = 1 << 59
 
@@ -315,11 +315,11 @@ LOCAL_WRITERS = SLOT_WRITERS | frozenset({
     'DELETE_DEREF',
 })
 
-STORES: ta.Mapping[str, ta.Callable[[int], int]] = {
+STORES: ta.Mapping[str, ta.Callable[[int], int]] = frozendict({
     'STORE_FAST': lambda arg: arg,
     'STORE_FAST_LOAD_FAST': lambda arg: arg >> 4,
     'STORE_FAST_STORE_FAST': lambda arg: arg >> 4,
-}
+})
 
 SPECULATED = frozenset({
     'LOAD_ATTR',

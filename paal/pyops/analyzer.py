@@ -830,12 +830,12 @@ def find_escaping_api_calls(instr: parser.CodeDef) -> dict[SimpleStmt, EscapingC
     return result
 
 
-EXITS = {
+EXITS = frozenset({
     'DISPATCH',
     'Py_UNREACHABLE',
     'DISPATCH_INLINED',
     'DISPATCH_GOTO',
-}
+})
 
 
 def always_exits(op: parser.CodeDef) -> bool:

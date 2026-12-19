@@ -566,11 +566,11 @@ class CallPlans(ta.NamedTuple):
     # the CALLs whose callable stayed an instance of one type whose `__call__` - found on the type, as the
     # interpreter finds a special method - is a plain function (paal.sites.calls.plan_dunder_calls): the type, its
     # version, the function
-    dunder: ta.Mapping[int, tuple[type, int, types.FunctionType]] = {}
+    dunder: ta.Mapping[int, tuple[type, int, types.FunctionType]] = frozendict()
     # the CALLs whose callable stayed one NamedTuple class, called with exactly its fields
     # (paal.sites.records.plan_record_ctors): the plan, and the address of the cell the runtime's check of the
     # class's `__new__` goes through
-    records: ta.Mapping[int, tuple[RecordCtor, int]] = {}
+    records: ta.Mapping[int, tuple[RecordCtor, int]] = frozendict()
 
 
 NO_CALL_PLANS = CallPlans(EMPTY_DICT, EMPTY_DICT, EMPTY_DICT, EMPTY_DICT, EMPTY_DICT)

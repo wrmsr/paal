@@ -38,14 +38,14 @@ from .common import steal_ref
 ##
 
 
-_MIR_INT_CMPS: dict[str, str] = {
+_MIR_INT_CMPS: frozendict[str, str] = frozendict({
     'lt': 'csltl',
     'le': 'cslel',
     'eq': 'ceql',
     'ne': 'cnel',
     'gt': 'csgtl',
     'ge': 'csgel',
-}
+})
 
 # CO_GENERATOR | CO_COROUTINE | CO_ITERABLE_COROUTINE | CO_ASYNC_GENERATOR: heap frames need owned cell refs.
 _CO_HEAP_FRAME = 0x20 | 0x80 | 0x100 | 0x200

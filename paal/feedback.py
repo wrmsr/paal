@@ -83,7 +83,7 @@ def _cfunction_def(fn: ta.Any) -> int:
 
 # The builtin functions a CALL site's feedback resolves (docs/50): a recorded method-definition address is compared with
 # these - never dereferenced. Each is static for the life of the process.
-KNOWN_BUILTINS: ta.Mapping[int, ta.Any] = {
+KNOWN_BUILTINS: ta.Mapping[int, ta.Any] = frozendict({
     _cfunction_def(builtins.isinstance): builtins.isinstance,
     _cfunction_def(builtins.len): builtins.len,
-}
+})

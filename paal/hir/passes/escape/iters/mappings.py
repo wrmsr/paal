@@ -29,14 +29,14 @@ from .common import scan_iter_uses
 ##
 
 
-_DICT_VIEW_MODES: dict[object, tuple[int, type, bool]] = {
+_DICT_VIEW_MODES: ta.Mapping[object, tuple[int, type, bool]] = frozendict({
     dict.keys: (0, type({}.keys()), False),
     dict.values: (1, type({}.values()), False),
     dict.items: (2, type({}.items()), False),
     frozendict.keys: (0, type({}.keys()), True),
     frozendict.values: (1, type({}.values()), True),
     frozendict.items: (2, type({}.items()), True),
-}
+})
 
 
 def virtualize_dict_iters(graph: Graph, order: list[Block]) -> bool:

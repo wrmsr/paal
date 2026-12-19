@@ -165,18 +165,18 @@ LOGICAL_OPS: ta.AbstractSet[int] = frozenset([
 
 # jnz and its kin (ops.J), which arm64 selection leaves where a branch tests a register itself: the branch taken to s1
 # when the test holds, the one taken to s2 when it does not, and the class the register is tested in
-JZERO: ta.Mapping[int, tuple[tuple[str, str], int]] = {
+JZERO: ta.Mapping[int, tuple[tuple[str, str], int]] = frozendict({
     J.jnz: (('cbnz', 'cbz'), KW),
     J.jz: (('cbz', 'cbnz'), KW),
     J.jnzl: (('cbnz', 'cbz'), KL),
     J.jzl: (('cbz', 'cbnz'), KL),
-}
+})
 
 # bit-test branches: (tbz/tbnz mnemonics, fallback b.cc conditions when target exceeds +-32 KB range)
-JTBIT: ta.Mapping[int, tuple[tuple[str, str], tuple[str, str]]] = {
+JTBIT: ta.Mapping[int, tuple[tuple[str, str], tuple[str, str]]] = frozendict({
     J.jtbz: (('tbz', 'tbnz'), ('eq', 'ne')),
     J.jtbnz: (('tbnz', 'tbz'), ('ne', 'eq')),
-}
+})
 
 _KI = -1  # matches Kw and Kl
 _KA = -2  # matches all classes
@@ -272,18 +272,18 @@ def _omap_format(op: int, cls: int) -> str | None:
 
 
 # that search's answer for every op in the table and each of the four classes
-_OMAP_FORMATS: ta.Mapping[tuple[int, int], str] = {
+_OMAP_FORMATS: ta.Mapping[tuple[int, int], str] = frozendict({
     (int(op), cls): fmt
     for op in sorted({o for o, _, _ in _OMAP if o != NOP})
     for cls in (KW, KL, KS, KD)
     if (fmt := _omap_format(op, cls)) is not None
-}
+})
 
-_UNSCALED_FORMATS: ta.Mapping[tuple[int, int], str] = {
+_UNSCALED_FORMATS: ta.Mapping[tuple[int, int], str] = frozendict({
     (op, cls): (fmt.replace('ldr', 'ldur', 1) if is_load(op) else fmt.replace('str', 'stur', 1))
     for (op, cls), fmt in _OMAP_FORMATS.items()
     if is_load(op) or is_store(op)
-}
+})
 
 _V31 = 0x1FFFFFFF  # local name for V31
 
@@ -327,7 +327,7 @@ def _rname(r: int, k: int) -> str:
     return die('invalid register')
 
 
-_CTOA: ta.Mapping[int, tuple[str, str]] = {c: (s, n) for c, s, n in _CMP}
+_CTOA: ta.Mapping[int, tuple[str, str]] = frozendict({c: (s, n) for c, s, n in _CMP})
 
 
 class _Arm64Emitfn:

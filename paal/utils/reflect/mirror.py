@@ -590,10 +590,10 @@ class _TypeReflector:
 
     #
 
-    _CAN_REFLECT_OBJECT_IDS: ta.Final[ta.Mapping[int, ta.Any]] = {
+    _CAN_REFLECT_OBJECT_IDS: ta.Final[ta.Mapping[int, ta.Any]] = frozendict({
         id(obj): obj
         for obj in (ta.Any, ta.Never, ta.NoReturn)
-    }
+    })
 
     _CAN_REFLECT_OBJECT_TYPES: ta.Final[tuple[type, ...]] = (
         ta.TypeAliasType,

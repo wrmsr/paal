@@ -111,7 +111,7 @@ _ERROR_EXITS = frozenset({
 })
 
 # _PyStackRef_* wrappers that map to a single-input intrinsic producing a value.
-_STACKREF_VALUE_OPS: dict[str, type[Intrinsic]] = {
+_STACKREF_VALUE_OPS: frozendict[str, type[Intrinsic]] = frozendict({
     'PyStackRef_DUP': Dup,
     'PyStackRef_Borrow': Borrow,
     'PyStackRef_FromPyObjectBorrow': Borrow,
@@ -120,7 +120,7 @@ _STACKREF_VALUE_OPS: dict[str, type[Intrinsic]] = {
     'PyStackRef_MakeHeapSafe': AsObjectSteal,   # owning hand-off, same as steal for our purposes
     'PyStackRef_FromPyObjectNew': New,
     'PyStackRef_FromPyObjectSteal': Steal,
-}
+})
 
 
 @dc.dataclass(slots=True)

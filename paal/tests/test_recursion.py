@@ -114,7 +114,7 @@ _RUNAWAY_SCRIPT = textwrap.dedent(
     """,
 )
 
-_RUNAWAY_EXITS = {
+_RUNAWAY_EXITS = frozendict({
     2: 'dive never compiled',
     3: 'runaway recursion returned',
     4: 'wrong RecursionError message',
@@ -123,7 +123,7 @@ _RUNAWAY_EXITS = {
     7: 'runaway recursion returned under a huge limit',
     8: 'expected the machine-stack RecursionError under a huge limit',
     9: 'legal recursion failed after the stack-overflow runaways',
-}
+})
 
 
 def test_runaway_jitted_recursion_raises() -> None:

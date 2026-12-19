@@ -31,7 +31,7 @@ def _pick_typecode(candidates: tuple[str, ...], size: int) -> str:
     raise RuntimeError(f'no array.array typecode of size {size} in {candidates!r}')
 
 
-ARRAY_TYPECODES: ta.Mapping[str, str] = {
+ARRAY_TYPECODES: ta.Mapping[str, str] = frozendict({
     'bool': 'B',
     'i8': 'b',
     'u8': 'B',
@@ -43,7 +43,7 @@ ARRAY_TYPECODES: ta.Mapping[str, str] = {
     'u64': _pick_typecode(('Q', 'L'), 8),
     'f32': 'f',
     'f64': 'd',
-}
+})
 
 
 ##
@@ -179,7 +179,7 @@ SOA_BASE_GLOBAL = register_fn_global('Soa', Soa)
 SOA_REPLACE_GLOBAL = register_fn_global('soa_replace', replace)
 SOA_DEEPCOPY_GLOBAL = register_fn_global('soa_deepcopy_view', _deepcopy_view)
 
-SOA_EMPTY_ARRAY_GLOBALS: ta.Mapping[str, GlobalRef] = {
+SOA_EMPTY_ARRAY_GLOBALS: ta.Mapping[str, GlobalRef] = frozendict({
     tc: register_fn_global(f'soa_empty_array_{tc}', array.array(tc))
     for tc in sorted(set(ARRAY_TYPECODES.values()))
-}
+})

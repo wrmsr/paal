@@ -102,10 +102,10 @@ def _arm64_decode_at(data: bytes, pos: int) -> tuple[ta.Any, int]:
     return decode_arm64_instruction(data[pos:pos + 4]), 4
 
 
-_ARCHES: ta.Mapping[Arch, _ArchDisasm] = {
+_ARCHES: ta.Mapping[Arch, _ArchDisasm] = frozendict({
     Arch.AMD64: _ArchDisasm(_amd64_decode_at, format_amd64_instruction, 1, _amd64_branch_target),
     Arch.ARM64: _ArchDisasm(_arm64_decode_at, format_arm64_instruction, 4, _arm64_branch_target),
-}
+})
 
 
 def disassemble(

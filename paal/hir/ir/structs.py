@@ -18,7 +18,7 @@ _MAX_STRUCT_SIZE: int = 64
 
 _WHITESPACE: frozenset[str] = frozenset(' \t\n\r\v\f')
 
-_STD_SPECS: ta.Mapping[str, tuple[str, int]] = {
+_STD_SPECS: ta.Mapping[str, tuple[str, int]] = frozendict({
     'b': ('i8', 1),
     'B': ('u8', 1),
     '?': ('bool', 1),
@@ -32,12 +32,12 @@ _STD_SPECS: ta.Mapping[str, tuple[str, int]] = {
     'Q': ('u64', 8),
     'f': ('f32', 4),
     'd': ('f64', 8),
-}
+})
 
 _LONG_SIZE: int = struct.calcsize('@l')
 _SSIZE_SIZE: int = struct.calcsize('@n')
 
-_NATIVE_SPECS: ta.Mapping[str, tuple[str, int]] = {
+_NATIVE_SPECS: ta.Mapping[str, tuple[str, int]] = frozendict({
     'b': ('i8', 1),
     'B': ('u8', 1),
     '?': ('bool', 1),
@@ -53,7 +53,7 @@ _NATIVE_SPECS: ta.Mapping[str, tuple[str, int]] = {
     'Q': ('u64', 8),
     'f': ('f32', 4),
     'd': ('f64', 8),
-}
+})
 
 
 class StructField(ta.NamedTuple):

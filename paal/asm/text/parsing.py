@@ -39,10 +39,10 @@ from .lexing import split_head
 ##
 
 
-_BACKENDS: ta.Mapping[Arch, ta.Callable[[], TextBackend]] = {
+_BACKENDS: ta.Mapping[Arch, ta.Callable[[], TextBackend]] = frozendict({
     Arch.AMD64: Amd64TextBackend,
     Arch.ARM64: Arm64TextBackend,
-}
+})
 
 
 def _section_kind(name: str) -> SectionKind | None:
