@@ -15,11 +15,13 @@ from ..api.values import Value
 from .api import DEFAULT_POLYMORPHIC_TYPE_TAGGING
 from .api import DisjointPolymorphism
 from .api import FieldTypeTagging
+from .api import LazySubtype
 from .api import Polymorphism
 from .api import PolymorphismSubtypeError
 from .api import SubtypeInfos
 from .api import TypeTagging
 from .api import WrapperTypeTagging
+from .api import cls_fqcn
 from .matching import get_disjoint_polymorphism_subtypes
 from .matching import get_polymorphism_subtypes
 from .resolving import resolve_polymorphism
@@ -37,10 +39,16 @@ class PolymorphismMarshaler(Marshaler, Abstract):
 
 
 class _BasePolymorphismMarshaler(PolymorphismMarshaler, Abstract):
-    def __init__(self, m: ta.Mapping[type, tuple[str, Marshaler]]) -> None:
+    def __init__(
+            self,
+            m: ta.Mapping[type, tuple[str, Marshaler]],
+            *,
+            lz: ta.Mapping[str, tuple[str, LazySubtype]] | None = None,
+    ) -> None:
         super().__init__()
 
         self._m = m
+        self._lz: ta.Mapping[str, tuple[str, LazySubtype]] = lz or {}
 
     def get_marshaler_map(self) -> ta.Mapping[type, tuple[str, Marshaler]]:
         return self._m
@@ -50,8 +58,22 @@ class _BasePolymorphismMarshaler(PolymorphismMarshaler, Abstract):
         try:
             tag, m = self._m[ot]
         except KeyError:
-            raise PolymorphismSubtypeError(ot) from None
-        return (tag, m.marshal(ctx, o))
+            pass
+        else:
+            return (tag, m.marshal(ctx, o))
+
+        if (
+                self._lz and
+                (of := cls_fqcn(ot)) is not None and
+                (lt := self._lz.get(of)) is not None
+        ):
+            tag, ls = lt
+            ty = ls.resolve()
+            if ty is ot:
+                m = ctx.runtime.make_marshaler(MarshalFactoryContext(runtime=ctx.runtime), ty)
+                return (tag, m.marshal(ctx, o))
+
+        raise PolymorphismSubtypeError(ot)
 
 
 @ta.final
@@ -63,8 +85,14 @@ class WrapperPolymorphismMarshaler(_BasePolymorphismMarshaler):
 
 @ta.final
 class FieldPolymorphismMarshaler(_BasePolymorphismMarshaler):
-    def __init__(self, m: ta.Mapping[type, tuple[str, Marshaler]], tf: str) -> None:
-        super().__init__(m)
+    def __init__(
+            self,
+            m: ta.Mapping[type, tuple[str, Marshaler]],
+            tf: str,
+            *,
+            lz: ta.Mapping[str, tuple[str, LazySubtype]] | None = None,
+    ) -> None:
+        super().__init__(m, lz=lz)
 
         self._tag_field = tf
 
@@ -83,14 +111,18 @@ def make_polymorphism_marshaler(
         ctx: MarshalFactoryContext,
 ) -> Marshaler:
     check.not_empty(subtypes)
-    m: dict[type, tuple[str, Marshaler]] = {
-        i.ty: (i.tag, ctx.make_marshaler(i.ty))
-        for i in subtypes
-    }
+    m: dict[type, tuple[str, Marshaler]] = {}
+    lz: dict[str, tuple[str, LazySubtype]] = {}
+    for i in subtypes:
+        if (c := i.cls) is not None:
+            m[c] = (i.tag, ctx.make_marshaler(c))
+        else:
+            ls = check.isinstance(i.ty, LazySubtype)
+            lz[ls.fqcn] = (i.tag, ls)
     if isinstance(tt, WrapperTypeTagging):
-        return WrapperPolymorphismMarshaler(m)
+        return WrapperPolymorphismMarshaler(m, lz=lz)
     if isinstance(tt, FieldTypeTagging):
-        return FieldPolymorphismMarshaler(m, tt.field)
+        return FieldPolymorphismMarshaler(m, tt.field, lz=lz)
     raise TypeError(tt)
 
 

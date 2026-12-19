@@ -1,9 +1,11 @@
+import threading
 import typing as ta
 
 from ... import check
 from ... import dataclasses as dc
 from ...abstract import Abstract
 from ...abstract import is_abstract
+from ...objects import Identity
 from ...objects import deep_subclasses
 from ..api.configs import Config
 from ..api.errors import MarshalError
@@ -125,22 +127,77 @@ def as_suffix_stripping(
 ##
 
 
+def cls_fqcn(cls: type) -> str | None:
+    """Return `'module.qualname'` for a globally reachable class, or `None` for local classes."""
+
+    if '<locals>' in cls.__qualname__:
+        return None
+    return f'{cls.__module__}.{cls.__qualname__}'
+
+
+@ta.final
+@dc.dataclass(frozen=True, slots=True)
+class LazySubtype:
+    """
+    Not-yet-imported subtype: statically known `fqcn` plus lazy resolver thunk.
+
+    Thread-safe cached resolution is deferred all the way to first use of its wire tag or instance.
+    """
+
+    fqcn: str
+    resolver: ta.Callable[[], type] = dc.field(compare=False, repr=False)
+
+    _lock: threading.Lock = dc.field(default_factory=threading.Lock, init=False, repr=False, compare=False)
+    _resolved: type | None = dc.field(default=None, init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        check.non_empty_str(self.fqcn)
+
+    def resolve(self) -> type:
+        if (ty := self._resolved) is not None:
+            return ty
+        with self._lock:
+            if (ty := self._resolved) is not None:
+                return ty
+            ty = check.isinstance(self.resolver(), type)
+            check.state(not is_abstract(ty))
+            object.__setattr__(self, '_resolved', ty)
+            return ty
+
+
 @ta.final
 @dc.dataclass(frozen=True, slots=True)
 class SubtypeInfo:
-    """One concrete participant in a polymorphism bound to its wire tag."""
+    """One participant in a polymorphism (loaded or lazily declared) bound to its wire tag."""
 
-    ty: type
+    ty: type | LazySubtype
     tag: str
     alts: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
-        check.isinstance(self.ty, type)
-        check.state(not is_abstract(self.ty))
+        if isinstance(self.ty, type):
+            check.state(not is_abstract(self.ty))
+        else:
+            check.isinstance(self.ty, LazySubtype)
         check.non_empty_str(self.tag)
         alts: ta.Any = self.alts
         if not isinstance(alts, frozenset):
             object.__setattr__(self, 'alts', frozenset(check.not_isinstance(alts, str)))
+
+    @property
+    def cls(self) -> type | None:
+        return self.ty if isinstance(self.ty, type) else None
+
+    @property
+    def fqcn(self) -> str | None:
+        if isinstance(self.ty, LazySubtype):
+            return self.ty.fqcn
+        return cls_fqcn(self.ty)
+
+    def resolve(self) -> type:
+        if isinstance(self.ty, type):
+            return self.ty
+        return self.ty.resolve()
 
 
 @ta.final
@@ -151,23 +208,37 @@ class SubtypeInfos:
     lst: tuple[SubtypeInfo, ...]
 
     _by_ty: ta.Mapping[type, SubtypeInfo] = dc.field(init=False, repr=False, compare=False)
+    _lazy_by_fqcn: ta.Mapping[str, SubtypeInfo] = dc.field(init=False, repr=False, compare=False)
     _by_tag: ta.Mapping[str, SubtypeInfo] = dc.field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         lst = tuple(self.lst)
         object.__setattr__(self, 'lst', lst)
         by_ty: dict[type, SubtypeInfo] = {}
+        concrete_fqcns: set[str] = set()
+        lazy_by_fqcn: dict[str, SubtypeInfo] = {}
         by_tag: dict[str, SubtypeInfo] = {}
         for i in lst:
             check.isinstance(i, SubtypeInfo)
-            if i.ty in by_ty:
-                raise PolymorphismSubtypeError(f'Duplicate subtype: {i.ty!r}')
-            by_ty[i.ty] = i
+            if (c := i.cls) is not None:
+                if c in by_ty:
+                    raise PolymorphismSubtypeError(f'Duplicate subtype: {c!r}')
+                by_ty[c] = i
+                if (f := i.fqcn) is not None:
+                    concrete_fqcns.add(f)
             for t in (i.tag, *i.alts):
                 if t in by_tag:
                     raise PolymorphismSubtypeError(f'Duplicate subtype tag {t!r}: {by_tag[t].ty!r}, {i.ty!r}')
                 by_tag[t] = i
+        for i in lst:
+            if i.cls is not None:
+                continue
+            f = check.not_none(i.fqcn)
+            if f in lazy_by_fqcn or f in concrete_fqcns:
+                raise PolymorphismSubtypeError(f'Duplicate subtype fqcn: {f!r}')
+            lazy_by_fqcn[f] = i
         object.__setattr__(self, '_by_ty', by_ty)
+        object.__setattr__(self, '_lazy_by_fqcn', lazy_by_fqcn)
         object.__setattr__(self, '_by_tag', by_tag)
 
     def __iter__(self) -> ta.Iterator[SubtypeInfo]:
@@ -181,7 +252,15 @@ class SubtypeInfos:
 
     @property
     def by_ty(self) -> ta.Mapping[type, SubtypeInfo]:
+        """Concrete entries only; lazy entries are indexed in `lazy_by_fqcn`."""
+
         return self._by_ty
+
+    @property
+    def lazy_by_fqcn(self) -> ta.Mapping[str, SubtypeInfo]:
+        """Lazy entries indexed by fqcn."""
+
+        return self._lazy_by_fqcn
 
     @property
     def by_tag(self) -> ta.Mapping[str, SubtypeInfo]:
@@ -191,7 +270,7 @@ class SubtypeInfos:
 @ta.final
 @dc.dataclass(frozen=True, slots=True)
 class Polymorphism:
-    """Resolved root and its tagged concrete subtypes."""
+    """Resolved root and its tagged subtypes (concrete and/or lazy)."""
 
     root: ta.Any
     subtypes: SubtypeInfos
@@ -200,7 +279,8 @@ class Polymorphism:
         check.isinstance(self.subtypes, SubtypeInfos)
         if isinstance(ty := self.root, type):
             for i in self.subtypes:
-                check.issubclass(i.ty, ty)
+                if i.cls is not None:
+                    check.issubclass(i.cls, ty)
 
 
 @ta.final
@@ -220,13 +300,18 @@ class DisjointPolymorphism:
             raise PolymorphismSubtypeError(f'Duplicate roots: {[p.root for p in ps]!r}')
 
     def merge_subtypes(self) -> SubtypeInfos:
-        merged: dict[type, SubtypeInfo] = {}
+        merged: dict[str | Identity[ta.Any], SubtypeInfo] = {}
         for p in self.polymorphisms:
             for i in p.subtypes:
-                if (x := merged.get(i.ty)) is None:
-                    merged[i.ty] = i
+                k: str | Identity[ta.Any] = i.fqcn if i.fqcn is not None else Identity(i.ty)
+                if (x := merged.get(k)) is None:
+                    merged[k] = i
+                elif x.cls is not None and i.cls is not None and x.cls is not i.cls:
+                    raise PolymorphismSubtypeError(f'Distinct subtype classes sharing fqcn {k!r}: {x.cls!r}, {i.cls!r}')
                 elif (x.tag, x.alts) != (i.tag, i.alts):
                     raise PolymorphismSubtypeError(f'Conflicting subtype merger for {i.ty!r}: {x!r}, {i!r}')
+                elif x.cls is None and i.cls is not None:
+                    merged[k] = i
         return SubtypeInfos(tuple(merged.values()))
 
 
@@ -260,8 +345,18 @@ def make_suffix_stripper(
     return _strip_suffixes(suffix_stripping, parent_name, child_names).__getitem__
 
 
+def _is_replaced_slots_dataclass(cls: type) -> bool:
+    """
+    True for an uncollected pre-slotted ghost class left in `Base.__subclasses__()` when `@dataclass(slots=True)`
+    recreates the class with `__slots__`.
+    """
+
+    dp = cls.__dict__.get('__dataclass_params__')
+    return dp is not None and bool(getattr(dp, 'slots', False)) and '__slots__' not in cls.__dict__
+
+
 def concrete_deep_subclasses(cls: type[ta.Any]) -> list[type]:
-    return [c for c in deep_subclasses(cls) if not is_abstract(c)]
+    return [c for c in deep_subclasses(cls) if not is_abstract(c) and not _is_replaced_slots_dataclass(c)]
 
 
 def polymorphism_from_subtypes(
@@ -344,11 +439,25 @@ class ConfigsSubtypeSource(SubtypeSource):
     pass
 
 
-type SimpleSubtypeSource = ta.Literal['subclasses', 'configs']
+@ta.final
+@dc.dataclass(frozen=True, slots=True)
+class ManifestsSubtypeSource(SubtypeSource):
+    """
+    Collects `SubtypeManifest` entries whose resolved base path names the root.
+
+    Entries stay lazy (`LazySubtype`) all the way into handler dispatch so subtype modules are never imported until
+    their wire tag or instance is actually encountered.
+    """
+
+    loader: ta.Any = None
+
+
+type SimpleSubtypeSource = ta.Literal['subclasses', 'configs', 'manifests']
 
 _SIMPLE_SUBTYPE_SOURCE_MAP: ta.Final[ta.Mapping[SimpleSubtypeSource, SubtypeSource]] = {
     'subclasses': SubclassesSubtypeSource(),
     'configs': ConfigsSubtypeSource(),
+    'manifests': ManifestsSubtypeSource(),
 }
 
 

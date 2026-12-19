@@ -28,16 +28,27 @@ DEFAULT_STYLES: tuple[MagicStyle, ...] = (
 )
 
 
+DEFAULT_EXTRA_ROOT_FILES: tuple[str, ...] = (
+    '.manifests.json',
+)
+
+
 def find_generated_files(
         src_roots: ta.Sequence[str],
         *,
         styles: ta.Sequence[MagicStyle] = DEFAULT_STYLES,
         key: str = GENERATED_KEY,
+        extra_root_files: ta.Sequence[str] = DEFAULT_EXTRA_ROOT_FILES,
 ) -> list[str]:
     gen_files: set[str] = set()
     for style in styles:
         for fp in find_magic_files(style, src_roots, keys=[key]):
             gen_files.add(fp.replace(os.sep, '/'))
+    for root in src_roots:
+        for extra in extra_root_files:
+            ep = os.path.normpath(os.path.join(root, extra))
+            if os.path.isfile(ep):
+                gen_files.add(ep.replace(os.sep, '/'))
     return sorted(gen_files)
 
 

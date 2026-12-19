@@ -78,6 +78,8 @@ namespaces = false
 
     'autoload.start',
 
+    '.manifests.json',
+
     'viz/viz.html',
     'viz/viz.css',
     'viz/viz.mjs',

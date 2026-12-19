@@ -1,5 +1,6 @@
 #### begin @paal-generated ####
 
+paal/.manifests.json linguist-generated
 paal/asm/_dataclasses.py linguist-generated
 paal/asm/amd64/_dataclasses.py linguist-generated
 paal/asm/arm64/_dataclasses.py linguist-generated

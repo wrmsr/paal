@@ -15,6 +15,7 @@ from ..api.values import Value
 from .api import DEFAULT_POLYMORPHIC_TYPE_TAGGING
 from .api import DisjointPolymorphism
 from .api import FieldTypeTagging
+from .api import LazySubtype
 from .api import Polymorphism
 from .api import PolymorphismTagError
 from .api import SubtypeInfos
@@ -78,6 +79,19 @@ class FieldPolymorphismUnmarshaler(_BasePolymorphismUnmarshaler):
         return self._do_unmarshal(ctx, tag, ma)
 
 
+@ta.final
+@dc.dataclass(frozen=True, slots=True)
+class _LazySubtypeUnmarshaler(Unmarshaler):
+    """Stands in for a lazily-declared subtype: first wire-tag hit imports only that subtype's class."""
+
+    lz: LazySubtype
+
+    def unmarshal(self, ctx: UnmarshalContext, v: Value) -> ta.Any:
+        ty = self.lz.resolve()
+        u = ctx.runtime.make_unmarshaler(UnmarshalFactoryContext(runtime=ctx.runtime), ty)
+        return u.unmarshal(ctx, v)
+
+
 def make_polymorphism_unmarshaler(
         subtypes: SubtypeInfos,
         tt: TypeTagging,
@@ -86,7 +100,11 @@ def make_polymorphism_unmarshaler(
     check.not_empty(subtypes)
     m: dict[str, Unmarshaler] = {}
     for i in subtypes:
-        u = ctx.make_unmarshaler(i.ty)
+        u: Unmarshaler
+        if (c := i.cls) is not None:
+            u = ctx.make_unmarshaler(c)
+        else:
+            u = _LazySubtypeUnmarshaler(check.isinstance(i.ty, LazySubtype))
         for t in (i.tag, *i.alts):
             m[t] = u
 

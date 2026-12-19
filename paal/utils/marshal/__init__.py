@@ -268,6 +268,8 @@ lazy from .polymorphism.api import (
     DisjointPolymorphism,
     ExplicitSubtypeSource,
     FieldTypeTagging,
+    LazySubtype,
+    ManifestsSubtypeSource,
     Polymorphism,
     PolymorphismSubtypeError,
     PolymorphismSuffixError,
@@ -286,6 +288,10 @@ lazy from .polymorphism.api import (
     polymorphism_from_subclasses,
     polymorphism_from_subtypes,
     set_polymorphic,
+)
+
+lazy from .polymorphism.manifests import (
+    SubtypeManifest,
 )
 
 lazy from .polymorphism.marshal import (

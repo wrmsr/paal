@@ -507,7 +507,8 @@ def test_lazy_imports_stay_lazy() -> None:
         '    n: int = 1\n'
         '    s: str = "hi"\n'
         'assert msh.unmarshal({"n": 2, "s": "ok"}, Cfg) == Cfg(2, "ok")\n'
-        'loaded = [m for m in ("base64", "datetime", "decimal", "fractions", "uuid") if m in sys.modules]\n'
+        'mods = ("base64", "datetime", "decimal", "fractions", "uuid", "paal.utils.manifests")\n'
+        'loaded = [m for m in mods if m in sys.modules]\n'
         'assert not loaded, f"unexpectedly loaded: {loaded}"\n'
     )
     res = subprocess.run([sys.executable, '-c', code], check=False, capture_output=True, text=True)
