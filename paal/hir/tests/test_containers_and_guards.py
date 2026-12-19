@@ -1189,3 +1189,122 @@ def test_tuple_slice_concat_and_splice() -> None:
         assert [x.tag for x in out_f] == [1, 99, 3]
         del ft, out_f
         assert del_count == 4, del_count
+
+
+def test_tuple_splice_refcounts_on_heap_tuples() -> None:
+    """
+    Regression tests for `TupleSplice` fusion `Release` chains on non-immortal heap tuples:
+    - Multiple deferred releases (`(*h.t[:i], v, *h.t[i+1:])`, `(*h1.t[:i], v, *h2.t[i+1:])`, `h1.t[:i] + h2.t[i+1:]`)
+      must each emit their own chained `Release` rather than packing multiple values into one `Release` (which leaks
+      `args[1:]` on every call).
+    - Partial-kill `TupleConcat` (`a[:i] + h.t`, `h.t + a[i:]`, `h1.t[:i] + h2.t`) must drop killed primary `Release`
+      ops instead of stripping them into duplicate `Release`s (which double-free the surviving side).
+    """
+
+    class _Holder:
+        __slots__ = ('t',)
+
+        def __init__(self, t: tuple) -> None:
+            self.t = t
+
+    del_count = 0
+
+    class _Fin:
+        def __init__(self, tag: int) -> None:
+            self.tag = tag
+
+        def __del__(self) -> None:
+            nonlocal del_count
+            del_count += 1
+
+    def splice_same_holder(h: _Holder, i: int, v: int) -> tuple:
+        return (*h.t[:i], v, *h.t[i + 1:])
+
+    def splice_two_holders(h1: _Holder, h2: _Holder, i: int, v: int) -> tuple:
+        return (*h1.t[:i], v, *h2.t[i + 1:])
+
+    def concat_slice_and_field(a: tuple, h: _Holder, i: int) -> tuple:
+        return a[:i] + h.t
+
+    def concat_field_and_slice(h: _Holder, a: tuple, i: int) -> tuple:
+        return h.t + a[i:]
+
+    def concat_two_holder_slices(h1: _Holder, h2: _Holder, i: int) -> tuple:
+        return h1.t[:i] + h2.t[i + 1:]
+
+    def concat_holder_slice_and_field(h1: _Holder, h2: _Holder, i: int) -> tuple:
+        return h1.t[:i] + h2.t
+
+    def make_heap_tuple(base: int) -> tuple[int, ...]:
+        return tuple([base + k for k in range(5)])
+
+    with hir_session(direct_entries=True):
+        t1 = make_heap_tuple(100_000)
+        t2 = make_heap_tuple(200_000)
+        a = make_heap_tuple(300_000)
+        h1 = _Holder(t1)
+        h2 = _Holder(t2)
+        # Keep extra refs so any double-free surfaces as a refcount drop rather than crashing mid-test.
+        keep = [t1, t2, a] * 5
+
+        drive(splice_same_holder, [(h1, 2, 99), (h1, 0, 88)])
+        drive(splice_two_holders, [(h1, h2, 2, 99), (h1, h2, 1, 77)])
+        drive(concat_slice_and_field, [(a, h2, 2), (a, h2, 1)])
+        drive(concat_field_and_slice, [(h1, a, 2), (h1, a, 1)])
+        drive(concat_two_holder_slices, [(h1, h2, 2), (h1, h2, 1)])
+        drive(concat_holder_slice_and_field, [(h1, h2, 2), (h1, h2, 1)])
+
+        for fn in (
+            splice_same_holder,
+            splice_two_holders,
+            concat_slice_and_field,
+            concat_field_and_slice,
+            concat_two_holder_slices,
+            concat_holder_slice_and_field,
+        ):
+            g = graph_of(fn)
+            assert 'TupleSplice' in g, (fn.__name__, g)
+
+        cases: list[tuple[ta.Callable[..., ta.Any], tuple[ta.Any, ...], tuple[int, ...]]] = [
+            (splice_same_holder, (h1, 2, 99), (100_000, 100_001, 99, 100_003, 100_004)),
+            (splice_two_holders, (h1, h2, 2, 99), (100_000, 100_001, 99, 200_003, 200_004)),
+            (concat_slice_and_field, (a, h2, 2), (300_000, 300_001, 200_000, 200_001, 200_002, 200_003, 200_004)),
+            (concat_field_and_slice, (h1, a, 3), (100_000, 100_001, 100_002, 100_003, 100_004, 300_003, 300_004)),
+            (concat_two_holder_slices, (h1, h2, 2), (100_000, 100_001, 200_003, 200_004)),
+            (
+                concat_holder_slice_and_field,
+                (h1, h2, 2),
+                (100_000, 100_001, 200_000, 200_001, 200_002, 200_003, 200_004),
+            ),
+        ]
+        for case_fn, args, expected in cases:
+            rc1_0 = sys.getrefcount(t1)
+            rc2_0 = sys.getrefcount(t2)
+            rca_0 = sys.getrefcount(a)
+            for _ in range(16):
+                assert case_fn(*args) == expected
+            assert sys.getrefcount(t1) == rc1_0, (case_fn.__name__, 't1', sys.getrefcount(t1) - rc1_0)
+            assert sys.getrefcount(t2) == rc2_0, (case_fn.__name__, 't2', sys.getrefcount(t2) - rc2_0)
+            assert sys.getrefcount(a) == rca_0, (case_fn.__name__, 'a', sys.getrefcount(a) - rca_0)
+
+        # Verify dropped heap tuples and their elements are reclaimed immediately (zero leak).
+        del_count = 0
+        ht_fin = _Holder((_Fin(1), _Fin(2), _Fin(3)))
+        res = splice_same_holder(ht_fin, 1, 99)
+        assert len(res) == 3 and res[1] == 99
+        del ht_fin, res
+        assert del_count == 3, del_count
+
+        del keep
+
+    # Also run full check() (forced leaves, side paths, observed, --hir-refs) on both fusion shapes.
+    check(
+        lambda h, i, v: (*h.t[:i], v, *h.t[i + 1:]),
+        [lambda: (_Holder(make_heap_tuple(100_000)), 2, 99)],
+        [lambda: (_Holder(make_heap_tuple(100_000)), (1 << 63) - 1, 99)],
+    )
+    check(
+        lambda h1, h2, i: h1.t[:i] + h2.t,
+        [lambda: (_Holder(make_heap_tuple(100_000)), _Holder(make_heap_tuple(200_000)), 2)],
+        [lambda: (_Holder(make_heap_tuple(100_000)), _Holder(make_heap_tuple(200_000)), (1 << 63) - 1)],
+    )

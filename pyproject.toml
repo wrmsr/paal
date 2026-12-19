@@ -104,6 +104,9 @@ addopts = [
 
     '--durations=5',
     '--durations-min=2',
+
+    '--memory=5',
+    '--memory-min=10',
 ]
 
 testpaths = ['paal']

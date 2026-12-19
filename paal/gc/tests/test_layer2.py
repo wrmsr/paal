@@ -1,5 +1,7 @@
 """End-to-end parity, weakref, PEP 442 finalizer, abandoned-segment, and stress tests for Layer 2 `collect()`."""
 import gc
+import subprocess
+import sys
 import threading
 import time
 import typing as ta
@@ -338,7 +340,7 @@ def test_layer2_real_abandoned_segments_from_exited_threads() -> None:
         gc.enable()
 
 
-def test_layer2_multithreaded_collection_stress() -> None:
+def _run_layer2_multithreaded_collection_stress() -> None:
     """7 mutator threads creating live graphs + cyclic garbage + weakrefs + __del__ while 1 thread collects."""
 
     gc.collect()
@@ -389,6 +391,8 @@ def test_layer2_multithreaded_collection_stress() -> None:
                         _ = weakref.ref(fa, lambda _r: None)
                         del fa, fb
                     k += 1
+                    if (k & 63) == 0:
+                        time.sleep(0.0002)
             except BaseException as exc:  # noqa: BLE001
                 errors.append(exc)
 
@@ -442,3 +446,20 @@ def test_layer2_multithreaded_collection_stress() -> None:
         assert gc.collect() == 0
     finally:
         gc.enable()
+
+
+def test_layer2_multithreaded_collection_stress() -> None:
+    """Run the 8-thread collection stress test in a fresh subprocess to avoid bloating the pytest worker."""
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            '-c',
+            f'import importlib; importlib.import_module({__name__!r})._run_layer2_multithreaded_collection_stress()',
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr

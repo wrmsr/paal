@@ -221,7 +221,7 @@ class _TupleSplicePlan:
     kept_plan: list[tuple[Op, tuple[Value, ...] | None]]
     live_inner_owned: list[Value]
     defer_close: list[Value]
-    defer_release: list[Value]
+    defer_release: list[tuple[Value, bool]]
 
 
 def _commit_tuple_splice(
@@ -254,23 +254,34 @@ def _commit_tuple_splice(
     after_ops: list[Op] = []
     for a in (*extra_closes, *plan.defer_close):
         after_ops.append(ta.cast(Op, graph.add(Close(args=[a]))))
+
+    post_tail_refs = (
+        [a for a in post_rel_op.args if a not in kill_post_targets]
+        if post_rel_op is not None
+        else []
+    )
     if plan.defer_release:
         pr = check.not_none(post_rel_op)
-        after_ops.append(ta.cast(Op, graph.add(Release(
-            args=list(plan.defer_release),
-            at=pr.at,
-            quiet=True,
-            state=check.not_none(pr.state).replaced({old_result: sp}),
-        ))))
+        rel_state = check.not_none(pr.state).replaced({old_result: sp})
+        rel_vals = [v for v, _ in plan.defer_release]
+        for m, (_, is_quiet) in enumerate(plan.defer_release):
+            after_ops.append(ta.cast(Op, graph.add(Release(
+                args=[*rel_vals[m:], *post_tail_refs],
+                at=pr.at,
+                quiet=is_quiet,
+                state=rel_state,
+            ))))
 
     kill_post_idxs: set[int] = set()
     for pk in post_rel_idxs:
         po = b.ops[pk]
-        new_args = [a for a in po.args if a not in kill_post_targets]
-        if new_args:
-            po.args = new_args
-        else:
+        if isinstance(po, Close):
             kill_post_idxs.add(pk)
+        elif isinstance(po, Release):
+            if po.args[0] in kill_post_targets:
+                kill_post_idxs.add(pk)
+            else:
+                po.args = [po.args[0], *(a for a in po.args[1:] if a not in kill_post_targets)]
 
     tail = [o for idx, o in enumerate(b.ops[j_end + 1:], start=j_end + 1) if idx not in kill_post_idxs]
     b.ops[i_start:] = [*kept_ops, sp, *after_ops, *tail]
@@ -341,7 +352,7 @@ def _plan_build_list_splice(
     inner_defs: set[Value] = set()
     live_inner_owned: list[Value] = []
     defer_close: list[Value] = []
-    defer_release: list[Value] = []
+    defer_release: list[tuple[Value, bool]] = []
     kept_plan: list[tuple[Op, tuple[Value, ...] | None]] = []
 
     for k in range(i + 1, j):
@@ -374,24 +385,20 @@ def _plan_build_list_splice(
         if isinstance(o, Close) or (isinstance(o, Release) and not o.observed):
             if any(a not in inner_defs and a not in kill_slices for a in o.args):
                 return None
-            rem_args: list[Value] = []
-            for a in o.args:
-                if a in kill_slices:
-                    continue
-                if a in splice_needed_vals:
-                    if isinstance(o, Close) or a in item_vals:
-                        defer_close.append(a)
-                    else:
-                        defer_release.append(a)
+            primary = o.args[0]
+            if primary in kill_slices:
+                continue
+            if primary in splice_needed_vals:
+                if isinstance(o, Close) or primary in item_vals:
+                    defer_close.append(primary)
                 else:
-                    rem_args.append(a)
-            if rem_args:
-                if not isinstance(o, Close):
-                    return None
-                for a in rem_args:
-                    if a in live_inner_owned:
-                        live_inner_owned.remove(a)
-                kept_plan.append((o, None))
+                    defer_release.append((primary, o.quiet))
+                continue
+            if not isinstance(o, Close):
+                return None
+            if primary in live_inner_owned:
+                live_inner_owned.remove(primary)
+            kept_plan.append((o, None))
             continue
 
         if _is_safe_splice_inner_op(o) and not any(a is bl for a in o.args):
@@ -568,7 +575,7 @@ def _plan_concat_splice(
     inner_defs: set[Value] = set()
     live_inner_owned: list[Value] = []
     defer_close: list[Value] = []
-    defer_release: list[Value] = []
+    defer_release: list[tuple[Value, bool]] = []
     kept_plan: list[tuple[Op, tuple[Value, ...] | None]] = []
 
     # Allow releasing a value defined before `i_first` inside `(i_first, j)` only when it is needed by `parts`
@@ -581,29 +588,32 @@ def _plan_concat_splice(
             continue
 
         if isinstance(o, Close) or (isinstance(o, Release) and not o.observed):
-            rem_args: list[Value] = []
-            for a in o.args:
-                if a in kill_set:
-                    continue
-                if a in splice_needed_vals:
-                    if a not in inner_defs and a not in first_stack_owned:
-                        return None
-                    if isinstance(o, Close) or a in item_vals:
-                        defer_close.append(a)
-                    else:
-                        defer_release.append(a)
-                elif a in inner_defs:
-                    rem_args.append(a)
-                else:
+            if any(
+                a not in kill_set and
+                a not in inner_defs and
+                a not in first_stack_owned
+                for a in o.args
+            ):
+                return None
+            primary = o.args[0]
+            if primary in kill_set:
+                continue
+            if primary in splice_needed_vals:
+                if primary not in inner_defs and primary not in first_stack_owned:
                     return None
-            if rem_args:
+                if isinstance(o, Close) or primary in item_vals:
+                    defer_close.append(primary)
+                else:
+                    defer_release.append((primary, o.quiet))
+                continue
+            if primary in inner_defs:
                 if not isinstance(o, Close):
                     return None
-                for a in rem_args:
-                    if a in live_inner_owned:
-                        live_inner_owned.remove(a)
+                if primary in live_inner_owned:
+                    live_inner_owned.remove(primary)
                 kept_plan.append((o, None))
-            continue
+                continue
+            return None
 
         if _is_safe_splice_inner_op(o) and not any(a in kill_set for a in o.args):
             if o.state is not None:

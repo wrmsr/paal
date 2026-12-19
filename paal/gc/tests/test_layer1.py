@@ -2,6 +2,8 @@
 import ast
 import collections
 import gc
+import subprocess
+import sys
 import threading
 import time
 import types
@@ -321,7 +323,7 @@ def test_layer1_yields_promptly_to_concurrent_stw() -> None:
         gc.enable()
 
 
-def test_layer1_multithreaded_mutation_stress() -> None:
+def _run_layer1_multithreaded_mutation_stress() -> None:
     """7 mutator/STW threads churning live containers while 1 collector thread marks concurrently (8 threads total)."""
 
     gc.collect()
@@ -397,6 +399,8 @@ def test_layer1_multithreaded_mutation_stress() -> None:
                     a.x = b
                     shared_boxes[(k + 17) & 63].x = (a, b)
                     k += 1
+                    if (k & 63) == 0:
+                        time.sleep(0.0002)
             except BaseException as exc:  # noqa: BLE001
                 errors.append(exc)
 
@@ -428,3 +432,20 @@ def test_layer1_multithreaded_mutation_stress() -> None:
     finally:
         gc.enable()
         gc.collect()
+
+
+def test_layer1_multithreaded_mutation_stress() -> None:
+    """Run the 8-thread mutation stress test in a fresh subprocess to avoid bloating the pytest worker."""
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            '-c',
+            f'import importlib; importlib.import_module({__name__!r})._run_layer1_multithreaded_mutation_stress()',
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr

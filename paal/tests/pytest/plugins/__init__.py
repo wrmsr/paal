@@ -6,6 +6,7 @@ from . import (  # noqa
     depskip,
     logging,
     managermarks,
+    memory,
     repeat,
     skips,
     spacing,

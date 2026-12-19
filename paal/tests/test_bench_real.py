@@ -24,6 +24,7 @@ def test_real_program_matches_the_interpreter(name: str) -> None:
     src, arg = REAL_WORKLOADS[name]
     ref, ref_arg = bench._make(src, arg)  # noqa: SLF001
     expected = ref(ref_arg)
+    del ref, ref_arg
     fn, a = bench._make(src, arg)  # noqa: SLF001  (built before the JIT is on: see bench._bench_jit)
     # a threshold that compiles the program's hot code - not every library function it touches once - for as long
     # as the budget allows: the compiler is pure Python, and the whole path is some hundreds of functions
