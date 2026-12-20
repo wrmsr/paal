@@ -291,25 +291,8 @@ def _alloc_instance(e: Emitter, op: AllocInstance) -> MirValue | None:
     b = e.b
     state = check.not_none(op.state)
 
-    if op.args:
-        arena_obj = e.obj(op.args[0])
-        cls_ptr = MirConst(id(op.cls))
-        basicsize = op.cls.__basicsize__
-        if basicsize <= LL['arena_max_obj_size'] and basicsize >= 32 and (basicsize & 7) == 0:
-            obj = check.not_none(b.call(
-                e.helper('ll_arena_alloc_fast'),
-                [(Ty.L, e.tstate), (Ty.L, arena_obj), (Ty.L, cls_ptr), (Ty.L, MirConst(basicsize)), (Ty.L, b.tid)],
-                ty=Ty.L,
-            ))
-        else:
-            obj = check.not_none(b.call(
-                MirConst(LL['arena_alloc_slow_addr']),
-                [(Ty.L, arena_obj), (Ty.L, cls_ptr)],
-                ty=Ty.L,
-            ))
-    else:
-        tp_alloc = b.load(MirConst(id(op.cls) + LL['type_alloc_offset']), ty=Ty.L)
-        obj = check.not_none(b.call(tp_alloc, [(Ty.L, MirConst(id(op.cls))), (Ty.L, MirConst(0))], ty=Ty.L))
+    tp_alloc = b.load(MirConst(id(op.cls) + LL['type_alloc_offset']), ty=Ty.L)
+    obj = check.not_none(b.call(tp_alloc, [(Ty.L, MirConst(id(op.cls))), (Ty.L, MirConst(0))], ty=Ty.L))
 
     ok, err = e.cont(), e.cont(cold=True)
     b.jnz_nonnull(obj, ok, err)

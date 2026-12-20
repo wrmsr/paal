@@ -525,13 +525,13 @@ def test_cached_hash_structs_and_inheritance():
     from .... import _rt
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_options(no_gc=True, arena=True, unboxed='auto', cache_hash=True)
+    @dc.class_options(no_gc=True, unboxed='auto', cache_hash=True)
     class PodCached:
         x: int
         y: int
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_options(no_gc=True, arena=True, cache_hash=True)
+    @dc.class_options(no_gc=True, cache_hash=True)
     class ObjCached:
         name: str
 
@@ -577,7 +577,6 @@ def test_cached_hash_structs_and_inheritance():
             object.__setattr__(self, 'x', x)
 
     assert not _rt.is_pod_struct_type(PodCached)  # pure-Python cached-hash object slot
-    assert _rt.is_arena_struct_type(PodCached)
     assert not gc.is_tracked(PodCached(1, 2))
 
     p = PodCached(10, 20)
@@ -587,12 +586,6 @@ def test_cached_hash_structs_and_inheritance():
     assert getattr(p, CACHED_HASH_ATTR) == h
     assert hash(p) == h
     assert p.__hash__() == h
-
-    with _rt.Arena() as a:
-        pa = a.alloc(PodCached, 10, 20)
-        assert not hasattr(pa, CACHED_HASH_ATTR)
-        assert hash(pa) == h
-        assert getattr(pa, CACHED_HASH_ATTR) == h
 
     o = ObjCached('abc')
     assert not hasattr(o, CACHED_HASH_ATTR)
@@ -695,14 +688,14 @@ def test_cached_hash_structs_and_inheritance():
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True, cache_hash=True)
+@dc.class_options(no_gc=True, unboxed=True, cache_hash=True)
 class _InlineSym:
     type: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     id: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class _InlineFrozenOuter:
     tag: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     sym: _InlineSym = dc.field(default=_InlineSym()) | dc.field_options(inline=True)
@@ -710,7 +703,7 @@ class _InlineFrozenOuter:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class _InlineMutableOuter:
     kind: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     sym: _InlineSym = dc.field(default=_InlineSym()) | dc.field_options(inline=True)
@@ -718,7 +711,7 @@ class _InlineMutableOuter:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class _InlineFrozenNullableOuter:
     tag: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     sym: _InlineSym | None = dc.field(default=None) | dc.field_options(inline=True)
@@ -726,7 +719,7 @@ class _InlineFrozenNullableOuter:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class _InlineMutableNullableOuter:
     kind: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     sym: _InlineSym | None = dc.field(default=None) | dc.field_options(inline=True)
@@ -882,7 +875,6 @@ def test_inline_field_semantics_layout_recursive_inheritance_and_pickle() -> Non
     import pickle  # noqa: PLC0415
 
     from .... import _rt  # noqa: PLC0415
-    from ....arena import Arena  # noqa: PLC0415
     from ..names import inline_slot_name  # noqa: PLC0415
 
     # 1. Physical layout: backing unboxed i32 slots live directly on `_InlineMutableOuter`, no `sym` slot!
@@ -922,14 +914,6 @@ def test_inline_field_semantics_layout_recursive_inheritance_and_pickle() -> Non
         _InlineMutableOuter(1, _SubSym(1, 2, 3))
     with pytest.raises(TypeError, match='expected _InlineSym'):
         m.sym = (1, 2)  # type: ignore[assignment]
-
-    # Arena allocation works transparently.
-    arena = Arena()
-    try:
-        ma = arena.alloc(_InlineMutableOuter, 7, _InlineSym(2, 88), 999)
-        assert ma.kind == 7 and ma.sym == _InlineSym(2, 88) and ma.bits == 999
-    finally:
-        arena.close()
 
     # 2. Frozen container + equality + exact tuple hash match + copy/deepcopy/pickle!
     fo = _InlineFrozenOuter(5, _InlineSym(2, 13), 'lbl')
@@ -1043,7 +1027,6 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
     import weakref  # noqa: PLC0415
 
     from .... import _rt  # noqa: PLC0415
-    from ....arena import Arena  # noqa: PLC0415
     from ..names import inline_present_slot_name  # noqa: PLC0415
     from ..names import inline_slot_name  # noqa: PLC0415
 
@@ -1093,16 +1076,6 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
         _InlineMutableNullableOuter(1, _SubSym(1, 2, 3))
     with pytest.raises(TypeError, match='expected _InlineSym or None'):
         m1.sym = (1, 2)  # type: ignore[assignment]
-
-    # Arena allocation with both None and Some.
-    arena = Arena()
-    try:
-        ma_none = arena.alloc(_InlineMutableNullableOuter, 1, None, 2)
-        ma_some = arena.alloc(_InlineMutableNullableOuter, 1, _InlineSym(3, 4), 2)
-        assert ma_none.sym is None and ma_some.sym == _InlineSym(3, 4)
-        assert ma_none != ma_some
-    finally:
-        arena.close()
 
     # 3. Frozen nullable container: exact hash parity, equality, FrozenInstanceError on present slot, pickle/copy.
     fn_none = _InlineFrozenNullableOuter(5, None, 'lbl')

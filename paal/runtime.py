@@ -570,8 +570,6 @@ class JitRuntime:
                             self._reclaim_and_sweep()
                         except MemoryError:
                             pass
-                    if idle == _SCRATCH_IDLE_RETIRE:
-                        _rt.arena_reclaim()
 
                     if (
                             runner.alive and
@@ -650,7 +648,6 @@ class JitRuntime:
             if stage is not None:
                 set_text_stage(None)
                 stage.close()
-            _rt.arena_reclaim()
             _rt.set_thread_disabled(False)
 
     def _reclaim_and_sweep(self, *, release_reserve: bool = False) -> None:

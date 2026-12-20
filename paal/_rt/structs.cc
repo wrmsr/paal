@@ -5,7 +5,6 @@
 
 #include "structs.hh"
 
-#include "arena.hh"
 #include "registry.hh"
 
 #include "internal/pycore_object.h"  // _Py_DECREF_TYPE
@@ -26,7 +25,6 @@ static const char kStructMetaCapName[] = "paal._rt.struct_meta";
 
 static constexpr uint8_t kMetaNoGc = 1u << 0;
 static constexpr uint8_t kMetaPod = 1u << 1;
-static constexpr uint8_t kMetaArena = 1u << 2;
 
 struct StructMeta {
     uint32_t magic;
@@ -203,12 +201,7 @@ struct_dealloc_slow(PyObject *self)
             struct_clear_slots_slow(self, base);
         }
     }
-    if (arena_in_cage(self)) {
-        asan_poison_obj_payload(self, tp);
-        arena_obj_dealloc_finish(self);
-    } else {
-        tp->tp_free(self);
-    }
+    tp->tp_free(self);
     _Py_DECREF_TYPE(tp);
 }
 
@@ -222,21 +215,11 @@ struct_dealloc_pod(PyObject *self)
                 return;
             }
         }
-        if (arena_in_cage(self)) {
-            asan_poison_obj_payload(self, tp);
-            arena_obj_dealloc_fast(self);
-        } else {
-            PyObject_Free(self);
-        }
+        PyObject_Free(self);
         _Py_DECREF_TYPE(tp);
         return;
     }
-    if (arena_in_cage(self)) {
-        asan_poison_obj_payload(self, tp);
-        arena_obj_dealloc_fast(self);
-    } else {
-        tp->tp_free(self);
-    }
+    tp->tp_free(self);
     _Py_DECREF_TYPE(tp);
 }
 
@@ -268,12 +251,7 @@ struct_dealloc_nogc(PyObject *self)
         } else {
             struct_clear_slots_slow(self, tp);
         }
-        if (arena_in_cage(self)) {
-            asan_poison_obj_payload(self, tp);
-            arena_obj_dealloc_fast(self);
-        } else {
-            PyObject_Free(self);
-        }
+        PyObject_Free(self);
         _Py_DECREF_TYPE(tp);
         return;
     }
@@ -431,41 +409,6 @@ struct_dealloc_pod_addr()
 }
 
 
-destructor
-struct_pod_dealloc_fn()
-{
-    return struct_dealloc_pod;
-}
-
-
-destructor
-struct_nogc_dealloc_fn()
-{
-    return struct_dealloc_nogc;
-}
-
-
-void
-struct_clear_nogc_slots(PyObject *self, PyTypeObject *tp)
-{
-    const auto *meta = static_cast<const StructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
-    if (meta != nullptr) [[likely]] {
-        char *pbase = reinterpret_cast<char *>(self);
-        const uint16_t *offs = meta->obj_offsets;
-        for (uint16_t i = 0, n = meta->n_obj; i < n; ++i) {
-            PyObject **slot = reinterpret_cast<PyObject **>(pbase + offs[i]);
-            PyObject *val = *slot;
-            if (val != nullptr) {
-                *slot = nullptr;
-                Py_DECREF(val);
-            }
-        }
-    } else {
-        struct_clear_slots_slow(self, tp);
-    }
-}
-
-
 static PyObject *
 py_is_pod_struct_type(PyObject *module, PyObject *arg)
 {
@@ -493,46 +436,6 @@ RT_METHOD(
 );
 
 
-bool
-struct_is_arena_type(PyTypeObject *tp)
-{
-    if (tp == nullptr || (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) == 0) {
-        return false;
-    }
-    if (PyType_IS_GC(tp) || tp->tp_itemsize != 0) {
-        return false;
-    }
-    if (tp->tp_new != PyBaseObject_Type.tp_new || tp->tp_alloc != PyType_GenericAlloc) {
-        return false;
-    }
-    if (tp->tp_dealloc != struct_dealloc_pod && tp->tp_dealloc != struct_dealloc_nogc) {
-        return false;
-    }
-    const StructMeta *meta = get_struct_meta(tp);
-    return meta != nullptr && (meta->flags & (kMetaNoGc | kMetaArena)) == (kMetaNoGc | kMetaArena);
-}
-
-
-static PyObject *
-py_is_arena_struct_type(PyObject *module, PyObject *arg)
-{
-    (void)module;
-    if (!PyType_Check(arg)) {
-        Py_RETURN_FALSE;
-    }
-    if (struct_is_arena_type(reinterpret_cast<PyTypeObject *>(arg))) {
-        Py_RETURN_TRUE;
-    }
-    Py_RETURN_FALSE;
-}
-RT_METHOD(
-    is_arena_struct_type,
-    py_is_arena_struct_type,
-    METH_O,
-    PyDoc_STR("True if cls is an arena-enabled non-GC paal struct type.")
-);
-
-
 static PyObject *
 py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
 {
@@ -543,7 +446,6 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
         const_cast<char *>("members"),
         const_cast<char *>("no_gc"),
         const_cast<char *>("weakref"),
-        const_cast<char *>("arena"),
         nullptr,
     };
     const char *name = nullptr;
@@ -552,24 +454,18 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
     PyObject *members_obj = nullptr;
     int no_gc = 0;
     int weakref = 0;
-    int arena = 0;
     if (!PyArg_ParseTupleAndKeywords(
         args,
         kwargs,
-        "sOOO|ppp:make_struct_type",
+        "sOOO|pp:make_struct_type",
         kwlist,
         &name,
         &bases_obj,
         &meta_obj,
         &members_obj,
         &no_gc,
-        &weakref,
-        &arena
+        &weakref
     )) {
-        return nullptr;
-    }
-    if (arena && !no_gc) {
-        PyErr_SetString(PyExc_TypeError, "arena=True requires no_gc=True");
         return nullptr;
     }
 
@@ -731,9 +627,6 @@ py_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
             mflags |= kMetaNoGc;
             if (n_obj == 0 && !has_weakref) {
                 mflags |= kMetaPod;
-            }
-            if (arena) {
-                mflags |= kMetaArena;
             }
         }
         smeta->flags = mflags;

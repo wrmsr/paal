@@ -106,7 +106,6 @@ def make_struct_class(
         is_frozen: bool,
         weakref_slot: bool,
         no_gc: bool = False,  # noqa
-        arena: bool = False,  # noqa
 ) -> type:
     (
         cls_dict,
@@ -132,7 +131,6 @@ def make_struct_class(
         plan.packed_specs,
         no_gc=no_gc,
         weakref=add_weakref,
-        arena=arena,
     )
 
     if module is not None:

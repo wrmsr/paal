@@ -430,18 +430,12 @@ def _emit_bound_guards(
         ctor_ver: int,
         ctor_meta_ver: int,
         ctor_callee: Value | None,
-        ctor_arena: Value | None,
 ) -> bool:
     """Emit all guards BEFORE call_out or AllocInstance so any miss leaves cleanly at `instr`."""
 
     guard_state = lf.frame_state(instr)
     if ctor_cls is not None:
         callee_v = check.not_none(ctor_callee)
-        if ctor_arena is not None and lf.known_type(ctor_arena) is not _rt.Arena:
-            arena_ver = _rt.type_version(_rt.Arena)
-            if not arena_ver:
-                return False
-            lf.guard_type(ctor_arena, _rt.Arena, arena_ver, guard_state)
         lf.emit_at(GuardClassVersion(args=[callee_v], version=ctor_ver, state=guard_state))
         if ctor_meta_ver:
             lf.guard_type(callee_v, type(ctor_cls), ctor_meta_ver, guard_state)
@@ -606,7 +600,6 @@ def call_bound(
         ctor_ver: int = 0,
         ctor_meta_ver: int = 0,
         ctor_callee: Value | None = None,
-        ctor_arena: Value | None = None,
 ) -> bool:
     """
     Compile-time argument binding for an un-spliced plain function (or heap-class `__init__`): guard function
@@ -656,7 +649,6 @@ def call_bound(
         ctor_ver,
         ctor_meta_ver,
         ctor_callee,
-        ctor_arena,
     ):
         return False
 
@@ -679,7 +671,6 @@ def call_bound(
             cls=ctor_cls,
             version=ctor_ver,
             instr=instr,
-            args=[ctor_arena] if ctor_arena is not None else [],
             state=lf.frame_state(instr),
         ))
 
@@ -728,12 +719,8 @@ def _emit_ctor_guards_and_alloc(
         cls: type,
         ver: int,
         meta_ver: int,
-        arena: Value | None,
-        arena_ver: int,
 ) -> Value:
     state = lf.frame_state(instr)
-    if arena is not None and arena_ver:
-        lf.guard_type(arena, _rt.Arena, arena_ver, state)
     lf.emit_at(GuardClassVersion(args=[callee], version=ver, state=state))
     if meta_ver:
         lf.guard_type(callee, type(cls), meta_ver, state)
@@ -742,7 +729,6 @@ def _emit_ctor_guards_and_alloc(
         cls=cls,
         version=ver,
         instr=instr,
-        args=[arena] if arena is not None else [],
         state=state,
     ))
 
@@ -754,14 +740,12 @@ def _call_ctor_zero_arg(
         cls: type,
         ver: int,
         meta_ver: int,
-        arena: Value | None,
-        arena_ver: int,
         window: int,
         *,
         release_operands: bool,
 ) -> bool:
     st = lf.state
-    inst = _emit_ctor_guards_and_alloc(lf, instr, callee, cls, ver, meta_ver, arena, arena_ver)
+    inst = _emit_ctor_guards_and_alloc(lf, instr, callee, cls, ver, meta_ver)
     operands = st.stack[len(st.stack) - window:]
     del st.stack[len(st.stack) - window:]
     st.stack.append(Entry(inst, owned=True))
@@ -785,34 +769,23 @@ def call_ctor(
         lift_instr: LiftInstrFn,
         kwnames: tuple[object, ...] = (),
         explicit_args: tuple[Value, ...] | None = None,
-        arena: Value | None = None,
 ) -> bool:
     """
     Heap-class constructor splicing (or direct `CallBound` fallback when `__init__` is too large to splice):
-    guard class (+ metaclass) version, allocate with `AllocInstance` (from `arena` when provided), and either
-    return directly (0-arg `object.__init__`), splice `cls.__init__`, or call `cls.__init__` through `CALL_BOUND`.
+    guard class (+ metaclass) version, allocate with `AllocInstance`, and either return directly (0-arg
+    `object.__init__`), splice `cls.__init__`, or call `cls.__init__` through `CALL_BOUND`.
     """
 
     if lf.observed:
         return False
-    if arena is not None:
-        if not _rt.is_arena_struct_type(cls) or not _rt.plan_ctor_alloc(cls):
+    list_sub = not _rt.plan_ctor_alloc(cls)
+    if list_sub:
+        if kwnames or nargs != 0 or not _rt.plan_list_subclass_alloc(cls):
             return False
-        list_sub = False
-    else:
-        list_sub = not _rt.plan_ctor_alloc(cls)
-        if list_sub:
-            if kwnames or nargs != 0 or not _rt.plan_list_subclass_alloc(cls):
-                return False
 
     ver = _rt.type_version(cls)
     if not ver:
         return False
-    arena_ver = 0
-    if arena is not None and lf.known_type(arena) is not _rt.Arena:
-        arena_ver = _rt.type_version(_rt.Arena)
-        if not arena_ver:
-            return False
     meta_ver = 0
     if type(cls) is not type:
         if not called_as_type(cls):
@@ -822,7 +795,7 @@ def call_ctor(
             return False
 
     if list_sub:
-        return _call_ctor_zero_arg(lf, instr, callee, cls, ver, meta_ver, None, 0, window, release_operands=False)
+        return _call_ctor_zero_arg(lf, instr, callee, cls, ver, meta_ver, window, release_operands=False)
 
     init: object = None
     for k in cls.__mro__:
@@ -838,8 +811,6 @@ def call_ctor(
             cls,
             ver,
             meta_ver,
-            arena,
-            arena_ver,
             window,
             release_operands=True,
         )
@@ -854,7 +825,7 @@ def call_ctor(
         pins_mark = len(lf.graph.pins)
         blocks_mark = len(lf.graph.blocks)
         saved_types = dict(st.types)
-        inst = _emit_ctor_guards_and_alloc(lf, instr, callee, cls, ver, meta_ver, arena, arena_ver)
+        inst = _emit_ctor_guards_and_alloc(lf, instr, callee, cls, ver, meta_ver)
         st.types[inst] = TypeFact(cls, ver)
         if splicer.splice_function(
             instr,
@@ -888,7 +859,6 @@ def call_ctor(
         ctor_ver=ver,
         ctor_meta_ver=meta_ver,
         ctor_callee=callee,
-        ctor_arena=arena,
     )
 
 
@@ -972,21 +942,6 @@ def call(
     if isinstance(obj, type) and isinstance(recv, Null) and not calls.has_record(instr.offset):
         return call_ctor(lf, splicer, instr, callee, obj, nargs, nargs + 2, lift_instr=lift_instr)
 
-    if obj is _rt.Arena.alloc and nargs >= 1 and not isinstance(recv, Null) and not may_be_null(recv, st):
-        cls_v = lf.settle(nargs)
-        if isinstance(cls_v, Const) and isinstance(cls_v.obj, type) and _rt.is_arena_struct_type(cls_v.obj):
-            return call_ctor(
-                lf,
-                splicer,
-                instr,
-                cls_v,
-                cls_v.obj,
-                nargs - 1,
-                nargs + 2,
-                lift_instr=lift_instr,
-                arena=recv,
-            )
-
     return False
 
 
@@ -1069,27 +1024,6 @@ def call_kw(
             lift_instr=lift_instr,
             kwnames=kwnames_v.obj,
         )
-
-    if (
-        obj is _rt.Arena.alloc and
-        nargs - len(kwnames_v.obj) >= 1 and
-        not isinstance(recv, Null) and
-        not may_be_null(recv, st)
-    ):
-        cls_v = lf.settle(nargs + 1)
-        if isinstance(cls_v, Const) and isinstance(cls_v.obj, type) and _rt.is_arena_struct_type(cls_v.obj):
-            return call_ctor(
-                lf,
-                splicer,
-                instr,
-                cls_v,
-                cls_v.obj,
-                nargs - 1,
-                nargs + 3,
-                lift_instr=lift_instr,
-                kwnames=kwnames_v.obj,
-                arena=recv,
-            )
 
     return False
 

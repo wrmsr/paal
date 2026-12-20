@@ -10,7 +10,6 @@
 #include <dlfcn.h>
 #endif
 
-#include "arena.hh"
 #include "codestate.hh"
 #include "eval.hh"
 #include "helpers.hh"
@@ -584,12 +583,8 @@ RT_METHOD(
 // Static CPython struct offsets, sizes, flags, and slot-table addresses for pure-Python MIR intrinsics (paal/llpy):
 // computed strictly via offsetof/sizeof against the real 3.15 headers so nothing is hard-coded.
 static PyObject *
-py_get_ll_layout(PyObject *module, PyObject *Py_UNUSED(args))
+py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
 {
-    RtState *st_ll = get_state(module);
-    if (st_ll == nullptr) {
-        return nullptr;
-    }
     PyRef d = PyRef::steal(PyDict_New());
     if (!d) {
         return nullptr;
@@ -890,21 +885,6 @@ py_get_ll_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LL("rt_diag_attr_misses_addr", reinterpret_cast<uintptr_t>(&diag_attr_misses));
     RT_LL("rt_count_attr_miss_addr", reinterpret_cast<uintptr_t>(count_attr_miss));
     RT_LL("rt_plan_attr_site_addr", reinterpret_cast<uintptr_t>(plan_attr_site));
-    // Layer 2 Pillar 2: Zero-naughty-write mmap VA Arena Cage
-    RT_LL("arena_type_addr", reinterpret_cast<uintptr_t>(st_ll->arena_type));
-    RT_LL("arena_cage_base_addr", arena_cage_base());
-    RT_LL("arena_cage_size", arena_cage_size());
-    RT_LL("arena_slab_mask", ARENA_SLAB_MASK);
-    RT_LL("arena_max_obj_size", ARENA_MAX_OBJ_SIZE);
-    RT_LL("arena_cursor_offset", offsetof(ArenaObject, cursor));
-    RT_LL("arena_limit_offset", offsetof(ArenaObject, limit));
-    RT_LL("arena_cur_slab_offset", offsetof(ArenaObject, cur_slab));
-    RT_LL("arena_owner_tid_offset", offsetof(ArenaObject, owner_tid));
-    RT_LL("arena_alloc_count_offset", offsetof(ArenaObject, alloc_count));
-    RT_LL("arena_slab_local_live_offset", offsetof(ArenaSlab, local_live));
-    RT_LL("arena_slab_owner_tid_offset", offsetof(ArenaSlab, owner_tid));
-    RT_LL("arena_alloc_slow_addr", reinterpret_cast<uintptr_t>(arena_alloc_raw_slow));
-    RT_LL("arena_obj_dealloc_finish_addr", reinterpret_cast<uintptr_t>(arena_obj_dealloc_finish));
     // Design A per-thread active-code & frameless tracking (reclaim.hh)
     RT_LL("tcs_fast_table_addr", reinterpret_cast<uintptr_t>(tcs_fast_table_addr()));
     RT_LL("tcs_fast_slots", TCS_FAST_SLOTS);

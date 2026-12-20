@@ -27,7 +27,6 @@
 #include <string>
 #include <vector>
 
-#include "arena.hh"
 #include "calls.hh"
 #include "codememory.hh"
 #include "codestate.hh"
@@ -1909,11 +1908,8 @@ rt_exec(PyObject *module)
     state->code_memory_type = nullptr;
     state->raw_words_type = nullptr;
     state->profile_store_type = nullptr;
-    state->arena_type = nullptr;
-    state->arena_init_str = nullptr;
     state->next_active = nullptr;
 
-    arena_init();
     reclaim_init();
 
     state->code_memory_type = reinterpret_cast<PyTypeObject *>(PyType_FromModuleAndSpec(
@@ -1955,24 +1951,6 @@ rt_exec(PyObject *module)
         return -1;
     }
 
-    state->arena_type = reinterpret_cast<PyTypeObject *>(PyType_FromModuleAndSpec(
-        module,
-        &arena_spec,
-        nullptr
-    ));
-    if (state->arena_type == nullptr) {
-        return -1;
-    }
-
-    if (PyModule_AddObjectRef(module, "Arena", reinterpret_cast<PyObject *>(state->arena_type)) < 0) {
-        return -1;
-    }
-
-    state->arena_init_str = PyUnicode_InternFromString("__init__");
-    if (state->arena_init_str == nullptr) {
-        return -1;
-    }
-
     return 0;
 }
 
@@ -1999,8 +1977,6 @@ rt_traverse(PyObject *module, visitproc visit, void *arg)
     Py_VISIT(state->code_memory_type);
     Py_VISIT(state->raw_words_type);
     Py_VISIT(state->profile_store_type);
-    Py_VISIT(state->arena_type);
-    Py_VISIT(state->arena_init_str);
     Py_VISIT(state->monitoring_disable);
     Py_VISIT(state->swap_pending);
     Py_VISIT(state->sync_callback);
@@ -2036,8 +2012,6 @@ rt_clear(PyObject *module)
     Py_CLEAR(state->code_memory_type);
     Py_CLEAR(state->raw_words_type);
     Py_CLEAR(state->profile_store_type);
-    Py_CLEAR(state->arena_type);
-    Py_CLEAR(state->arena_init_str);
     Py_CLEAR(state->monitoring_disable);
     Py_CLEAR(state->swap_pending);
 

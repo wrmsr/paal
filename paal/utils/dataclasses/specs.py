@@ -55,7 +55,6 @@ class ClassOptions:
 
     # Struct / memory layout
     no_gc: bool | None = None
-    arena: bool | None = None
     unboxed: bool | ta.Literal['auto'] | None = None  # noqa
 
     # Codegen / behavior extensions
@@ -70,7 +69,6 @@ class ClassOptions:
 
     def __post_init__(self) -> None:
         check.isinstance(self.no_gc, _OPT_BOOL)
-        check.isinstance(self.arena, _OPT_BOOL)
         if self.unboxed is not None:
             check.arg(isinstance(self.unboxed, bool) or self.unboxed == 'auto')
 
@@ -112,7 +110,6 @@ _EMPTY_FIELD_OPTIONS = FieldOptions()
 def class_options(
         *,
         no_gc: bool | None = None,
-        arena: bool | None = None,
         unboxed: bool | ta.Literal['auto'] | None = None,
 
         cache_hash: bool | None = None,
@@ -127,7 +124,6 @@ def class_options(
         k: v
         for k, v in (
             ('no_gc', no_gc),
-            ('arena', arena),
             ('unboxed', unboxed),
             ('cache_hash', cache_hash),
             ('soa', soa),
@@ -142,7 +138,6 @@ def class_options(
     # Validate eagerly at decorator creation time too.
     opts = ClassOptions(
         no_gc=no_gc,
-        arena=arena,
         unboxed=unboxed,
         cache_hash=cache_hash,
         soa=soa,
@@ -283,7 +278,6 @@ class ClassSpec:
 
     # ext
     no_gc: bool = False
-    arena: bool = False
     unboxed: bool | ta.Literal['auto'] | None = None
     cache_hash: bool = False
     soa: bool = False

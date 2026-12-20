@@ -3151,10 +3151,8 @@ class BuildEmptySet(Op):
 @dc.class_options(no_gc=True)
 class AllocInstance(Op):
     """
-    Allocate a fresh uninitialized instance of heap class `cls`:
-    - `args=[]`: normal heap allocation (`tp->tp_alloc(tp, 0)`).
-    - `args=[arena]`: inline bump allocation from an exact `paal._rt.Arena` (for `@dc.arena(True)` `no_gc` structs).
-    Returns an owned reference; on OOM or closed arena (NULL), unwinds with the raised Python exception at `instr`.
+    Allocate a fresh uninitialized instance of heap class `cls` via `tp->tp_alloc(tp, 0)`.
+    Returns an owned reference; on OOM (NULL), unwinds with the raised Python exception at `instr`.
     """
 
     cls: type
@@ -3162,10 +3160,10 @@ class AllocInstance(Op):
     version: int = 0
     rep: Rep | None = Rep.REF
 
-    ARG_REPS = None
+    ARG_REPS = ()
 
     def attrs(self) -> str:
-        return f'{self.cls.__name__} arena' if self.args else self.cls.__name__
+        return self.cls.__name__
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)

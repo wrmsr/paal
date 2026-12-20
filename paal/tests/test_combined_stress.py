@@ -3,7 +3,7 @@ Combined multi-subsystem torture tests exercising feature intersections not cove
 
 - Multi-threaded HIR execution (hooked `direct_entries=True` and `hookless=True`) interleaved with tight
   `CodeReclaimConfig` eviction/reclamation AND concurrent `paal.gc.collect(abandoned='fallback'|'active_only')`.
-- `Arena` + `no_gc=True` / `arena=True` / `soa=True` / `inline=True` dataclasses interleaved with code reclamation
+- `no_gc=True` / `soa=True` / `inline=True` dataclasses interleaved with code reclamation
   and `paal.gc.collect()`.
 - `DebugConfig(sync=True, raise_on_error=True)` combined with PEA virtual containers, `TupleSplice`,
   `DictLookupTuple2`, exception landings, generators, and `paal.gc.collect()`.
@@ -20,9 +20,6 @@ import pytest
 
 from .. import _rt
 from .. import api
-from ..arena import Arena
-from ..arena import arena_clear_list
-from ..arena import arena_reclaim
 from ..config import CodeReclaimConfig
 from ..config import DebugConfig
 from ..gc import collect as paal_gc_collect
@@ -48,8 +45,8 @@ class _Leaf:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed='auto', soa=True)
-class _ArenaRow:
+@dc.class_options(no_gc=True, unboxed='auto', soa=True)
+class _StructRow:
     tag: int = 0
     weight: float = 0.0
     leaf: _Leaf = dc.field(default_factory=_Leaf) | dc.field_options(inline=True)
@@ -203,40 +200,37 @@ def test_mt_jit_reclaim_and_paal_gc_concurrent(hookless: bool) -> None:
     assert not errors, errors[:3]
 
 
-def test_arena_soa_reclaim_and_paal_gc_interleaved() -> None:
+def test_nogc_soa_reclaim_and_paal_gc_interleaved() -> None:
     _require_native()
     ns: dict[str, ta.Any] = {
-        '_ArenaRow': _ArenaRow,
+        '_StructRow': _StructRow,
         '_Leaf': _Leaf,
         '_CycleNode': _CycleNode,
-        'Arena': Arena,
         'Soa': dc.Soa,
-        'arena_clear_list': arena_clear_list,
     }
     src = (
         'def build_and_sum(n, bias):\n'
-        '    soa = Soa(_ArenaRow)\n'
-        '    with Arena():\n'
-        '        rows = []\n'
-        '        for i in range(n):\n'
-        '            leaf = _Leaf(i + bias, i * 2)\n'
-        '            row = _ArenaRow(i, float(i) * 0.5, leaf, None)\n'
-        '            rows.append(row)\n'
-        '            soa.append(row)\n'
-        '        total_i = 0\n'
-        '        total_f = 0.0\n'
-        '        for r in rows:\n'
-        '            total_i += r.tag + r.leaf.x + r.leaf.y\n'
-        '            total_f += r.weight\n'
-        '        # Also create an escaped cyclic object referencing a leaf, then drop it.\n'
-        '        c1 = _CycleNode(rows[0].leaf.x)\n'
-        '        c2 = _CycleNode(rows[-1].tag)\n'
-        '        c1.other = c2\n'
-        '        c2.other = c1\n'
-        '        arena_clear_list(rows)\n'
+        '    soa = Soa(_StructRow)\n'
+        '    rows = []\n'
+        '    for i in range(n):\n'
+        '        leaf = _Leaf(i + bias, i * 2)\n'
+        '        row = _StructRow(i, float(i) * 0.5, leaf, None)\n'
+        '        rows.append(row)\n'
+        '        soa.append(row)\n'
+        '    total_i = 0\n'
+        '    total_f = 0.0\n'
+        '    for r in rows:\n'
+        '        total_i += r.tag + r.leaf.x + r.leaf.y\n'
+        '        total_f += r.weight\n'
+        '    # Also create an escaped cyclic object referencing a leaf, then drop it.\n'
+        '    c1 = _CycleNode(rows[0].leaf.x)\n'
+        '    c2 = _CycleNode(rows[-1].tag)\n'
+        '    c1.other = c2\n'
+        '    c2.other = c1\n'
+        '    rows.clear()\n'
         '    return (total_i, round(total_f, 3), len(soa))\n'
     )
-    exec(compile(src, '<combined-arena-soa>', 'exec'), ns)  # noqa: S102
+    exec(compile(src, '<combined-nogc-soa>', 'exec'), ns)  # noqa: S102
     fn = ns['build_and_sum']
     want = fn(12, 3)
 
@@ -257,8 +251,6 @@ def test_arena_soa_reclaim_and_paal_gc_interleaved() -> None:
                 got = fn(12, 3)
                 if got != want:
                     raise AssertionError(f'tid={tid} step={step}: {got!r} != {want!r}')
-                if (step & 3) == 0:
-                    arena_reclaim()
         except BaseException as e:  # noqa: BLE001
             errors.append(e)
 
@@ -275,7 +267,6 @@ def test_arena_soa_reclaim_and_paal_gc_interleaved() -> None:
             time.sleep(0.01)
         for t in threads:
             t.join()
-        arena_reclaim()
         paal_gc_collect(abandoned='fallback', force_fallback=True)
         api.reclaim_code_memory(force_poll=True)
 

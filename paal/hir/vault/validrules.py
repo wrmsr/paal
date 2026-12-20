@@ -69,15 +69,6 @@ def _v_type_check(ctx: ResolveContext, rec: TypeCheck) -> None:
             not (_rt.plan_ctor_alloc(tcls) or _rt.plan_list_subclass_alloc(tcls))
     ):
         raise ValidationError(f'type {tcls} is no longer ctor-allocatable')
-    if rec.require_arena_basicsize:
-        if (
-                not _rt.is_arena_struct_type(tcls) or
-                tcls.__basicsize__ != rec.require_arena_basicsize
-        ):
-            raise ValidationError(
-                f'type {tcls} arena layout mismatch: basicsize={tcls.__basicsize__} '
-                f'expected={rec.require_arena_basicsize}',
-            )
 
 
 def _v_inline_keys_preseed(ctx: ResolveContext, rec: InlineKeysPreseed) -> None:

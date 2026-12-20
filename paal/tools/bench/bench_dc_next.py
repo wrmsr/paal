@@ -3,13 +3,13 @@
 Durable benchmark & HIR-inspection suite for candidate next-generation pure-Python dataclass & container layouts.
 
 Develops against **hand-written expansions** of what future dataclass codegen could produce (without modifying
-`paal/utils/dataclasses/`), comparing stock Python slotted classes and PAAL's current `no_gc`+unboxed+`Arena`
+`paal/utils/dataclasses/`), comparing stock Python slotted classes and PAAL's current `no_gc`+unboxed
 self-accel champion against pure-Python (zero `__paal__` annotations) candidates:
 
   1. `ins_vec`   — Block instruction lists (`Blk.ins`, QBE-realistic ~4.1 ins/block distribution:
                    85% 1-4 ins, 12% 5-8 ins, 3% 9-40 ins):
                      - `slot_dc`:         pure-Python slotted `InsSlot` inside `list`
-                     - `nogc_arena`:      current self-accel champion (`no_gc` + unboxed C members + `Arena`)
+                     - `nogc_unboxed`:    current self-accel champion (`no_gc` + unboxed C members)
                      - `flat_soa`:        hand-written lean `array.array` SoA + lightweight view (`_s`, `_i`)
                      - `flat_soa_idx`:    same `array.array` SoA accessed via direct indexed methods
                      - `adaptive_soa`:    small inline 4-slot storage promoting seamlessly to `FlatSoA` on > 4 ins
@@ -20,7 +20,7 @@ self-accel champion against pure-Python (zero `__paal__` annotations) candidates
                                           `FlatSoA` overflow; covers 97% of QBE blocks with 0 secondary allocs)
 
   2. `tmp_table` — Dense large record table (`Fn.tmp`, 10,000 entries, 14 int fields + `name: str`):
-                     - `slot_dc`, `nogc_arena`, `flat_soa_view`, `adaptive_soa_view`, `flat_soa_idx`
+                     - `slot_dc`, `nogc_unboxed`, `flat_soa_view`, `adaptive_soa_view`, `flat_soa_idx`
 
   3. `replace`   — Immutable value updates (`Jmp(type, arg, bit, flags)` + `Node8` + inlined parent `Blk.jmp`):
                      - `stdlib_dc_replace`:        `dataclasses.replace(obj, ...)`
@@ -33,7 +33,7 @@ self-accel champion against pure-Python (zero `__paal__` annotations) candidates
 
   4. `synth_qbe` — End-to-end synthetic QBE mini-compiler pipeline (build -> fill_use -> live_scan ->
                    isel_mutate -> jmp_replace -> rega_reset -> dispose) + GC object delta & `gc.collect()` pause:
-                     - `baseline_py` vs `current_nogc_arena` vs `pure_py_next_sv4` vs `pure_py_next_sv8`
+                     - `baseline_py` vs `current_nogc` vs `pure_py_next_sv4` vs `pure_py_next_sv8`
 
 Usage:
     python -m paal.tools.bench_dc_next                              # full ceval vs HIR table
@@ -58,8 +58,6 @@ from ... import get_code_state
 from ... import get_compiled_metadata
 from ... import install
 from ... import shutdown
-from ...arena import Arena
-from ...arena import arena_clear_list
 from ...testing import wait_jit_idle
 from ...utils import dataclasses as paal_dc
 
@@ -126,9 +124,9 @@ class InsSlot:
 
 
 @paal_dc.dataclass(slots=True)
-@paal_dc.class_options(no_gc=True, arena=True, unboxed=True)
-class InsNoGcArena:
-    """Current self-accel champion: `no_gc` + unboxed C members + `Arena`."""
+@paal_dc.class_options(no_gc=True, unboxed=True)
+class InsNoGc:
+    """Current self-accel champion: `no_gc` + unboxed C members."""
 
     op: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
     cls: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
@@ -1219,16 +1217,14 @@ def ins_vec_slot_dc(sizes: list[int]) -> int:
     return acc
 
 
-def ins_vec_nogc_arena(sizes: list[int]) -> int:
-    arena = Arena()
-    blks: list[list[InsNoGcArena]] = []
+def ins_vec_nogc_unboxed(sizes: list[int]) -> int:
+    blks: list[list[InsNoGc]] = []
     for bi, n in enumerate(sizes):
-        ins: list[InsNoGcArena] = []
+        ins: list[InsNoGc] = []
         base = bi * 17
         for k in range(n):
             ins.append(
-                arena.alloc(
-                    InsNoGcArena,
+                InsNoGc(
                     (base + k) & 63,
                     k & 3,
                     base + k + 64,
@@ -1252,23 +1248,18 @@ def ins_vec_nogc_arena(sizes: list[int]) -> int:
                 x.arg1 = x.arg1 ^ 3
             x.to = x.to + 2
 
-    rebuilt: list[list[InsNoGcArena]] = []
+    rebuilt: list[list[InsNoGc]] = []
     for ins in blks:
-        out: list[InsNoGcArena] = []
+        out: list[InsNoGc] = []
         for k in range(len(ins) - 1, -1, -1):
             x = ins[k]
-            out.append(arena.alloc(InsNoGcArena, x.op, x.cls, x.to, x.arg0, x.arg1, k))
+            out.append(InsNoGc(x.op, x.cls, x.to, x.arg0, x.arg1, k))
         rebuilt.append(out)
 
     for ins in rebuilt:
         for x in ins:
             acc += x.op + x.to + x.arg0 + x.arg1
 
-    for ins in blks:
-        arena_clear_list(ins)
-    for ins in rebuilt:
-        arena_clear_list(ins)
-    arena.close()
     return acc
 
 
@@ -1698,9 +1689,9 @@ class TmpSlot:
 
 
 @paal_dc.dataclass(slots=True)
-@paal_dc.class_options(no_gc=True, arena=True, unboxed=True)
-class TmpNoGcArena:
-    """Current self-accel `Tmp` champion (`no_gc` + unboxed C members + `Arena`)."""
+@paal_dc.class_options(no_gc=True, unboxed=True)
+class TmpNoGc:
+    """Current self-accel `Tmp` champion (`no_gc` + unboxed C members)."""
 
     name: str = ''
     use_off: int = paal_dc.field(default=-1) | paal_dc.field_options(unboxed='i32')
@@ -2000,11 +1991,10 @@ def tmp_table_slot_dc(n_tmps: int, scatter: array.array[int]) -> int:
     return acc
 
 
-def tmp_table_nogc_arena(n_tmps: int, scatter: array.array[int]) -> int:
-    arena = Arena()
-    tmps: list[TmpNoGcArena] = []
+def tmp_table_nogc_unboxed(n_tmps: int, scatter: array.array[int]) -> int:
+    tmps: list[TmpNoGc] = []
     for k in range(n_tmps):
-        tmps.append(arena.alloc(TmpNoGcArena, '', -1, 0, 0, 0, k & 511, 0, -1, k & 3, 0, 0, 0, -1, 0, 0))
+        tmps.append(TmpNoGc('', -1, 0, 0, 0, k & 511, 0, -1, k & 3, 0, 0, 0, -1, 0, 0))
 
     for t in tmps:
         t.visit = 0
@@ -2025,8 +2015,6 @@ def tmp_table_nogc_arena(n_tmps: int, scatter: array.array[int]) -> int:
     for t in tmps:
         acc += t.nuse + t.cost + t.hint_r + t.hint_w + t.bid + t.cls
 
-    arena_clear_list(tmps)
-    arena.close()
     return acc
 
 
@@ -2416,7 +2404,7 @@ class SynthBlkBaseline:
 
 
 @paal_dc.dataclass(slots=True)
-@paal_dc.class_options(no_gc=True, arena=True, unboxed=True)
+@paal_dc.class_options(no_gc=True, unboxed=True)
 class SynthJmpNoGc:
     type: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
     arg: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='u32')
@@ -2425,10 +2413,10 @@ class SynthJmpNoGc:
 
 
 @paal_dc.dataclass(slots=True)
-@paal_dc.class_options(no_gc=True, arena=True, unboxed=True)
+@paal_dc.class_options(no_gc=True, unboxed=True)
 class SynthBlkNoGc:
     bid: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
-    ins: list[InsNoGcArena] = paal_dc.field(default_factory=list)
+    ins: list[InsNoGc] = paal_dc.field(default_factory=list)
     jmp: SynthJmpNoGc = paal_dc.field(default_factory=SynthJmpNoGc)
 
 
@@ -2565,24 +2553,23 @@ def synth_qbe_baseline_py(sizes: list[int], n_tmps: int) -> int:
     return acc
 
 
-def synth_qbe_current_nogc_arena(sizes: list[int], n_tmps: int) -> int:
-    arena = Arena()
-    tmps: list[TmpNoGcArena] = [
-        arena.alloc(TmpNoGcArena, '', -1, 0, 0, 0, k & 511, 0, -1, k & 3, 0, 0, 0, -1, 0, 0)
+def synth_qbe_current_nogc(sizes: list[int], n_tmps: int) -> int:
+    tmps: list[TmpNoGc] = [
+        TmpNoGc('', -1, 0, 0, 0, k & 511, 0, -1, k & 3, 0, 0, 0, -1, 0, 0)
         for k in range(n_tmps)
     ]
     blks: list[SynthBlkNoGc] = []
 
     for bi, n in enumerate(sizes):
-        ins_list: list[InsNoGcArena] = []
+        ins_list: list[InsNoGc] = []
         base = bi * 13
         for k in range(n):
             to = (base + k) % n_tmps
             a0 = (base + k * 3 + 1) % n_tmps
             a1 = (base + k * 7 + 2) % n_tmps
-            ins_list.append(arena.alloc(InsNoGcArena, (base + k) & 63, k & 3, to, a0, a1, k))
-        jmp = arena.alloc(SynthJmpNoGc, bi & 3, base % n_tmps, bi & 1, 0)
-        blks.append(arena.alloc(SynthBlkNoGc, bi, ins_list, jmp))
+            ins_list.append(InsNoGc((base + k) & 63, k & 3, to, a0, a1, k))
+        jmp = SynthJmpNoGc(bi & 3, base % n_tmps, bi & 1, 0)
+        blks.append(SynthBlkNoGc(bi, ins_list, jmp))
 
     for b in blks:
         for ins in b.ins:
@@ -2615,11 +2602,6 @@ def synth_qbe_current_nogc_arena(sizes: list[int], n_tmps: int) -> int:
     for t in tmps:
         acc += t.nuse + t.cost + t.hint_r + t.hint_w
 
-    for b in blks:
-        arena_clear_list(b.ins)
-    arena_clear_list(blks)
-    arena_clear_list(tmps)
-    arena.close()
     return acc
 
 
@@ -2826,7 +2808,7 @@ def build_cases(scale: float = 1.0) -> list[CaseSpec]:
     return [
         # Group 1: ins_vec
         CaseSpec('ins_vec', 'slot_dc', ins_vec_slot_dc, lambda _s: (sizes,)),
-        CaseSpec('ins_vec', 'nogc_arena', ins_vec_nogc_arena, lambda _s: (sizes,)),
+        CaseSpec('ins_vec', 'nogc_unboxed', ins_vec_nogc_unboxed, lambda _s: (sizes,)),
         CaseSpec('ins_vec', 'flat_soa', ins_vec_flat_soa, lambda _s: (sizes,)),
         CaseSpec('ins_vec', 'flat_soa_idx', ins_vec_flat_soa_idx, lambda _s: (sizes,)),
         CaseSpec('ins_vec', 'adaptive_soa', ins_vec_adaptive_soa, lambda _s: (sizes,)),
@@ -2836,7 +2818,7 @@ def build_cases(scale: float = 1.0) -> list[CaseSpec]:
         CaseSpec('ins_vec', 'packed_ba_aos', ins_vec_packed_ba_aos, lambda _s: (sizes,)),
         # Group 2: tmp_table
         CaseSpec('tmp_table', 'slot_dc', tmp_table_slot_dc, lambda _s: (n_tmps, scatter)),
-        CaseSpec('tmp_table', 'nogc_arena', tmp_table_nogc_arena, lambda _s: (n_tmps, scatter)),
+        CaseSpec('tmp_table', 'nogc_unboxed', tmp_table_nogc_unboxed, lambda _s: (n_tmps, scatter)),
         CaseSpec('tmp_table', 'flat_soa_view', tmp_table_flat_soa_view, lambda _s: (n_tmps, scatter)),
         CaseSpec('tmp_table', 'adaptive_soa_view', tmp_table_adaptive_soa_view, lambda _s: (n_tmps, scatter)),
         CaseSpec('tmp_table', 'flat_soa_idx', tmp_table_flat_soa_idx, lambda _s: (n_tmps, scatter)),
@@ -2852,8 +2834,8 @@ def build_cases(scale: float = 1.0) -> list[CaseSpec]:
         CaseSpec('synth_qbe', 'baseline_py', synth_qbe_baseline_py, lambda _s: (synth_sizes, n_synth_tmps)),
         CaseSpec(
             'synth_qbe',
-            'current_nogc_arena',
-            synth_qbe_current_nogc_arena,
+            'current_nogc',
+            synth_qbe_current_nogc,
             lambda _s: (synth_sizes, n_synth_tmps),
         ),
         CaseSpec('synth_qbe', 'pure_py_next_sv4', synth_qbe_pure_py_next_sv4, lambda _s: (synth_sizes, n_synth_tmps)),
@@ -2901,13 +2883,6 @@ def measure_gc_footprint(scale: float = 1.0) -> dict[str, dict[str, float]]:
         gc.collect()
         pause_ms = (time.perf_counter() - t0) * 1000.0
         out[label] = {'gc_objs_delta': float(after - before), 'gc_pause_ms': pause_ms}
-        if isinstance(retained, tuple) and len(retained) == 3 and isinstance(retained[2], Arena):
-            blks_r, tmps_r, ar_r = retained
-            for b in blks_r:
-                arena_clear_list(b.ins)
-            arena_clear_list(blks_r)
-            arena_clear_list(tmps_r)
-            ar_r.close()
         del retained
         gc.collect()
 
@@ -2923,16 +2898,15 @@ def measure_gc_footprint(scale: float = 1.0) -> dict[str, dict[str, float]]:
         return (blks, tmps)
 
     def _build_nogc() -> ta.Any:
-        ar = Arena()
         tmps = [
-            ar.alloc(TmpNoGcArena, '', -1, 0, 0, 0, k & 511, 0, -1, k & 3, 0, 0, 0, -1, 0, 0)
+            TmpNoGc('', -1, 0, 0, 0, k & 511, 0, -1, k & 3, 0, 0, 0, -1, 0, 0)
             for k in range(n_synth_tmps)
         ]
         blks = []
         for bi, n in enumerate(sizes):
-            il = [ar.alloc(InsNoGcArena, k & 63, k & 3, k, k, k, k) for k in range(n)]
-            blks.append(ar.alloc(SynthBlkNoGc, bi, il, ar.alloc(SynthJmpNoGc, bi & 3, bi, 0, 0)))
-        return (blks, tmps, ar)
+            il = [InsNoGc(k & 63, k & 3, k, k, k, k) for k in range(n)]
+            blks.append(SynthBlkNoGc(bi, il, SynthJmpNoGc(bi & 3, bi, 0, 0)))
+        return (blks, tmps)
 
     def _build_next4() -> ta.Any:
         tmps = FlatTmpSoa()
@@ -2974,7 +2948,7 @@ def measure_gc_footprint(scale: float = 1.0) -> dict[str, dict[str, float]]:
         return (blks, tmps)
 
     _measure('baseline_py', _build_base)
-    _measure('current_nogc_arena', _build_nogc)
+    _measure('current_nogc', _build_nogc)
     _measure('pure_py_next_sv4', _build_next4)
     _measure('pure_py_next_sv8', _build_next8)
     _measure('pure_py_next_packed_ba', _build_next_packed_ba)

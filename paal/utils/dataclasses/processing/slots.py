@@ -219,7 +219,6 @@ class SlotsProcessor(Processor):
                 is_frozen=self._ctx.cs.frozen,
                 weakref_slot=self._ctx.cs.weakref_slot,
                 no_gc=self._ctx.cs.no_gc,
-                arena=self._ctx.cs.arena,
             )
 
         return add_slots(

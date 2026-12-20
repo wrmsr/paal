@@ -25,23 +25,23 @@ def _register(**kwargs):
 ##
 
 
-IMPLEMENTATION_KEY = '3c353bb132fd208b512f651cc4977cd6e4e460dc00e4caf6dc1da471b91527d9'
+IMPLEMENTATION_KEY = '6738a932908310dbaaca184ce12ce6ae622e2db9c659f6f0a6cde8259891c334'
 
 
 @_register(
     installer_sha1='24e197d39c1c33ea91f3735da1dd11b4d8ebe6e0',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('instructions', True, True, None, True, False, None, False, None), 'instance', 'missi"
-            "ng', 'short'), (('uops', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'"
-            "), (('families', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('ps"
-            "eudos', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('labels', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('opmap', True, True, N"
-            "one, True, False, None, False, None), 'instance', 'missing', 'short'), (('have_arg', True, True, None, Tru"
-            "e, False, None, False, None), 'instance', 'missing', False), (('min_instrumented', True, True, None, True,"
-            " False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (False, "
-            "False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('instructions', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('uops', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('f"
+            "amilies', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('pseudos',"
+            " True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('labels', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('opmap', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'missing', 'short'), (('have_arg', True, True, None, True, Fals"
+            "e, None, False, None), 'instance', 'missing', False), (('min_instrumented', True, True, None, True, False,"
+            " None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (False, False),"
+            " ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -153,10 +153,10 @@ def _process_dataclass__24e197d39c1c33ea91f3735da1dd11b4d8ebe6e0():
     installer_sha1='a3a3041d376ff94d8411a3ba37fdf9525ec4b4c9',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('size', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), "
-            "((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
+            "'size', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False"
+            ",), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -229,11 +229,11 @@ def _process_dataclass__a3a3041d376ff94d8411a3ba37fdf9525ec4b4c9():
     installer_sha1='4a32bf8d1d01748a1b7199711439b1468b859609',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('stmt', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('call', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('kills'"
-            ", True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), ()"
-            ", ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('stmt', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
+            "'call', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('kills', True,"
+            " True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set"
+            "_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -311,11 +311,11 @@ def _process_dataclass__4a32bf8d1d01748a1b7199711439b1468b859609():
     installer_sha1='e02d04e24c8215f5a0fc6199b419f15a0e2d9d57',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('size', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('member"
-            "s', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,)"
-            ", (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
+            "'size', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('members', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ("
+            "'set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -397,15 +397,15 @@ def _process_dataclass__e02d04e24c8215f5a0fc6199b419f15a0e2d9d57():
     installer_sha1='13c0b1053af2139dfb9323063fdc766094887fc0',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('where', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
-            "lse), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('parts"
-            "', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('_properties', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('is_target', True, Tru"
-            "e, None, True, False, None, False, None), 'instance', 'value', False), (('family', True, True, None, True,"
-            " False, None, False, None), 'instance', 'value', 'short'), (('opcode', True, True, None, True, False, None"
-            ", False, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), ("
-            "), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('where', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
+            "('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('parts', True"
+            ", True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('_properties', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('is_target', True, True, None"
+            ", True, False, None, False, None), 'instance', 'value', False), (('family', True, True, None, True, False,"
+            " None, False, None), 'instance', 'value', 'short'), (('opcode', True, True, None, True, False, None, False"
+            ", None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), Fals"
+            "e, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -512,34 +512,34 @@ def _process_dataclass__13c0b1053af2139dfb9323063fdc766094887fc0():
     installer_sha1='8cf69e04fce27f2d5e44234967c11b377725b33b',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('escaping_calls', True, True, None, True, False, None, False, None), 'instance', 'mis"
-            "sing', 'short'), (('escapes', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
-            "lse), (('error_with_pop', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
-            ", (('error_without_pop', True, True, None, True, False, None, False, None), 'instance', 'missing', False),"
-            " (('deopts', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('deopts_p"
-            "eriodic', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('oparg', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('jumps', True, True, None"
-            ", True, False, None, False, None), 'instance', 'missing', False), (('eval_breaker', True, True, None, True"
-            ", False, None, False, None), 'instance', 'missing', False), (('needs_this', True, True, None, True, False,"
-            " None, False, None), 'instance', 'missing', False), (('always_exits', True, True, None, True, False, None,"
-            " False, None), 'instance', 'missing', False), (('sync_sp', True, True, None, True, False, None, False, Non"
-            "e), 'instance', 'missing', False), (('uses_co_consts', True, True, None, True, False, None, False, None), "
-            "'instance', 'missing', False), (('uses_co_names', True, True, None, True, False, None, False, None), 'inst"
-            "ance', 'missing', False), (('uses_locals', True, True, None, True, False, None, False, None), 'instance', "
-            "'missing', False), (('has_free', True, True, None, True, False, None, False, None), 'instance', 'missing',"
-            " False), (('side_exit', True, True, None, True, False, None, False, None), 'instance', 'missing', False), "
-            "(('side_exit_at_end', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'pure', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('uses_opcode',"
-            " True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('needs_guard_ip', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('unpredictable_jump', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('records_value', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'missing', False), (('tier', True, True, None, True"
-            ", False, None, False, None), 'instance', 'value', False), (('const_oparg', True, True, None, True, False, "
-            "None, False, None), 'instance', 'value', False), (('needs_prev', True, True, None, True, False, None, Fals"
-            "e, None), 'instance', 'value', False), (('no_save_ip', True, True, None, True, False, None, False, None), "
-            "'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False)"
-            ", (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('escaping_calls', True, True, None, True, False, None, False, None), 'instance', 'missing', "
+            "'short'), (('escapes', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
+            "('error_with_pop', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('er"
+            "ror_without_pop', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('deo"
+            "pts', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('deopts_periodic"
+            "', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('oparg', True, True"
+            ", None, True, False, None, False, None), 'instance', 'missing', False), (('jumps', True, True, None, True,"
+            " False, None, False, None), 'instance', 'missing', False), (('eval_breaker', True, True, None, True, False"
+            ", None, False, None), 'instance', 'missing', False), (('needs_this', True, True, None, True, False, None, "
+            "False, None), 'instance', 'missing', False), (('always_exits', True, True, None, True, False, None, False,"
+            " None), 'instance', 'missing', False), (('sync_sp', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'missing', False), (('uses_co_consts', True, True, None, True, False, None, False, None), 'instan"
+            "ce', 'missing', False), (('uses_co_names', True, True, None, True, False, None, False, None), 'instance', "
+            "'missing', False), (('uses_locals', True, True, None, True, False, None, False, None), 'instance', 'missin"
+            "g', False), (('has_free', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
+            ", (('side_exit', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('side"
+            "_exit_at_end', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('pure',"
+            " True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('uses_opcode', True, "
+            "True, None, True, False, None, False, None), 'instance', 'missing', False), (('needs_guard_ip', True, True"
+            ", None, True, False, None, False, None), 'instance', 'missing', False), (('unpredictable_jump', True, True"
+            ", None, True, False, None, False, None), 'instance', 'missing', False), (('records_value', True, True, Non"
+            "e, True, False, None, False, None), 'instance', 'missing', False), (('tier', True, True, None, True, False"
+            ", None, False, None), 'instance', 'value', False), (('const_oparg', True, True, None, True, False, None, F"
+            "alse, None), 'instance', 'value', False), (('needs_prev', True, True, None, True, False, None, False, None"
+            "), 'instance', 'value', False), (('no_save_ip', True, True, None, True, False, None, False, None), 'instan"
+            "ce', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), ("
+            "False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -745,14 +745,14 @@ def _process_dataclass__8cf69e04fce27f2d5e44234967c11b377725b33b():
     installer_sha1='b2690d8a4092b28b08e62b51b13878194678ebd9',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('stack', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('targe"
-            "ts', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('as_sequence', "
-            "True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('flags', True, True, N"
-            "one, True, False, None, False, None), 'instance', 'missing', False), (('opcode', True, True, None, True, F"
-            "alse, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, Fals"
-            "e), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
+            "'stack', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('targets', Tr"
+            "ue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('as_sequence', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'missing', False), (('flags', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'missing', False), (('opcode', True, True, None, True, False, N"
+            "one, False, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), (()"
+            ", (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -850,10 +850,10 @@ def _process_dataclass__b2690d8a4092b28b08e62b51b13878194678ebd9():
     installer_sha1='9d547d5decc5d9085839f177440a2fce3b34fda2',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('size', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se),), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,"
-            "), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('size', True, True, None, True, False, None, False, None), 'instance', 'missing', False),), "
+            "False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (Non"
+            "e,)))"
         ),
     ),
     cls_names=(
@@ -921,11 +921,10 @@ def _process_dataclass__9d547d5decc5d9085839f177440a2fce3b34fda2():
     installer_sha1='e0fafb3e15f3c96887d518349ef4f2ca374ba0cc',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('inputs', True, True, None, True, False, None, False, None), 'instance', 'missing', F"
-            "alse), (('outputs', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), Fal"
-            "se), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)"
-            "))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('inputs', True, True, None, True, False, None, False, None), 'instance', 'missing', False), "
+            "(('outputs', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), (("
+            "False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -998,12 +997,12 @@ def _process_dataclass__e0fafb3e15f3c96887d518349ef4f2ca374ba0cc():
     installer_sha1='6b87c2e3c1816c53ccbfb9e27188b028fa2285e5',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('size', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('peek',"
-            " True, True, None, True, False, None, False, None), 'instance', 'value', False), (('used', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (F"
-            "alse, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
+            "'size', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('peek', True, "
+            "True, None, True, False, None, False, None), 'instance', 'value', False), (('used', True, True, None, True"
+            ", False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, F"
+            "alse), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1088,21 +1087,21 @@ def _process_dataclass__6b87c2e3c1816c53ccbfb9e27188b028fa2285e5():
     installer_sha1='d9ce61bf8b26549e96434046335868302a3cf5ba',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('context', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('ann"
-            "otations', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('stack', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('caches', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'missing', False), (('local_stores', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'missing', 'short'), (('body', True, True, None, True, False, N"
-            "one, False, None), 'instance', 'missing', 'short'), (('properties', True, True, None, True, False, None, F"
-            "alse, None), 'instance', 'missing', 'short'), (('_size', True, True, None, True, False, None, False, None)"
-            ", 'instance', 'value', False), (('implicitly_created', True, True, None, True, False, None, False, None), "
-            "'instance', 'value', False), (('replicated', True, True, None, True, False, None, False, None), 'instance'"
-            ", 'factory', False), (('replicates', True, True, None, True, False, None, False, None), 'instance', 'value"
-            "', 'short'), (('instruction_size', True, True, None, True, False, None, False, None), 'instance', 'value',"
-            " False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (Fal"
-            "se,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
+            "'context', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('annotation"
+            "s', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('stack', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'missing', False), (('caches', True, True, None, Tru"
+            "e, False, None, False, None), 'instance', 'missing', False), (('local_stores', True, True, None, True, Fal"
+            "se, None, False, None), 'instance', 'missing', 'short'), (('body', True, True, None, True, False, None, Fa"
+            "lse, None), 'instance', 'missing', 'short'), (('properties', True, True, None, True, False, None, False, N"
+            "one), 'instance', 'missing', 'short'), (('_size', True, True, None, True, False, None, False, None), 'inst"
+            "ance', 'value', False), (('implicitly_created', True, True, None, True, False, None, False, None), 'instan"
+            "ce', 'value', False), (('replicated', True, True, None, True, False, None, False, None), 'instance', 'fact"
+            "ory', False), (('replicates', True, True, None, True, False, None, False, None), 'instance', 'value', 'sho"
+            "rt'), (('instruction_size', True, True, None, True, False, None, False, None), 'instance', 'value', False)"
+            "), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), ("
+            "None,)))"
         ),
     ),
     cls_names=(
@@ -1243,13 +1242,13 @@ def _process_dataclass__d9ce61bf8b26549e96434046335868302a3cf5ba():
     installer_sha1='70f2295cf8382d93712767448d066232a23a0ae9',
     spec_keys=(
         (
-            "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
-            ", False, False), ((('filename', True, True, None, True, False, None, False, None), 'instance', 'missing', "
-            "False), (('kind', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('tex"
-            "t', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('begin', True, Tru"
-            "e, None, True, False, None, False, None), 'instance', 'missing', False), (('end', True, True, None, True, "
-            "False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False)"
-            ", ((), (), False, False), (), (False,), (True,), (None,)))"
+            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
+            ", False), ((('filename', True, True, None, True, False, None, False, None), 'instance', 'missing', False),"
+            " (('kind', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('text', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('begin', True, True, None"
+            ", True, False, None, False, None), 'instance', 'missing', False), (('end', True, True, None, True, False, "
+            "None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), "
+            "(), False, False), (), (False,), (True,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1356,11 +1355,11 @@ def _process_dataclass__70f2295cf8382d93712767448d066232a23a0ae9():
     installer_sha1='50960f605f02fecf286d0ab7125811a68f5e9a7f',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('open', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('body', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('close'"
-            ", True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), ()"
-            ", ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('open', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
+            "'body', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('close', True,"
+            " True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set"
+            "_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1438,11 +1437,11 @@ def _process_dataclass__50960f605f02fecf286d0ab7125811a68f5e9a7f():
     installer_sha1='be157bf1435898c4fe9e7b09d407a94a20b4e0f1',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', "
-            "False), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('siz"
-            "e', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), "
-            "(), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', False),"
+            " (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('size', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('s"
+            "et_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1518,10 +1517,10 @@ def _process_dataclass__be157bf1435898c4fe9e7b09d407a94a20b4e0f1():
     installer_sha1='4a6c0023036e306ed99827dacf59f60d388978f5',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', "
-            "False), (('size', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False"
-            "), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', False),"
+            " (('size', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((Fa"
+            "lse,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1592,12 +1591,12 @@ def _process_dataclass__4a6c0023036e306ed99827dacf59f60d388978f5():
     installer_sha1='0d1e9b49a4d61437084e7f7527f2c26eca33b532',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', "
-            "False), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('siz"
-            "e', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('members', True, T"
-            "rue, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_n"
-            "one',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', False),"
+            " (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('size', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('members', True, True, No"
+            "ne, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',),"
+            " (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1678,11 +1677,11 @@ def _process_dataclass__0d1e9b49a4d61437084e7f7527f2c26eca33b532():
     installer_sha1='612da017384bf45a00c98cb56e480d5f3fd5fd57',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('for_', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('header', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('body"
-            "', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), ("
-            "), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('for_', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
+            "'header', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('body', True"
+            ", True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('se"
+            "t_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1760,13 +1759,13 @@ def _process_dataclass__612da017384bf45a00c98cb56e480d5f3fd5fd57():
     installer_sha1='0da543700cec521d5bfb868bf8bdbf46f31d8479',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('if_', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
-            "e), (('condition', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('bo"
-            "dy', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('else_', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'missing', False), (('else_body', True, True, None,"
-            " True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (F"
-            "alse, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('if_', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
+            "condition', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('body', Tr"
+            "ue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('else_', True, True, Non"
+            "e, True, False, None, False, None), 'instance', 'missing', False), (('else_body', True, True, None, True, "
+            "False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (False, F"
+            "alse), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1854,15 +1853,15 @@ def _process_dataclass__0da543700cec521d5bfb868bf8bdbf46f31d8479():
     installer_sha1='3d36628875bd77bd97644af0b8c65e25ea9eda3b',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', "
-            "False), (('annotations', True, True, None, True, False, None, False, None), 'instance', 'missing', False),"
-            " (('kind', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('name', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('inputs', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'missing', False), (('outputs', True, True, None, True, Fa"
-            "lse, None, False, None), 'instance', 'missing', False), (('block', True, True, None, True, False, None, Fa"
-            "lse, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (False, False), ((), (),"
-            " False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', False),"
+            " (('annotations', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('kin"
+            "d', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('name', True, True"
+            ", None, True, False, None, False, None), 'instance', 'missing', False), (('inputs', True, True, None, True"
+            ", False, None, False, None), 'instance', 'missing', False), (('outputs', True, True, None, True, False, No"
+            "ne, False, None), 'instance', 'missing', False), (('block', True, True, None, True, False, None, False, No"
+            "ne), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False,"
+            " False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1958,14 +1957,14 @@ def _process_dataclass__3d36628875bd77bd97644af0b8c65e25ea9eda3b():
     installer_sha1='89e20d8bcc349f448769319f01dd87a43aa75d90',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', "
-            "False), (('annotations', True, True, None, True, False, None, False, None), 'instance', 'missing', False),"
-            " (('kind', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('name', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('inputs', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'missing', False), (('outputs', True, True, None, True, Fa"
-            "lse, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (False, Fal"
-            "se), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', False),"
+            " (('annotations', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('kin"
+            "d', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('name', True, True"
+            ", None, True, False, None, False, None), 'instance', 'missing', False), (('inputs', True, True, None, True"
+            ", False, None, False, None), 'instance', 'missing', False), (('outputs', True, True, None, True, False, No"
+            "ne, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (False, False), (("
+            "), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2056,12 +2055,12 @@ def _process_dataclass__89e20d8bcc349f448769319f01dd87a43aa75d90():
     installer_sha1='07932f17c28a0a8366661458f355abd26ae40cfb',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', "
-            "False), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('spi"
-            "lled', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('block', True, "
-            "True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_"
-            "none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', False),"
+            " (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('spilled', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('block', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',)"
+            ", (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2142,11 +2141,11 @@ def _process_dataclass__07932f17c28a0a8366661458f355abd26ae40cfb():
     installer_sha1='0e60f2509530239d3e2b39c7246397f0f782f070',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', "
-            "False), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('uop"
-            "s', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), "
-            "(), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', False),"
+            " (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('uops', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('s"
+            "et_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2222,13 +2221,13 @@ def _process_dataclass__0e60f2509530239d3e2b39c7246397f0f782f070():
     installer_sha1='1f98aa684c36390c5fc0f74dd457e61156cde31a',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('condition', True, True, None, True, False, None, False, None), 'instance', 'missing'"
-            ", False), (('body', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('e"
-            "lse_', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('else_body', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('endif', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), "
-            "(False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('condition', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
+            "), (('body', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('else_', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('else_body', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'missing', False), (('endif', True, True, None, True"
+            ", False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (False,"
+            " False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2316,10 +2315,10 @@ def _process_dataclass__1f98aa684c36390c5fc0f74dd457e61156cde31a():
     installer_sha1='8afd1d6d72542067204330e0f08e6a397159c700',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', "
-            "False),), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (Fal"
-            "se,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', False),"
+            "), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), ("
+            "None,)))"
         ),
     ),
     cls_names=(
@@ -2381,10 +2380,10 @@ def _process_dataclass__8afd1d6d72542067204330e0f08e6a397159c700():
     installer_sha1='cf312009a2053649764919e3160ec2d90f57da80',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', "
-            "False), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False"
-            "), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', False),"
+            " (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((Fa"
+            "lse,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2455,15 +2454,15 @@ def _process_dataclass__cf312009a2053649764919e3160ec2d90f57da80():
     installer_sha1='40a84f421c9fadab4c52e0ee6c27a441084cc116',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', "
-            "False), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('inp"
-            "uts', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('outputs', True,"
-            " True, None, True, False, None, False, None), 'instance', 'missing', False), (('flags', True, True, None, "
-            "True, False, None, False, None), 'instance', 'missing', False), (('targets', True, True, None, True, False"
-            ", None, False, None), 'instance', 'missing', False), (('as_sequence', True, True, None, True, False, None,"
-            " False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (False, False), ((), "
-            "(), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', False),"
+            " (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('inputs', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('outputs', True, True, "
+            "None, True, False, None, False, None), 'instance', 'missing', False), (('flags', True, True, None, True, F"
+            "alse, None, False, None), 'instance', 'missing', False), (('targets', True, True, None, True, False, None,"
+            " False, None), 'instance', 'missing', False), (('as_sequence', True, True, None, True, False, None, False,"
+            " None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), Fal"
+            "se, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2559,10 +2558,10 @@ def _process_dataclass__40a84f421c9fadab4c52e0ee6c27a441084cc116():
     installer_sha1='98e773f6cd04f3451f69dabf50dded4bd79d9464',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('contents', True, True, None, True, False, None, False, None), 'instance', 'missing',"
-            " False),), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,"
-            "), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('contents', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
+            ",), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (Non"
+            "e,)))"
         ),
     ),
     cls_names=(
@@ -2628,11 +2627,11 @@ def _process_dataclass__98e773f6cd04f3451f69dabf50dded4bd79d9464():
     installer_sha1='67a691e7489366ef4e54665fab43c9ea54532dc9',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', "
-            "False), (('name', True, True, None, False, False, None, False, None), 'instance', 'missing', False), (('si"
-            "ze', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), ("
-            "), ('set_none',), (False, False), ((), (), False, False), (), (False,), (True,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('context', False, True, None, False, False, None, False, None), 'instance', 'value', False),"
+            " (('name', True, True, None, False, False, None, False, None), 'instance', 'missing', False), (('size', Tr"
+            "ue, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('se"
+            "t_none',), (False, False), ((), (), False, False), (), (False,), (True,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2695,11 +2694,11 @@ def _process_dataclass__67a691e7489366ef4e54665fab43c9ea54532dc9():
     installer_sha1='649b88b33ab705ca0195e63a8f09e6908927fba9',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('while_', True, True, None, True, False, None, False, None), 'instance', 'missing', F"
-            "alse), (('condition', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'body', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False"
-            ",), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('while_', True, True, None, True, False, None, False, None), 'instance', 'missing', False), "
+            "(('condition', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('body',"
+            " True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (),"
+            " ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2777,11 +2776,11 @@ def _process_dataclass__649b88b33ab705ca0195e63a8f09e6908927fba9():
     installer_sha1='f7c0152bbc504a63843e9f5f1e3dcb168d72cb49',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('item', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('memory_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False), "
-            "(('in_local', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ("
-            "(True,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (True,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('item', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
+            "'memory_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('in_l"
+            "ocal', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((True,)"
+            ", (), ('none',), (False, False), ((), (), False, False), (), (False,), (True,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2828,11 +2827,11 @@ def _process_dataclass__f7c0152bbc504a63843e9f5f1e3dcb168d72cb49():
     installer_sha1='f52215163c69e0b14a4f46414be3fdd7695ec9d5',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('numeric', True, True, None, True, False, None, False, None), 'instance', 'missing', "
-            "False), (('positive', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'negative', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((F"
-            "alse,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (True,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('numeric', True, True, None, True, False, None, False, None), 'instance', 'missing', False),"
+            " (('positive', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('negati"
+            "ve', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,),"
+            " (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (True,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2897,14 +2896,14 @@ def _process_dataclass__f52215163c69e0b14a4f46414be3fdd7695ec9d5():
     installer_sha1='f81447dc587aeb7ab3dbb05801c070684dcf7efb',
     spec_keys=(
         (
-            "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
-            "e, False, False), ((('stack', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
-            "lse), (('inputs', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('out"
-            "puts', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('peeks', True, "
-            "True, None, True, False, None, False, None), 'instance', 'missing', False), (('check_liveness', True, True"
-            ", None, True, False, None, False, None), 'instance', 'missing', False), (('spilled', True, True, None, Tru"
-            "e, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, "
-            "False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
+            "e, False), ((('stack', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
+            "('inputs', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('outputs', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('peeks', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'missing', False), (('check_liveness', True, True, None,"
+            " True, False, None, False, None), 'instance', 'missing', False), (('spilled', True, True, None, True, Fals"
+            "e, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, False),"
+            " ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(

@@ -588,7 +588,6 @@ def _an_alloc_instance(ctx: AnalyzeCtx, op: AllocInstance) -> None:
     ctx.add_val(TypeCheck(
         cls_ref,
         require_ctor_alloc=True,
-        require_arena_basicsize=op.cls.__basicsize__ if op.args else 0,
     ))
 
 

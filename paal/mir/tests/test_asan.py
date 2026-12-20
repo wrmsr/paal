@@ -4,8 +4,8 @@ AddressSanitizer (ASan) MIR instrumentation and runtime proof-of-life tests.
 Cross-arch lowering and `via_text` parity tests run on every build using synthetic `__asan_*` addresses. Runtime
 execution tests run when `_rt.get_build_info()['asan']` is True and verify end-to-end that ASan catches intentional
 JIT heap buffer overflows (including unaligned granule-straddling accesses), heap use-after-free, `CasB` OOB,
-JIT `Alloc` stack buffer overflows/underflows (including sub-granule right redzones), and `Arena` inter-object redzone
-overflows + immediate/post-QSBR use-after-free, while accepting valid JIT heap, stack, atomic, and arena code.
+and JIT `Alloc` stack buffer overflows/underflows (including sub-granule right redzones), while accepting valid
+JIT heap, stack, atomic, and struct code.
 """
 import os
 import subprocess
@@ -178,8 +178,6 @@ from paal.mir.backend import assemble
 from paal.mir.builder import FunctionBuilder
 from paal.mir.nodes import Ty
 from paal.utils import dataclasses as dc
-from paal.arena import Arena
-from paal.arena import arena_reclaim
 
 assert _rt.get_build_info()['asan'], _rt.get_build_info()
 arch = _rt.get_build_info()['machine']
@@ -199,8 +197,8 @@ def _compile(fn):
     return mem
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True)
-class _ArenaPod:
+@dc.class_options(no_gc=True, unboxed=True)
+class _StructPod:
     a: int = dc.field(default=0) | dc.field_options(unboxed='i64')
     b: int = dc.field(default=0) | dc.field_options(unboxed='i64')
 
@@ -270,49 +268,8 @@ elif mode == 'stack_oob_left':
     fn = ct.CFUNCTYPE(ct.c_int64)(mem.addr)
     fn()
 
-elif mode == 'arena_oob':
-    # Read 8 bytes past _ArenaPod basicsize into the 16-byte poisoned arena redzone.
-    b = FunctionBuilder('arena_r', ret=Ty.L, params=[(Ty.L, 'p'), (Ty.L, 'off')])
-    b.block('start')
-    b.ret(b.load(b.add(b.param('p'), b.param('off'))))
-    mem = _compile(b.fn)
-    fn = ct.CFUNCTYPE(ct.c_int64, ct.c_void_p, ct.c_int64)(mem.addr)
-    with Arena() as a:
-        obj = a.alloc(_ArenaPod, 11, 22)
-        fn(id(obj), _ArenaPod.__basicsize__)
-
-elif mode == 'arena_uaf_immediate':
-    # Immediate field UAF after dealloc while the slab itself is still held alive by a second object.
-    b = FunctionBuilder('arena_uaf1', ret=Ty.L, params=[(Ty.L, 'p')])
-    b.block('start')
-    b.ret(b.load(b.add(b.param('p'), 32)))
-    mem = _compile(b.fn)
-    fn = ct.CFUNCTYPE(ct.c_int64, ct.c_void_p)(mem.addr)
-    with Arena() as a:
-        keep = a.alloc(_ArenaPod, 1, 2)
-        dead = a.alloc(_ArenaPod, 3, 4)
-        addr = id(dead)
-        del dead
-        fn(addr)
-        assert keep.a == 1
-
-elif mode == 'arena_uaf_post_qsbr':
-    # Post-QSBR UAF after arena close + reclaim poisons the entire slab payload including offset 0.
-    b = FunctionBuilder('arena_uaf2', ret=Ty.L, params=[(Ty.L, 'p')])
-    b.block('start')
-    b.ret(b.load(b.param('p')))
-    mem = _compile(b.fn)
-    fn = ct.CFUNCTYPE(ct.c_int64, ct.c_void_p)(mem.addr)
-    with Arena() as a:
-        obj = a.alloc(_ArenaPod, 5, 6)
-        addr = id(obj)
-        del obj
-    gc.collect()
-    arena_reclaim()
-    fn(addr)
-
 elif mode == 'valid':
-    # Valid heap (aligned + unaligned), atomic, CasB, repeated redzoned stack frames, and Arena objects.
+    # Valid heap (aligned + unaligned), atomic, CasB, repeated redzoned stack frames, and no_gc struct objects.
     b = FunctionBuilder('valid_ops', ret=Ty.L, params=[(Ty.L, 'p'), (Ty.L, 'lk')])
     b.block('start')
     s4 = b.alloc8(4)
@@ -342,12 +299,10 @@ elif mode == 'valid':
         assert res == 0x0102030405060708 + 0x12345678 + 0xDEADBEEF + 1, hex(res)
     libc.free(buf)
     libc.free(lk_buf)
-    with Arena() as a:
-        objs = [a.alloc(_ArenaPod, i, i * 2) for i in range(64)]
-        assert sum(o.a + o.b for o in objs) == sum(i * 3 for i in range(64))
-        objs.clear()
+    objs = [_StructPod(i, i * 2) for i in range(64)]
+    assert sum(o.a + o.b for o in objs) == sum(i * 3 for i in range(64))
+    objs.clear()
     gc.collect()
-    arena_reclaim()
     print('VALID_OK')
 """
 
@@ -382,9 +337,6 @@ def test_asan_runtime_proof_of_life() -> None:
         ('casb_oob', 'ERROR: AddressSanitizer: heap-buffer-overflow'),
         ('stack_oob_right', 'ERROR: AddressSanitizer: use-after-poison'),
         ('stack_oob_left', 'ERROR: AddressSanitizer: use-after-poison'),
-        ('arena_oob', 'ERROR: AddressSanitizer: use-after-poison'),
-        ('arena_uaf_immediate', 'ERROR: AddressSanitizer: use-after-poison'),
-        ('arena_uaf_post_qsbr', 'ERROR: AddressSanitizer: use-after-poison'),
     )
     for mode, expected in cases:
         res = run_mode(mode, halt_opts)
@@ -396,7 +348,7 @@ def test_asan_runtime_proof_of_life() -> None:
     assert 'ERROR: AddressSanitizer: heap-buffer-overflow' in r_cont.stderr, r_cont.stderr[-1000:]
     assert 'CONTINUED' in r_cont.stdout, (r_cont.stdout, r_cont.stderr[-1000:])
 
-    # Verify valid JIT heap + stack + atomic + CasB + Arena execution passes with zero ASan reports.
+    # Verify valid JIT heap + stack + atomic + CasB + struct execution passes with zero ASan reports.
     r_ok = run_mode('valid', halt_opts)
     assert r_ok.returncode == 0, (r_ok.returncode, r_ok.stdout, r_ok.stderr[-1000:])
     assert 'VALID_OK' in r_ok.stdout

@@ -480,28 +480,7 @@ def immutable_vectorcall(obj: object, /) -> int: ...
 
 
 ##
-# struct type factory & mmap VA arena cage (structs.cc, arena.cc)
-
-
-_P = ta.ParamSpec('_P')
-_T = ta.TypeVar('_T')
-
-
-class Arena:
-    def __init__(self) -> None: ...
-
-    def alloc(self, cls: ta.Callable[_P, _T], /, *args: _P.args, **kwargs: _P.kwargs) -> _T: ...
-
-    def close(self) -> None: ...
-
-    @property
-    def closed(self) -> bool: ...
-
-    def stats(self) -> dict[str, int]: ...
-
-    def __enter__(self) -> ta.Self: ...
-
-    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> ta.Literal[False]: ...
+# struct type factory (structs.cc)
 
 
 def make_struct_type(
@@ -513,23 +492,10 @@ def make_struct_type(
         *,
         no_gc: bool = False,
         weakref: bool = False,
-        arena: bool = False,
 ) -> type: ...
 
 
 def is_pod_struct_type(cls: object, /) -> bool: ...
-
-
-def is_arena_struct_type(cls: object, /) -> bool: ...
-
-
-def arena_cage_stats() -> dict[str, int]: ...
-
-
-def arena_reclaim() -> int: ...
-
-
-def arena_clear_list(lst: list[ta.Any], /) -> None: ...
 
 
 ##

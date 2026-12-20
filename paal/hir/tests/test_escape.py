@@ -13,7 +13,6 @@ import typing as ta
 import pytest
 
 from ... import api
-from ...arena import Arena
 from ...testing import wait_jit_idle
 from ...utils import dataclasses as pdc
 from .. import testing
@@ -2998,7 +2997,7 @@ _TEST_INLINE_SYM_ZERO = _TestInlineSym(0, 0)
 
 
 @pdc.dataclass(slots=True)
-@pdc.class_options(no_gc=True, arena=True, unboxed='auto')
+@pdc.class_options(no_gc=True, unboxed='auto')
 class _TestInlineCon:
     kind: int = pdc.field(default=0) | pdc.field_options(unboxed='i32')
     sym: _TestInlineSym = pdc.field(default=_TEST_INLINE_SYM_ZERO) | pdc.field_options(inline=True)
@@ -3039,7 +3038,7 @@ def test_inline_value_fields_and_multiblock_alloc_instance_escape() -> None:
     `AllocInstance` scalar replacement (`VirtualRecord(ctor=None)`):
     - `read_sym`, `copy_sym`, `set_new_sym`, `set_new_sym_masked`, `cmp_syms`, recursive `read_rec`, boxed-slot
       `read_named`/`copy_named`, and non-inline helper `use_helper_sym` eliminate `AllocInstance` completely (0).
-    - `make_con_arena` keeps ONLY `AllocInstance _TestInlineCon arena` (0 `AllocInstance _TestInlineSym`).
+    - `make_con` keeps ONLY `AllocInstance _TestInlineCon` (0 `AllocInstance _TestInlineSym`).
     - Cold exits (wrong receiver type, `i32` overflow with zero partial mutation, `TypeError`, raising setter
       with `owned_mask != 0`) materialize the exact `_TestInlineSym`/`_TestInlineTaggedSym` instance lazily and pass
       `--hir-refs`.
@@ -3079,8 +3078,8 @@ def test_inline_value_fields_and_multiblock_alloc_instance_escape() -> None:
     def cmp_syms(a: ta.Any, b: ta.Any) -> bool:
         return a.sym == b.sym
 
-    def make_con_arena(ar: Arena, kind: int, t: int, i: int) -> _TestInlineCon:
-        return ar.alloc(_TestInlineCon, kind, _TestInlineSym(t & 3, i & 0xFFFF), 0)
+    def make_con(kind: int, t: int, i: int) -> _TestInlineCon:
+        return _TestInlineCon(kind, _TestInlineSym(t & 3, i & 0xFFFF), 0)
 
     def read_rec(r: _TestInlineRecOuter) -> int:
         return r.mid.sym.type + r.mid.sym.id + r.mid.tag
@@ -3104,14 +3103,13 @@ def test_inline_value_fields_and_multiblock_alloc_instance_escape() -> None:
     nc1 = _TestInlineNamedCon(_TestInlineTaggedSym('beta', 20))
 
     with hir_session(direct_entries=True):
-        ar = Arena()
         for fn, args, want_ai in (
             (read_sym, (c0,), 0),
             (copy_sym, (c1, c0), 0),
             (set_new_sym, (c1, 2, 3), 0),
             (set_new_sym_masked, (c1, 2, 3), 0),
             (cmp_syms, (c0, c2), 0),
-            (make_con_arena, (ar, 1, 2, 3), 1),
+            (make_con, (1, 2, 3), 1),
             (read_rec, (r0,), 0),
             (read_named, (nc0,), 0),
             (copy_named, (nc1, nc0), 0),
@@ -3121,7 +3119,7 @@ def test_inline_value_fields_and_multiblock_alloc_instance_escape() -> None:
             g = graph_of(fn)
             assert g.count('AllocInstance') == want_ai, (fn.__name__, want_ai, g)
             if want_ai == 1:
-                assert 'AllocInstance _TestInlineCon arena' in g and 'AllocInstance _TestInlineSym' not in g, g
+                assert 'AllocInstance _TestInlineCon' in g and 'AllocInstance _TestInlineSym' not in g, g
             assert (api.get_compiled_metadata(fn.__code__) or {}).get('frameless_offset') is not None, fn.__name__
 
         # Hot & cold deopt materialization verification!
@@ -3150,10 +3148,10 @@ def test_inline_value_fields_and_multiblock_alloc_instance_escape() -> None:
         set_new_sym(c_guard, 77, 88)
         assert c_guard.sym == _TestInlineSym(77, 88)
 
-        # Arena constructor cold deopt (kind overflow) while VirtualRecord _TestInlineSym is live on stack.
+        # Constructor cold deopt (kind overflow) while VirtualRecord _TestInlineSym is live on stack.
         with pytest.raises(OverflowError):
-            make_con_arena(ar, 1 << 70, 2, 3)
-        c_made = make_con_arena(ar, 4, 3, 99)
+            make_con(1 << 70, 2, 3)
+        c_made = make_con(4, 3, 99)
         assert c_made.kind == 4 and c_made.sym == _TestInlineSym(3, 99)
 
         # Boxed-slot VirtualRecord (owned_mask != 0) cold materialization + raising setter!
@@ -3164,7 +3162,6 @@ def test_inline_value_fields_and_multiblock_alloc_instance_escape() -> None:
         assert read_named(nc0) == 15
         assert read_rec(r0) == 6
         assert use_helper_sym(5, 100) == 105
-        ar.close()
 
     # Refcount & interpreter-parity verification across hot + cold materialization exits (`--hir-refs`).
     check(read_sym, [(c0,)], [(c1,), (_SymHolder(_TestInlineSym(4, 5)),)])

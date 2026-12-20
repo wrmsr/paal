@@ -111,10 +111,6 @@ def _check_params(
         raise TypeError(f'{cls.__name__}: no_gc requires slots=True')
     if co.unboxed in (True, 'auto') and not params.slots:
         raise TypeError(f'{cls.__name__}: unboxed requires slots=True')
-    if co.arena and not params.slots:
-        raise TypeError(f'{cls.__name__}: arena requires slots=True')
-    if co.arena and not co.no_gc:
-        raise TypeError(f'{cls.__name__}: arena requires no_gc=True')
     if co.soa and not params.slots:
         raise TypeError(f'{cls.__name__}: soa requires slots=True')
 
@@ -234,7 +230,6 @@ def _build_class_spec(
         slots=bool(params.slots),
         weakref_slot=bool(params.weakref_slot),
         no_gc=bool(co.no_gc),
-        arena=bool(co.arena),
         unboxed=co.unboxed,
         cache_hash=bool(co.cache_hash),
         soa=bool(co.soa),

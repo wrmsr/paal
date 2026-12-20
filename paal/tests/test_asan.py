@@ -6,8 +6,7 @@ Runs cleanly on both regular and ASan-instrumented builds, exercising:
 - HIR Tier-1 profiling (`ProfileStore`/`RawWords`), Tier-2, frameless & `[UB]` entries, deep splicing, lazy callee
   frames, `VirtualRecord`, virtual iterators/tuples/slices, `DictLookupTuple2`, `CallLruCache`, `BisectInt`, `PolyEq`,
   `DepSet` watchers, and deopt storms;
-- `Arena` (C++ & JIT `AllocInstance ... arena`, `arena_clear_list`, POD + `no_gc` + weakrefs + cross-thread escape +
-  QSBR reclaim), `inline=True` dataclass fields, and `dc.Soa[T]` + `ArrayCache`;
+- `no_gc` structs + weakrefs, `inline=True` dataclass fields, and `dc.Soa[T]` + `ArrayCache`;
 - Containers, strings, `bytearray`, `array.array` (incl. concurrent 4-thread stress);
 - Generators, `yield from`, sync `await`, `hookless=True`, `rote`, and deep recursive JIT stack frame unpoisoning.
 """
@@ -29,10 +28,6 @@ import pytest
 
 from .. import _rt
 from .. import get_compiled_metadata
-from ..arena import Arena
-from ..arena import arena_cage_stats
-from ..arena import arena_clear_list
-from ..arena import arena_reclaim
 from ..testing import jit_session
 from ..testing import native_backend
 from ..utils import dataclasses as dc
@@ -53,7 +48,7 @@ class _InlineLeaf:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed='auto', soa=True)
+@dc.class_options(no_gc=True, unboxed='auto', soa=True)
 class _SoaRow:
     tag: int = 0
     weight: float = 0.0
@@ -63,8 +58,8 @@ class _SoaRow:
 
 
 @dc.dataclass(slots=True, weakref_slot=True)
-@dc.class_options(no_gc=True, arena=True)
-class _WeakArenaRec:
+@dc.class_options(no_gc=True)
+class _WeakStructRec:
     val: int = 0
     payload: object = None
 
@@ -210,28 +205,26 @@ def test_asan_hir_tiers_splicing_frameless_and_deopts() -> None:
         assert compute(xs, tup, d2, fd, 'k2', 6) == expected
 
 
-def test_asan_arena_structs_inline_and_soa() -> None:
+def test_asan_structs_inline_and_soa() -> None:
     gc.collect()
-    arena_reclaim()
 
     def build_and_sum(n: int, payload: object) -> int:
-        with Arena() as a:
-            rows: list[_SoaRow] = []
-            weaks: list[weakref.ref[_WeakArenaRec]] = []
-            for i in range(n):
-                opt = _InlineLeaf(i, i + 1) if (i & 1) == 0 else None
-                rows.append(a.alloc(_SoaRow, i, float(i) * 0.5, _InlineLeaf(i, i * 2), opt, payload))
-                w = a.alloc(_WeakArenaRec, i, payload)
-                weaks.append(weakref.ref(w))
-                del w
-            assert all(wr() is None for wr in weaks)
-            tot = 0
-            for r in rows:
-                tot += r.tag + r.leaf.x + r.leaf.y
-                if r.opt_leaf is not None:
-                    tot += r.opt_leaf.x
-            arena_clear_list(rows)
-            return tot
+        rows: list[_SoaRow] = []
+        weaks: list[weakref.ref[_WeakStructRec]] = []
+        for i in range(n):
+            opt = _InlineLeaf(i, i + 1) if (i & 1) == 0 else None
+            rows.append(_SoaRow(i, float(i) * 0.5, _InlineLeaf(i, i * 2), opt, payload))
+            w = _WeakStructRec(i, payload)
+            weaks.append(weakref.ref(w))
+            del w
+        assert all(wr() is None for wr in weaks)
+        tot = 0
+        for r in rows:
+            tot += r.tag + r.leaf.x + r.leaf.y
+            if r.opt_leaf is not None:
+                tot += r.opt_leaf.x
+        rows.clear()
+        return tot
 
     def soa_scan(soa: dc.Soa[_SoaRow], cb: ta.Callable[[int], int]) -> int:
         tot = 0
@@ -247,7 +240,7 @@ def test_asan_arena_structs_inline_and_soa() -> None:
     def bump(x: int) -> int:
         return x + 1
 
-    payload = ['asan-arena-payload']
+    payload = ['asan-struct-payload']
     soa = dc.Soa(_SoaRow)
     for i in range(64):
         soa.append(_SoaRow(i, float(i), _InlineLeaf(i, i + 1), _InlineLeaf(1, 2) if (i & 1) else None, payload))
@@ -263,16 +256,14 @@ def test_asan_arena_structs_inline_and_soa() -> None:
         assert build_and_sum(128, payload) > 0
         assert soa_scan(soa, bump) > 0
 
-        # Cross-thread arena escape + QSBR reclamation under ASan.
+        # Cross-thread struct escape + deallocation under ASan.
         escaped: list[_SoaRow] = []
 
         def producer(_tid: int) -> None:
-            with Arena() as a:
-                for i in range(64):
-                    r = a.alloc(_SoaRow, i, 1.0, _InlineLeaf(i, 2), None, payload)
-                    if i % 8 == 0:
-                        escaped.append(r)
-            arena_reclaim()
+            for i in range(64):
+                r = _SoaRow(i, 1.0, _InlineLeaf(i, 2), None, payload)
+                if i % 8 == 0:
+                    escaped.append(r)
 
         _run_threads(3, producer)
         assert sum(r.tag for r in escaped) >= 0
@@ -280,8 +271,6 @@ def test_asan_arena_structs_inline_and_soa() -> None:
 
     soa.clear()
     gc.collect()
-    arena_reclaim()
-    assert arena_cage_stats()['slabs_in_use'] == 0
 
 
 def test_asan_containers_arrays_and_multithreaded_ops() -> None:

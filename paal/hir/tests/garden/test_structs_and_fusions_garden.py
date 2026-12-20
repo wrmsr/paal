@@ -1,13 +1,12 @@
 # ruff: noqa: S101
 """
-Optimization Garden — `no_gc`/`PyMemberDef`, `Arena`, `struct` Ops, `ForwardLoads`, Container Fusions,
+Optimization Garden — `no_gc`/`PyMemberDef`, `struct` Ops, `ForwardLoads`, Container Fusions,
 and Multi-Optimization Combinations.
 """
 import array
 import struct
 import typing as ta
 
-from .... import _rt
 from ....utils import dataclasses as dc
 from ...testing import check
 from .helpers import assert_garden
@@ -17,7 +16,7 @@ from .helpers import assert_garden
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True)
 class _NoGcNode:
     tag: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     val: int = dc.field(default=0) | dc.field_options(unboxed='i64')
@@ -68,25 +67,21 @@ _UNPACK_U32_FROM = _ST_U32.unpack_from
 # Individual optimizations
 
 
-def test_garden_nogc_unboxed_member_ops_and_arena_alloc() -> None:
+def test_garden_nogc_unboxed_member_ops() -> None:
     def update_node(node: _NoGcNode, d: int) -> float:
         node.tag = node.tag + 1
         node.val = node.val + d
         node.weight = node.weight + float(d)
         return float(node.tag + node.val) + node.weight
 
-    def alloc_in_arena(n: int) -> int:
-        arena = _rt.Arena()
-        try:
-            nodes: list[_NoGcNode] = []
-            for i in range(n):
-                nodes.append(arena.alloc(_NoGcNode, i, i * 2, float(i)))
-            total = 0
-            for nd in nodes:
-                total += nd.tag + nd.val
-            return total
-        finally:
-            arena.close()
+    def alloc_nodes(n: int) -> int:
+        nodes: list[_NoGcNode] = []
+        for i in range(n):
+            nodes.append(_NoGcNode(i, i * 2, float(i)))
+        total = 0
+        for nd in nodes:
+            total += nd.tag + nd.val
+        return total
 
     assert_garden(
         update_node,
@@ -97,10 +92,10 @@ def test_garden_nogc_unboxed_member_ops_and_arena_alloc() -> None:
         require_frameless=True,
     )
     assert_garden(
-        alloc_in_arena,
+        alloc_nodes,
         [(8,), (16,)],
         [(0,), (1,)],
-        require_ops=('AllocInstance _NoGcNode arena', 'LoadMember'),
+        require_ops=('AllocInstance _NoGcNode', 'LoadMember'),
     )
 
 

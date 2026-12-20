@@ -130,7 +130,7 @@ class ObjectDesc:
 
 @dc.dataclass(frozen=True, slots=True)
 class AllocDesc(ObjectDesc):
-    """Descriptor for `AllocInstance(cls, version)` (no arena arg, no `__del__`, no `__weakref__`)."""
+    """Descriptor for `AllocInstance(cls, version)` (no `__del__`, no `__weakref__`)."""
 
     type_version: int
     instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
@@ -207,7 +207,7 @@ def make_desc(blk: Block, op: Op) -> ObjectDesc | None:
     """Return an `ObjectDesc` if `op` is a virtualizable allocation site, else `None`."""
 
     if isinstance(op, AllocInstance):
-        if op.args or not is_nofin_cls(op.cls):
+        if not is_nofin_cls(op.cls):
             return None
         return AllocDesc(
             cls=op.cls,

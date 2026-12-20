@@ -154,8 +154,8 @@ def _v_build_dict(op: BuildDict) -> None:
 
 @_rb.on()
 def _v_alloc_instance(op: AllocInstance) -> None:
-    if len(op.args) not in (0, 1) or (len(op.args) == 1 and op.args[0].rep is not Rep.REF):
-        raise VerifyError(f'{_what(op)} takes 0 or 1 REF arguments')
+    if op.args:
+        raise VerifyError(f'{_what(op)} takes no arguments')
 
 
 @_rb.on()

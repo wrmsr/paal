@@ -28,7 +28,7 @@ _SYM0 = _Sym()
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True, soa=True)
+@dc.class_options(no_gc=True, unboxed=True, soa=True)
 class _InsLike:
     op: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     cls: int = dc.field(default=0) | dc.field_options(unboxed='i32')
@@ -39,7 +39,7 @@ class _InsLike:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True, soa=True)
+@dc.class_options(no_gc=True, unboxed=True, soa=True)
 class _TmpLike:
     name: str = ''
     use_off: int = dc.field(default=-1) | dc.field_options(unboxed='i32')
@@ -54,7 +54,7 @@ class _TmpLike:
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True, soa=True)
+@dc.class_options(no_gc=True, unboxed=True, soa=True)
 class _FullTmpLike:
     name: str = ''
     def_: object | None = None
@@ -669,7 +669,7 @@ def test_soa_hir_while_loop_helpers_parity_and_refcounts(
 
 
 @dc.dataclass(slots=True)
-@dc.class_options(no_gc=True, arena=True, unboxed=True, soa=True)
+@dc.class_options(no_gc=True, unboxed=True, soa=True)
 class _MixedRow:
     a: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     b: int = dc.field(default=0) | dc.field_options(unboxed='i32')

@@ -135,7 +135,6 @@ class TypeCheck(ValidationRecord):
     cls: ObjRef
     require_immutable: bool = False
     require_ctor_alloc: bool = False
-    require_arena_basicsize: int = 0
 
 
 @dc.dataclass(frozen=True, slots=True)
