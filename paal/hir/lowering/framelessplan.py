@@ -40,6 +40,7 @@ from ..ir.ops import ArrayPopInt
 from ..ir.ops import ArrayUnlock
 from ..ir.ops import BoxInt
 from ..ir.ops import ByteArrayExtend
+from ..ir.ops import ByteArrayExtendZero
 from ..ir.ops import Call
 from ..ir.ops import CallBound
 from ..ir.ops import CallBuiltin
@@ -159,6 +160,7 @@ _IMPURE_CORO_OPS: tuple[type[Op], ...] = (
     ListAppend,
     ListExtend,
     ByteArrayExtend,
+    ByteArrayExtendZero,
     ListReversePrefix,
     DictPop,
     SetAdd,

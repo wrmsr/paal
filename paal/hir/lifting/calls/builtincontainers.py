@@ -15,6 +15,8 @@ from ...ir.ops import ArrayPopInt
 from ...ir.ops import BuildEmptyDict
 from ...ir.ops import BuildEmptySet
 from ...ir.ops import BuildList
+from ...ir.ops import ByteArrayExtend
+from ...ir.ops import ByteArrayNew
 from ...ir.ops import Close
 from ...ir.ops import Const
 from ...ir.ops import ConstInt
@@ -298,6 +300,41 @@ class BuiltinContainerEmitters:
         if lf.inline is not None:
             lf.inline.done = True
         lf.release(instr, [e.value for e in (recv, arg_entry) if e.owned and e.value.rep is Rep.REF])
+        return True
+
+    def empty_bytearray(self, instr: DecodedInstr) -> bool:
+        lf = self._l
+        if lf.observed:
+            return False
+        st = lf.state
+        ba = lf.emit(ByteArrayNew(args=[lf.emit(ConstInt(value=0))], state=lf.frame_state(instr)))
+        del st.stack[-2:]
+        st.stack.append(Entry(ba, owned=True))
+        return True
+
+    def bytearray_extend(self, instr: DecodedInstr) -> bool:
+        lf = self._l
+        st = lf.state
+        if (
+            lf.observed or
+            st.stack[-2].value.rep is not Rep.REF or
+            st.stack[-2].local is not None or
+            st.stack[-1].value.rep is not Rep.REF or
+            st.stack[-1].local is not None or
+            lf.known_type(st.stack[-2].value) is not bytearray or
+            lf.known_type(st.stack[-1].value) is not bytes
+        ):
+            return False
+
+        recv, arg_entry = st.stack[-2], st.stack[-1]
+        lf.emit(ByteArrayExtend(args=[recv.value, arg_entry.value], state=lf.frame_state(instr)))
+        del st.stack[-3:]
+        st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
+        if lf.inline is not None:
+            lf.inline.done = True
+        rels = [e.value for e in (recv, arg_entry) if e.owned and e.value.rep is Rep.REF]
+        if rels:
+            lf.release(instr, rels)
         return True
 
     # sets and mappings

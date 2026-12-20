@@ -2,9 +2,10 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'builtin_method_calls' (fingerprint=8512892763d6ef0b)."""
+"""Prebuilt compiled matcher for 'builtin_method_calls' (fingerprint=6e59a7bf43a29745)."""
 import typing as ta
 from array import array as _Q_array
+from builtins import bytearray as _Q_bytearray
 from builtins import dict as _Q_dict
 from builtins import frozendict as _Q_frozendict
 from builtins import frozenset as _Q_frozenset
@@ -15,6 +16,7 @@ from builtins import set as _Q_set
 
 from .methodrules import _m_array_append as _h__m_array_append
 from .methodrules import _m_array_pop as _h__m_array_pop
+from .methodrules import _m_bytearray_extend as _h__m_bytearray_extend
 from .methodrules import _m_dict_get as _h__m_dict_get
 from .methodrules import _m_dict_pop as _h__m_dict_pop
 from .methodrules import _m_frozendict_get as _h__m_frozendict_get
@@ -31,6 +33,7 @@ from .methodrules import _m_set_isdisjoint as _h__m_set_isdisjoint
 _C_object___init__ = _Q_object.__init__
 _C_list_append = _Q_list.append
 _C_list_extend = _Q_list.extend
+_C_bytearray_extend = _Q_bytearray.extend
 _C_array_append = _Q_array.append
 _C_array_pop = _Q_array.pop
 _C_dict_get = _Q_dict.get
@@ -50,12 +53,13 @@ _C_int_from_bytes = _Q_int.__dict__['from_bytes']
 
 MATCHER_NAME: str = 'builtin_method_calls'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '8512892763d6ef0b217b51736fabb8d03c8f42fdbc3dced03faaeacd8a86f44c'
+FINGERPRINT: str = '6e59a7bf43a29745dab8a8e090669ef35e9175b0fe189b82b921720cd13c487c'
 DISPATCH_BY: ta.Any = ('obj',)
 RULE_NAMES: tuple[str, ...] = (
     '_m_object_init',
     '_m_list_append',
     '_m_list_extend',
+    '_m_bytearray_extend',
     '_m_array_append',
     '_m_array_pop',
     '_m_dict_get',
@@ -88,6 +92,13 @@ def _match_list_extend(ctx, op):
     _f0 = op.nargs
     if _f0 == 1:
         return _h__m_list_extend(ctx, op)
+    return None
+
+
+def _match_bytearray_extend(ctx, op):
+    _f0 = op.nargs
+    if _f0 == 1:
+        return _h__m_bytearray_extend(ctx, op)
     return None
 
 
@@ -179,6 +190,7 @@ DISPATCH: ta.Mapping[ta.Any, ta.Callable[..., ta.Any]] = frozendict({
     _C_object___init__: _match_object___init__,
     _C_list_append: _match_list_append,
     _C_list_extend: _match_list_extend,
+    _C_bytearray_extend: _match_bytearray_extend,
     _C_array_append: _match_array_append,
     _C_array_pop: _match_array_pop,
     _C_dict_get: _match_dict_get,

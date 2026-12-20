@@ -1342,6 +1342,41 @@ class ByteArrayExtend(Op):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True)
+class ByteArrayNew(Op):
+    """Allocate a zero-initialized `bytearray` of length `args[0]` (`Rep.INT`) via `ll_bytearray_new_zero`."""
+
+    rep: Rep | None = Rep.REF
+    type: type | None = bytearray
+
+    ARG_REPS = (Rep.INT,)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class BytesNew(Op):
+    """Allocate a zero-initialized `bytes` of length `args[0]` (`Rep.INT`) via `ll_bytes_new_zero`."""
+
+    rep: Rep | None = Rep.REF
+    type: type | None = bytes
+
+    ARG_REPS = (Rep.INT,)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class ByteArrayExtendZero(Op):
+    """In-place grow exact `bytearray` `args[0]` by `args[1]` (`Rep.INT`) zero bytes via `ll_bytearray_extend_zero`."""
+
+    rep: Rep | None = None
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
 class BytesToInt(Op):
     """
     Unsigned `int.from_bytes(args[0], 'big'|'little')` for exact `bytes`: inline fast path for `0 <= len <= 7`

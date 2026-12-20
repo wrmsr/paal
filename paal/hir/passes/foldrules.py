@@ -20,7 +20,11 @@ from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
 from ..ir.ops import BuildTuple
+from ..ir.ops import ByteArrayExtend
+from ..ir.ops import ByteArrayExtendZero
+from ..ir.ops import ByteArrayNew
 from ..ir.ops import BytesConcat
+from ..ir.ops import BytesNew
 from ..ir.ops import BytesSlice
 from ..ir.ops import BytesSliceToInt
 from ..ir.ops import BytesToInt
@@ -989,10 +993,61 @@ class StrOrdItemFusion(FusionRule):
         return idx + 1
 
 
+class ByteArrayExtendZeroFusion(FusionRule):
+    """Fuse `BytesNew(k)` + `ByteArrayExtend(ba, tmp)` + kills -> `ByteArrayExtendZero(ba, k)`."""
+
+    @property
+    def name(self) -> str:
+        return 'bytearray-extend-zero'
+
+    @property
+    def producer_types(self) -> tuple[type[Op], ...]:
+        return (BytesNew, ByteArrayNew)
+
+    def try_fuse(self, ctx: FusionContext, block: Block, idx: int, op: Op) -> int | None:
+        if not isinstance(op, (BytesNew, ByteArrayNew)) or op.state is None or op in ctx.uses.phi_or_term_used:
+            return None
+
+        j = idx + 1
+        guards_between: list[Op] = []
+        ext: ByteArrayExtend | None = None
+        while j < len(block.ops):
+            nxt = block.ops[j]
+            if isinstance(nxt, GuardType) and nxt.args[0] is not op:
+                guards_between.append(nxt)
+                j += 1
+                continue
+            if isinstance(nxt, ByteArrayExtend) and nxt.args[1] is op and nxt.args[0] is not op:
+                ext = nxt
+                break
+            break
+
+        if ext is None:
+            return None
+
+        skip = frozenset((op, ext, *guards_between))
+        scan = scan_graph_uses(ctx.order, op, skip_ops=skip)
+        if scan is None:
+            return None
+
+        op_state = op.state
+        for g in guards_between:
+            g.state = op_state
+
+        fused = ta.cast(Op, ctx.graph.add(ByteArrayExtendZero(
+            args=[ext.args[0], op.args[0]],
+            state=op_state,
+        )))
+        block.ops[idx:j + 1] = [*guards_between, fused]
+        remove_ops_in_order(ctx.order, set(scan.kills))
+        return idx + len(guards_between) + 1
+
+
 @locked_cached_nullary
 def default_fold_fusions() -> FusionRuleSet:
     return FusionRuleSet.of(
         BytesSliceToIntFusion(),
+        ByteArrayExtendZeroFusion(),
         StrOrdItemFusion(),
         name='fold_fusions',
     )

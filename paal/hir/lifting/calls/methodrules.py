@@ -56,6 +56,11 @@ def _m_list_extend(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
     return ctx.containers.list_extend(site.instr)
 
 
+@_rb.on_key(bytearray.extend, attrs={'nargs': 1}, group='bytes')
+def _m_bytearray_extend(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
+    return ctx.containers.bytearray_extend(site.instr)
+
+
 @_rb.on_key(array.array.append, attrs={'nargs': 1}, group='array')
 def _m_array_append(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
     return ctx.containers.array_append(site.instr)

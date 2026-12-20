@@ -551,6 +551,78 @@ def ll_bytearray_iadd_bytes(ba: ptr, b: ptr) -> i32:
     return 1
 
 
+# cpy: Objects/bytearrayobject.c:PyByteArray_FromStringAndSize
+@mir_fn
+def ll_bytearray_new_zero(n: i64) -> ptr:
+    if unlikely(n < 0 or BA_VALID == 0):
+        return NULL
+    if n == 0:
+        res0: ptr = cpy.PyByteArray_FromStringAndSize(EMPTY_BYTES_ADDR + BYTES_SVAL_OFF, 0)
+        if unlikely(res0 == NULL):
+            cpy.PyErr_Clear()
+        return res0
+    res: ptr = cpy.PyByteArray_FromStringAndSize(NULL, n)
+    if unlikely(res == NULL):
+        cpy.PyErr_Clear()
+        return NULL
+    cpy.memset(load_ptr(res, BA_START_OFF), i32(0), u64(n))
+    return res
+
+
+# cpy: Objects/bytesobject.c:PyBytes_FromStringAndSize
+@mir_fn
+def ll_bytes_new_zero(n: i64) -> ptr:
+    if unlikely(n < 0):
+        return NULL
+    if n == 0:
+        return EMPTY_BYTES_ADDR
+    res: ptr = cpy.PyBytes_FromStringAndSize(NULL, n)
+    if unlikely(res == NULL):
+        cpy.PyErr_Clear()
+        return NULL
+    cpy.memset(res + BYTES_SVAL_OFF, i32(0), u64(n))
+    return res
+
+
+# cpy: Objects/bytearrayobject.c:PyByteArray_Resize, Python/critical_section.c:_PyCriticalSection_BeginSlow
+@mir_fn
+def ll_bytearray_extend_zero(ba: ptr, n: i64) -> i32:
+    if unlikely(n < 0 or BA_VALID == 0):
+        return 0
+    if n == 0:
+        return 1
+    cs: ptr = stack_alloc(CS_SIZE)
+    cpy.PyCriticalSection_Begin(cs, ba)
+    exports: i64 = load_i64(ba, BA_EXPORTS_OFF)
+    if unlikely(exports != 0):
+        cpy.PyCriticalSection_End(cs)
+        return 0
+    old: i64 = load_i64(ba, BA_SIZE_OFF)
+    if unlikely(n > PY_SSIZE_T_MAX - old):
+        cpy.PyCriticalSection_End(cs)
+        return 0
+    new_sz: i64 = old + n
+    alloc: i64 = load_i64(ba, BA_ALLOC_OFF)
+    base: ptr = load_ptr(ba, BA_BYTES_OFF)
+    start: ptr = load_ptr(ba, BA_START_OFF)
+    if likely(base != NULL and start != NULL):
+        head: i64 = i64(start) - i64(base)
+        avail: i64 = alloc - head
+        if likely(head >= 0 and n < avail - old):
+            cpy.memset(start + old, i32(0), u64(n))
+            store_u8(start, new_sz, u8(0))
+            atomic_store_i64_relaxed(ba, BA_SIZE_OFF, new_sz)
+            cpy.PyCriticalSection_End(cs)
+            return 1
+    if unlikely(cpy.PyByteArray_Resize(ba, new_sz) < i32(0)):
+        cpy.PyErr_Clear()
+        cpy.PyCriticalSection_End(cs)
+        return 0
+    cpy.memset(load_ptr(ba, BA_START_OFF) + old, i32(0), u64(n))
+    cpy.PyCriticalSection_End(cs)
+    return 1
+
+
 # cpy: Objects/bytearrayobject.c:bytearray_subscript_lock_held, Objects/bytearrayobject.c:bytearray_subscript
 @mir_fn
 def ll_bytearray_item(ba: ptr, idx: i64) -> i64:
@@ -666,6 +738,9 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_bytes_concat3', ll_bytes_concat3)
     reg.register('ll_bytes_join_arr', ll_bytes_join_arr)
     reg.register('ll_bytearray_iadd_bytes', ll_bytearray_iadd_bytes)
+    reg.register('ll_bytearray_new_zero', ll_bytearray_new_zero)
+    reg.register('ll_bytes_new_zero', ll_bytes_new_zero)
+    reg.register('ll_bytearray_extend_zero', ll_bytearray_extend_zero)
     reg.register('ll_bytearray_item', ll_bytearray_item)
     reg.register('ll_bytearray_store', ll_bytearray_store)
     reg.register('ll_bytearray_slice', ll_bytearray_slice)

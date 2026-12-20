@@ -13,7 +13,7 @@ import typing as ta
 ##
 
 
-_MAX_STRUCT_FIELDS: int = 8
+_MAX_STRUCT_FIELDS: int = 24
 _MAX_STRUCT_SIZE: int = 64
 
 _WHITESPACE: frozenset[str] = frozenset(' \t\n\r\v\f')

@@ -19,6 +19,8 @@ from ....sites.calls import _abc_shortcut
 from ...ir.ops import AbcToken
 from ...ir.ops import BoolNot
 from ...ir.ops import BoxBool
+from ...ir.ops import ByteArrayNew
+from ...ir.ops import BytesNew
 from ...ir.ops import BytesToInt
 from ...ir.ops import Chr
 from ...ir.ops import Close
@@ -445,6 +447,16 @@ class BuiltinOpEmitters:
                 del st.stack[-3:]
                 st.stack.append(Entry(s, owned=True))
                 return True
+            if cls is bytes:
+                b_obj = lf.emit(BytesNew(args=[v], state=lf.frame_state(instr)))
+                del st.stack[-3:]
+                st.stack.append(Entry(b_obj, owned=True))
+                return True
+            if cls is bytearray:
+                ba_obj = lf.emit(ByteArrayNew(args=[v], state=lf.frame_state(instr)))
+                del st.stack[-3:]
+                st.stack.append(Entry(ba_obj, owned=True))
+                return True
             return False
 
         if v.rep is Rep.FLOAT:
@@ -469,7 +481,7 @@ class BuiltinOpEmitters:
         else:
             seen_cls = known
 
-        if seen_cls is cls:
+        if seen_cls is cls and cls is not bytearray:
             if known is not cls:
                 ver = _rt.type_version(cls)
                 if not ver:
@@ -487,6 +499,16 @@ class BuiltinOpEmitters:
             f = lf.emit(IntToFloat(args=[u]))
             del st.stack[-3:]
             st.stack.append(Entry(f))
+            if arg.owned:
+                lf.release(instr, [v])
+            return True
+
+        if cls in (bytes, bytearray) and seen_cls is int:
+            state = lf.frame_state(instr)
+            u = lf.emit(UnboxInt(args=[v], state=state))
+            res_b = lf.emit((BytesNew if cls is bytes else ByteArrayNew)(args=[u], state=state))
+            del st.stack[-3:]
+            st.stack.append(Entry(res_b, owned=True))
             if arg.owned:
                 lf.release(instr, [v])
             return True

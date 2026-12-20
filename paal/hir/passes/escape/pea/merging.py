@@ -9,6 +9,7 @@ from ....ir.ops import BoolNot
 from ....ir.ops import CheckBreaker
 from ....ir.ops import Close
 from ....ir.ops import Const
+from ....ir.ops import ConstBool
 from ....ir.ops import Dup
 from ....ir.ops import GuardNoFrameObject
 from ....ir.ops import GuardType
@@ -859,6 +860,48 @@ def try_resumed_join_cut(ana: PeaContext, b_join: Block, live_preds: list[Block]
                 ana.folded_vids.add(v_i)
             return cold_p
 
+    # Phi-less 2-pred cold `Resumed` merge (e.g. a spliced `@property.setter` or void mutator returning `None`
+    # that mutated a live virtual object on the hot arm).
+    if len(b_join.preds) == 2 and not b_join.phis:
+        for cold_idx in (0, 1):
+            cold_p = b_join.preds[cold_idx]
+            if not (cold_p.ops and isinstance(cold_p.ops[0], Resumed)):
+                continue
+            if len(cold_p.preds) != 1:
+                continue
+            cpred = cold_p.preds[0]
+            if not (
+                isinstance(cpred.term, Branch) and
+                cpred.term.orelse is cold_p and
+                isinstance(cpred.term.cond, ConstBool) and
+                cpred.term.cond.value
+            ):
+                continue
+            hot_idx = 1 - cold_idx
+            hot_p = b_join.preds[hot_idx]
+            pst_hot = ana.out_states[hot_p]
+            pst_cold = ana.out_states[cold_p]
+            mut_vid: VId | None = None
+            for vid_h, ost_h in pst_hot.objects.items():
+                if ost_h.kind != 'virtual':
+                    continue
+                ost_c = pst_cold.objects.get(vid_h)
+                if ost_c is None or ost_c.kind != 'virtual':
+                    mut_vid = vid_h
+                    break
+                mut_blks = ana.vid_mutated_blocks.get(vid_h)
+                if mut_blks and any(not ana.doms(mb, cold_p) for mb in mut_blks):
+                    mut_vid = vid_h
+                    break
+            if mut_vid is None:
+                continue
+            cut = _plan_resumed_cut(ana, mut_vid, b_join, hot_idx, cold_p, None, None, cold_p.ops[0])
+            if cut is not None:
+                ana.resumed_cuts[cold_p] = cut
+                ana.skipped_cold_blocks.add(cold_p)
+                ana.folded_vids.add(mut_vid)
+                return cold_p
+
     return None
 
 
@@ -868,15 +911,15 @@ def _plan_resumed_cut(
         b_join: Block,
         hot_idx: int,
         p_cold: Block,
-        join_phi: Phi,
-        hot_v: Value,
+        join_phi: Phi | None,
+        hot_v: Value | None,
         cold_v: Value,
 ) -> ResumedCut | None:
     pst_cold = ana.out_states.get(p_cold)
 
     def _has_virt_ref(st_chk: FrameState, *, forbid_phi: bool = False) -> bool:
         for v in st_chk.values():
-            if v is hot_v or (forbid_phi and v is join_phi):
+            if (hot_v is not None and v is hot_v) or (forbid_phi and join_phi is not None and v is join_phi):
                 return True
             if pst_cold is not None and v in pst_cold.aliases:
                 v_id = pst_cold.aliases[v]
@@ -885,10 +928,13 @@ def _plan_resumed_cut(
                     return True
         return False
 
-    # Mode 1 ('cut'): cut inside `p_cold` at `CheckBreaker` or `GuardType(cold_v)`.
+    # Mode 1 ('cut'): cut inside `p_cold` at `CheckBreaker`, `GuardNoFrameObject`, or `GuardType(cold_v)`.
     for k_c in range(1, len(p_cold.ops)):
         cop = p_cold.ops[k_c]
-        if isinstance(cop, CheckBreaker) or (isinstance(cop, GuardType) and cop.args[0] is cold_v):
+        if (
+            isinstance(cop, (CheckBreaker, GuardNoFrameObject)) or
+            (isinstance(cop, GuardType) and cop.args[0] is cold_v)
+        ):
             if (
                 cop.state is not None and
                 not _has_virt_ref(cop.state) and
@@ -910,6 +956,9 @@ def _plan_resumed_cut(
             break
         if not (isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)):
             break
+
+    if join_phi is None:
+        return None
 
     if not all(
         isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)

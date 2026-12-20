@@ -82,7 +82,7 @@ def test_parse_struct_format_planner() -> None:
     assert p4.pad_offsets == (1, 2, 3)
 
     # Unsupported / invalid formats return None (fall back to pure CallC / interpreter).
-    for bad in ('', '4x', '<4s', '<P', '<c', '<e', '<9B', '<100xB', ' <I', '<0I', 123, b'\xff'):
+    for bad in ('', '4x', '<4s', '<P', '<c', '<e', '<25B', '<100xB', ' <I', '<0I', 123, b'\xff'):
         assert parse_struct_format(bad) is None, bad
 
 

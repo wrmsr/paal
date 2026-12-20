@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'hoist_entry_facts' (fingerprint=315ffb3ca7913c65)."""
+"""Prebuilt compiled matcher for 'hoist_entry_facts' (fingerprint=ddea406f69d5cc19)."""
 import typing as ta
 
 from ...ir.ops import AllocInstance as _T_AllocInstance
@@ -15,7 +15,9 @@ from ...ir.ops import BuildEmptySet as _T_BuildEmptySet
 from ...ir.ops import BuildList as _T_BuildList
 from ...ir.ops import BuildTuple as _T_BuildTuple
 from ...ir.ops import ByteArrayItem as _T_ByteArrayItem
+from ...ir.ops import ByteArrayNew as _T_ByteArrayNew
 from ...ir.ops import ByteArraySlice as _T_ByteArraySlice
+from ...ir.ops import BytesNew as _T_BytesNew
 from ...ir.ops import Call as _T_Call
 from ...ir.ops import CallBound as _T_CallBound
 from ...ir.ops import CallBuiltin as _T_CallBuiltin
@@ -113,7 +115,7 @@ from .factrules import _f_unbox as _h__f_unbox
 
 MATCHER_NAME: str = 'hoist_entry_facts'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '315ffb3ca7913c65b40bc2f8e960a2508ec7e49e6338e37e731a951029bc5add'
+FINGERPRINT: str = 'ddea406f69d5cc199a338f677989d40216bf3bdecc915a682b81ca4a19f557e6'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_f_non_null_def',
@@ -139,7 +141,9 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_BuildEmptyDict: _h__f_non_null_def,
     _T_BuildEmptySet: _h__f_non_null_def,
     _T_BuildList: _h__f_non_null_def,
+    _T_ByteArrayNew: _h__f_non_null_def,
     _T_ByteArraySlice: _h__f_non_null_def,
+    _T_BytesNew: _h__f_non_null_def,
     _T_Call: _h__f_non_null_def,
     _T_CallBound: _h__f_non_null_def,
     _T_CallBuiltin: _h__f_non_null_def,

@@ -20,6 +20,7 @@ from ...ir.ops import ArrayDoubleItem
 from ...ir.ops import ArrayIntItem
 from ...ir.ops import ArrayLen
 from ...ir.ops import ByteArrayExtend
+from ...ir.ops import ByteArrayExtendZero
 from ...ir.ops import CallC
 from ...ir.ops import Close
 from ...ir.ops import ConstBool
@@ -33,6 +34,7 @@ from ...ir.ops import LoadLocal
 from ...ir.ops import LoadMember
 from ...ir.ops import MaterializeLocal
 from ...ir.ops import Op
+from ...ir.ops import Release
 from ...ir.ops import Resumed
 from ...ir.ops import StoreArrayDouble
 from ...ir.ops import StoreArrayInt
@@ -235,7 +237,7 @@ def _collect_pre_field_lens(pre: Block) -> dict[tuple[Value, int, type | None], 
             if pop_tp in ARRAY_MUT_OPS:
                 for pk in [k for k in pre_field_lens if k[2] is array.array]:
                     del pre_field_lens[pk]
-            if isinstance(pop, (CallC, ByteArrayExtend)):
+            if isinstance(pop, (CallC, ByteArrayExtend, ByteArrayExtendZero)):
                 for pk in [k for k in pre_field_lens if k[2] is bytearray]:
                     del pre_field_lens[pk]
     return pre_field_lens
@@ -402,10 +404,16 @@ def _hoist_bytearray_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> None:
                 continue
 
             ba = op.args[0]
-            gt_ba = hctx.guarded_types.get(ba)
-            exact_ba = (gt_ba is not None and gt_ba[0] is bytearray) or ba.type is bytearray
-            if not hctx.is_invariant(ba) or not exact_ba or ba in hctx.skipped_guard_types:
+            ba_base = hctx.invariant_base(ba)
+            if ba_base is None:
                 continue
+            gt_ba = hctx.guarded_types.get(ba_base)
+            exact_ba = (gt_ba is not None and gt_ba[0] is bytearray) or ba_base.type is bytearray
+            if not exact_ba or ba_base in hctx.skipped_guard_types:
+                continue
+            if ba_base is not ba:
+                op.args[0] = ba_base
+                ba = ba_base
 
             ba_pair = ba_views.get(ba)
             if ba_pair is None:
@@ -573,7 +581,14 @@ class HoistInvariants(Pass):
             has_list_mut = any(type(op) in LIST_MUT_OPS for b in body for op in b.ops)
             has_set_mut = any(type(op) in SET_MUT_OPS for b in body for op in b.ops)
             has_array_mut = any(type(op) in ARRAY_MUT_OPS for b in body for op in b.ops)
-            has_call_c = any(isinstance(op, (CallC, ByteArrayExtend)) for b in body for op in b.ops)
+            has_call_c = any(isinstance(op, (CallC, ByteArrayExtend, ByteArrayExtendZero)) for b in body for op in b.ops)
+            killed_in_loop = {
+                a
+                for b in body
+                for op in b.ops
+                if isinstance(op, (Close, Release))
+                for a in op.args
+            }
             exits_ok = all(
                 b.successors().count(s) == 1 and isinstance(b.term, (Jump, Branch, ForIter, Send))
                 for b in body
@@ -614,6 +629,7 @@ class HoistInvariants(Pass):
                 has_set_mut=has_set_mut,
                 has_array_mut=has_array_mut,
                 has_call_c=has_call_c,
+                killed_in_loop=killed_in_loop,
                 cond_gt_cands=cond_gt_cands,
                 pre_field_lens=pre_field_lens,
                 made=made,

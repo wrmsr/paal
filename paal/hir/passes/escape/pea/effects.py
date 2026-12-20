@@ -140,7 +140,7 @@ class ResumedCut:
     b_join: Block = dc.field() | dc.field_options(repr_fn='short')
     hot_idx: int
     p_cold: Block = dc.field() | dc.field_options(repr_fn='short')
-    join_phi: Phi = dc.field() | dc.field_options(repr_fn='short')
+    join_phi: Phi | None = dc.field() | dc.field_options(repr_fn='short')
     cut_idx: int
     leave_op: Op | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     prefix_ops: tuple[Op, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')

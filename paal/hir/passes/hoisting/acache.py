@@ -24,6 +24,7 @@ from ...ir.ops import ArrayLen
 from ...ir.ops import ArrayUnlock
 from ...ir.ops import BackEdge
 from ...ir.ops import ByteArrayExtend
+from ...ir.ops import ByteArrayExtendZero
 from ...ir.ops import CallC
 from ...ir.ops import Close
 from ...ir.ops import DeleteField
@@ -557,7 +558,7 @@ def _acache_is_clobber(op: Op, del_ops: set[Op], lo_s: int, cached_field_offs: s
         return not op.pure
     if isinstance(op, StoreField):
         return op.offset in cached_field_offs or not is_non_clobbering(op)
-    if isinstance(op, (DeleteField, ByteArrayExtend, StructPackInto, StructUnpackByteArray, *ARRAY_MUT_OPS_TUPLE)):
+    if isinstance(op, (DeleteField, ByteArrayExtend, ByteArrayExtendZero, StructPackInto, StructUnpackByteArray, *ARRAY_MUT_OPS_TUPLE)):
         return True
     return not is_non_clobbering(op)
 

@@ -108,6 +108,7 @@ class HoistLoopCtx:
         'has_set_mut',
         'has_array_mut',
         'has_call_c',
+        'killed_in_loop',
         'cond_gt_cands',
         'pre_field_lens',
         'made',
@@ -151,6 +152,7 @@ class HoistLoopCtx:
             has_set_mut: bool,
             has_array_mut: bool,
             has_call_c: bool,
+            killed_in_loop: set[Value],
             cond_gt_cands: dict[Value, tuple[type, int]],
             pre_field_lens: dict[tuple[Value, int, type | None], Op],
             made: dict[tuple[ta.Any, ...], Op],
@@ -182,6 +184,7 @@ class HoistLoopCtx:
         self.has_set_mut = has_set_mut
         self.has_array_mut = has_array_mut
         self.has_call_c = has_call_c
+        self.killed_in_loop = killed_in_loop
         self.cond_gt_cands = cond_gt_cands
         self.pre_field_lens = pre_field_lens
         self.made = made
@@ -202,6 +205,14 @@ class HoistLoopCtx:
 
     def is_invariant(self, val: Value) -> bool:
         return val in self.where and self.where[val] not in self.body
+
+    def invariant_base(self, val: Value) -> Value | None:
+        if self.is_invariant(val):
+            return val
+        base = strip_dup(val)
+        if base is not val and self.is_invariant(base) and base not in self.killed_in_loop:
+            return base
+        return None
 
     def len_mut_ok(self, kind: type | None) -> bool:
         return (
@@ -418,9 +429,9 @@ def _h_load_field_cond(ctx: HoistLoopCtx, op: LoadField) -> bool:
     ):
         return False
 
-    arg = op.args[0]
+    arg = ctx.invariant_base(op.args[0])
     if not (
-            ctx.is_invariant(arg) and
+            arg is not None and
             (arg in ctx.guarded_types or arg in ctx.guarded_vsets) and
             arg not in ctx.skipped_guard_types and
             op.offset not in ctx.stored_offsets
@@ -429,6 +440,7 @@ def _h_load_field_cond(ctx: HoistLoopCtx, op: LoadField) -> bool:
 
     if (cond_arr := find_cond_array_field_uses(ctx.cur_blk, ctx.cur_idx, op, ctx.body, ctx.order)) is not None:
         c_kill, c_gts, c_aops = cond_arr
+        op.args[0] = arg
         target_ref = ctx.hoist_owned_ref(op, ('field_ref', arg, op.offset), c_kill)
         gt_t = ctx.guarded_types.get(target_ref)
         if not ((gt_t is not None and gt_t[0] is array.array) or target_ref.type is array.array):
@@ -448,6 +460,7 @@ def _h_load_field_cond(ctx: HoistLoopCtx, op: LoadField) -> bool:
             prev_fl = ctx.pre_field_lens.get((strip_dup(arg), op.offset, cl_len.kind))
             first_fl = prev_fl if prev_fl is not None else ctx.made.get(flkey)
             if first_fl is None:
+                op.args[0] = arg
                 op.state = ctx.entry
                 cl_gt.state = with_drop(ctx.entry, op)
                 cl_len.state = with_drop(ctx.entry, op)
@@ -502,7 +515,9 @@ def _h_load_field(ctx: HoistLoopCtx, op: LoadField) -> bool:
     if not ctx.doms_all_be:
         return _h_load_field_cond(ctx, op)
 
-    arg = op.args[0]
+    arg = ctx.invariant_base(op.args[0])
+    if arg is None:
+        return False
     is_cell_load = (
         op.offset == CELL_REF and
         not op.attr and
@@ -516,7 +531,6 @@ def _h_load_field(ctx: HoistLoopCtx, op: LoadField) -> bool:
         op.landing is None and
         not op.cold_attr and
         not op.keys_version and
-        ctx.is_invariant(arg) and
         (
             (
                 (arg in ctx.guarded_types or arg in ctx.guarded_vsets) and
@@ -533,11 +547,13 @@ def _h_load_field(ctx: HoistLoopCtx, op: LoadField) -> bool:
     if (fused := find_fused_unbox(ctx.cur_blk, ctx.cur_idx, op, ctx.order)) is not None:
         u_op, cl_op, sops = fused
         if ctx.is_for_iter_loop or not feeds_loop_exit(u_op, ctx.body):
+            op.args[0] = arg
             return ctx.hoist_fused_unbox(op, u_op, cl_op, sops, ('field_unbox', arg, op.offset, type(u_op)))
 
     if not op.has_default and (fb := find_fused_bool(ctx.cur_blk, ctx.cur_idx, op, ctx.order)) is not None:
         b_op, cl_b = fb
         if ctx.is_for_iter_loop or not feeds_loop_exit(b_op, ctx.body):
+            op.args[0] = arg
             return ctx.hoist_fused_bool(op, b_op, cl_b, ('field_bool', arg, op.offset))
 
     if (
@@ -553,6 +569,7 @@ def _h_load_field(ctx: HoistLoopCtx, op: LoadField) -> bool:
                 ctx.back_edge_blks,
             )) is not None
     ):
+        op.args[0] = arg
         ctx.hoist_owned_ref(op, ('field_ref', arg, op.offset), ref_kill)
         return True
 
@@ -562,11 +579,11 @@ def _h_load_field(ctx: HoistLoopCtx, op: LoadField) -> bool:
 def _h_load_member(ctx: HoistLoopCtx, op: LoadMember) -> bool:
     if not (ctx.nc_ok and ctx.doms_all_be and not ctx.has_call_c):
         return False
-    arg = op.args[0]
+    arg = ctx.invariant_base(op.args[0])
     m_lo = op.offset
     m_hi = m_lo + MEMBER_BYTE_SIZES[op.kind]
     if not (
-            ctx.is_invariant(arg) and
+            arg is not None and
             (arg in ctx.guarded_types or arg in ctx.guarded_vsets) and
             arg not in ctx.skipped_guard_types and
             not any(m_lo < s_hi and s_lo < m_hi for s_lo, s_hi in ctx.stored_member_ranges) and
@@ -576,6 +593,7 @@ def _h_load_member(ctx: HoistLoopCtx, op: LoadMember) -> bool:
     mkey: tuple[ta.Any, ...] = ('member', arg, op.offset, op.kind)
     first_m = ctx.made.get(mkey)
     if first_m is None:
+        op.args[0] = arg
         if op.state is not None:
             op.state = ctx.entry
         ctx.pre.ops.append(op)
@@ -730,28 +748,35 @@ def _h_guard_cfunction(ctx: HoistLoopCtx, op: GuardCFunction) -> bool:
 
 def _h_guard_type(ctx: HoistLoopCtx, op: GuardType) -> bool:
     arg = op.args[0]
+    base = ctx.invariant_base(arg)
     if ctx.doms_all_be and op.cls in IMMUTABLE_TYPES:
-        if ctx.is_invariant(arg) and arg in ctx.non_null:
-            return ctx.hoist_single(op, (GuardType, arg, id(op.cls), op.version))
+        if base is not None and base in ctx.non_null:
+            op.args[0] = base
+            return ctx.hoist_single(op, (GuardType, base, id(op.cls), op.version))
     elif (
             ctx.frame_safe_ok and
             (
                 (ctx.doms_all_be and (ctx.nc_ok or op.cls in IMMUTABLE_OB_TYPE_CLASSES)) or
-                (ctx.nc_ok and ctx.cond_gt_cands.get(arg) == (op.cls, op.version))
+                (ctx.nc_ok and base is not None and ctx.cond_gt_cands.get(base) == (op.cls, op.version))
             )
     ):
-        prev_gt = ctx.guarded_types.get(arg)
+        prev_gt = ctx.guarded_types.get(base) if base is not None else None
         if (
-                ctx.is_invariant(arg) and
-                arg in ctx.non_null and
+                base is not None and
+                base in ctx.non_null and
                 (prev_gt is None or prev_gt == (op.cls, op.version))
         ):
-            return ctx.hoist_single(op, (GuardType, arg, id(op.cls), op.version), nc_needed=True)
+            op.args[0] = base
+            return ctx.hoist_single(op, (GuardType, base, id(op.cls), op.version), nc_needed=True)
         ctx.skipped_guard_types.add(arg)
+        if base is not None:
+            ctx.skipped_guard_types.add(base)
         return False
 
     if ctx.guarded_types.get(arg) != (op.cls, op.version):
         ctx.skipped_guard_types.add(arg)
+    if base is not None and ctx.guarded_types.get(base) != (op.cls, op.version):
+        ctx.skipped_guard_types.add(base)
     return False
 
 

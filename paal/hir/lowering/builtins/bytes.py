@@ -10,11 +10,14 @@ from ....mir.nodes import Ty
 from ....mir.nodes import Value as MirValue
 from ....utils import check
 from ...ir.ops import ByteArrayExtend
+from ...ir.ops import ByteArrayExtendZero
 from ...ir.ops import ByteArrayItem
+from ...ir.ops import ByteArrayNew
 from ...ir.ops import ByteArraySlice
 from ...ir.ops import BytesConcat
 from ...ir.ops import BytesEqual
 from ...ir.ops import BytesItem
+from ...ir.ops import BytesNew
 from ...ir.ops import BytesSlice
 from ...ir.ops import BytesSliceToInt
 from ...ir.ops import BytesToInt
@@ -85,6 +88,42 @@ def _bytearray_extend(e: Emitter, op: ByteArrayExtend) -> MirValue | None:
     ok = check.not_none(b.call(
         e.helper('ll_bytearray_iadd_bytes'),
         [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+        ty=Ty.W,
+    ))
+    e.must(ok, check.not_none(op.state))
+    return None
+
+
+@lowers(ByteArrayNew)
+def _bytearray_new(e: Emitter, op: ByteArrayNew) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('ll_bytearray_new_zero'),
+        [(Ty.L, e.val(op.args[0]))],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(res)
+
+
+@lowers(BytesNew)
+def _bytes_new(e: Emitter, op: BytesNew) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('ll_bytes_new_zero'),
+        [(Ty.L, e.val(op.args[0]))],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(res)
+
+
+@lowers(ByteArrayExtendZero)
+def _bytearray_extend_zero(e: Emitter, op: ByteArrayExtendZero) -> MirValue | None:
+    b = e.b
+    ok = check.not_none(b.call(
+        e.helper('ll_bytearray_extend_zero'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1]))],
         ty=Ty.W,
     ))
     e.must(ok, check.not_none(op.state))

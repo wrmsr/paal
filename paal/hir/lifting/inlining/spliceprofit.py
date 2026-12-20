@@ -81,6 +81,10 @@ def _check_pure_leaf_op(
         local_allocs.add(op)
         return True
 
+    if isinstance(op, (_ops.ByteArrayNew, _ops.BytesNew)):
+        local_allocs.add(op)
+        return True
+
     if isinstance(op, _ops.StoreField) and op.slot:
         if op.args[0] in local_allocs:
             if op.args[1] in local_allocs or (op.args[0], op.offset) in written_slots:

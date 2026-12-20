@@ -44,9 +44,14 @@ def _p_bool(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
     return ctx.bool_of(site.instr)
 
 
-@_rb.on_key(str, int, float, bytes, tuple, attrs={'nargs': 1}, group='ctor')
+@_rb.on_key(str, int, float, bytes, bytearray, tuple, attrs={'nargs': 1}, group='ctor')
 def _p_identity_ctor(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
     return ctx.identity_ctor(site.instr, site.obj)  # type: ignore[arg-type]
+
+
+@_rb.on_key(bytearray, attrs={'nargs': 0}, group='ctor')
+def _p_empty_bytearray(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
+    return ctx.containers.empty_bytearray(site.instr)
 
 
 @_rb.on_key(list, dict, set, tuple, attrs={'nargs': 0}, group='ctor')

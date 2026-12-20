@@ -2,11 +2,12 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'builtin_plain_calls' (fingerprint=a7d9030a167e99e8)."""
+"""Prebuilt compiled matcher for 'builtin_plain_calls' (fingerprint=ce4d75eefd076e34)."""
 import typing as ta
 from _abc import get_cache_token as _C_get_cache_token
 from builtins import abs as _C_abs
 from builtins import bool as _T_bool
+from builtins import bytearray as _T_bytearray
 from builtins import bytes as _T_bytes
 from builtins import chr as _C_chr
 from builtins import dict as _T_dict
@@ -35,6 +36,7 @@ from .builtinrules import _p_abc_cache_token as _h__p_abc_cache_token
 from .builtinrules import _p_abs as _h__p_abs
 from .builtinrules import _p_bool as _h__p_bool
 from .builtinrules import _p_chr as _h__p_chr
+from .builtinrules import _p_empty_bytearray as _h__p_empty_bytearray
 from .builtinrules import _p_empty_container as _h__p_empty_container
 from .builtinrules import _p_getattr as _h__p_getattr
 from .builtinrules import _p_identity_ctor as _h__p_identity_ctor
@@ -63,13 +65,14 @@ _C_int_from_bytes = _Q_int.from_bytes
 
 MATCHER_NAME: str = 'builtin_plain_calls'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = 'a7d9030a167e99e89c3a38e50f828830a5f417da3bbfdf9030c5cbd3aaf27765'
+FINGERPRINT: str = 'ce4d75eefd076e34d6ef109e90230750d3d28c7adb4667e83bc3c41ef6530526'
 DISPATCH_BY: ta.Any = ('obj',)
 RULE_NAMES: tuple[str, ...] = (
     '_p_object_setattr',
     '_p_object_delattr',
     '_p_bool',
     '_p_identity_ctor',
+    '_p_empty_bytearray',
     '_p_empty_container',
     '_p_math_sqrt',
     '_p_math_sin',
@@ -136,6 +139,15 @@ def _match_bytes(ctx, op):
     _f0 = op.nargs
     if _f0 == 1:
         return _h__p_identity_ctor(ctx, op)
+    return None
+
+
+def _match_bytearray(ctx, op):
+    _f0 = op.nargs
+    if _f0 == 1:
+        return _h__p_identity_ctor(ctx, op)
+    elif _f0 == 0:
+        return _h__p_empty_bytearray(ctx, op)
     return None
 
 
@@ -289,6 +301,7 @@ DISPATCH: ta.Mapping[ta.Any, ta.Callable[..., ta.Any]] = frozendict({
     _T_int: _match_int,
     _T_float: _match_float,
     _T_bytes: _match_bytes,
+    _T_bytearray: _match_bytearray,
     _T_tuple: _match_tuple,
     _T_list: _match_list,
     _T_dict: _match_dict,

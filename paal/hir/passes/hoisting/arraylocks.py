@@ -15,6 +15,7 @@ from ...ir.ops import ArrayIntItem
 from ...ir.ops import ArrayLen
 from ...ir.ops import ArrayUnlock
 from ...ir.ops import ByteArrayExtend
+from ...ir.ops import ByteArrayExtendZero
 from ...ir.ops import ByteArrayItem
 from ...ir.ops import ByteArraySlice
 from ...ir.ops import CallC
@@ -249,6 +250,7 @@ def find_cond_array_field_uses(
 
 _ARRAY_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
     ByteArrayExtend,
+    ByteArrayExtendZero,
     ByteArrayItem,
     ByteArraySlice,
     StoreByteArrayItem,

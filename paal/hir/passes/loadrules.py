@@ -17,6 +17,7 @@ from ..ir.ops import BuildEmptySet
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
 from ..ir.ops import ByteArrayExtend
+from ..ir.ops import ByteArrayExtendZero
 from ..ir.ops import CallC
 from ..ir.ops import CallRecord
 from ..ir.ops import Close
@@ -747,7 +748,7 @@ def _ef_set_func_attr(ctx: MutForwardCtx, op: SetFuncAttr) -> None:
 @_rb_eff.on()
 def _ef_clear_mlens(
         ctx: MutForwardCtx,
-        op: ListExtend | ByteArrayExtend | SetAdd | SetDiscard | ArrayAppendInt | ArrayPopInt,
+        op: ListExtend | ByteArrayExtend | ByteArrayExtendZero | SetAdd | SetDiscard | ArrayAppendInt | ArrayPopInt,
 ) -> None:
     ctx.state.mlens.clear()
 

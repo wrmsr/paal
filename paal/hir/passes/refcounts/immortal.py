@@ -14,8 +14,10 @@ from ...ir.ops import AllocInstance
 from ...ir.ops import BoxBool
 from ...ir.ops import BoxFloat
 from ...ir.ops import BoxInt
+from ...ir.ops import ByteArrayNew
 from ...ir.ops import ByteArraySlice
 from ...ir.ops import BytesConcat
+from ...ir.ops import BytesNew
 from ...ir.ops import BytesSlice
 from ...ir.ops import Close
 from ...ir.ops import Const
@@ -77,8 +79,10 @@ _BASE_SCALAR_OPS = frozenset({
     StrRepeat,
     StrSlice,
     BytesConcat,
+    BytesNew,
     BytesSlice,
     StructPack,
+    ByteArrayNew,
     ByteArraySlice,
     IntBitop,
     IntArithObj,
