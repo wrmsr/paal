@@ -50,7 +50,7 @@ def test_original_renderer_interface():
         1,  # keep
         2,
     ])
-    assert result == [('"π"', 21, '"π"'), ('[\n        1,  # keep\n        2,\n    ]', 26, ']')]
+    assert result == [("'π'", 21, "'π'"), ('[\n        1,  # keep\n        2,\n    ]', 26, ']')]
 
 
 def test_render_multiline():
@@ -93,7 +93,7 @@ def test_multiline_unicode_and_spelling():
         k=π,
     )
     assert ex.source.get_text(ex.node.args[0]) == 'π + 0x_FF'
-    assert ex.source.get_text(ex.node.args[1]) == r'r"\n" "β"'
+    assert ex.source.get_text(ex.node.args[1]) == r"r'\n' 'β'"
     assert ex.source.get_text(ex.node.keywords[0]) == 'k=π'
     assert ex.text() == ast.get_source_segment(ex.source.text, ex.node)
     assert '# first' in ex.text()

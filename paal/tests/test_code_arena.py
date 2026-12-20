@@ -31,10 +31,6 @@ def _code() -> bytes:
     return code
 
 
-def _chunk_of(addr: int) -> int:
-    return addr & ~(_rt.code_arena_stats()['chunk_bytes'] - 1)
-
-
 def test_allocations_share_chunks_and_run() -> None:
     code = _code()
     chunks_before = _rt.code_arena_stats()['chunks']
@@ -44,7 +40,8 @@ def test_allocations_share_chunks_and_run() -> None:
     assert stats['chunks'] >= 1
     assert stats['chunks'] <= chunks_before + 1  # (at most one new chunk for 64 small allocations)
     assert len({m.addr for m in mems}) == 64
-    assert len({_chunk_of(m.addr) for m in mems}) <= max(2, chunks_before + 1)
+    assert all(m.chunk_base != 0 for m in mems)
+    assert len({m.chunk_base for m in mems}) <= max(2, chunks_before + 1)
     for m in mems:
         m.write(0, code)
         m.make_executable()
@@ -85,6 +82,7 @@ def test_an_allocation_larger_than_a_chunk() -> None:
     used = _rt.code_arena_stats()['used_bytes']
     big = _rt.CodeMemory(chunk + 4096)
     assert _rt.code_arena_stats()['used_bytes'] <= used  # (a mapping of its own)
+    assert big.chunk_base == 0
     assert big.addr & 4095 == 0
     big.write(chunk, code)
     big.write(0, code)
@@ -193,7 +191,7 @@ else:
     min_unit = 4096
 mems = [first] + [_rt.CodeMemory(64) for _ in range(31)]
 assert len({m.addr for m in mems}) == 32 and all(m.addr & align_mask == 0 for m in mems)
-assert len({m.addr & ~(stats['chunk_bytes'] - 1) for m in mems}) == 1
+assert first.chunk_base != 0 and len({m.chunk_base for m in mems}) == 1
 for i, m in enumerate(mems):
     m.write(0, code)
     if i % 2:
@@ -243,8 +241,11 @@ def test_segregated_pools_coalescing_unmap_and_poisoning() -> None:
     s = _rt.CodeMemory(128, pool='stubs')
     t = _rt.CodeMemory(128, pool='transient')
     o = _rt.CodeMemory(128, pool='optimized')
+    chunk_bytes = _rt.code_arena_stats()['chunk_bytes']
     assert (s.pool, t.pool, o.pool) == ('stubs', 'transient', 'optimized')
-    assert len({_chunk_of(s.addr), _chunk_of(t.addr), _chunk_of(o.addr)}) == 3
+    assert all(m.chunk_base != 0 and m.chunk_base <= m.addr < m.chunk_base + chunk_bytes for m in (s, t, o))
+    # MAP_JIT chunks on macOS are page-aligned (16 KiB), not 2 MiB-aligned, so compare actual owning chunk bases.
+    assert len({s.chunk_base, t.chunk_base, o.chunk_base}) == 3
     del s, t, o
 
     # Coalescing: three adjacent allocations in `transient`, freed out of order, merge back into one contiguous run.

@@ -415,14 +415,19 @@ reclaim_enqueue(RetiredCompile item)
     size_t dbytes = item.deopt_bytes;
 
     PyMutex_LockFlags(&g_reclaim_mutex, _Py_LOCK_DONT_DETACH);
-    if (g_retired_queue == nullptr) {
-        g_retired_queue = new std::vector<RetiredEntry>();
+    try {
+        if (g_retired_queue == nullptr) {
+            g_retired_queue = new std::vector<RetiredEntry>();
+        }
+        g_retired_queue->push_back(std::move(ent));
+        g_retired_count.store(g_retired_queue->size(), std::memory_order_relaxed);
+        g_retired_code_bytes.fetch_add(cbytes, std::memory_order_relaxed);
+        g_retired_deopt_bytes.fetch_add(dbytes, std::memory_order_relaxed);
+        g_total_retired.fetch_add(1, std::memory_order_relaxed);
     }
-    g_retired_queue->push_back(std::move(ent));
-    g_retired_count.store(g_retired_queue->size(), std::memory_order_relaxed);
-    g_retired_code_bytes.fetch_add(cbytes, std::memory_order_relaxed);
-    g_retired_deopt_bytes.fetch_add(dbytes, std::memory_order_relaxed);
-    g_total_retired.fetch_add(1, std::memory_order_relaxed);
+    catch (...) {
+        // Best-effort under OOM: leaking the retired bundle is safe since running threads may still execute it.
+    }
     PyMutex_Unlock(&g_reclaim_mutex);
 }
 
@@ -843,12 +848,14 @@ sweep_code_cache_impl(RtState *state, bool force)
     uint64_t now = reclaim_now_ns();
 
     // 2. Gather candidate PyCodeObjects safely under g_live_list_mutex using _Py_TryIncref so we never resurrect
-    //    a dying code object racing with free_code_state().
+    //    a dying code object racing with free_code_state(). When hard-capped (active >= max_b) or forced, scan the
+    //    full live list so a tight budget clears stale entries from earlier sessions promptly instead of starving
+    //    across many 1-second sweep intervals.
     std::vector<PyCodeObject *> candidates;
     {
         PyMutexNoDetachGuard guard(&g_live_list_mutex);
         size_t total_live = g_live_count.load(std::memory_order_relaxed);
-        size_t budget_scan = std::min<size_t>(total_live, 512);
+        size_t budget_scan = (force || active >= max_b) ? total_live : std::min<size_t>(total_live, 512);
         CodeState *cur = (g_clock_hand != nullptr) ? g_clock_hand : g_live_head;
         for (size_t scanned = 0; scanned < budget_scan && cur != nullptr; scanned++) {
             PyCodeObject *co = cur->code;
@@ -863,16 +870,23 @@ sweep_code_cache_impl(RtState *state, bool force)
         g_clock_hand = cur;
     }
 
-    // 3. Process candidates in two passes: transient Tier-1 first, then clock-hand Tier-2.
+    // 3. Process candidates in three passes:
+    //    - Pass 0: dead or superseded-engine entries (`status != CODE_READY` or `generation < state->reuse_from`).
+    //      Retired unconditionally so stale code from prior engines never pins budget bytes.
+    //    - Pass 1: clock-hand transient Tier-1 code (`CODE_POOL_TRANSIENT`, skipping active tier-ups). Uses the same
+    //      second-chance probe as Tier-2 so hot functions warming up are not livelock-evicted ahead of cold Tier-2.
+    //    - Pass 2: clock-hand Tier-2 optimized code (`CODE_POOL_OPTIMIZED`).
     std::vector<RetiredCompile> to_retire;
 
-    for (int pass = 0; pass < 2; pass++) {
+    for (int pass = 0; pass < 3; pass++) {
         for (PyCodeObject *co : candidates) {
-            active =
-                g_active_code_bytes.load(std::memory_order_relaxed) +
-                g_active_deopt_bytes.load(std::memory_order_relaxed);
-            if (active <= low_b) {
-                break;
+            if (pass > 0) {
+                active =
+                    g_active_code_bytes.load(std::memory_order_relaxed) +
+                    g_active_deopt_bytes.load(std::memory_order_relaxed);
+                if (active <= low_b) {
+                    break;
+                }
             }
 
             RetiredCompile retired;
@@ -880,51 +894,63 @@ sweep_code_cache_impl(RtState *state, bool force)
             {
                 RuntimeLockGuard rguard;
                 CodeState *cs = find_code_state(state, co);
-                if (cs == nullptr || cs->code_mem == nullptr || cs_status(cs) != CODE_READY) {
+                if (cs == nullptr || cs->code_mem == nullptr) {
                     continue;
                 }
-                bool is_transient = (cs->active_pool == CODE_POOL_TRANSIENT);
-                if ((pass == 0) != is_transient) {
-                    continue;
-                }
-
-                uint8_t pstate = _Py_atomic_load_uint8_relaxed(&cs->cold_probe_state);
-                uint64_t last_ns = _Py_atomic_load_uint64_relaxed(&cs->last_used_ns);
-                bool aged_out = force || (now >= last_ns && (now - last_ns) >= idle_ns);
-
-                if (is_transient) {
-                    // Transient Tier-1 code that hasn't promoted and is idle: evict directly.
-                    if (!aged_out || _Py_atomic_load_int_acquire(&cs->tier_up_queued) != TIER_UP_IDLE) {
+                int status = cs_status(cs);
+                bool is_dead = (
+                    status != CODE_READY ||
+                    (state->installed && _Py_atomic_load_uint64_relaxed(&cs->generation) < state->reuse_from)
+                );
+                if (pass == 0) {
+                    if (!is_dead) {
                         continue;
                     }
                     did_evict = true;
                 }
-                else if (pstate == 0) {
-                    // Arm clock second-chance probe (temporarily clears fast_* so next call touches last_used_ns).
-                    _Py_atomic_store_uint64_relaxed(&cs->last_used_ns, now);
-                    _Py_atomic_store_uint8_release(&cs->cold_probe_state, 1);
-                    cs_refresh_fast(cs);
-                    continue;
-                }
-                else if (pstate == 2) {
-                    // Function was called since arming: it is hot; give it a second chance.
-                    _Py_atomic_store_uint8_release(&cs->cold_probe_state, 0);
-                    cs_refresh_fast(cs);
-                    continue;
-                }
-                else if (pstate == 1) {
-                    if (!aged_out) {
+                else {
+                    if (is_dead) {
                         continue;
                     }
-                    // Still untouched after idle_ns: claim eviction via CAS 1 -> 0 so concurrent touch cannot race.
-                    uint8_t expected = 1;
-                    if (!_Py_atomic_compare_exchange_uint8(&cs->cold_probe_state, &expected, 0)) {
-                        // A thread touched it just now!
+                    bool is_transient = (cs->active_pool == CODE_POOL_TRANSIENT);
+                    if ((pass == 1) != is_transient) {
+                        continue;
+                    }
+                    if (is_transient && _Py_atomic_load_int_acquire(&cs->tier_up_queued) != TIER_UP_IDLE) {
+                        continue;
+                    }
+
+                    uint8_t pstate = _Py_atomic_load_uint8_relaxed(&cs->cold_probe_state);
+                    uint64_t last_ns = _Py_atomic_load_uint64_relaxed(&cs->last_used_ns);
+                    bool aged_out = force || (now >= last_ns && (now - last_ns) >= idle_ns);
+
+                    if (pstate == 0) {
+                        // Arm clock second-chance probe (temporarily clears fast_* so next call touches last_used_ns).
+                        _Py_atomic_store_uint64_relaxed(&cs->last_used_ns, now);
+                        _Py_atomic_store_uint8_release(&cs->cold_probe_state, 1);
+                        cs_refresh_fast(cs);
+                        continue;
+                    }
+                    else if (pstate == 2) {
+                        // Function was called since arming: it is hot; give it a second chance.
                         _Py_atomic_store_uint8_release(&cs->cold_probe_state, 0);
                         cs_refresh_fast(cs);
                         continue;
                     }
-                    did_evict = true;
+                    else if (pstate == 1) {
+                        if (!aged_out) {
+                            continue;
+                        }
+                        // Still untouched after idle_ns: claim eviction via CAS 1 -> 0 so concurrent touch cannot race.
+                        uint8_t expected = 1;
+                        if (!_Py_atomic_compare_exchange_uint8(&cs->cold_probe_state, &expected, 0)) {
+                            // A thread touched it just now!
+                            _Py_atomic_store_uint8_release(&cs->cold_probe_state, 0);
+                            cs_refresh_fast(cs);
+                            continue;
+                        }
+                        did_evict = true;
+                    }
                 }
 
                 if (did_evict) {
@@ -955,10 +981,12 @@ sweep_code_cache_impl(RtState *state, bool force)
                     _Py_atomic_store_ptr_release(&cs->frameless, nullptr);
                     _Py_atomic_store_ptr_release(&cs->unboxed_target, nullptr);
                     _Py_atomic_store_ptr_release(&cs->entry, nullptr);
-                    _Py_atomic_store_uint64_relaxed(&cs->counter, 0);
-                    _Py_atomic_store_uint64_relaxed(&cs->tier_up_at, 0);
-                    _Py_atomic_store_int_release(&cs->tier_up_queued, TIER_UP_IDLE);
-                    cs_set_status(cs, CODE_COUNTING);
+                    if (status == CODE_READY) {
+                        _Py_atomic_store_uint64_relaxed(&cs->counter, 0);
+                        _Py_atomic_store_uint64_relaxed(&cs->tier_up_at, 0);
+                        _Py_atomic_store_int_release(&cs->tier_up_queued, TIER_UP_IDLE);
+                        cs_set_status(cs, CODE_COUNTING);
+                    }
                     cs_refresh_fast(cs);
                     live_list_unlink(cs);
                     g_total_evictions.fetch_add(1, std::memory_order_relaxed);

@@ -640,12 +640,14 @@ code_arena_alloc(
     int pool,
     size_t *rounded_out,
     int *reused_out,
-    int *is_map_jit_out
+    int *is_map_jit_out,
+    uintptr_t *chunk_base_out
 )
 {
     void *out = nullptr;
     *reused_out = 0;
     *is_map_jit_out = 0;
+    *chunk_base_out = 0;
 
     if (code_arena_off.load(std::memory_order_relaxed)) {
         return nullptr;
@@ -745,6 +747,7 @@ code_arena_alloc(
                     }
                     *reused_out = reused;
                     *is_map_jit_out = chosen->is_map_jit ? 1 : 0;
+                    *chunk_base_out = reinterpret_cast<uintptr_t>(chosen->base);
                     out = chosen->base + chosen_off * unit;
                 }
                 else if (pass == 0) {
@@ -1023,9 +1026,10 @@ code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
     int in_arena = 0;
     int reused = 0;
     int is_map_jit = 0;
+    uintptr_t chunk_base = 0;
     if (map_size <= CODE_CHUNK && CODE_CHUNK % page_size == 0) {
         size_t rounded = 0;
-        addr = code_arena_alloc(size, page_size, pool, &rounded, &reused, &is_map_jit);
+        addr = code_arena_alloc(size, page_size, pool, &rounded, &reused, &is_map_jit, &chunk_base);
         if (addr != nullptr) {
             in_arena = 1;
             map_size = rounded;
@@ -1104,6 +1108,7 @@ code_memory_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
     self->pool = pool;
     self->reused = reused;
     self->is_map_jit = is_map_jit;
+    self->chunk_base = chunk_base;
     return reinterpret_cast<PyObject *>(self);
 }
 
@@ -1191,6 +1196,7 @@ code_memory_write(PyObject *obj, PyObject *args)
         self->map_size = own_size;
         self->in_arena = 0;
         self->reused = 0;
+        self->chunk_base = 0;
         PyMutex_LockFlags(&code_arena_mutex, _Py_LOCK_DONT_DETACH);
         if (code_arena == nullptr) {
             code_arena = new CodeArenaState();
@@ -1273,6 +1279,14 @@ code_memory_get_pool(PyObject *obj, void *Py_UNUSED(closure))
 }
 
 
+static PyObject *
+code_memory_get_chunk_base(PyObject *obj, void *Py_UNUSED(closure))
+{
+    CodeMemory *self = reinterpret_cast<CodeMemory *>(obj);
+    return PyLong_FromUnsignedLongLong(static_cast<unsigned long long>(self->chunk_base));
+}
+
+
 static PyMethodDef code_memory_methods[] = {
     {
         "write",
@@ -1324,6 +1338,13 @@ static PyGetSetDef code_memory_getsets[] = {
         code_memory_get_pool,
         nullptr,
         const_cast<char *>("Code pool name ('stubs', 'transient', or 'optimized')."),
+        nullptr,
+    },
+    {
+        const_cast<char *>("chunk_base"),
+        code_memory_get_chunk_base,
+        nullptr,
+        const_cast<char *>("Base address of the owning arena chunk, or 0 for standalone mappings."),
         nullptr,
     },
     {nullptr, nullptr, nullptr, nullptr, nullptr},

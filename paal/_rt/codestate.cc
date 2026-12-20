@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "codememory.hh"
 #include "codestate.hh"
 #include "eval.hh"
 #include "raii.hh"
@@ -287,11 +288,33 @@ get_or_create_code_state(RtState *state, PyCodeObject *code)
             if (generation < state->reuse_from && (status == CODE_READY || status == CODE_FAILED)) {
                 // ... unless the session was another engine's (install's `fresh`): its code is not what this engine
                 // would have made, nor its failure this engine's. Counted again, and compiled again by the engine
-                // there is now. The old code stays attached until then - a frame may be running it - and is retired
-                // when the new code is attached, as on any recompile; the hook enters native code only when READY.
+                // there is now. Retire any superseded code via Design A deferred reclamation and unlink it from the
+                // Stage 3 live-code budget so stale bytes cannot remain pinned in `g_active_code_bytes`.
+                RetiredCompile retired;
+                bool has_retired = false;
+                if (code_state->code_mem != nullptr) {
+                    CodeMemory *old_cm = reinterpret_cast<CodeMemory *>(code_state->code_mem);
+                    retired.code_mem = code_state->code_mem;
+                    retired.metadata = code_state->metadata;
+                    retired.unboxed_target = code_state->owned_unboxed_target;
+                    retired.addr_start = reinterpret_cast<uintptr_t>(old_cm->addr);
+                    retired.addr_end = retired.addr_start + old_cm->size;
+                    retired.code_bytes = old_cm->map_size;
+                    retired.deopt_bytes = code_state->active_deopt_bytes;
+                    retired.has_frameless = (code_state->had_frameless != 0);
+                    retired.has_unboxed = (code_state->had_unboxed != 0);
+                    code_state->code_mem = nullptr;
+                    code_state->metadata = nullptr;
+                    code_state->owned_unboxed_target = nullptr;
+                    code_state->had_frameless = 0;
+                    code_state->had_unboxed = 0;
+                    code_state->retired_count++;
+                    has_retired = true;
+                }
                 _Py_atomic_store_uint64_relaxed(&code_state->counter, 0);
                 _Py_atomic_store_uint64_relaxed(&code_state->tier_up_at, 0);
                 _Py_atomic_store_int_release(&code_state->tier_up_queued, TIER_UP_IDLE);
+                _Py_atomic_store_uint8_release(&code_state->cold_probe_state, 0);
                 _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
                 code_state->saved_direct = nullptr;
                 code_state->saved_frameless = nullptr;
@@ -307,7 +330,13 @@ get_or_create_code_state(RtState *state, PyCodeObject *code)
                 _Py_atomic_store_ptr_release(&code_state->direct, nullptr);
                 _Py_atomic_store_ptr_release(&code_state->frameless, nullptr);
                 _Py_atomic_store_ptr_release(&code_state->unboxed_target, nullptr);
+                _Py_atomic_store_ptr_release(&code_state->entry, nullptr);
                 _Py_atomic_store_int_release(&code_state->status, CODE_COUNTING);
+                cs_refresh_fast(code_state);
+                if (has_retired) {
+                    live_list_unlink(code_state);
+                    reclaim_enqueue(retired);
+                }
             }
             else if (status == CODE_QUEUED) {
                 _Py_atomic_store_uint64_relaxed(&code_state->counter, 0);

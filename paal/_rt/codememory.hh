@@ -30,6 +30,7 @@ struct CodeMemory {
     int pool;        // CodePool (0=stubs, 1=transient, 2=optimized)
     int reused;      // 1 if slot came from previously-allocated VA space (triggers SYNC_CORE barrier on make_executable)
     int is_map_jit;  // 1 if chunk/mapping uses macOS MAP_JIT + pthread_jit_write_protect_np
+    uintptr_t chunk_base;  // base address of owning CodeChunk when in_arena != 0, else 0
 };
 
 

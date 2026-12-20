@@ -590,6 +590,58 @@ def test_stage3_hard_cap_pauses_and_resumes_compilation() -> None:
         assert late_fn(4) == 39
 
 
+def test_stage3_fresh_engine_switch_retires_stale_budget_bytes() -> None:
+    """
+    Switching engines (`fresh=True`, e.g. `rote` -> `hir`) must unlink superseded code from the Stage 3
+    live-code budget when touched or swept, so stale bytes cannot permanently lock `compile_paused=True`.
+    """
+
+    _require_native()
+    keep: list[ta.Callable[[int], int]] = []
+    with jit_session(threshold=1, engine='rote'):
+        for i in range(80):
+            ns: dict[str, ta.Any] = {}
+            exec(
+                f'def rfn_{i}(x):\n'
+                '    s = 0\n'
+                '    for j in range(x):\n'
+                f'        s += j * {i + 1}\n'
+                '    return s\n',
+                ns,
+            )
+            fn = ns[f'rfn_{i}']
+            keep.append(fn)
+            for _ in range(3):
+                fn(5)
+            wait_jit_idle()
+            b = api.code_arena_stats()['budget']
+            if b['active_code_bytes'] + b['active_deopt_bytes'] >= 280 * 1024:
+                break
+
+    # Touch half the rote functions once in a fresh hir session without recompiling them, leaving the other half
+    # untouched with `generation < reuse_from`: neither set may pin budget bytes in a tight-budget hir session.
+    with jit_session(threshold=100, engine='hir'):
+        for fn in keep[:len(keep) // 2]:
+            fn(1)
+
+    target_ns: dict[str, ta.Any] = {}
+    exec('def target_after_rote(n):\n    return sum(range(n))\n', target_ns)
+    target_fn = target_ns['target_after_rote']
+
+    reclaim_cfg = CodeReclaimConfig(
+        enabled=True,
+        max_code_bytes=256 * 1024,
+        high_watermark_bytes=192 * 1024,
+        low_watermark_bytes=128 * 1024,
+        evict_idle_s=0.05,
+    )
+    with jit_session(threshold=2, engine='hir', reclaim=reclaim_cfg):
+        md = drive_to_optimized(target_fn, 10)
+        assert md.get('kind') == 'hir'
+        assert target_fn(10) == 45
+        assert api.code_arena_stats()['budget']['compile_paused'] is False
+
+
 _VAULT_MOD_SRC = """
 def leaf(x):
     return x * 3 + 1
