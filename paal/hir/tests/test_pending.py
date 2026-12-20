@@ -741,18 +741,13 @@ def test_loop_parallel_unpack_copies_and_tier1_str_join() -> None:
         assert _rt.get_code_state(swap_non_num.__code__)['deopts'] == d_sn
 
         drive(rotate_with_big_local, [(0x80000001, 2, 3, 4, 12), (0xFFFFFFFF, 5, 6, 7, 12)])
-        for _ in range(40):
-            assert rotate_with_big_local(0xDEADBEEF, 10, 20, 30, 16) == ref_rb
-            assert wait_jit_idle()
-            if (get_compiled_metadata(rotate_with_big_local.__code__) or {}).get('big_int_sites'):
-                break
         g_rb = graph_of(rotate_with_big_local)
         assert 'IntMask 0xffffffff' in g_rb, g_rb
-        # `a, b, c, d` + loop counter are unboxed `int` phis while `s0` stays boxed (zero steady deopts).
+        # `a, b, c, d` + loop counter are unboxed `int` phis while `s0` stays boxed (zero deopts from compile #1).
         assert g_rb.count(':int = phi ') >= 5, g_rb
-        d_rb = _rt.get_code_state(rotate_with_big_local.__code__)['deopts']
+        assert _rt.get_code_state(rotate_with_big_local.__code__)['deopts'] == 0
         assert rotate_with_big_local(0xDEADBEEF, 10, 20, 30, 16) == ref_rb
-        assert _rt.get_code_state(rotate_with_big_local.__code__)['deopts'] == d_rb
+        assert _rt.get_code_state(rotate_with_big_local.__code__)['deopts'] == 0
 
     # Tier-1 check: `''.join(<genexpr>)` must compile to `tier='first'` and run with 0 deopts before promotion.
     with hir_session(threshold=3):

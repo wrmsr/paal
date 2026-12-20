@@ -2238,16 +2238,11 @@ def test_int_mask_and_classmethod_descriptor_cached_cross_process() -> None:
         paal.install(threshold=2, engine='hir_cache_cm_mask', direct_entries=True)
         try:
             buf = bytes(range(32))
-            rounds = 64 if phase != 'reload' else 8
-            for i in range(rounds):
+            rounds = 24 if phase != 'reload' else 8
+            for _ in range(rounds):
                 m.sha_chunk_kernel(buf, 0x80000001)
                 m.classmethod_kernel(('a', 'b'), 'deadbeef', b'\\x01\\x02')
                 assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
-                if phase != 'reload' and i >= 24:
-                    md_s = paal.get_compiled_metadata(m.sha_chunk_kernel.__code__) or {}
-                    md_c = paal.get_compiled_metadata(m.classmethod_kernel.__code__) or {}
-                    if md_s.get('big_int_sites') and md_c.get('tier') == 'optimizing':
-                        break
 
             fns = (m.sha_chunk_kernel, m.classmethod_kernel)
             mds = {f.__name__: (paal.get_compiled_metadata(f.__code__) or {}) for f in fns}
@@ -2261,7 +2256,7 @@ def test_int_mask_and_classmethod_descriptor_cached_cross_process() -> None:
         print('JSON_RESULT:' + json.dumps({
             'out_sha': out_sha,
             'out_cm': out_cm,
-            'big_int_sites': list(mds['sha_chunk_kernel'].get('big_int_sites') or ()),
+            'tiers': {k: v.get('tier') for k, v in mds.items()},
             'from_cache': {k: bool(v.get('from_disk_cache')) for k, v in mds.items()},
             'hot_deopts': hot_deopts,
             'errors': errs,
@@ -2286,7 +2281,8 @@ def test_int_mask_and_classmethod_descriptor_cached_cross_process() -> None:
 
         tr = run('train')
         assert not tr['errors'], tr
-        assert len(tr['big_int_sites']) == 1, tr
+        assert all(t == 'optimizing' for t in tr['tiers'].values()), tr
+        assert tr['hot_deopts'] == 0, tr
         assert tr['out_cm'] == 3 + 3 + 3 + 16 + 1, tr
 
         rl = run('reload')

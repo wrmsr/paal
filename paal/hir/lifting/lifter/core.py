@@ -32,6 +32,7 @@ from ...profiling.profile import Profile
 from ...profiling.recording import Recorder
 from ...profiling.recording import Recording
 from ..attributes import AttributeRules
+from ..bigints import infer_profile_big_ints
 from ..builtins import BuiltinRules
 from ..calls import CallRules
 from ..errors import HirUnsupportedError
@@ -142,6 +143,7 @@ class Lifter:
             if has_recording and recording is not None else
             frozenset()
         )
+        inferred_big = infer_profile_big_ints(code, decoded, profile) if speculates else frozenset()
         inputs = LiftInputs(
             code=code,
             decoded=decoded,
@@ -152,7 +154,7 @@ class Lifter:
             dicts=dicts,
             watched=watched,
             despecialized=frozenset(despecialize),
-            big_ints=frozenset(big_ints),
+            big_ints=frozenset(big_ints) | inferred_big,
             managed_dict=frozenset(managed_dict),
             calls=calls,
             plan_callee=plan_callee,

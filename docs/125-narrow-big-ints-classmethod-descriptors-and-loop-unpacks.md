@@ -21,7 +21,8 @@ Benchmarking unmodified `x/sha256.py` against CPython 3.15.3t PGO+LTO revealed s
 - **`paal/hir/ir/ops.py` & `optraits.py` & `lifting/inlining/common.py`**: Added `@dc.class_options(no_gc=True)` `IntMask(Op)` (`mask: int`, `rep = Rep.INT`, `ARG_REPS = (Rep.REF,)`, `LEAVES = True`), borrowing args, pure-inlinable.
 - **`paal/hir/lowering/builtins/ints.py`**: Lowered `IntMask` via `ll_int_and_u59(e.obj(op.args[0]), MirConst(op.mask))` guarded with `csgel res, 0`.
 - **`paal/hir/lifting/lifter/arith.py`**: Added `_compact_nonneg_mask(entry)` and wired `int_only == 'and'` on big-int inputs (both `big & mask` and `mask & big`) to emit `IntMask`, returning an unboxed `Rep.INT` value and stopping contagion.
-- **`paal/hir/runtime/storms.py`**: Narrowed `StormReviewer._promote_big_ints` to promote only `direct_big` (the specific overflowing sites) rather than blanket-promoting all `bitop_int_sites`.
+- **`paal/hir/lifting/bigints.py`, `lifter/core.py`, & `inlining/common.py`**: Added `infer_profile_big_ints(code, decoded, profile)` to back-propagate Tier-1 `OperandTypes` `Seen.big_int` feedback from consumer instructions (e.g. `|` after `a << 30`) directly to unambiguous overflowable producers (`+`, `-`, `*`, `<<`, `**`, `//`, unary `-`), wired for both outer functions and spliced callees. This promotes `a << 30` (offset `1302`) on the very first Tier-2 compile with zero Tier-2 deopts and zero storm rounds, avoiding slow-CPU misses against `DEOPT_WINDOW_DEFAULT_NS` (5 s) when running `./python -m paal x/sha256.py` directly.
+- **`paal/hir/runtime/storms.py`**: Narrowed `StormReviewer._promote_big_ints` to promote only `direct_big` (the specific overflowing sites) rather than blanket-promoting all `bitop_int_sites` (still used as fallback when an overflowing producer has no watched `OperandTypes` consumer).
 - **`paal/hir/passes/` (`foldrules.py`, `rangerules.py`, `loads.py`, `refcounts/immortal.py`)**: Added constant folding (`IntMask(Const)`), box cancellation (`IntMask(BoxInt(x), mask)` -> unchecked `IntBinary('and', x, ConstInt(mask))`), range facts (`(0, op.mask)`), CSE key (`(IntMask, op.mask, strip_dup(a))`), and exact-`int` `NO_FINALIZER` propagation.
 
 ### 2. `types.ClassMethodDescriptorType` Support & `int.from_bytes` Fusion
@@ -63,7 +64,7 @@ Comparison: detached baseline worktree at `345c5e9f` (`before`) vs this commit (
 | 1-block (16 B) instructions (`paal.tools.footprint.measure`) | 1,485,029 (`0.838x` vs 1,771,143 ceval) | **375,837** (`0.212x` vs 1,771,769 ceval) | **3.95x fewer insns** |
 | `big_int_sites` promoted | 38 | **1** (`(1302,)`) | -37 sites |
 | Tier-1 deopts (`''.join(<genexpr>)`) | 31 | **0** | eliminated |
-| Total warmup deopts / steady deopts | 32 / 0 | **24 / 0** | -8 warmup deopts |
+| Total warmup deopts / steady deopts (`./python -m paal x/sha256.py`) | 32 / 0 | **0 / 0** (65.5 ms from iter 18) | zero deopts, zero storms |
 | `sha256` code size (`code_bytes`) | 33,280 B | **26,496 B** | -20.4% |
 
 ### Core Real Workloads Regression Check (`x/hirvary.py`)

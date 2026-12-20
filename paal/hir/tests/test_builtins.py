@@ -1838,28 +1838,62 @@ def test_int_mask_narrow_big_ints_and_classmethod_descriptors() -> None:
     def mutint_from_bytes(raw):
         return MutInt.from_bytes(raw, 'big')
 
+    def storm_only_shift(a, n):
+        mask = 0xFFFFFFFF
+        acc = 0
+        # Unrelated 32-bit loop: must stay unboxed `IntBinary` when `a << 30` storms.
+        for i in range(n):
+            acc = (acc ^ ((i << 7) | (i >> 1))) & mask
+        # Returned directly without an `OperandTypes`-watched consumer, exercising `_promote_big_ints`.
+        return acc, a << 30
+
+    def _spliced_rot_hi(x, y):
+        return (((x << 30) | (x >> 2)) + y) & 0xFFFFFFFF
+
+    def call_spliced_rot(a, b, n):
+        for _ in range(n):
+            a, b = _spliced_rot_hi(a, b), a
+        return a
+
     ref_r1 = sha_like(0xDEADBEEF, 0xCAFEBABE, 16)
     ref_r2 = sha_like(0xFFFFFFFF, 0x80000000, 16)
+    ref_st = storm_only_shift(0xDEADBEEF, 12)
+    ref_sp = call_spliced_rot(0xDEADBEEF, 0xCAFEBABE, 16)
 
     with hir_session(direct_entries=True):
-        # 1. Narrow big_ints promotion + IntMask contagion break
+        # 1a. Tier-1 `OperandTypes` back-propagation promotes both `<< 30` sites on compile #1 (0 deopts, 0 storms)
         drive(sha_like, [(0x80000001, 0xCAFEBABE, 8), (0xFFFFFFFF, 0x12345678, 8)])
-        # Trigger and settle the overflow storms on the two `<< 30` sites.
-        for _ in range(64):
-            assert sha_like(0xDEADBEEF, 0xCAFEBABE, 16) == ref_r1
-            assert wait_jit_idle()
-            if len((get_compiled_metadata(sha_like.__code__) or {}).get('big_int_sites', ())) >= 2:
-                break
         g_sha = graph_of(sha_like)
         md_sha = get_compiled_metadata(sha_like.__code__) or {}
-        big_sites = md_sha.get('big_int_sites', ())
-        assert len(big_sites) == 2, (big_sites, g_sha)
+        assert md_sha.get('storms', 0) == 0, md_sha
+        assert _rt.get_code_state(sha_like.__code__)['deopts'] == 0
+        assert 'IntBitop lshift' in g_sha, g_sha
         assert 'IntMask 0xffffffff' in g_sha, g_sha
         assert 'IntBinary lshift' in g_sha, g_sha
-        d_sha = _rt.get_code_state(sha_like.__code__)['deopts']
         assert sha_like(0xDEADBEEF, 0xCAFEBABE, 16) == ref_r1
         assert sha_like(0xFFFFFFFF, 0x80000000, 16) == ref_r2
-        assert _rt.get_code_state(sha_like.__code__)['deopts'] == d_sha
+        assert _rt.get_code_state(sha_like.__code__)['deopts'] == 0
+
+        # 1b. Spliced callee also infers `big_ints` from Tier-1 profile with 0 deopts
+        drive(call_spliced_rot, [(0x80000001, 0xCAFEBABE, 8), (0xFFFFFFFF, 0x12345678, 8)])
+        assert call_spliced_rot(0xDEADBEEF, 0xCAFEBABE, 16) == ref_sp
+        assert _rt.get_code_state(call_spliced_rot.__code__)['deopts'] == 0
+        assert 'IntMask 0xffffffff' in graph_of(call_spliced_rot)
+
+        # 1c. Narrow storm promotion when an overflowing shift has no watched consumer: promotes only that 1 site
+        drive(storm_only_shift, [(0x80000001, 8), (0xFFFFFFFF, 8)])
+        for _ in range(40):
+            assert storm_only_shift(0xDEADBEEF, 12) == ref_st
+            assert wait_jit_idle()
+            if (get_compiled_metadata(storm_only_shift.__code__) or {}).get('big_int_sites'):
+                break
+        md_st = get_compiled_metadata(storm_only_shift.__code__) or {}
+        g_st = graph_of(storm_only_shift)
+        assert len(md_st.get('big_int_sites', ())) == 1, (md_st.get('big_int_sites'), g_st)
+        assert 'IntBinary lshift' in g_st and 'IntBitop lshift' in g_st, g_st
+        d_st = _rt.get_code_state(storm_only_shift.__code__)['deopts']
+        assert storm_only_shift(0xDEADBEEF, 12) == ref_st
+        assert _rt.get_code_state(storm_only_shift.__code__)['deopts'] == d_st
 
         # Negative big ints, bool, IntEnum, and custom __and__ deopt cleanly
         drive(mask_sym_and_neg, [(1 << 30,), (-(1 << 30),)])

@@ -20,6 +20,7 @@ from ...ir.values import Phi
 from ...ir.values import Value
 from ...profiling.profile import EmptyProfile
 from ...profiling.profile import Profile
+from ..bigints import infer_profile_big_ints
 from ..plans import CallPlans
 from ..tracking import Entry
 from ..tracking import Inline
@@ -693,7 +694,11 @@ def install_callee_env(
 
     ctx.state, ctx.code, ctx.inline = inner, code, inline_ctx
     ctx.profile = profile if profile is not None else EmptyProfile()
-    ctx.big_ints = profile.big_int_sites() if profile is not None else frozenset()
+    ctx.big_ints = (
+        profile.big_int_sites() | infer_profile_big_ints(code, decoded, profile)
+        if profile is not None else
+        frozenset()
+    )
     ctx.callee_despecialized = profile.despecialized_sites() if profile is not None else frozenset()
     ctx.callee_managed_dict = profile.managed_dict_sites() if profile is not None else frozenset()
     ctx.call_plans = callee_calls
