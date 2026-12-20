@@ -368,7 +368,7 @@ stamp-dist: venv
 ### Publish
 
 LOCAL_VERSION:=$$(${PYTHON} -c 'from paal import __about__; print(__about__.__version__)')
-PYPI_VERSION:=$$(${PYTHON} -m omdev.tools.pip lookup-latest-version omcore)
+PYPI_VERSION:=$$(${PYTHON} -m paal.tools.pip lookup-latest-version paal)
 
 .PHONY: versions
 versions: venv
@@ -376,7 +376,7 @@ versions: venv
 	echo "Local version: ${LOCAL_VERSION}"
 
 .PHONY: publish
-publish: package test-install
+publish: dist test-install
 	ls -al dist/*
 
 	if [[ $$(git status --porcelain=v1 2>/dev/null) ]] ; then \
