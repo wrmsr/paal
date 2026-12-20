@@ -35,11 +35,16 @@ INLINE_PLANS_ATTR = f'{IDENT_PREFIX}inline_plans__'
 
 CACHED_HASH_ATTR = f'{IDENT_PREFIX}cached_hash__'
 
-# Companion container attributes (`soa`).
+# Companion container attributes (`soa`, `packed`).
 SOA_VIEW_ATTR = f'{IDENT_PREFIX}soa_view__'
 SOA_STORAGE_ATTR = f'{IDENT_PREFIX}soa_storage__'
 SOA_CLS_ATTR = f'{IDENT_PREFIX}soa_cls__'
 SOA_SLOT_NAMES_ATTR = f'{IDENT_PREFIX}soa_slot_names__'
+
+PACKED_VIEW_ATTR = f'{IDENT_PREFIX}packed_view__'
+PACKED_STORAGE_ATTR = f'{IDENT_PREFIX}packed_storage__'
+PACKED_CLS_ATTR = f'{IDENT_PREFIX}packed_cls__'
+PACKED_META_ATTR = f'{IDENT_PREFIX}packed_meta__'
 
 
 ##

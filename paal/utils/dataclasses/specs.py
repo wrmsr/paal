@@ -60,6 +60,7 @@ class ClassOptions:
     # Codegen / behavior extensions
     cache_hash: bool | None = None
     soa: bool | None = None
+    packed: bool | None = None
     gen_replace: bool | None = None
 
     # Repr customization
@@ -74,6 +75,7 @@ class ClassOptions:
 
         check.isinstance(self.cache_hash, _OPT_BOOL)
         check.isinstance(self.soa, _OPT_BOOL)
+        check.isinstance(self.packed, _OPT_BOOL)
         check.isinstance(self.gen_replace, _OPT_BOOL)
 
         check.isinstance(self.repr_id, _OPT_BOOL)
@@ -114,6 +116,7 @@ def class_options(
 
         cache_hash: bool | None = None,
         soa: bool | None = None,
+        packed: bool | None = None,
         gen_replace: bool | None = None,
 
         repr_id: bool | None = None,
@@ -127,6 +130,7 @@ def class_options(
             ('unboxed', unboxed),
             ('cache_hash', cache_hash),
             ('soa', soa),
+            ('packed', packed),
             ('gen_replace', gen_replace),
             ('repr_id', repr_id),
             ('terse_repr', terse_repr),
@@ -141,6 +145,7 @@ def class_options(
         unboxed=unboxed,
         cache_hash=cache_hash,
         soa=soa,
+        packed=packed,
         gen_replace=gen_replace,
         repr_id=repr_id,
         terse_repr=terse_repr,
@@ -281,6 +286,7 @@ class ClassSpec:
     unboxed: bool | ta.Literal['auto'] | None = None
     cache_hash: bool = False
     soa: bool = False
+    packed: bool = False
     gen_replace: bool = False
     repr_id: bool = False
     terse_repr: bool = False

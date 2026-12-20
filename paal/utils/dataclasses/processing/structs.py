@@ -9,7 +9,7 @@ import typing as ta
 
 from ..specs import get_field_options
 from ..unboxed import UNBOXED_MEMBER_ALIGNS
-from ..unboxed import infer_auto_unboxed
+from ..unboxed import resolve_unboxed_kind
 from .base import ProcessingContext
 from .fields import SlotFields
 from .registry import register_processing_context_item_factory
@@ -33,14 +33,7 @@ def _resolve_field_kind(
         *,
         class_unboxed: bool | ta.Literal['auto'] | None,
 ) -> str:
-    fo = get_field_options(f)
-    if class_unboxed is False or fo.unboxed is False:
-        return 'obj'
-    if isinstance(fo.unboxed, str):
-        return fo.unboxed
-    if class_unboxed == 'auto':
-        return infer_auto_unboxed(cls, f)
-    return 'obj'
+    return resolve_unboxed_kind(cls, f, class_unboxed=class_unboxed, field_unboxed=get_field_options(f).unboxed)
 
 
 def plan_struct(

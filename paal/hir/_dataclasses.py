@@ -25,7 +25,7 @@ def _register(**kwargs):
 ##
 
 
-IMPLEMENTATION_KEY = '6738a932908310dbaaca184ce12ce6ae622e2db9c659f6f0a6cde8259891c334'
+IMPLEMENTATION_KEY = '6edd1e1376cc776e4aa3debbfad8eeba96364f413a2e407e2e770a98876aca8a'
 
 
 @_register(
@@ -33,10 +33,10 @@ IMPLEMENTATION_KEY = '6738a932908310dbaaca184ce12ce6ae622e2db9c659f6f0a6cde82598
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('block', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'),"
-            " (('state', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('ctx', T"
-            "rue, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (),"
-            " ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('block', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('state', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('"
+            "ctx', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False"
+            ",), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -121,13 +121,13 @@ def _process_dataclass__660f3fe2fed89a4124863aad84f1802e840501a0():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('arrivals', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short"
-            "'), (('stack_phis', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (("
-            "'local_phis', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('defer"
-            "red_phis', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('entry_lo"
-            "cals', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('opened', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('set"
-            "_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('arrivals', True, True, None, True, False, None, False, None), 'instance', 'factory',"
+            " 'short'), (('stack_phis', True, True, None, True, False, None, False, None), 'instance', 'factory', 'shor"
+            "t'), (('local_phis', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), ("
+            "('deferred_phis', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('e"
+            "ntry_locals', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('opene"
+            "d', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), ()"
+            ", ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -236,14 +236,14 @@ def _process_dataclass__48b4f1492cda16cbd425207dac7f85e4d3963d8a():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('argcount', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
-            ", (('kwonly', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('npos', "
-            "True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('kw_slots', True, True"
-            ", None, True, False, None, False, None), 'instance', 'missing', False), (('varkw_pairs', True, True, None,"
-            " True, False, None, False, None), 'instance', 'missing', False), (('pos_defaults', True, True, None, True,"
-            " False, None, False, None), 'instance', 'missing', 'short'), (('kw_defaults', True, True, None, True, Fals"
-            "e, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('set_none',), (False, Fal"
-            "se), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('argcount', True, True, None, True, False, None, False, None), 'instance', 'missing',"
+            " False), (('kwonly', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
+            "npos', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('kw_slots', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('varkw_pairs', True, True"
+            ", None, True, False, None, False, None), 'instance', 'missing', False), (('pos_defaults', True, True, None"
+            ", True, False, None, False, None), 'instance', 'missing', 'short'), (('kw_defaults', True, True, None, Tru"
+            "e, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('set_none',), (Fal"
+            "se, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -347,11 +347,11 @@ def _process_dataclass__d79a906af5348413602ec2a5e642a37630f3dad0():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('block', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'state', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('held', True,"
-            " True, None, True, False, None, False, None), 'instance', 'missing', False), (('result', True, True, None,"
-            " True, False, None, False, None), 'instance', 'missing', False)), 'short'), ((False,), (), ('add',), (Fals"
-            "e, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('block', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('state', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('held'"
+            ", True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('result', True, True"
+            ", None, True, False, None, False, None), 'instance', 'missing', False)), 'short'), ((False,), (), ('add',)"
+            ", (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -475,32 +475,32 @@ def _process_dataclass__df678de0202c5e2356e8e73119523348a1b4e95a():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
-            " False), ((('max_bound_params', True, True, None, True, True, None, False, None), 'instance', 'value', Fal"
-            "se), (('max_inline_depth', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
-            "(('max_inline_depth_virtual', True, True, None, True, True, None, False, None), 'instance', 'value', False"
-            "), (('virtual_arg_extra_depth_instrs', True, True, None, True, True, None, False, None), 'instance', 'valu"
-            "e', False), (('max_inline_instrs', True, True, None, True, True, None, False, None), 'instance', 'value', "
-            "False), (('max_inline_instrs_virtual', True, True, None, True, True, None, False, None), 'instance', 'valu"
-            "e', False), (('max_inline_instrs_wrapper', True, True, None, True, True, None, False, None), 'instance', '"
-            "value', False), (('max_inline_soft_instrs', True, True, None, True, True, None, False, None), 'instance', "
-            "'value', False), (('max_inline_lifted_ops', True, True, None, True, True, None, False, None), 'instance', "
-            "'value', False), (('max_inline_lifted_ops_virtual', True, True, None, True, True, None, False, None), 'ins"
-            "tance', 'value', False), (('tiny_inline_instrs', True, True, None, True, True, None, False, None), 'instan"
-            "ce', 'value', False), (('tiny_inline_lifted_ops', True, True, None, True, True, None, False, None), 'insta"
-            "nce', 'value', False), (('tiny_inline_eff_ops', True, True, None, True, True, None, False, None), 'instanc"
-            "e', 'value', False), (('max_total_spliced_ops_straight', True, True, None, True, True, None, False, None),"
-            " 'instance', 'value', False), (('max_total_spliced_ops_loop', True, True, None, True, True, None, False, N"
-            "one), 'instance', 'value', False), (('virtual_arg_budget_max_eff_ops', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', False), (('virtual_arg_budget_bonus_straight', True, True, None, True,"
-            " True, None, False, None), 'instance', 'value', False), (('virtual_arg_budget_bonus_loop', True, True, Non"
-            "e, True, True, None, False, None), 'instance', 'value', False), (('virtual_arg_callout_max_eff_ops', True,"
-            " True, None, True, True, None, False, None), 'instance', 'value', False), (('max_unconditional_callouts', "
-            "True, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_mono_callouts', True"
-            ", True, None, True, True, None, False, None), 'instance', 'value', False), (('max_conditional_callouts', T"
-            "rue, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_loop_callouts', True,"
-            " True, None, True, True, None, False, None), 'instance', 'value', False), (('max_varargs_wrapper_ops', Tru"
-            "e, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add'"
-            ",), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            " False, False), ((('max_bound_params', True, True, None, True, True, None, False, None), 'instance', 'valu"
+            "e', False), (('max_inline_depth', True, True, None, True, True, None, False, None), 'instance', 'value', F"
+            "alse), (('max_inline_depth_virtual', True, True, None, True, True, None, False, None), 'instance', 'value'"
+            ", False), (('virtual_arg_extra_depth_instrs', True, True, None, True, True, None, False, None), 'instance'"
+            ", 'value', False), (('max_inline_instrs', True, True, None, True, True, None, False, None), 'instance', 'v"
+            "alue', False), (('max_inline_instrs_virtual', True, True, None, True, True, None, False, None), 'instance'"
+            ", 'value', False), (('max_inline_instrs_wrapper', True, True, None, True, True, None, False, None), 'insta"
+            "nce', 'value', False), (('max_inline_soft_instrs', True, True, None, True, True, None, False, None), 'inst"
+            "ance', 'value', False), (('max_inline_lifted_ops', True, True, None, True, True, None, False, None), 'inst"
+            "ance', 'value', False), (('max_inline_lifted_ops_virtual', True, True, None, True, True, None, False, None"
+            "), 'instance', 'value', False), (('tiny_inline_instrs', True, True, None, True, True, None, False, None), "
+            "'instance', 'value', False), (('tiny_inline_lifted_ops', True, True, None, True, True, None, False, None),"
+            " 'instance', 'value', False), (('tiny_inline_eff_ops', True, True, None, True, True, None, False, None), '"
+            "instance', 'value', False), (('max_total_spliced_ops_straight', True, True, None, True, True, None, False,"
+            " None), 'instance', 'value', False), (('max_total_spliced_ops_loop', True, True, None, True, True, None, F"
+            "alse, None), 'instance', 'value', False), (('virtual_arg_budget_max_eff_ops', True, True, None, True, True"
+            ", None, False, None), 'instance', 'value', False), (('virtual_arg_budget_bonus_straight', True, True, None"
+            ", True, True, None, False, None), 'instance', 'value', False), (('virtual_arg_budget_bonus_loop', True, Tr"
+            "ue, None, True, True, None, False, None), 'instance', 'value', False), (('virtual_arg_callout_max_eff_ops'"
+            ", True, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_unconditional_call"
+            "outs', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_mono_callouts"
+            "', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_conditional_callo"
+            "uts', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_loop_callouts'"
+            ", True, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_varargs_wrapper_op"
+            "s', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (),"
+            " ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -762,22 +762,23 @@ def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('state', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'),"
-            " (('code', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('profile', "
-            "True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('inline', True, True"
-            ", None, True, False, None, False, None), 'instance', 'missing', 'short'), (('at', True, True, None, True, "
-            "False, None, False, None), 'instance', 'missing', 'short'), (('ordered', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'missing', 'short'), (('decoded', True, True, None, True, False, None, False"
-            ", None), 'instance', 'missing', 'short'), (('call_plans', True, True, None, True, False, None, False, None"
-            "), 'instance', 'missing', 'short'), (('big_ints', True, True, None, True, False, None, False, None), 'inst"
-            "ance', 'missing', 'short'), (('callee_despecialized', True, True, None, True, False, None, False, None), '"
-            "instance', 'missing', 'short'), (('callee_managed_dict', True, True, None, True, False, None, False, None)"
-            ", 'instance', 'missing', 'short'), (('start', True, True, None, True, False, None, False, None), 'instance"
-            "', 'missing', 'short'), (('ops_mark', True, True, None, True, False, None, False, None), 'instance', 'miss"
-            "ing', False), (('pins_mark', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('blocks_mark', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'taken_mark', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False),"
-            " ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('state', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('code', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('pro"
+            "file', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('inline', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('at', True, True, None,"
+            " True, False, None, False, None), 'instance', 'missing', 'short'), (('ordered', True, True, None, True, Fa"
+            "lse, None, False, None), 'instance', 'missing', 'short'), (('decoded', True, True, None, True, False, None"
+            ", False, None), 'instance', 'missing', 'short'), (('call_plans', True, True, None, True, False, None, Fals"
+            "e, None), 'instance', 'missing', 'short'), (('big_ints', True, True, None, True, False, None, False, None)"
+            ", 'instance', 'missing', 'short'), (('callee_despecialized', True, True, None, True, False, None, False, N"
+            "one), 'instance', 'missing', 'short'), (('callee_managed_dict', True, True, None, True, False, None, False"
+            ", None), 'instance', 'missing', 'short'), (('start', True, True, None, True, False, None, False, None), 'i"
+            "nstance', 'missing', 'short'), (('ops_mark', True, True, None, True, False, None, False, None), 'instance'"
+            ", 'missing', False), (('pins_mark', True, True, None, True, False, None, False, None), 'instance', 'missin"
+            "g', False), (('blocks_mark', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('taken_mark', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), "
+            "False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (Non"
+            "e,), (None,)))"
         ),
     ),
     cls_names=(
@@ -936,9 +937,9 @@ def _process_dataclass__6ad74cccc24a3173a9d9608e2fb4fc8d98712604():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('ops', True, True, None, True, False, None, False, None), 'instance', 'value', False),), Fal"
-            "se), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)"
-            "))"
+            "e, False, False), ((('ops', True, True, None, True, False, None, False, None), 'instance', 'value', False)"
+            ",), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), "
+            "(None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1008,17 +1009,17 @@ def _process_dataclass__011e321de1718eb29ff240a607f82da973dd8118():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('start', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'),"
-            " (('base_state', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('ba"
-            "se_inline', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('ops_mar"
-            "k', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('pins_mark', True,"
-            " True, None, True, False, None, False, None), 'instance', 'missing', False), (('blocks_mark', True, True, "
-            "None, True, False, None, False, None), 'instance', 'missing', False), (('saved_null_done', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'missing', 'or_none'), (('saved_taken', True, True, None, "
-            "True, False, None, False, None), 'instance', 'missing', 'short'), (('saved_spliced', True, True, None, Tru"
-            "e, False, None, False, None), 'instance', 'missing', 'short'), (('saved_held_back', True, True, None, True"
-            ", False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (False,"
-            " False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('start', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('base_state', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')"
+            ", (('base_inline', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('"
+            "ops_mark', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('pins_mark'"
+            ", True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('blocks_mark', True,"
+            " True, None, True, False, None, False, None), 'instance', 'missing', False), (('saved_null_done', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'missing', 'or_none'), (('saved_taken', True, True,"
+            " None, True, False, None, False, None), 'instance', 'missing', 'short'), (('saved_spliced', True, True, No"
+            "ne, True, False, None, False, None), 'instance', 'missing', 'short'), (('saved_held_back', True, True, Non"
+            "e, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), "
+            "(False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1141,14 +1142,14 @@ def _process_dataclass__15203d726263e7c3770b4b74f4b0b786369df45a():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('decoded', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'"
-            "), (('for_lbl', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('body_"
-            "lbl', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('body_order', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('is_range', True, True"
-            ", None, True, False, None, False, None), 'instance', 'missing', False), (('seq_cls', True, True, None, Tru"
-            "e, False, None, False, None), 'instance', 'missing', False), (('need_guard_ver', True, True, None, True, F"
-            "alse, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (False, Fa"
-            "lse), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('decoded', True, True, None, True, False, None, False, None), 'instance', 'missing', "
+            "'short'), (('for_lbl', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
+            "('body_lbl', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('body_ord"
+            "er', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('is_range', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('seq_cls', True, True, No"
+            "ne, True, False, None, False, None), 'instance', 'missing', False), (('need_guard_ver', True, True, None, "
+            "True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (Fa"
+            "lse, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1252,13 +1253,13 @@ def _process_dataclass__373007c86814ec90e9f13ef3ca5fd857880c55dc():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('cond', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), ("
-            "('ways', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('given_up', T"
-            "rue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('close_on_hot', True,"
-            " True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('cold_way', True, True, N"
-            "one, True, False, None, False, None), 'instance', 'missing', 'or_none'), (('pre_state', True, True, None, "
-            "True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('add',), (False"
-            ", False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('cond', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sho"
+            "rt'), (('ways', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('given"
+            "_up', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('close_on_hot'"
+            ", True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('cold_way', True, "
+            "True, None, True, False, None, False, None), 'instance', 'missing', 'or_none'), (('pre_state', True, True,"
+            " None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('add',),"
+            " (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1395,26 +1396,26 @@ def _process_dataclass__78959af62bd318289570a4a585d1f6a97b14e7a2():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
-            " False), ((('instr', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (("
-            "'func', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('nparams', True"
-            ", True, None, True, True, None, False, None), 'instance', 'missing', False), (('window', True, True, None,"
-            " True, True, None, False, None), 'instance', 'missing', False), (('kwnames', True, True, None, True, True,"
-            " None, False, None), 'instance', 'value', 'short'), (('explicit_args', True, True, None, True, True, None,"
-            " False, None), 'instance', 'value', 'short'), (('bound_self', True, True, None, True, True, None, False, N"
-            "one), 'instance', 'value', 'short'), (('bound_self_val', True, True, None, True, True, None, False, None),"
-            " 'instance', 'value', 'short'), (('ctor_inst', True, True, None, True, True, None, False, None), 'instance"
-            "', 'value', 'short'), (('extra_drop', True, True, None, True, True, None, False, None), 'instance', 'value"
-            "', 'short'), (('swap_pair', True, True, None, True, True, None, False, None), 'instance', 'value', False),"
-            " (('rotate_setitem', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('dis"
-            "card_result', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('guard_self"
-            "', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('guard_other', True,"
-            " True, None, True, True, None, False, None), 'instance', 'value', 'or_none'), (('guard_prop', True, True, "
-            "None, True, True, None, False, None), 'instance', 'value', 'short'), (('guard_is', True, True, None, True,"
-            " True, None, False, None), 'instance', 'value', 'short'), (('forbid_not_implemented', True, True, None, Tr"
-            "ue, True, None, False, None), 'instance', 'value', False), (('require_nonneg_int', True, True, None, True,"
-            " True, None, False, None), 'instance', 'value', False), (('varargs_tuple', True, True, None, True, True, N"
-            "one, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('add',), (False, False), ((), ("
-            "), False, False), (), (False,), (False,), (None,)))"
+            " False, False), ((('instr', True, True, None, True, True, None, False, None), 'instance', 'missing', 'shor"
+            "t'), (('func', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('nparams"
+            "', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('window', True, True"
+            ", None, True, True, None, False, None), 'instance', 'missing', False), (('kwnames', True, True, None, True"
+            ", True, None, False, None), 'instance', 'value', 'short'), (('explicit_args', True, True, None, True, True"
+            ", None, False, None), 'instance', 'value', 'short'), (('bound_self', True, True, None, True, True, None, F"
+            "alse, None), 'instance', 'value', 'short'), (('bound_self_val', True, True, None, True, True, None, False,"
+            " None), 'instance', 'value', 'short'), (('ctor_inst', True, True, None, True, True, None, False, None), 'i"
+            "nstance', 'value', 'short'), (('extra_drop', True, True, None, True, True, None, False, None), 'instance',"
+            " 'value', 'short'), (('swap_pair', True, True, None, True, True, None, False, None), 'instance', 'value', "
+            "False), (('rotate_setitem', True, True, None, True, True, None, False, None), 'instance', 'value', False),"
+            " (('discard_result', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('gua"
+            "rd_self', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('guard_other'"
+            ", True, True, None, True, True, None, False, None), 'instance', 'value', 'or_none'), (('guard_prop', True,"
+            " True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('guard_is', True, True, None"
+            ", True, True, None, False, None), 'instance', 'value', 'short'), (('forbid_not_implemented', True, True, N"
+            "one, True, True, None, False, None), 'instance', 'value', False), (('require_nonneg_int', True, True, None"
+            ", True, True, None, False, None), 'instance', 'value', False), (('varargs_tuple', True, True, None, True, "
+            "True, None, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('add',), (False, False),"
+            " ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1659,19 +1660,19 @@ def _process_dataclass__fa26aab88dabfbaa67ffe214b1578dbf9c1c442d():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('code', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'depth', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('version', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('await_end', True, True,"
-            " None, True, False, None, False, None), 'instance', 'missing', 'short'), (('is_await_coro', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'missing', False), (('virtual_arg_roots', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'missing', 'short'), (('has_varargs', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'missing', False), (('has_varkw', True, True, None, True, False"
-            ", None, False, None), 'instance', 'missing', False), (('bound', True, True, None, True, False, None, False"
-            ", None), 'instance', 'missing', 'short'), (('decoded', True, True, None, True, False, None, False, None), "
-            "'instance', 'missing', 'short'), (('order', True, True, None, True, False, None, False, None), 'instance',"
-            " 'missing', 'short'), (('live_instrs', True, True, None, True, False, None, False, None), 'instance', 'mis"
-            "sing', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,)"
-            ", (False,), (None,)))"
+            "e, False, False), ((('code', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('depth', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('versi"
+            "on', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('await_end', True"
+            ", True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('is_await_coro', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'missing', False), (('virtual_arg_roots', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('has_varargs', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'missing', False), (('has_varkw', True, True, None, True"
+            ", False, None, False, None), 'instance', 'missing', False), (('bound', True, True, None, True, False, None"
+            ", False, None), 'instance', 'missing', 'short'), (('decoded', True, True, None, True, False, None, False, "
+            "None), 'instance', 'missing', 'short'), (('order', True, True, None, True, False, None, False, None), 'ins"
+            "tance', 'missing', 'short'), (('live_instrs', True, True, None, True, False, None, False, None), 'instance"
+            "', 'missing', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), ("
+            "False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1803,9 +1804,10 @@ def _process_dataclass__4ad3506804ebb6f197da7c4850a71faa6e6f00a7():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('block', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'),"
-            " (('state', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ("
-            "(False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('block', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('state', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), Fa"
+            "lse), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,"
+            "), (None,)))"
         ),
     ),
     cls_names=(
@@ -1884,13 +1886,13 @@ def _process_dataclass__eceff5b610cfd6577c9a1d995d513e126830c36b():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('arrivals', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short"
-            "'), (('stack_phis', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (("
-            "'local_phis', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('live_"
-            "phis', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('entry_locals"
-            "', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('opened', True, T"
-            "rue, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('set_non"
-            "e',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('arrivals', True, True, None, True, False, None, False, None), 'instance', 'factory',"
+            " 'short'), (('stack_phis', True, True, None, True, False, None, False, None), 'instance', 'factory', 'shor"
+            "t'), (('local_phis', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), ("
+            "('live_phis', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('entry"
+            "_locals', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('opened', "
+            "True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('"
+            "set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1999,31 +2001,31 @@ def _process_dataclass__0d34c1c7b1e283b5740dc5b4ebc11a41570834b7():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
-            " False), ((('code', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('de"
-            "coded', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('nlocalsplus'"
-            ", True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('profile', True, True"
-            ", None, True, True, None, False, None), 'instance', 'missing', 'short'), (('profiles', True, True, None, T"
-            "rue, True, None, False, None), 'instance', 'value', 'or_none'), (('observed', True, True, None, True, True"
-            ", None, False, None), 'instance', 'value', False), (('dicts', True, True, None, True, True, None, False, N"
-            "one), 'instance', 'value', 'short'), (('watched', True, True, None, True, True, None, False, None), 'insta"
-            "nce', 'value', False), (('despecialized', True, True, None, True, True, None, False, None), 'instance', 'v"
-            "alue', 'short'), (('big_ints', True, True, None, True, True, None, False, None), 'instance', 'value', 'sho"
-            "rt'), (('managed_dict', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'), ("
-            "('calls', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('plan_callee'"
-            ", True, True, None, True, True, None, False, None), 'instance', 'value', 'or_none'), (('spliced', True, Tr"
-            "ue, None, True, True, None, False, None), 'instance', 'value', False), (('speculates', True, True, None, T"
-            "rue, True, None, False, None), 'instance', 'value', False), (('direct_entries', True, True, None, True, Tr"
-            "ue, None, False, None), 'instance', 'value', False), (('runnable', True, True, None, True, True, None, Fal"
-            "se, None), 'instance', 'value', 'or_none'), (('calls_python', True, True, None, True, True, None, False, N"
-            "one), 'instance', 'value', 'or_none'), (('check_abort', True, True, None, True, True, None, False, None), "
-            "'instance', 'value', 'or_none'), (('frameless_cache', True, True, None, True, True, None, False, None), 'i"
-            "nstance', 'value', 'short'), (('unboxed_sig_cache', True, True, None, True, True, None, False, None), 'ins"
-            "tance', 'value', 'short'), (('allow_instrumented', True, True, None, True, True, None, False, None), 'inst"
-            "ance', 'value', False), (('inlining', True, True, None, True, True, None, False, None), 'instance', 'value"
-            "', False), (('is_recording', True, True, None, True, True, None, False, None), 'instance', 'value', False)"
-            ", (('counted_splice_offsets', True, True, None, True, True, None, False, None), 'instance', 'value', 'shor"
-            "t')), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (No"
-            "ne,)))"
+            " False, False), ((('code', True, True, None, True, True, None, False, None), 'instance', 'missing', False)"
+            ", (('decoded', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('nloca"
+            "lsplus', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('profile', Tru"
+            "e, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('profiles', True, True, "
+            "None, True, True, None, False, None), 'instance', 'value', 'or_none'), (('observed', True, True, None, Tru"
+            "e, True, None, False, None), 'instance', 'value', False), (('dicts', True, True, None, True, True, None, F"
+            "alse, None), 'instance', 'value', 'short'), (('watched', True, True, None, True, True, None, False, None),"
+            " 'instance', 'value', False), (('despecialized', True, True, None, True, True, None, False, None), 'instan"
+            "ce', 'value', 'short'), (('big_ints', True, True, None, True, True, None, False, None), 'instance', 'value"
+            "', 'short'), (('managed_dict', True, True, None, True, True, None, False, None), 'instance', 'value', 'sho"
+            "rt'), (('calls', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('plan_"
+            "callee', True, True, None, True, True, None, False, None), 'instance', 'value', 'or_none'), (('spliced', T"
+            "rue, True, None, True, True, None, False, None), 'instance', 'value', False), (('speculates', True, True, "
+            "None, True, True, None, False, None), 'instance', 'value', False), (('direct_entries', True, True, None, T"
+            "rue, True, None, False, None), 'instance', 'value', False), (('runnable', True, True, None, True, True, No"
+            "ne, False, None), 'instance', 'value', 'or_none'), (('calls_python', True, True, None, True, True, None, F"
+            "alse, None), 'instance', 'value', 'or_none'), (('check_abort', True, True, None, True, True, None, False, "
+            "None), 'instance', 'value', 'or_none'), (('frameless_cache', True, True, None, True, True, None, False, No"
+            "ne), 'instance', 'value', 'short'), (('unboxed_sig_cache', True, True, None, True, True, None, False, None"
+            "), 'instance', 'value', 'short'), (('allow_instrumented', True, True, None, True, True, None, False, None)"
+            ", 'instance', 'value', False), (('inlining', True, True, None, True, True, None, False, None), 'instance',"
+            " 'value', False), (('is_recording', True, True, None, True, True, None, False, None), 'instance', 'value',"
+            " False), (('counted_splice_offsets', True, True, None, True, True, None, False, None), 'instance', 'value'"
+            ", 'short')), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False"
+            ",), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2306,49 +2308,49 @@ def _process_dataclass__1afbd35c28b38a4b8930065484bd2fdbbaac8fdb():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('code', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'decoded', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('profile'"
-            ", True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('call_plans', True"
-            ", True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('big_ints', True, True, "
-            "None, True, False, None, False, None), 'instance', 'missing', 'short'), (('by_label', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'missing', 'short'), (('ordered', True, True, None, True, False"
-            ", None, False, None), 'instance', 'missing', 'short'), (('at', True, True, None, True, False, None, False,"
-            " None), 'instance', 'missing', 'short'), (('callee_despecialized', True, True, None, True, False, None, Fa"
-            "lse, None), 'instance', 'value', 'short'), (('callee_managed_dict', True, True, None, True, False, None, F"
-            "alse, None), 'instance', 'value', 'short'), (('inline', True, True, None, True, False, None, False, None),"
-            " 'instance', 'value', 'short'), (('dispatch', True, True, None, True, False, None, False, None), 'instance"
-            "', 'value', 'short'), (('dispatch_at', True, True, None, True, False, None, False, None), 'instance', 'val"
-            "ue', 'short'), (('handlers', True, True, None, True, False, None, False, None), 'instance', 'factory', 'sh"
-            "ort'), (('landings', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), ("
-            "('landing_entries', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (("
-            "'graph', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('blocks', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('preds', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'factory', 'short'), (('phi_home', True, True, None, True"
-            ", False, None, False, None), 'instance', 'factory', 'short'), (('typed_loop_phis', True, True, None, True,"
-            " False, None, False, None), 'instance', 'factory', 'short'), (('entry_states', True, True, None, True, Fal"
-            "se, None, False, None), 'instance', 'factory', 'short'), (('joins', True, True, None, True, False, None, F"
-            "alse, None), 'instance', 'factory', 'short'), (('loops', True, True, None, True, False, None, False, None)"
-            ", 'instance', 'factory', 'short'), (('loop_unprofiled_ints', True, True, None, True, False, None, False, N"
-            "one), 'instance', 'factory', 'short'), (('loop_members', True, True, None, True, False, None, False, None)"
-            ", 'instance', 'factory', 'short'), (('loop_reentered', True, True, None, True, False, None, False, None), "
-            "'instance', 'factory', 'short'), (('loop_number_locals', True, True, None, True, False, None, False, None)"
-            ", 'instance', 'value', 'short'), (('cur', True, True, None, True, False, None, False, None), 'instance', '"
-            "value', 'short'), (('state', True, True, None, True, False, None, False, None), 'instance', 'value', 'shor"
-            "t'), (('sites_of', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('si"
-            "tes', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('null_done', T"
-            "rue, True, None, True, False, None, False, None), 'instance', 'value', 'or_none'), (('resumed', True, True"
-            ", None, True, False, None, False, None), 'instance', 'value', False), (('await_end', True, True, None, Tru"
-            "e, False, None, False, None), 'instance', 'value', 'short'), (('await_done', True, True, None, True, False"
-            ", None, False, None), 'instance', 'value', False), (('taken', True, True, None, True, False, None, False, "
-            "None), 'instance', 'factory', 'short'), (('fresh_varkw_dicts', True, True, None, True, False, None, False,"
-            " None), 'instance', 'factory', 'short'), (('local_funcs', True, True, None, True, False, None, False, None"
-            "), 'instance', 'factory', 'short'), (('local_genexprs', True, True, None, True, False, None, False, None),"
-            " 'instance', 'factory', 'short'), (('range_args', True, True, None, True, False, None, False, None), 'inst"
-            "ance', 'factory', 'short'), (('hint_types', True, True, None, True, False, None, False, None), 'instance',"
-            " 'factory', 'short'), (('callee_plans', True, True, None, True, False, None, False, None), 'instance', 'fa"
-            "ctory', 'short'), (('budget', True, True, None, True, False, None, False, None), 'instance', 'factory', Fa"
-            "lse)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,"
-            "), (None,)))"
+            "e, False, False), ((('code', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('decoded', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('p"
+            "rofile', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('call_plans"
+            "', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('big_ints', True,"
+            " True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('by_label', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'missing', 'short'), (('ordered', True, True, None, True"
+            ", False, None, False, None), 'instance', 'missing', 'short'), (('at', True, True, None, True, False, None,"
+            " False, None), 'instance', 'missing', 'short'), (('callee_despecialized', True, True, None, True, False, N"
+            "one, False, None), 'instance', 'value', 'short'), (('callee_managed_dict', True, True, None, True, False, "
+            "None, False, None), 'instance', 'value', 'short'), (('inline', True, True, None, True, False, None, False,"
+            " None), 'instance', 'value', 'short'), (('dispatch', True, True, None, True, False, None, False, None), 'i"
+            "nstance', 'value', 'short'), (('dispatch_at', True, True, None, True, False, None, False, None), 'instance"
+            "', 'value', 'short'), (('handlers', True, True, None, True, False, None, False, None), 'instance', 'factor"
+            "y', 'short'), (('landings', True, True, None, True, False, None, False, None), 'instance', 'factory', 'sho"
+            "rt'), (('landing_entries', True, True, None, True, False, None, False, None), 'instance', 'factory', 'shor"
+            "t'), (('graph', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('block"
+            "s', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('preds', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('phi_home', True, True, Non"
+            "e, True, False, None, False, None), 'instance', 'factory', 'short'), (('typed_loop_phis', True, True, None"
+            ", True, False, None, False, None), 'instance', 'factory', 'short'), (('entry_states', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'factory', 'short'), (('joins', True, True, None, True, False, "
+            "None, False, None), 'instance', 'factory', 'short'), (('loops', True, True, None, True, False, None, False"
+            ", None), 'instance', 'factory', 'short'), (('loop_unprofiled_ints', True, True, None, True, False, None, F"
+            "alse, None), 'instance', 'factory', 'short'), (('loop_members', True, True, None, True, False, None, False"
+            ", None), 'instance', 'factory', 'short'), (('loop_reentered', True, True, None, True, False, None, False, "
+            "None), 'instance', 'factory', 'short'), (('loop_number_locals', True, True, None, True, False, None, False"
+            ", None), 'instance', 'value', 'short'), (('cur', True, True, None, True, False, None, False, None), 'insta"
+            "nce', 'value', 'short'), (('state', True, True, None, True, False, None, False, None), 'instance', 'value'"
+            ", 'short'), (('sites_of', True, True, None, True, False, None, False, None), 'instance', 'value', 'short')"
+            ", (('sites', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('null_d"
+            "one', True, True, None, True, False, None, False, None), 'instance', 'value', 'or_none'), (('resumed', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'value', False), (('await_end', True, True, No"
+            "ne, True, False, None, False, None), 'instance', 'value', 'short'), (('await_done', True, True, None, True"
+            ", False, None, False, None), 'instance', 'value', False), (('taken', True, True, None, True, False, None, "
+            "False, None), 'instance', 'factory', 'short'), (('fresh_varkw_dicts', True, True, None, True, False, None,"
+            " False, None), 'instance', 'factory', 'short'), (('local_funcs', True, True, None, True, False, None, Fals"
+            "e, None), 'instance', 'factory', 'short'), (('local_genexprs', True, True, None, True, False, None, False,"
+            " None), 'instance', 'factory', 'short'), (('range_args', True, True, None, True, False, None, False, None)"
+            ", 'instance', 'factory', 'short'), (('hint_types', True, True, None, True, False, None, False, None), 'ins"
+            "tance', 'factory', 'short'), (('callee_plans', True, True, None, True, False, None, False, None), 'instanc"
+            "e', 'factory', 'short'), (('budget', True, True, None, True, False, None, False, None), 'instance', 'facto"
+            "ry', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), "
+            "(False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2712,17 +2714,17 @@ def _process_dataclass__1d1e9e7877875191aa56b4037cd99940c469db8f():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('vals', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), "
-            "(('bound', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('rep', True"
-            ", True, None, True, False, None, False, None), 'instance', 'missing', False), (('droppable', True, True, N"
-            "one, True, False, None, False, None), 'instance', 'missing', False), (('stored', True, True, None, True, F"
-            "alse, None, False, None), 'instance', 'missing', False), (('predicted', True, True, None, True, False, Non"
-            "e, False, None), 'instance', 'missing', False), (('lives', True, True, None, True, False, None, False, Non"
-            "e), 'instance', 'missing', 'short'), (('flagged', True, True, None, True, False, None, False, None), 'inst"
-            "ance', 'missing', False), (('same_local', True, True, None, True, False, None, False, None), 'instance', '"
-            "missing', False), (('same_pending_val', True, True, None, True, False, None, False, None), 'instance', 'mi"
-            "ssing', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (Fals"
-            "e,), (False,), (None,)))"
+            "e, False, False), ((('vals', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sh"
+            "ort'), (('bound', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('rep"
+            "', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('droppable', True, "
+            "True, None, True, False, None, False, None), 'instance', 'missing', False), (('stored', True, True, None, "
+            "True, False, None, False, None), 'instance', 'missing', False), (('predicted', True, True, None, True, Fal"
+            "se, None, False, None), 'instance', 'missing', False), (('lives', True, True, None, True, False, None, Fal"
+            "se, None), 'instance', 'missing', 'short'), (('flagged', True, True, None, True, False, None, False, None)"
+            ", 'instance', 'missing', False), (('same_local', True, True, None, True, False, None, False, None), 'insta"
+            "nce', 'missing', False), (('same_pending_val', True, True, None, True, False, None, False, None), 'instanc"
+            "e', 'missing', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), ()"
+            ", (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2842,12 +2844,12 @@ def _process_dataclass__0c501b0f395117a1002d359fd365c5e3bbdd5fb3():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('known', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'c', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('builtin', True, "
-            "True, None, True, False, None, False, None), 'instance', 'missing', False), (('dunder', True, True, None, "
-            "True, False, None, False, None), 'instance', 'value', False), (('records', True, True, None, True, False, "
-            "None, False, None), 'instance', 'value', False)), 'short'), ((False,), (), ('add',), (False, False), ((), "
-            "(), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('known', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('c', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('builtin',"
+            " True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('dunder', True, True,"
+            " None, True, False, None, False, None), 'instance', 'value', False), (('records', True, True, None, True, "
+            "False, None, False, None), 'instance', 'value', False)), 'short'), ((False,), (), ('add',), (False, False)"
+            ", ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -2980,10 +2982,11 @@ def _process_dataclass__171b0018eab249e56121bb29c827a23c17448940():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('calls', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), "
-            "(('watch_dicts', True, True, None, True, False, None, False, None), 'instance', 'missing', 'or_none'), (('"
-            "keepalive', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ("
-            "(False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('calls', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sh"
+            "ort'), (('watch_dicts', True, True, None, True, False, None, False, None), 'instance', 'missing', 'or_none"
+            "'), (('keepalive', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), Fa"
+            "lse), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (N"
+            "one,)))"
         ),
     ),
     cls_names=(
@@ -3100,10 +3103,10 @@ def _process_dataclass__c11fc98689cf3f28e8717a33ba34432808caa5a5():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('value', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'),"
-            " (('owned', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('local', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'value', 'or_none')), False), ((False,), (), ("
-            "'set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('value', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('owned', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('loca"
+            "l', True, True, None, True, False, None, False, None), 'instance', 'value', 'or_none')), False), ((False,)"
+            ", (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -3189,26 +3192,26 @@ def _process_dataclass__b4969176532b34203ad9e1aa27afe1de1a35577a():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('call_state', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sho"
-            "rt'), (('nparams', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('de"
-            "pth', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('func', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'missing', False), (('local_cells', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'value', 'short'), (('owned_locals', True, True, None, Tru"
-            "e, False, None, False, None), 'instance', 'factory', 'short'), (('maybe_unbound', True, True, None, True, "
-            "False, None, False, None), 'instance', 'factory', 'short'), (('deferred', True, True, None, True, False, N"
-            "one, False, None), 'instance', 'factory', 'short'), (('in_loop', True, True, None, True, False, None, Fals"
-            "e, None), 'instance', 'value', False), (('resumed', True, True, None, True, False, None, False, None), 'in"
-            "stance', 'value', 'short'), (('done', True, True, None, True, False, None, False, None), 'instance', 'valu"
-            "e', False), (('ran_python', True, True, None, True, False, None, False, None), 'instance', 'value', False)"
-            ", (('callouts', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('loop_ca"
-            "llouts', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('monomorphized'"
-            ", True, True, None, True, False, None, False, None), 'instance', 'value', False), (('window', True, True, "
-            "None, True, False, None, False, None), 'instance', 'value', False), (('quiet', True, True, None, True, Fal"
-            "se, None, False, None), 'instance', 'value', False), (('counting', True, True, None, True, False, None, Fa"
-            "lse, None), 'instance', 'value', False), (('parent_frame', True, True, None, True, False, None, False, Non"
-            "e), 'instance', 'value', 'short'), (('ctor_inst', True, True, None, True, False, None, False, None), 'inst"
-            "ance', 'value', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), ("
-            "), (False,), (False,), (None,)))"
+            "e, False, False), ((('call_state', True, True, None, True, False, None, False, None), 'instance', 'missing"
+            "', 'short'), (('nparams', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
+            ", (('depth', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('func', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('local_cells', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'value', 'short'), (('owned_locals', True, True, No"
+            "ne, True, False, None, False, None), 'instance', 'factory', 'short'), (('maybe_unbound', True, True, None,"
+            " True, False, None, False, None), 'instance', 'factory', 'short'), (('deferred', True, True, None, True, F"
+            "alse, None, False, None), 'instance', 'factory', 'short'), (('in_loop', True, True, None, True, False, Non"
+            "e, False, None), 'instance', 'value', False), (('resumed', True, True, None, True, False, None, False, Non"
+            "e), 'instance', 'value', 'short'), (('done', True, True, None, True, False, None, False, None), 'instance'"
+            ", 'value', False), (('ran_python', True, True, None, True, False, None, False, None), 'instance', 'value',"
+            " False), (('callouts', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('"
+            "loop_callouts', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('monomor"
+            "phized', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('window', True,"
+            " True, None, True, False, None, False, None), 'instance', 'value', False), (('quiet', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'value', False), (('counting', True, True, None, True, False, N"
+            "one, False, None), 'instance', 'value', False), (('parent_frame', True, True, None, True, False, None, Fal"
+            "se, None), 'instance', 'value', 'short'), (('ctor_inst', True, True, None, True, False, None, False, None)"
+            ", 'instance', 'value', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, Fa"
+            "lse), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -3400,15 +3403,15 @@ def _process_dataclass__103c443151bb56d7e83ad2d95736dec7df3d8ba0():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('stack', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'),"
-            " (('locals', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('ints',"
-            " True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('floats', True, Tru"
-            "e, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('types', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'factory', 'short'), (('live', True, True, None, True, False, N"
-            "one, False, None), 'instance', 'factory', 'short'), (('poly_types', True, True, None, True, False, None, F"
-            "alse, None), 'instance', 'factory', 'short'), (('needs_frame_guard_mask', True, True, None, True, False, N"
-            "one, False, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), (()"
-            ", (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('stack', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('locals', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (("
+            "'ints', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('floats', Tr"
+            "ue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('types', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'factory', 'short'), (('live', True, True, None, True, F"
+            "alse, None, False, None), 'instance', 'factory', 'short'), (('poly_types', True, True, None, True, False, "
+            "None, False, None), 'instance', 'factory', 'short'), (('needs_frame_guard_mask', True, True, None, True, F"
+            "alse, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('set_none',), (False, Fals"
+            "e), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -3527,10 +3530,10 @@ def _process_dataclass__7adda2f7bbd3271cc526fadfd6ba0a5badd9c0b1():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('label', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'instr', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('state', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), "
-            "('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('label', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('instr', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('sta"
+            "te', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,"
+            "), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -3646,12 +3649,12 @@ def _process_dataclass__0be833150f01b6e6bbee6b8f577ac2fe32c82829():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('label', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'state', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('held', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('refill', True, True, N"
-            "one, True, False, None, False, None), 'instance', 'value', 'or_none'), (('miss_targets', True, True, None,"
-            " True, False, None, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('add',), (False,"
-            " False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('label', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('state', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('hel"
+            "d', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('refill', True, "
+            "True, None, True, False, None, False, None), 'instance', 'value', 'or_none'), (('miss_targets', True, True"
+            ", None, True, False, None, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('add',), "
+            "(False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -3783,27 +3786,27 @@ def _process_dataclass__c81004b1098bf3a1ef05a2396aa85301401e53d9():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
-            " False), ((('graph', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (("
-            "'code', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('helpers', True"
-            ", True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('name', True, True, None,"
-            " True, True, None, False, None), 'instance', 'missing', False), (('notes', True, True, None, True, True, N"
-            "one, False, None), 'instance', 'value', 'short'), (('header', True, True, None, True, True, None, False, N"
-            "one), 'instance', 'value', 'or_none'), (('site_plans', True, True, None, True, True, None, False, None), '"
-            "instance', 'value', 'short'), (('force_leave', True, True, None, True, True, None, False, None), 'instance"
-            "', 'value', 'or_none'), (('force_side', True, True, None, True, True, None, False, None), 'instance', 'val"
-            "ue', 'or_none'), (('direct_entries', True, True, None, True, True, None, False, None), 'instance', 'value'"
-            ", False), (('use_deps', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('"
-            "arch', True, True, None, True, True, None, False, None), 'instance', 'value', 'or_none'), (('frameless', T"
-            "rue, True, None, True, True, None, False, None), 'instance', 'value', False), (('coro_start', True, True, "
-            "None, True, True, None, False, None), 'instance', 'value', 'short'), (('unboxed_sig', True, True, None, Tr"
-            "ue, True, None, False, None), 'instance', 'value', False), (('fast', True, True, None, True, True, None, F"
-            "alse, None), 'instance', 'value', False), (('miss_store', True, True, None, True, True, None, False, None)"
-            ", 'instance', 'value', 'short'), (('callee_stores', True, True, None, True, True, None, False, None), 'ins"
-            "tance', 'value', 'short'), (('check_abort', True, True, None, True, True, None, False, None), 'instance', "
-            "'value', 'or_none'), (('unboxed_sig_cache', True, True, None, True, True, None, False, None), 'instance', "
-            "'value', 'short'), (('relocating', True, True, None, True, True, None, False, None), 'instance', 'value', "
-            "False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), "
-            "(None,)))"
+            " False, False), ((('graph', True, True, None, True, True, None, False, None), 'instance', 'missing', 'shor"
+            "t'), (('code', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('helpers"
+            "', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('name', True, True"
+            ", None, True, True, None, False, None), 'instance', 'missing', False), (('notes', True, True, None, True, "
+            "True, None, False, None), 'instance', 'value', 'short'), (('header', True, True, None, True, True, None, F"
+            "alse, None), 'instance', 'value', 'or_none'), (('site_plans', True, True, None, True, True, None, False, N"
+            "one), 'instance', 'value', 'short'), (('force_leave', True, True, None, True, True, None, False, None), 'i"
+            "nstance', 'value', 'or_none'), (('force_side', True, True, None, True, True, None, False, None), 'instance"
+            "', 'value', 'or_none'), (('direct_entries', True, True, None, True, True, None, False, None), 'instance', "
+            "'value', False), (('use_deps', True, True, None, True, True, None, False, None), 'instance', 'value', Fals"
+            "e), (('arch', True, True, None, True, True, None, False, None), 'instance', 'value', 'or_none'), (('framel"
+            "ess', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('coro_start', True,"
+            " True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('unboxed_sig', True, True, N"
+            "one, True, True, None, False, None), 'instance', 'value', False), (('fast', True, True, None, True, True, "
+            "None, False, None), 'instance', 'value', False), (('miss_store', True, True, None, True, True, None, False"
+            ", None), 'instance', 'value', 'short'), (('callee_stores', True, True, None, True, True, None, False, None"
+            "), 'instance', 'value', 'short'), (('check_abort', True, True, None, True, True, None, False, None), 'inst"
+            "ance', 'value', 'or_none'), (('unboxed_sig_cache', True, True, None, True, True, None, False, None), 'inst"
+            "ance', 'value', 'short'), (('relocating', True, True, None, True, True, None, False, None), 'instance', 'v"
+            "alue', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (Fa"
+            "lse,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -4056,12 +4059,12 @@ def _process_dataclass__ae6132271d27e29b93f48ba287f6ab9d029ff618():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('helper_name', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
-            "e), (('word_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('ob"
-            "j_val', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('extra_word', "
-            "True, True, None, True, False, None, False, None), 'instance', 'value', False), (('is_sr', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False,"
-            " False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('helper_name', True, True, None, True, False, None, False, None), 'instance', 'missing"
+            "', False), (('word_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
+            ", (('obj_val', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('extra_"
+            "word', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('is_sr', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), "
+            "(False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -4186,10 +4189,10 @@ def _process_dataclass__4a03e451c1ddf1a54e3da82d4a7ff1908bd4beb5():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('label', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'targets', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('base_mis"
-            "s', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), "
-            "(), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('label', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('targets', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('b"
+            "ase_miss', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((Fa"
+            "lse,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -4304,13 +4307,13 @@ def _process_dataclass__eb185b22a55072a184864f7f77728500807847bb():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('label', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'handler', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('depth', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('offset', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'missing', False), (('traceback', True, True, None, True,"
-            " False, None, False, None), 'instance', 'value', False), (('restored', True, True, None, True, False, None"
-            ", False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), Fa"
-            "lse, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('label', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('handler', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('dep"
+            "th', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('offset', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'missing', False), (('traceback', True, True, None"
+            ", True, False, None, False, None), 'instance', 'value', False), (('restored', True, True, None, True, Fals"
+            "e, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((),"
+            " (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -4441,11 +4444,11 @@ def _process_dataclass__7ad55e861b0135617a9e30896493bd20c81ae04c():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('globals_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('builtins_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), "
-            "(('name_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('cell',"
-            " True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (),"
-            " ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('globals_addr', True, True, None, True, False, None, False, None), 'instance', 'missin"
+            "g', False), (('builtins_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', F"
+            "alse), (('name_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
+            "'cell', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False"
+            ",), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -4562,21 +4565,21 @@ def _process_dataclass__ce7a8b6c62484a031778982c47aea0d4d8c035cc():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('idx', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), ("
-            "('end', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('range_cur',"
-            " True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('range_rem', True, "
-            "True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('range_step', True, True, "
-            "None, True, False, None, False, None), 'instance', 'factory', 'short'), (('dict_pos', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'factory', 'short'), (('dict_used', True, True, None, True, Fal"
-            "se, None, False, None), 'instance', 'factory', 'short'), (('dict_rem', True, True, None, True, False, None"
-            ", False, None), 'instance', 'factory', 'short'), (('set_pos', True, True, None, True, False, None, False, "
-            "None), 'instance', 'factory', 'short'), (('set_used', True, True, None, True, False, None, False, None), '"
-            "instance', 'factory', 'short'), (('set_rem', True, True, None, True, False, None, False, None), 'instance'"
-            ", 'factory', 'short'), (('enum_idx_home', True, True, None, True, False, None, False, None), 'instance', '"
-            "value', False), (('dict_val_home', True, True, None, True, False, None, False, None), 'instance', 'value',"
-            " False), (('range_idx_home', True, True, None, True, False, None, False, None), 'instance', 'value', False"
-            ")), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), "
-            "(None,)))"
+            "e, False, False), ((('idx', True, True, None, True, False, None, False, None), 'instance', 'factory', 'sho"
+            "rt'), (('end', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('rang"
+            "e_cur', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('range_rem',"
+            " True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('range_step', True,"
+            " True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('dict_pos', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'factory', 'short'), (('dict_used', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'factory', 'short'), (('dict_rem', True, True, None, True, Fals"
+            "e, None, False, None), 'instance', 'factory', 'short'), (('set_pos', True, True, None, True, False, None, "
+            "False, None), 'instance', 'factory', 'short'), (('set_used', True, True, None, True, False, None, False, N"
+            "one), 'instance', 'factory', 'short'), (('set_rem', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'factory', 'short'), (('enum_idx_home', True, True, None, True, False, None, False, None), 'insta"
+            "nce', 'value', False), (('dict_val_home', True, True, None, True, False, None, False, None), 'instance', '"
+            "value', False), (('range_idx_home', True, True, None, True, False, None, False, None), 'instance', 'value'"
+            ", False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (Fa"
+            "lse,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -4739,12 +4742,12 @@ def _process_dataclass__e5aeb666ab25faf948ba345a97c53fca9feda30d():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('label', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'vtis', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('owned_vrs',"
-            " True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('drops', True, True"
-            ", None, True, False, None, False, None), 'instance', 'missing', 'short'), (('base_label', True, True, None"
-            ", True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False"
-            ", False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('label', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('vtis', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('owne"
+            "d_vrs', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('drops', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('base_label', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',),"
+            " (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -4873,10 +4876,10 @@ def _process_dataclass__891abc759fda0c3b3aba667c91488b2629759c44():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('value', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'is_ptr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('mir_const',"
-            " True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ("
-            "'add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('value', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('is_ptr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('mir_"
+            "const', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,)"
+            ", (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -4988,13 +4991,13 @@ def _process_dataclass__52a43d24830e28478baf1955eb2ba9354d3523d4():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('site_id', True, True, None, True, False, None, False, None), 'instance', 'missing', False),"
-            " (('loc_start', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('n_loc"
-            "s', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('n_temps', True, T"
-            "rue, None, True, False, None, False, None), 'instance', 'missing', False), (('code_off', True, True, None,"
-            " True, False, None, False, None), 'instance', 'missing', False), (('code_len', True, True, None, True, Fal"
-            "se, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (False, Fals"
-            "e), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('site_id', True, True, None, True, False, None, False, None), 'instance', 'missing', "
+            "False), (('loc_start', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
+            "('n_locs', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('n_temps', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('code_off', True, True"
+            ", None, True, False, None, False, None), 'instance', 'missing', False), (('code_len', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (Fals"
+            "e, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -5088,13 +5091,13 @@ def _process_dataclass__bf6500aad920c71b44f8918e3bc10f5799f24a68():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('deps', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
-            "watched_ops', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('check_d"
-            "eps_before', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('cold_dep"
-            "s_ops', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('cold_deps_for"
-            "_iter', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('skip_mon_ops'"
-            ", True, True, None, True, False, None, False, None), 'instance', 'missing', False)), 'short'), ((False,), "
-            "(), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('deps', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('watched_ops', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
+            "check_deps_before', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('c"
+            "old_deps_ops', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('cold_d"
+            "eps_for_iter', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('skip_m"
+            "on_ops', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), 'short'), ((Fa"
+            "lse,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -5232,12 +5235,12 @@ def _process_dataclass__0cf21353e9826b93ce23a3b88afc5b36c5c09667():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
-            " False), ((('max_locals', True, True, None, True, True, None, False, None), 'instance', 'value', False), ("
-            "('max_blocks', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_machi"
-            "ne_bytes', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('unboxed_max_m"
-            "achine_bytes', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_args'"
-            ", True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ("
-            "'add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            " False, False), ((('max_locals', True, True, None, True, True, None, False, None), 'instance', 'value', Fa"
+            "lse), (('max_blocks', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('ma"
+            "x_machine_bytes', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('unboxe"
+            "d_max_machine_bytes', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('ma"
+            "x_args', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,)"
+            ", (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -5366,11 +5369,11 @@ def _process_dataclass__4318bd943d7d920daf7da6a30c5d69e65168d140():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('e', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('i"
-            "nstr', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('state', True"
-            ", True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('depth', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (Fals"
-            "e, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('e', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'"
+            "), (('instr', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('state"
+            "', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('depth', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',)"
+            ", (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -5493,20 +5496,21 @@ def _process_dataclass__85c0ff4465618dae83db15315202feb336cedc58():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('instr', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), "
-            "(('depth', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('exhausted'"
-            ", True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('body', True, True, "
-            "None, True, False, None, False, None), 'instance', 'missing', False), (('exhausted_at', True, True, None, "
-            "True, False, None, False, None), 'instance', 'missing', 'short'), (('body_at', True, True, None, True, Fal"
-            "se, None, False, None), 'instance', 'missing', 'short'), (('kind', True, True, None, True, False, None, Fa"
-            "lse, None), 'instance', 'missing', 'or_none'), (('raised', True, True, None, True, False, None, False, Non"
-            "e), 'instance', 'missing', False), (('flush', True, True, None, True, False, None, False, None), 'instance"
-            "', 'missing', 'short'), (('iter_ref', True, True, None, True, False, None, False, None), 'instance', 'valu"
-            "e', 'or_none'), (('idx_slot', True, True, None, True, False, None, False, None), 'instance', 'value', 'or_"
-            "none'), (('next_slot', True, True, None, True, False, None, False, None), 'instance', 'value', 'or_none'),"
-            " (('callee_generic', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('"
-            "state', True, True, None, True, False, None, False, None), 'instance', 'value', 'short')), False), ((False"
-            ",), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('instr', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sh"
+            "ort'), (('depth', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('exh"
+            "austed', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('body', True,"
+            " True, None, True, False, None, False, None), 'instance', 'missing', False), (('exhausted_at', True, True,"
+            " None, True, False, None, False, None), 'instance', 'missing', 'short'), (('body_at', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'missing', 'short'), (('kind', True, True, None, True, False, N"
+            "one, False, None), 'instance', 'missing', 'or_none'), (('raised', True, True, None, True, False, None, Fal"
+            "se, None), 'instance', 'missing', False), (('flush', True, True, None, True, False, None, False, None), 'i"
+            "nstance', 'missing', 'short'), (('iter_ref', True, True, None, True, False, None, False, None), 'instance'"
+            ", 'value', 'or_none'), (('idx_slot', True, True, None, True, False, None, False, None), 'instance', 'value"
+            "', 'or_none'), (('next_slot', True, True, None, True, False, None, False, None), 'instance', 'value', 'or_"
+            "none'), (('callee_generic', True, True, None, True, False, None, False, None), 'instance', 'value', 'short"
+            "'), (('state', True, True, None, True, False, None, False, None), 'instance', 'value', 'short')), False), "
+            "((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,))"
+            ")"
         ),
     ),
     cls_names=(
@@ -5701,17 +5705,17 @@ def _process_dataclass__234cf71e556162e00ab888fe68447161f73b16b2():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('state', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'),"
-            " (('chain', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('ck_fram"
-            "e', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('ck_lp', True, Tru"
-            "e, None, True, False, None, False, None), 'instance', 'missing', False), (('ck_nlp', True, True, None, Tru"
-            "e, False, None, False, None), 'instance', 'missing', False), (('made', True, True, None, True, False, None"
-            ", False, None), 'instance', 'missing', 'short'), (('callee_temps', True, True, None, True, False, None, Fa"
-            "lse, None), 'instance', 'factory', 'short'), (('has_virt', True, True, None, True, False, None, False, Non"
-            "e), 'instance', 'value', False), (('pops', True, True, None, True, False, None, False, None), 'instance', "
-            "'value', False), (('raised_label', True, True, None, True, False, None, False, None), 'instance', 'value',"
-            " False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (Fal"
-            "se,), (None,)))"
+            "e, False, False), ((('state', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('chain', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('"
+            "ck_frame', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('ck_lp', Tr"
+            "ue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('ck_nlp', True, True, No"
+            "ne, True, False, None, False, None), 'instance', 'missing', False), (('made', True, True, None, True, Fals"
+            "e, None, False, None), 'instance', 'missing', 'short'), (('callee_temps', True, True, None, True, False, N"
+            "one, False, None), 'instance', 'factory', 'short'), (('has_virt', True, True, None, True, False, None, Fal"
+            "se, None), 'instance', 'value', False), (('pops', True, True, None, True, False, None, False, None), 'inst"
+            "ance', 'value', False), (('raised_label', True, True, None, True, False, None, False, None), 'instance', '"
+            "value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,"
+            "), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -5837,12 +5841,12 @@ def _process_dataclass__24189a85e401f3fa9beab61e8ec8242bef31c588():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('parts', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
-            "('kept_plan', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('live_in"
-            "ner_owned', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('defer_clo"
-            "se', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('defer_release', "
-            "True, True, None, True, False, None, False, None), 'instance', 'missing', False)), 'short'), ((False,), ()"
-            ", ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('parts', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse), (('kept_plan', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
+            "live_inner_owned', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('de"
+            "fer_close', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('defer_rel"
+            "ease', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), 'short'), ((Fals"
+            "e,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -5939,11 +5943,12 @@ def _process_dataclass__c5b94872f20636696a918253aa4e6b556220a82b():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('for_iters', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
-            "), (('arg_kill_ops', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
-            "kill_locs', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('state_hol"
-            "ders', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), 'short'), ((Fals"
-            "e,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('for_iters', True, True, None, True, False, None, False, None), 'instance', 'missing'"
+            ", False), (('arg_kill_ops', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('kill_locs', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('st"
+            "ate_holders', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), 'short'),"
+            " ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (N"
+            "one,)))"
         ),
     ),
     cls_names=(
@@ -6034,12 +6039,12 @@ def _process_dataclass__6cd5827578d4fda57f9f6ac2f9361bdb129849e2():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('body', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'pair_op', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('to_del', T"
-            "rue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('ti0', True, True, None"
-            ", True, False, None, False, None), 'instance', 'missing', False), (('ti1', True, True, None, True, False, "
-            "None, False, None), 'instance', 'missing', False)), 'short'), ((False,), (), ('set_none',), (False, False)"
-            ", ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('body', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('pair_op', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('to_"
+            "del', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('ti0', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'missing', False), (('ti1', True, True, None, True, "
+            "False, None, False, None), 'instance', 'missing', False)), 'short'), ((False,), (), ('set_none',), (False,"
+            " False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -6136,18 +6141,18 @@ def _process_dataclass__147f5ecf381a207eb2b8df0aefac466a24bb28f6():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('header', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')"
-            ", (('body', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('entry_p"
-            "reds', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('back_preds',"
-            " True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('forced_escape_vids"
-            "', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('forced_escape_lo"
-            "cals', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('refined_reps"
-            "', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('rebound_locals',"
-            " True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('rebound_phis', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('forced_escape_phis', T"
-            "rue, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('real_slots', True, T"
-            "rue, None, True, False, None, False, None), 'instance', 'factory', 'short')), False), ((False,), (), ('set"
-            "_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('header', True, True, None, True, False, None, False, None), 'instance', 'missing', '"
+            "short'), (('body', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('"
+            "entry_preds', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('back_"
+            "preds', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('forced_esca"
+            "pe_vids', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('forced_es"
+            "cape_locals', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('refin"
+            "ed_reps', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('rebound_l"
+            "ocals', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('rebound_phi"
+            "s', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('forced_escape_p"
+            "his', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('real_slots', "
+            "True, True, None, True, False, None, False, None), 'instance', 'factory', 'short')), False), ((False,), ()"
+            ", ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -6288,10 +6293,11 @@ def _process_dataclass__fe3ca324797ce529c6eb02f2e9bf7572e89d1ad8():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('max_rounds', True, True, None, True, False, None, False, None), 'instance', 'value', False),"
-            " (('max_loop_iters', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('ma"
-            "x_candidates', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), (("
-            "False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('max_rounds', True, True, None, True, False, None, False, None), 'instance', 'value', "
+            "False), (('max_loop_iters', True, True, None, True, False, None, False, None), 'instance', 'value', False)"
+            ", (('max_candidates', True, True, None, True, False, None, False, None), 'instance', 'value', False)), Fal"
+            "se), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (No"
+            "ne,)))"
         ),
     ),
     cls_names=(
@@ -6405,16 +6411,16 @@ def _process_dataclass__f5bd8bbfdddc986cce2dac42c90969dcde4bffca():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('block', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'),"
-            " (('op', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('kind', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('vid', True, True, None, "
-            "True, False, None, False, None), 'instance', 'value', 'or_none'), (('val', True, True, None, True, False, "
-            "None, False, None), 'instance', 'value', 'short'), (('const_val', True, True, None, True, False, None, Fal"
-            "se, None), 'instance', 'value', 'short'), (('strip_args', True, True, None, True, False, None, False, None"
-            "), 'instance', 'factory', 'short'), (('strip_arg_vids', True, True, None, True, False, None, False, None),"
-            " 'instance', 'factory', 'short'), (('extra', True, True, None, True, False, None, False, None), 'instance'"
-            ", 'value', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (F"
-            "alse,), (False,), (None,)))"
+            "e, False, False), ((('block', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('op', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('kin"
+            "d', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('vid', True, True,"
+            " None, True, False, None, False, None), 'instance', 'value', 'or_none'), (('val', True, True, None, True, "
+            "False, None, False, None), 'instance', 'value', 'short'), (('const_val', True, True, None, True, False, No"
+            "ne, False, None), 'instance', 'value', 'short'), (('strip_args', True, True, None, True, False, None, Fals"
+            "e, None), 'instance', 'factory', 'short'), (('strip_arg_vids', True, True, None, True, False, None, False,"
+            " None), 'instance', 'factory', 'short'), (('extra', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'value', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False),"
+            " (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -6541,12 +6547,12 @@ def _process_dataclass__ea1f9ac0747db4b8111f69bed1bf69140a11fe89():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('vid', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
-            "block', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('local_idx',"
-            " True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('fields', True, True,"
-            " None, True, False, None, False, None), 'instance', 'missing', 'short'), (('live_flag', True, True, None, "
-            "True, False, None, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('set_none',), (Fa"
-            "lse, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('vid', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('block', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('loca"
+            "l_idx', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('fields', True"
+            ", True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('live_flag', True, True,"
+            " None, True, False, None, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('set_none'"
+            ",), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -6642,18 +6648,18 @@ def _process_dataclass__d4213b2892d1c0415b7c62086ee2c6c8a4d372e5():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('vid', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
-            "block', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('before_op',"
-            " True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('fields', True, Tru"
-            "e, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('state', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'missing', 'short'), (('placeholder', True, True, None, True, F"
-            "alse, None, False, None), 'instance', 'missing', 'short'), (('into_locals', True, True, None, True, False,"
-            " None, False, None), 'instance', 'value', False), (('is_edge_mat', True, True, None, True, False, None, Fa"
-            "lse, None), 'instance', 'value', False), (('edge_target', True, True, None, True, False, None, False, None"
-            "), 'instance', 'value', 'short'), (('mat_snap', True, True, None, True, False, None, False, None), 'instan"
-            "ce', 'value', 'short'), (('is_nested_mat', True, True, None, True, False, None, False, None), 'instance', "
-            "'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False"
-            ",), (False,), (None,)))"
+            "e, False, False), ((('vid', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('block', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('befo"
+            "re_op', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('fields', Tr"
+            "ue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('state', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'missing', 'short'), (('placeholder', True, True, None, "
+            "True, False, None, False, None), 'instance', 'missing', 'short'), (('into_locals', True, True, None, True,"
+            " False, None, False, None), 'instance', 'value', False), (('is_edge_mat', True, True, None, True, False, N"
+            "one, False, None), 'instance', 'value', False), (('edge_target', True, True, None, True, False, None, Fals"
+            "e, None), 'instance', 'value', 'short'), (('mat_snap', True, True, None, True, False, None, False, None), "
+            "'instance', 'value', 'short'), (('is_nested_mat', True, True, None, True, False, None, False, None), 'inst"
+            "ance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (),"
+            " (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -6787,26 +6793,26 @@ def _process_dataclass__ad10aef0a139187aaff2a9c98b619fe970b08433():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('descs', True, True, None, True, False, None, False, None), 'instance', 'factory', False), ("
-            "('active_vids', True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('abort"
-            "ed_vids', True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('root_aborte"
-            "d_vids', True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('synth_phis',"
-            " True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('mat_requests', True,"
-            " True, None, True, False, None, False, None), 'instance', 'factory', False), (('folds', True, True, None, "
-            "True, False, None, False, None), 'instance', 'factory', False), (('snapshots', True, True, None, True, Fal"
-            "se, None, False, None), 'instance', 'factory', False), (('resumed_cuts', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'factory', False), (('local_exit_mats', True, True, None, True, False, None,"
-            " False, None), 'instance', 'factory', False), (('field_captures', True, True, None, True, False, None, Fal"
-            "se, None), 'instance', 'factory', False), (('field_releases', True, True, None, True, False, None, False, "
-            "None), 'instance', 'factory', False), (('unwrapped_boxes', True, True, None, True, False, None, False, Non"
-            "e), 'instance', 'factory', False), (('stolen_scalar_box_loads', True, True, None, True, False, None, False"
-            ", None), 'instance', 'factory', False), (('op_arg_rewrites', True, True, None, True, False, None, False, N"
-            "one), 'instance', 'factory', False), (('term_val_rewrites', True, True, None, True, False, None, False, No"
-            "ne), 'instance', 'factory', False), (('phi_inc_rewrites', True, True, None, True, False, None, False, None"
-            "), 'instance', 'factory', False), (('dead_ir_phis', True, True, None, True, False, None, False, None), 'in"
-            "stance', 'factory', False), (('placeholders', True, True, None, True, False, None, False, None), 'instance"
-            "', 'factory', False)), 'short'), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (),"
-            " (False,), (False,), (None,)))"
+            "e, False, False), ((('descs', True, True, None, True, False, None, False, None), 'instance', 'factory', Fa"
+            "lse), (('active_vids', True, True, None, True, False, None, False, None), 'instance', 'factory', False), ("
+            "('aborted_vids', True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('root"
+            "_aborted_vids', True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('synth"
+            "_phis', True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('mat_requests'"
+            ", True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('folds', True, True,"
+            " None, True, False, None, False, None), 'instance', 'factory', False), (('snapshots', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'factory', False), (('resumed_cuts', True, True, None, True, Fa"
+            "lse, None, False, None), 'instance', 'factory', False), (('local_exit_mats', True, True, None, True, False"
+            ", None, False, None), 'instance', 'factory', False), (('field_captures', True, True, None, True, False, No"
+            "ne, False, None), 'instance', 'factory', False), (('field_releases', True, True, None, True, False, None, "
+            "False, None), 'instance', 'factory', False), (('unwrapped_boxes', True, True, None, True, False, None, Fal"
+            "se, None), 'instance', 'factory', False), (('stolen_scalar_box_loads', True, True, None, True, False, None"
+            ", False, None), 'instance', 'factory', False), (('op_arg_rewrites', True, True, None, True, False, None, F"
+            "alse, None), 'instance', 'factory', False), (('term_val_rewrites', True, True, None, True, False, None, Fa"
+            "lse, None), 'instance', 'factory', False), (('phi_inc_rewrites', True, True, None, True, False, None, Fals"
+            "e, None), 'instance', 'factory', False), (('dead_ir_phis', True, True, None, True, False, None, False, Non"
+            "e), 'instance', 'factory', False), (('placeholders', True, True, None, True, False, None, False, None), 'i"
+            "nstance', 'factory', False)), 'short'), ((False,), (), ('set_none',), (False, False), ((), (), False, Fals"
+            "e), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -7007,17 +7013,17 @@ def _process_dataclass__ab7297e4d3c922d4cd33578c1cb110f2e32ac310():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('vid', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
-            "mode', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('b_join', True,"
-            " True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('hot_idx', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'missing', False), (('p_cold', True, True, None, True, Fa"
-            "lse, None, False, None), 'instance', 'missing', 'short'), (('join_phi', True, True, None, True, False, Non"
-            "e, False, None), 'instance', 'missing', 'short'), (('cut_idx', True, True, None, True, False, None, False,"
-            " None), 'instance', 'missing', False), (('leave_op', True, True, None, True, False, None, False, None), 'i"
-            "nstance', 'value', 'short'), (('prefix_ops', True, True, None, True, False, None, False, None), 'instance'"
-            ", 'value', 'short'), (('extra', True, True, None, True, False, None, False, None), 'instance', 'value', 's"
-            "hort')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (Fals"
-            "e,), (None,)))"
+            "e, False, False), ((('vid', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('mode', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('b_join'"
+            ", True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('hot_idx', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'missing', False), (('p_cold', True, True, None, T"
+            "rue, False, None, False, None), 'instance', 'missing', 'short'), (('join_phi', True, True, None, True, Fal"
+            "se, None, False, None), 'instance', 'missing', 'short'), (('cut_idx', True, True, None, True, False, None,"
+            " False, None), 'instance', 'missing', False), (('leave_op', True, True, None, True, False, None, False, No"
+            "ne), 'instance', 'value', 'short'), (('prefix_ops', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'value', 'short'), (('extra', True, True, None, True, False, None, False, None), 'instance', 'val"
+            "ue', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,)"
+            ", (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -7143,19 +7149,19 @@ def _process_dataclass__04667b9c0e486eb806f4c9ab50ba861b8d137f11():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('block', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
-            "('op', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('value_snaps', "
-            "True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('pending_locals', True"
-            ", True, None, True, False, None, False, None), 'instance', 'missing', False), (('nullable_snaps', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'factory', False), (('nested_fields', True, True, N"
-            "one, True, False, None, False, None), 'instance', 'factory', False), (('escaped_val_repl', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'factory', False), (('escaped_val_vids', True, True, None,"
-            " True, False, None, False, None), 'instance', 'factory', False), (('rewind_state', True, True, None, True,"
-            " False, None, False, None), 'instance', 'value', False), (('extra_drops', True, True, None, True, False, N"
-            "one, False, None), 'instance', 'factory', False), (('strip_drops', True, True, None, True, False, None, Fa"
-            "lse, None), 'instance', 'factory', False), (('strip_drop_vids', True, True, None, True, False, None, False"
-            ", None), 'instance', 'factory', False)), 'short'), ((False,), (), ('set_none',), (False, False), ((), (), "
-            "False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('block', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse), (('op', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('value_s"
+            "naps', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('pending_locals"
+            "', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('nullable_snaps', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'factory', False), (('nested_fields', True, "
+            "True, None, True, False, None, False, None), 'instance', 'factory', False), (('escaped_val_repl', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'factory', False), (('escaped_val_vids', True, True"
+            ", None, True, False, None, False, None), 'instance', 'factory', False), (('rewind_state', True, True, None"
+            ", True, False, None, False, None), 'instance', 'value', False), (('extra_drops', True, True, None, True, F"
+            "alse, None, False, None), 'instance', 'factory', False), (('strip_drops', True, True, None, True, False, N"
+            "one, False, None), 'instance', 'factory', False), (('strip_drop_vids', True, True, None, True, False, None"
+            ", False, None), 'instance', 'factory', False)), 'short'), ((False,), (), ('set_none',), (False, False), (("
+            "), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -7303,15 +7309,15 @@ def _process_dataclass__4345a60ce4d557f30ba9625796ac339ec8c4dd08():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('block', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'),"
-            " (('rep', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('type', True"
-            ", True, None, True, False, None, False, None), 'instance', 'missing', 'or_none'), (('incoming', True, True"
-            ", None, True, False, None, False, None), 'instance', 'missing', 'short'), (('placeholder', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'missing', 'short'), (('vid', True, True, None, True, Fals"
-            "e, None, False, None), 'instance', 'value', 'or_none'), (('is_loop_phi', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'value', False), (('resolved', True, True, None, True, False, None, False, N"
-            "one), 'instance', 'value', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False"
-            ", False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('block', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('rep', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('type"
+            "', True, True, None, True, False, None, False, None), 'instance', 'missing', 'or_none'), (('incoming', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('placeholder', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('vid', True, True, None, Tru"
+            "e, False, None, False, None), 'instance', 'value', 'or_none'), (('is_loop_phi', True, True, None, True, Fa"
+            "lse, None, False, None), 'instance', 'value', False), (('resolved', True, True, None, True, False, None, F"
+            "alse, None), 'instance', 'value', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), ()"
+            ", False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -7427,13 +7433,13 @@ def _process_dataclass__16b663e14cb91b37018327b0a27c9e18c1377c42():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('state', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'),"
-            " (('field_phis', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('lo"
-            "cal_phis', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('live_phi"
-            "s', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('phi_phis', True"
-            ", True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('opt_phis', True, True, "
-            "None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('set_none"
-            "',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('state', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('field_phis', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')"
+            ", (('local_phis', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('l"
+            "ive_phis', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('phi_phis"
+            "', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('opt_phis', True,"
+            " True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('s"
+            "et_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -7536,12 +7542,12 @@ def _process_dataclass__0318271fe62dc4c0ea56736e8fda2d4835fae035():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('a"
-            "lloc_op', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('alloc_blo"
-            "ck', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('type_version',"
-            " True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('instr', True, True, "
-            "None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('add',), "
-            "(False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
+            "), (('alloc_op', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('al"
+            "loc_block', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('type_ve"
+            "rsion', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('instr', True,"
+            " True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('a"
+            "dd',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -7670,11 +7676,11 @@ def _process_dataclass__4c75c1a28285bfef85d60da539fdef8d6f09fc91():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('a"
-            "lloc_op', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('alloc_blo"
-            "ck', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('init_size', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('"
-            "add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
+            "), (('alloc_op', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('al"
+            "loc_block', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('init_si"
+            "ze', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,),"
+            " (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -7797,14 +7803,14 @@ def _process_dataclass__2123c1e0c64a4d1b7c764bb5dcefe4737c6eb8ac():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('val', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), ("
-            "('vid', True, True, None, True, False, None, False, None), 'instance', 'value', 'or_none'), (('owned', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'value', False), (('needs_dup', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'value', False), (('stolen_from_alloc', True, True, None,"
-            " True, False, None, False, None), 'instance', 'value', False), (('boxed_from', True, True, None, True, Fal"
-            "se, None, False, None), 'instance', 'value', 'short'), (('meta', True, True, None, True, False, None, Fals"
-            "e, None), 'instance', 'value', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), F"
-            "alse, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('val', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sho"
+            "rt'), (('vid', True, True, None, True, False, None, False, None), 'instance', 'value', 'or_none'), (('owne"
+            "d', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('needs_dup', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'value', False), (('stolen_from_alloc', True, True"
+            ", None, True, False, None, False, None), 'instance', 'value', False), (('boxed_from', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'value', 'short'), (('meta', True, True, None, True, False, Non"
+            "e, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('set_none',), (False, False), (()"
+            ", (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -7916,11 +7922,11 @@ def _process_dataclass__f8e28badc6842d3ae46d43562236aac68688768a():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('vid', True, True, None, True, False, None, False, None), 'instance', 'value', 'or_none'), ("
-            "('nullable', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('live_fla"
-            "g', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('store_op', True, "
-            "True, None, True, False, None, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('set_"
-            "none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('vid', True, True, None, True, False, None, False, None), 'instance', 'value', 'or_no"
+            "ne'), (('nullable', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('l"
+            "ive_flag', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('store_op',"
+            " True, True, None, True, False, None, False, None), 'instance', 'value', 'short')), False), ((False,), (),"
+            " ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -8015,11 +8021,11 @@ def _process_dataclass__4c916f605f321d68eff2d61735ed72cf891b45aa():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('is_none', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')"
-            ", (('vid', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('none_val',"
-            " True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('merge_block', True"
-            ", True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), ('"
-            "add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('is_none', True, True, None, True, False, None, False, None), 'instance', 'missing', '"
+            "short'), (('vid', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('non"
+            "e_val', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('merge_block"
+            "', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,),"
+            " (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -8142,17 +8148,17 @@ def _process_dataclass__cf58d3bb34397bb26a87bb8afefa5fc6222bed1e():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('vid', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
-            "desc', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('kind', True,"
-            " True, None, True, False, None, False, None), 'instance', 'missing', False), (('fields', True, True, None,"
-            " True, False, None, False, None), 'instance', 'missing', 'short'), (('mat_val', True, True, None, True, Fa"
-            "lse, None, False, None), 'instance', 'value', 'short'), (('merge_block', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'value', 'short'), (('edge_states', True, True, None, True, False, None, Fal"
-            "se, None), 'instance', 'value', 'short'), (('init_rewind_clean', True, True, None, True, False, None, Fals"
-            "e, None), 'instance', 'value', False), (('clobbered', True, True, None, True, False, None, False, None), '"
-            "instance', 'value', False), (('live_refs', True, True, None, True, False, None, False, None), 'instance', "
-            "'factory', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (F"
-            "alse,), (False,), (None,)))"
+            "e, False, False), ((('vid', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('desc', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('kind'"
+            ", True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('fields', True, True"
+            ", None, True, False, None, False, None), 'instance', 'missing', 'short'), (('mat_val', True, True, None, T"
+            "rue, False, None, False, None), 'instance', 'value', 'short'), (('merge_block', True, True, None, True, Fa"
+            "lse, None, False, None), 'instance', 'value', 'short'), (('edge_states', True, True, None, True, False, No"
+            "ne, False, None), 'instance', 'value', 'short'), (('init_rewind_clean', True, True, None, True, False, Non"
+            "e, False, None), 'instance', 'value', False), (('clobbered', True, True, None, True, False, None, False, N"
+            "one), 'instance', 'value', False), (('live_refs', True, True, None, True, False, None, False, None), 'inst"
+            "ance', 'factory', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False),"
+            " (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -8282,10 +8288,10 @@ def _process_dataclass__dbad590f21a0d750e9562285594e7e351648f011():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('a"
-            "lloc_op', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('alloc_blo"
-            "ck', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,"
-            "), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
+            "), (('alloc_op', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('al"
+            "loc_block', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ("
+            "(False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -8401,19 +8407,19 @@ def _process_dataclass__d345f1d746f66a93b2dd6dd00eb983ff372861b5():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('a"
-            "lloc_op', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('alloc_blo"
-            "ck', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('ctor', True, T"
-            "rue, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('cls_val', True, True, None"
-            ", True, False, None, False, None), 'instance', 'missing', 'short'), (('null_val', True, True, None, True, "
-            "False, None, False, None), 'instance', 'missing', 'short'), (('init_fn', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'missing', 'short'), (('init_ver', True, True, None, True, False, None, Fals"
-            "e, None), 'instance', 'missing', False), (('cell_obj', True, True, None, True, False, None, False, None), "
-            "'instance', 'missing', 'short'), (('cell_want', True, True, None, True, False, None, False, None), 'instan"
-            "ce', 'missing', 'short'), (('offset_to_idx', True, True, None, True, False, None, False, None), 'instance'"
-            ", 'missing', 'short'), (('nfields', True, True, None, True, False, None, False, None), 'instance', 'missin"
-            "g', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False"
-            ",), (None,)))"
+            ", False, False), ((('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
+            "), (('alloc_op', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('al"
+            "loc_block', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('ctor', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('cls_val', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('null_val', True, True, None,"
+            " True, False, None, False, None), 'instance', 'missing', 'short'), (('init_fn', True, True, None, True, Fa"
+            "lse, None, False, None), 'instance', 'missing', 'short'), (('init_ver', True, True, None, True, False, Non"
+            "e, False, None), 'instance', 'missing', False), (('cell_obj', True, True, None, True, False, None, False, "
+            "None), 'instance', 'missing', 'short'), (('cell_want', True, True, None, True, False, None, False, None), "
+            "'instance', 'missing', 'short'), (('offset_to_idx', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'missing', 'short'), (('nfields', True, True, None, True, False, None, False, None), 'instance', "
+            "'missing', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,),"
+            " (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -8590,11 +8596,11 @@ def _process_dataclass__f3df2649e36f0326f1c7b4ea55988fe92aa234a2():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('a"
-            "lloc_op', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('alloc_blo"
-            "ck', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('size', True, T"
-            "rue, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',"
-            "), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
+            "), (('alloc_op', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('al"
+            "loc_block', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('size', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), "
+            "('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -8716,17 +8722,17 @@ def _process_dataclass__b49cce4a778e96c13ddaf4c817d01c8369348fd7():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('objects', True, True, None, True, False, None, False, None), 'instance', 'factory', False),"
-            " (('aliases', True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('nullabl"
-            "es', True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('locals_', True, "
-            "True, None, True, False, None, False, None), 'instance', 'factory', False), (('slot_has_real', True, True,"
-            " None, True, False, None, False, None), 'instance', 'factory', False), (('unboxed_loads', True, True, None"
-            ", True, False, None, False, None), 'instance', 'factory', False), (('folded_vals', True, True, None, True,"
-            " False, None, False, None), 'instance', 'factory', False), (('read_origin', True, True, None, True, False,"
-            " None, False, None), 'instance', 'factory', False), (('null_markers', True, True, None, True, False, None,"
-            " False, None), 'instance', 'factory', False), (('pending_unpack', True, True, None, True, False, None, Fal"
-            "se, None), 'instance', 'value', False)), 'short'), ((False,), (), ('set_none',), (False, False), ((), (), "
-            "False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('objects', True, True, None, True, False, None, False, None), 'instance', 'factory', "
+            "False), (('aliases', True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('"
+            "nullables', True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('locals_',"
+            " True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('slot_has_real', True"
+            ", True, None, True, False, None, False, None), 'instance', 'factory', False), (('unboxed_loads', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'factory', False), (('folded_vals', True, True, None"
+            ", True, False, None, False, None), 'instance', 'factory', False), (('read_origin', True, True, None, True,"
+            " False, None, False, None), 'instance', 'factory', False), (('null_markers', True, True, None, True, False"
+            ", None, False, None), 'instance', 'factory', False), (('pending_unpack', True, True, None, True, False, No"
+            "ne, False, None), 'instance', 'value', False)), 'short'), ((False,), (), ('set_none',), (False, False), (("
+            "), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -8864,19 +8870,19 @@ def _process_dataclass__028b3f6f40365a2e81cb89b2551724a1e62c2cac():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('graph', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'),"
-            " (('seen_is', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('seen_"
-            "imm_cls', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('seen_unbo"
-            "x', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('seen_nonnull', "
-            "True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('repl', True, True, "
-            "None, True, False, None, False, None), 'instance', 'missing', 'short'), (('added_is', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'missing', 'short'), (('added_imm', True, True, None, True, Fal"
-            "se, None, False, None), 'instance', 'missing', 'short'), (('added_unbox', True, True, None, True, False, N"
-            "one, False, None), 'instance', 'missing', 'short'), (('added_nn', True, True, None, True, False, None, Fal"
-            "se, None), 'instance', 'missing', 'short'), (('kept', True, True, None, True, False, None, False, None), '"
-            "instance', 'missing', 'short'), (('changed', True, True, None, True, False, None, False, None), 'instance'"
-            ", 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (Fal"
-            "se,), (False,), (None,)))"
+            "e, False, False), ((('graph', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('seen_is', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), ("
+            "('seen_imm_cls', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('se"
+            "en_unbox', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('seen_non"
+            "null', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('repl', True,"
+            " True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('added_is', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'missing', 'short'), (('added_imm', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'missing', 'short'), (('added_unbox', True, True, None, True, F"
+            "alse, None, False, None), 'instance', 'missing', 'short'), (('added_nn', True, True, None, True, False, No"
+            "ne, False, None), 'instance', 'missing', 'short'), (('kept', True, True, None, True, False, None, False, N"
+            "one), 'instance', 'missing', 'short'), (('changed', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), ("
+            "), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -9015,17 +9021,17 @@ def _process_dataclass__4e42fdc12c94ea88942468cd5545c5170ceaabc3():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('base_slot', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
-            "), (('slot_of_key', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (("
-            "'slot_entry_by_slot', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), "
-            "(('cached_field_offs', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'),"
-            " (('direct_cands', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('"
-            "field_cands', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('plann"
-            "ed_slot', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('del_ops',"
-            " True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('strip_rel_tail', T"
-            "rue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('strip_drop_vals', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), (), "
-            "('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('base_slot', True, True, None, True, False, None, False, None), 'instance', 'missing'"
+            ", False), (('slot_of_key', True, True, None, True, False, None, False, None), 'instance', 'missing', 'shor"
+            "t'), (('slot_entry_by_slot', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sh"
+            "ort'), (('cached_field_offs', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('direct_cands', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short"
+            "'), (('field_cands', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), ("
+            "('planned_slot', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('de"
+            "l_ops', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('strip_rel_t"
+            "ail', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('strip_drop_va"
+            "ls', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,"
+            "), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -9151,12 +9157,12 @@ def _process_dataclass__225a5dfd1ab6d1614d32c14fa80a70c43c72202e():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('non_null', True, True, None, True, False, None, False, None), 'instance', 'missing', False),"
-            " (('imm_types', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('tuple"
-            "_lens', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('guarded_types"
-            "', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('guarded_vsets', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'missing', False)), 'short'), ((False,), (), "
-            "('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('non_null', True, True, None, True, False, None, False, None), 'instance', 'missing', "
+            "False), (('imm_types', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
+            "('tuple_lens', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('guarde"
+            "d_types', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('guarded_vse"
+            "ts', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), 'short'), ((False,"
+            "), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -9287,17 +9293,17 @@ def _process_dataclass__1854c2d02f60aa0f7d995e5f0226f2fe66969a27():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('graph', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'),"
-            " (('order', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('block',"
-            " True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('idx', True, True, "
-            "None, True, False, None, False, None), 'instance', 'missing', False), (('state', True, True, None, True, F"
-            "alse, None, False, None), 'instance', 'missing', 'short'), (('val_local', True, True, None, True, False, N"
-            "one, False, None), 'instance', 'missing', 'short'), (('repl', True, True, None, True, False, None, False, "
-            "None), 'instance', 'missing', 'short'), (('kept', True, True, None, True, False, None, False, None), 'inst"
-            "ance', 'missing', 'short'), (('skip_ops', True, True, None, True, False, None, False, None), 'instance', '"
-            "missing', 'short'), (('changed', True, True, None, True, False, None, False, None), 'instance', 'value', F"
-            "alse)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False"
-            ",), (None,)))"
+            "e, False, False), ((('graph', True, True, None, True, False, None, False, None), 'instance', 'missing', 's"
+            "hort'), (('order', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('"
+            "block', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('idx', True,"
+            " True, None, True, False, None, False, None), 'instance', 'missing', False), (('state', True, True, None, "
+            "True, False, None, False, None), 'instance', 'missing', 'short'), (('val_local', True, True, None, True, F"
+            "alse, None, False, None), 'instance', 'missing', 'short'), (('repl', True, True, None, True, False, None, "
+            "False, None), 'instance', 'missing', 'short'), (('kept', True, True, None, True, False, None, False, None)"
+            ", 'instance', 'missing', 'short'), (('skip_ops', True, True, None, True, False, None, False, None), 'insta"
+            "nce', 'missing', 'short'), (('changed', True, True, None, True, False, None, False, None), 'instance', 'va"
+            "lue', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,),"
+            " (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -9423,17 +9429,18 @@ def _process_dataclass__0647384027f2a263ad1f41046a6ad33f43f9f9e5():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('alive', True, True, None, True, False, None, False, None), 'instance', 'factory', False), ("
-            "('fields', True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('globs', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'factory', False), (('titems', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'factory', False), (('typeofs', True, True, None, True, F"
-            "alse, None, False, None), 'instance', 'factory', False), (('mlens', True, True, None, True, False, None, F"
-            "alse, None), 'instance', 'factory', False), (('sfields', True, True, None, True, False, None, False, None)"
-            ", 'instance', 'factory', False), (('ditems', True, True, None, True, False, None, False, None), 'instance'"
-            ", 'factory', False), (('dgets', True, True, None, True, False, None, False, None), 'instance', 'factory', "
-            "False), (('dcontains', True, True, None, True, False, None, False, None), 'instance', 'factory', False), ("
-            "('members', True, True, None, True, False, None, False, None), 'instance', 'factory', False)), False), ((F"
-            "alse,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('alive', True, True, None, True, False, None, False, None), 'instance', 'factory', Fa"
+            "lse), (('fields', True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('glo"
+            "bs', True, True, None, True, False, None, False, None), 'instance', 'factory', False), (('titems', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'factory', False), (('typeofs', True, True, None, "
+            "True, False, None, False, None), 'instance', 'factory', False), (('mlens', True, True, None, True, False, "
+            "None, False, None), 'instance', 'factory', False), (('sfields', True, True, None, True, False, None, False"
+            ", None), 'instance', 'factory', False), (('ditems', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'factory', False), (('dgets', True, True, None, True, False, None, False, None), 'instance', 'fac"
+            "tory', False), (('dcontains', True, True, None, True, False, None, False, None), 'instance', 'factory', Fa"
+            "lse), (('members', True, True, None, True, False, None, False, None), 'instance', 'factory', False)), Fals"
+            "e), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,),"
+            " (None,)))"
         ),
     ),
     cls_names=(
@@ -9564,18 +9571,18 @@ def _process_dataclass__ce97884fe9639f93e2bc6fe0054b3a9e52613861():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('allocs', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')"
-            ", (('loaded_locals', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), ("
-            "('swap_locals', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('arg"
-            "_uses', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('phi_used', "
-            "True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('term_used', True, T"
-            "rue, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('killed_vals', True, True, "
-            "None, True, False, None, False, None), 'instance', 'missing', 'short'), (('written_locals', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'missing', 'short'), (('local_write_cnt', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'missing', 'short'), (('val_store_locals', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'missing', 'short'), (('has_local_mut_gen', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',),"
-            " (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('allocs', True, True, None, True, False, None, False, None), 'instance', 'missing', '"
+            "short'), (('loaded_locals', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sho"
+            "rt'), (('swap_locals', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'),"
+            " (('arg_uses', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('phi_"
+            "used', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('term_used', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('killed_vals', True,"
+            " True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('written_locals', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('local_write_cnt', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('val_store_locals', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('has_local_mut_gen', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_n"
+            "one',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -9707,23 +9714,23 @@ def _process_dataclass__8c1e6f77c62a370e6726d9996dc66569d9f36815():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('block', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
-            "('backed', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('sfields', "
-            "True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('val_in_local', True, "
-            "True, None, True, False, None, False, None), 'instance', 'missing', False), (('scalar_no_fin', True, True,"
-            " None, True, False, None, False, None), 'instance', 'missing', False), (('for_iter_seq_loads', True, True,"
-            " None, True, False, None, False, None), 'instance', 'missing', False), (('backed_locals', True, True, None"
-            ", True, False, None, False, None), 'instance', 'missing', False), (('loop_backed_locals', True, True, None"
-            ", True, False, None, False, None), 'instance', 'missing', False), (('dup_cache', True, True, None, True, F"
-            "alse, None, False, None), 'instance', 'factory', False), (('_by_owner_base', False, True, None, True, Fals"
-            "e, None, False, None), 'instance', 'factory', False), (('_by_tag', False, True, None, True, False, None, F"
-            "alse, None), 'instance', 'factory', False), (('_by_own_local', False, True, None, True, False, None, False"
-            ", None), 'instance', 'factory', False), (('_any_mut_keys', False, True, None, True, False, None, False, No"
-            "ne), 'instance', 'factory', False), (('_field_keys', False, True, None, True, False, None, False, None), '"
-            "instance', 'factory', False), (('_local_to_vals', False, True, None, True, False, None, False, None), 'ins"
-            "tance', 'factory', False), (('_sfields_by_off', False, True, None, True, False, None, False, None), 'insta"
-            "nce', 'factory', False)), 'short'), ((False,), (), ('set_none',), (False, True), ((), (), False, False), ("
-            "), (False,), (False,), (None,)))"
+            "e, False, False), ((('block', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse), (('backed', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('sfi"
+            "elds', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('val_in_local',"
+            " True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('scalar_no_fin', True"
+            ", True, None, True, False, None, False, None), 'instance', 'missing', False), (('for_iter_seq_loads', True"
+            ", True, None, True, False, None, False, None), 'instance', 'missing', False), (('backed_locals', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'missing', False), (('loop_backed_locals', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'missing', False), (('dup_cache', True, True, None, "
+            "True, False, None, False, None), 'instance', 'factory', False), (('_by_owner_base', False, True, None, Tru"
+            "e, False, None, False, None), 'instance', 'factory', False), (('_by_tag', False, True, None, True, False, "
+            "None, False, None), 'instance', 'factory', False), (('_by_own_local', False, True, None, True, False, None"
+            ", False, None), 'instance', 'factory', False), (('_any_mut_keys', False, True, None, True, False, None, Fa"
+            "lse, None), 'instance', 'factory', False), (('_field_keys', False, True, None, True, False, None, False, N"
+            "one), 'instance', 'factory', False), (('_local_to_vals', False, True, None, True, False, None, False, None"
+            "), 'instance', 'factory', False), (('_sfields_by_off', False, True, None, True, False, None, False, None),"
+            " 'instance', 'factory', False)), 'short'), ((False,), (), ('set_none',), (False, True), ((), (), False, Fa"
+            "lse), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -9882,15 +9889,15 @@ def _process_dataclass__e18bbf288a64e3c5348c9439c02eb1bc62d9a627():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('kind', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
-            "code', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('cls', True, True"
-            ", None, True, False, None, False, None), 'instance', 'value', False), (('addr', True, True, None, True, Fa"
-            "lse, None, False, None), 'instance', 'value', False), (('func', True, True, None, False, False, None, Fals"
-            "e, None), 'instance', 'value', False), (('arg0_cls', True, True, None, False, False, None, False, None), '"
-            "instance', 'value', False), (('arg0_impure_tuple', True, True, None, False, False, None, False, None), 'in"
-            "stance', 'value', False), (('funcs', True, True, None, False, False, None, False, None), 'instance', 'valu"
-            "e', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False"
-            ",), (None,)))"
+            ", False, False), ((('kind', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('code', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('cls', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'value', False), (('addr', True, True, None, T"
+            "rue, False, None, False, None), 'instance', 'value', False), (('func', True, True, None, False, False, Non"
+            "e, False, None), 'instance', 'value', False), (('arg0_cls', True, True, None, False, False, None, False, N"
+            "one), 'instance', 'value', False), (('arg0_impure_tuple', True, True, None, False, False, None, False, Non"
+            "e), 'instance', 'value', False), (('funcs', True, True, None, False, False, None, False, None), 'instance'"
+            ", 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,),"
+            " (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -10030,14 +10037,14 @@ def _process_dataclass__a20e7c3bbd3f19ff0e5c12cc4ef794d006e50c51():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('types', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'cls', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('number', True, T"
-            "rue, None, True, False, None, False, None), 'instance', 'value', False), (('big_int', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'value', False), (('array_elem', True, True, None, True, False,"
-            " None, False, None), 'instance', 'value', False), (('array_tc', True, True, None, True, False, None, False"
-            ", None), 'instance', 'value', False), (('impure_tuple', True, True, None, True, False, None, False, None),"
-            " 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), ()"
-            ", (False,), (False,), (None,)))"
+            ", False, False), ((('types', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('cls', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('number', "
+            "True, True, None, True, False, None, False, None), 'instance', 'value', False), (('big_int', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'value', False), (('array_elem', True, True, None, True,"
+            " False, None, False, None), 'instance', 'value', False), (('array_tc', True, True, None, True, False, None"
+            ", False, None), 'instance', 'value', False), (('impure_tuple', True, True, None, True, False, None, False,"
+            " None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, Fal"
+            "se), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -10178,13 +10185,13 @@ def _process_dataclass__86152d8d31e7216cf605d6579b27b9f348737b05():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('things', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
-            "('cls', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('second', True, "
-            "True, None, True, False, None, False, None), 'instance', 'value', False), (('itself', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'value', False), (('types', True, True, None, True, False, None"
-            ", False, None), 'instance', 'value', False), (('itself_classes', True, True, None, True, False, None, Fals"
-            "e, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, F"
-            "alse), (), (False,), (False,), (None,)))"
+            ", False, False), ((('things', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse), (('cls', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('second',"
+            " True, True, None, True, False, None, False, None), 'instance', 'value', False), (('itself', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'value', False), (('types', True, True, None, True, Fals"
+            "e, None, False, None), 'instance', 'value', False), (('itself_classes', True, True, None, True, False, Non"
+            "e, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), F"
+            "alse, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -10318,21 +10325,21 @@ def _process_dataclass__b71891c604e9c433ee25ec4be41005fc54d3817a():
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
-            ", False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('type"
-            "', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True, True, "
-            "None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, True, True"
-            ", None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, None, Fals"
-            "e, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, None), "
-            "'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class_var', "
-            "'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value', False"
-            "), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('SCRATC"
-            "H', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', True, True"
-            ", None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None, True,"
-            " False, None, False, None), 'class_var', 'value', False), (('probe', True, True, None, True, True, None, F"
-            "alse, None), 'instance', 'missing', False), (('instr', True, True, None, True, True, None, False, None), '"
-            "instance', 'missing', 'short'), (('words', True, True, None, True, True, None, False, None), 'instance', '"
-            "missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,),"
-            " (False,), (None,)))"
+            ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
+            " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('probe', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', False), (('instr', True, True, None, True, True, None, False, N"
+            "one), 'instance', 'missing', 'short'), (('words', True, True, None, True, True, None, False, None), 'insta"
+            "nce', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (F"
+            "alse,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -10426,17 +10433,17 @@ def _process_dataclass__e78348717d54c77e8be1cda62670353bf8941202():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('qualname', True, True, None, True, False, None, False, None), 'instance', 'missing', False),"
-            " (('tier', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('kind', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('code_bytes', True, True,"
-            " None, True, False, None, False, None), 'instance', 'missing', False), (('frameless', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'missing', False), (('leaves', True, True, None, True, False, N"
-            "one, False, None), 'instance', 'missing', False), (('generic', True, True, None, True, False, None, False,"
-            " None), 'instance', 'missing', False), (('op_counts', True, True, None, True, False, None, False, None), '"
-            "instance', 'missing', False), (('unchecked_int_ops', True, True, None, True, False, None, False, None), 'i"
-            "nstance', 'missing', False), (('graph_text', True, True, None, True, False, None, False, None), 'instance'"
-            ", 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,"
-            "), (False,), (None,)))"
+            ", False, False), ((('qualname', True, True, None, True, False, None, False, None), 'instance', 'missing', "
+            "False), (('tier', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('kin"
+            "d', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('code_bytes', True"
+            ", True, None, True, False, None, False, None), 'instance', 'missing', False), (('frameless', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'missing', False), (('leaves', True, True, None, True, F"
+            "alse, None, False, None), 'instance', 'missing', False), (('generic', True, True, None, True, False, None,"
+            " False, None), 'instance', 'missing', False), (('op_counts', True, True, None, True, False, None, False, N"
+            "one), 'instance', 'missing', False), (('unchecked_int_ops', True, True, None, True, False, None, False, No"
+            "ne), 'instance', 'missing', False), (('graph_text', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), "
+            "(False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -10589,9 +10596,9 @@ def _process_dataclass__4ac5ac5a7e867b4632580400dfdc285de17a640c():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('leave', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('s"
-            "ide', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), "
-            "(), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('leave', True, True, None, True, False, None, False, None), 'instance', 'value', False"
+            "), (('side', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((Fa"
+            "lse,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -10698,26 +10705,26 @@ def _process_dataclass__bdd447d9f2aac295c471a863a4987e876fd655fa():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('machine', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')"
-            ", (('graph', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('text',"
-            " True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('typed', True, True"
-            ", None, True, False, None, False, None), 'instance', 'missing', False), (('generic', True, True, None, Tru"
-            "e, False, None, False, None), 'instance', 'missing', False), (('leaves', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'missing', False), (('sides', True, True, None, True, False, None, False, No"
-            "ne), 'instance', 'missing', False), (('body_cells', True, True, None, True, False, None, False, None), 'in"
-            "stance', 'missing', 'short'), (('site_words', True, True, None, True, False, None, False, None), 'instance"
-            "', 'missing', 'short'), (('deps', True, True, None, True, False, None, False, None), 'instance', 'value', "
-            "'short'), (('frameless_machine', True, True, None, True, False, None, False, None), 'instance', 'value', '"
-            "short'), (('frameless_keepalive', True, True, None, True, False, None, False, None), 'instance', 'value', "
-            "'short'), (('deferred_tuples', True, True, None, True, False, None, False, None), 'instance', 'value', 'sh"
-            "ort'), (('fl_wait_states', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'"
-            "), (('unboxed_machine', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), "
-            "(('unboxed_sig', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('unboxe"
-            "d_keepalive', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('ub_wait"
-            "_states', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('deopt_table"
-            "', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('deopt_table_bytes'"
-            ", True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), "
-            "('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('machine', True, True, None, True, False, None, False, None), 'instance', 'missing', '"
+            "short'), (('graph', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (("
+            "'text', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('typed', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('generic', True, True, No"
+            "ne, True, False, None, False, None), 'instance', 'missing', False), (('leaves', True, True, None, True, Fa"
+            "lse, None, False, None), 'instance', 'missing', False), (('sides', True, True, None, True, False, None, Fa"
+            "lse, None), 'instance', 'missing', False), (('body_cells', True, True, None, True, False, None, False, Non"
+            "e), 'instance', 'missing', 'short'), (('site_words', True, True, None, True, False, None, False, None), 'i"
+            "nstance', 'missing', 'short'), (('deps', True, True, None, True, False, None, False, None), 'instance', 'v"
+            "alue', 'short'), (('frameless_machine', True, True, None, True, False, None, False, None), 'instance', 'va"
+            "lue', 'short'), (('frameless_keepalive', True, True, None, True, False, None, False, None), 'instance', 'v"
+            "alue', 'short'), (('deferred_tuples', True, True, None, True, False, None, False, None), 'instance', 'valu"
+            "e', 'short'), (('fl_wait_states', True, True, None, True, False, None, False, None), 'instance', 'value', "
+            "'short'), (('unboxed_machine', True, True, None, True, False, None, False, None), 'instance', 'value', 'sh"
+            "ort'), (('unboxed_sig', True, True, None, True, False, None, False, None), 'instance', 'value', False), (("
+            "'unboxed_keepalive', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('"
+            "ub_wait_states', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('deop"
+            "t_table', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('deopt_table"
+            "_bytes', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,"
+            "), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -10958,23 +10965,23 @@ def _process_dataclass__d10f3ee4e8ececac1d343333ddf7fa4447467830():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
-            " False), ((('tier', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('prof"
-            "ile', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('profiles', True,"
-            " True, None, True, True, None, False, None), 'instance', 'value', 'or_none'), (('recording', True, True, N"
-            "one, True, True, None, False, None), 'instance', 'value', 'short'), (('dicts', True, True, None, True, Tru"
-            "e, None, False, None), 'instance', 'value', 'short'), (('site_plans', True, True, None, True, True, None, "
-            "False, None), 'instance', 'value', 'short'), (('observed', True, True, None, True, True, None, False, None"
-            "), 'instance', 'value', False), (('despecialize', True, True, None, True, True, None, False, None), 'insta"
-            "nce', 'value', 'short'), (('big_ints', True, True, None, True, True, None, False, None), 'instance', 'valu"
-            "e', 'short'), (('managed_dict', True, True, None, True, True, None, False, None), 'instance', 'value', 'sh"
-            "ort'), (('spliced', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('use_"
-            "deps', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('miss_store', True"
-            ", True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('callee_stores', True, True"
-            ", None, True, True, None, False, None), 'instance', 'value', 'short'), (('frameless_cache', True, True, No"
-            "ne, True, True, None, False, None), 'instance', 'value', 'short'), (('unboxed_sig_cache', True, True, None"
-            ", True, True, None, False, None), 'instance', 'value', 'short'), (('allow_instrumented', True, True, None,"
-            " True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, Fa"
-            "lse), ((), (), False, False), (), (False,), (False,), (None,)))"
+            " False, False), ((('tier', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('profile', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('profiles'"
+            ", True, True, None, True, True, None, False, None), 'instance', 'value', 'or_none'), (('recording', True, "
+            "True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('dicts', True, True, None, Tr"
+            "ue, True, None, False, None), 'instance', 'value', 'short'), (('site_plans', True, True, None, True, True,"
+            " None, False, None), 'instance', 'value', 'short'), (('observed', True, True, None, True, True, None, Fals"
+            "e, None), 'instance', 'value', False), (('despecialize', True, True, None, True, True, None, False, None),"
+            " 'instance', 'value', 'short'), (('big_ints', True, True, None, True, True, None, False, None), 'instance'"
+            ", 'value', 'short'), (('managed_dict', True, True, None, True, True, None, False, None), 'instance', 'valu"
+            "e', 'short'), (('spliced', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('use_deps', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('miss_store"
+            "', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('callee_stores', Tru"
+            "e, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('frameless_cache', True, T"
+            "rue, None, True, True, None, False, None), 'instance', 'value', 'short'), (('unboxed_sig_cache', True, Tru"
+            "e, None, True, True, None, False, None), 'instance', 'value', 'short'), (('allow_instrumented', True, True"
+            ", None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (Fa"
+            "lse, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -11202,9 +11209,10 @@ def _process_dataclass__f8f6bbb347feac6992a827a92c1da28add619fba():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
-            " False), ((('mode', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('larg"
-            "e_blocks', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False"
-            ",), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            " False, False), ((('mode', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('large_blocks', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), "
+            "((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,))"
+            ")"
         ),
     ),
     cls_names=(
@@ -11312,16 +11320,16 @@ def _process_dataclass__1d65d781a2b32cb3a1fac6809b89c5ecde9b02db():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('mem', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('m"
-            "d', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callees', True, T"
-            "rue, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_big_ints', True, True"
-            ", None, True, False, None, False, None), 'instance', 'missing', False), (('callee_despecialized', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_managed_dict', True, T"
-            "rue, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_splice_rev', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'missing', False), (('waited_for', True, True, None"
-            ", True, False, None, False, None), 'instance', 'missing', False), (('report', True, True, None, True, Fals"
-            "e, None, False, None), 'instance', 'missing', False)), 'short'), ((False,), (), ('add',), (False, False), "
-            "((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('mem', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
+            "), (('md', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callees', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_big_ints', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_despecialized', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_managed_dict', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_splice_rev', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('waited_for', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'missing', False), (('report', True, True, None, Tru"
+            "e, False, None, False, None), 'instance', 'missing', False)), 'short'), ((False,), (), ('add',), (False, F"
+            "alse), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -11480,14 +11488,14 @@ def _process_dataclass__cedd9011b267b357102d4266fccd0ad6d4436f40():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('store', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), "
-            "(('miss_store', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('bas"
-            "e_made', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('hinted', T"
-            "rue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('hints_snap', True, Tru"
-            "e, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('pre_snaps', True, True, None"
-            ", True, False, None, False, None), 'instance', 'missing', 'short'), (('began', True, True, None, True, Fal"
-            "se, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ("
-            "(), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('store', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sh"
+            "ort'), (('miss_store', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'),"
+            " (('base_made', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('hin"
+            "ted', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('hints_snap', Tr"
+            "ue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('pre_snaps', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('began', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, Fa"
+            "lse), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -11630,15 +11638,15 @@ def _process_dataclass__8a5eda4ec86baedb53956d11c166983208c0fa99():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('compiled', True, True, None, True, False, None, False, None), 'instance', 'missing', False),"
-            " (('callees', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_"
-            "big_ints', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_des"
-            "pecialized', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_m"
-            "anaged_dict', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_"
-            "splice_rev', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('waited_f"
-            "or', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('report', True, T"
-            "rue, None, True, False, None, False, None), 'instance', 'missing', False)), 'short'), ((False,), (), ('add"
-            "',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('compiled', True, True, None, True, False, None, False, None), 'instance', 'missing', "
+            "False), (('callees', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
+            "callee_big_ints', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('cal"
+            "lee_despecialized', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('c"
+            "allee_managed_dict', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
+            "callee_splice_rev', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('w"
+            "aited_for', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('report', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', False)), 'short'), ((False,), ()"
+            ", ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -11790,24 +11798,24 @@ def _process_dataclass__e57cf223c6b8b88a201aef84f28751b30b7ae04e():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('tier', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
-            "settled', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('hinted', True"
-            ", True, None, True, False, None, False, None), 'instance', 'value', False), (('observed', True, True, None"
-            ", True, False, None, False, None), 'instance', 'value', False), (('despecialize', True, True, None, True, "
-            "False, None, False, None), 'instance', 'value', False), (('big_ints', True, True, None, True, False, None,"
-            " False, None), 'instance', 'value', False), (('managed_dict', True, True, None, True, False, None, False, "
-            "None), 'instance', 'value', False), (('storms', True, True, None, True, False, None, False, None), 'instan"
-            "ce', 'value', False), (('retiers', True, True, None, True, False, None, False, None), 'instance', 'value',"
-            " False), (('counted', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('q"
-            "uiet', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('use_deps', True,"
-            " True, None, True, False, None, False, None), 'instance', 'value', False), (('dep_invalidations', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'value', False), (('reprofile', True, True, None, T"
-            "rue, False, None, False, None), 'instance', 'value', False), (('reprofiles', True, True, None, True, False"
-            ", None, False, None), 'instance', 'value', False), (('instant_reprofiles', True, True, None, True, False, "
-            "None, False, None), 'instance', 'value', False), (('reprofile_snap', True, True, None, True, False, None, "
-            "False, None), 'instance', 'value', False), (('keep_deopt_base', True, True, None, True, False, None, False"
-            ", None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, Fa"
-            "lse), (), (False,), (False,), (None,)))"
+            ", False, False), ((('tier', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('settled', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('hinted"
+            "', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('observed', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'value', False), (('despecialize', True, True, None,"
+            " True, False, None, False, None), 'instance', 'value', False), (('big_ints', True, True, None, True, False"
+            ", None, False, None), 'instance', 'value', False), (('managed_dict', True, True, None, True, False, None, "
+            "False, None), 'instance', 'value', False), (('storms', True, True, None, True, False, None, False, None), "
+            "'instance', 'value', False), (('retiers', True, True, None, True, False, None, False, None), 'instance', '"
+            "value', False), (('counted', True, True, None, True, False, None, False, None), 'instance', 'value', False"
+            "), (('quiet', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('use_deps'"
+            ", True, True, None, True, False, None, False, None), 'instance', 'value', False), (('dep_invalidations', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'value', False), (('reprofile', True, True, "
+            "None, True, False, None, False, None), 'instance', 'value', False), (('reprofiles', True, True, None, True"
+            ", False, None, False, None), 'instance', 'value', False), (('instant_reprofiles', True, True, None, True, "
+            "False, None, False, None), 'instance', 'value', False), (('reprofile_snap', True, True, None, True, False,"
+            " None, False, None), 'instance', 'value', False), (('keep_deopt_base', True, True, None, True, False, None"
+            ", False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), Fa"
+            "lse, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -12025,18 +12033,18 @@ def _process_dataclass__dec7436b17f045bb1c5436d373d48550cf460f41():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('storm', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('m"
-            "ax_storms', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('retier_afte"
-            "r', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('max_retiers', True,"
-            " True, None, True, False, None, False, None), 'instance', 'value', False), (('reprofile_for', True, True, "
-            "None, True, False, None, False, None), 'instance', 'value', False), (('max_reprofiles', True, True, None, "
-            "True, False, None, False, None), 'instance', 'value', False), (('max_instant_reprofiles', True, True, None"
-            ", True, False, None, False, None), 'instance', 'value', False), (('keep_one_in', True, True, None, True, F"
-            "alse, None, False, None), 'instance', 'value', False), (('counted_enough', True, True, None, True, False, "
-            "None, False, None), 'instance', 'value', False), (('count_for', True, True, None, True, False, None, False"
-            ", None), 'instance', 'value', False), (('large_code_bytes', True, True, None, True, False, None, False, No"
-            "ne), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False)"
-            ", (), (False,), (False,), (None,)))"
+            ", False, False), ((('storm', True, True, None, True, False, None, False, None), 'instance', 'value', False"
+            "), (('max_storms', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('reti"
+            "er_after', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('max_retiers'"
+            ", True, True, None, True, False, None, False, None), 'instance', 'value', False), (('reprofile_for', True,"
+            " True, None, True, False, None, False, None), 'instance', 'value', False), (('max_reprofiles', True, True,"
+            " None, True, False, None, False, None), 'instance', 'value', False), (('max_instant_reprofiles', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'value', False), (('keep_one_in', True, True, None, "
+            "True, False, None, False, None), 'instance', 'value', False), (('counted_enough', True, True, None, True, "
+            "False, None, False, None), 'instance', 'value', False), (('count_for', True, True, None, True, False, None"
+            ", False, None), 'instance', 'value', False), (('large_code_bytes', True, True, None, True, False, None, Fa"
+            "lse, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False,"
+            " False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -12206,32 +12214,32 @@ def _process_dataclass__2b9d81b4b5ba1a08445ca24cfe00f5462276e746():
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
-            "e, False), ((('prev', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), "
-            "(('tier', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('state', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('before', True, True, N"
-            "one, True, False, None, False, None), 'instance', 'missing', 'short'), (('store', True, True, None, True, "
-            "False, None, False, None), 'instance', 'missing', 'short'), (('delta_deopts', True, True, None, True, Fals"
-            "e, None, False, None), 'instance', 'missing', False), (('delta_calls', True, True, None, True, False, None"
-            ", False, None), 'instance', 'missing', False), (('observed', True, True, None, True, False, None, False, N"
-            "one), 'instance', 'missing', False), (('reprofiling', True, True, None, True, False, None, False, None), '"
-            "instance', 'missing', 'short'), (('despecialize', True, True, None, True, False, None, False, None), 'inst"
-            "ance', 'missing', 'short'), (('big_ints', True, True, None, True, False, None, False, None), 'instance', '"
-            "missing', 'short'), (('int_binary_sites', True, True, None, True, False, None, False, None), 'instance', '"
-            "missing', 'short'), (('managed_dict', True, True, None, True, False, None, False, None), 'instance', 'miss"
-            "ing', 'short'), (('inline_attr_sites', True, True, None, True, False, None, False, None), 'instance', 'mis"
-            "sing', 'short'), (('storms', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('retiers', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('rep"
-            "rofiles', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('instant_rep"
-            "rofiles', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('quiet', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('use_deps', True, True,"
-            " None, True, False, None, False, None), 'instance', 'missing', False), (('dep_invalidations', True, True, "
-            "None, True, False, None, False, None), 'instance', 'missing', False), (('is_large', True, True, None, True"
-            ", False, None, False, None), 'instance', 'value', False), (('reprofile_done', True, True, None, True, Fals"
-            "e, None, False, None), 'instance', 'value', False), (('counts', True, True, None, True, False, None, False"
-            ", None), 'instance', 'value', 'short'), (('decided', True, True, None, True, False, None, False, None), 'i"
-            "nstance', 'factory', 'short'), (('counted', True, True, None, True, False, None, False, None), 'instance',"
-            " 'value', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (Fa"
-            "lse,), (False,), (None,)))"
+            "e, False, False), ((('prev', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sh"
+            "ort'), (('tier', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('stat"
+            "e', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('before', True, "
+            "True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('store', True, True, None,"
+            " True, False, None, False, None), 'instance', 'missing', 'short'), (('delta_deopts', True, True, None, Tru"
+            "e, False, None, False, None), 'instance', 'missing', False), (('delta_calls', True, True, None, True, Fals"
+            "e, None, False, None), 'instance', 'missing', False), (('observed', True, True, None, True, False, None, F"
+            "alse, None), 'instance', 'missing', False), (('reprofiling', True, True, None, True, False, None, False, N"
+            "one), 'instance', 'missing', 'short'), (('despecialize', True, True, None, True, False, None, False, None)"
+            ", 'instance', 'missing', 'short'), (('big_ints', True, True, None, True, False, None, False, None), 'insta"
+            "nce', 'missing', 'short'), (('int_binary_sites', True, True, None, True, False, None, False, None), 'insta"
+            "nce', 'missing', 'short'), (('managed_dict', True, True, None, True, False, None, False, None), 'instance'"
+            ", 'missing', 'short'), (('inline_attr_sites', True, True, None, True, False, None, False, None), 'instance"
+            "', 'missing', 'short'), (('storms', True, True, None, True, False, None, False, None), 'instance', 'missin"
+            "g', False), (('retiers', True, True, None, True, False, None, False, None), 'instance', 'missing', False),"
+            " (('reprofiles', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('inst"
+            "ant_reprofiles', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('quie"
+            "t', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('use_deps', True"
+            ", True, None, True, False, None, False, None), 'instance', 'missing', False), (('dep_invalidations', True,"
+            " True, None, True, False, None, False, None), 'instance', 'missing', False), (('is_large', True, True, Non"
+            "e, True, False, None, False, None), 'instance', 'value', False), (('reprofile_done', True, True, None, Tru"
+            "e, False, None, False, None), 'instance', 'value', False), (('counts', True, True, None, True, False, None"
+            ", False, None), 'instance', 'value', 'short'), (('decided', True, True, None, True, False, None, False, No"
+            "ne), 'instance', 'factory', 'short'), (('counted', True, True, None, True, False, None, False, None), 'ins"
+            "tance', 'value', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), "
+            "(), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -12448,11 +12456,11 @@ def _process_dataclass__662e5a23f3ce4a4411c1710d6a5bf1c3ae886a3f():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('sites', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'frame', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('regular_stor"
-            "m', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('big_int_early', T"
-            "rue, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ("
-            "'add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            ", False, False), ((('sites', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('frame', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('regul"
+            "ar_storm', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('big_int_ea"
+            "rly', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,)"
+            ", (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -12569,14 +12577,14 @@ def _process_dataclass__f96c6bf83005605b09a2f1cfefe899182379bfb8():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
-            "kind', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('speculates', T"
-            "rue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('hints', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'missing', False), (('records', True, True, None, True, F"
-            "alse, None, False, None), 'instance', 'missing', False), (('promote_after', True, True, None, True, False,"
-            " None, False, None), 'instance', 'missing', False), (('then', True, True, None, True, False, None, False, "
-            "None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, Fa"
-            "lse), (), (False,), (False,), (None,)))"
+            ", False, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('kind', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('specula"
+            "tes', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('hints', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'missing', False), (('records', True, True, None, "
+            "True, False, None, False, None), 'instance', 'missing', False), (('promote_after', True, True, None, True,"
+            " False, None, False, None), 'instance', 'missing', False), (('then', True, True, None, True, False, None, "
+            "False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), (), Fa"
+            "lse, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(

@@ -180,7 +180,7 @@ def build_block_entry_state(ana: PeaContext, step: _Stepper, blk: Block) -> Virt
                     st.nullables[phi] = st.nullables[inc]
         return st
 
-    if len(live_preds) >= 2 and blk.phis:
+    if len(live_preds) >= 2:
         cut_pred = try_resumed_join_cut(ana, blk, live_preds)
         if cut_pred is not None:
             rem_preds = [p for p in live_preds if p is not cut_pred]

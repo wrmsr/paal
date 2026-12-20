@@ -21,9 +21,11 @@ def test_bench_dc_next_gc_footprint_smoke() -> None:
         'pure_py_next_sv4',
         'pure_py_next_sv8',
         'pure_py_next_packed_ba',
+        'dc_packed',
     }
     # Pure-Python next-gen layouts and no_gc both slash GC-tracked objects vs baseline slotted classes.
     assert fp['pure_py_next_sv4']['gc_objs_delta'] < fp['baseline_py']['gc_objs_delta']
     assert fp['pure_py_next_sv8']['gc_objs_delta'] < fp['baseline_py']['gc_objs_delta']
     assert fp['pure_py_next_packed_ba']['gc_objs_delta'] < fp['baseline_py']['gc_objs_delta']
+    assert fp['dc_packed']['gc_objs_delta'] < fp['baseline_py']['gc_objs_delta']
     assert fp['current_nogc']['gc_objs_delta'] < fp['baseline_py']['gc_objs_delta']

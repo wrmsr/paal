@@ -4,6 +4,7 @@ import typing as ta
 
 from . import internals as dci
 from .fields_ import _field_names
+from .names import PACKED_CLS_ATTR
 from .names import SOA_CLS_ATTR
 from .names import STD_GENERATED_ATTR
 
@@ -15,7 +16,7 @@ T = ta.TypeVar('T')
 
 
 def replace(obj: T, /, **changes: ta.Any) -> T:
-    """`dataclasses.replace`: a new object of the same class (or owning dataclass for SoA views), fields changed."""
+    """`dataclasses.replace`: a new object of the same class (or owning dataclass for views), fields changed."""
 
     if not dci.is_dataclass_instance(obj):
         raise TypeError('replace() should be called on dataclass instances')
@@ -24,7 +25,7 @@ def replace(obj: T, /, **changes: ta.Any) -> T:
     if (gen_fn := cls.__dict__.get('__replace__')) is not None and getattr(gen_fn, STD_GENERATED_ATTR, False):
         return gen_fn(obj, **changes)
 
-    target_cls = getattr(cls, SOA_CLS_ATTR, cls)
+    target_cls = getattr(cls, SOA_CLS_ATTR, None) or getattr(cls, PACKED_CLS_ATTR, cls)
     fns = _field_names(cls)
     if fns.no_init:
         for name in changes:

@@ -6,7 +6,7 @@ from ..processing.base import ProcessingContext
 from ..processing.fields import AllPhysicalSlotFields
 from ..processing.registry import register_processing_context_item_factory
 from ..specs import get_field_options
-from ..unboxed import infer_auto_unboxed
+from ..unboxed import resolve_unboxed_kind
 from .base import ARRAY_TYPECODES
 
 
@@ -55,14 +55,7 @@ def plan_soa(ctx: ProcessingContext) -> SoaPlan | None:
     cols: list[SoaCol] = []
     for sf in ctx[AllPhysicalSlotFields]:
         fo = get_field_options(sf)
-        if class_unboxed is False or fo.unboxed is False:
-            kind = 'obj'
-        elif isinstance(fo.unboxed, str):
-            kind = fo.unboxed
-        elif class_unboxed == 'auto':
-            kind = infer_auto_unboxed(cls, sf)
-        else:
-            kind = 'obj'
+        kind = resolve_unboxed_kind(cls, sf, class_unboxed=class_unboxed, field_unboxed=fo.unboxed)
 
         tc = ARRAY_TYPECODES.get(kind)
         cols.append(SoaCol(

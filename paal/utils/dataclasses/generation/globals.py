@@ -147,6 +147,7 @@ SLICE_GLOBAL = register_fn_global('slice', slice)
 PROPERTY_GLOBAL = register_fn_global('property', property)
 TYPE_ERROR_GLOBAL = register_fn_global('TypeError', TypeError)
 INDEX_ERROR_GLOBAL = register_fn_global('IndexError', IndexError)
+VALUE_ERROR_GLOBAL = register_fn_global('ValueError', ValueError)
 
 OBJECT_NEW_GLOBAL = register_fn_global('object_new', object.__new__)
 OBJECT_SETATTR_GLOBAL = register_fn_global('object_setattr', object.__setattr__)

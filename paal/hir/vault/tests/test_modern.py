@@ -2298,3 +2298,102 @@ def test_int_mask_and_classmethod_descriptor_cached_cross_process() -> None:
         assert rl['hot_deopts'] == 0, rl
         assert rl['out_sha'] == tr['out_sha'], (rl, tr)
         assert rl['out_cm'] == tr['out_cm'], (rl, tr)
+
+
+def test_packed_and_bytearray_ops_cross_process_vault() -> None:
+    """
+    Verify cross-process Vault save & reload for `ByteArrayNew`, `BytesNew`, `ByteArrayExtendZero`, and
+    `dc.Packed` AoS view loops (0 deopts on reload, exact output parity).
+    """
+
+    mod_src = textwrap.dedent("""
+        from paal.utils import dataclasses as dc
+
+        @dc.dataclass(slots=True)
+        @dc.class_options(unboxed=True, packed=True)
+        class VRow:
+            a: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+            b: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+
+        def make_bufs(n, extra):
+            ba = bytearray(n)
+            bs = bytes(n)
+            ba.extend(bytes(extra))
+            return len(ba) + len(bs)
+
+        def append_and_sum(rows, n):
+            for k in range(n):
+                rows.append(VRow(k, k * 3))
+            acc = 0
+            for i in range(len(rows)):
+                r = rows[i]
+                acc += r.a + r.b
+            return acc
+    """)
+
+    runner = textwrap.dedent("""
+        import json, sys
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+        from paal.utils import dataclasses as dc
+        import packed_ba_mod as m
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
+        eng = register_engine(cfg, name='hir_cache_packed_ba')
+        paal.install(threshold=2, engine='hir_cache_packed_ba', direct_entries=True)
+        try:
+            rounds = 24 if phase != 'reload' else 8
+            for _ in range(rounds):
+                m.make_bufs(8, 12)
+                m.append_and_sum(dc.Packed(m.VRow), 10)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+
+            fns = (m.make_bufs, m.append_and_sum)
+            mds = {f.__name__: (paal.get_compiled_metadata(f.__code__) or {}) for f in fns}
+            hot_deopts = sum(_rt.get_code_state(f.__code__).get('deopts', 0) for f in fns)
+            out_buf = m.make_bufs(16, 24)
+            out_pk = m.append_and_sum(dc.Packed(m.VRow), 12)
+            errs = list(eng._cache_errors)
+        finally:
+            paal.shutdown()
+
+        print('JSON_RESULT:' + json.dumps({
+            'out_buf': out_buf,
+            'out_pk': out_pk,
+            'from_cache': {k: bool(v.get('from_disk_cache')) for k, v in mds.items()},
+            'hot_deopts': hot_deopts,
+            'errors': errs,
+        }))
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        with open(f'{mod_dir}/packed_ba_mod.py', 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['out_buf'] == 16 + 24 + 16, tr
+        assert tr['out_pk'] == sum(k + k * 3 for k in range(12)), tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert all(rl['from_cache'].values()), rl
+        assert rl['hot_deopts'] == 0, rl
+        assert rl['out_buf'] == tr['out_buf'], (rl, tr)
+        assert rl['out_pk'] == tr['out_pk'], (rl, tr)

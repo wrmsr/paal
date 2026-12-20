@@ -113,6 +113,8 @@ def _check_params(
         raise TypeError(f'{cls.__name__}: unboxed requires slots=True')
     if co.soa and not params.slots:
         raise TypeError(f'{cls.__name__}: soa requires slots=True')
+    if co.packed and not params.slots:
+        raise TypeError(f'{cls.__name__}: packed requires slots=True')
 
 
 def _extract_fields(
@@ -233,6 +235,7 @@ def _build_class_spec(
         unboxed=co.unboxed,
         cache_hash=bool(co.cache_hash),
         soa=bool(co.soa),
+        packed=bool(co.packed),
         gen_replace=bool(co.gen_replace),
         repr_id=bool(co.repr_id),
         terse_repr=bool(co.terse_repr),
@@ -255,6 +258,8 @@ def _load_concerns_locked() -> None:
         from ..generation import processor as _gen_proc  # noqa: F401, PLC0415
         from ..inline import generator as _inline_gen  # noqa: F401, PLC0415
         from ..inline import planning as _inline_plan  # noqa: F401, PLC0415
+        from ..packed import generator as _packed_gen  # noqa: F401, PLC0415
+        from ..packed import planning as _packed_plan  # noqa: F401, PLC0415
         from ..soa import generator as _soa_gen  # noqa: F401, PLC0415
         from ..soa import planning as _soa_plan  # noqa: F401, PLC0415
         from . import eq as _eq  # noqa: F401, PLC0415

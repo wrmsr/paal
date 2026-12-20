@@ -19,6 +19,8 @@ from ..generation.processor import CodegenMissingWarning
 from ..generation.processor import GeneratorProcessor
 from ..generation.processor import Verbosity
 from ..generation.registry import all_generator_types
+from ..names import PACKED_STORAGE_ATTR
+from ..names import PACKED_VIEW_ATTR
 from ..names import SOA_STORAGE_ATTR
 from ..names import SOA_VIEW_ATTR
 from ..processing.driving import ensure_concerns_loaded
@@ -205,14 +207,14 @@ def test_opaque_bindings_reuse_installer_and_clone_pycodeobjects(
         # yet carry completely different opaque defaults, factories, repr_fns, inline targets, and SoA containers!
         src = """
 @dc.dataclass(slots=True)
-@dc.class_options(soa=True)
+@dc.class_options(soa=True, packed=True)
 class ModelA:
     x: object = dc.field(default=trap1) | dc.field_options(repr_fn=lambda v: f'A:{v.tag}')
     items: list = dc.field(default_factory=lambda: ['a'])
     inner: _InnerA = dc.field(default=_InnerA(1)) | dc.field_options(inline=True)
 
 @dc.dataclass(slots=True)
-@dc.class_options(soa=True)
+@dc.class_options(soa=True, packed=True)
 class ModelB:
     x: object = dc.field(default=trap2) | dc.field_options(repr_fn=lambda v: f'B:{v.tag}')
     items: list = dc.field(default_factory=lambda: ['b'])
@@ -262,6 +264,14 @@ class ModelB:
         assert stor_a.__getitem__.__code__ is not stor_b.__getitem__.__code__
         assert stor_a.append.__code__ is not stor_b.append.__code__
 
+        pview_a = getattr(model_a, PACKED_VIEW_ATTR)
+        pview_b = getattr(model_b, PACKED_VIEW_ATTR)
+        pstor_a = getattr(model_a, PACKED_STORAGE_ATTR)
+        pstor_b = getattr(model_b, PACKED_STORAGE_ATTR)
+        assert pview_a.__dict__['x'].fget.__code__ is not pview_b.__dict__['x'].fget.__code__
+        assert pstor_a.__getitem__.__code__ is not pstor_b.__getitem__.__code__
+        assert pstor_a.append.__code__ is not pstor_b.append.__code__
+
         # Verify pre-call factory cloning preserved valid `func_version == co_version` (never FUNC_VERSION_CLEARED=1).
         import ctypes  # noqa: PLC0415
 
@@ -277,16 +287,21 @@ class ModelB:
             repr_b.__wrapped__,
             model_a.__dict__['inner'].fget,
             stor_a.append,
+            pstor_a.append,
         ):
             fver = ctypes.c_uint32.from_address(id(fn) + ver_off).value
             cver = _rt.code_version(fn.__code__)
             assert fver >= 2 and fver == cver, (fn, fver, cver)
 
-        # Verify SoA views work with their distinct inline target types.
+        # Verify SoA and Packed views work with their distinct inline target types.
         sa = dc.Soa(model_a, [a])
         sb = dc.Soa(model_b, [b])
         assert sa[0].inner == _InnerA(1) and type(sa[0].inner) is _InnerA
         assert sb[0].inner == _InnerB(2) and type(sb[0].inner) is _InnerB
+        pa = dc.Packed(model_a, [a])
+        pb = dc.Packed(model_b, [b])
+        assert pa[0].inner == _InnerA(1) and type(pa[0].inner) is _InnerA
+        assert pb[0].inner == _InnerB(2) and type(pb[0].inner) is _InnerB
 
 
 def test_aot_invalidation_modes_warnings_and_checks() -> None:

@@ -72,3 +72,19 @@ def infer_auto_unboxed(cls: type, f: dc.Field) -> str:
             if mod is None or s not in mod.__dict__ or mod.__dict__[s] is getattr(builtins, s):
                 return inferred
     return 'obj'
+
+
+def resolve_unboxed_kind(
+        cls: type,
+        f: dc.Field,
+        *,
+        class_unboxed: bool | ta.Literal['auto'] | None,
+        field_unboxed: str | bool | None,
+) -> str:
+    if class_unboxed is False or field_unboxed is False:
+        return 'obj'
+    if isinstance(field_unboxed, str):
+        return field_unboxed
+    if class_unboxed == 'auto':
+        return infer_auto_unboxed(cls, f)
+    return 'obj'

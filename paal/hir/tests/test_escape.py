@@ -3949,3 +3949,94 @@ def test_virtual_range_iter_inline_comprehensions() -> None:
         [([1, 2, 3, 4, 5, 6], 2), ([10, 20, 30, 40], 2)],
         [([1, 2, 3.5, 4, 5, 6], 2), ([], 1), ([1, 2, 3], 0)],
     )
+
+
+_PHILESS_MISSING: ta.Any = object()
+
+
+class _PhilessJmpVal:
+    __slots__ = ('a', 'b', 'c')
+
+    def __init__(self, a: int, b: int, c: int) -> None:
+        self.a = a
+        self.b = b
+        self.c = c
+
+    def replace(
+            self,
+            *,
+            a: ta.Any = _PHILESS_MISSING,
+            b: ta.Any = _PHILESS_MISSING,
+            c: ta.Any = _PHILESS_MISSING,
+    ) -> _PhilessJmpVal:
+        return _PhilessJmpVal(
+            self.a if a is _PHILESS_MISSING else a,
+            self.b if b is _PHILESS_MISSING else b,
+            self.c if c is _PHILESS_MISSING else c,
+        )
+
+
+class _PhilessInlinedParent:
+    __slots__ = ('_ja', '_jb', '_jc')
+
+    def __init__(self, j: _PhilessJmpVal) -> None:
+        self._ja = j.a
+        self._jb = j.b
+        self._jc = j.c
+
+    @property
+    def jmp(self) -> _PhilessJmpVal:
+        return _PhilessJmpVal(self._ja, self._jb, self._jc)
+
+    @jmp.setter
+    def jmp(self, val: _PhilessJmpVal) -> None:
+        if type(val) is not _PhilessJmpVal:
+            raise TypeError('expected _PhilessJmpVal')
+        self._ja = val.a
+        self._jb = val.b
+        self._jc = val.c
+
+
+def test_pea_philess_cold_resumed_cut_inlined_setter() -> None:
+    """
+    Regression: when a spliced `@property.setter` (with a cold `if type(val) is not ...: raise TypeError`)
+    mutates a virtual inline-expanded parent inside a loop, the join after the setter's cold `Resumed` has
+    NO phis (all fields mutated in-place). PEA's `try_resumed_join_cut` must still cut the cold `Resumed`
+    predecessor so the parent stays virtual (`AllocInstance=0`, `Resumed=0`, `BoxInt=0`, frameless), while
+    preserving exact `TypeError` semantics on the cold exit.
+    """
+
+    def update_loop(n: int) -> int:
+        p = _PhilessInlinedParent(_PhilessJmpVal(1, 2, 3))
+        acc = 0
+        for i in range(n):
+            p.jmp = p.jmp.replace(a=i, b=i + 1)
+            j = p.jmp
+            acc += j.a + j.b + j.c
+        return acc
+
+    def update_dynamic(n: int, val: ta.Any) -> int:
+        p = _PhilessInlinedParent(_PhilessJmpVal(1, 2, 3))
+        acc = 0
+        for i in range(n):
+            p.jmp = val
+            p.jmp = p.jmp.replace(a=i)
+            j = p.jmp
+            acc += j.a + j.b + j.c
+        return acc
+
+    with hir_session(threshold=2, direct_entries=True):
+        md = drive(update_loop, [(10,), (20,)])
+        g = graph_of(update_loop)
+        assert md.get('frameless_offset') is not None, (md, g)
+        assert 'AllocInstance' not in g, g
+        assert 'VirtualRecord _PhilessInlinedParent' in g, g
+        assert update_loop(10) == sum(i + (i + 1) + 3 for i in range(10))
+
+        md2 = drive(update_dynamic, [(10, _PhilessJmpVal(4, 5, 6)), (20, _PhilessJmpVal(7, 8, 9))])
+        assert md2.get('frameless_offset') is not None, md2
+        with pytest.raises(TypeError, match='expected _PhilessJmpVal'):
+            update_dynamic(5, 'wrong')
+
+    check(update_loop, [(6,), (10,)], [(0,)])
+    check(update_dynamic, [(6, _PhilessJmpVal(1, 2, 3))], [(0, _PhilessJmpVal(1, 2, 3)), (5, 'wrong')])

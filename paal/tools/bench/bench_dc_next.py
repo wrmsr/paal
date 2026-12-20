@@ -1658,8 +1658,57 @@ def ins_vec_packed_ba_aos(sizes: list[int]) -> int:
     return acc
 
 
-##
-# Group 2: Dense large record table (`Fn.tmp`, 10,000 entries)
+@paal_dc.dataclass(slots=True)
+@paal_dc.class_options(packed=True, unboxed=True)
+class InsPacked:
+    """Generated pure-Python `dc.Packed` AoS `Ins` (zero `no_gc`, zero `_rt`)."""
+
+    op: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    cls: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    to: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='u32')
+    arg0: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='u32')
+    arg1: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='u32')
+    iid: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+
+
+def ins_vec_dc_packed(sizes: list[int]) -> int:
+    blks: list[paal_dc.Packed[InsPacked]] = []
+    for bi, n in enumerate(sizes):
+        ins = paal_dc.Packed(InsPacked)
+        base = bi * 17
+        for k in range(n):
+            ins.append(InsPacked((base + k) & 63, k & 3, base + k + 64, (base + k) & 4095, (base + k * 3) & 4095, k))
+        blks.append(ins)
+
+    acc = 0
+    for ins in blks:
+        for i in range(len(ins)):
+            x = ins[i]
+            acc += x.op + x.cls + x.to + x.arg0 + x.arg1 + x.iid
+
+    for ins in blks:
+        for i in range(len(ins)):
+            x = ins[i]
+            if (x.op & 1) == 0:
+                x.arg0 = x.arg0 + 1
+            else:
+                x.arg1 = x.arg1 ^ 3
+            x.to = x.to + 2
+
+    rebuilt: list[paal_dc.Packed[InsPacked]] = []
+    for ins in blks:
+        out = paal_dc.Packed(InsPacked)
+        for k in range(len(ins) - 1, -1, -1):
+            x = ins[k]
+            out.append(InsPacked(x.op, x.cls, x.to, x.arg0, x.arg1, k))
+        rebuilt.append(out)
+
+    for ins in rebuilt:
+        for i in range(len(ins)):
+            x = ins[i]
+            acc += x.op + x.to + x.arg0 + x.arg1
+
+    return acc
 
 
 class TmpSlot:
@@ -2245,6 +2294,56 @@ def tmp_table_packed_ba_aos(n_tmps: int, scatter: array.array[int]) -> int:
     return acc
 
 
+@paal_dc.dataclass(slots=True)
+@paal_dc.class_options(packed=True, unboxed=True)
+class TmpPacked:
+    """Generated pure-Python `dc.Packed` AoS `Tmp` (zero `no_gc`, zero `_rt`)."""
+
+    name: str = ''
+    use_off: int = paal_dc.field(default=-1) | paal_dc.field_options(unboxed='i32')
+    use_cap: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    ndef: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    nuse: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    bid: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    cost: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='u32')
+    slot: int = paal_dc.field(default=-1) | paal_dc.field_options(unboxed='i32')
+    cls: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    phi: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    width: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    visit: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    hint_r: int = paal_dc.field(default=-1) | paal_dc.field_options(unboxed='i32')
+    hint_w: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    alias_type: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+
+
+def tmp_table_dc_packed(n_tmps: int, scatter: array.array[int]) -> int:
+    tmps = paal_dc.Packed(TmpPacked, cap=64)
+    for k in range(n_tmps):
+        tmps.append(TmpPacked('', -1, 0, 0, 0, k & 511, 0, -1, k & 3, 0, 0, 0, -1, 0, 0))
+
+    for k in range(len(tmps)):
+        t = tmps[k]
+        t.visit = 0
+        t.hint_r = -1
+        t.hint_w = 0
+        t.cost = 1
+
+    for i in range(len(scatter)):
+        idx = scatter[i]
+        t = tmps[idx]
+        t.nuse = t.nuse + 1
+        t.cost = t.cost + (i & 7)
+        if t.hint_w < (i & 15):
+            t.hint_w = i & 15
+            t.hint_r = i & 31
+
+    acc = 0
+    for k in range(len(tmps)):
+        t = tmps[k]
+        acc += t.nuse + t.cost + t.hint_r + t.hint_w + t.bid + t.cls
+    return acc
+
+
 ##
 # Group 3: Immutable value updates (`replace` idioms & inlined parent `Blk.jmp`)
 
@@ -2782,6 +2881,80 @@ def synth_qbe_pure_py_next_packed_ba(sizes: list[int], n_tmps: int) -> int:
     return acc
 
 
+@paal_dc.dataclass(frozen=True, slots=True)
+@paal_dc.class_options(gen_replace=True)
+class SynthJmpDcPacked:
+    type: int = 0
+    arg: int = 0
+    bit: int = 0
+    flags: int = 0
+
+
+@paal_dc.dataclass(slots=True)
+class SynthBlkDcPacked:
+    bid: int = 0
+    ins: paal_dc.Packed[InsPacked] = paal_dc.field(default_factory=lambda: paal_dc.Packed(InsPacked))
+    jmp: SynthJmpDcPacked = paal_dc.field(default_factory=SynthJmpDcPacked) | paal_dc.field_options(inline=True)
+
+
+def synth_qbe_dc_packed(sizes: list[int], n_tmps: int) -> int:
+    tmps = paal_dc.Packed(TmpPacked, cap=64)
+    for k in range(n_tmps):
+        tmps.append(TmpPacked('', -1, 0, 0, 0, k & 511, 0, -1, k & 3, 0, 0, 0, -1, 0, 0))
+
+    blks: list[SynthBlkDcPacked] = []
+    for bi, n in enumerate(sizes):
+        b = SynthBlkDcPacked(bi, paal_dc.Packed(InsPacked), SynthJmpDcPacked(bi & 3, (bi * 13) % n_tmps, bi & 1, 0))
+        base = bi * 13
+        ins_v = b.ins
+        for k in range(n):
+            to = (base + k) % n_tmps
+            a0 = (base + k * 3 + 1) % n_tmps
+            a1 = (base + k * 7 + 2) % n_tmps
+            ins_v.append(InsPacked((base + k) & 63, k & 3, to, a0, a1, k))
+        blks.append(b)
+
+    for b in blks:
+        ins_v = b.ins
+        for i in range(len(ins_v)):
+            ins = ins_v[i]
+            t0 = tmps[ins.arg0]
+            t0.nuse = t0.nuse + 1
+            t0.cost = t0.cost + 1
+            t1 = tmps[ins.arg1]
+            t1.nuse = t1.nuse + 1
+            t1.cost = t1.cost + 2
+        tj = tmps[b.jmp.arg]
+        tj.nuse = tj.nuse + 1
+
+    for b in blks:
+        ins_v = b.ins
+        for i in range(len(ins_v)):
+            ins = ins_v[i]
+            if (ins.op & 3) == 0:
+                ins.arg0 = (ins.arg0 + 1) % n_tmps
+        b.jmp = b.jmp.__replace__(type=(b.jmp.type + 1) & 3, flags=1)
+
+    acc = 0
+    for b in blks:
+        ins_v = b.ins
+        for i in range(len(ins_v)):
+            ins = ins_v[i]
+            t = tmps[ins.to]
+            op_v = ins.op
+            if t.hint_w < op_v:
+                t.hint_w = op_v
+                t.hint_r = ins.cls
+            acc += op_v + ins.arg0 + ins.arg1
+        j = b.jmp
+        acc += j.type + j.arg + j.flags
+
+    for k in range(len(tmps)):
+        t = tmps[k]
+        acc += t.nuse + t.cost + t.hint_r + t.hint_w
+    return acc
+
+
 ##
 # Registry, timing harness, and HIR IR inspector
 
@@ -2816,6 +2989,7 @@ def build_cases(scale: float = 1.0) -> list[CaseSpec]:
         CaseSpec('ins_vec', 'dense_vec4_flat', ins_vec_dense_vec4_flat, lambda _s: (sizes,)),
         CaseSpec('ins_vec', 'dense_vec8_flat', ins_vec_dense_vec8_flat, lambda _s: (sizes,)),
         CaseSpec('ins_vec', 'packed_ba_aos', ins_vec_packed_ba_aos, lambda _s: (sizes,)),
+        CaseSpec('ins_vec', 'dc_packed', ins_vec_dc_packed, lambda _s: (sizes,)),
         # Group 2: tmp_table
         CaseSpec('tmp_table', 'slot_dc', tmp_table_slot_dc, lambda _s: (n_tmps, scatter)),
         CaseSpec('tmp_table', 'nogc_unboxed', tmp_table_nogc_unboxed, lambda _s: (n_tmps, scatter)),
@@ -2823,6 +2997,7 @@ def build_cases(scale: float = 1.0) -> list[CaseSpec]:
         CaseSpec('tmp_table', 'adaptive_soa_view', tmp_table_adaptive_soa_view, lambda _s: (n_tmps, scatter)),
         CaseSpec('tmp_table', 'flat_soa_idx', tmp_table_flat_soa_idx, lambda _s: (n_tmps, scatter)),
         CaseSpec('tmp_table', 'packed_ba_aos', tmp_table_packed_ba_aos, lambda _s: (n_tmps, scatter)),
+        CaseSpec('tmp_table', 'dc_packed', tmp_table_dc_packed, lambda _s: (n_tmps, scatter)),
         # Group 3: replace
         CaseSpec('replace', 'stdlib_dc_replace', replace_stdlib_dc, lambda _s: (n_replace,)),
         CaseSpec('replace', 'kwargs_replace', replace_kwargs_hand, lambda _s: (n_replace,)),
@@ -2846,6 +3021,7 @@ def build_cases(scale: float = 1.0) -> list[CaseSpec]:
             synth_qbe_pure_py_next_packed_ba,
             lambda _s: (synth_sizes, n_synth_tmps),
         ),
+        CaseSpec('synth_qbe', 'dc_packed', synth_qbe_dc_packed, lambda _s: (synth_sizes, n_synth_tmps)),
     ]
 
 
@@ -2947,11 +3123,24 @@ def measure_gc_footprint(scale: float = 1.0) -> dict[str, dict[str, float]]:
             blks.append(b)
         return (blks, tmps)
 
+    def _build_dc_packed() -> ta.Any:
+        tmps = paal_dc.Packed(TmpPacked, cap=64)
+        for k in range(n_synth_tmps):
+            tmps.append(TmpPacked('', -1, 0, 0, 0, k & 511, 0, -1, k & 3, 0, 0, 0, -1, 0, 0))
+        blks = []
+        for bi, n in enumerate(sizes):
+            b = SynthBlkDcPacked(bi, paal_dc.Packed(InsPacked), SynthJmpDcPacked(bi & 3, bi, 0, 0))
+            for k in range(n):
+                b.ins.append(InsPacked(k & 63, k & 3, k, k, k, k))
+            blks.append(b)
+        return (blks, tmps)
+
     _measure('baseline_py', _build_base)
     _measure('current_nogc', _build_nogc)
     _measure('pure_py_next_sv4', _build_next4)
     _measure('pure_py_next_sv8', _build_next8)
     _measure('pure_py_next_packed_ba', _build_next_packed_ba)
+    _measure('dc_packed', _build_dc_packed)
     return out
 
 

@@ -176,7 +176,6 @@ def _deepcopy_view(view: ta.Any, memo: dict[int, ta.Any]) -> ta.Any:
 # Shared SoA runtime globals (derived from `IDENT_PREFIX` via `register_fn_global`).
 
 SOA_BASE_GLOBAL = register_fn_global('Soa', Soa)
-SOA_REPLACE_GLOBAL = register_fn_global('soa_replace', replace)
 SOA_DEEPCOPY_GLOBAL = register_fn_global('soa_deepcopy_view', _deepcopy_view)
 
 SOA_EMPTY_ARRAY_GLOBALS: ta.Mapping[str, GlobalRef] = frozendict({

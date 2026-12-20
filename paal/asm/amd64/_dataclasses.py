@@ -25,7 +25,7 @@ def _register(**kwargs):
 ##
 
 
-IMPLEMENTATION_KEY = '6738a932908310dbaaca184ce12ce6ae622e2db9c659f6f0a6cde8259891c334'
+IMPLEMENTATION_KEY = '6edd1e1376cc776e4aa3debbfad8eeba96364f413a2e407e2e770a98876aca8a'
 
 
 @_register(
@@ -33,9 +33,10 @@ IMPLEMENTATION_KEY = '6738a932908310dbaaca184ce12ce6ae622e2db9c659f6f0a6cde82598
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
-            "e, False), ((('rm', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('l"
-            "ength', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False"
-            ",), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('rm', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
+            "), (('length', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), "
+            "((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,))"
+            ")"
         ),
     ),
     cls_names=(
@@ -140,14 +141,14 @@ def _process_dataclass__48ae7e06cab04d106bad73caa78a45555c0f4e31():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
-            "e, False), ((('rex_x', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
-            "('rex_b', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('mod', True,"
-            " True, None, True, False, None, False, None), 'instance', 'missing', False), (('rm', True, True, None, Tru"
-            "e, False, None, False, None), 'instance', 'missing', False), (('sib', True, True, None, True, False, None,"
-            " False, None), 'instance', 'missing', False), (('disp', True, True, None, True, False, None, False, None),"
-            " 'instance', 'missing', False), (('relocation', True, True, None, True, False, None, False, None), 'instan"
-            "ce', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False"
-            ",), (False,), (None,)))"
+            "e, False, False), ((('rex_x', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse), (('rex_b', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('mod'"
+            ", True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('rm', True, True, No"
+            "ne, True, False, None, False, None), 'instance', 'missing', False), (('sib', True, True, None, True, False"
+            ", None, False, None), 'instance', 'missing', False), (('disp', True, True, None, True, False, None, False,"
+            " None), 'instance', 'missing', False), (('relocation', True, True, None, True, False, None, False, None), "
+            "'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (),"
+            " (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -283,9 +284,9 @@ def _process_dataclass__700002c38d1af44dd1bc48a8767288c3e12b134b():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
-            "e, False), ((('width', True, True, None, True, False, None, False, None), 'instance', 'missing', False),),"
-            " False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,))"
-            ")"
+            "e, False, False), ((('width', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse),), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), ("
+            "None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -384,17 +385,17 @@ def _process_dataclass__1721ee63691b3809e5ddac426f490eaa567262c8():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
-            "e, False), ((('mnemonic', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
-            ", (('prefixes', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('rex_w"
-            "', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('opcode', True, Tru"
-            "e, None, True, False, None, False, None), 'instance', 'missing', False), (('roles', True, True, None, True"
-            ", False, None, False, None), 'instance', 'missing', False), (('modrm_ext', True, True, None, True, False, "
-            "None, False, None), 'instance', 'value', False), (('priority', True, True, None, True, False, None, False,"
-            " None), 'instance', 'value', False), (('opsize16', True, True, None, True, False, None, False, None), 'ins"
-            "tance', 'value', False), (('suffix', True, True, None, True, False, None, False, None), 'instance', 'value"
-            "', False), (('forbid_rex_b', True, True, None, True, False, None, False, None), 'instance', 'value', False"
-            ")), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None"
-            ",)))"
+            "e, False, False), ((('mnemonic', True, True, None, True, False, None, False, None), 'instance', 'missing',"
+            " False), (('prefixes', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
+            "('rex_w', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('opcode', Tr"
+            "ue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('roles', True, True, Non"
+            "e, True, False, None, False, None), 'instance', 'missing', False), (('modrm_ext', True, True, None, True, "
+            "False, None, False, None), 'instance', 'value', False), (('priority', True, True, None, True, False, None,"
+            " False, None), 'instance', 'value', False), (('opsize16', True, True, None, True, False, None, False, None"
+            "), 'instance', 'value', False), (('suffix', True, True, None, True, False, None, False, None), 'instance',"
+            " 'value', False), (('forbid_rex_b', True, True, None, True, False, None, False, None), 'instance', 'value'"
+            ", False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,)"
+            ", (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -552,12 +553,12 @@ def _process_dataclass__b5b1e0a4cf9a4ad082b1b7f7539b4b622737def9():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
-            " False), ((('reg_num', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('"
-            "rm', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('opcode_reg', True,"
-            " True, None, True, False, None, False, None), 'instance', 'value', False), (('imm', True, True, None, True"
-            ", False, None, False, None), 'instance', 'value', False), (('rel', True, True, None, True, False, None, Fa"
-            "lse, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False,"
-            " False), (), (False,), (False,), (None,)))"
+            " False, False), ((('reg_num', True, True, None, True, False, None, False, None), 'instance', 'value', Fals"
+            "e), (('rm', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('opcode_reg'"
+            ", True, True, None, True, False, None, False, None), 'instance', 'value', False), (('imm', True, True, Non"
+            "e, True, False, None, False, None), 'instance', 'value', False), (('rel', True, True, None, True, False, N"
+            "one, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (),"
+            " False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -685,9 +686,9 @@ def _process_dataclass__b82d56af23652d77bab02f655c1228be5942f2e8():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
-            "e, False), ((('value', True, True, None, True, False, None, False, None), 'instance', 'missing', False),),"
-            " False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,))"
-            ")"
+            "e, False, False), ((('value', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse),), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), ("
+            "None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -786,9 +787,9 @@ def _process_dataclass__a0b07b52413a799c3f513539d2d7c369095b1880():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
-            " False), ((('register', True, True, None, True, False, None, False, None), 'instance', 'missing', False),)"
-            ", False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)"
-            "))"
+            " False, False), ((('register', True, True, None, True, False, None, False, None), 'instance', 'missing', F"
+            "alse),), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), "
+            "(None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -887,10 +888,10 @@ def _process_dataclass__ee768b5e1ae21899bd36174ee51cf84946890ecb():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
-            "e, False), ((('size', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'signed', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('opsize', True"
-            ", True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add'"
-            ",), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('size', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('signed', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('opsize"
+            "', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (),"
+            " ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1003,9 +1004,10 @@ def _process_dataclass__4ba7e90c63d60ce99a6dcaab89ee70c100bbf179():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
-            "e, False), ((('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
-            "width', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((False"
-            ",), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('width', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), "
+            "((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,))"
+            ")"
         ),
     ),
     cls_names=(
@@ -1111,8 +1113,8 @@ def _process_dataclass__12f3222e660b8790174ee39dede5e3ba0fc7ab81():
     spec_keys=(
         (
             "(((False, False, False, False, False, True, False, False, True, False, True, None, False, False, False, Fa"
-            "lse, False), (), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), ("
-            "False,), (None,)))"
+            "lse, False, False), (), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (Fal"
+            "se,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1158,9 +1160,10 @@ def _process_dataclass__1596bc5c2b1cf43f309dde0611ea0c2735100b8b():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
-            "e, False), ((('size', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'allow_symbol', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ("
-            "(False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('size', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('allow_symbol', True, True, None, True, False, None, False, None), 'instance', 'value', False)), Fa"
+            "lse), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (N"
+            "one,)))"
         ),
     ),
     cls_names=(
@@ -1266,11 +1269,11 @@ def _process_dataclass__c3a351e399d82f41115b72f9210ebcd20f85ae24():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
-            "e, False), ((('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
-            "width', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('reg_ok', True"
-            ", True, None, True, False, None, False, None), 'instance', 'value', False), (('mem_ok', True, True, None, "
-            "True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, Fa"
-            "lse), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('width', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('reg_ok"
+            "', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('mem_ok', True, True,"
+            " None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (Fa"
+            "lse, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1389,10 +1392,10 @@ def _process_dataclass__919d62b5c33c5f61864bb0f78f03fcaa4b73157d():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
-            "e, False), ((('mnemonic', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
-            ", (('operands', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('lock', "
-            "True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('"
-            "add',), (False, False), ((), (), False, False), (), (False,), (True,), (None,)))"
+            "e, False, False), ((('mnemonic', True, True, None, True, False, None, False, None), 'instance', 'missing',"
+            " False), (('operands', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('"
+            "lock', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,),"
+            " (), ('add',), (False, False), ((), (), False, False), (), (False,), (True,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1492,11 +1495,11 @@ def _process_dataclass__5a6ebca6249a646af781ba0104304949e4753d8a():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
-            "e, False), ((('base', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('i"
-            "ndex', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('scale', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'value', False), (('disp', True, True, None, True, "
-            "False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, True), ("
-            "(), (), False, False), (), (False,), (False,), (None,)))"
+            "e, False, False), ((('base', True, True, None, True, False, None, False, None), 'instance', 'value', False"
+            "), (('index', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('scale', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'value', False), (('disp', True, True, None,"
+            " True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, T"
+            "rue), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
@@ -1618,12 +1621,12 @@ def _process_dataclass__655a94c882d0184db6c22af6c90f97b964ac609f():
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
-            "e, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'cls', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('width', True, "
-            "True, None, True, False, None, False, None), 'instance', 'missing', False), (('number', True, True, None, "
-            "True, False, None, False, None), 'instance', 'missing', False), (('needs_rex', True, True, None, True, Fal"
-            "se, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), (()"
-            ", (), False, False), (), (False,), (True,), (None,)))"
+            "e, False, False), ((('name', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
+            "se), (('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('width',"
+            " True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('number', True, True,"
+            " None, True, False, None, False, None), 'instance', 'missing', False), (('needs_rex', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, Fals"
+            "e), ((), (), False, False), (), (False,), (True,), (None,), (None,)))"
         ),
     ),
     cls_names=(

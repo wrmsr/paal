@@ -90,6 +90,10 @@ lazy from .processing.driving import (  # noqa
     processing_options_context,
 )
 
+lazy from .packed import (  # noqa
+    Packed,
+)
+
 lazy from .soa import (  # noqa
     Soa,
 )

@@ -616,6 +616,30 @@ _S_I32 = struct.Struct('<i')
 _PACK_I32_INTO = _S_I32.pack_into
 _UNPACK_I32_FROM = _S_I32.unpack_from
 _UNPACK_I32 = _S_I32.unpack
+_PACK_14I_INTO = struct.Struct('<14i').pack_into
+
+
+class _HoistBufWrap:
+    __slots__ = ('_buf',)
+
+    def __init__(self, buf: bytearray) -> None:
+        self._buf = buf
+
+
+class _HoistBufView:
+    __slots__ = ('_t', '_off')
+
+    def __init__(self, t: _HoistBufWrap, off: int) -> None:
+        self._t = t
+        self._off = off
+
+    @property
+    def v0(self) -> int:
+        return _UNPACK_I32_FROM(self._t._buf, self._off)[0]
+
+    @property
+    def v1(self) -> int:
+        return _UNPACK_I32_FROM(self._t._buf, self._off + 4)[0]
 
 
 def test_hoisted_bytearray_arraybuf_loop_and_edges() -> None:
@@ -744,3 +768,134 @@ def test_hoisted_bytearray_arraybuf_loop_and_edges() -> None:
             t.join(timeout=30.0)
             assert not t.is_alive()
         assert not errs, errs
+
+
+def test_bytearray_bytes_new_extend_zero_14field_and_dup_hoist() -> None:
+    """
+    Verify:
+    1. `ByteArrayNew` (`bytearray()`, `bytearray(n)`), `BytesNew` (`bytes(n)`), `ByteArrayExtendZero`
+       (`ba.extend(bytes(k))` / `ba += bytes(k)`), plus `bytearray(ba)` copy semantics (no aliasing!) and
+       negative-size / exported-buffer cold deopts.
+    2. 14-field `struct.pack_into('<14i', ...)` lowers to native `StructPackInto` (`_MAX_STRUCT_FIELDS >= 14`).
+    3. `Dup`-stripping `ArrayBuf 'ba'` loop hoisting on wrapper `self._t._buf`.
+    """
+
+    def make_and_grow(n: int, extra: int) -> tuple[int, int, int]:
+        empty = bytearray()
+        ba = bytearray(n)
+        bs = bytes(n)
+        ba.extend(bytes(extra))
+        ba += bytes(extra)
+        return len(empty), len(ba), len(bs)
+
+    def copy_bytearray_must_not_alias(src: bytearray) -> tuple[bool, int]:
+        cp = bytearray(src)
+        cp[0] ^= 1
+        return (cp is not src), src[0]
+
+    def pack14_into(buf: bytearray, off: int, x: int) -> int:
+        _PACK_14I_INTO(
+            buf, off,
+            x, x + 1, x + 2, x + 3, x + 4, x + 5, x + 6,
+            x + 7, x + 8, x + 9, x + 10, x + 11, x + 12, x + 13,
+        )
+        return _UNPACK_I32_FROM(buf, off + 52)[0]
+
+    def sum_via_nested_wrapper(w: _HoistBufWrap, n: int) -> int:
+        acc = 0
+        for i in range(n):
+            v = _HoistBufView(w, i * 8)
+            acc += v.v0 + v.v1
+        return acc
+
+    check(
+        make_and_grow,
+        [(0, 0), (8, 4), (32, 16)],
+        [(-1, 4), (8, -1), (0, -5)],
+    )
+    check(
+        copy_bytearray_must_not_alias,
+        [lambda: (bytearray(b'\x05\x06'),)],
+        [lambda: (bytearray(b''),)],
+    )
+    check(
+        pack14_into,
+        [lambda: (bytearray(64), 0, 10), lambda: (bytearray(128), 56, -3)],
+        [lambda: (bytearray(40), 0, 1), lambda: (bytearray(64), 12, 1)],
+    )
+    wrap_ba = bytearray(struct.pack('<16i', *range(16)))
+    check(sum_via_nested_wrapper, [(_HoistBufWrap(wrap_ba), 8)], [(_HoistBufWrap(bytearray(4)), 1)])
+
+    with hir_session(threshold=2):
+        drive(make_and_grow, [(8, 4)])
+        g_mg = graph_of(make_and_grow)
+        assert 'ByteArrayNew' in g_mg and 'BytesNew' in g_mg and 'ByteArrayExtendZero' in g_mg, g_mg
+
+        # Exported memoryview blocks resize -> BufferError parity on ByteArrayExtendZero.
+        def grow_one(ba: bytearray, k: int) -> int:
+            ba.extend(bytes(k))
+            return len(ba)
+
+        drive(grow_one, [lambda: (bytearray(4), 8)])
+        assert 'ByteArrayExtendZero' in graph_of(grow_one), graph_of(grow_one)
+        exp_ba = bytearray(8)
+        mv = memoryview(exp_ba)
+        try:
+            with pytest.raises(BufferError):
+                grow_one(exp_ba, 8)
+        finally:
+            mv.release()
+        assert grow_one(exp_ba, 8) == 16
+
+        drive(pack14_into, [lambda: (bytearray(64), 0, 10)])
+        g_14 = graph_of(pack14_into)
+        assert 'StructPackInto 56B' in g_14 and 'CallC' not in g_14, g_14
+
+        drive(sum_via_nested_wrapper, [(_HoistBufWrap(wrap_ba), 8)])
+        g_w = graph_of(sum_via_nested_wrapper)
+        assert "ArrayBuf 'ba'" in g_w and 'AllocInstance' not in g_w, g_w
+        assert sum_via_nested_wrapper(_HoistBufWrap(wrap_ba), 8) == sum(range(16))
+
+        # Concurrent MT stress: ByteArrayExtendZero + StructUnpackByteArray on shared bytearray.
+        def read_one(ba: bytearray) -> int:
+            return _UNPACK_I32_FROM(ba, 0)[0]
+
+        drive(read_one, [(bytearray(16),)])
+        shared = bytearray(16)
+        errs: list[BaseException] = []
+        bar = threading.Barrier(4)
+        grew = [0, 0]
+
+        def run_grow(slot: int) -> None:
+            try:
+                bar.wait(timeout=10.0)
+                for _ in range(200):
+                    try:
+                        grow_one(shared, 4)
+                        grew[slot] += 4
+                    except BufferError:
+                        pass
+            except BaseException as exc:  # noqa: BLE001
+                errs.append(exc)
+
+        def run_read() -> None:
+            try:
+                bar.wait(timeout=10.0)
+                for _ in range(500):
+                    read_one(shared)
+            except BaseException as exc:  # noqa: BLE001
+                errs.append(exc)
+
+        ts2 = [
+            threading.Thread(target=run_grow, args=(0,)),
+            threading.Thread(target=run_grow, args=(1,)),
+            threading.Thread(target=run_read),
+            threading.Thread(target=run_read),
+        ]
+        for t in ts2:
+            t.start()
+        for t in ts2:
+            t.join(timeout=30.0)
+            assert not t.is_alive()
+        assert not errs, errs
+        assert len(shared) == 16 + grew[0] + grew[1]
