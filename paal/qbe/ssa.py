@@ -509,7 +509,7 @@ def _phiins(ctx: Context, fn: Fn) -> None:
 @dc.class_options(no_gc=True)
 class _Name:
     r: Ref
-    b: Blk = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    b: Blk = dc.field() | dc.field_options(repr_fn='short')
     up: _Name | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 

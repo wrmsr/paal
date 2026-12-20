@@ -96,6 +96,19 @@ def add_slots(
     return newcls
 
 
+_FUNC_TYPE = types.FunctionType
+_SKIP_MEMBER_TYPES: frozenset[type] = frozenset((
+    str,
+    int,
+    bool,
+    tuple,
+    dict,
+    type(None),
+    types.MemberDescriptorType,
+    types.GetSetDescriptorType,
+))
+
+
 def _post_add_slots(
         cls: type,
         cls_dict: dict,
@@ -116,7 +129,19 @@ def _post_add_slots(
     # Fix up any closures which reference __class__. This fixes both zero-arg super() in user methods AND generated
     # frozen __setattr__/__delattr__ (which live in a separate installer closure cell, so we must NOT break on first
     # match).
+    skip_types = _SKIP_MEMBER_TYPES
     for member in newcls.__dict__.values():
+        tp = type(member)
+        if tp is _FUNC_TYPE:
+            if member.__dict__ and '__wrapped__' in member.__dict__:
+                member = inspect.unwrap(member)
+            if type(member) is _FUNC_TYPE and member.__closure__ is not None:
+                dci.update_func_cell_for__class__(member, cls, newcls)
+            continue
+
+        if tp in skip_types or isinstance(member, type):
+            continue
+
         if isinstance(member, (classmethod, staticmethod)):
             member = member.__func__
 
@@ -124,7 +149,7 @@ def _post_add_slots(
         if not isinstance(member, type) and hasattr(member, '__wrapped__'):
             member = inspect.unwrap(member)
 
-        if isinstance(member, types.FunctionType):
+        if isinstance(member, _FUNC_TYPE):
             dci.update_func_cell_for__class__(member, cls, newcls)
         elif isinstance(member, property):
             dci.update_func_cell_for__class__(member.fget, cls, newcls)
@@ -149,12 +174,18 @@ def _post_add_slots(
     # Note `newcls.__annotate__` may hold a closure reference to the discarded `cls.__dict__`, so replace/clear it on
     # `cls` as well as `newcls`.
     if (cs := newcls.__dict__.get(CLASS_SPEC_ATTR)) is not None:
-        new_flds = tuple(
-            dc.replace(fs, annotation=newcls_ann[fs.name]) if fs.name in newcls_ann else fs
-            for fs in cs.fields
-        )
-        new_cs = dc.replace(cs, fields=new_flds)
-        setattr(newcls, CLASS_SPEC_ATTR, new_cs)
+        if newcls_ann:
+            changed = False
+            new_flds_list = []
+            for fs in cs.fields:
+                if (ann := newcls_ann.get(fs.name, dc.MISSING)) is not dc.MISSING and ann is not fs.annotation:
+                    new_flds_list.append(dc.replace(fs, annotation=ann))
+                    changed = True
+                else:
+                    new_flds_list.append(fs)
+            if changed:
+                new_cs = dc.replace(cs, fields=tuple(new_flds_list))
+                setattr(newcls, CLASS_SPEC_ATTR, new_cs)
         if CLASS_SPEC_ATTR in cls.__dict__:
             delattr(cls, CLASS_SPEC_ATTR)
 

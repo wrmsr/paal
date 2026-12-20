@@ -361,9 +361,9 @@ class Exit:
 
 @dc.dataclass(slots=True)
 class BodyArrival:
-    block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    state: State = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    ctx: Inline = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    block: Block = dc.field() | dc.field_options(repr_fn='short')
+    state: State = dc.field() | dc.field_options(repr_fn='short')
+    ctx: Inline = dc.field() | dc.field_options(repr_fn='short')
 
 
 @dc.dataclass(slots=True)
@@ -392,45 +392,45 @@ class BoundParams:
     npos: int
     kw_slots: list[tuple[int, int]]
     varkw_pairs: list[tuple[str, int]]
-    pos_defaults: list[tuple[int, object]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    kw_defaults: list[tuple[int, str, object]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    pos_defaults: list[tuple[int, object]] = dc.field() | dc.field_options(repr_fn='short')
+    kw_defaults: list[tuple[int, str, object]] = dc.field() | dc.field_options(repr_fn='short')
 
 
 @dc.dataclass(slots=True)
 class LifterSnapshot:
     """Snapshot of outer lifter state for clean commit or rollback across a splice attempt."""
 
-    state: State = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    state: State = dc.field() | dc.field_options(repr_fn='short')
     code: types.CodeType
-    profile: Profile = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    inline: Inline | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    at: dict[int, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    ordered: list[DecodedInstr] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    decoded: DecodedCode = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    call_plans: CallPlans = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    big_ints: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    callee_despecialized: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    callee_managed_dict: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    start: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    profile: Profile = dc.field() | dc.field_options(repr_fn='short')
+    inline: Inline | None = dc.field() | dc.field_options(repr_fn='short')
+    at: dict[int, int] = dc.field() | dc.field_options(repr_fn='short')
+    ordered: list[DecodedInstr] = dc.field() | dc.field_options(repr_fn='short')
+    decoded: DecodedCode = dc.field() | dc.field_options(repr_fn='short')
+    call_plans: CallPlans = dc.field() | dc.field_options(repr_fn='short')
+    big_ints: frozenset[int] = dc.field() | dc.field_options(repr_fn='short')
+    callee_despecialized: frozenset[int] = dc.field() | dc.field_options(repr_fn='short')
+    callee_managed_dict: frozenset[int] = dc.field() | dc.field_options(repr_fn='short')
+    start: Block = dc.field() | dc.field_options(repr_fn='short')
     ops_mark: int
     pins_mark: int
     blocks_mark: int
-    taken_mark: set[tuple[int, int]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    taken_mark: set[tuple[int, int]] = dc.field() | dc.field_options(repr_fn='short')
 
 
 @dc.dataclass(slots=True)
 class SplitSnapshot:
     """Snapshot of lifter state for clean rollback across a polymorphic or conjunction split."""
 
-    start: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    base_state: State = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    base_inline: Inline | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    start: Block = dc.field() | dc.field_options(repr_fn='short')
+    base_state: State = dc.field() | dc.field_options(repr_fn='short')
+    base_inline: Inline | None = dc.field() | dc.field_options(repr_fn='short')
     ops_mark: int
     pins_mark: int
     blocks_mark: int
-    saved_null_done: tuple[int, int] | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
-    saved_taken: set[tuple[int, int]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    saved_spliced: set[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    saved_null_done: tuple[int, int] | None = dc.field() | dc.field_options(repr_fn='or_none')
+    saved_taken: set[tuple[int, int]] = dc.field() | dc.field_options(repr_fn='short')
+    saved_spliced: set[int] = dc.field() | dc.field_options(repr_fn='short')
     saved_held_back: int
 
 

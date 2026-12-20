@@ -88,7 +88,7 @@ def _hash_slot_contributor(
     if purpose != 'class_slots':
         return flds
     if ctx[HashPlan].needs_python_cache_slot:
-        return [*flds, field_options(unboxed=False)(make_field(CACHED_HASH_ATTR, int))]
+        return [*flds, make_field(CACHED_HASH_ATTR, int) | field_options(unboxed=False)]
     return flds
 
 

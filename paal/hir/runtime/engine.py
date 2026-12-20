@@ -148,12 +148,12 @@ class HirError(ta.NamedTuple):
 class _CompilePrep:
     """Prepared compile inputs built before entering the scratch thread."""
 
-    store: ProfileStore = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    miss_store: ProfileStore | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    base_made: Inputs = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    store: ProfileStore = dc.field() | dc.field_options(repr_fn='short')
+    miss_store: ProfileStore | None = dc.field() | dc.field_options(repr_fn='short')
+    base_made: Inputs = dc.field() | dc.field_options(repr_fn='short')
     hinted: bool
-    hints_snap: ta.Mapping[int, ta.Any] | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    pre_snaps: dict[int, bytes] | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    hints_snap: ta.Mapping[int, ta.Any] | None = dc.field() | dc.field_options(repr_fn='short')
+    pre_snaps: dict[int, bytes] | None = dc.field() | dc.field_options(repr_fn='short')
     began: float
 
 
@@ -467,7 +467,7 @@ class HirEngine:
             dicts: tuple[dict, dict] | None,
             prev: ta.Mapping[str, ta.Any] | None,
             plan: Plan,
-    ) -> _CompilePrep:
+    ) -> _CompilePrep | None:
         tier = plan.tier
         # the code object's profile: made with its first compile, kept with every one after
         store = prev.get('profile') if prev is not None else None
@@ -520,11 +520,19 @@ class HirEngine:
                     if raw is not None:
                         pre_snaps[(off << 2) | kind_bit] = raw
 
+        def _stopping() -> bool:
+            return runtime.is_stopping
+
+        if _stopping():
+            return None
         warm_compiler(
             direct_entries=self.direct_entries and tier.speculates,
             run_scratch=runtime.run_scratch,
             run_clean=runtime.run_clean,
+            check_stop=_stopping,
         )
+        if _stopping():
+            return None
         runtime.run_clean(lambda: warm_code_attrs(code))
 
         return _CompilePrep(
@@ -634,6 +642,8 @@ class HirEngine:
     ) -> None:
         tier = plan.tier
         prep = self._prepare_compile(runtime, code, dicts, prev, plan)
+        if prep is None:
+            return
         eff_dicts = dicts if tier.speculates else None
 
         status, payload = runtime.run_scratch(

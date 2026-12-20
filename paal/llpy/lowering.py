@@ -55,17 +55,17 @@ from .types import MType
 class _LoopCtx:
     hdr_label: str
     exit_label: str
-    cont_edges: list[tuple[str, dict[str, Val]]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    break_edges: list[tuple[str, dict[str, Val]]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    cont_edges: list[tuple[str, dict[str, Val]]] = dc.field() | dc.field_options(repr_fn='short')
+    break_edges: list[tuple[str, dict[str, Val]]] = dc.field() | dc.field_options(repr_fn='short')
 
 
 @dc.dataclass(slots=True)
 class _FnCtx:
     ret_mt: MType
     inline_exit: str | None
-    inline_returns: list[tuple[str, Val | None]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    ns: dict[str, ta.Any] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    declared: dict[str, MType] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    inline_returns: list[tuple[str, Val | None]] = dc.field() | dc.field_options(repr_fn='short')
+    ns: dict[str, ta.Any] = dc.field() | dc.field_options(repr_fn='short')
+    declared: dict[str, MType] = dc.field() | dc.field_options(repr_fn='short')
 
 
 ##

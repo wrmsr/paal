@@ -175,10 +175,22 @@ def dump_packages_inproc(
     if debug:
         proc_opts.append(Verbosity(debug=True))
 
+    preloaded_modules = frozenset(sys.modules)
+    pkg_modules: dict[str, list[str]] = {}
+    for pkg in pkgs:
+        exclude = {n for n in all_configured_pkg_names if n != pkg.pkg_name}
+        mod_names = discover_package_modules(pkg.pkg_dir, pkg.pkg_name, exclude_subpkgs=exclude)
+        already = [m for m in mod_names if m in preloaded_modules]
+        if already:
+            raise RuntimeError(
+                f'Dataclass codegen target {pkg.pkg_name!r} has modules already imported before '
+                f'codegen capture started: {already!r}.',
+            )
+        pkg_modules[pkg.pkg_name] = mod_names
+
     with processing_options_context(*proc_opts):
         for pkg in pkgs:
-            exclude = {n for n in all_configured_pkg_names if n != pkg.pkg_name}
-            mod_names = discover_package_modules(pkg.pkg_dir, pkg.pkg_name, exclude_subpkgs=exclude)
+            mod_names = pkg_modules[pkg.pkg_name]
 
             # Import the package root first so `init_package` registers runtime config.
             for mod_name in mod_names:

@@ -64,9 +64,9 @@ class Linker(Abstract):
 @dc.dataclass(frozen=True, slots=True)
 @dc.class_options(no_gc=True)
 class LinkedImage:
-    data: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    data: bytes = dc.field() | dc.field_options(repr_fn='short')
     base: int
-    symbols: ta.Mapping[str, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    symbols: ta.Mapping[str, int] = dc.field() | dc.field_options(repr_fn='short')
 
     def address_of(self, name: str) -> int:
         try:

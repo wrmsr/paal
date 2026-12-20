@@ -81,14 +81,14 @@ _OBJ = object_layout()
 class ActiveCallee:
     """A lazily materialized spliced callee frame chain active across a single call-out instruction."""
 
-    state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    state: FrameState = dc.field() | dc.field_options(repr_fn='short')
     # outermost (depth 1) to innermost
-    chain: list[CalleeFrame] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    chain: list[CalleeFrame] = dc.field() | dc.field_options(repr_fn='short')
     ck_frame: MirValue
     ck_lp: MirValue
     ck_nlp: int
     # boxed machine numbers placed in caller's stack below base
-    made: list[MirValue] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    made: list[MirValue] = dc.field() | dc.field_options(repr_fn='short')
     callee_temps: list[MirValue] = (
         dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     )  # temps kept alive for borrowed callee frame slots

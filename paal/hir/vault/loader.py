@@ -93,8 +93,8 @@ class LoadedCode:
     """Result of successfully materializing a `CachedArtifact` in Process 2."""
 
     mem: _rt.CodeMemory
-    metadata: dict[str, ta.Any] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    artifact: CachedArtifact = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    metadata: dict[str, ta.Any] = dc.field() | dc.field_options(repr_fn='short')
+    artifact: CachedArtifact = dc.field() | dc.field_options(repr_fn='short')
 
 
 class LiveHelpersCache:
@@ -395,14 +395,14 @@ def _alloc_runtime_parts(
 class _MaterializedPart:
     """Materialized runtime structures and patch table for one secondary entry (frameless or unboxed)."""
 
-    site_words: SiteWords | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    body_cells: GlobalCacheCells | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    deps: DepSet | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    deopt_rw: _rt.RawWords | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    pt_buf: bytearray = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    site_words: SiteWords | None = dc.field() | dc.field_options(repr_fn='short')
+    body_cells: GlobalCacheCells | None = dc.field() | dc.field_options(repr_fn='short')
+    deps: DepSet | None = dc.field() | dc.field_options(repr_fn='short')
+    deopt_rw: _rt.RawWords | None = dc.field() | dc.field_options(repr_fn='short')
+    pt_buf: bytearray = dc.field() | dc.field_options(repr_fn='short')
     offset: int
     end_offset: int
-    keepalive: tuple[object, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    keepalive: tuple[object, ...] = dc.field() | dc.field_options(repr_fn='short')
 
 
 def _validate_artifact_header(

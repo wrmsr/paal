@@ -32,3 +32,11 @@ Where things are:
   the engine that takes a function from tier to tier (`engine`).
 - `testing`, `tests`: `testing.check` holds a function to the interpreter on every way out, in every tier.
 """
+from ..utils import dataclasses as _dc
+
+
+_dc.init_package(
+    globals(),
+    codegen=True,
+    codegen_inproc=True,
+)

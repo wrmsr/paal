@@ -30,7 +30,7 @@ class EscapingCall:
 
 @dc.dataclass(slots=True)
 class Properties:
-    escaping_calls: dict[SimpleStmt, EscapingCall] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    escaping_calls: dict[SimpleStmt, EscapingCall] = dc.field() | dc.field_options(repr_fn='short')
     escapes: bool
     error_with_pop: bool
     error_without_pop: bool
@@ -205,9 +205,9 @@ class Uop:
     annotations: list[str]
     stack: StackEffect
     caches: list[CacheEntry]
-    local_stores: list[lexer.Token] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    body: BlockStmt = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    properties: Properties = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    local_stores: list[lexer.Token] = dc.field() | dc.field_options(repr_fn='short')
+    body: BlockStmt = dc.field() | dc.field_options(repr_fn='short')
+    properties: Properties = dc.field() | dc.field_options(repr_fn='short')
     _size: int = -1
     implicitly_created: bool = False
     replicated: range = dc.field(default_factory=lambda: range(0))
@@ -278,8 +278,8 @@ CodeSection = Uop | Label
 class Instruction:
     where: lexer.Token
     name: str
-    parts: list[Part] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    _properties: Properties | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    parts: list[Part] = dc.field() | dc.field_options(repr_fn='short')
+    _properties: Properties | None = dc.field() | dc.field_options(repr_fn='short')
     is_target: bool = False
     family: Family | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     opcode: int = -1
@@ -315,7 +315,7 @@ class Instruction:
 class PseudoInstruction:
     name: str
     stack: StackEffect
-    targets: list[Instruction] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    targets: list[Instruction] = dc.field() | dc.field_options(repr_fn='short')
     as_sequence: bool
     flags: list[str]
     opcode: int = -1
@@ -332,7 +332,7 @@ class PseudoInstruction:
 class Family:
     name: str
     size: str
-    members: list[Instruction] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    members: list[Instruction] = dc.field() | dc.field_options(repr_fn='short')
 
     def dump(self, indent: str) -> None:
         print(indent, self.name, '= ', ', '.join([m.name for m in self.members]))
@@ -340,12 +340,12 @@ class Family:
 
 @dc.dataclass(slots=True)
 class Analysis:
-    instructions: dict[str, Instruction] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    uops: dict[str, Uop] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    families: dict[str, Family] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    pseudos: dict[str, PseudoInstruction] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    labels: dict[str, Label] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    opmap: dict[str, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    instructions: dict[str, Instruction] = dc.field() | dc.field_options(repr_fn='short')
+    uops: dict[str, Uop] = dc.field() | dc.field_options(repr_fn='short')
+    families: dict[str, Family] = dc.field() | dc.field_options(repr_fn='short')
+    pseudos: dict[str, PseudoInstruction] = dc.field() | dc.field_options(repr_fn='short')
+    labels: dict[str, Label] = dc.field() | dc.field_options(repr_fn='short')
+    opmap: dict[str, int] = dc.field() | dc.field_options(repr_fn='short')
     have_arg: int
     min_instrumented: int
 

@@ -1,4 +1,4 @@
-from .utils import dataclasses as dc
+import dataclasses as dc
 
 
 ##

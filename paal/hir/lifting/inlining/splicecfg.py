@@ -74,12 +74,12 @@ if ta.TYPE_CHECKING:
 
 @dc.dataclass(frozen=True, slots=True)
 class _BranchCond:
-    cond: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    cond: Value = dc.field() | dc.field_options(repr_fn='short')
     ways: tuple[str, str]
-    given_up: Value | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    close_on_hot: Value | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    cold_way: int | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
-    pre_state: FrameState | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    given_up: Value | None = dc.field() | dc.field_options(repr_fn='short')
+    close_on_hot: Value | None = dc.field() | dc.field_options(repr_fn='short')
+    cold_way: int | None = dc.field() | dc.field_options(repr_fn='or_none')
+    pre_state: FrameState | None = dc.field() | dc.field_options(repr_fn='short')
 
 
 def resumes_at(lf: LiftContext, block: Block) -> bool:

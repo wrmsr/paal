@@ -14,18 +14,12 @@ benchmarks: benchmarks like `pickle_pure_python` block `_pickle` before importin
 JIT extension is only imported lazily once the benchmark calls `InProcessManager.create_bench()`.
 """
 import atexit
-import importlib
-import json
 import os
-import time
-import typing as ta
 
 
-def _warmup_external_task(
-        task_func: ta.Callable[[ta.Any, int], ta.Any],
-        dummy_task: ta.Any,
-        warmup_s: float,
-) -> None:
+def _warmup_external_task(task_func, dummy_task, warmup_s):
+    import time  # noqa: PLC0415
+
     if warmup_s <= 0.0:
         return
     started = time.monotonic()
@@ -61,6 +55,9 @@ def _warmup_external_task(
 
 
 def _activate_cinderx_inprocess() -> None:
+    import importlib  # noqa: PLC0415
+    import json  # noqa: PLC0415
+
     os.environ.pop('PAAL_PYPERF_ENGINE', None)
     os.environ.pop('PAAL_PYPERF_MODE', None)
     warmup_s = float(os.environ.pop('PAAL_PYPERF_EXT_WARMUP', '2.0'))
@@ -70,9 +67,9 @@ def _activate_cinderx_inprocess() -> None:
     worker_mod = importlib.import_module('pyperf._worker')
     inproc_cls = inproc_mod.InProcessManager
     orig_create_bench = inproc_cls.create_bench
-    state: dict[str, ta.Any] = {'installed': False}
+    state = {'installed': False}
 
-    def _dump_cinderx_facts(cj: ta.Any) -> None:
+    def _dump_cinderx_facts(cj):
         if not facts_out:
             return
         try:
@@ -88,7 +85,7 @@ def _activate_cinderx_inprocess() -> None:
         except Exception:  # noqa: BLE001
             return
 
-    def patched_cinderx_create_bench(self: ta.Any) -> ta.Any:
+    def patched_cinderx_create_bench(self):
         cj = importlib.import_module('cinderx.jit')
         if not state['installed']:
             cj.auto()
@@ -109,16 +106,46 @@ def _activate_cinderx_inprocess() -> None:
     inproc_cls.create_bench = patched_cinderx_create_bench
 
 
+def _activate_paal_command_child(engine: str) -> None:
+    import paal  # noqa: PLC0415
+
+    threshold = int(os.environ.get('PAAL_PYPERF_THRESHOLD', '2'))
+    compile_workers = int(os.environ.get('PAAL_PYPERF_WORKERS', '0'))
+    if engine == 'rote':
+        paal.install(engine='rote', threshold=threshold, compile_workers=compile_workers)
+    elif engine == 'hir hookless':
+        paal.install(
+            engine='hir',
+            hookless=True,
+            direct_entries=True,
+            threshold=threshold,
+            compile_workers=compile_workers,
+        )
+    elif engine == 'hir direct':
+        paal.install(
+            engine='hir',
+            hookless=False,
+            direct_entries=True,
+            threshold=threshold,
+            compile_workers=compile_workers,
+        )
+    else:
+        raise ValueError(f'unknown engine: {engine!r}')
+    atexit.register(paal.shutdown)
+
+
 def _activate() -> None:
     engine = os.environ.get('PAAL_PYPERF_ENGINE', '')
     if not engine or engine == 'ceval':
         return
     mode = os.environ.get('PAAL_PYPERF_MODE', 'inprocess')
     if mode == 'command_child':
-        importlib.import_module('paal.tools.bench.bench_pyperf').activate_command_child()
+        _activate_paal_command_child(engine)
         return
 
     if mode == 'cinderx_command_child':
+        import importlib  # noqa: PLC0415
+
         cj = importlib.import_module('cinderx.jit')
         cj.auto()
         return
@@ -128,6 +155,8 @@ def _activate() -> None:
         return
 
     if mode == 'external_inprocess':
+        import importlib  # noqa: PLC0415
+
         os.environ.pop('PAAL_PYPERF_ENGINE', None)
         os.environ.pop('PAAL_PYPERF_MODE', None)
         warmup_s = float(os.environ.pop('PAAL_PYPERF_EXT_WARMUP', '0.0'))
@@ -137,7 +166,7 @@ def _activate() -> None:
         inproc_cls = inproc_mod.InProcessManager
         orig_create_bench = inproc_cls.create_bench
 
-        def patched_external_create_bench(self: ta.Any) -> ta.Any:
+        def patched_external_create_bench(self):
             task_name = str(getattr(self, '_task_name'))
             orig_task_func = getattr(self, '_task_func')
             func_meta = getattr(self, '_func_metadata')
@@ -147,6 +176,8 @@ def _activate() -> None:
 
         inproc_cls.create_bench = patched_external_create_bench
         return
+
+    import importlib  # noqa: PLC0415
 
     # Save config before clearing env vars so benchmark child processes (e.g. multiprocessing.Pool) stay unaffected.
     cfg = {
@@ -162,7 +193,7 @@ def _activate() -> None:
     inproc_cls = inproc_mod.InProcessManager
     orig_create_bench = inproc_cls.create_bench
 
-    def patched_create_bench(self: ta.Any) -> ta.Any:
+    def patched_create_bench(self):
         bp = importlib.import_module('paal.tools.bench.bench_pyperf')
         return bp.run_inprocess_bench(self, orig_create_bench, cfg)
 

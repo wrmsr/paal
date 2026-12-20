@@ -170,9 +170,9 @@ def _oparg(expr: OpargExpr, oparg: int) -> int:
 class _At:
     """One instruction being run on the frame: where its operands are, and how it fails."""
 
-    e: Emitter = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    e: Emitter = dc.field() | dc.field_options(repr_fn='short')
+    instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
+    state: FrameState = dc.field() | dc.field_options(repr_fn='short')
     depth: int  # the operand stack's depth as the instruction finds it
 
     def slot(self, depth: int) -> MirValue:

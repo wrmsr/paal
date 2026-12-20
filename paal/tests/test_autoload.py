@@ -98,7 +98,7 @@ def test_autoload_start_file_default_and_configured(tmp_path: pathlib.Path) -> N
         '        s += i\n'
         '    return s\n'
         'tot = sum(hot(30) for _ in range(25))\n'
-        'eng = _RUNTIME._engine.name if _RUNTIME._engine is not None else None\n'
+        'eng = _RUNTIME.engine_name\n'
         'print(json.dumps({"installed": paal.is_installed(), "mode": rt.entry_mode(), "engine": eng, "tot": tot}))\n'
     )
 

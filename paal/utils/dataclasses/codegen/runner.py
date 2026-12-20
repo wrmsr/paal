@@ -14,6 +14,7 @@ import sys
 import typing as ta
 
 from ..generation.keys import implementation_key
+from ..processing.driving import ensure_concerns_loaded
 from .discovery import DiscoveredPackage
 from .discovery import find_configured_packages
 from .dumping import DumperOutput
@@ -71,16 +72,18 @@ def run_codegen(
 
     outputs: dict[str, DumperOutput] = {}
 
-    impl_key = implementation_key()
-    for pkg in disabled_pkgs:
-        outputs[pkg.pkg_name] = DumperOutput(
-            pkg_name=pkg.pkg_name,
-            init_file_path=pkg.init_file,
-            processed_modules=(),
-            import_errors={},
-            dumped=(),
-            implementation_key=impl_key,
-        )
+    if disabled_pkgs:
+        ensure_concerns_loaded()
+        impl_key = implementation_key()
+        for pkg in disabled_pkgs:
+            outputs[pkg.pkg_name] = DumperOutput(
+                pkg_name=pkg.pkg_name,
+                init_file_path=pkg.init_file,
+                processed_modules=(),
+                import_errors={},
+                dumped=(),
+                implementation_key=impl_key,
+            )
 
     if inproc_pkgs:
         for pkg in inproc_pkgs:

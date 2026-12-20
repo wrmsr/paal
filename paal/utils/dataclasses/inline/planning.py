@@ -57,7 +57,7 @@ def _cls_key(parts: ta.Sequence[str]) -> str:
 
 
 def _make_present_field(slot_name: str) -> dc.Field:
-    return field_options(unboxed='bool')(make_field(slot_name, bool))
+    return make_field(slot_name, bool) | field_options(unboxed='bool')
 
 
 @dc.dataclass(frozen=True, kw_only=True)
@@ -362,7 +362,7 @@ def _build_inline_plan(
                 else:
                     src_attr = inline_slot_name((*path[1:], tf.name))
                 eff_ub = _effective_leaf_unboxed(tcls, tf)
-                backing_fld = field_options(unboxed=eff_ub)(make_field(slot_name, tf.type))
+                backing_fld = make_field(slot_name, tf.type) | field_options(unboxed=eff_ub)
                 zero_expr = _ZERO_EXPR_BY_UNBOXED[eff_ub] if isinstance(eff_ub, str) else 'None'
                 leaf_slots.append(InlineLeafSlot(
                     slot_name=slot_name,
@@ -467,6 +467,15 @@ def plan_inline_fields(
         if base_plans:
             for name, bp in base_plans.items():
                 inherited[name] = dc.replace(bp, own=False)
+
+    has_own_inline = False
+    for f in instance_fields:
+        if f.metadata and get_field_options(f).inline:
+            has_own_inline = True
+            break
+
+    if not inherited and not has_own_inline:
+        return {}
 
     plans: dict[str, InlineFieldPlan] = dict(inherited)
     taken_slots: set[str] = set(get_inherited_slots(cls))

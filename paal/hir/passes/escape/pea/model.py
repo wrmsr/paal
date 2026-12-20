@@ -88,7 +88,7 @@ class FieldSlot:
     `meta`: descriptor-specific metadata (e.g. `(attr, slot_flag)` for `AllocDesc` fields or `attr` for members).
     """
 
-    val: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    val: Value = dc.field() | dc.field_options(repr_fn='short')
     vid: VId | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     owned: bool = False
     needs_dup: bool = False
@@ -113,8 +113,8 @@ class ObjectDesc:
     """Abstract descriptor for one virtualizable allocation kind."""
 
     cls: type
-    alloc_op: Op = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    alloc_block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    alloc_op: Op = dc.field() | dc.field_options(repr_fn='short')
+    alloc_block: Block = dc.field() | dc.field_options(repr_fn='short')
 
     @property
     def version(self) -> int:
@@ -133,7 +133,7 @@ class AllocDesc(ObjectDesc):
     """Descriptor for `AllocInstance(cls, version)` (no arena arg, no `__del__`, no `__weakref__`)."""
 
     type_version: int
-    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
 
     @property
     def version(self) -> int:
@@ -147,14 +147,14 @@ class AllocDesc(ObjectDesc):
 class RecordDesc(ObjectDesc):
     """Descriptor for pure `CallRecord(ctor=RecordCtor(kind='dataclass'))`."""
 
-    ctor: RecordCtor = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    cls_val: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    null_val: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    init_fn: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    ctor: RecordCtor = dc.field() | dc.field_options(repr_fn='short')
+    cls_val: Value = dc.field() | dc.field_options(repr_fn='short')
+    null_val: Value = dc.field() | dc.field_options(repr_fn='short')
+    init_fn: ta.Any = dc.field() | dc.field_options(repr_fn='short')
     init_ver: int
-    cell_obj: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    cell_want: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    offset_to_idx: ta.Mapping[int, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    cell_obj: ta.Any = dc.field() | dc.field_options(repr_fn='short')
+    cell_want: ta.Any = dc.field() | dc.field_options(repr_fn='short')
+    offset_to_idx: ta.Mapping[int, int] = dc.field() | dc.field_options(repr_fn='short')
     nfields: int
 
     @property
@@ -377,9 +377,9 @@ class ObjState:
     """
 
     vid: VId
-    desc: ObjectDesc = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    desc: ObjectDesc = dc.field() | dc.field_options(repr_fn='short')
     kind: ta.Literal['virtual', 'half_virtual', 'escaped']
-    fields: dict[FieldKey, FieldSlot] | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    fields: dict[FieldKey, FieldSlot] | None = dc.field() | dc.field_options(repr_fn='short')
     mat_val: Value | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     # For `half_virtual`: blocks/edges where `vid` is still virtual vs already materialized
     # (used if a later op writes or escapes a `half_virtual` object).
@@ -422,10 +422,10 @@ class NullableEntry:
     `is_none` is a `Rep.BOOL` SSA value (`True` when `None`, `False` when `Virtual(vid)`).
     """
 
-    is_none: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    is_none: Value = dc.field() | dc.field_options(repr_fn='short')
     vid: VId
-    none_val: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    merge_block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    none_val: Value = dc.field() | dc.field_options(repr_fn='short')
+    merge_block: Block = dc.field() | dc.field_options(repr_fn='short')
 
 
 @dc.dataclass(slots=True)

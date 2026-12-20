@@ -2,13 +2,13 @@ import atexit
 import sys
 import threading
 import time
-import traceback
 import types
 import typing as ta
 import weakref
+lazy import traceback
 
 from . import _rt
-from .bytecode.decoding import is_instrumented
+from .bytecode.monitoring import is_instrumented
 from .clean import CleanRunner
 from .clean import ScratchRunner
 from .clean import block_async_signals
@@ -18,16 +18,16 @@ from .clean import is_scratch_thread
 from .clean import restore_signal_mask
 from .clean import take_scratch_deferred
 from .codedicts import CodeDictStore
-from .compiler import CompileFailure
-from .compiler import format_instructions
-from .config import DebugConfig
 from .engines import DEFAULT_ENGINE
 from .engines import Engine
 from .engines import EngineRegistry
 from .hookless import HooklessSession
-from .marks import marks_of
-from .mir.textstage import WorkerTextStage
-from .mir.textstage import set_text_stage
+lazy from .compiler import CompileFailure
+lazy from .compiler import format_instructions
+lazy from .config import DebugConfig
+lazy from .marks import marks_of
+lazy from .mir.textstage import WorkerTextStage
+lazy from .mir.textstage import set_text_stage
 
 
 R = ta.TypeVar('R')
@@ -273,9 +273,10 @@ class JitRuntime:
     def __init__(self, *, engine: Engine | None = None) -> None:
         super().__init__()
 
-        # The engine every compile request goes to (paal.engines). None resolves lazily to DEFAULT_ENGINE on first
-        # request so that installing another engine never imports the default engine.
+        # The engine every compile request goes to (paal.engines). None resolves lazily to `_engine_name` (or
+        # DEFAULT_ENGINE) on first request so installing a builtin engine never imports its compiler stack upfront.
         self._engine: Engine | None = engine
+        self._engine_name: str | None = engine.name if engine is not None else None
 
         self.code_dicts: CodeDictStore = CodeDictStore()
         self.hookless_session: HooklessSession = HooklessSession()
@@ -309,21 +310,28 @@ class JitRuntime:
         self._workers: int = 0  # compile threads with a text-stage worker subprocess each (install(compile_workers=))
         self._self_accel: bool = False  # live self-acceleration of compiler code on scratch threads
         self._reclaim_code: bool = False  # opt-in background Stage 2/3 code-memory reaping & cache sweep
-        self._debug: DebugConfig = DebugConfig()
+        self._debug: DebugConfig | None = None
         self._trace_listeners: tuple[TraceListener, ...] = ()
         self._atexit_registered: bool = False
 
     @property
+    def engine_name(self) -> str | None:
+        eng = self._engine
+        if eng is not None:
+            return eng.name
+        return self._engine_name
+
+    @property
     def debug(self) -> DebugConfig:
-        return self._debug
+        return self._debug if self._debug is not None else DebugConfig()
 
     @property
     def sync(self) -> bool:
-        return self._debug.sync
+        return self._debug.sync if self._debug is not None else False
 
     @property
     def raise_on_error(self) -> bool:
-        return self._debug.raise_on_error
+        return self._debug.raise_on_error if self._debug is not None else False
 
     @property
     def self_accel(self) -> bool:
@@ -631,8 +639,8 @@ class JitRuntime:
             _WORKER_TLS.scratch = None
             _WORKER_TLS.stage = None
             runner.retire()
-            set_text_stage(None)
             if stage is not None:
+                set_text_stage(None)
                 stage.close()
             _rt.arena_reclaim()
             _rt.set_thread_disabled(False)
@@ -656,9 +664,10 @@ class JitRuntime:
         else:
             _do()
 
-    def configure(self, *, engine: Engine | None = None) -> None:
+    def configure(self, *, engine: Engine | None = None, engine_name: str | None = None) -> None:
         with self._lock:
             self._engine = engine
+            self._engine_name = engine.name if engine is not None else engine_name
 
     def add_trace_listener(self, listener: TraceListener) -> None:
         with self._lock:
@@ -721,14 +730,15 @@ class JitRuntime:
             self._notify_trace('failed', code, failure)
 
     def compiles_under_monitoring(self, code: types.CodeType) -> bool:
+        dbg = self._debug
         return (
-            self._debug.compile_under_monitoring or
-            self._debug.run_under_monitoring or
+            (dbg is not None and (dbg.compile_under_monitoring or dbg.run_under_monitoring)) or
             _runs_under_monitoring(code)
         )
 
     def runs_under_monitoring(self, code: types.CodeType) -> bool:
-        return self._debug.run_under_monitoring or _runs_under_monitoring(code)
+        dbg = self._debug
+        return (dbg is not None and dbg.run_under_monitoring) or _runs_under_monitoring(code)
 
     def engine_compiled_nothing(self) -> None:
         """The request an engine is serving turned out to need no compile: it is not counted as one (`compiles`)."""
@@ -766,7 +776,7 @@ class JitRuntime:
                     self._record_internal_failure(code)
                 except Exception:  # noqa: BLE001, S110
                     pass
-                if self._debug.raise_on_error:
+                if self.raise_on_error:
                     raise
             finally:
                 if is_tier_up:
@@ -781,15 +791,17 @@ class JitRuntime:
         self.flush_swaps()
 
     def _compile_one(self, code: types.CodeType, dicts: tuple[dict, dict] | None = None) -> None:
-        if not self.compiles_under_monitoring(code) and is_instrumented(code):
+        if self.is_stopping:
+            return
+        if is_instrumented(code) and not self.run_clean(lambda: self.compiles_under_monitoring(code)):
             ready = _rt.get_code_state(code)['state'] == 'READY'
             self.engine_failed(
                 code,
-                CompileFailure(
+                self.run_clean(lambda: CompileFailure(
                     reason='instrumented',
                     detail='tracing/profiling/monitoring is active; refusing',
                     instructions=(),
-                ),
+                )),
                 keep_code=ready,
             )
             return
@@ -799,7 +811,14 @@ class JitRuntime:
         eng = self._engine
         if eng is not None:
             return eng
-        loaded = self.run_clean(lambda: self.engines.get(DEFAULT_ENGINE))
+        name = self._engine_name or DEFAULT_ENGINE
+
+        def _load_clean() -> Engine:
+            # Resolve runtime's lazy compiler-side bindings on the clean heap so scratch threads never import them.
+            _ = (marks_of, CompileFailure, format_instructions)
+            return self.engines.get(name)
+
+        loaded = self.run_clean(_load_clean)
         with self._lock:
             if self._engine is None:
                 self._engine = loaded
@@ -857,8 +876,7 @@ class JitRuntime:
             debug: DebugConfig | None = None,
     ) -> None:
         with self._lock:
-            dbg = debug if debug is not None else DebugConfig()
-            self._debug = dbg
+            self._debug = debug
 
             if not self._atexit_registered:
                 # Stop compile threads and uninstall hooks/sync callbacks before CPython 3.15t's _Py_Finalize tears
@@ -866,7 +884,7 @@ class JitRuntime:
                 self._atexit_registered = True
                 atexit.register(self._shutdown_at_exit)
 
-            if dbg.sync:
+            if debug is not None and debug.sync:
                 self._stop_event = threading.Event()
                 self._workers = 0
                 self._self_accel = False
@@ -952,7 +970,7 @@ class JitRuntime:
             self._self_accel = False
             reclaim_on_shutdown = self._reclaim_code
             self._reclaim_code = False
-            self._debug = DebugConfig()
+            self._debug = None
         if clean_runner is not None:
             clean_runner.stop()
         if reclaim_on_shutdown:
@@ -997,8 +1015,8 @@ def get_runtime_compiled_metadata(code: types.CodeType) -> ta.Mapping[str, ta.An
     return _RUNTIME.get_compiled_metadata(code)
 
 
-def configure_runtime(*, engine: Engine | None = None) -> None:
-    _RUNTIME.configure(engine=engine)
+def configure_runtime(*, engine: Engine | None = None, engine_name: str | None = None) -> None:
+    _RUNTIME.configure(engine=engine, engine_name=engine_name)
 
 
 def configure_runtime_reclaim(enabled: bool) -> None:

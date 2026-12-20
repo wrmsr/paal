@@ -1,4 +1,5 @@
-import platform as _platform
+# ruff: noqa: I001
+# flake8: noqa: E402
 import sys as _sys
 import sysconfig as _sysconfig
 
@@ -10,8 +11,8 @@ if _sys.version_info[:3] != __python_version__:
         f'{__name__} requires exactly Python version {__python_version__}, got version {_sys.version_info[:3]}',
     )
 
-if _platform.python_implementation() != 'CPython':
-    raise ImportError(f'{__name__} requires CPython, got {_platform.python_implementation()}')
+if _sys.implementation.name != 'cpython':
+    raise ImportError(f'{__name__} requires CPython, got {_sys.implementation.name}')
 
 if _sysconfig.get_config_var('Py_GIL_DISABLED') != 1:
     raise ImportError(f'{__name__} requires the freethreaded build of CPython')
@@ -39,22 +40,22 @@ from .api import (
     uninstall,
 )
 
-from .codeinfo import (
+lazy from .codeinfo import (
     CodeInfo,
 )
 
-from .compiler import (
+lazy from .compiler import (
     CompileFailure,
 )
 
-from .config import (
+lazy from .config import (
     CodeReclaimConfig,
     Config,
     DebugConfig,
     InstallConfig,
 )
 
-from .marks import (
+lazy from .marks import (
     CompileMarks,
     compile_under_instrumentation,
 )

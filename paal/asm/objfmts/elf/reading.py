@@ -73,7 +73,7 @@ class ReadSection:
     name: str
     sh_type: int
     flags: int
-    data: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    data: bytes = dc.field() | dc.field_options(repr_fn='short')
     addralign: int
 
 

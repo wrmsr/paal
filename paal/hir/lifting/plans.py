@@ -599,9 +599,9 @@ class SitePlans:
     word, and the entry checks that the frame runs with that pair). `keepalive`: what the plans name by address.
     """
 
-    calls: CallPlans = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    watch_dicts: tuple[int, int] | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
-    keepalive: ta.Sequence[object] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    calls: CallPlans = dc.field() | dc.field_options(repr_fn='short')
+    watch_dicts: tuple[int, int] | None = dc.field() | dc.field_options(repr_fn='or_none')
+    keepalive: ta.Sequence[object] = dc.field() | dc.field_options(repr_fn='short')
 
     def adopt_clean(self) -> SitePlans:
         cp = self.calls

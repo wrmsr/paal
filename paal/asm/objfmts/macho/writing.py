@@ -77,7 +77,7 @@ class _Sec:
     addr: int
     size: int
     align_log2: int
-    data: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)  # empty for zerofill
+    data: bytes = dc.field() | dc.field_options(repr_fn='short')  # empty for zerofill
     relocs: list[RelocationInfo] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     reloff: int = 0
 

@@ -129,25 +129,25 @@ class _StormFinding:
 class _ReviewState:
     """Mutable working snapshot carried through one `StormReviewer.review` decision."""
 
-    prev: ta.Mapping[str, ta.Any] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    prev: ta.Mapping[str, ta.Any] = dc.field() | dc.field_options(repr_fn='short')
     tier: Tier
-    state: ta.Mapping[str, ta.Any] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    before: ta.Mapping[int, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    store: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    state: ta.Mapping[str, ta.Any] = dc.field() | dc.field_options(repr_fn='short')
+    before: ta.Mapping[int, int] = dc.field() | dc.field_options(repr_fn='short')
+    store: ta.Any = dc.field() | dc.field_options(repr_fn='short')
     delta_deopts: int
     delta_calls: int
     observed: bool
-    reprofiling: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    despecialize: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    big_ints: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    int_binary_sites: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    managed_dict: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    inline_attr_sites: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    reprofiling: frozenset[int] = dc.field() | dc.field_options(repr_fn='short')
+    despecialize: frozenset[int] = dc.field() | dc.field_options(repr_fn='short')
+    big_ints: frozenset[int] = dc.field() | dc.field_options(repr_fn='short')
+    int_binary_sites: frozenset[int] = dc.field() | dc.field_options(repr_fn='short')
+    managed_dict: frozenset[int] = dc.field() | dc.field_options(repr_fn='short')
+    inline_attr_sites: frozenset[int] = dc.field() | dc.field_options(repr_fn='short')
     storms: int
     retiers: int
     reprofiles: int
     instant_reprofiles: int
-    quiet: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    quiet: frozenset[int] = dc.field() | dc.field_options(repr_fn='short')
     use_deps: bool
     dep_invalidations: int
     reprofile_done: bool = False

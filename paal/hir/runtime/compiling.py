@@ -146,18 +146,18 @@ KIND = OPTIMIZING.kind  # what the optimizing tier's code is, in its metadata
 class Generated:
     """A code object's machine code for a target, and what it was made from."""
 
-    machine: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    graph: Graph = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    text: str = dc.field(metadata=dc.field_options(repr_fn='short').metadata)  # the graph as lowered, printed
+    machine: bytes = dc.field() | dc.field_options(repr_fn='short')
+    graph: Graph = dc.field() | dc.field_options(repr_fn='short')
+    text: str = dc.field() | dc.field_options(repr_fn='short')  # the graph as lowered, printed
     typed: int  # its instructions that are not bytecode instructions as they are
     generic: int  # ... and those that are
     leaves: int  # its typed instructions that can leave to the interpreter
     sides: int  # ... and those with a path of their own for what may run Python
     # the cells its guards on globals read - its own and those of the bodies spliced into it: kept for as long as
     # the code
-    body_cells: GlobalCacheCells | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    body_cells: GlobalCacheCells | None = dc.field() | dc.field_options(repr_fn='short')
     # ... and the words its sites' caches are (lowering.sitewords)
-    site_words: SiteWords = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    site_words: SiteWords = dc.field() | dc.field_options(repr_fn='short')
     # ... and the watcher-driven dependency block (lowering.deps), when any guard was watcher-backed
     deps: DepSet | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     # optional frameless register-passing entry bytes + keepalives (body_cells, site_words, deps)
@@ -775,6 +775,7 @@ def warm_compiler(
         direct_entries: bool = False,
         run_scratch: ta.Callable[..., ta.Any] | None = None,
         run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
+        check_stop: ta.Callable[[], bool] | None = None,
 ) -> None:
     """
     Eagerly load one-shot compiler modules and global tables (`qbe`, `asm`, `llpy`, `entries`) on the clean `paal-jit`
@@ -795,6 +796,8 @@ def warm_compiler(
                 global _WARMED_BASE, _WARMED_LAYOUT
                 if not _WARMED_BASE:
                     import codecs  # noqa: PLC0415
+                    import tokenize as _tokenize  # noqa: F401, PLC0415
+                    import traceback as _traceback  # noqa: F401, PLC0415
 
                     from ...cpy.layout import array_layout as _array_layout  # noqa: PLC0415
                     from ...cpy.layout import bytearray_layout as _bytearray_layout  # noqa: PLC0415
@@ -892,6 +895,9 @@ def warm_compiler(
                 run_clean(_warm_imports_and_layouts)
             else:
                 _warm_imports_and_layouts()
+
+        if check_stop is not None and check_stop():
+            return
 
         if installed and direct_entries and not _WARMED_STUBS:
             from ..lowering import entries as _entries  # noqa: PLC0415

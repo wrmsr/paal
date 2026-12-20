@@ -449,3 +449,72 @@ def test_jit_thread_compiles_const_return() -> None:
         assert state['native_calls'] == before + 1
     finally:
         shutdown()
+
+
+def test_import_and_install_are_lazy() -> None:
+    import json  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+
+    forbidden = (
+        'paal.hir',
+        'paal.rote',
+        'paal.mir',
+        'paal.qbe',
+        'paal.opinfo',
+        'paal.diag',
+        'paal.config',
+        'paal.utils.dataclasses',
+    )
+    script = (
+        'import json, sys, paal\n'
+        'paal.install()\n'
+        'paal.shutdown()\n'
+        'paal.install(hookless=True)\n'
+        'paal.shutdown()\n'
+        'paal.install(engine="rote")\n'
+        'paal.shutdown()\n'
+        'try:\n'
+        '    paal.install(engine="rote", hookless=True)\n'
+        '    err = None\n'
+        'except ValueError as e:\n'
+        '    err = str(e)\n'
+        'loaded = sorted(m for m in sys.modules if m.startswith("paal"))\n'
+        'print(json.dumps({"loaded": loaded, "err": err}))\n'
+    )
+    res = subprocess.run(  # noqa: S603
+        [sys.executable, '-W', 'ignore', '-c', script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
+    data = json.loads(res.stdout.strip())
+    assert data['err'] is not None and 'hookless' in data['err']
+    for bad in forbidden:
+        assert not any(m == bad or m.startswith(bad + '.') for m in data['loaded']), (bad, data['loaded'])
+
+
+def test_lazy_engine_applies_pending_direct_entries() -> None:
+    import json  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+
+    script = (
+        'import json, sys, paal\n'
+        'from paal.engines import get_engine\n'
+        'paal.install(direct_entries=False)\n'
+        'before = "paal.hir" in sys.modules\n'
+        'eng = get_engine("hir")\n'
+        'val = getattr(eng, "direct_entries", None)\n'
+        'paal.shutdown()\n'
+        'print(json.dumps({"before": before, "direct_entries": val}))\n'
+    )
+    res = subprocess.run(  # noqa: S603
+        [sys.executable, '-W', 'ignore', '-c', script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
+    assert json.loads(res.stdout.strip()) == {'before': False, 'direct_entries': False}

@@ -111,21 +111,21 @@ class UncacheableError(Exception):
 
 @dc.dataclass(slots=True)
 class _Analysis:
-    sym: RefSymbolizer = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    addr_map: dict[int, PatchSlot] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    validations: list[ValidationRecord] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    records: list[RecordSpec] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    sym: RefSymbolizer = dc.field() | dc.field_options(repr_fn='short')
+    addr_map: dict[int, PatchSlot] = dc.field() | dc.field_options(repr_fn='short')
+    validations: list[ValidationRecord] = dc.field() | dc.field_options(repr_fn='short')
+    records: list[RecordSpec] = dc.field() | dc.field_options(repr_fn='short')
     # id(CallRecord) -> record_index
-    record_by_op: dict[int, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    record_by_op: dict[int, int] = dc.field() | dc.field_options(repr_fn='short')
     op_version_slots: dict[int, dict[int, PatchSlot]] = (
-        dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+        dc.field() | dc.field_options(repr_fn='short')
     )  # id(Op) -> {version_int: PatchSlot}
     op_extra_imms: set[int] = (
-        dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+        dc.field() | dc.field_options(repr_fn='short')
     )  # user-code ConstInt / IntBinary large immediates proven safe
-    pin_refs: list[ObjRef] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    watch_dicts_refs: tuple[ObjRef, ObjRef] | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
-    obj_by_id: dict[int, object] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    pin_refs: list[ObjRef] = dc.field() | dc.field_options(repr_fn='short')
+    watch_dicts_refs: tuple[ObjRef, ObjRef] | None = dc.field() | dc.field_options(repr_fn='or_none')
+    obj_by_id: dict[int, object] = dc.field() | dc.field_options(repr_fn='short')
 
 
 ##

@@ -65,7 +65,7 @@ def _section_kind(name: str) -> SectionKind | None:
 @dc.dataclass(slots=True)
 class _SecState:
     kind: SectionKind
-    buffer: CodeBuffer = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    buffer: CodeBuffer = dc.field() | dc.field_options(repr_fn='short')
     labels: dict[str, Label] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
 
 

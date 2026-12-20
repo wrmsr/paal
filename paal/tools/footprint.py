@@ -102,9 +102,9 @@ class ExecutedCode:
     qualname: str
     kind: str
     entry: int
-    code: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    code: bytes = dc.field() | dc.field_options(repr_fn='short')
     counts: ta.Mapping[int, int] = (
-        dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+        dc.field() | dc.field_options(repr_fn='short')
     )  # offset of an instruction that ran -> how many times
 
 
@@ -119,9 +119,9 @@ class CFunction:
 class Footprint:
     instructions: int
     # by instructions, descending
-    regions: tuple[Region, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    regions: tuple[Region, ...] = dc.field() | dc.field_options(repr_fn='short')
     functions: tuple[FunctionCode, ...] = (
-        dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+        dc.field() | dc.field_options(repr_fn='short')
     )  # generated code entered, by executed bytes, descending
     c_functions: tuple[CFunction, ...] = (
         dc.field(default=()) | dc.field_options(repr_fn='short')

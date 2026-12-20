@@ -184,9 +184,9 @@ _OPERAND_MISS_ARITY: ta.Mapping[str, int] = frozendict({
 class LowerInputs:
     """Immutable configuration and inputs for one HIR -> MIR lowering invocation."""
 
-    graph: Graph = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    graph: Graph = dc.field() | dc.field_options(repr_fn='short')
     code: types.CodeType
-    helpers: dict[str, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    helpers: dict[str, int] = dc.field() | dc.field_options(repr_fn='short')
     name: str
     notes: dict[int, str] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     header: str | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
@@ -249,8 +249,8 @@ class LeavingRecord:
     """Deferred cold deopt block queued during hot-path lowering."""
 
     label: str
-    state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    held: ta.Mapping[int, StackEntry] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    state: FrameState = dc.field() | dc.field_options(repr_fn='short')
+    held: ta.Mapping[int, StackEntry] = dc.field() | dc.field_options(repr_fn='short')
     refill: RefillSpec | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     miss_targets: tuple[MissTarget, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
 
@@ -260,9 +260,9 @@ class VtiErrTramp:
     """Cold error-path trampoline closing live virtual tuple iterators, owned virtual records, and drops."""
 
     label: str
-    vtis: tuple[VirtualTupleIter, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    owned_vrs: tuple[VirtualRecord, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    drops: tuple[Value, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    vtis: tuple[VirtualTupleIter, ...] = dc.field() | dc.field_options(repr_fn='short')
+    owned_vrs: tuple[VirtualRecord, ...] = dc.field() | dc.field_options(repr_fn='short')
+    drops: tuple[Value, ...] = dc.field() | dc.field_options(repr_fn='short')
     base_label: str
 
 
@@ -271,8 +271,8 @@ class FlErrTramp:
     """Cold frameless throw trampoline forwarding to `FramelessHelper.emit_resume_exit`."""
 
     label: str
-    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
+    state: FrameState = dc.field() | dc.field_options(repr_fn='short')
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -280,7 +280,7 @@ class MissTramp:
     """Cold miss-recording trampoline used when `hir_deopt_vm` is unavailable."""
 
     label: str
-    targets: tuple[MissTarget, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    targets: tuple[MissTarget, ...] = dc.field() | dc.field_options(repr_fn='short')
     base_miss: str
 
 

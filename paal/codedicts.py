@@ -16,8 +16,6 @@ import types
 import typing as ta
 import weakref
 
-from .utils import dataclasses as dc
-
 
 ##
 
@@ -45,13 +43,32 @@ class _DictsRef(weakref.ref):
         pass
 
 
-@dc.dataclass(frozen=True, slots=True)
 class CodeDicts:
     """The globals and builtins a code object's functions run in, as last noted (docs/63)."""
 
-    globals: dict = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    builtins: dict = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    several: bool  # functions of the code have been seen running in more than this one pair
+    __slots__ = ('builtins', 'globals', 'several')
+    __hash__ = None  # type: ignore[assignment]
+
+    def __init__(self, globals: dict, builtins: dict, several: bool) -> None:  # noqa: A002
+        self.globals = globals
+        self.builtins = builtins
+        self.several = several
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not CodeDicts:
+            return NotImplemented
+        return (
+            self.globals == other.globals and
+            self.builtins == other.builtins and
+            self.several == other.several
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f'CodeDicts(globals=dict<len={len(self.globals)}>, '
+            f'builtins=dict<len={len(self.builtins)}>, '
+            f'several={self.several!r})'
+        )
 
 
 # (the slots themselves: reading `__dict__` off a lazy module as an attribute would import it)

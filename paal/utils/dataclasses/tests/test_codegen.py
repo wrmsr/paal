@@ -234,3 +234,35 @@ def test_cli_gen_dry_run_and_subproc(tmp_path: ta.Any, capsys: pytest.CaptureFix
     out = capsys.readouterr().out
     assert '[created]' in out
     assert not os.path.exists(os.path.join(pkg_dir, '_dataclasses.py'))
+
+
+def test_dump_packages_inproc_rejects_preloaded_module(tmp_path: ta.Any) -> None:
+    from ..codegen.dumping import dump_packages_inproc  # noqa: PLC0415
+
+    tmp_dir = str(tmp_path)
+    prefix = '_paal_cg_preloaded_test'
+    pkg_dir = os.path.join(tmp_dir, prefix)
+    _write(
+        os.path.join(pkg_dir, '__init__.py'),
+        'from paal.utils import dataclasses as dc\n'
+        'dc.init_package(globals(), codegen=True, codegen_inproc=True)\n',
+    )
+    _write(
+        os.path.join(pkg_dir, 'mod.py'),
+        'from paal.utils import dataclasses as dc\n\n'
+        '@dc.dataclass(frozen=True, slots=True)\n'
+        'class Preloaded:\n'
+        '    x: int\n',
+    )
+
+    sys.path.insert(0, tmp_dir)
+    try:
+        __import__(f'{prefix}.mod')
+        discovered = find_configured_packages([pkg_dir])
+        with pytest.raises(RuntimeError, match='already imported before codegen capture started'):
+            dump_packages_inproc(discovered, all_configured_pkg_names={prefix})
+    finally:
+        for m in [k for k in sys.modules if k == prefix or k.startswith(f'{prefix}.')]:
+            sys.modules.pop(m, None)
+        if tmp_dir in sys.path:
+            sys.path.remove(tmp_dir)

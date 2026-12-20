@@ -17,3 +17,11 @@ close is a no-op and drop it) and cost no call when they do run.
 The slow paths that stay calls go straight to CPython's exported functions (`_Py_DecRefShared`, ...), not to new
 shims. See docs/38.
 """
+from ..utils import dataclasses as _dc
+
+
+_dc.init_package(
+    globals(),
+    codegen=True,
+    codegen_inproc=True,
+)

@@ -66,10 +66,10 @@ _MAGIC = b'PAALST01'
 @dc.dataclass(frozen=True, slots=True)
 class CachedStubPart:
     name: str
-    text: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    text: bytes = dc.field() | dc.field_options(repr_fn='short')
     pt_offset: int
-    patch_slots: tuple[PatchSlot, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    arm64_relocs: tuple[Arm64RelocSpec, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    patch_slots: tuple[PatchSlot, ...] = dc.field() | dc.field_options(repr_fn='short')
+    arm64_relocs: tuple[Arm64RelocSpec, ...] = dc.field() | dc.field_options(repr_fn='short')
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -77,7 +77,7 @@ class CachedStubBundle:
     epoch: str
     arch: str
     code_extra_index: int
-    parts: tuple[CachedStubPart, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    parts: tuple[CachedStubPart, ...] = dc.field() | dc.field_options(repr_fn='short')
 
 
 def _encode_slot(s: PatchSlot) -> list[ta.Any]:

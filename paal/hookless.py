@@ -22,7 +22,7 @@ knows nothing of a function's entry - only the hook sees those. A program that l
 import sys
 
 from . import _rt
-from .bytecode import decoding
+from .bytecode import monitoring
 
 
 ##
@@ -58,7 +58,7 @@ class HooklessSession:
         try:
             mon.register_callback(TOOL, mon.events.PY_START, _rt.hookless_start)
             # (the compiler is not to take our own counting for somebody wanting the code's events)
-            decoding.OWN_MONITORING[TOOL] = mon.events.PY_START
+            monitoring.OWN_MONITORING[TOOL] = mon.events.PY_START
             mon.set_events(TOOL, mon.events.PY_START)
         except BaseException:
             self._release()
@@ -78,7 +78,7 @@ class HooklessSession:
                 mon.register_callback(TOOL, mon.events.PY_START, None)
                 mon.free_tool_id(TOOL)
         finally:
-            decoding.OWN_MONITORING.pop(TOOL, None)
+            monitoring.OWN_MONITORING.pop(TOOL, None)
             self._active = False
 
     def swap_due(self, last: float, now: float) -> bool:

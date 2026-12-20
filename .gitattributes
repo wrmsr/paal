@@ -4,6 +4,8 @@ paal/.manifests.json linguist-generated
 paal/asm/_dataclasses.py linguist-generated
 paal/asm/amd64/_dataclasses.py linguist-generated
 paal/asm/arm64/_dataclasses.py linguist-generated
+paal/cpy/_dataclasses.py linguist-generated
+paal/hir/_dataclasses.py linguist-generated
 paal/hir/ir/_dataclasses.py linguist-generated
 paal/hir/ir/_matchers_verifyrules.py linguist-generated
 paal/hir/lifting/calls/_matchers_builtinrules.py linguist-generated
@@ -33,8 +35,11 @@ paal/hir/vault/_matchers_flowtypes.py linguist-generated
 paal/hir/vault/_matchers_refrules.py linguist-generated
 paal/hir/vault/_matchers_slotrules.py linguist-generated
 paal/hir/vault/_matchers_validrules.py linguist-generated
+paal/llpy/_dataclasses.py linguist-generated
+paal/mir/_dataclasses.py linguist-generated
 paal/opinfo/_dataclasses.py linguist-generated
 paal/opinfo/_op_infos.py linguist-generated
+paal/pyops/_dataclasses.py linguist-generated
 paal/qbe/_dataclasses.py linguist-generated
 paal/rote/_dataclasses.py linguist-generated
 paal/utils/inject/_dataclasses.py linguist-generated

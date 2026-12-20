@@ -79,10 +79,10 @@ def make_placeholder(rep: Rep, typ: type | None = None) -> Value:
 class LoopMeta:
     """Per-natural-loop convergence metadata tracked across bounded speculative fixpoint iterations."""
 
-    header: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    body: set[Block] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    entry_preds: list[Block] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    back_preds: list[Block] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    header: Block = dc.field() | dc.field_options(repr_fn='short')
+    body: set[Block] = dc.field() | dc.field_options(repr_fn='short')
+    entry_preds: list[Block] = dc.field() | dc.field_options(repr_fn='short')
+    back_preds: list[Block] = dc.field() | dc.field_options(repr_fn='short')
     # Objects forced to escape before entering `header` on re-iteration
     forced_escape_vids: set[VId] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
     # Locals forced to materialize before entering `header`

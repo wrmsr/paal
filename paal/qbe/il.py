@@ -496,7 +496,7 @@ class Label(Record):
 @dc.class_options(no_gc=True)
 class Phi(Record):
     dst: Def = dc.field() | dc.field_options(inline=True)
-    incoming: tuple[tuple[str, Operand], ...]  # type: ignore[misc]  # (predecessor label, value)
+    incoming: tuple[tuple[str, Operand], ...]  # (predecessor label, value)
 
     def render(self) -> str:
         args = ', '.join(f'{_ident("@", lbl)} {v.render()}' for lbl, v in self.incoming)

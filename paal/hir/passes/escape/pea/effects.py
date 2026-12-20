@@ -31,13 +31,13 @@ class MatRequest:
     """
 
     vid: VId
-    block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    block: Block = dc.field() | dc.field_options(repr_fn='short')
     # None => at end of `block`, before terminator
-    before_op: Op | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    fields: dict[FieldKey, FieldSlot] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    state: FrameState | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    before_op: Op | None = dc.field() | dc.field_options(repr_fn='short')
+    fields: dict[FieldKey, FieldSlot] = dc.field() | dc.field_options(repr_fn='short')
+    state: FrameState | None = dc.field() | dc.field_options(repr_fn='short')
     # Synthetic placeholder Value replaced by the materialized op during commit
-    placeholder: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    placeholder: Value = dc.field() | dc.field_options(repr_fn='short')
     into_locals: tuple[int, ...] = ()  # If non-empty, store materialized object into these frame locals too
     is_edge_mat: bool = False  # True if inserted on an incoming edge of a CFG merge
     # Target block when `is_edge_mat=True` (for critical-edge splitting!)
@@ -78,8 +78,8 @@ class SnapshotReq:
 class FoldOp:
     """Replace an op with a folded value, scalar load, box, dup, or tuple2 specialized op."""
 
-    block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    op: Op = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    block: Block = dc.field() | dc.field_options(repr_fn='short')
+    op: Op = dc.field() | dc.field_options(repr_fn='short')
     kind: ta.Literal[
         'replace_val',      # Replace `op` with `val` (Const, Phi, unboxed scalar, etc.) and delete `op`
         'const_bool',       # Replace `op` with `ConstBool(const_val)`
@@ -116,12 +116,12 @@ class SyntheticPhi:
     (with critical edges split automatically).
     """
 
-    block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    block: Block = dc.field() | dc.field_options(repr_fn='short')
     rep: Rep
-    type: type | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
+    type: type | None = dc.field() | dc.field_options(repr_fn='or_none')
     # (pred_block, value_from_pred)
-    incoming: list[tuple[Block, Value]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    placeholder: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    incoming: list[tuple[Block, Value]] = dc.field() | dc.field_options(repr_fn='short')
+    placeholder: Value = dc.field() | dc.field_options(repr_fn='short')
     # Owning virtual object (so we skip emitting if `vid` is dropped!)
     vid: VId | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     is_loop_phi: bool = False
@@ -137,10 +137,10 @@ class ResumedCut:
 
     vid: VId
     mode: ta.Literal['cut', 'join_leave', 'join_leave_after_release', 'is_none_branch', 'sink_tuple_unpack']
-    b_join: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    b_join: Block = dc.field() | dc.field_options(repr_fn='short')
     hot_idx: int
-    p_cold: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    join_phi: Phi = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    p_cold: Block = dc.field() | dc.field_options(repr_fn='short')
+    join_phi: Phi = dc.field() | dc.field_options(repr_fn='short')
     cut_idx: int
     leave_op: Op | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     prefix_ops: tuple[Op, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
@@ -152,9 +152,9 @@ class LocalExitMat:
     """Materialize virtual object `vid` into frame local `local_idx` before exiting block `block`."""
 
     vid: VId
-    block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    block: Block = dc.field() | dc.field_options(repr_fn='short')
     local_idx: int
-    fields: dict[FieldKey, FieldSlot] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    fields: dict[FieldKey, FieldSlot] = dc.field() | dc.field_options(repr_fn='short')
     live_flag: Value | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
 

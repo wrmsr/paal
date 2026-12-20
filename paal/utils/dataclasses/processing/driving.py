@@ -181,12 +181,29 @@ def _field_type_of(f: dc.Field) -> FieldType:
 
 
 def _build_class_spec(
+        cls: type,
         params: dci.DataclassParams,
         co: ClassOptions,
         fields_dct: ta.Mapping[str, dc.Field],
 ) -> ClassSpec:
+    # Reuse immutable FieldSpecs from base classes when the exact dc.Field object is inherited unchanged.
+    reusable: dict[int, FieldSpec] = {}
+    for b in cls.__mro__[1:-1]:
+        base_cs = b.__dict__.get(CLASS_SPEC_ATTR)
+        if base_cs is not None:
+            base_flds = b.__dict__.get(dci.FIELDS)
+            if base_flds is not None:
+                base_by_name = base_cs.fields_by_name
+                for name, bf in base_flds.items():
+                    bid = id(bf)
+                    if bid not in reusable and (bfs := base_by_name.get(name)) is not None:
+                        reusable[bid] = bfs
+
     field_specs: list[FieldSpec] = []
     for f in fields_dct.values():
+        if (bfs := reusable.get(id(f))) is not None and bfs.annotation is f.type:
+            field_specs.append(bfs)
+            continue
         fo = get_field_options(f)
         field_specs.append(FieldSpec(
             name=f.name,
@@ -281,7 +298,7 @@ def drive_cls_processing(
     check_frozen_bases(cls, frozen=bool(params.frozen))
 
     fields_dct = _extract_fields(cls, params)
-    cs = _build_class_spec(params, co, fields_dct)
+    cs = _build_class_spec(cls, params, co, fields_dct)
 
     pkg_cfg = PACKAGE_CONFIG_CACHE.get(cls.__module__) or DEFAULT_NAMED_PACKAGE_CONFIG
     ctx_opts = (*_PROCESSING_OPTIONS.get(), *(options or ()))

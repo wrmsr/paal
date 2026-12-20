@@ -84,7 +84,7 @@ if ta.TYPE_CHECKING:
 class SpliceRequest:
     """Bundled call-site parameters for a single function splice attempt."""
 
-    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
     func: types.FunctionType
     nparams: int
     window: int
@@ -113,14 +113,14 @@ class _SplicePlan:
     code: types.CodeType
     depth: int
     version: int
-    await_end: DecodedInstr | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    await_end: DecodedInstr | None = dc.field() | dc.field_options(repr_fn='short')
     is_await_coro: bool
-    virtual_arg_roots: set[Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    virtual_arg_roots: set[Value] = dc.field() | dc.field_options(repr_fn='short')
     has_varargs: bool
     has_varkw: bool
-    bound: BoundParams = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    decoded: DecodedCode = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    order: list[DecodedBlock] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    bound: BoundParams = dc.field() | dc.field_options(repr_fn='short')
+    decoded: DecodedCode = dc.field() | dc.field_options(repr_fn='short')
+    order: list[DecodedBlock] = dc.field() | dc.field_options(repr_fn='short')
     live_instrs: int
 
 

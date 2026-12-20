@@ -33,7 +33,7 @@ class Term:
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True)
 class Jump(Term):
-    target: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    target: Block = dc.field() | dc.field_options(repr_fn='short')
 
     def successors(self) -> ta.Sequence[Block]:
         return (self.target,)
@@ -48,9 +48,9 @@ class Jump(Term):
 class Branch(Term):
     """To `then` when the flag `cond` is set, else to `orelse`."""
 
-    cond: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    then: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    orelse: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    cond: Value = dc.field() | dc.field_options(repr_fn='short')
+    then: Block = dc.field() | dc.field_options(repr_fn='short')
+    orelse: Block = dc.field() | dc.field_options(repr_fn='short')
 
     def successors(self) -> ta.Sequence[Block]:
         return (self.then, self.orelse)
@@ -73,7 +73,7 @@ class Branch(Term):
 class Return(Term):
     """Return `value`; `owned`: its reference is this code's to hand over."""
 
-    value: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    value: Value = dc.field() | dc.field_options(repr_fn='short')
     owned: bool
 
     def operands(self) -> ta.Sequence[Value]:
@@ -88,7 +88,7 @@ class Return(Term):
 class Leave(Term):
     """The interpreter takes the frame over at `state`: an instruction this code does not run itself."""
 
-    state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    state: FrameState = dc.field() | dc.field_options(repr_fn='short')
 
     def operands(self) -> ta.Sequence[Value]:
         return tuple(self.state.values())
@@ -105,13 +105,13 @@ class ForIter(Term):
     above the iterator, to `exhausted` with the stack as it was.
     """
 
-    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    exhausted: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    body: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
+    state: FrameState = dc.field() | dc.field_options(repr_fn='short')
+    exhausted: Block = dc.field() | dc.field_options(repr_fn='short')
+    body: Block = dc.field() | dc.field_options(repr_fn='short')
     # the first instruction of the bytecode's block each way: where the interpreter goes on if it must
-    exhausted_at: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    body_at: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    exhausted_at: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
+    body_at: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
     # what the loop has been seen made over - the profile's finding at its GET_ITER: 'list', 'tuple', 'range',
     # 'generator'; None where it says nothing, or more than one thing (lowering.loops)
     kind: str | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
@@ -140,8 +140,8 @@ class Raise(Term):
     the frame, or through a landing pad to a handler (lowering.ends).
     """
 
-    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
+    state: FrameState = dc.field() | dc.field_options(repr_fn='short')
 
     def operands(self) -> ta.Sequence[Value]:
         return tuple(self.state.values())
@@ -158,8 +158,8 @@ class Yield(Term):
     be resumed by this code (`Dispatch`) or by the interpreter - and the value on top of its stack returned.
     """
 
-    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
+    state: FrameState = dc.field() | dc.field_options(repr_fn='short')
 
     def operands(self) -> ta.Sequence[Value]:
         return tuple(self.state.values())
@@ -176,10 +176,10 @@ class Send(Term):
     `yielded` with what it yielded in that value's place, to `finished` with what it returned.
     """
 
-    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    finished: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    yielded: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
+    state: FrameState = dc.field() | dc.field_options(repr_fn='short')
+    finished: Block = dc.field() | dc.field_options(repr_fn='short')
+    yielded: Block = dc.field() | dc.field_options(repr_fn='short')
 
     def successors(self) -> ta.Sequence[Block]:
         return (self.finished, self.yielded)
@@ -201,7 +201,7 @@ class Send(Term):
 @dc.class_options(no_gc=True)
 class ResumePoint:
     offset: int  # the bytecode offset the frame's instr_ptr is at
-    block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    block: Block = dc.field() | dc.field_options(repr_fn='short')
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -220,7 +220,7 @@ class Dispatch(Term):
     from this block; they are its successors because that is where they are entered from - outside.
     """
 
-    start: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    start: Block = dc.field() | dc.field_options(repr_fn='short')
     start_offset: int = dc.field() | dc.field_options(unboxed='i32')
     resumes: list[ResumePoint] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     handlers: list[ResumePoint] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
@@ -274,9 +274,9 @@ class Block:
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 class Graph:
-    decoded: DecodedCode = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    decoded: DecodedCode = dc.field() | dc.field_options(repr_fn='short')
     nlocalsplus: int
-    entry: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    entry: Block = dc.field() | dc.field_options(repr_fn='short')
     argcount: int = 0
     blocks: list[Block] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     next_value: int = 0

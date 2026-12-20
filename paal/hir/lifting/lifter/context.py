@@ -151,9 +151,9 @@ class LiftInputs:
     """Immutable inputs and tuning configuration for a single bytecode-to-HIR lift."""
 
     code: types.CodeType
-    decoded: DecodedCode = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    decoded: DecodedCode = dc.field() | dc.field_options(repr_fn='short')
     nlocalsplus: int
-    profile: Profile = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    profile: Profile = dc.field() | dc.field_options(repr_fn='short')
     profiles: ta.Callable[[types.CodeType], Profile | None] | None = (
         dc.field(default=None) | dc.field_options(repr_fn='or_none')
     )
@@ -189,13 +189,13 @@ class _LiftState:
     """Mutable working state shared across all lifting collaborators (zero collaborator refs)."""
 
     code: types.CodeType
-    decoded: DecodedCode = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    profile: Profile = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    call_plans: CallPlans = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    big_ints: frozenset[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    by_label: dict[str, DecodedBlock] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    ordered: list[DecodedInstr] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    at: dict[int, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    decoded: DecodedCode = dc.field() | dc.field_options(repr_fn='short')
+    profile: Profile = dc.field() | dc.field_options(repr_fn='short')
+    call_plans: CallPlans = dc.field() | dc.field_options(repr_fn='short')
+    big_ints: frozenset[int] = dc.field() | dc.field_options(repr_fn='short')
+    by_label: dict[str, DecodedBlock] = dc.field() | dc.field_options(repr_fn='short')
+    ordered: list[DecodedInstr] = dc.field() | dc.field_options(repr_fn='short')
+    at: dict[int, int] = dc.field() | dc.field_options(repr_fn='short')
     callee_despecialized: frozenset[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
     callee_managed_dict: frozenset[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
     inline: Inline | None = dc.field(default=None) | dc.field_options(repr_fn='short')

@@ -202,15 +202,15 @@ class MutLoadState:
 
 @dc.dataclass(slots=True)
 class MutForwardCtx:
-    graph: Graph = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    order: list[Block] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    graph: Graph = dc.field() | dc.field_options(repr_fn='short')
+    order: list[Block] = dc.field() | dc.field_options(repr_fn='short')
+    block: Block = dc.field() | dc.field_options(repr_fn='short')
     idx: int
-    state: MutLoadState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    val_local: dict[Value, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    repl: dict[Value, Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    kept: list[Op] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    skip_ops: set[Op] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    state: MutLoadState = dc.field() | dc.field_options(repr_fn='short')
+    val_local: dict[Value, int] = dc.field() | dc.field_options(repr_fn='short')
+    repl: dict[Value, Value] = dc.field() | dc.field_options(repr_fn='short')
+    kept: list[Op] = dc.field() | dc.field_options(repr_fn='short')
+    skip_ops: set[Op] = dc.field() | dc.field_options(repr_fn='short')
     changed: bool = False
 
     def emit_dup_forward(self, op: Op, src: Value, *, typ: type | None = None) -> None:

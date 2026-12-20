@@ -84,13 +84,13 @@ def _splice_edge_blocks_and_count(
 
 @dc.dataclass(slots=True)
 class _SingleFrameFlow:
-    en_sp_s: bytearray = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    en_sp_d: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    en_sp_a: list[tuple[Value, ...]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    en_ip_s: bytearray = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    en_ip_o: array.array = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    en_ip_b: list[Value | None] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    en_ip_a: list[tuple[Value, ...]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    en_sp_s: bytearray = dc.field() | dc.field_options(repr_fn='short')
+    en_sp_d: array.array = dc.field() | dc.field_options(repr_fn='short')
+    en_sp_a: list[tuple[Value, ...]] = dc.field() | dc.field_options(repr_fn='short')
+    en_ip_s: bytearray = dc.field() | dc.field_options(repr_fn='short')
+    en_ip_o: array.array = dc.field() | dc.field_options(repr_fn='short')
+    en_ip_b: list[Value | None] = dc.field() | dc.field_options(repr_fn='short')
+    en_ip_a: list[tuple[Value, ...]] = dc.field() | dc.field_options(repr_fn='short')
 
 
 def _collect_single_frame_addrs(

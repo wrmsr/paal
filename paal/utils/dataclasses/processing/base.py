@@ -26,6 +26,9 @@ ProcessingOptionT = ta.TypeVar('ProcessingOptionT', bound='ProcessingOption')
 ProcessingContextItemFactory: ta.TypeAlias = ta.Callable[['ProcessingContext'], ta.Any]
 
 
+_MISSING = object()
+
+
 class ProcessingOption(Abstract):
     pass
 
@@ -82,10 +85,9 @@ class ProcessingContext:
     def __getitem__(self, ty: str) -> ta.Any: ...
 
     def __getitem__(self, ty: ta.Any) -> ta.Any:
-        try:
-            return self._items[ty]
-        except KeyError:
-            pass
+        ret = self._items.get(ty, _MISSING)
+        if ret is not _MISSING:
+            return ret
 
         fac = self._item_factories[ty]
         ret = fac(self)

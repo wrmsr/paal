@@ -4,13 +4,7 @@ import types
 import typing as ta
 
 from . import _rt
-from . import diag
 from .clean import disable_scratch_runner_code
-from .codeinfo import CodeInfo
-from .compiler import CompileFailure
-from .config import CodeReclaimConfig
-from .config import DebugConfig
-from .config import InstallConfig
 from .engines import DEFAULT_ENGINE
 from .runtime import _RUNTIME
 from .runtime import configure_runtime
@@ -19,6 +13,12 @@ from .runtime import get_runtime_compile_failure
 from .runtime import get_runtime_compiled_metadata
 from .runtime import shutdown_runtime
 from .runtime import start_runtime
+lazy from . import diag
+lazy from .codeinfo import CodeInfo
+lazy from .compiler import CompileFailure
+lazy from .config import CodeReclaimConfig
+lazy from .config import DebugConfig
+lazy from .config import InstallConfig
 
 
 ##
@@ -77,7 +77,7 @@ def get_code_info(obj: ta.Any) -> CodeInfo:
 
 def set_default_engine(name: str | None) -> None:
     if name is not None:
-        _RUNTIME.engines.get(name)  # (no such engine: said now)
+        _RUNTIME.engines.check_exists(name)  # (no such engine: said now)
     _RUNTIME.default_engine = name
 
 
@@ -154,25 +154,49 @@ def install(
     # hookless=True installs no eval-frame hook (paal.hookless, docs/74): compiled code is reached through each
     # function's own vectorcall, and the interpreter's frames are counted by sys.monitoring. Said at install, for the
     # session; for an engine whose code can be entered that way (it says so: `hookless` - paal.hir).
-    dbg = debug if debug is not None else DebugConfig()
-    rc = reclaim if reclaim is not None else CodeReclaimConfig()
-    max_code_bytes = rc.max_code_bytes if rc.max_code_bytes is not None else DEFAULT_MAX_CODE_BYTES
-    high_watermark_bytes = rc.high_watermark_bytes if rc.high_watermark_bytes is not None else 0
-    low_watermark_bytes = rc.low_watermark_bytes if rc.low_watermark_bytes is not None else 0
-    evict_idle_s = rc.evict_idle_s if rc.evict_idle_s is not None else 0.0
+    dbg_sync = debug.sync if debug is not None else False
+    max_code_bytes = (
+        reclaim.max_code_bytes
+        if reclaim is not None and reclaim.max_code_bytes is not None else
+        DEFAULT_MAX_CODE_BYTES
+    )
+    high_watermark_bytes = (
+        reclaim.high_watermark_bytes
+        if reclaim is not None and reclaim.high_watermark_bytes is not None else
+        0
+    )
+    low_watermark_bytes = (
+        reclaim.low_watermark_bytes
+        if reclaim is not None and reclaim.low_watermark_bytes is not None else
+        0
+    )
+    evict_idle_s = (
+        reclaim.evict_idle_s
+        if reclaim is not None and reclaim.evict_idle_s is not None else
+        0.0
+    )
+    rc_enabled = reclaim.enabled if reclaim is not None else None
     engine_name = engine if engine is not None else (_RUNTIME.default_engine or DEFAULT_ENGINE)
-    eng = _RUNTIME.engines.get(engine_name)
+    _RUNTIME.engines.check_exists(engine_name)
+
+    eng = _RUNTIME.engines.get_loaded(engine_name)
+    caps = _RUNTIME.engines.capabilities(engine_name)
+    if eng is None and caps is None:
+        eng = _RUNTIME.engines.get(engine_name)
+        caps = _RUNTIME.engines.capabilities(engine_name)
+    supports_hookless = caps.hookless if caps is not None else bool(getattr(eng, 'hookless', False))
+    supports_direct_entries = caps.direct_entries if caps is not None else hasattr(eng, 'direct_entries')
 
     if hookless is None:
-        hookless = _RUNTIME.default_hookless and bool(getattr(eng, 'hookless', False))
-    if hookless and not getattr(eng, 'hookless', False):
+        hookless = _RUNTIME.default_hookless and supports_hookless
+    if hookless and not supports_hookless:
         raise ValueError('hookless=True is for an engine whose code can be entered with no hook (engine="hir")')
 
-    if self_accel and not hasattr(eng, 'direct_entries'):
+    if self_accel and not supports_direct_entries:
         raise ValueError('self_accel=True is only supported with the hir engine (engine="hir")')
     if self_accel and hookless:
         raise ValueError('self_accel=True is not supported with hookless=True')
-    if self_accel and dbg.sync:
+    if self_accel and dbg_sync:
         raise ValueError('self_accel=True is not supported with debug.sync=True')
     if self_max_bytecode < 0:
         raise ValueError('self_max_bytecode must be >= 0')
@@ -180,12 +204,12 @@ def install(
         raise ValueError('code cache budget byte parameters must be >= 0')
     if evict_idle_s < 0:
         raise ValueError('evict_idle_s must be >= 0')
-    if rc.enabled is False and max_code_bytes > 0:
+    if rc_enabled is False and max_code_bytes > 0:
         raise ValueError('max_code_bytes > 0 requires reclaim.enabled=True')
     effective_reclaim_code = (
-        bool(rc.enabled) if rc.enabled is not None else (DEFAULT_RECLAIM_CODE or max_code_bytes > 0)
+        bool(rc_enabled) if rc_enabled is not None else (DEFAULT_RECLAIM_CODE or max_code_bytes > 0)
     )
-    if effective_reclaim_code and dbg.sync:
+    if effective_reclaim_code and dbg_sync:
         raise ValueError('code reclamation is not supported with debug.sync=True')
     evict_idle_ns = int(evict_idle_s * 1_000_000_000)
 
@@ -195,16 +219,17 @@ def install(
     if direct_entries is None:
         direct_entries = (
             (_RUNTIME.default_direct_entries if _RUNTIME.default_direct_entries is not None else True) and
-            hasattr(eng, 'direct_entries')
+            supports_direct_entries
         )
-    if direct_entries and not hasattr(eng, 'direct_entries'):
+    if direct_entries and not supports_direct_entries:
         raise ValueError('direct_entries=True is for the hir engine (engine="hir")')
-    if hasattr(eng, 'direct_entries'):
-        setattr(eng, 'direct_entries', bool(direct_entries) and not call_stats)
+    if supports_direct_entries:
+        _RUNTIME.engines.set_direct_entries(engine_name, bool(direct_entries) and not call_stats)
 
-    configure_runtime(engine=eng)
+    configure_runtime(engine=eng, engine_name=engine_name)
     configure_runtime_reclaim(effective_reclaim_code)
-    _rt.set_diagnostics(attr_misses=diag.get().attr_misses)  # (counting in a C fallback: no effect on the code)
+    attr_misses = diag.get().attr_misses if os.environ.get('PAAL_DIAG') else False
+    _rt.set_diagnostics(attr_misses=attr_misses)  # (counting in a C fallback: no effect on the code)
 
     # compile_workers=N runs N compile threads, each with a text-stage worker subprocess (docs/54): N compiles at
     # once through qbe and asm, so a program reaches its steady state sooner. Default 0: one thread, in-process.
@@ -219,11 +244,11 @@ def install(
     # Reject toggling sync or self_accel while an active session is installed (matches hookless mode switching); after
     # a bare `uninstall()`, recycle idle workers if the new install switches sync or self_accel.
     workers_alive = _RUNTIME._thread is not None and _RUNTIME._thread.is_alive()  # noqa: SLF001
-    if _rt.is_installed() and _RUNTIME.sync != dbg.sync:
+    if _rt.is_installed() and _RUNTIME.sync != dbg_sync:
         raise RuntimeError(
             'JIT is already installed with a different sync debug mode: shut it down before switching',
         )
-    if workers_alive and (dbg.sync or _RUNTIME.self_accel != bool(self_accel)):
+    if workers_alive and (dbg_sync or _RUNTIME.self_accel != bool(self_accel)):
         if _rt.is_installed():
             raise RuntimeError(
                 'JIT is already installed with a different self_accel mode: shut it down before switching',
@@ -233,8 +258,8 @@ def install(
     # Start compile worker threads BEFORE enabling the eval-frame hook so worker bootstrap frames
     # (`threading.Thread._bootstrap*`, `run`, `JitRuntime._run`) already have `paal_rt_tls_disabled = True` and never
     # enter `paal_eval_frame` or enqueue stdlib `threading` internals for compilation.
-    start_runtime(compile_workers, self_accel=self_accel, debug=dbg)
-    sync_cb = _RUNTIME._drain_sync if dbg.sync else None  # noqa: SLF001
+    start_runtime(compile_workers, self_accel=self_accel, debug=debug)
+    sync_cb = _RUNTIME._drain_sync if dbg_sync else None  # noqa: SLF001
     # Keep the eval-frame hook disabled on the installing thread while completing install teardown/setup so
     # internal setup helpers (`disable_scratch_runner_code`, `_refresh_st_head_if_idle`) never enqueue themselves.
     _rt.set_thread_disabled(True)

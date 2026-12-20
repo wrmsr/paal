@@ -20,6 +20,7 @@ type CheckArgsRenderer = ta.Callable[..., str | None]
 _isinstance = isinstance
 _issubclass = issubclass
 _callable = callable
+_NONE_TYPE = type(None)
 
 
 class Checks:
@@ -138,16 +139,16 @@ class Checks:
     #
 
     def _unpack_isinstance_spec(self, spec: ta.Any) -> ta.Any:
-        if spec == ta.Any:
+        if spec is ta.Any:
             return object
         if spec is None:
-            return None.__class__
+            return _NONE_TYPE
         if not _isinstance(spec, tuple):
             return spec
         if ta.Any in spec:
             return object
         if None in spec:
-            spec = tuple(filter(None, spec)) + (None.__class__,)  # noqa
+            spec = (*[x for x in spec if x is not None], _NONE_TYPE)
         return spec
 
     @ta.overload
@@ -157,7 +158,11 @@ class Checks:
     def isinstance(self, v: ta.Any, spec: ta.Any, msg: CheckMessage = None, /) -> ta.Any: ...
 
     def isinstance(self, v, spec, msg=None):
-        if not _isinstance(v, spec if (st := type(spec)) is type or (st is tuple and all(type(x) is type for x in spec)) else self._unpack_isinstance_spec(spec)):  # noqa
+        try:
+            ok = _isinstance(v, spec)
+        except TypeError:
+            ok = _isinstance(v, self._unpack_isinstance_spec(spec))
+        if not ok:
             self._raise(
                 TypeError,
                 'Must be instance',

@@ -1378,7 +1378,7 @@ def test_repr_fn_or_none_and_short() -> None:
     @dc.dataclass(slots=True)
     class Rec:
         name: str
-        node: object = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+        node: object = dc.field() | dc.field_options(repr_fn='short')
         items: list[int] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
         mapping: dict[str, int] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
         tags: set[str] | None = dc.field(default=None) | dc.field_options(repr_fn='short')

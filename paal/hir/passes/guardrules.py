@@ -59,17 +59,17 @@ def strip_dup(v: Value) -> Value:
 
 @dc.dataclass(slots=True)
 class ImmGuardCtx:
-    graph: Graph = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    seen_is: set[tuple[Value, int]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    seen_imm_cls: dict[Value, type] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    seen_unbox: dict[tuple[type, Value], Op] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    seen_nonnull: set[Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    repl: dict[Value, Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    added_is: list[tuple[Value, int]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    added_imm: list[Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    added_unbox: list[tuple[type, Value]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    added_nn: list[Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    kept: list[Op] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    graph: Graph = dc.field() | dc.field_options(repr_fn='short')
+    seen_is: set[tuple[Value, int]] = dc.field() | dc.field_options(repr_fn='short')
+    seen_imm_cls: dict[Value, type] = dc.field() | dc.field_options(repr_fn='short')
+    seen_unbox: dict[tuple[type, Value], Op] = dc.field() | dc.field_options(repr_fn='short')
+    seen_nonnull: set[Value] = dc.field() | dc.field_options(repr_fn='short')
+    repl: dict[Value, Value] = dc.field() | dc.field_options(repr_fn='short')
+    added_is: list[tuple[Value, int]] = dc.field() | dc.field_options(repr_fn='short')
+    added_imm: list[Value] = dc.field() | dc.field_options(repr_fn='short')
+    added_unbox: list[tuple[type, Value]] = dc.field() | dc.field_options(repr_fn='short')
+    added_nn: list[Value] = dc.field() | dc.field_options(repr_fn='short')
+    kept: list[Op] = dc.field() | dc.field_options(repr_fn='short')
     changed: bool = False
 
 

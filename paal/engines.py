@@ -8,9 +8,9 @@ runtime's counters asked for - and what to do about it is the engine's business.
 
 Engines are imported lazily when first asked for, so an engine nobody installs costs nothing and is not even loaded.
 """
-import importlib
 import types
 import typing as ta
+lazy import importlib
 
 
 if ta.TYPE_CHECKING:
@@ -45,12 +45,27 @@ class Engine(ta.Protocol):
         ...
 
 
+class EngineCapabilities:
+    """Static capability flags for builtin lazy engine specs so `install()` can validate options without importing."""
+
+    __slots__ = ('direct_entries', 'hookless')
+
+    def __init__(self, *, hookless: bool = False, direct_entries: bool = False) -> None:
+        self.hookless = hookless
+        self.direct_entries = direct_entries
+
+
 _ROOT_PKG = __name__.partition('.')[0]
 
 # Builtin default engine specs: name -> 'module:attribute' of a zero-argument callable that makes the engine.
 DEFAULT_ENGINE_SPECS: ta.Mapping[str, str] = frozendict({
     'hir': f'{_ROOT_PKG}.hir.runtime.engine:HirEngine',
     'rote': f'{_ROOT_PKG}.rote.engine:RoteEngine',
+})
+
+DEFAULT_ENGINE_CAPABILITIES: ta.Mapping[str, EngineCapabilities] = frozendict({
+    'hir': EngineCapabilities(hookless=True, direct_entries=True),
+    'rote': EngineCapabilities(hookless=False, direct_entries=False),
 })
 
 
@@ -61,10 +76,36 @@ class EngineRegistry:
         super().__init__()
 
         self._specs: dict[str, str] = dict(DEFAULT_ENGINE_SPECS if specs is None else specs)
+        self._caps: dict[str, EngineCapabilities] = (
+            dict(DEFAULT_ENGINE_CAPABILITIES) if specs is None else {}
+        )
         self._made: dict[str, Engine] = {}
+        self._pending_direct_entries: dict[str, bool] = {}
 
     def names(self) -> tuple[str, ...]:
         return tuple(sorted(self._specs))
+
+    def check_exists(self, name: str) -> None:
+        if name not in self._specs:
+            raise ValueError(f'no such engine: {name!r} (there are: {", ".join(self.names())})')
+
+    def get_loaded(self, name: str) -> Engine | None:
+        return self._made.get(name)
+
+    def capabilities(self, name: str) -> EngineCapabilities | None:
+        """Static or live capabilities for `name` without importing an unloaded builtin engine."""
+
+        if (eng := self._made.get(name)) is not None:
+            return EngineCapabilities(
+                hookless=bool(getattr(eng, 'hookless', False)),
+                direct_entries=hasattr(eng, 'direct_entries'),
+            )
+        return self._caps.get(name)
+
+    def set_direct_entries(self, name: str, value: bool) -> None:
+        self._pending_direct_entries[name] = value
+        if (eng := self._made.get(name)) is not None and hasattr(eng, 'direct_entries'):
+            setattr(eng, 'direct_entries', value)
 
     def get(self, name: str) -> Engine:
         """Return the engine for `name`, constructing it lazily on first request."""
@@ -81,16 +122,22 @@ class EngineRegistry:
 
         mod_name, _, attr = spec.partition(':')
         engine = ta.cast(Engine, getattr(importlib.import_module(mod_name), attr)())
-        return self._made.setdefault(name, engine)
+        made = self._made.setdefault(name, engine)
+        if name in self._pending_direct_entries and hasattr(made, 'direct_entries'):
+            setattr(made, 'direct_entries', self._pending_direct_entries[name])
+        return made
 
     def register(self, name: str, engine: Engine, *, spec: str | None = None) -> None:
         """Register an already-constructed engine instance under `name`."""
 
         self._specs[name] = spec if spec is not None else f'{type(engine).__module__}:{type(engine).__qualname__}'
+        self._caps.pop(name, None)
+        self._pending_direct_entries.pop(name, None)
         self._made[name] = engine
 
     def clear(self) -> None:
         self._made.clear()
+        self._pending_direct_entries.clear()
 
 
 ##

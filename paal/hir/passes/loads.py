@@ -132,16 +132,16 @@ _SAFE_ALLOC_READ_OPS = frozenset({
 
 @dc.dataclass(slots=True)
 class _WriteOnceFacts:
-    allocs: list[tuple[Block, int, AllocInstance]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    loaded_locals: set[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    swap_locals: dict[int, list[SwapLocal]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    arg_uses: dict[Value, list[tuple[Block, int, Op]]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    phi_used: set[Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    term_used: set[Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    killed_vals: set[Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    written_locals: set[int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    local_write_cnt: dict[int, int] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    val_store_locals: dict[Value, set[int]] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    allocs: list[tuple[Block, int, AllocInstance]] = dc.field() | dc.field_options(repr_fn='short')
+    loaded_locals: set[int] = dc.field() | dc.field_options(repr_fn='short')
+    swap_locals: dict[int, list[SwapLocal]] = dc.field() | dc.field_options(repr_fn='short')
+    arg_uses: dict[Value, list[tuple[Block, int, Op]]] = dc.field() | dc.field_options(repr_fn='short')
+    phi_used: set[Value] = dc.field() | dc.field_options(repr_fn='short')
+    term_used: set[Value] = dc.field() | dc.field_options(repr_fn='short')
+    killed_vals: set[Value] = dc.field() | dc.field_options(repr_fn='short')
+    written_locals: set[int] = dc.field() | dc.field_options(repr_fn='short')
+    local_write_cnt: dict[int, int] = dc.field() | dc.field_options(repr_fn='short')
+    val_store_locals: dict[Value, set[int]] = dc.field() | dc.field_options(repr_fn='short')
     has_local_mut_gen: bool
 
 

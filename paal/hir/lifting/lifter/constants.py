@@ -321,8 +321,8 @@ def _build_dict_has_unique_str_keys(bd: BuildDict) -> bool:
 @dc.dataclass(slots=True)
 class _Arrival:
     # the edge's own block: where its phi values are made
-    block: Block = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    state: State = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    block: Block = dc.field() | dc.field_options(repr_fn='short')
+    state: State = dc.field() | dc.field_options(repr_fn='short')
 
 
 @dc.dataclass(slots=True)

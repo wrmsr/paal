@@ -18,7 +18,7 @@ class StackEntry:
     `Dup` eliminated from the hot path; cold leaving/side paths materialize a fresh owned reference via `sr_dup`.
     """
 
-    value: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    value: Value = dc.field() | dc.field_options(repr_fn='short')
     owned: bool = False
     # a borrow of this pending local (see FrameState): where the frame is put in order the entry is a borrow of the
     # object the local gets there - the same one - and `value` is the local's machine number
@@ -42,11 +42,11 @@ class CalleeFrame:
     """
 
     func: types.FunctionType
-    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    locals: tuple[Value | None, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    stack: tuple[StackEntry, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
+    locals: tuple[Value | None, ...] = dc.field() | dc.field_options(repr_fn='short')
+    stack: tuple[StackEntry, ...] = dc.field() | dc.field_options(repr_fn='short')
     # the graph's block (graphs.Block) the caller goes on at
-    resumed: ta.Any = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    resumed: ta.Any = dc.field() | dc.field_options(repr_fn='short')
     done: bool = False
     # how many entries of the caller's stack, from the top, the spliced instruction takes: a CALL's window, the
     # one owner of an attribute read whose getter is the body
@@ -141,7 +141,7 @@ class FrameState:
     (one whose release runs nothing). Putting the frame in order gives each such local its object.
     """
 
-    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
     stack: tuple[StackEntry, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
     # (local index, its current value), by index
     pending: tuple[tuple[int, Value], ...] = dc.field(default=()) | dc.field_options(repr_fn='short')

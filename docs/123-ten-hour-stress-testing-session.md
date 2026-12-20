@@ -565,15 +565,53 @@ Expanded `paal/tests/fuzz/` ahead of sustained campaigns:
 
 ### 8.3 Egregious Benchmark Outliers / Regressions Observed
 
-1. **`python_startup` `2.21x` regression (`433.4 ms -> 958.1 ms`, `+525 ms`, `stdlib_startup` `5.40x` vs ceval):**
-   - Profiled with `python -X importtime -c "import paal"`: **~450+ ms** of pure import-time overhead comes directly
-     from `@dc.dataclass` class creation in recent dataclass migrations (`paal.hir.ir.ops` **175 ms self**,
-     `paal.qbe.il` **71 ms**, `paal.opinfo.intrinsics` **69 ms**, `paal.mir.nodes` **55 ms**, `paal.qbe.types` **49 ms**,
-     `paal.hir.matching.tree` **29 ms**, `paal.hir.runtime.storms` **27 ms**).
-   - **Discussion:** `paal.utils.dataclasses` AOT codegen (`make fgc`) already generates `_dataclasses.py` modules, yet
-     importing `paal` still pays ~450 ms constructing hundreds of dataclass types eagerly (and `paal.qbe`/`paal.mir`/
-     `paal.hir` are imported eagerly at `install()` / startup). Lazy-loading compiler internals until first compile or
-     making AOT dataclass registration lighter could recover >500 ms of startup time.
+1. **[RESOLVED] `python_startup` `2.21x` regression (`433.4 ms -> 958.1 ms`, `+525 ms`, `stdlib_startup` `5.40x` vs
+   ceval):**
+   - **Root causes identified (4 compounding layers):**
+     1. *Silent AOT codegen drop (153 core dataclasses):* Running `paal.utils.dataclasses.cli` / `dumping` executed
+        `paal/__init__.py` first, eagerly importing `paal.mir.nodes` (40), `paal.opinfo.intrinsics` (52), `paal.qbe.il`
+        (38), and `paal.qbe.types` (23) before `dump_packages_inproc()` entered `processing_options_context(Codegen)` —
+        leaving `paal/mir/_dataclasses.py` absent and `opinfo`/`qbe` partial, forcing 153 JIT `exec()`s on every import.
+        Another ~150+ hot dataclasses across `hir`, `cpy`, `llpy`, and `pyops` lacked `init_package(..., codegen=True)`.
+     2. *Per-class AOT-hit overhead in `paal/utils/dataclasses/`:* Uncached empty `ClassOptions()`/`FieldOptions()`
+        allocations + `(bool, None)` unpacking in `check.isinstance`, double-walking `literal_key()` in
+        `processing_key()`, per-class generator re-instantiation, unconditional `dc.replace()` in `_post_add_slots`,
+        unconditional `plan_inline_fields()` work, and non-slotted/non-reused `FieldSpec`s.
+     3. *Eager compiler imports on `import paal`:* `paal/__init__.py`, `api.py`, `runtime.py`, `hookless.py`, and
+        `compiler.py` eagerly pulled in `mir`/`qbe`/`opinfo`/`diag`/`config`/`traceback`/`platform` (272 modules,
+        `410 ms`).
+     4. *Synchronous engine import in `paal.install()` & harness imports:* `api.install()` eagerly imported all 239
+        `paal.hir.*` modules just to validate `hookless`/`direct_entries`, `sitecustomize.py` imported `bench_pyperf`,
+        and `warm_compiler()` didn't abort on `is_stopping`.
+   - **Resolution:**
+     - **Layer 1:** Added a fail-loud preloaded-module guard in `paal/utils/dataclasses/codegen/dumping.py` (plus
+       `ensure_concerns_loaded()` before `implementation_key()`), enabled `init_package(..., codegen=True,
+       codegen_inproc=True)` on `paal.{hir,cpy,llpy,pyops}`, and regenerated `_dataclasses.py` (+307 AOT classes,
+       raising HIR startup AOT hit rate to **549/565 = 97.2%**).
+     - **Layer 2:** Added `_EMPTY_{CLASS,FIELD}_OPTIONS` singletons + `slots=True` on `FieldSpec`/`ClassSpec`, base
+       `FieldSpec` reuse in `driving.py`, fast `try/except` `check.isinstance`, single-pass `processing_key` +
+       `frozenset`/flat-tuple `literal_key` + cached `all_generators()`, guarded `_post_add_slots` `dc.replace`,
+       fast-path `plan_inline_fields` & `clone_code`, and `sys.modules.get()` in `_try_run_aot`. Also migrated all 454
+       `dc.field(metadata=dc.field_options(...).metadata)` usages (61 files) + 3 `make_field` calls to the infix `|`
+       operator with a mypy plugin (`paal/utils/dataclasses/mypy.py`).
+     - **Layer 3:** Split `OWN_MONITORING`/`is_instrumented` into `paal/bytecode/monitoring.py`, switched top-level/
+       runtime/api/compiler imports to PEP 810 `lazy` imports, replaced `platform` with `_sys.implementation.name`,
+       converted `CodeDicts`/`EngineCapabilities` to `__slots__` classes, switched `paal/config.py` to stdlib
+       `dataclasses`, skipped `diag.get()` when `PAAL_DIAG` is unset, and warmed `tokenize`/`traceback` on the clean
+       heap in `warm_compiler()` (preserving 0 scratch-segment leaks in `test_clean.py`).
+     - **Layer 4:** Added static `EngineCapabilities` to `paal/engines.py` so `paal.install()` validates options and
+       defers engine import to `_serving()` (or explicit `get_engine()`), added `is_stopping` early exits before/inside
+       `warm_compiler()`, and trimmed `pyperf_site/sitecustomize.py` `command_child` to call `paal.install()` directly.
+   - **Post-fix impact (quiet-machine PGO+LTO 3.15.3t `bench_pyperf` & `.venv`):**
+     - `python_startup` (`hir direct`): **`958.1 ms -> 101.84 ms`** (**9.41x faster**, **4.26x faster** than
+       `20261205`'s `433.4 ms`); `hir hookless`: **`47.22 ms`** (`2.50x` vs ceval `18.90 ms`); `rote`: **`59.05 ms`**.
+     - `stdlib_startup`: **`5.40x -> 2.86x`** vs ceval (`hir direct`, `1.158 s`) / **`3.45x`** (`hir hookless`).
+     - Cold `import paal` (`.venv`): **`410.1 ms` (272 mods) -> `45.6 ms` (11 mods)**; `import paal; paal.install()`:
+       **`1,102.5 ms` (511 mods) -> `47.3 ms` (11 mods, 23.3x faster)**; `import paal.hir.ir.ops`: **`155.3 -> 70.8 ms`**;
+       `opinfo.intrinsics` / `qbe.il` / `mir.nodes` / `qbe.types`: **`67/65/48/48 ms -> 15/18/11/11 ms` (3.5–4.5x faster)**.
+     - Verified `make fgc` (`flake8`, `ruff`, `mypy` across 1,205 files) + 664+ tests (`test_clean`, `test_import`,
+       `test_autoload`, `test_independence`, `test_lazy_imports`, `test_self_accel`, `test_compile_workers`,
+       `dataclasses/tests`, `rote/tests`, `llpy/tests`, `cpy/tests`, `mir/tests`, `opinfo/tests`, `gc/tests/test_probe`).
 2. **`async_tree_eager` `+56%` regression vs `20261205` (`107.7 -> 168.3 ms`, `0.83x -> 1.27x` vs `ceval`, all
    `async_tree*` +5% to +56%):**
    - Settled cleanly (`9.79 s`, `still_compiling=[]`, only 18 deopts, rock-solid `vals=[172.7, 175.5, 158.3, 160.5,

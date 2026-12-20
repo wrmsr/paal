@@ -195,9 +195,9 @@ class CompiledMatcher(ta.Generic[CtxT, ResT]):
     name: str
     fingerprint: str
     table: ta.Mapping[ta.Any, ta.Callable[..., ResT | None]] = (
-        dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+        dc.field() | dc.field_options(repr_fn='short')
     )
-    fallback: ta.Callable[..., ResT | None] | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
+    fallback: ta.Callable[..., ResT | None] | None = dc.field() | dc.field_options(repr_fn='or_none')
     module: types.ModuleType
     stats: MatcherStats | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     prebuilt: bool = False

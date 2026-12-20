@@ -36,29 +36,46 @@ LITERAL_SEQUENCE_TYPES = (
     list,
 )
 
+_LITERAL_VALUE_TYPE_SET: frozenset[type] = frozenset(LITERAL_VALUE_TYPES)
+_DC_FIELD_NAMES_CACHE: dict[type, tuple[str, ...]] = {}
+
 
 def literal_key(value: ta.Any) -> ta.Any:
     tp = type(value)
-    if tp in LITERAL_VALUE_TYPES:
+    lit = _LITERAL_VALUE_TYPE_SET
+    if tp in lit:
         return value
+
+    if tp is tuple:
+        for v in value:
+            if type(v) not in lit:
+                return tuple([x if type(x) in lit else literal_key(x) for x in value])
+        return value
+
+    if tp is list:
+        return tuple([x if type(x) in lit else literal_key(x) for x in value])
 
     if tp is float:
         if math.isfinite(value):
             return ('float', value)
         raise UncacheableKeyError(value)
 
-    if tp in LITERAL_SEQUENCE_TYPES:
-        return tuple(literal_key(v) for v in value)
-
     if tp is frozenset:
-        return ('frozenset', tuple(sorted(literal_key(v) for v in value)))
+        return ('frozenset', tuple(sorted([x if type(x) in lit else literal_key(x) for x in value])))
 
     if isinstance(value, enum.Enum):
         cls = type(value)
         return ('enum', cls.__module__, cls.__qualname__, value.name)
 
     if dc.is_dataclass(value) and not isinstance(value, type):
-        return tuple(literal_key(getattr(value, f.name)) for f in dc.fields(value))
+        fnames = _DC_FIELD_NAMES_CACHE.get(tp)
+        if fnames is None:
+            fnames = tuple(f.name for f in dc.fields(tp))
+            _DC_FIELD_NAMES_CACHE[tp] = fnames
+        return tuple([
+            v if type(v := getattr(value, n)) in lit else literal_key(v)
+            for n in fnames
+        ])
 
     raise UncacheableKeyError(tp)
 

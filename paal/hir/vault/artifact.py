@@ -292,9 +292,9 @@ class DeoptTableSpec:
     const_slots: tuple[PatchSlot, ...]
     n_sites: int
     n_locs: int
-    sites_bytes: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    locs_bytes: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    code_bytes: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    sites_bytes: bytes = dc.field() | dc.field_options(repr_fn='short')
+    locs_bytes: bytes = dc.field() | dc.field_options(repr_fn='short')
+    code_bytes: bytes = dc.field() | dc.field_options(repr_fn='short')
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -331,10 +331,10 @@ class HirMetadataSpec:
 class FramelessPart:
     """Relocatable secondary register-passing `fast_frameless_entry` body bundled inside a `CachedArtifact`."""
 
-    text_bytes: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    text_bytes: bytes = dc.field() | dc.field_options(repr_fn='short')
     pt_offset: int
     patch_slots: tuple[PatchSlot, ...]
-    arm64_relocs: tuple[Arm64RelocSpec, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    arm64_relocs: tuple[Arm64RelocSpec, ...] = dc.field() | dc.field_options(repr_fn='short')
     site_words: tuple[SiteWordsSpec, ...]
     body_cells: tuple[BodyCellSpec, ...]
     dep_globals: tuple[DepGlobalSpec, ...]
@@ -349,12 +349,12 @@ class CachedArtifact:
     """Complete relocatable, self-validating compiled HIR artifact for one code variant."""
 
     epoch: str
-    code_digest: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    code_digest: bytes = dc.field() | dc.field_options(repr_fn='short')
     variant: VariantSpec
-    text_bytes: bytes = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    text_bytes: bytes = dc.field() | dc.field_options(repr_fn='short')
     pt_offset: int
     patch_slots: tuple[PatchSlot, ...]
-    arm64_relocs: tuple[Arm64RelocSpec, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    arm64_relocs: tuple[Arm64RelocSpec, ...] = dc.field() | dc.field_options(repr_fn='short')
     validations: tuple[ValidationRecord, ...]
     site_words: tuple[SiteWordsSpec, ...]
     body_cells: tuple[BodyCellSpec, ...]

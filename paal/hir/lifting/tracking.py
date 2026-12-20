@@ -103,7 +103,7 @@ def may_be_null(v: Value, st: State | None = None, _seen: set[Phi] | None = None
 
 @dc.dataclass(slots=True)
 class Entry:
-    value: Value = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    value: Value = dc.field() | dc.field_options(repr_fn='short')
     owned: bool = False
     # a borrow of this pending local (`value` is its machine number)
     local: int | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
@@ -116,11 +116,11 @@ class TypeFact(ta.NamedTuple):
 
 @dc.dataclass(slots=True)
 class State:
-    stack: list[Entry] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    locals: list[Local] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    stack: list[Entry] = dc.field() | dc.field_options(repr_fn='short')
+    locals: list[Local] = dc.field() | dc.field_options(repr_fn='short')
     # an object -> its value as a machine int, where that is known here
-    ints: dict[Value, Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    floats: dict[Value, Value] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)  # ... as a double
+    ints: dict[Value, Value] = dc.field() | dc.field_options(repr_fn='short')
+    floats: dict[Value, Value] = dc.field() | dc.field_options(repr_fn='short')  # ... as a double
     # an object -> the type a guard has found it to be an instance of, and the version it found the type at: good
     # until Python runs (which may change the type) - except for IMMUTABLE_TYPES, which never change
     types: dict[Value, TypeFact] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
@@ -193,7 +193,7 @@ class Inline:
     """
 
     # the frame at the call (with what the callers of a nested splice hold)
-    call_state: FrameState = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    call_state: FrameState = dc.field() | dc.field_options(repr_fn='short')
     nparams: int
     depth: int
     func: types.FunctionType | None  # the function whose body it is (None for unescaped local MAKE_FUNCTION splice)

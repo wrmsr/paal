@@ -63,14 +63,21 @@ def exec_module(
 ##
 
 
+_CODE_TYPE = types.CodeType
+
+
 def clone_code(code: types.CodeType) -> types.CodeType:
     """Return a fresh `CodeType` (recursively cloning nested code constants) with empty runtime extra state."""
 
-    new_consts = tuple(
-        clone_code(c) if isinstance(c, types.CodeType) else c
-        for c in code.co_consts
-    )
-    return code.replace(co_consts=new_consts)
+    consts = code.co_consts
+    for c in consts:
+        if type(c) is _CODE_TYPE:
+            new_consts = tuple([
+                clone_code(x) if type(x) is _CODE_TYPE else x
+                for x in consts
+            ])
+            return code.replace(co_consts=new_consts)
+    return code.replace()
 
 
 def call_with_cloned_code(

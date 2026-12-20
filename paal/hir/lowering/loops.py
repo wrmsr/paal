@@ -63,18 +63,18 @@ KINDS: ta.Mapping[type, str] = frozendict({
 class Step:
     """One FOR_ITER, as the lowering hands it over."""
 
-    instr: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
     depth: int                 # the operand stack's depth with the iterator on it
     exhausted: str             # the labels each way
     body: str
     # ... and where the interpreter goes on each way, if it must
-    exhausted_at: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    body_at: DecodedInstr = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    exhausted_at: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
+    body_at: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
     # 'list', 'tuple', 'range', 'generator'; None: not known
-    kind: str | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
+    kind: str | None = dc.field() | dc.field_options(repr_fn='or_none')
     raised: str                # where to go when the step has raised (the frame as it is here)
     # writes pending locals back; None: there are none (an observed graph)
-    flush: ta.Callable[[], None] | None = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    flush: ta.Callable[[], None] | None = dc.field() | dc.field_options(repr_fn='short')
     # in-body FOR_ITER: iterator directly from SSA, next item written to alloca, generic path lazily pushes callee chain
     iter_ref: MirValue | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     idx_slot: MirValue | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')

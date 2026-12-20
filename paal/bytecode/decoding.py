@@ -10,7 +10,6 @@ own memory (paal.baseline, paal.rote) needs nothing more at a join; one that kee
 its phis from the same depths.
 """
 import bisect
-import sys
 import types
 
 from ..marks import marks_of
@@ -21,6 +20,7 @@ from ..utils import dataclasses as dc
 from .codeattrs import code_bytes
 from .codeattrs import code_instructions
 from .exceptiontable import parse_exception_table
+from .monitoring import is_instrumented
 
 
 ##
@@ -64,11 +64,11 @@ class HandlerInfo:
 @dc.class_options(no_gc=True, unboxed='auto')
 class DecodedInstr:
     offset: int         # bytecode offset (identifies jump targets)
-    opinfo: OpInfo = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    opinfo: OpInfo = dc.field() | dc.field_options(repr_fn='short')
     oparg: int
     stack_depth: int    # number of live operand-stack slots BEFORE this instruction
     # jump/branch target offset (absolute), else None
-    target: int | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
+    target: int | None = dc.field() | dc.field_options(repr_fn='or_none')
     # the exception handler protecting this instruction, if any
     handler: HandlerInfo | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
 
@@ -88,7 +88,7 @@ class Block:
     label: str        # 'bb{leader_offset}'
     offset: int       # leader (first) bytecode offset
     entry_depth: int  # operand-stack depth on entry (all predecessors agree)
-    instrs: tuple[DecodedInstr, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    instrs: tuple[DecodedInstr, ...] = dc.field() | dc.field_options(repr_fn='short')
     successors: tuple[str, ...]  # resolved block labels; see _control_successors for the per-control ordering
 
 
@@ -96,7 +96,7 @@ class Block:
 @dc.class_options(no_gc=True, unboxed='auto')
 class DecodedCode:
     # reachable blocks, entry first, in a deterministic order
-    blocks: tuple[Block, ...] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    blocks: tuple[Block, ...] = dc.field() | dc.field_options(repr_fn='short')
     entry_label: str
     stacksize: int  # co_stacksize
 
@@ -110,30 +110,13 @@ class DecodedCode:
         return tuple(instr for block in self.blocks for instr in block.instrs)
 
 
-# monitoring events that are paal's own, by tool id (paal.hookless): no reason to refuse a code object
-OWN_MONITORING: dict[int, int] = {}
-
-
-def is_instrumented(code: types.CodeType) -> bool:
-    if sys.gettrace() is not None or sys.getprofile() is not None:
-        return True
-    mon = sys.monitoring
-    try:
-        for tool in range(6):  # the six reserved monitoring tool ids
-            if (mon.get_events(tool) & ~OWN_MONITORING.get(tool, 0)) or mon.get_local_events(tool, code):
-                return True
-    except (ValueError, TypeError):  # be conservative if the API surprises us
-        return True
-    return False
-
-
 _is_instrumented = is_instrumented
 
 
 @dc.dataclass(frozen=True, slots=True)
 class _Raw:
     offset: int
-    opinfo: OpInfo = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    opinfo: OpInfo = dc.field() | dc.field_options(repr_fn='short')
     oparg: int
     target: int | None
     prefix_offset: int = -1  # the instruction's first EXTENDED_ARG, if any

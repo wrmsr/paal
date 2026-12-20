@@ -12,7 +12,6 @@ from ...cached import cached_nullary
 from ...pygen import UncacheableKeyError
 from ...pygen import implementation_key as pygen_implementation_key
 from ...pygen import literal_key
-from ...pygen import repr_key
 from ...pygen import schema_stamp
 from ..processing.base import ProcessingContext
 from ..processing.registry import all_processing_context_item_factories
@@ -20,6 +19,7 @@ from ..processing.registry import ordered_processor_types
 from ..specs import ClassSpec
 from ..specs import FieldSpec
 from .registry import all_generator_types
+from .registry import all_generators
 
 
 ##
@@ -72,31 +72,41 @@ def _repr_fn_key(fn: ta.Any) -> str | bool:
 
 def spec_key(cs: ClassSpec) -> tuple[ta.Any, ...]:
     get_class, get_field = _spec_getters()
+    missing = dc.MISSING
 
-    def _field_spec_key(f: FieldSpec) -> tuple[ta.Any, ...]:
-        if f.default_factory is not dc.MISSING:
+    field_keys = []
+    for f in cs.fields:
+        if f.default_factory is not missing:
             dk = 'factory'
-        elif f.default is not dc.MISSING:
+        elif f.default is not missing:
             dk = 'value'
         else:
             dk = 'missing'
 
-        return (
+        field_keys.append((
             literal_key(get_field(f)),
             f.field_type.value,
             dk,
             _repr_fn_key(f.repr_fn),
-        )
+        ))
 
     return (
         literal_key(get_class(cs)),
-        tuple(_field_spec_key(f) for f in cs.fields),
+        tuple(field_keys),
         _repr_fn_key(cs.default_repr_fn),
     )
 
 
 @cached_nullary
+def _all_generators_cacheable() -> bool:
+    return not any(g.__dict__.get('cache_version') is None for g in all_generator_types())
+
+
+@cached_nullary
 def implementation_key() -> str:
+    from ..processing.driving import ensure_concerns_loaded  # noqa: PLC0415
+
+    ensure_concerns_loaded()
     return pygen_implementation_key(
         FORMAT_VERSION,
         schema_stamp(ClassSpec),
@@ -127,16 +137,15 @@ def processing_key(
         *,
         allow_uncacheable: bool = False,
 ) -> str | None:
-    generators = all_generator_types()
-    if any(g.__dict__.get('cache_version') is None for g in generators):
+    if not _all_generators_cacheable():
         return None
 
     try:
         spec = spec_key(ctx.cs)
-        concerns = tuple(literal_key(g().cache_key(ctx)) for g in generators)
+        concerns = tuple([literal_key(g.cache_key(ctx)) for g in all_generators()])
     except UncacheableKeyError:
         if allow_uncacheable:
             return None
         raise
 
-    return repr_key((spec, concerns))
+    return repr((spec, concerns))

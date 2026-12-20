@@ -44,6 +44,11 @@ class FieldType(enum.StrEnum):
 ##
 
 
+_NONE_TYPE = type(None)
+_OPT_BOOL: tuple[type, type] = (bool, _NONE_TYPE)
+_OPT_INT: tuple[type, type] = (int, _NONE_TYPE)
+
+
 @dc.dataclass(frozen=True, kw_only=True)
 class ClassOptions:
     """Stackable class-level options (all default to `None` for clean merging)."""
@@ -64,17 +69,17 @@ class ClassOptions:
     default_repr_fn: ReprFnSpec | None = None
 
     def __post_init__(self) -> None:
-        check.isinstance(self.no_gc, (bool, None))
-        check.isinstance(self.arena, (bool, None))
+        check.isinstance(self.no_gc, _OPT_BOOL)
+        check.isinstance(self.arena, _OPT_BOOL)
         if self.unboxed is not None:
             check.arg(isinstance(self.unboxed, bool) or self.unboxed == 'auto')
 
-        check.isinstance(self.cache_hash, (bool, None))
-        check.isinstance(self.soa, (bool, None))
-        check.isinstance(self.gen_replace, (bool, None))
+        check.isinstance(self.cache_hash, _OPT_BOOL)
+        check.isinstance(self.soa, _OPT_BOOL)
+        check.isinstance(self.gen_replace, _OPT_BOOL)
 
-        check.isinstance(self.repr_id, (bool, None))
-        check.isinstance(self.terse_repr, (bool, None))
+        check.isinstance(self.repr_id, _OPT_BOOL)
+        check.isinstance(self.terse_repr, _OPT_BOOL)
         if self.default_repr_fn is not None:
             _check_repr_fn(self.default_repr_fn)
 
@@ -91,10 +96,14 @@ class FieldOptions:
     def __post_init__(self) -> None:
         if self.unboxed is not None:
             check.arg(self.unboxed is False or self.unboxed in UNBOXED_TYPES)
-        check.isinstance(self.inline, (bool, None))
+        check.isinstance(self.inline, _OPT_BOOL)
         if self.repr_fn is not None:
             _check_repr_fn(self.repr_fn)
-        check.isinstance(self.repr_priority, (int, None))
+        check.isinstance(self.repr_priority, _OPT_INT)
+
+
+_EMPTY_CLASS_OPTIONS = ClassOptions()
+_EMPTY_FIELD_OPTIONS = FieldOptions()
 
 
 ##
@@ -131,7 +140,7 @@ def class_options(
     }
 
     # Validate eagerly at decorator creation time too.
-    ClassOptions(
+    opts = ClassOptions(
         no_gc=no_gc,
         arena=arena,
         unboxed=unboxed,
@@ -145,8 +154,11 @@ def class_options(
 
     def inner(cls):
         check.isinstance(cls, type)
-        cur = cls.__dict__.get(CLASS_OPTIONS_ATTR, ClassOptions())
-        setattr(cls, CLASS_OPTIONS_ATTR, dc.replace(cur, **updates))
+        cur = cls.__dict__.get(CLASS_OPTIONS_ATTR)
+        if cur is None:
+            setattr(cls, CLASS_OPTIONS_ATTR, opts)
+        else:
+            setattr(cls, CLASS_OPTIONS_ATTR, dc.replace(cur, **updates))
         return cls
 
     return inner
@@ -157,10 +169,11 @@ class FieldOptionsModifier(field_modifier):
         super().__init__(fn)
 
         self.options = options
+        self._metadata = types.MappingProxyType({FieldOptions: options})
 
     @property
     def metadata(self) -> ta.Mapping[ta.Any, ta.Any]:
-        return types.MappingProxyType({FieldOptions: self.options})
+        return self._metadata
 
 
 def field_options(
@@ -190,11 +203,16 @@ def field_options(
     )
 
     def inner(f: dc.Field) -> dc.Field:
-        cur = f.metadata.get(FieldOptions, FieldOptions()) if f.metadata else FieldOptions()
-        f.metadata = types.MappingProxyType({
-            **f.metadata,
-            FieldOptions: dc.replace(cur, **updates),
-        })
+        md = f.metadata
+        if not md:
+            f.metadata = types.MappingProxyType({FieldOptions: opts})
+        elif (cur := md.get(FieldOptions)) is None:
+            f.metadata = types.MappingProxyType({**md, FieldOptions: opts})
+        else:
+            f.metadata = types.MappingProxyType({
+                **md,
+                FieldOptions: dc.replace(cur, **updates),
+            })
         return f
 
     return FieldOptionsModifier(opts, inner)
@@ -204,22 +222,23 @@ def field_options(
 
 
 def get_class_options(cls: type) -> ClassOptions:
-    return cls.__dict__.get(CLASS_OPTIONS_ATTR, ClassOptions())
+    return cls.__dict__.get(CLASS_OPTIONS_ATTR, _EMPTY_CLASS_OPTIONS)
 
 
 def get_field_options(f: dc.Field) -> FieldOptions:
-    if not f.metadata:
-        return FieldOptions()
+    md = f.metadata
+    if not md:
+        return _EMPTY_FIELD_OPTIONS
     try:
-        return f.metadata[FieldOptions]
+        return md[FieldOptions]
     except (KeyError, AttributeError, TypeError):
-        return FieldOptions()
+        return _EMPTY_FIELD_OPTIONS
 
 
 ##
 # Normalized immutable specs (structural inputs + opaque runtime bindings separated for AOT keying).
 
-@dc.dataclass(frozen=True, kw_only=True, eq=False)
+@dc.dataclass(frozen=True, kw_only=True, eq=False, slots=True)
 class FieldSpec:
     name: str
     annotation: ta.Any
@@ -246,7 +265,7 @@ class FieldSpec:
     field_type: FieldType = FieldType.INSTANCE
 
 
-@dc.dataclass(frozen=True, kw_only=True, eq=False)
+@dc.dataclass(frozen=True, kw_only=True, eq=False, slots=True)
 class ClassSpec:
     fields: tuple[FieldSpec, ...]
 

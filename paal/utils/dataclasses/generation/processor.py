@@ -19,7 +19,6 @@ from ..processing.base import Processor
 from ..processing.phases import ProcessorPhase
 from ..processing.registry import register_processing_context_item_factory
 from ..processing.registry import register_processor_type
-from .base import Generator
 from .compiler import CompiledInstaller
 from .compiler import OpCompiler
 from .globals import fn_global_values
@@ -27,7 +26,7 @@ from .keys import implementation_key
 from .keys import processing_key
 from .ops import Op
 from .ops import OpRef
-from .registry import all_generator_types
+from .registry import all_generators
 from .values import Bindings
 from .values import Val
 
@@ -101,8 +100,7 @@ def _prepare_generation(ctx: ProcessingContext) -> PreparedGeneration:
     post_ops: list[Op] = []
     post_bindings: dict[OpRef[ta.Any], Val] = {}
 
-    for g_ty in all_generator_types():
-        g: Generator = g_ty()
+    for g in all_generators():
         if (gen := g.generate(ctx)) is None:
             continue
 
@@ -131,8 +129,8 @@ def _prepare_generation(ctx: ProcessingContext) -> PreparedGeneration:
 @register_processor_type(phase=ProcessorPhase.GENERATION)
 class GeneratorProcessor(Processor):
     def check(self) -> None:
-        for g_ty in all_generator_types():
-            g_ty().check(self._ctx)
+        for g in all_generators():
+            g.check(self._ctx)
 
     def _try_run_aot(self, cls: type) -> bool:
         cg_pkg = self._ctx.pkg_cfg.pkg
@@ -140,17 +138,19 @@ class GeneratorProcessor(Processor):
             return False
 
         cg_mod_spec = f'{cg_pkg}._dataclasses'
-        try:
-            __import__(cg_mod_spec)
-        except ImportError:
-            if (vo := self._ctx.option(Verbosity)) is not None and vo.warn:
-                warnings.warn(
-                    f'Codegen module missing for {cls.__module__}.{cls.__qualname__} at {cg_mod_spec}',
-                    CodegenMissingWarning,
-                )
-            return False
+        cg_mod = sys.modules.get(cg_mod_spec)
+        if cg_mod is None:
+            try:
+                __import__(cg_mod_spec)
+            except ImportError:
+                if (vo := self._ctx.option(Verbosity)) is not None and vo.warn:
+                    warnings.warn(
+                        f'Codegen module missing for {cls.__module__}.{cls.__qualname__} at {cg_mod_spec}',
+                        CodegenMissingWarning,
+                    )
+                return False
+            cg_mod = sys.modules[cg_mod_spec]
 
-        cg_mod = sys.modules[cg_mod_spec]
         if getattr(cg_mod, 'IMPLEMENTATION_KEY', None) != implementation_key():
             return False
 

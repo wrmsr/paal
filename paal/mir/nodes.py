@@ -438,8 +438,8 @@ class Param:
 @dc.dataclass(slots=True)
 class Function:
     name: str
-    ret: Ty | None = dc.field(metadata=dc.field_options(repr_fn='or_none').metadata)
-    params: list[Param] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    ret: Ty | None = dc.field() | dc.field_options(repr_fn='or_none')
+    params: list[Param] = dc.field() | dc.field_options(repr_fn='short')
     blocks: list[Block] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
 
     # facts a producer records for passes (e.g. the frame layout the lowering used); never rendered

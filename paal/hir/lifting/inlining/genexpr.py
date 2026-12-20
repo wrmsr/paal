@@ -72,10 +72,10 @@ class _RetryFloatError(Exception):
 
 @dc.dataclass(slots=True)
 class _GenexprPlan:
-    decoded: DecodedCode = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    decoded: DecodedCode = dc.field() | dc.field_options(repr_fn='short')
     for_lbl: str
     body_lbl: str
-    body_order: list[DecodedBlock] = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    body_order: list[DecodedBlock] = dc.field() | dc.field_options(repr_fn='short')
     is_range: bool
     seq_cls: type | None
     need_guard_ver: int

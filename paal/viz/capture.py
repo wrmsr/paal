@@ -226,12 +226,12 @@ class FunctionView:
     arch: str
     tier: str
     engine_kind: str
-    source: str = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    source: str = dc.field() | dc.field_options(repr_fn='short')
     source_lineno: int
-    bytecode: str = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    hir: str = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    qbe_il: str = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
-    asm: str = dc.field(metadata=dc.field_options(repr_fn='short').metadata)
+    bytecode: str = dc.field() | dc.field_options(repr_fn='short')
+    hir: str = dc.field() | dc.field_options(repr_fn='short')
+    qbe_il: str = dc.field() | dc.field_options(repr_fn='short')
+    asm: str = dc.field() | dc.field_options(repr_fn='short')
     frameless_qbe_il: str = dc.field(default='') | dc.field_options(repr_fn='short')
     frameless_asm: str = dc.field(default='') | dc.field_options(repr_fn='short')
     code_bytes: int = 0

@@ -27,3 +27,8 @@ def all_generator_types() -> tuple[type[Generator], ...]:
         (g for g, _ in _GENERATOR_TYPES.items()),
         key=lambda g_ty: (0 if g_ty.stage == 'pre_slots' else 1, g_ty.__name__),
     ))
+
+
+@cached_nullary
+def all_generators() -> tuple[Generator, ...]:
+    return tuple(g_ty() for g_ty in all_generator_types())
