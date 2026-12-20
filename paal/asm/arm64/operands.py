@@ -20,6 +20,7 @@ type Arm64Operand = ta.Union[  # noqa
     Arm64Condition,
     Arm64Barrier,
     Arm64BtiKind,
+    Arm64RegShift,
     Arm64ShiftedImmediate,
     Arm64MemOffset,
     Arm64MemPreIndex,
@@ -73,7 +74,22 @@ class Arm64BtiKind(Enum):
     JC = 0b11
 
 
+class Arm64ShiftKind(Enum):
+    LSL = 0
+    LSR = 1
+    ASR = 2
+
+
 ##
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True, unboxed='auto')
+class Arm64RegShift:
+    """The optional shift on the second register of an arithmetic instruction."""
+
+    kind: Arm64ShiftKind
+    amount: int
 
 
 @dc.dataclass(frozen=True, slots=True)

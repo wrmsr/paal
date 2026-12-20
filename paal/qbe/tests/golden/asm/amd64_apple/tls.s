@@ -103,6 +103,8 @@ _main:
 .balign 16
 _thread:
 	endbr64
+	pushq %rbp
+	movq %rsp, %rbp
 	movq _i@tlvp(%rip), %rdi
 	movq (%rdi), %rax
 	callq *%rax
@@ -112,6 +114,7 @@ _thread:
 	movq (%rdi), %rax
 	callq *%rax
 	movslq (%rax), %rax
+	leave
 	ret
 /* end function thread */
 
@@ -119,9 +122,12 @@ _thread:
 .balign 16
 _xaddr:
 	endbr64
+	pushq %rbp
+	movq %rsp, %rbp
 	movq _x@tlvp(%rip), %rdi
 	movq (%rdi), %rax
 	callq *%rax
+	leave
 	ret
 /* end function xaddr */
 
@@ -129,10 +135,13 @@ _xaddr:
 .balign 16
 _xaddroff4:
 	endbr64
+	pushq %rbp
+	movq %rsp, %rbp
 	movq _x@tlvp(%rip), %rdi
 	movq (%rdi), %rax
 	callq *%rax
 	addq $4, %rax
+	leave
 	ret
 /* end function xaddroff4 */
 
@@ -140,6 +149,9 @@ _xaddroff4:
 .balign 16
 _xaddroff:
 	endbr64
+	pushq %rbp
+	movq %rsp, %rbp
+	subq $8, %rsp
 	pushq %rbx
 	movq %rdi, %rbx
 	movq _x@tlvp(%rip), %rdi
@@ -147,6 +159,7 @@ _xaddroff:
 	callq *%rax
 	addq %rbx, %rax
 	popq %rbx
+	leave
 	ret
 /* end function xaddroff */
 
@@ -154,6 +167,9 @@ _xaddroff:
 .balign 16
 _xvalcnt:
 	endbr64
+	pushq %rbp
+	movq %rsp, %rbp
+	subq $8, %rsp
 	pushq %rbx
 	movq %rdi, %rbx
 	movq _x@tlvp(%rip), %rdi
@@ -161,6 +177,7 @@ _xvalcnt:
 	callq *%rax
 	movl (%rax, %rbx, 4), %eax
 	popq %rbx
+	leave
 	ret
 /* end function xvalcnt */
 

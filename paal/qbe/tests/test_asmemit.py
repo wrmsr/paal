@@ -22,6 +22,7 @@ from ...asm.linking import Arm64Linker
 from ...asm.linking import Linker
 from ...asm.linking import link_module
 from ...asm.relocations import Relocation
+from ...asm.sections import SectionKind
 from ...asm.text.parsing import assemble_text
 from .. import util
 from ..amd64 import targ as amd64_targ
@@ -29,6 +30,8 @@ from ..amd64.asmemit import _Amd64SysvAsmEmitfn
 from ..amd64.emit import _E
 from ..amd64.emit import _Amd64SysvEmitfn
 from ..amd64.types import RBP
+from ..amd64.types import XMM0
+from ..amd64.types import XMM1
 from ..arm64 import targ as arm64_targ
 from ..asmemit import AsmOut
 from ..check import nn
@@ -36,8 +39,10 @@ from ..driver import Driver
 from ..ops import O
 from ..types import CBITS
 from ..types import CON
+from ..types import KD
 from ..types import KL
 from ..types import SLOT
+from ..types import TMP
 from ..types import Con
 from ..types import Fn
 from ..types import Ins
@@ -128,6 +133,37 @@ def test_the_asm_emitter_links_to_what_the_text_does(any_ssa_file, target):
     assert got_unapplied == want_unapplied
     for name, addr in got.symbols.items():
         assert want.symbols.get(name) == addr, name
+
+
+@pytest.mark.parametrize('target', ['amd64_sysv', 'amd64_apple'])
+def test_repeated_float_negation_keeps_each_relocation(target):
+    # A sign mask needs a relocation even though both operands in the memo key are registers.
+    src = ''.join(f"""export function d $neg{n}(d %a) {{
+@start
+    %r =d neg %a
+    ret %r
+}}
+""" for n in range(3))
+    text = _by_text(src, target).section(SectionKind.TEXT)
+    direct = _by_asm(src, target).section(SectionKind.TEXT)
+    assert len(direct.relocations) == 3
+    assert [r.offset for r in direct.relocations] == [r.offset for r in text.relocations]
+
+
+@pytest.mark.parametrize('op', [O.add, O.sub, O.div])
+def test_two_address_conversion_preserves_allocated_operands(op):
+    ctx = _ctx('amd64_sysv')
+    ctx.options['textonly'] = True
+    f = io.StringIO()
+    e = _E(f, Fn())
+    ins = Ins(op, KD, TMP(XMM0), TMP(XMM1), TMP(XMM0))
+    original = ins.copy()
+    _Amd64SysvEmitfn(ctx)._emitins(ins, e)
+    assert ins == original
+    out = AsmOut(Arch.AMD64)
+    _Amd64SysvAsmEmitfn(ctx, out)._emitins(ins, e)
+    assert ins == original
+    assert out.assembler.finish().data == assemble_text('.text\n' + f.getvalue(), Arch.AMD64).sections[0].data
 
 
 def test_a_64_bit_constant_stored_to_a_slot():

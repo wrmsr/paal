@@ -526,6 +526,9 @@ def _add_sse(b: _Builder) -> None:
     b.add('xorps', (0x0f, 0x57), (_rm(*x), _reg(*x)))
     b.add('xorpd', (0x0f, 0x57), (_rm(*x), _reg(*x)), prefixes=p66)
     b.add('pxor', (0x0f, 0xef), (_rm(*x), _reg(*x)), prefixes=p66)
+    b.add('pcmpeqd', (0x0f, 0x76), (_rm(*x), _reg(*x)), prefixes=p66)
+    for mn, op in (('pslld', 0x72), ('psllq', 0x73)):
+        b.add(mn, (0x0f, op), (ImmRole(1, signed=False), _rm(*x, mem_ok=False)), prefixes=p66, modrm_ext=6)
 
     # comparisons
     b.add('ucomiss', (0x0f, 0x2e), (_rm(*x), _reg(*x)))

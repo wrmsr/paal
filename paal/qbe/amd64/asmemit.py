@@ -30,7 +30,6 @@ from ...asm.relocations import SymbolRefModifier
 from ...clean import defer_clean_warm
 from ...clean import is_scratch_thread
 from ..asmemit import AsmOut
-from ..asmemit import Encoded
 from ..asmemit import InsMemo
 from ..asmemit import ins_memo
 from ..asmemit import remember
@@ -39,19 +38,15 @@ from ..bits import bit
 from ..check import check
 from ..check import die
 from ..emit import ColdTramp
+from ..emit import branch_targets
 from ..emit import plan_coldmaps
 from ..emit import stashbits
 from ..ops import JJF
-from ..ops import OXSEL
 from ..ops import J
 from ..ops import O
-from ..ops import is_xsel
 from ..types import CADDR
 from ..types import CBITS
 from ..types import CUNDEF
-from ..types import KD
-from ..types import KL
-from ..types import KS
 from ..types import NCMP
 from ..types import RCON
 from ..types import RMEM
@@ -69,7 +64,6 @@ from ..types import Mem
 from ..types import R
 from ..types import Ref
 from ..types import is_reg
-from ..types import kbase
 from ..types import kwide
 from ..types import ref_type
 from ..types import ref_val
@@ -79,7 +73,6 @@ from ..types import rtype
 from ..util import Context
 from ..util import add_con
 from ..util import str_
-from .emit import _CMOV  # noqa: PLC2701
 from .emit import _CTOA  # noqa: PLC2701
 from .emit import _E  # noqa: PLC2701
 from .emit import _NEGMASK  # noqa: PLC2701
@@ -162,6 +155,8 @@ def _compile_operand(tok: str) -> _Spec:
         return _Spec('tls')
     if tok.startswith('%%'):
         return _Spec('lit', lit=_REGISTERS[tok[2:]])
+    if tok.startswith('$'):
+        return _Spec('lit', lit=int(tok[1:]))
     if tok.startswith('4+%'):
         return _Spec('plus4', tok[3])
     if tok.endswith('>>32'):
@@ -232,7 +227,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         self._labels: dict[int, Label] = {}
 
         # what `_emit` has assembled for the Ins being emitted, while that is being kept for the memo
-        self._rec: list[Encoded] | None = None
+        self._rec: bytes | None = None
 
     def _label(self, b: Blk | None) -> Label:
         bid = nn_id(b)
@@ -256,10 +251,12 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
         if (bits := _TRUNCATING_MOVS.get(mnemonic)) is not None and operands and isinstance(operands[0], int):
             operands = (operands[0] & ((1 << bits) - 1), *operands[1:])
-        enc = encode_amd64(mnemonic, operands, lock=lock)
-        self._put(*enc)
+        data, relocs = encode_amd64(mnemonic, operands, lock=lock)
+        self._put(data, relocs)
         if (rec := self._rec) is not None:
-            rec.append(enc)
+            # Most instructions emit once. Retain those bytes directly and stop
+            # recording as soon as any component requires relocation.
+            self._rec = None if relocs else rec + data
 
     def _emit(self, mnemonic: str, *operands: ta.Any) -> None:
         self._emit_ops(mnemonic, operands)
@@ -366,7 +363,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
     def _emitf(self, s: str, i: Ins, e: _E) -> None:
         if s[0] == '+' and req(i.arg1, i.to):
-            i.arg0, i.arg1 = i.arg1, i.arg0
+            i = Ins(i.op, i.cls, i.to, i.arg1, i.arg0)
 
         if s[0] in ('+', '-'):
             check(
@@ -401,207 +398,41 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                 ops = tuple(self._operand(sp, i, e) for sp in specs)
             self._emit_ops(mnemonic, ops)
 
-    def _emitins(self, i: Ins, e: _E) -> None:  # noqa: C901
-        if i.op == O.nop:
+    def _emit_neg_mask(self, i: Ins, e: _E) -> None:
+        mask = SymbolRef(f'{self._ctx.T.asloc}fp{stashbits(self._ctx, _NEGMASK[i.cls], 16)}')
+        self._emit(f'xorp{"xxsd"[i.cls]}', Amd64Memory(RIP, None, 1, mask), _reg(ref_val(i.to), _SLONG))
+
+    def _emit_symbol_addr(self, i: Ins, e: _E) -> None:
+        con = e.fn.con[ref_val(i.arg0)]
+        check(is_reg(i.to) and con.type == CADDR)
+        if con.sym.type & STHR:
+            raise UnsupportedFeatureError('thread-local storage is not supported')
+        if self._ctx.T.windows and con.sym.type != SGLO:
+            die('extern/thread unsupported on amd64_win')
+
+        if con.sym.type == SEXT:
+            # load address from the GOT
+            check(not con.bits)
+            got = SymbolRef(symbol_name(self._ctx, str_(self._ctx, con.sym.id)), 0, SymbolRefModifier.GOTPCREL)
+            self._emit('movq', Amd64Memory(RIP, None, 1, got), _reg(ref_val(i.to), _SLONG))
             return
-
-        if i.op == O.mul:
-            if rtype(i.arg1) == RCON:
-                i.arg0, i.arg1 = i.arg1, i.arg0
-
-            if kbase(i.cls) == 0 and rtype(i.arg0) == RCON and rtype(i.arg1) == RTMP:
-                self._emitf('imul%k %0, %1, %=', i, e)
-                return
-
-            self._emit_table(i, e)
-            return
-
-        if i.op == O.sub:
-            if req(i.to, i.arg1) and not req(i.arg0, i.to):
-                if kbase(i.cls) == 1 and self._ctx.options['textonly']:
-                    i.arg1 = TMP(XMM15)
-                    self._emitf('mov%k %=, %1', i, e)
-                    self._emitf('mov%k %0, %=', i, e)
-                    i.arg0 = i.to
-                    self._emit_table(i, e)
-                    return
-
-                ineg = Ins(O.neg, i.cls, i.to, i.to, R)
-                self._emitins(ineg, e)
-                self._emitf('add%k %0, %=', i, e)
-                return
-
-            self._emit_table(i, e)
-            return
-
-        if i.op == O.neg:
-            if not req(i.to, i.arg0):
-                self._emitf('mov%k %0, %=', i, e)
-
-            if kbase(i.cls) == 0:
-                self._emitf('neg%k %=', i, e)
-            else:
-                mask = SymbolRef(f'{self._ctx.T.asloc}fp{stashbits(self._ctx, _NEGMASK[i.cls], 16)}')
-                self._emit(f'xorp{"xxsd"[i.cls]}', Amd64Memory(RIP, None, 1, mask), _reg(ref_val(i.to), _SLONG))
-
-            return
-
-        if i.op == O.div:
-            if req(i.to, i.arg1):
-                i.arg1 = TMP(XMM15)
-                self._emitf('mov%k %=, %1', i, e)
-                self._emitf('mov%k %0, %=', i, e)
-                i.arg0 = i.to
-
-            self._emit_table(i, e)
-            return
-
-        if i.op == O.copy:
-            check(rtype(i.to) != RMEM)
-            if req(i.to, R) or req(i.arg0, R):
-                return
-            if req(i.to, i.arg0):
-                return
-            t0 = rtype(i.arg0)
-            if kbase(i.cls) == 1 and t0 == RCON:
-                check(e.fn.con[ref_val(i.arg0)].type == CBITS and e.fn.con[ref_val(i.arg0)].bits == 0)
-                if is_reg(i.to):
-                    r_to = _reg(ref_val(i.to), _SLONG)
-                    self._emit('xorps' if i.cls == KS else 'xorpd', r_to, r_to)
-                else:
-                    self._emit('movl' if i.cls == KS else 'movq', 0, self._slot_mem(i.to, e))
-
-                return
-
-            if i.cls == KL and t0 == RCON and e.fn.con[ref_val(i.arg0)].type == CBITS:
-                val = e.fn.con[ref_val(i.arg0)].bits
-                if is_reg(i.to) and 0 <= val <= 0xFFFFFFFF:
-                    self._emitf('movl %W0, %W=', i, e)
-                    return
-
-                if rtype(i.to) == RSLOT and (val < -(1 << 31) or val > (1 << 31) - 1):
-                    self._emitf('movl %0, %=', i, e)
-                    self._emitf('movl %0>>32, 4+%=', i, e)
-                    return
-
-            if is_reg(i.to) and t0 == RCON and e.fn.con[ref_val(i.arg0)].type == CADDR:
-                self._emitf('lea%k %M0, %=', i, e)
-                return
-
-            if rtype(i.to) == RSLOT and t0 in (RSLOT, RMEM):
-                i.cls = KD if kwide(i.cls) else KS
-                i.arg1 = TMP(XMM15)
-                self._emitf('mov%k %0, %1', i, e)
-                self._emitf('mov%k %1, %=', i, e)
-                return
-
-            self._emitf('mov%k %0, %=', i, e)
-            return
-
-        if i.op == O.addr:
-            if rtype(i.arg0) != RCON:
-                self._emit_table(i, e)
-                return
-
-            con = e.fn.con[ref_val(i.arg0)]
-            check(is_reg(i.to) and con.type == CADDR)
-            if con.sym.type & STHR:
-                raise UnsupportedFeatureError('thread-local storage is not supported')
-            if self._ctx.T.windows and con.sym.type != SGLO:
-                die('extern/thread unsupported on amd64_win')
-
-            if con.sym.type == SEXT:
-                # load address from the GOT
-                check(not con.bits)
-                got = SymbolRef(symbol_name(self._ctx, str_(self._ctx, con.sym.id)), 0, SymbolRefModifier.GOTPCREL)
-                self._emit('movq', Amd64Memory(RIP, None, 1, got), _reg(ref_val(i.to), _SLONG))
-                return
-
-            self._emit_table(i, e)
-            return
-
-        if i.op == O.call:
-            rt = rtype(i.arg0)
-            if rt == RCON:
-                v = self._con(e.fn.con[ref_val(i.arg0)])
-                if isinstance(v, SymbolRef):
-                    # a direct call to a symbol: through the PLT, as the text frontend relocates one
-                    self._emit('callq', SymbolRef(v.name, v.addend, SymbolRefModifier.PLT))
-                else:
-                    self._emit('callq', Amd64Memory(None, None, 1, v))
-
-            elif rt == RTMP:
-                self._emitf('callq *%L0', i, e)
-
-            elif rt == RMEM:
-                self._emitf('callq *%M0', i, e)
-
-            else:
-                die('invalid call argument')
-
-            return
-
-        if i.op == O.salloc:
-            check(e.fp == RBP)
-            self._emitf('subq %L0, %%rsp', i, e)
-            if not req(i.to, R):
-                self._emitcopy(i.to, TMP(RSP), KL, e)
-            return
-
-        if i.op == O.swap:
-            if kbase(i.cls) == 0:
-                self._emit_table(i, e)
-                return
-
-            self._emitcopy(TMP(XMM15), i.arg0, i.cls, e)
-            self._emitcopy(i.arg0, i.arg1, i.cls, e)
-            self._emitcopy(i.arg1, TMP(XMM15), i.cls, e)
-            return
-
-        if i.op == O.dbgloc:
-            return  # (debug info: no code)
-
-        if i.op == O.retaddr:
-            check(e.fp == RBP and is_reg(i.to))
-            self._emit('movq', Amd64Memory(_reg(RBP, _SLONG), None, 1, 8), _reg(ref_val(i.to), _SLONG))
-            return
-
-        if is_xsel(i.op):
-            if req(i.to, i.arg1):
-                self._emitf(_CMOV[i.op - OXSEL][0], i, e)
-            else:
-                if not req(i.to, i.arg0):
-                    self._emitf('mov %0, %=', i, e)
-                self._emitf(_CMOV[i.op - OXSEL][1], i, e)
-
-            return
-
-        if i.op == O.xtest and rtype(i.arg0) == RCON:
-            c = e.fn.con[ref_val(i.arg0)]
-            if c.type == CBITS:
-                if 0 <= c.bits <= 127:
-                    if is_reg(i.arg1):
-                        self._emitf('testb %0, %B1', i, e)
-                        return
-
-                    if rtype(i.arg1) in (RSLOT, RMEM):
-                        self._emitf('testb %0, %M1', i, e)
-                        return
-
-                elif c.bits == 0xFF:
-                    if is_reg(i.arg1):
-                        self._emit('cmpb', 0, _reg(ref_val(i.arg1), _SBYTE))
-                        return
-
-                    if rtype(i.arg1) == RSLOT:
-                        self._emit('cmpb', 0, self._slot_mem(i.arg1, e))
-                        return
-
-                    if rtype(i.arg1) == RMEM:
-                        self._emit('cmpb', 0, self._mem(i.arg1, e))
-                        return
 
         self._emit_table(i, e)
+
+    def _emit_call_con(self, i: Ins, e: _E) -> None:
+        v = self._con(e.fn.con[ref_val(i.arg0)])
+        if isinstance(v, SymbolRef):
+            # a direct call to a symbol: through the PLT, as the text frontend relocates one
+            self._emit('callq', SymbolRef(v.name, v.addend, SymbolRefModifier.PLT))
+        else:
+            self._emit('callq', Amd64Memory(None, None, 1, v))
+
+    def _emit_dbgloc(self, i: Ins, e: _E) -> None:
+        return  # (debug info: no code)
+
+    def _emit_retaddr(self, i: Ins, e: _E) -> None:
+        check(e.fp == RBP and is_reg(i.to))
+        self._emit('movq', Amd64Memory(_reg(RBP, _SLONG), None, 1, 8), _reg(ref_val(i.to), _SLONG))
 
     def _ref_key(self, r: Ref, e: _E) -> ta.Hashable:
         """
@@ -852,11 +683,10 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                     run_data.extend(data)
                     continue
 
-                rec: list[Encoded] = []
-                self._rec = rec
-                self._emitins(i.copy(), e)
+                self._rec = b''
+                self._emitins(i, e)
                 if self._rec is not None:
-                    remember(memo, key, rec)
+                    remember(memo, key, self._rec)
                 self._rec = None
                 run_data = None
 
@@ -880,15 +710,10 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
             else:
                 c = jt - JJF
                 if 0 <= c <= NCMP:
-                    if b.link is b.s2:
-                        b.s1, b.s2 = b.s2, b.s1
-                        n = 0
-                    else:
-                        n = 1
-
-                    asm.emit(_JCC[c][n], self._label(b.s2))
-                    if b.s1 is not b.link:
-                        asm.emit('jmp', self._label(b.s1))
+                    n, target, other = branch_targets(b)
+                    asm.emit(_JCC[c][n], self._label(target))
+                    if other is not b.link:
+                        asm.emit('jmp', self._label(other))
                     else:
                         lbl = False
                 else:

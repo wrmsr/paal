@@ -508,6 +508,7 @@ def _process_dataclass__7ed26e720bfb781505245d390b3dfe9b683b56ea():
     cls_names=(
         ('paal.asm.arm64.fields', 'LogicalImmField'),
         ('paal.asm.arm64.fields', 'MovImmField'),
+        ('paal.asm.arm64.fields', 'RegShiftField'),
         ('paal.asm.arm64.fields', 'ShiftAmountField'),
     ),
 )
@@ -1540,6 +1541,113 @@ def _process_dataclass__ac4e2cdcc9211bcd202e4ad8ad144d1afd32854c():
                 f"{self.__class__.__qualname__}("
                 f"base={self.base!r}, "
                 f"offset={self.offset!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='1d58e0ce692c356e1060e58724e762b462bfea0c',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, 'auto', False, False, False, Fals"
+            "e, False), ((('kind', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
+            "'amount', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((Fal"
+            "se,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.asm.arm64.operands', 'Arm64RegShift'),
+    ),
+)
+def _process_dataclass__1d58e0ce692c356e1060e58724e762b462bfea0c():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.kind == other.kind and
+                    self.amount == other.amount
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('kind', 'amount'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.kind,
+                self.amount,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            kind,
+            amount,
+        ):
+            __dc_gen__object_setattr__(self, 'kind', kind)
+            __dc_gen__object_setattr__(self, 'amount', amount)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'kind',
+                'amount',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"kind={self.kind!r}, "
+                f"amount={self.amount!r}"
                 ")"
             )
 

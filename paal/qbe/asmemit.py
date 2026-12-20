@@ -133,10 +133,6 @@ class _ins_memos(ContextKey[dict[ta.Hashable, InsMemo]]):  # noqa: N801
     _default = ContextKey.Factory(lambda _: {})
 
 
-# an instruction as asm's encoders hand it over: its bytes, its relocations
-Encoded: ta.TypeAlias = tuple[bytes, ta.Sequence[Relocation]]
-
-
 def ins_memo(ctx: Context, flavor: ta.Hashable) -> InsMemo:
     """A flavor's memo within this compilation context."""
 
@@ -166,19 +162,14 @@ def con_key(c: Con) -> ta.Hashable:
     return None
 
 
-def remember(memo: InsMemo, key: ta.Hashable, encoded: ta.Sequence[Encoded]) -> None:
-    """Keep what an Ins assembled to - unless its key has a None in it (a ref not to be keyed on), or it relocates."""
+def remember(memo: InsMemo, key: ta.Hashable, data: bytes) -> None:
+    """Keep the relocation-free bytes of an instruction if all its operands can be keyed."""
 
     if type(key) is tuple and None in key:
         return
-
-    for _, relocations in encoded:
-        if relocations:
-            return
-
     if len(memo) >= INS_MEMO_MAX:
         memo.clear()
-    memo[key] = b''.join([data for data, _ in encoded])
+    memo[key] = data
 
 
 ##

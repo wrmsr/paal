@@ -166,6 +166,33 @@ def test_float_bits():
     assert bits_to_f32(f32_to_bits(-0.5)) == -0.5
 
 
+def test_fold_single_preserves_nan_bits_and_rounds_long_once():
+    from ..fold import foldflt
+
+    ctx = util.Context()
+    result = types.Con()
+    zero = types.Con(type=types.CBITS)
+
+    def folded(op, value):
+        left = types.Con(type=types.CBITS, bits=bits.wrap64(value))
+        foldflt(ctx, result, op, False, left, zero)
+        return result.bits
+
+    assert folded(O.cast, 0x7F800001) == 0x7F800001
+    assert folded(O.neg, 0xFF800001) == 0x7F800001
+    assert folded(O.neg, 0) == 0x80000000
+    for power in range(53, 64):
+        base = 1 << power
+        half = 1 << (power - 24)
+        first = (127 + power) << 23
+        # Both sides of an even/odd tie and of an odd/even tie.
+        for extra, ulps in ((half - 1, 0), (half, 0), (half + 1, 1), (3 * half - 1, 1), (3 * half, 2)):
+            assert folded(O.ultof, base + extra) == first + ulps
+            if power < 63:
+                assert folded(O.sltof, base + extra) == first + ulps
+                assert folded(O.sltof, -base - extra) == (first + ulps) | 0x80000000
+
+
 def test_bset():
     bs = BSet(200)
     assert bs.nt == 4

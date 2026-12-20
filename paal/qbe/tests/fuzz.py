@@ -3,6 +3,9 @@ Random programs against a backend: what the code qbe emits for a target computes
 
     python -m paal.qbe.tests.fuzz                         seeds 0..199, arm64 (cross compiled, run under qemu)
     python -m paal.qbe.tests.fuzz --target amd64          amd64, run natively
+    python -m paal.qbe.tests.fuzz --target rv64           rv64, cross assembled and run under qemu
+    python -m paal.qbe.tests.fuzz --direct                use the JIT's assembler and emit ELF objects
+    python -m paal.qbe.tests.fuzz --direct --fast         exercise first-tier code generation
     python -m paal.qbe.tests.fuzz --seeds 200 1200 --jobs 12
     python -m paal.qbe.tests.fuzz --show 17               seed 17's IL
 
@@ -12,24 +15,20 @@ from the edges of the immediate encodings (and anything else), loads and stores 
 the addressing forms, compares as values and as branches, diamonds joined by phis, short loops, and calls to a C
 helper - and every value it made that reaches its end is mixed into its result, so that far more values are live than
 there are registers. Nothing in it is undefined: no division, and a shift's count is taken modulo the width, as
-both targets' instructions take it.
+all three targets' instructions take it.
 
 `expected` is the oracle: an interpreter of exactly this IL, in Python, with no backend in it. The driver calls every
-function with a few argument tuples and prints each result and a hash of the buffer; a program passes when what it
-prints is what `expected` returns. arm64 needs a cross compiler and qemu-aarch64 (harness.find_cross).
+function with a few argument tuples and prints each result and a hash of the buffer. A program passes when what it
+prints is what `expected` returns. Cross targets need a cross compiler and qemu (harness.find_cross).
 
-test_fuzz.py runs a few seeds of it for arm64. What it found when it was written (2026-11-16), none of it fixed here:
-
-- both targets, seed 72: a load made from an earlier load of the same bytes (load.py's `_def`) takes the earlier load's
-  result shifted down without masking it - wrong when that load sign-extended (`storel; loadsh p+1; loadsh p+2`);
-- amd64, a third of the seeds: a jnz of the result of a shift by a variable count, in the shift's block, branches on
-  the shift's flags, which x86 leaves as they were when the count is zero; if-conversion fails a check in `_selsel`;
-  and a constant shift count past 255 is emitted as it is, which no assembler takes.
-
-arm64: 399 of seeds 0..399 pass (72 is the one above).
+test_fuzz.py runs a few seeds on each target, including the alias offset overflow (19) and a partially overlapping
+sign-extending load (72). The default goes through the system assembler. With --direct the compiler produces an
+object itself, so the same oracle also checks instruction encoding, branch resolution and relocations.
 """
 import concurrent.futures as cf
+import functools
 import io
+import itertools
 import os.path
 import random
 import re
@@ -38,12 +37,16 @@ import sys
 import tempfile
 import typing as ta
 
+from ...asm.arches import Arch
+from ...asm.objfmts.elf.writing import ElfWriter
 from ...utils import dataclasses as dc
 from .. import util
 from ..amd64 import targ as amd64_targ
 from ..arm64 import targ as arm64_targ
+from ..asmemit import AsmOut
 from ..check import nn
 from ..driver import Driver
+from ..rv64 import targ as rv64_targ
 from ..util import Context
 from . import harness
 
@@ -367,6 +370,10 @@ def program(seed: int) -> Program:
     rng = random.Random(seed)  # noqa: S311
     names = [f'f{k}' for k in range(rng.randrange(2, 6))]
     il = ''.join(_Gen(rng, n).function(rng.choice([8, 20, 40, 80, 160])) for n in names)
+    return make_program(il, names)
+
+
+def make_program(il: str, names: ta.Sequence[str]) -> Program:
     driver = _DRIVER % dict(
         size=BUFFER_SIZE,
         address=BUFFER_ADDRESS,
@@ -458,7 +465,7 @@ def _run(fn: _Function, mem: bytearray, args: ta.Sequence[int]) -> int:  # noqa:
             for part in m.group(3).split(','):
                 lab, v = part.split()
                 if lab[1:] == prev:
-                    phis[m.group(1)] = val(v) & (M64 if m.group(2) == 'l' else M32)
+                    phis[m.group(1)] = val(v) & (M64 if m.group(2) in ('l', 'd') else M32)
             k += 1
         env.update(phis)
         for s in blk[k:]:
@@ -476,10 +483,19 @@ def _run(fn: _Function, mem: bytearray, args: ta.Sequence[int]) -> int:  # noqa:
                 mem[span(val(m.group(3)), size)] = (val(m.group(2)) & ((1 << (8 * size)) - 1)).to_bytes(size, 'little')
                 continue
             to, cls, op, rest = nn(_DEF.match(s)).groups()
-            bits = 64 if cls == 'l' else 32
+            bits = 64 if cls in ('l', 'd') else 32
             mask = (1 << bits) - 1
             if op == 'call':
                 r = val(nn(_CALL_ARG.search(rest)).group(1)) * 31 + 7
+            elif op == 'cast':
+                # Floating-point values in parallel moves are raw bits, including NaN payloads.
+                r = val(rest)
+            elif op == 'casb':
+                addr, packed = (val(t) for t in rest.split(','))
+                off = span(addr, 1).start
+                r = int(mem[off] == packed & 0xff)
+                if r:
+                    mem[off] = (packed >> 8) & 0xff
             elif op.startswith('load'):
                 kind = op[4:]
                 size = _SIZES[kind[-1]]
@@ -511,7 +527,9 @@ def expected(il: str) -> str:
     out = []
     for f, fn in enumerate(_parse(il)):
         for k, args in enumerate(INPUTS):
-            mem = bytearray(((j + k) * 131 + 89) & 0xFF for j in range(BUFFER_SIZE))
+            # The driver's pattern repeats every 256 bytes.
+            period = bytes(((j + k) * 131 + 89) & 0xFF for j in range(256))
+            mem = bytearray((period * ((BUFFER_SIZE + 255) // 256))[:BUFFER_SIZE])
             r = _run(fn, mem, args)
             h = 0
             for b in mem:
@@ -527,7 +545,9 @@ def expected(il: str) -> str:
 _TARGETS: ta.Mapping[str, ta.Callable[[], ta.Any]] = frozendict({
     'arm64': arm64_targ.t_arm64,
     'amd64': amd64_targ.t_amd64_sysv,
+    'rv64': rv64_targ.t_rv64,
 })
+_DIRECT_ARCHES = frozendict({'amd64': Arch.AMD64, 'arm64': Arch.ARM64})
 
 
 def compile_text(il: str, target: str) -> str:
@@ -539,33 +559,50 @@ def compile_text(il: str, target: str) -> str:
     return out.getvalue()
 
 
+def compile_object(il: str, target: str, *, fast: bool = False) -> bytes:
+    ctx = Context()
+    util.set_target(ctx, _TARGETS[target]())
+    ctx.options.update(ssa_input=True, textonly=True, fast=fast)
+    arch = _DIRECT_ARCHES[target]
+    out = AsmOut(arch)
+    Driver(ctx, None, asm=out).parse(io.StringIO(il), '-')
+    return ElfWriter(arch).write(out.finish(ctx))
+
+
 def runner(target: str) -> tuple[list[str], list[str]] | None:
     """(compiler argv, argv prefix to run what it links) for a target, or None where there is none."""
 
     native = harness.native_target()
-    if (target == 'amd64' and native == 'amd64_sysv') or (target == 'arm64' and native == 'arm64'):
+    if (target == 'amd64' and native == 'amd64_sysv') or (target in ('arm64', 'rv64') and native == target):
         return ['cc'], []
     return harness.find_cross(target)
 
 
-def check(seed: int, target: str, tmp_dir: str | None = None) -> str | None:
-    """What is wrong with what `target`'s code for the seed's program prints - None if nothing is."""
+def check(
+        seed: int | Program,
+        target: str,
+        tmp_dir: str | None = None,
+        *,
+        direct: bool = False,
+        fast: bool = False,
+) -> str | None:
+    """Return the first discrepancy with the oracle, or None on success."""
 
     cc_run = runner(target)
     if cc_run is None:
         return f'no compiler and runner for {target}'
     cc, run = cc_run
-    p = program(seed)
+    p = program(seed) if isinstance(seed, int) else seed
     try:
-        text = compile_text(p.il, target)
+        data = compile_object(p.il, target, fast=fast) if direct else compile_text(p.il, target).encode()
     except Exception as e:  # noqa: BLE001
         return f'compile: {type(e).__name__}: {e}'
     with tempfile.TemporaryDirectory(dir=tmp_dir) as d:
-        asm = os.path.join(d, 'out.s')
+        asm = os.path.join(d, 'out.o' if direct else 'out.s')
         drv = os.path.join(d, 'drv.c')
         exe = os.path.join(d, 't.exe')
-        with open(asm, 'w') as f:
-            f.write(text)
+        with open(asm, 'wb') as f:
+            f.write(data)
         with open(drv, 'w') as f:
             f.write(p.driver)
         built = subprocess.run([*cc, '-O1', '-o', exe, drv, asm], check=False, capture_output=True, text=True)
@@ -576,15 +613,16 @@ def check(seed: int, target: str, tmp_dir: str | None = None) -> str | None:
         return f'exit {ran.returncode}'
     want = expected(p.il)
     if ran.stdout != want:
-        bad = [(a, b) for a, b in zip(ran.stdout.split('\n'), want.split('\n')) if a != b]
+        pairs = itertools.zip_longest(ran.stdout.split('\n'), want.split('\n'))
+        bad = [(a, b) for a, b in pairs if a != b]
         got, wanted = bad[0]
         return f'{len(bad)} lines are not what the IL means: (function, input, result, buffer) {got!r}, not {wanted!r}'
     return None
 
 
-def _job(job: tuple[int, str]) -> tuple[int, str | None]:
+def _job(seed: int, *, target: str, direct: bool, fast: bool) -> tuple[int, str | None]:
     sys.setrecursionlimit(100000)
-    return job[0], check(*job)
+    return seed, check(seed, target, direct=direct, fast=fast)
 
 
 def _main(argv: ta.Sequence[str]) -> int:
@@ -604,12 +642,17 @@ def _main(argv: ta.Sequence[str]) -> int:
     target = (option('--target', 1) or ['arm64'])[0]
     lo, hi = (int(s) for s in (option('--seeds', 2) or ['0', '200']))
     jobs = int((option('--jobs', 1) or [str(os.cpu_count() or 1)])[0])
+    direct = option('--direct', 0) is not None
+    fast = option('--fast', 0) is not None
+    if args or (fast and not direct) or target not in (_DIRECT_ARCHES if direct else _TARGETS):
+        raise SystemExit(__doc__)
     if runner(target) is None:
         print(f'no compiler and runner for {target}')
         return 2
     bad = 0
     with cf.ProcessPoolExecutor(max_workers=jobs) as pool:
-        for seed, err in pool.map(_job, [(s, target) for s in range(lo, hi)], chunksize=1):
+        job = functools.partial(_job, target=target, direct=direct, fast=fast)
+        for seed, err in pool.map(job, range(lo, hi)):
             if err is not None:
                 bad += 1
                 print(f'seed {seed}: {err}', flush=True)

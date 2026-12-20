@@ -19,6 +19,7 @@ from .types import RCALL
 from .types import RMEM
 from .types import RTMP
 from .types import TMP0
+from .types import TMP_LIMIT
 from .types import Addr
 from .types import Blk
 from .types import BSet
@@ -269,7 +270,6 @@ class _SparseLive:
         a0 = 0
         a1 = 0
         to = 0
-        ty = 0
         v = 0
         iv = 0
         r2 = 0
@@ -284,8 +284,8 @@ class _SparseLive:
                     kr |= m
                     ur |= argregs(a1, None)
                 for vr in cold_sites[rsval(a0)].vals:
-                    if ref_type(vr) == RTMP:
-                        v = ref_val(vr)
+                    if vr < TMP_LIMIT:
+                        v = vr
                         if v >= TMP0:
                             us.add(v - TMP0)
                         elif v != 0:
@@ -300,10 +300,10 @@ class _SparseLive:
                 ur |= argregs(a1, None)
 
             to = i.to
-            if ref_type(to) != RTMP:
+            if to >= TMP_LIMIT:
                 check(False)
                 return
-            v = ref_val(to)
+            v = to
             if v != 0:
                 if v >= TMP0:
                     iv = v - TMP0
@@ -316,54 +316,52 @@ class _SparseLive:
                     kr |= 1 << v
                     gr |= 1 << v
 
-            ty = ref_type(a0)
-            if ty == RTMP:
-                v = ref_val(a0)
+            if a0 < TMP_LIMIT:
+                v = a0
                 if v >= TMP0:
                     us.add(v - TMP0)
                 elif v != 0:
                     ur |= 1 << v
                     gr |= 1 << v
-            elif ty == RMEM:
+            elif ref_type(a0) == RMEM:
                 ma = mem[ref_val(a0)]
                 r2 = ma.base
-                if ref_type(r2) == RTMP:
-                    v = ref_val(r2)
+                if r2 < TMP_LIMIT:
+                    v = r2
                     if v >= TMP0:
                         us.add(v - TMP0)
                     elif v != 0:
                         ur |= 1 << v
                         gr |= 1 << v
                 r2 = ma.index
-                if ref_type(r2) == RTMP:
-                    v = ref_val(r2)
+                if r2 < TMP_LIMIT:
+                    v = r2
                     if v >= TMP0:
                         us.add(v - TMP0)
                     elif v != 0:
                         ur |= 1 << v
                         gr |= 1 << v
 
-            ty = ref_type(a1)
-            if ty == RTMP:
-                v = ref_val(a1)
+            if a1 < TMP_LIMIT:
+                v = a1
                 if v >= TMP0:
                     us.add(v - TMP0)
                 elif v != 0:
                     ur |= 1 << v
                     gr |= 1 << v
-            elif ty == RMEM:
+            elif ref_type(a1) == RMEM:
                 ma = mem[ref_val(a1)]
                 r2 = ma.base
-                if ref_type(r2) == RTMP:
-                    v = ref_val(r2)
+                if r2 < TMP_LIMIT:
+                    v = r2
                     if v >= TMP0:
                         us.add(v - TMP0)
                     elif v != 0:
                         ur |= 1 << v
                         gr |= 1 << v
                 r2 = ma.index
-                if ref_type(r2) == RTMP:
-                    v = ref_val(r2)
+                if r2 < TMP_LIMIT:
+                    v = r2
                     if v >= TMP0:
                         us.add(v - TMP0)
                     elif v != 0:
@@ -511,7 +509,6 @@ class _SparseLive:
         ins = b.ins
         a0 = 0
         a1 = 0
-        ty = 0
         v = 0
         r2 = 0
         live = False
@@ -532,8 +529,8 @@ class _SparseLive:
                     c0 += m2[0] - nrsave0
                     c1 += m2[1] - nrsave1
                 for vr in cold_sites[rsval(a0)].vals:
-                    if ref_type(vr) == RTMP:
-                        v = ref_val(vr)
+                    if vr < TMP_LIMIT:
+                        v = vr
                         if v >= TMP0:
                             live = (over_state[v] != 0) if over_stamp[v] == cur_st else outs.has(v - TMP0)
                             if not live:
@@ -567,7 +564,7 @@ class _SparseLive:
                 c0 += m2[0] - nrsave0
                 c1 += m2[1] - nrsave1
 
-            v = ref_val(i.to)
+            v = i.to
             if v != 0:
                 if v >= TMP0:
                     live = (over_state[v] != 0) if over_stamp[v] == cur_st else outs.has(v - TMP0)
@@ -586,9 +583,8 @@ class _SparseLive:
                             c0 -= 1
                     lr &= ~(1 << v)
 
-            ty = ref_type(a0)
-            if ty == RTMP:
-                v = ref_val(a0)
+            if a0 < TMP_LIMIT:
+                v = a0
                 if v >= TMP0:
                     live = (over_state[v] != 0) if over_stamp[v] == cur_st else outs.has(v - TMP0)
                     if not live:
@@ -604,11 +600,11 @@ class _SparseLive:
                     else:
                         c0 += 1
                     lr |= 1 << v
-            elif ty == RMEM:
+            elif ref_type(a0) == RMEM:
                 ma = mem[ref_val(a0)]
                 r2 = ma.base
-                if ref_type(r2) == RTMP:
-                    v = ref_val(r2)
+                if r2 < TMP_LIMIT:
+                    v = r2
                     if v >= TMP0:
                         live = (over_state[v] != 0) if over_stamp[v] == cur_st else outs.has(v - TMP0)
                         if not live:
@@ -625,8 +621,8 @@ class _SparseLive:
                             c0 += 1
                         lr |= 1 << v
                 r2 = ma.index
-                if ref_type(r2) == RTMP:
-                    v = ref_val(r2)
+                if r2 < TMP_LIMIT:
+                    v = r2
                     if v >= TMP0:
                         live = (over_state[v] != 0) if over_stamp[v] == cur_st else outs.has(v - TMP0)
                         if not live:
@@ -643,9 +639,8 @@ class _SparseLive:
                             c0 += 1
                         lr |= 1 << v
 
-            ty = ref_type(a1)
-            if ty == RTMP:
-                v = ref_val(a1)
+            if a1 < TMP_LIMIT:
+                v = a1
                 if v >= TMP0:
                     live = (over_state[v] != 0) if over_stamp[v] == cur_st else outs.has(v - TMP0)
                     if not live:
@@ -661,11 +656,11 @@ class _SparseLive:
                     else:
                         c0 += 1
                     lr |= 1 << v
-            elif ty == RMEM:
+            elif ref_type(a1) == RMEM:
                 ma = mem[ref_val(a1)]
                 r2 = ma.base
-                if ref_type(r2) == RTMP:
-                    v = ref_val(r2)
+                if r2 < TMP_LIMIT:
+                    v = r2
                     if v >= TMP0:
                         live = (over_state[v] != 0) if over_stamp[v] == cur_st else outs.has(v - TMP0)
                         if not live:
@@ -682,8 +677,8 @@ class _SparseLive:
                             c0 += 1
                         lr |= 1 << v
                 r2 = ma.index
-                if ref_type(r2) == RTMP:
-                    v = ref_val(r2)
+                if r2 < TMP_LIMIT:
+                    v = r2
                     if v >= TMP0:
                         live = (over_state[v] != 0) if over_stamp[v] == cur_st else outs.has(v - TMP0)
                         if not live:
@@ -709,7 +704,7 @@ class _SparseLive:
         b.nlive1 = nl1
 
 
-def _fill_live_sparse(ctx: Context, f: Fn) -> None:
+def _fill_live_sparse(ctx: Context, f: Fn, *, loops_only: bool) -> None:
     """Sparse `SparseBitIntSet` liveness solver for large functions (`nw > _DENSE_MAX_NW`): O(live), zero-copy."""
 
     t_ = ctx.T
@@ -786,7 +781,9 @@ def _fill_live_sparse(ctx: Context, f: Fn) -> None:
                 chg = True
 
     for n in range(nblk):
-        st.nlive_blk(rpo[n], n + 1)
+        b = rpo[n]
+        if not loops_only or b.loop > 1:
+            st.nlive_blk(b, n + 1)
 
     for n in range(nblk):
         b = rpo[n]
@@ -915,7 +912,6 @@ class _DenseLive:
         a0 = 0
         a1 = 0
         to = 0
-        ty = 0
         v = 0
         iv = 0
         wi = 0
@@ -932,8 +928,8 @@ class _DenseLive:
                     kr |= m
                     ur |= argregs(a1, None)
                 for vr in cold_sites[rsval(a0)].vals:
-                    if ref_type(vr) == RTMP:
-                        v = ref_val(vr)
+                    if vr < TMP_LIMIT:
+                        v = vr
                         if v >= TMP0:
                             iv = v - TMP0
                             use_w[base + (iv >> 5)] |= 1 << (iv & 31)
@@ -949,10 +945,10 @@ class _DenseLive:
                 ur |= argregs(a1, None)
 
             to = i.to
-            if ref_type(to) != RTMP:
+            if to >= TMP_LIMIT:
                 check(False)
                 return
-            v = ref_val(to)
+            v = to
             if v != 0:  # not req(i.to, R)
                 if v >= TMP0:
                     iv = v - TMP0
@@ -965,20 +961,19 @@ class _DenseLive:
                     kr |= 1 << v
                     gr |= 1 << v
 
-            ty = ref_type(a0)
-            if ty == RTMP:
-                v = ref_val(a0)
+            if a0 < TMP_LIMIT:
+                v = a0
                 if v >= TMP0:
                     iv = v - TMP0
                     use_w[base + (iv >> 5)] |= 1 << (iv & 31)
                 elif v != 0:
                     ur |= 1 << v
                     gr |= 1 << v
-            elif ty == RMEM:  # (rtype differs from ref_type only for the null ref, an RTMP)
+            elif ref_type(a0) == RMEM:
                 ma = mem[ref_val(a0)]
                 r2 = ma.base
-                if ref_type(r2) == RTMP:
-                    v = ref_val(r2)
+                if r2 < TMP_LIMIT:
+                    v = r2
                     if v >= TMP0:
                         iv = v - TMP0
                         use_w[base + (iv >> 5)] |= 1 << (iv & 31)
@@ -986,8 +981,8 @@ class _DenseLive:
                         ur |= 1 << v
                         gr |= 1 << v
                 r2 = ma.index
-                if ref_type(r2) == RTMP:
-                    v = ref_val(r2)
+                if r2 < TMP_LIMIT:
+                    v = r2
                     if v >= TMP0:
                         iv = v - TMP0
                         use_w[base + (iv >> 5)] |= 1 << (iv & 31)
@@ -995,20 +990,19 @@ class _DenseLive:
                         ur |= 1 << v
                         gr |= 1 << v
 
-            ty = ref_type(a1)
-            if ty == RTMP:
-                v = ref_val(a1)
+            if a1 < TMP_LIMIT:
+                v = a1
                 if v >= TMP0:
                     iv = v - TMP0
                     use_w[base + (iv >> 5)] |= 1 << (iv & 31)
                 elif v != 0:
                     ur |= 1 << v
                     gr |= 1 << v
-            elif ty == RMEM:
+            elif ref_type(a1) == RMEM:
                 ma = mem[ref_val(a1)]
                 r2 = ma.base
-                if ref_type(r2) == RTMP:
-                    v = ref_val(r2)
+                if r2 < TMP_LIMIT:
+                    v = r2
                     if v >= TMP0:
                         iv = v - TMP0
                         use_w[base + (iv >> 5)] |= 1 << (iv & 31)
@@ -1016,8 +1010,8 @@ class _DenseLive:
                         ur |= 1 << v
                         gr |= 1 << v
                 r2 = ma.index
-                if ref_type(r2) == RTMP:
-                    v = ref_val(r2)
+                if r2 < TMP_LIMIT:
+                    v = r2
                     if v >= TMP0:
                         iv = v - TMP0
                         use_w[base + (iv >> 5)] |= 1 << (iv & 31)
@@ -1181,7 +1175,6 @@ class _DenseLive:
         ins = b.ins
         a0 = 0
         a1 = 0
-        ty = 0
         v = 0
         r2 = 0
         live = False
@@ -1204,8 +1197,8 @@ class _DenseLive:
                     c0 += m2[0] - nrsave0
                     c1 += m2[1] - nrsave1
                 for vr in cold_sites[rsval(a0)].vals:
-                    if ref_type(vr) == RTMP:
-                        v = ref_val(vr)
+                    if vr < TMP_LIMIT:
+                        v = vr
                         if v >= TMP0:
                             if over_stamp[v] == cur_st:
                                 live = over_state[v] != 0
@@ -1245,7 +1238,7 @@ class _DenseLive:
                 c0 += m2[0] - nrsave0
                 c1 += m2[1] - nrsave1
 
-            v = ref_val(i.to)
+            v = i.to
             if v != 0:  # not req(i.to, R)
                 if v >= TMP0:
                     if over_stamp[v] == cur_st:
@@ -1269,9 +1262,8 @@ class _DenseLive:
                             c0 -= 1
                     lr &= ~(1 << v)
 
-            ty = ref_type(a0)
-            if ty == RTMP:
-                v = ref_val(a0)
+            if a0 < TMP_LIMIT:
+                v = a0
 
                 if v >= TMP0:
                     if over_stamp[v] == cur_st:
@@ -1294,12 +1286,12 @@ class _DenseLive:
                         c0 += 1
                     lr |= 1 << v
 
-            elif ty == RMEM:
+            elif ref_type(a0) == RMEM:
                 ma = mem[ref_val(a0)]
 
                 r2 = ma.base
-                if ref_type(r2) == RTMP:
-                    v = ref_val(r2)
+                if r2 < TMP_LIMIT:
+                    v = r2
                     if v >= TMP0:
                         if over_stamp[v] == cur_st:
                             live = over_state[v] != 0
@@ -1321,8 +1313,8 @@ class _DenseLive:
                         lr |= 1 << v
 
                 r2 = ma.index
-                if ref_type(r2) == RTMP:
-                    v = ref_val(r2)
+                if r2 < TMP_LIMIT:
+                    v = r2
                     if v >= TMP0:
                         if over_stamp[v] == cur_st:
                             live = over_state[v] != 0
@@ -1343,9 +1335,8 @@ class _DenseLive:
                             c0 += 1
                         lr |= 1 << v
 
-            ty = ref_type(a1)
-            if ty == RTMP:
-                v = ref_val(a1)
+            if a1 < TMP_LIMIT:
+                v = a1
                 if v >= TMP0:
                     if over_stamp[v] == cur_st:
                         live = over_state[v] != 0
@@ -1366,12 +1357,12 @@ class _DenseLive:
                         c0 += 1
                     lr |= 1 << v
 
-            elif ty == RMEM:
+            elif ref_type(a1) == RMEM:
                 ma = mem[ref_val(a1)]
 
                 r2 = ma.base
-                if ref_type(r2) == RTMP:
-                    v = ref_val(r2)
+                if r2 < TMP_LIMIT:
+                    v = r2
                     if v >= TMP0:
                         if over_stamp[v] == cur_st:
                             live = over_state[v] != 0
@@ -1393,8 +1384,8 @@ class _DenseLive:
                         lr |= 1 << v
 
                 r2 = ma.index
-                if ref_type(r2) == RTMP:
-                    v = ref_val(r2)
+                if r2 < TMP_LIMIT:
+                    v = r2
                     if v >= TMP0:
                         if over_stamp[v] == cur_st:
                             live = over_state[v] != 0
@@ -1424,9 +1415,11 @@ class _DenseLive:
         b.nlive1 = nl1
 
 
-def fill_live(ctx: Context, f: Fn) -> None:
+def fill_live(ctx: Context, f: Fn, *, loops_only: bool = False) -> None:
     """
-    Liveness analysis; requires rpo computation.
+    Liveness analysis. Requires RPO. With loops_only, also requires loop weights and only computes the
+    peak register counts for loop blocks. Spill costs consume these counts at back edges, after combining
+    the member blocks into the loop header. Live-in and live-out sets are always computed for all blocks.
 
     qbe walks every instruction of every block once per sweep of the fixpoint. Here a block is walked twice in all:
     once before the fixpoint, for what the walk does to any set of live temporaries - the ones it uses before
@@ -1455,7 +1448,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
     nw = (nt + _WBITS - 1) >> 5 if nt > 0 else 0
     total = nblk * nw
     if nw > _DENSE_MAX_NW or total > _DENSE_MAX_WORDS:
-        _fill_live_sparse(ctx, f)
+        _fill_live_sparse(ctx, f, loops_only=loops_only)
         if ctx.debug['L']:
             sys.stderr.write('\n> Liveness analysis:\n')
             b_dbg = f.start
@@ -1549,7 +1542,9 @@ def fill_live(ctx: Context, f: Fn) -> None:
     # the most that are live at once in each block, per class: qbe's walk, with the final `out`. What is live is
     # `out` and, over it, what the walk has said so far of the temporaries the block mentions (`over`).
     for n in range(nblk):
-        st.nlive_blk(rpo[n], n + 1)
+        b = rpo[n]
+        if not loops_only or b.loop > 1:
+            st.nlive_blk(b, n + 1)
 
     # Materialize the converged bitsets into `b.in_`, `b.out`, `b.gen` once per block (direct 32-bit word copy).
     for n in range(nblk):

@@ -11,6 +11,7 @@ import sys
 import typing as ta
 
 from .. import dump
+from ..bits import fits_symbol_offset
 from ..check import check
 from ..check import die
 from ..check import err
@@ -447,18 +448,24 @@ class _Amd64Isel:
                 op != _OCALL
                 and (c := _hascon(r0, fn)) is not None
                 and c.type == CADDR
-                and ((c.sym.type & SEXT) or (t_.apple and c.sym.type == STHR))
+                and (
+                    (c.sym.type & SEXT) or
+                    (t_.apple and c.sym.type == STHR) or
+                    not fits_symbol_offset(c.bits)
+                )
         ):
             r1 = new_tmp(ctx, 'isel', KL, fn)
             if c.bits:
                 r2 = new_tmp(ctx, 'isel', KL, fn)
-                cc = Con(type=CBITS, bits=c.bits)
-                r3 = new_con(cc, fn)
-                emit(ctx, O.add, KL, r1, r2, r3)
+                # The addend is applied after the GOT load. It may need a register itself.
+                add = Ins(O.add, KL, r1, r2, get_con(c.bits, fn))
+                emiti(ctx, add, copy=False)
+                self._fixarg_at(add, 1, KL, fn)
             else:
                 r2 = r1
 
             if t_.apple and (c.sym.type & STHR):
+                fn.leaf = False  # the TLV resolver needs a call-aligned stack
                 emit(ctx, O.copy, KL, r2, TMP(RAX), R)
                 r2 = new_tmp(ctx, 'isel', KL, fn)
                 r3 = new_tmp(ctx, 'isel', KL, fn)
@@ -875,7 +882,8 @@ class _Amd64Isel:
         des = (packed >> 8) & 0xFF
         addr_m = self._seladdr(i.arg0, tn, fn)
         r_des = new_tmp(ctx, 'cas', KW, fn)
-        emit(ctx, O.flagieq, KW, i.to, R, R)
+        if i.to != R:
+            emit(ctx, O.flagieq, KW, i.to, R, R)
         emit(ctx, O.copy, KW, R, TMP(RAX), R)
         emit(ctx, O.xcasb, KW, R, addr_m, r_des)
         self._fixarg_at(ctx.insb[ctx.curi], 0, KL, fn)
@@ -1121,7 +1129,6 @@ class _Amd64Isel:
                     if t.nuse == 1:
                         gencpy = True
                 else:
-                    fused = False
                     if t.nuse == 1 and c2 in (CIEQ, CINE) and k2 in (KW, KL):
                         other = (
                             fins.arg0 if req(fins.arg1, CON_Z) else
@@ -1133,9 +1140,8 @@ class _Amd64Isel:
                             gentest = (tk, ta0, ta1)
                             nopify(di)
                             nopify(fins)
-                            fused = True
 
-                    if not fused:
+                    if gentest is None:
                         k, c = k2, c2
                         swap = self._cmpswap(fins.arg0, c)
                         if swap:
@@ -1304,6 +1310,12 @@ class _Amd64Isel:
             chuse(r, -1, fn)
             b.jmp.type = J.jmp
             b.s2 = None
+            return
+
+        if b.ins and b.ins[-1].op == O.casb and b.ins[-1].to == r and t.nuse == 1:
+            # cmpxchg already leaves success in ZF. Keep the operation and the implicit RAX use.
+            b.ins[-1].to = R
+            b.jmp.type = J.jfieq
             return
 
         fi = self._flagi(b, 0, b.nins, fn)

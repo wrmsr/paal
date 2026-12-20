@@ -105,6 +105,56 @@ export function l $f(l %a, d %b) {
     assert recs1 == recs2
 
 
+def test_coldmap_subclass_reaches_the_same_reader():
+    class CustomColdMap(il.ColdMap):
+        pass
+
+    records = [
+        il.FuncBegin('observed', il.Cls.L),
+        il.Label('start'),
+        CustomColdMap(5, il.ColdTarget(il.Int(1)), il.ColdTarget(il.Int(2)), (il.Int(99),)),
+        il.FuncEnd(),
+    ]
+    ctx = _make_ctx('amd64_sysv')
+    out = AsmOut(Arch.AMD64)
+    Driver(ctx, None, asm=out).build(records, '<test>')
+    loc, = out.stackmaps['observed'][5]
+    assert (loc.kind, loc.val) == (LOC_CONST, 99)
+
+
+@pytest.mark.parametrize('target_name', list(_TARGETS))
+def test_local_renaming_preserves_each_observation(target_name):
+    smaps, _, _ = _compile_both("""
+export function l $observed() {
+@start
+    %x =l copy 19
+    coldmap 1, 1, 2 (%x, %x)
+    %x =l add %x, 7
+    %x =l coldmap 2, 1, 2 (%x)
+    coldexit 3, 1, 2 (%x)
+}
+""", target_name)
+    assert [(loc.kind, loc.val) for loc in smaps[('observed', 1)]] == [(LOC_CONST, 19)] * 2
+    assert [(loc.kind, loc.val) for loc in smaps[('observed', 2)]] == [(LOC_CONST, 26)]
+    assert smaps[('observed', 3)][0].kind in (LOC_REG, LOC_SLOT)
+
+
+@pytest.mark.parametrize('target_name', list(_TARGETS))
+def test_word_branch_preserves_observed_long(target_name):
+    # The low word is zero on the cold edge. The deoptimizer still needs all 64 bits of %x.
+    smaps, _, _ = _compile_both("""
+export function l $guard(l %x) {
+@start
+    jnz %x, @hot, @bail.cold
+@hot
+    ret 42
+@bail.cold
+    coldexit 1, 1, 2 (%x)
+}
+""", target_name)
+    assert smaps[('guard', 1)][0].kind in (LOC_REG, LOC_SLOT)
+
+
 @pytest.mark.parametrize('target_name', list(_TARGETS))
 def test_emit_vs_asmemit_terminating_and_resuming(target_name: str) -> None:
     src = """\

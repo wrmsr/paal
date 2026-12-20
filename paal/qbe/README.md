@@ -23,9 +23,8 @@ There are no runtime dependencies; only py3.15 is targeted.
 The layout is qbe's - same directory structure, one `.py` per `.c`, the same passes in the same order
 (`driver.py:_func`, as `main.c`), each directory's `all.h` a `types.py` - and what each pass computes is what qbe's
 computes. How it computes it is no longer qbe's line for line: the code was a near-1:1 translation, and is being
-made a Python program (docs/64) - sets of temporaries are sparse python sets rather than bit arrays, liveness
-runs on per-block summaries, the passes change instructions in place instead of rebuilding blocks through the
-emission buffer, the emitters remember what an instruction assembled to.
+made a Python program (docs/64, docs/122, docs/124). Sparse bit sets hold live temporaries, liveness runs on
+per-block summaries, passes change instructions in place and the emitters remember what an instruction assembled to.
 
 | paal.qbe | upstream qbe |
 |---|---|
@@ -35,12 +34,10 @@ emission buffer, the emitters remember what an instruction assembled to.
 | `spill.py`, `rega.py`, `emit.py` (+ `asmemit.py`), `main.py` | same names |
 | `amd64/`, `arm64/`, `rv64/` | same names (`sysv`/`winabi`/`abi`, `isel`, `emit`, `targ`) |
 
-What remains of the translation's choices: C tagged refs/bitfields are a frozen `Ref` dataclass (shared instances,
-handed out by the constructors from immutable tables for common indices); opcode and jump enums are `IntEnum`s
-generated from `ops.h`; the backward
-instruction-emission buffer (`insb`/`curi`, on the `Context`) is still how the spiller, the allocator and the
-passes that insert instructions build a block; C quirks that decide the output (gcm's sink ordering, oversized ABI
-register arrays) are preserved and commented rather than "fixed."
+Each `Ref` is an integer with a 3-bit kind and a 29-bit payload. A temporary's reference is its index. Opcode
+and jump enums are `IntEnum`s generated from `ops.h`. The backward instruction-emission buffer (`insb`/`curi`, on
+the `Context`) is still how the spiller, the allocator and the passes that insert instructions build a block.
+Some C quirks that decide the output (gcm's sink ordering, oversized ABI register arrays) are preserved and commented.
 
 docs/65 describes function ownership, compilation-local memos, the growing instruction buffer and GVN's
 dominance indices, with runtime and memory measurements on CPython 3.15.2t.
@@ -87,11 +84,19 @@ changed (`--check` only lists).
   like `tools/test.sh`'s exit 77).
 - `test_exec.py` — `tools/test.sh` semantics natively: compile with qbe, link against each test's embedded C
   driver, run, and compare the embedded expected output.
-- `test_jitcases.py` — forty-one functions as paal's JIT hands them over (`tests/jitcases`, 21 IL lines to 51,453),
+- `test_jitcases.py` — 43 functions captured from paal's JIT (`tests/jitcases`, 21 IL lines to 51,453),
   compiled as paal's backend compiles them for amd64 and arm64: assembly vs golden assembly, machine code vs its
   golden hash.
 
-`python -m paal.tools.bench_qbe` times those forty-one (`--profile` for where the time goes).
+`python -m paal.tools.bench.bench_qbe --one-process --repeat 3` reports compile time and emitted bytes for all
+43 inputs. The timed call takes IL records through the Builder, the optimizing passes and the assembler.
+Use `--fast base_` to run the first-tier passes on the 32 first-tier captures or `opt_` to restrict the default
+run to the 11 optimizing-tier captures. Add `--arch arm64` to target arm64 or `--profile 40` to profile the passes.
+
+`python -m paal.qbe.tests.fuzz --target amd64 --direct --seeds 0 2000 --jobs 12` compares the results and
+memory writes of generated programs with a small IL interpreter. Use `--direct --fast` for first-tier code or omit
+both flags for the system assembler. On Linux with a cross compiler and QEMU, use `--target arm64` or
+`--target rv64`. The RISC-V backend supports the system assembler path only.
 
 `patches/` is the record of where qbe computed something else than upstream qbe while the two were still compared
 (each patch's header says what; its input is under `tests/cases/`): the golden files come from a qbe with them

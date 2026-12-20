@@ -22,13 +22,13 @@ _f:
 	movq %xmm0, -32(%rbp)
 	movq %xmm1, -24(%rbp)
 	movsd -32(%rbp), %xmm0
-	movsd -24(%rbp), %xmm1
+	movss -24(%rbp), %xmm1
 	callq _phfa3
 	movsd -48(%rbp), %xmm0
-	movsd -40(%rbp), %xmm1
+	movss -40(%rbp), %xmm1
 	callq _phfa3
 	movsd -64(%rbp), %xmm0
-	movsd -56(%rbp), %xmm1
+	movss -56(%rbp), %xmm1
 	callq _phfa3
 	movsd -16(%rbp), %xmm0
 	leaq _dfmt(%rip), %rdi

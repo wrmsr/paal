@@ -7,6 +7,7 @@ comparisons onto slt/sltu/seqz/snez/xor combinations and the float compare primi
 import sys
 
 from .. import dump
+from ..bits import fits_symbol_offset
 from ..cfg import iter_blks
 from ..check import check
 from ..check import die
@@ -44,6 +45,7 @@ from ..types import KW
 from ..types import NCMPI
 from ..types import RCON
 from ..types import RTMP
+from ..types import SEXT
 from ..types import SLOT
 from ..types import Blk
 from ..types import Con
@@ -65,6 +67,7 @@ from ..util import get_con
 from ..util import idup
 from ..util import intern
 from ..util import is_cmp
+from ..util import new_con
 from ..util import new_tmp
 from ..util import nopify
 from ..util import salloc
@@ -87,6 +90,15 @@ def _immarg(n: int, op: int) -> bool:
     return bool(rv64_op()[op].imm) and n == 1
 
 
+# When a long supplies a word, these instructions consume just the low bits.
+# Keep the sign extension for 64-bit bitwise operations, copies and comparisons.
+_LOW_WORD_OPS = frozenset((
+    O.add, O.sub, O.mul, O.neg, O.div, O.udiv, O.rem, O.urem,
+    O.shl, O.sar, O.shr, O.storeb, O.storeh, O.storew,
+    O.extsb, O.extub, O.extsh, O.extuh, O.extsw, O.extuw, O.swtof, O.uwtof, O.cast,
+))
+
+
 class _Rv64Isel:
     def __init__(self, ctx: Context) -> None:
         super().__init__()
@@ -98,8 +110,23 @@ class _Rv64Isel:
         op = i.op if i is not None else O.copy
         if rtype(r0) == RCON:
             c = fn.con[ref_val(r0)]
+            if c.type == CADDR and c.bits and ((c.sym.type & SEXT) or not fits_symbol_offset(c.bits)):
+                # The GOT entry is for the symbol alone. Add the displacement to its value.
+                base = new_tmp(self._ctx, 'isel', KL, fn)
+                dst = new_tmp(self._ctx, 'isel', KL, fn)
+                add = Ins(O.add, KL, dst, base, get_con(c.bits, fn))
+                emiti(self._ctx, add, copy=False)
+                add.arg1 = self._fixarg(add.arg1, KL, add, 1, fn)
+                sym = c.copy()
+                sym.bits = 0
+                emit(self._ctx, O.copy, KL, base, new_con(sym, fn), R)
+                return dst
             if c.type == CADDR and _memarg(n, op):
                 return r0
+            if n == 1 and op in (O.shl, O.shr, O.sar) and c.type == CBITS:
+                # Match the register form's low five or six bits. The count operand is always
+                # a word, so the instruction's result class determines the shift width.
+                return get_con(c.bits & (63 if nn(i).cls == KL else 31), fn)
             if kbase(k) == 0 and c.type == CBITS and _immarg(n, op) and -2048 <= c.bits < 2048:
                 return r0
             r1 = new_tmp(self._ctx, 'isel', k, fn)
@@ -132,7 +159,8 @@ class _Rv64Isel:
                 return r1
 
             if k == KW and fn.tmp[ref_val(r0)].cls == KL:
-                # TODO: this sign extension isn't needed for 32-bit arithmetic instructions
+                if op in _LOW_WORD_OPS:
+                    return r0
                 r1 = new_tmp(self._ctx, 'isel', k, fn)
                 emit(self._ctx, O.extsw, KL, r1, r0, R)
                 return r1

@@ -1,12 +1,74 @@
-"""Call-boundary preferences retain global priorities, fixed registers and the original mandatory-use ordering."""
+"""Spill costs, loop pressure, fixed registers and call-boundary preferences."""
 import pytest
 
+from .. import cfg
+from ..ops import O
+from ..spill import _aggregate_loops
 from ..spill import _Spill
+from ..spill import fill_cost
 from ..types import KL
+from ..types import MEM
 from ..types import TMP0
 from ..types import BSet
+from ..types import Fn
+from ..types import Ins
+from ..types import Mem
 from ..types import Tmp
 from ..util import Context
+
+
+@pytest.mark.parametrize('stride', [3, 33, 1024])
+def test_loop_sets_include_the_header_and_ignore_cold_pads(stride):
+    fn = Fn()
+    try:
+        # A large outer loop and a small inner loop. Choose both dense and sparse
+        # temporary numbering and give the cold block the highest pressure.
+        blocks = [cfg.new_blk(fn) for _ in range(80)]
+        fn.rpo = blocks
+        fn.start = blocks[0]
+        fn.nblk = len(blocks)
+        for n, b in enumerate(blocks):
+            b.id = n
+            b.gen.init(TMP0 + stride * len(blocks))
+            b.gen.set(TMP0 + n * stride)
+            b.nlive0 = n
+            if n:
+                blocks[n - 1].link = b
+                blocks[n - 1].s1 = b
+        blocks[17].s2 = blocks[8]
+        blocks[17].gen.set(4)
+        blocks[12].name = 'helper.cold'
+        blocks[12].nlive0 = 999
+        blocks[12].gen.set(5)
+        blocks[-1].s1 = blocks[1]
+        cfg.fill_preds(fn)
+        _aggregate_loops(fn)
+        for first, last in ((1, 79), (8, 17)):
+            want = {TMP0 + n * stride for n in range(first, last + 1) if n != 12}
+            assert set(blocks[first].gen) == want | {4}
+            assert blocks[first].nlive0 == last
+    finally:
+        cfg.free_fn(fn)
+
+
+def test_spill_cost_counts_addresses_and_saturates():
+    fn = Fn(tmp=[Tmp(cls=KL) for _ in range(TMP0 + 3)])
+    try:
+        b = cfg.new_blk(fn)
+        fn.start = b
+        fn.rpo = [b]
+        fn.nblk = 1
+        b.loop = 1
+        fn.mem.append(Mem(base=TMP0, index=TMP0 + 1, scale=8))
+        b.ins = [Ins(O.load, KL, TMP0 + 2, MEM(0))]
+        fill_cost(Context(), fn)
+        assert [t.cost for t in fn.tmp[TMP0:]] == [16, 16, 16]
+        b.loop = 100_000_000
+        b.ins *= 10
+        fill_cost(Context(), fn)
+        assert [t.cost for t in fn.tmp[TMP0:]] == [0x7fffffff] * 3
+    finally:
+        cfg.free_fn(fn)
 
 
 @pytest.mark.parametrize(('costs', 'uses', 'position', 'want'), [

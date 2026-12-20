@@ -13,6 +13,7 @@ from ..abi import ACOLDMAP
 from ..abi import AVAARG
 from ..abi import AVASTART
 from ..abi import AXXX
+from ..abi import load_aggregate
 from ..cfg import new_blk
 from ..cfg import new_phi
 from ..check import check
@@ -99,6 +100,7 @@ class _AClass:
         'inmem',
         'align',
         'size',
+        'nreg',
         'cls',
         'ref',
     )
@@ -110,6 +112,7 @@ class _AClass:
         self.inmem = 0
         self.align = 0
         self.size = 0
+        self.nreg = 0
         self.cls = [0, 0]
         self.ref = [R, R]
 
@@ -217,6 +220,10 @@ class _Amd64SysvAbi:
         self._ctx = ctx
 
     def _classify(self, a: _AClass, t: Typ, s: int) -> None:
+        if t.isdark:
+            a.inmem = 1
+            return
+
         for n in range(t.nunion):
             s1 = s
             for f in t.fields[n]:
@@ -235,6 +242,8 @@ class _Amd64SysvAbi:
 
                 elif f.type == FTYP:
                     self._classify(a, self._ctx.typ[f.len], s1)
+                    if a.inmem:
+                        return
                     s1 += self._ctx.typ[f.len].size
 
                 else:  # Fb, Fh, Fw, Fl
@@ -264,17 +273,20 @@ class _Amd64SysvAbi:
         a.cls[1] = KX
         a.inmem = 0
         self._classify(a, t, 0)
+        if a.inmem:
+            return
+        # Tail padding belongs to the object on the stack. An eightbyte with
+        # no fields has NO_CLASS and consumes no argument or return register.
+        a.nreg = 2 if a.cls[1] != KX else 1
 
     def _retr(self, reg: list[Ref], aret: _AClass) -> int:
         nr = [0, 0]
         ca = 0
-        n = 0
-        while n * 8 < aret.size:
+        for n in range(aret.nreg):
             k = kbase(aret.cls[n])
             reg[n] = TMP(_RETREG[k][nr[k]])
             nr[k] += 1
             ca += 1 << (2 * k)
-            n += 1
 
         return ca
 
@@ -299,12 +311,12 @@ class _Amd64SysvAbi:
             else:
                 reg = [R, R]
                 ca = self._retr(reg, aret)
-                if aret.size > 8:
+                if aret.nreg == 2:
                     r = new_tmp(self._ctx, 'abi', KL, fn)
-                    emit(self._ctx, O.load, KL, reg[1], r, R)
+                    load_aggregate(self._ctx, aret.cls[1], reg[1], r, nn(aret.type).size - 8, fn)
                     emit(self._ctx, O.add, KL, r, r0, get_con(8, fn))
 
-                emit(self._ctx, O.load, KL, reg[0], r0, R)
+                load_aggregate(self._ctx, aret.cls[0], reg[0], r0, nn(aret.type).size, fn)
         else:
             k = j - J.retw
             if kbase(k) == 0:
@@ -361,17 +373,8 @@ class _Amd64SysvAbi:
                 self._typclass(a, self._ctx.typ[n])
                 if a.inmem:
                     continue
-                ni = 0
-                ns = 0
-                n2 = 0
-                while n2 * 8 < a.size:
-                    if kbase(a.cls[n2]) == 0:
-                        ni += 1
-                    else:
-                        ns += 1
-
-                    n2 += 1
-
+                ni = (a.cls[0] == KL) + (a.cls[1] == KL)
+                ns = a.nreg - ni
                 if nint >= ni and nsse >= ns:
                     nint -= ni
                     nsse -= ns
@@ -449,8 +452,7 @@ class _Amd64SysvAbi:
                 emit(self._ctx, O.copy, KL, ic.to, TMP(RAX), R)
                 ca += 1
             else:
-                # TODO, may read out of bounds. gcc did this up until 5.2, but this should still be fixed.
-                if aret.size > 8:
+                if aret.nreg == 2:
                     r = new_tmp(self._ctx, 'abi', KL, fn)
                     aret.ref[1] = new_tmp(self._ctx, 'abi', aret.cls[1], fn)
                     emit(self._ctx, O.storel, 0, R, aret.ref[1], r)
@@ -460,7 +462,7 @@ class _Amd64SysvAbi:
                 emit(self._ctx, O.storel, 0, R, aret.ref[0], ic.to)
                 reg = [R, R]
                 ca += self._retr(reg, aret)
-                if aret.size > 8:
+                if aret.nreg == 2:
                     emit(self._ctx, O.copy, aret.cls[1], aret.ref[1], reg[1], R)
                 emit(self._ctx, O.copy, aret.cls[0], aret.ref[0], reg[0], R)
                 r1 = ic.to
@@ -497,13 +499,13 @@ class _Amd64SysvAbi:
                 continue
             r1 = self._rarg(a.cls[0], cnt)
             if i.op == O.argc:
-                if a.size > 8:
+                if a.nreg == 2:
                     r2 = self._rarg(a.cls[1], cnt)
                     r = new_tmp(self._ctx, 'abi', KL, fn)
-                    emit(self._ctx, O.load, a.cls[1], r2, r, R)
+                    load_aggregate(self._ctx, a.cls[1], r2, r, nn(a.type).size - 8, fn)
                     emit(self._ctx, O.add, KL, r, i.arg1, get_con(8, fn))
 
-                emit(self._ctx, O.load, a.cls[0], r1, i.arg1, R)
+                load_aggregate(self._ctx, a.cls[0], r1, i.arg1, nn(a.type).size, fn)
             else:
                 emit(self._ctx, O.copy, i.cls, r1, i.arg0, R)
 
@@ -557,7 +559,7 @@ class _Amd64SysvAbi:
             if i.op != O.parc or a.inmem:
                 continue
 
-            if a.size > 8:
+            if a.nreg == 2:
                 r = new_tmp(self._ctx, 'abi', KL, fn)
                 a.ref[1] = new_tmp(self._ctx, 'abi', KL, fn)
                 emit(self._ctx, O.storel, 0, R, a.ref[1], r)
@@ -597,7 +599,7 @@ class _Amd64SysvAbi:
             r = self._rarg(a.cls[0], cnt)
             if i.op == O.parc:
                 emit(self._ctx, O.copy, a.cls[0], a.ref[0], r, R)
-                if a.size > 8:
+                if a.nreg == 2:
                     r = self._rarg(a.cls[1], cnt)
                     emit(self._ctx, O.copy, a.cls[1], a.ref[1], r, R)
             else:

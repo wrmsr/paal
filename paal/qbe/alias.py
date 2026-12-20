@@ -7,6 +7,7 @@ tracking, answers may/must-alias queries, and records per-slot store masks for t
 import typing as ta
 
 from .bits import MASK64
+from .bits import wrap64
 from .check import check
 from .check import die
 from .check import nn
@@ -136,10 +137,10 @@ def alias(p: Ref, op: int, sp: int, q: Ref, sq: int, fn: Fn) -> tuple[int, int]:
     else:
         die('unreachable')
 
-    offp += op
-    # when delta is meaningful (ovlap == 1), we do not overflow int because sp and sq are bounded by 2^28
-    delta = offp - offq
-    ovlap = offp < offq + sq and offq < offp + sp
+    # Offsets are relative to an arbitrary base. INT64_MAX and INT64_MIN may name adjacent bytes.
+    # Compare the signed distance modulo 2**64. Access sizes are bounded by 2**28.
+    delta = wrap64(offp + op - offq)
+    ovlap = -sp < delta < sq
 
     if tp & 1 and tq & 1:
         # if both are offsets of the same stack slot, they alias iif they overlap
@@ -382,7 +383,7 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                             a.alias_slot = -1
 
                         a.alias_type = t1
-                        a.alias_offset = off1 + off0
+                        a.alias_offset = wrap64(off1 + off0)
 
                     elif t1 == ACON:
                         if s0 is not None:
@@ -401,7 +402,7 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                             a.alias_slot = -1
 
                         a.alias_type = t0
-                        a.alias_offset = off0 + off1
+                        a.alias_offset = wrap64(off0 + off1)
 
                 esc = a.alias_type == AUNK
             else:

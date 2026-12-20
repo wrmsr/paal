@@ -1043,64 +1043,12 @@ class Builder:
             read(self, rec)
             return
 
-        # (a record of a subclass. By frequency: instructions and block structure first)
-        match rec:
-            case il.Ins():
-                self._ins(rec)
-
-            case il.Call():
-                self._call(rec)
-
-            case il.Label():
-                self._label(rec)
-
-            case il.Jnz():
-                self._jnz(rec)
-
-            case il.Jmp():
-                self._jmp(rec)
-
-            case il.Phi():
-                self._phi(rec)
-
-            case il.Comment():
-                self._comment(rec)
-
-            case il.Ret():
-                self._ret(rec)
-
-            case il.Blit():
-                self._blit(rec)
-
-            case il.DbgLoc():
-                self._dbgloc(rec)
-
-            case il.Hlt():
-                self._hlt(rec)
-
-            case il.FuncBegin():
-                self._func_begin(rec)
-
-            case il.FuncEnd():
-                self._func_end(rec)
-
-            case il.DataBegin():
-                self._data_begin(rec)
-
-            case il.DataItem():
-                self._data_item(rec)
-
-            case il.DataEnd():
-                self._data_end(rec)
-
-            case il.TypeDef():
-                self._typedef(rec)
-
-            case il.DbgFile():
-                self._dbgfile_rec(rec)
-
-            case _:
-                raise TypeError(rec)
+        # Subclasses use the same readers as exact records, including cold maps.
+        for cls, read in self._readers.items():
+            if isinstance(rec, cls):
+                read(self, rec)
+                return
+        raise TypeError(rec)
 
     def feed_all(self, records: ta.Iterable[il.Record]) -> None:
         ctx = self._ctx

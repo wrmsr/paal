@@ -3,13 +3,18 @@ Mach-O writer validation: round-trip through our reader, and a structural differ
 equivalent source (header, sections, symbols, and relocation records must match - we cannot execute Darwin output on
 Linux, so byte-level execution is left to the user's machine; here llvm-mc is the structural oracle).
 """
+import pytest
 
 from ....amd64.assembler import Amd64Assembler
 from ....amd64.operands import rip
+from ....amd64.relocationkinds import Amd64RelocationKind
 from ....arches import Arch
 from ....arm64.assembler import Arm64Assembler
+from ....arm64.fields import Arm64RelocationKind
 from ....arm64.operands import Arm64MemOffset
+from ....errors import RelocationError
 from ....modules import Module
+from ....relocations import Relocation
 from ....relocations import SymbolRef
 from ....relocations import SymbolRefModifier
 from ....sections import SectionKind
@@ -19,6 +24,7 @@ from ....tests.tools.llvmmc import assemble_object
 from ..consts import ARM64_RELOC_ADDEND
 from ..consts import ARM64_RELOC_BRANCH26
 from ..consts import ARM64_RELOC_PAGE21
+from ..consts import ARM64_RELOC_UNSIGNED
 from ..consts import X86_64_RELOC_BRANCH
 from ..consts import X86_64_RELOC_SIGNED
 from ..reading import MachoReader
@@ -116,3 +122,43 @@ def test_arm64_addend_pair_matches_llvm():
     addend_relocs = [r for r in ours.relocations('__text') if r.macho_type == ARM64_RELOC_ADDEND]
     assert len(addend_relocs) == 2
     assert all(r.value == 16 for r in addend_relocs)
+
+
+def test_arm64_pointer_addends_are_in_place():
+    m = Module()
+    addends = (16, -32, (1 << 32) + 1)
+    for addend in addends:
+        m.section(SectionKind.DATA).put(bytes(8), [Relocation(0, Arm64RelocationKind.ABS64, '_ext', addend)])
+    obj = MachoReader().read(MachoWriter(Arch.ARM64).write(m))
+    assert obj.section_bytes('__data') == b''.join(a.to_bytes(8, 'little', signed=True) for a in addends)
+
+    def pointers(o):
+        return [(r.address, r.macho_type, r.length, r.symbol) for r in o.relocations('__data')]
+
+    assert pointers(obj) == [(off, ARM64_RELOC_UNSIGNED, 3, '_ext') for off in (16, 8, 0)]
+    src = '.data\n.quad _ext+16\n.quad _ext-32\n.quad _ext+4294967297\n'
+    ref = MachoReader().read(assemble_object('arm64-apple-macosx11.0.0', src))
+    assert pointers(obj) == pointers(ref)
+    assert obj.section_bytes('__data') == ref.section_bytes('__data')
+
+
+def test_arm64_instruction_addends_are_signed_24_bit():
+    for value in (-(1 << 23), (1 << 23) - 1):
+        obj = MachoReader().read(MachoWriter(Arch.ARM64).write(_arm64_module(value)))
+        assert [r.value for r in obj.relocations('__text') if r.macho_type == ARM64_RELOC_ADDEND] == [
+            value & 0xffffff, value & 0xffffff,
+        ]
+    for value in (-(1 << 23) - 1, 1 << 23):
+        with pytest.raises(RelocationError, match='addend out of range'):
+            MachoWriter(Arch.ARM64).write(_arm64_module(value))
+
+
+@pytest.mark.parametrize(('arch', 'kind'), [
+    (Arch.AMD64, Amd64RelocationKind.ABS64),
+    (Arch.ARM64, Arm64RelocationKind.ABS64),
+])
+def test_pointer_field_must_fit_in_section(arch, kind):
+    m = Module()
+    m.section(SectionKind.DATA).put(bytes(4), [Relocation(0, kind, '_ext', 42)])
+    with pytest.raises(RelocationError, match='outside'):
+        MachoWriter(arch).write(m)

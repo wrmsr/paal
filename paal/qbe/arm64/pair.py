@@ -257,44 +257,25 @@ def _is_pure_reg_op(i: Ins, fn: Fn) -> bool:
     return True
 
 
-def _ins_rw(i: Ins, fn: Fn) -> tuple[set[int], set[int]]:
-    """Return (regs_read, regs_written) for a single post-RA instruction."""
+def _add_regs(i: Ins, fn: Fn, blocked: set[int]) -> None:
+    """A hoisted load must not overwrite a register read or written in the window."""
 
-    reads: set[int] = set()
-    writes: set[int] = set()
     if is_reg(i.to):
-        writes.add(ref_val(i.to))
-
+        blocked.add(i.to)
     elif ref_type(i.to) == RSLOT:
-        reads.add(FP)
+        blocked.add(FP)
 
-    a = i.arg0
-    if is_reg(a):
-        reads.add(ref_val(a))
-    elif ref_type(a) == RSLOT:
-        reads.add(FP)
-    elif ref_type(a) == RMEM:
-        m = fn.mem[ref_val(a)]
-        if is_reg(m.base):
-            reads.add(ref_val(m.base))
-        if is_reg(m.index):
-            reads.add(ref_val(m.index))
-
-    a = i.arg1
-    if is_reg(a):
-        reads.add(ref_val(a))
-    elif ref_type(a) == RSLOT:
-        reads.add(FP)
-    elif ref_type(a) == RMEM:
-        m = fn.mem[ref_val(a)]
-        if is_reg(m.base):
-            reads.add(ref_val(m.base))
-        if is_reg(m.index):
-            reads.add(ref_val(m.index))
-
-    if i.op in (O.rem, O.urem):
-        writes.add(IP1)
-    return reads, writes
+    for a in (i.arg0, i.arg1):
+        if is_reg(a):
+            blocked.add(a)
+        elif ref_type(a) == RSLOT:
+            blocked.add(FP)
+        elif ref_type(a) == RMEM:
+            m = fn.mem[ref_val(a)]
+            if is_reg(m.base):
+                blocked.add(m.base)
+            if is_reg(m.index):
+                blocked.add(m.index)
 
 
 def _make_pair(c1: _Access, c2: _Access) -> MemPair | None:
@@ -345,29 +326,30 @@ def pair_block(
     n = len(ins)
     if n < 2:
         return None
+    # Overlapping windows see the same accesses repeatedly. Classify once and keep the
+    # list parallel to work, with None for instructions that cannot start another pair.
+    accesses = [_classify(i, fn, slot_fn) for i in ins]
+    if accesses.count(None) > n - 2:
+        return None
     work: list[Ins | MemPair] = list(ins)
     changed = False
     k = 0
     while k < len(work) - 1:
-        item = work[k]
-        if not isinstance(item, Ins):
-            k += 1
-            continue
-
-        c1 = _classify(item, fn, slot_fn)
+        c1 = accesses[k]
         if c1 is None:
             k += 1
             continue
 
         # Fast path: strictly adjacent instruction.
-        nxt = work[k + 1]
-        if isinstance(nxt, Ins) and (c2 := _classify(nxt, fn, slot_fn)) is not None:
-            if (mp := _make_pair(c1, c2)) is not None:
-                work[k] = mp
-                del work[k + 1]
-                changed = True
-                k += 1
-                continue
+        c2 = accesses[k + 1]
+        if c2 is not None and (mp := _make_pair(c1, c2)) is not None:
+            work[k] = mp
+            accesses[k] = None
+            del work[k + 1]
+            del accesses[k + 1]
+            changed = True
+            k += 1
+            continue
 
         # Windowed path: peek up to _PAIR_WINDOW instructions ahead.
         limit = min(len(work), k + 1 + _PAIR_WINDOW)
@@ -398,10 +380,12 @@ def pair_block(
                     break
 
                 if j > k + 1:
-                    c2 = _classify(wj, fn, slot_fn)
+                    c2 = accesses[j]
                     if c2 is not None and (mp := _make_pair(c1, c2)) is not None:
                         work[j] = mp
+                        accesses[j] = None
                         del work[k]
+                        del accesses[k]
                         changed = True
                         paired = True
                         break
@@ -409,9 +393,9 @@ def pair_block(
                 if wj.op in _PURE_STOP_OPS:
                     break
 
-                # Can c1 sink past wj?
-                _, writes = _ins_rw(wj, fn)
-                if c1.base in writes or (c1.reg != XZR_REG and c1.reg in writes):
+                # Apart from the barriers above, only the explicit destination and IP1 can
+                # be written. _classify excludes IP1 as both a data register and a base.
+                if wj.to == c1.base or wj.to == c1.reg:
                     break
                 if _is_pure_reg_op(wj, fn):
                     continue
@@ -435,8 +419,7 @@ def pair_block(
                 break
         else:
             # Hoisting load c2 from work[j] up past work[k+1..j-1] to pair with c1 at work[k].
-            mid_reads: set[int] = set()
-            mid_writes: set[int] = set()
+            blocked: set[int] = set()
             mid_mem_writes: list[tuple[int, int, int, bool, bool]] = []
             for j in range(k + 1, limit):
                 wj = work[j]
@@ -444,24 +427,24 @@ def pair_block(
                     if not wj.is_store:
                         if c1.base in (wj.r1, wj.r2):
                             break
-                        mid_reads.add(wj.base)
-                        mid_writes.add(wj.r1)
-                        mid_writes.add(wj.r2)
+                        blocked.add(wj.base)
+                        blocked.add(wj.r1)
+                        blocked.add(wj.r2)
                         continue
                     if wj.base == c1.base or (c1.is_spill and not wj.is_slot) or (not c1.is_slot and wj.is_spill):
                         mid_mem_writes.append((wj.base, wj.off, 16, wj.is_slot, wj.is_spill))
-                        mid_reads.add(wj.base)
+                        blocked.add(wj.base)
                         if wj.r1 != XZR_REG:
-                            mid_reads.add(wj.r1)
+                            blocked.add(wj.r1)
                         if wj.r2 != XZR_REG:
-                            mid_reads.add(wj.r2)
+                            blocked.add(wj.r2)
                         continue
                     break
 
                 if j > k + 1:
-                    c2 = _classify(wj, fn, slot_fn)
+                    c2 = accesses[j]
                     if c2 is not None and (mp := _make_pair(c1, c2)) is not None:
-                        if c2.reg not in mid_reads and c2.reg not in mid_writes:
+                        if c2.reg not in blocked:
                             mem_ok = all(
                                 _spans_disjoint(
                                     c2.base,
@@ -479,7 +462,9 @@ def pair_block(
                             )
                             if mem_ok:
                                 work[k] = mp
+                                accesses[k] = None
                                 del work[j]
+                                del accesses[j]
                                 changed = True
                                 paired = True
                                 break
@@ -488,13 +473,11 @@ def pair_block(
                     break
 
                 # Can a future load c2 hoist past wj?
-                reads, writes = _ins_rw(wj, fn)
-                if c1.base in writes:
+                if wj.to == c1.base:
                     break
 
+                _add_regs(wj, fn, blocked)
                 if _is_pure_reg_op(wj, fn):
-                    mid_reads |= reads
-                    mid_writes |= writes
                     continue
 
                 if (ms := _mem_span(wj, fn, slot_fn)) is not None:
@@ -508,13 +491,9 @@ def pair_block(
                             break
                         mid_mem_writes.append((base_m, off_m, sz_m, is_slot_m, is_spill_m))
 
-                    mid_reads |= reads
-                    mid_writes |= writes
                     continue
 
                 if is_load(wj.op):
-                    mid_reads |= reads
-                    mid_writes |= writes
                     continue
 
                 break

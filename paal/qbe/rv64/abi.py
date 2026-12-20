@@ -7,6 +7,7 @@ or the stack (``Cstk1``/``Cstk2`` halves, ``Cptr`` for large), and lowers calls/
 import sys
 
 from .. import dump
+from ..abi import load_aggregate
 from ..cfg import iter_blks
 from ..check import check
 from ..check import err
@@ -139,12 +140,13 @@ _FPREG = (
 # layout of call's second argument (RCall)
 #
 #  29   12    8    4  2  0
-#  |0.00|x|xxxx|xxxx|xx|xx|                  range
+#  |mask|x|xxxx|xxxx|xx|xx|                  range
 #        |   |    |  |  ` gp regs returned (0..2)
 #        |   |    |  ` fp regs returned    (0..2)
 #        |   |    ` gp regs passed         (0..8)
 #        |    ` fp regs passed             (0..8)
 #        ` env pointer passed in t5        (0..1)
+#   ` skipped integer registers (bits 13..20) for aligned variadic pairs
 
 
 def rv64_retregs(r: Ref, p: list[int] | None) -> int:
@@ -168,16 +170,18 @@ def rv64_argregs(r: Ref, p: list[int] | None) -> int:
     ngp = (ref_val(r) >> 4) & 15
     nfp = (ref_val(r) >> 8) & 15
     t5 = (ref_val(r) >> 12) & 1
+    gp = ((1 << ngp) - 1) & ~(ref_val(r) >> 13)
     if p is not None:
-        p[0] = ngp + t5
+        p[0] = gp.bit_count() + t5
         p[1] = nfp
 
-    b = 0
-    for n in range(ngp):
-        b |= 1 << (A0 + n)
-    for n in range(nfp):
-        b |= 1 << (FA0 + n)
-    return b | (t5 << T5)
+    return (gp << A0) | (((1 << nfp) - 1) << FA0) | (t5 << T5)
+
+
+def _align_stack_pair(c: _Class) -> bool:
+    # A fully stacked pair retains its type's alignment. A split pair has just
+    # one XLEN word on the stack and a large aggregate is passed by pointer.
+    return c.class_ & _CSTK == _CSTK and c.type is not None and c.type.align == 4
 
 
 _ST = frozendict({
@@ -195,7 +199,7 @@ class _Rv64Abi:
         self._ctx = ctx
 
     def _fpstruct(self, t: Typ, off: int, c: _Class) -> int:
-        if t.isunion:
+        if t.isunion or t.isdark:
             return -1
 
         for f in t.fields[0]:
@@ -206,8 +210,10 @@ class _Rv64Abi:
                 off += f.len
 
             elif f.type == FTYP:
-                if self._fpstruct(self._ctx.typ[f.len], off, c) == -1:
+                nested = self._ctx.typ[f.len]
+                if self._fpstruct(nested, off, c) == -1:
                     return -1
+                off += nested.size
 
             else:
                 n = c.nfp + c.ngp
@@ -287,7 +293,7 @@ class _Rv64Abi:
     def _ldregs(self, c: _Class, mem: Ref, fn: Fn) -> None:
         for i in range(c.nreg):
             r = new_tmp(self._ctx, 'abi', KL, fn)
-            emit(self._ctx, O.load, c.cls[i], TMP(c.reg[i]), r, R)
+            load_aggregate(self._ctx, c.cls[i], TMP(c.reg[i]), r, nn(c.type).size - c.off[i], fn)
             emit(self._ctx, O.add, KL, r, mem, get_con(c.off[i], fn))
 
     def _selret(self, b: Blk, fn: Fn) -> None:
@@ -327,6 +333,7 @@ class _Rv64Abi:
         ngp = 8
         nfp = 8
         vararg = False
+        skipped = 0
         envc = 0
         if retptr:
             gpi += 1
@@ -357,8 +364,14 @@ class _Rv64Abi:
 
             elif i.op in (O.parc, O.argc):
                 t = self._ctx.typ[ref_val(i.arg0)]
-                self._typclass(c, t, True, _GPREG[gpi:], _FPREG[fpi:])
-                if c.nfp > 0 and (c.nfp >= nfp or c.ngp >= ngp):
+                # Variadic aggregates follow the integer convention. A 16-byte
+                # aligned pair starts at an even register or goes wholly on the stack.
+                if vararg and t.align == 4 and not t.isdark and 0 < t.size <= 16 and gpi & 1:
+                    skipped |= 1 << gpi
+                    gpi += 1
+                    ngp -= 1
+                self._typclass(c, t, not vararg, _GPREG[gpi:], _FPREG[fpi:])
+                if c.nfp and (c.nfp > nfp or c.ngp > ngp):
                     self._typclass(c, t, False, _GPREG[gpi:], _FPREG[fpi:])
                 check(c.nfp <= nfp)
                 if c.ngp <= ngp:
@@ -386,7 +399,7 @@ class _Rv64Abi:
                 c.cls[0] = KL
                 envc = 1
 
-        return envc << 12 | gpi << 4 | fpi << 8
+        return skipped << 13 | envc << 12 | gpi << 4 | fpi << 8
 
     def _stkblob(self, r: Ref, t: Typ, fn: Fn, ilp: list[Ins]) -> None:
         al = t.align - 2  # specific to NAlign == 3
@@ -416,6 +429,8 @@ class _Rv64Abi:
                 self._stkblob(i.arg0, nn(c.type), fn, ilp)
                 i.op = O.arg
 
+            if _align_stack_pair(c):
+                stk += stk & 15
             if c.class_ & _CSTK1:
                 stk += 8
             if c.class_ & _CSTK2:
@@ -509,12 +524,14 @@ class _Rv64Abi:
                 off += 8
 
             if i.op == O.argc:
+                if _align_stack_pair(c):
+                    off += off & 15
                 if c.class_ & _CSTK1:
                     r1 = new_tmp(self._ctx, 'abi', KL, fn)
                     r2 = new_tmp(self._ctx, 'abi', KL, fn)
                     emit(self._ctx, O.storel, 0, R, r2, r1)
                     emit(self._ctx, O.add, KL, r1, r, get_con(off, fn))
-                    emit(self._ctx, O.load, KL, r2, i.arg1, R)
+                    load_aggregate(self._ctx, KL, r2, i.arg1, nn(c.type).size, fn)
                     off += 8
 
                 if c.class_ & _CSTK2:
@@ -523,7 +540,7 @@ class _Rv64Abi:
                     emit(self._ctx, O.storel, 0, R, r2, r1)
                     emit(self._ctx, O.add, KL, r1, r, get_con(off, fn))
                     r1 = new_tmp(self._ctx, 'abi', KL, fn)
-                    emit(self._ctx, O.load, KL, r2, r1, R)
+                    load_aggregate(self._ctx, KL, r2, r1, nn(c.type).size - 8, fn)
                     emit(self._ctx, O.add, KL, r1, i.arg1, get_con(8, fn))
                     off += 8
 
@@ -581,6 +598,8 @@ class _Rv64Abi:
             c = ca[idx - i0]
             if i.op == O.parc and not (c.class_ & _CPTR):
                 if c.nreg == 0:
+                    if _align_stack_pair(c):
+                        s += s & 1
                     fn.tmp[ref_val(i.to)].slot = -s
                     s += 2 if c.class_ & _CSTK2 else 1
                     continue

@@ -188,3 +188,35 @@ def test_label_targeted_relocation_unbound_fails():
     buf.put(b'\x00' * 8, [Relocation(0, DummyRelocationKind.ABS, l, 0)])
     with pytest.raises(LabelError):
         buf.finish()
+
+
+def test_label_boundaries_survive_alignment_relaxation_and_append():
+    buf = CodeBuffer()
+    start, aligned, alias, tail = (buf.new_label() for _ in range(4))
+    buf.bind(start)
+    buf.put_relaxable(ToyJump(tail))
+    buf.align(4)
+    buf.bind(aligned)
+    buf.bind(alias)
+    buf.put(bytes(127))
+    buf.bind(tail)
+    first = buf.finish()
+    assert first.label_offsets == {start: 0, aligned: 8, alias: 8, tail: 135}
+    assert first.data == b'\xe9' + (130).to_bytes(4, 'little') + bytes(130)
+    # A label on the final boundary still points there when more bytes are appended.
+    buf.put(b'a')
+    second = buf.finish()
+    assert second.label_offsets == first.label_offsets
+    assert second.data == first.data + b'a'
+
+
+def test_final_relaxable_grows_before_end_label():
+    buf = CodeBuffer()
+    start, end = buf.new_label(), buf.new_label()
+    buf.bind(start)
+    buf.put(bytes(127))
+    buf.put_relaxable(ToyJump(start))
+    buf.bind(end)
+    frag = buf.finish()
+    assert frag.label_offsets[end] == len(frag.data) == 132
+    assert frag.data[-5:] == b'\xe9' + (-132).to_bytes(4, 'little', signed=True)

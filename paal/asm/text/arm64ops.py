@@ -12,7 +12,9 @@ from ..arm64.operands import Arm64MemOffset
 from ..arm64.operands import Arm64MemPostIndex
 from ..arm64.operands import Arm64MemPreIndex
 from ..arm64.operands import Arm64Register
+from ..arm64.operands import Arm64RegShift
 from ..arm64.operands import Arm64ShiftedImmediate
+from ..arm64.operands import Arm64ShiftKind
 from ..arm64.registers import Arm64Registers
 from ..errors import AsmParseError
 from ..errors import UnsupportedFeatureError
@@ -32,6 +34,8 @@ _REGISTERS: ta.Mapping[str, Arm64Register] = _build_register_map()
 _CONDITIONS: ta.Mapping[str, Arm64Condition] = frozendict({c.name.lower(): c for c in Arm64Condition})
 
 _BARRIERS: ta.Mapping[str, Arm64Barrier] = frozendict({b.name.lower(): b for b in Arm64Barrier})
+
+_SHIFTS: ta.Mapping[str, Arm64ShiftKind] = frozendict({s.name.lower(): s for s in Arm64ShiftKind})
 
 # the ELF arm64 :modifier: relocation operators
 _RELOC_OPERATORS: ta.Mapping[str, SymbolRefModifier] = frozendict({
@@ -225,6 +229,10 @@ def _parse_single(tok: str) -> ta.Any:
         return _parse_immediate(tok[1:])
     if c0 == ':':
         return _parse_reloc_operator(tok)
+    if '#' in tok:
+        name, _, amount = tok.partition('#')
+        if (shift := _SHIFTS.get(name.strip().lower())) is not None:
+            return Arm64RegShift(shift, int(amount.strip(), 0))
     # a bare alphabetic token could be a condition code (cset/csel) or a symbol (branch target); conditions and
     # barriers collide with plausible symbol names, so they are resolved by the backend from the mnemonic context
     return _parse_symbol(tok)

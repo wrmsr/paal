@@ -16,6 +16,9 @@ from ..utils.abstract import Abstract
 from .amd64.relocationkinds import Amd64RelocationKind
 from .arm64.fields import Arm64RelocationKind
 from .bits import align_up
+from .bits import fits_sint
+from .bits import fits_uint
+from .bits import sign_extend
 from .errors import RelocationError
 from .fragments import Fragment
 from .modules import Module
@@ -28,13 +31,13 @@ from .symbols import SectionSymbolDef
 ##
 
 
+_PACK_I32_INTO = struct.Struct('<i').pack_into
 _PACK_U32_INTO = struct.Struct('<I').pack_into
 _PACK_U64_INTO = struct.Struct('<Q').pack_into
 _UNPACK_U32_FROM = struct.Struct('<I').unpack_from
 
 _AMD_PC32 = Amd64RelocationKind.PC32
 _AMD_PLT32 = Amd64RelocationKind.PLT32
-_AMD_GOTPCREL = Amd64RelocationKind.GOTPCREL
 _AMD_ABS64 = Amd64RelocationKind.ABS64
 _AMD_ABS32 = Amd64RelocationKind.ABS32
 _AMD_ABS32S = Amd64RelocationKind.ABS32S
@@ -83,6 +86,19 @@ _SECTION_ORDER: ta.Sequence[SectionKind] = (
 )
 
 
+# The widest field of either architecture is 8 bytes. Only near an edge do
+# we need the width of the actual field.
+_MAX_FIELD_BYTES = 8
+
+
+def _check_field(r: Relocation, size: int) -> None:
+    # Check against the original container. A write past a section can still fit in the image.
+    if isinstance(r.kind, (Amd64RelocationKind, Arm64RelocationKind)):
+        width = 8 if r.kind is _AMD_ABS64 or r.kind is _ARM_ABS64 else 4
+        if r.offset < 0 or r.offset + width > size:
+            raise RelocationError(f'{r.kind} field at {r.offset} outside {size} bytes')
+
+
 def link_module(
         linker: Linker,
         module: Module,
@@ -99,7 +115,8 @@ def link_module(
         sec = sections.get(kind)
         if sec is None:
             continue
-        pad = align_up(len(blob), sec.alignment) - len(blob)
+        address = base + len(blob)
+        pad = align_up(address, sec.alignment) - address
         blob += bytes(pad)
         section_base[kind] = len(blob)
         if kind.is_zerofill:
@@ -120,19 +137,18 @@ def link_module(
         if sec is None or kind.is_zerofill:
             continue
         sbase = section_base[kind]
-        base_plus_sbase = base + sbase
+        last = sec.size - _MAX_FIELD_BYTES
         for r in sec.relocations:
             target = r.target
             if not isinstance(target, str):
                 raise TypeError(f'expected str relocation target, got {type(target).__name__}')
             if (sym_addr := symbols.get(target)) is None:
                 raise RelocationError(f'unresolved symbol: {target!r}')
-            apply(
-                blob,
-                r,
-                symbol_addr=sym_addr,
-                field_addr=base_plus_sbase + r.offset,
-            )
+            if not 0 <= r.offset <= last:
+                _check_field(r, sec.size)
+            # Both the patch location and the PC-relative calculation refer to the placed field.
+            placed = r.shifted(sbase) if sbase else r
+            apply(blob, placed, symbol_addr=sym_addr, field_addr=base + placed.offset)
 
     return LinkedImage(bytes(blob), base, symbols)
 
@@ -149,13 +165,17 @@ def resolve_fragment(
     buf = bytearray(frag.data)
     apply = linker.apply
     sym_get = symbols.get
+    last = len(buf) - _MAX_FIELD_BYTES
     for r in frag.relocations:
         target = r.target
         if not isinstance(target, str):
             raise TypeError('fragment still has unplaced label relocations')
         if (sym_addr := sym_get(target)) is None:
             raise RelocationError(f'unresolved symbol: {target!r}')
-        apply(buf, r, symbol_addr=sym_addr, field_addr=base + r.offset)
+        off = r.offset
+        if not 0 <= off <= last:
+            _check_field(r, len(buf))
+        apply(buf, r, symbol_addr=sym_addr, field_addr=base + off)
     return bytes(buf)
 
 
@@ -165,13 +185,24 @@ def resolve_fragment(
 class Amd64Linker(Linker):
     def apply(self, buf: bytearray, reloc: Relocation, *, symbol_addr: int, field_addr: int) -> None:
         k = reloc.kind
-        if k is _AMD_PC32 or k is _AMD_PLT32 or k is _AMD_GOTPCREL:
-            _PACK_U32_INTO(buf, reloc.offset, (symbol_addr + reloc.addend - field_addr) & 0xffffffff)
+        value = symbol_addr + reloc.addend
+        if k is _AMD_PC32 or k is _AMD_PLT32:
+            delta = value - field_addr
+            if not -0x80000000 <= delta < 0x80000000:
+                raise RelocationError(f'{k} displacement out of range: {delta}')
+            _PACK_I32_INTO(buf, reloc.offset, delta)
         elif k is _AMD_ABS64:
-            _PACK_U64_INTO(buf, reloc.offset, (symbol_addr + reloc.addend) & 0xffffffffffffffff)
-        elif k is _AMD_ABS32 or k is _AMD_ABS32S:
-            _PACK_U32_INTO(buf, reloc.offset, (symbol_addr + reloc.addend) & 0xffffffff)
+            _PACK_U64_INTO(buf, reloc.offset, value & 0xffffffffffffffff)
+        elif k is _AMD_ABS32:
+            if not fits_uint(value, 32):
+                raise RelocationError(f'{k} address out of range: {value}')
+            _PACK_U32_INTO(buf, reloc.offset, value)
+        elif k is _AMD_ABS32S:
+            if not fits_sint(value, 32) and not (fits_uint(value, 64) and fits_sint(sign_extend(value, 64), 32)):
+                raise RelocationError(f'{k} address out of range: {value}')
+            _PACK_U32_INTO(buf, reloc.offset, value & 0xffffffff)
         else:
+            # In particular, GOTPCREL refers to the address of a GOT entry. This linker builds no GOT.
             raise RelocationError(f'amd64 in-memory linker cannot apply {k}')
 
 

@@ -16,6 +16,7 @@ from .operands import Arm64MemOffset
 from .operands import Arm64MemPostIndex
 from .operands import Arm64MemPreIndex
 from .operands import Arm64Operand
+from .operands import Arm64RegShift
 from .operands import Arm64ShiftedImmediate
 from .registers import Arm64Register
 
@@ -70,6 +71,9 @@ def format_arm64_operand(v: Arm64Operand, *, dialect: AsmDialect = AsmDialect.EL
 
     if isinstance(v, Arm64ShiftedImmediate):
         return f'#{v.value}, lsl #{v.shift}'
+
+    if isinstance(v, Arm64RegShift):
+        return f'{v.kind.name.lower()} #{v.amount}'
 
     if isinstance(v, SymbolRef):
         return _format_symbol_ref(v, dialect=dialect)

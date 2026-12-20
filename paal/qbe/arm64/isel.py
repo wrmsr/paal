@@ -10,6 +10,7 @@ import typing as ta
 from .. import dump
 from ..bits import MASK32
 from ..bits import MASK64
+from ..bits import fits_symbol_offset
 from ..bits import wrap32
 from ..bits import wrap64
 from ..check import check
@@ -210,17 +211,23 @@ class _Arm64Isel:
             # qbe 80d745c: an extern address (any target) or an apple thread-local is materialized in a register, and
             # any offset is added afterwards - for an extern, after the GOT load (the GOT entry is for the symbol
             # alone).
-            if c.type == CADDR and ((c.sym.type & SEXT) or (t_.apple and (c.sym.type & STHR))):
+            if c.type == CADDR and (
+                    (c.sym.type & SEXT) or
+                    (t_.apple and (c.sym.type & STHR)) or
+                    not fits_symbol_offset(c.bits)
+            ):
                 r1 = new_tmp(self._ctx, 'isel', KL, fn)
                 ret = r1
                 if c.bits:
                     r2 = new_tmp(self._ctx, 'isel', KL, fn)
-                    cc = Con(type=CBITS, bits=c.bits)
-                    r3 = new_con(cc, fn)
-                    emit(self._ctx, O.add, KL, r1, r2, r3)
+                    add = Ins(O.add, KL, r1, r2, get_con(c.bits, fn))
+                    emiti(self._ctx, add, copy=False)
+                    if not self._selimm(add, _IMM_ADD, fn):
+                        add.arg1 = self._fixarg(add.arg1, KL, False, fn)
                     r1 = r2
 
                 if t_.apple and (c.sym.type & STHR):
+                    fn.leaf = False  # the TLV resolver overwrites the link register
                     emit(self._ctx, O.copy, KL, r1, TMP(R0), R)
                     r1 = new_tmp(self._ctx, 'isel', KL, fn)
                     r2 = new_tmp(self._ctx, 'isel', KL, fn)
@@ -569,6 +576,12 @@ class _Arm64Isel:
                 break
 
         if ir is not None and use == 1:
+            if ir.op == O.casb and ir_idx == b.nins - 1:
+                # Neither stlxrb nor the retry branch changes the comparison's flags.
+                ir.to = R
+                b.jmp.type = J.jfieq
+                return
+
             ok, ck, cc = is_cmp(ir.op)
             if ok:
                 if cc in (CIEQ, CINE) and ck in (KW, KL) and (x := self._zerocmp(ir.arg0, ir.arg1, ck, fn)) is not None:

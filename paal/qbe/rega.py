@@ -54,7 +54,6 @@ from .util import phicls
 ##
 
 
-_NPM = 64  # max copies in a parallel move
 _U32_MASK = 0xFFFFFFFF
 
 _TWO_ADDR: ta.Sequence[bool] = tuple(
@@ -78,13 +77,12 @@ class _SavedMap:
 @dc.dataclass(slots=True)
 @dc.class_options(no_gc=True, unboxed=True)
 class _RMap:
-    """Active register map backed by flat `array('i')` buffers (`reg[t] -> r` or `-1`) plus unboxed u32 bitmasks."""
+    """Bidirectional register map plus the active temporaries in insertion order (at most one per register)."""
 
     reg: array.array = dc.field() | dc.field_options(repr_fn='short')
-    ts: array.array = dc.field() | dc.field_options(repr_fn='short')
+    ts: list[int] = dc.field() | dc.field_options(repr_fn='short')
     rt: array.array = dc.field() | dc.field_options(repr_fn='short')
     w: array.array = dc.field() | dc.field_options(repr_fn='short')
-    n: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     wmask_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')
     wmask_hi: int = dc.field(default=0) | dc.field_options(unboxed='u32')
     rmask_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')
@@ -94,7 +92,7 @@ class _RMap:
 def _make_rmap(ntmp: int) -> _RMap:
     return _RMap(
         reg=array.array('i', [-1]) * ntmp,
-        ts=array.array('i', bytes(_NPM * 4)),
+        ts=[],
         rt=array.array('i', bytes(TMP0 * 4)),
         w=array.array('i', bytes(TMP0 * 4)),
     )
@@ -106,11 +104,6 @@ class _Pm:
     src: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
     dst: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
     cls: int = dc.field(default=0) | dc.field_options(unboxed='i32')
-
-
-_TO_MOVE = 0
-_MOVING = 1
-_MOVED = 2
 
 
 def _sfind(snap_ts: array.array, snap_rs: array.array, off: int, n: int, t: int) -> int:
@@ -128,8 +121,6 @@ class _Rega:
     _tmp: list[Tmp] = dc.field() | dc.field_options(repr_fn='short')
     _mem: list[Mem] = dc.field() | dc.field_options(repr_fn='short')
     _pm: list[_Pm] = dc.field() | dc.field_options(repr_fn='short')
-    _pm_status: array.array = dc.field() | dc.field_options(repr_fn='short')
-    _pm_cyc: array.array = dc.field() | dc.field_options(repr_fn='short')
     _m0_ts: array.array = dc.field() | dc.field_options(repr_fn='short')
     _m0_rs: array.array = dc.field() | dc.field_options(repr_fn='short')
     _ra_k: array.array = dc.field() | dc.field_options(repr_fn='short')
@@ -144,7 +135,7 @@ class _Rega:
     _regu_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')
     _regu_hi: int = dc.field(default=0) | dc.field_options(unboxed='u32')
     _npm: int = dc.field(default=0) | dc.field_options(unboxed='i32')
-    _pm_k: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    _pm_slot: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
     _snap_pos: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     _loop: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     _stmov: int = dc.field(default=0) | dc.field_options(unboxed='i32')
@@ -177,11 +168,9 @@ class _Rega:
             _ctx=ctx,
             _tmp=[],
             _mem=[],
-            _pm=[_Pm() for _ in range(_NPM)],
-            _pm_status=array.array('i', [0]) * _NPM,
-            _pm_cyc=array.array('i', bytes(_NPM * 4)),
-            _m0_ts=array.array('i', bytes(_NPM * 4)),
-            _m0_rs=array.array('i', bytes(_NPM * 4)),
+            _pm=[],
+            _m0_ts=array.array('i', bytes(TMP0 * 4)),
+            _m0_rs=array.array('i', bytes(TMP0 * 4)),
             _ra_k=array.array('i', [0, 0, 0, 0]),
             _ra_v=array.array('i', [0, 0, 0, 0]),
             _prio_keys=array.array('q', [0]) * 64,
@@ -218,7 +207,7 @@ class _Rega:
             self._tmp[t].visit = -1
 
     def _save(self, cur: _RMap) -> _SavedMap:
-        n = cur.n
+        n = len(cur.ts)
         pos = self._snap_pos
         sts = self._snap_ts
         srs = self._snap_rs
@@ -261,12 +250,10 @@ class _Rega:
             bbit = 1 << (r - 32)
             if m.rmask_hi & bbit:
                 check(False, 'register already allocated')
-        n = m.n
-        if n > self._nreg:
+        if len(m.ts) >= self._nreg:
             check(False, 'too many mappings')
         reg[t] = r
-        m.ts[n] = t
-        m.n = n + 1
+        m.ts.append(t)
         m.rt[r] = t
         if r < 32:
             m.rmask_lo = (m.rmask_lo & _U32_MASK) | bbit
@@ -354,16 +341,8 @@ class _Rega:
         if r == -1:
             return -1
         reg[t] = -1
-        ts = m.ts
-        n = m.n
-        for k in range(n):
-            if ts[k] == t:
-                last = n - 1
-                while k < last:
-                    ts[k] = ts[k + 1]
-                    k += 1
-                m.n = last
-                break
+        # Preserve allocation order for snapshots, parallel moves and spill selection.
+        m.ts.remove(t)
         if r < 32:
             m.rmask_lo = (m.rmask_lo & _U32_MASK) & (_U32_MASK ^ (1 << r))
         else:
@@ -385,136 +364,108 @@ class _Rega:
 
     def _pmadd(self, src: Ref, dst: Ref, k: int) -> None:
         n = self._npm
-        if n == _NPM:
-            die('no more pm slots')
+        if n == len(self._pm):
+            # An edge can have more spilled phi destinations than physical registers.
+            self._pm.append(_Pm())
         pm = self._pm[n]
         pm.src = src
         pm.dst = dst
         pm.cls = k
         self._npm = n + 1
 
-    def _pmrec_break_cycle(self, status: array.array, i: int, j: int, live_regs: int) -> int:
-        # On 3-address RISC targets (arm64/rv64), O.swap expands to 3 movs via ip0, so a k-cycle (k >= 3)
-        # broken with a free scratch register takes k+1 movs instead of 3*(k-1). Only pick a register that is
-        # already used in the function or caller-saved so prologue/epilogue saves never grow.
-        pm = self._pm
-        npm = self._npm
-        pmi = pm[i]
-        cyc = self._pm_cyc
-        cyc[0] = j
-        ncyc = 1
-        u = j
-        while u != i:
-            nxt = 0
-            while nxt < npm:
-                if req(pm[nxt].dst, pm[u].src):
-                    u = nxt
-                    break
-                nxt += 1
-            cyc[ncyc] = u
-            ncyc += 1
+    def _pmcycle(self, path: list[_Pm], start: int, used: int) -> None:
+        # path[start:] is a cycle, with each source the next destination. A register swap
+        # must preserve the widest value in the cycle. No target can swap two spill slots.
+        k = path[start].cls
+        spilled = False
+        for j in range(start, len(path)):
+            p = path[j]
+            check(kbase(k) == kbase(p.cls))
+            k |= p.cls
+            if ref_type(p.dst) == RSLOT:
+                spilled = True
 
-        if ncyc < 3:
-            return 0
-
-        bank = self._gpr_mask if kbase(self._pm_k) == 0 else self._fpr_mask
+        # On three-address targets a register cycle of length n >= 3 takes n+1 moves
+        # through a scratch instead of 3*(n-1). Don't grow the set of callee saves.
+        bank = self._gpr_mask if kbase(k) == 0 else self._fpr_mask
         regu = self._regu_lo | (self._regu_hi << 32)
-        avail = (regu | self._rsave_mask) & bank & ~live_regs
-        if not avail:
-            return 0
+        avail = (regu | self._rsave_mask) & bank & ~used
+        if not spilled and (self._two_addr or len(path) - start == 2 or not avail):
+            for j in range(len(path) - 1, start, -1):
+                p = path[j]
+                emit(self._ctx, O.swap, k, R, p.src, p.dst)
+            return
 
-        t_reg = (avail & -avail).bit_length() - 1
-        if t_reg < 32:
-            self._regu_lo = (self._regu_lo & _U32_MASK) | (1 << t_reg)
-        else:
-            self._regu_hi = (self._regu_hi & _U32_MASK) | (1 << (t_reg - 32))
-        c_last = pmi.cls
-        emit(self._ctx, O.copy, c_last, pmi.dst, TMP(t_reg), R)
-        ci = ncyc - 2
-        while ci >= 0:
-            cu = cyc[ci]
-            emit(self._ctx, O.copy, pm[cu].cls, pm[cu].dst, pm[cu].src, R)
-            ci -= 1
-        emit(self._ctx, O.copy, c_last, TMP(t_reg), pm[j].dst, R)
-        ci = 0
-        while ci < ncyc:
-            status[cyc[ci]] = _MOVED
-            ci += 1
-        return -(j + 2)
-
-    def _pmrec(self, status: array.array, i: int, live_regs: int) -> int:
-        # note, this routine might emit too many large instructions
-        pm = self._pm
-        npm = self._npm
-        pmi = pm[i]
-        if req(pmi.src, pmi.dst):
-            status[i] = _MOVED
-            return -1
-
-        pm_k = self._pm_k
-        check(kbase(pmi.cls) == kbase(pm_k))
-        self._pm_k = pm_k | pmi.cls  # (Kw|Kl) == Kl and (Ks|Kd) == Kd
-        j = 0
-        while j < npm:
-            if req(pm[j].dst, pmi.src):
-                break
-            j += 1
-
-        s = _MOVED if j == npm else status[j]
-        if s == _MOVING:
-            if not self._two_addr:
-                bc = self._pmrec_break_cycle(status, i, j, live_regs)
-                if bc != 0:
-                    return bc
-
-            c = j  # start of cycle
-            emit(self._ctx, O.swap, self._pm_k, R, pmi.src, pmi.dst)
-
-        elif s == _TO_MOVE:
-            status[i] = _MOVING
-            c = self._pmrec(status, j, live_regs)
-            if c <= -2:
-                # Cycle already emitted via a scratch register; unwind silently until its entry node.
-                return -1 if c == -(i + 2) else c
-
-            if c == i:
-                c = -1  # end of cycle
-
-            elif c != -1:
-                emit(self._ctx, O.swap, self._pm_k, R, pmi.src, pmi.dst)
-
+        if avail:
+            r = (avail & -avail).bit_length() - 1
+            if r < 32:
+                self._regu_lo = (self._regu_lo & _U32_MASK) | (1 << r)
             else:
-                emit(self._ctx, O.copy, pmi.cls, pmi.dst, pmi.src, R)
-
-        elif s == _MOVED:
-            c = -1
-            emit(self._ctx, O.copy, pmi.cls, pmi.dst, pmi.src, R)
-
+                self._regu_hi = (self._regu_hi & _U32_MASK) | (1 << (r - 32))
+            scratch = TMP(r)
         else:
-            c = die('unreachable')
+            # Cycles never overlap in the emitted sequence. A single aligned eight-byte
+            # slot per function suffices, even if the whole register bank is live.
+            if self._pm_slot == R:
+                fn = nn(self._fn)
+                self._pm_slot = SLOT(fn.slot)
+                fn.tmp.append(Tmp(cls=KL, slot=fn.slot))  # include it in stack coloring
+                fn.slot += 4  # keep the frame 16-byte aligned
+            scratch = self._pm_slot
 
-        status[i] = _MOVED
-        return c
+        last = path[-1]
+        emit(self._ctx, O.copy, last.cls, last.dst, scratch, R)
+        for j in range(len(path) - 2, start - 1, -1):
+            p = path[j]
+            emit(self._ctx, O.copy, p.cls, p.dst, p.src, R)
+        emit(self._ctx, O.copy, last.cls, scratch, last.src, R)
 
     def _pmgen(self, live_regs: int = 0) -> None:
         npm = self._npm
         if npm == 0:
             return
-        pm_arr = self._pm
-        status = self._pm_status
+        pm = self._pm
+        if npm == 1:
+            p = pm[0]
+            if p.src != p.dst:
+                emit(self._ctx, O.copy, p.cls, p.dst, p.src, R)
+            return
+
+        # Each destination has a single writer. Follow a chain of sources until it
+        # reaches an external value, an earlier chain, or a cycle in this chain.
+        pending: dict[Ref, _Pm] = {}
         used = live_regs | self._ctx.T.rglob
         for i in range(npm):
-            status[i] = _TO_MOVE
-            pm = pm_arr[i]
-            if ref_type(pm.src) == RTMP and 0 < ref_val(pm.src) < TMP0:
-                used |= 1 << ref_val(pm.src)
-            if ref_type(pm.dst) == RTMP and 0 < ref_val(pm.dst) < TMP0:
-                used |= 1 << ref_val(pm.dst)
+            p = pm[i]
+            if 0 < p.src < TMP0:
+                used |= 1 << p.src
+            if 0 < p.dst < TMP0:
+                used |= 1 << p.dst
+            if p.src != p.dst:
+                check(p.dst not in pending)
+                pending[p.dst] = p
 
+        path: list[_Pm] = []
         for i in range(npm):
-            if status[i] == _TO_MOVE:
-                self._pm_k = pm_arr[i].cls
-                self._pmrec(status, i, used)
+            dst = pm[i].dst
+            if dst not in pending:
+                continue
+            path.clear()
+            while (move := pending.pop(dst, None)) is not None:
+                path.append(move)
+                dst = move.src
+
+            # emit() builds instructions backwards. Resolve any cycle first, so all
+            # users of the original values execute before the cycle overwrites them.
+            end = len(path)
+            for j in range(end):
+                if path[j].dst == dst:
+                    self._pmcycle(path, j, used)
+                    end = j
+                    break
+            for j in range(end - 1, -1, -1):
+                p = path[j]
+                emit(self._ctx, O.copy, p.cls, p.dst, p.src, R)
 
     def _move(self, r: int, to: Ref, m: _RMap) -> None:
         to_r = ref_type(to) == RTMP and ref_val(to) == 0  # req(to, R)
@@ -545,7 +496,7 @@ class _Rega:
         t_ = self._ctx.T
         reg = m.reg
         cts = m.ts
-        m0_n = m.n
+        m0_n = len(cts)
         m0_ts = self._m0_ts
         m0_rs = self._m0_rs
         for k in range(m0_n):
@@ -563,21 +514,38 @@ class _Rega:
             if not (i != 0 and self._regcpy(b.ins[i - 1])):
                 break
 
-        check(m0_n <= m.n)
+        check(m0_n <= len(cts))
+        reserved = 0
         if i != 0 and (
                 b.ins[i - 1].op == O.call or
                 (b.ins[i - 1].op == O.coldmap and ref_type(b.ins[i - 1].arg1) == RCALL)
         ):
-            def_ = nn(t_.retregs)(b.ins[i - 1].arg1, None) | t_.rglob
-            for rs in t_.rsave:
-                if not (bit(rs) & def_):
-                    self._move(rs, R, m)
+            call = b.ins[i - 1]
+            clobber = self._rsave_mask & ~nn(t_.retregs)(call.arg1, None)
+            if clobber & (m.rmask_lo | (m.rmask_hi << 32)):
+                # Evict live values in the original order, reserving each vacated register as we go.
+                for rs in t_.rsave:
+                    if bit(rs) & clobber:
+                        self._move(rs, R, m)
+            else:
+                # No clobbered register holds a live value. Only arguments need mappings before
+                # the call. Keep the rest reserved for parallel moves without adding and immediately
+                # removing a mapping for every caller-save register.
+                reserved = clobber
+                self._regu_lo |= clobber & _U32_MASK
+                self._regu_hi |= clobber >> 32
+                if call.op == O.call:
+                    args = nn(t_.argregs)(call.arg1, None) & clobber
+                    for rs in t_.rsave:
+                        if not args:
+                            break
+                        if (args >> rs) & 1:
+                            self._radd(m, rs, rs)
+                            args ^= 1 << rs
 
         self._npm = 0
         tmp = self._tmp
-        mn = m.n
-        for mi in range(mn):
-            t = cts[mi]
+        for t in cts:
             r1 = reg[t]
             s = tmp[t].slot
             r = -1
@@ -586,7 +554,8 @@ class _Rega:
                     r = m0_rs[k]
                     break
             if r != -1:
-                self._pmadd(TMP(r1), TMP(r), tmp[t].cls)
+                if r1 != r:
+                    self._pmadd(TMP(r1), TMP(r), tmp[t].cls)
 
             elif s != -1:
                 self._pmadd(TMP(r1), SLOT(s), tmp[t].cls)
@@ -599,7 +568,7 @@ class _Rega:
             if reg[r] == -1:
                 self._radd(m, r, r)
 
-        self._pmgen((m.rmask_lo | m0_rmask_lo) | ((m.rmask_hi | m0_rmask_hi) << 32))
+        self._pmgen(reserved | (m.rmask_lo | m0_rmask_lo) | ((m.rmask_hi | m0_rmask_hi) << 32))
         return i
 
     def _seed(self, b: Blk, cur: _RMap, beg: list[_SavedMap | None], done: list[bool], is_cold: bytearray) -> None:
@@ -679,6 +648,7 @@ class _Rega:
         self._regu_lo = 0
         self._regu_hi = 0
         self._fn = fn
+        self._pm_slot = R
         self._tmp = fn.tmp
         self._mem = fn.mem
         nblk = fn.nblk
@@ -730,19 +700,10 @@ class _Rega:
             self._loop = b.loop
 
             # O(live) reset of active map `cur` (zero dict/list allocations per block)
-            for k_old in range(cur.n):
-                cur_reg[cts[k_old]] = -1
-            cur.n = 0
-            rm = cur.rmask_lo
-            while rm:
-                bit_r = rm & -rm
-                cur.rt[bit_r.bit_length() - 1] = 0
-                rm &= rm - 1
-            rm = cur.rmask_hi
-            while rm:
-                bit_r = rm & -rm
-                cur.rt[32 + bit_r.bit_length() - 1] = 0
-                rm &= rm - 1
+            for t_old in cts:
+                cur.rt[cur_reg[t_old]] = 0
+                cur_reg[t_old] = -1
+            cts.clear()
             cur.rmask_lo = 0
             cur.rmask_hi = 0
             wm = cur.wmask_lo
@@ -807,8 +768,7 @@ class _Rega:
             b.in_.r = cur.rmask_lo | (cur.rmask_hi << 32)
             bs = b.in_.s
             bs.clear()
-            for k_in in range(cur.n):
-                t = cts[k_in]
+            for t in cts:
                 if t >= TMP0:
                     bs.add(t - TMP0)
             p = b.phi
@@ -1124,15 +1084,23 @@ class _Rega:
     ) -> None:
         sts = self._snap_ts
         srs = self._snap_rs
+        # Index the outgoing snapshot once per predecessor. Indices outside the current slice belong
+        # to earlier blocks, so there is no need to clear a function-sized array on every edge.
+        out_idx = array.array('i', [-1]) * fn.ntmp
+        moves: list[tuple[int, int, int]] = []
         blist: Blk | None = None
         b = nn(fn.start)
         while True:
+            end_b = nn(end[b.id])
+            start = end_b.off
+            stop = start + end_b.n
+            for k in range(start, stop):
+                out_idx[sts[k]] = k
             for sel in (0, 1):
                 sb = b.s1 if sel == 0 else b.s2
                 if sb is None:
                     break
                 s = sb
-                end_b = nn(end[b.id])
                 beg_s = nn(beg[s.id])
                 self._npm = 0
                 p = s.phi
@@ -1160,10 +1128,25 @@ class _Rega:
 
                     p = p.link
 
-                for t in s.in_.tmps():
-                    src = self._rref(end_b, t)
-                    dst = self._rref(beg_s, t)
-                    self._pmadd(src, dst, self._tmp[t].cls)
+                # Most edges already agree. Only collect disagreements, excluding phi results
+                # (handled above) and hoisted reloads. Keep the original increasing temporary order.
+                for k in range(beg_s.off, beg_s.off + beg_s.n):
+                    t = sts[k]
+                    if t < TMP0:
+                        continue
+                    idx = out_idx[t]
+                    r = srs[idx] if start <= idx < stop else -1
+                    if r != srs[k] and s.in_.has(t):
+                        if r == -1:
+                            slot = self._tmp[t].slot
+                            check(slot != -1, 'should have spilled')
+                            r = SLOT(slot)
+                        moves.append((t, r, srs[k]))
+                if moves:
+                    moves.sort()
+                    for t, src, dst in moves:
+                        self._pmadd(src, dst, self._tmp[t].cls)
+                    moves.clear()
 
                 extra = cold_spills.get((b.id, s.id)) if cold_spills else None
                 self._ctx.curi = 0
@@ -1245,8 +1228,7 @@ class _Rega:
             if (clo & ~cur.rmask_lo) != 0 or (chi & ~cur.rmask_hi) != 0:
                 return
             # Evict a spilled live-through temp of the same class, reloading it immediately after `O.coldmap`.
-            for k_ev in range(cur.n):
-                t_ev = cur.ts[k_ev]
+            for t_ev in cur.ts:
                 if t_ev >= TMP0 and t_ev not in pinned_tids and kbase(tmp[t_ev].cls) == kbase(cls):
                     s_ev = tmp[t_ev].slot
                     if s_ev != -1:
@@ -1345,15 +1327,17 @@ class _Rega:
             rf = -1
             if op == call:
                 rs = nn(t_.argregs)(a1, None) | rglob
-                for rsv in t_.rsave:
-                    if not ((rs >> rsv) & 1):
-                        self._rfree(cur, rsv)
+                free = (cur.rmask_lo | (cur.rmask_hi << 32)) & self._rsave_mask & ~rs
+                while free:
+                    self._rfree(cur, (free & -free).bit_length() - 1)
+                    free &= free - 1
 
             elif op == coldmap:
                 if ref_type(a1) == RCALL:
-                    for rsv in t_.rsave:
-                        if not ((rglob >> rsv) & 1):
-                            self._rfree(cur, rsv)
+                    free = (cur.rmask_lo | (cur.rmask_hi << 32)) & self._rsave_mask
+                    while free:
+                        self._rfree(cur, (free & -free).bit_length() - 1)
+                        free &= free - 1
                 self._resolve_coldmap(cur, rsval(a0), pred_end, idx > 0 or b.phi is not None)
                 continue
 

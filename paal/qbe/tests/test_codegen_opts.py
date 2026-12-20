@@ -17,6 +17,7 @@ from ..amd64 import targ as amd64_targ
 from ..arm64 import targ as arm64_targ
 from ..asmemit import AsmOut
 from ..driver import Driver
+from . import fuzz
 
 
 ##
@@ -49,13 +50,13 @@ def _compile_both_and_check_parity(il: str, arch: str, *, textonly: bool = True)
     return asm_text
 
 
-def _run_native_amd64(il: str, c_driver: str) -> str:
+def _run_native_amd64(il: str, c_driver: str, *, textonly: bool = False) -> str:
     if platform.machine() not in ('x86_64', 'AMD64'):
         pytest.skip('native amd64 execution requires x86_64 host')
     cc = shutil.which('cc') or shutil.which('gcc') or shutil.which('clang')
     if cc is None:
         pytest.skip('no native C compiler')
-    asm = _compile_asm(il, 'amd64', textonly=False)
+    asm = _compile_asm(il, 'amd64', textonly=textonly)
     with tempfile.TemporaryDirectory() as d:
         s_path = os.path.join(d, 't.s')
         c_path = os.path.join(d, 'main.c')
@@ -69,6 +70,284 @@ def _run_native_amd64(il: str, c_driver: str) -> str:
 
 
 ##
+
+
+_NEG_FLOAT = """
+export function w $negs(w %bits) {
+@start
+    %x =s cast %bits
+    %y =s neg %x
+    %r =w cast %y
+    ret %r
+}
+export function l $negd(l %bits) {
+@start
+    %x =d cast %bits
+    %y =d neg %x
+    %r =l cast %y
+    ret %r
+}
+"""
+
+
+def test_amd64_negates_floats_without_relocations():
+    asm = _compile_both_and_check_parity(_NEG_FLOAT, 'amd64')
+    assert '.Lfp' not in asm
+    assert 'pslld' in asm and 'psllq' in asm
+
+
+def test_amd64_negation_only_flips_the_sign_bit():
+    _run_native_amd64(_NEG_FLOAT, """
+#include <stdint.h>
+extern uint32_t negs(uint32_t);
+extern uint64_t negd(uint64_t);
+int main(void) {
+    return negs(0) != 0x80000000u || negs(0xff800001u) != 0x7f800001u ||
+           negd(1ull << 63) != 0 || negd(0x7ff0000000000001ull) != 0xfff0000000000001ull;
+}
+""", textonly=True)
+
+
+def test_amd64_reassociated_immediates_fit_a_word():
+    # The system assembler may silently truncate an oversized immediate. Exercise the direct emitter too.
+    asm = _compile_both_and_check_parity("""
+export function w $word(w %a) {
+@start
+    %x =w add %a, 4294967295
+    %y =w add %x, 4095
+    ret %y
+}
+""", 'amd64')
+    assert '4094' in asm
+
+
+_BRANCHES = """
+export function l $dec(l %p, l %a, l %b, l %c, l %d) {
+@start
+    %t =w cultw %a, 2
+    jnz %t, @done, @write
+@write
+    %v =w sub %a, 1
+    storew %v, %p
+    jmp @done
+@done
+    ret %a
+}
+export function l $subsigned(l %p, l %a, l %b, l %c, l %d) {
+@start
+    %t =w csltl %b, 5
+    jnz %t, @done, @write
+@write
+    %v =l sub %b, 4
+    storel %v, %p
+    jmp @done
+@done
+    ret %b
+}
+export function l $choose(l %p, l %a, l %b, l %c, l %d) {
+@start
+    %x =w ceql %a, 0
+    %y =w cnew %b, -1
+    %z =w and %x, %y
+    jnz %z, @ok, @retry
+@ok
+    storel %a, %p
+    ret 11
+@retry
+    %t =w cnew %b, -1
+    jnz %t, @other.cold, @finish
+@other.cold
+    storel %b, %p
+    ret 21
+@finish
+    ret 31
+}
+export function l $bounded(l %p, l %a, l %b, l %c, l %d) {
+@start
+    %x =w ceql %a, %b
+    %n =w sub %c, 2
+    %y =w cultw %n, -3
+    %z =w and %x, %y
+    jnz %z, @ok, @retry
+@ok
+    storel %a, %p
+    ret 11
+@retry
+    %t =w cnew %c, -1
+    jnz %t, @other.cold, @finish
+@other.cold
+    storel %b, %p
+    ret 21
+@finish
+    ret 31
+}
+export function l $either(l %p, l %a, l %b, l %c, l %d) {
+@start
+    %x =w csltl %a, %b
+    %y =w cultw %c, 10
+    %z =w or %y, %x
+    jnz %z, @ok, @miss
+@ok
+    storel %a, %p
+    ret 11
+@miss
+    storel %b, %p
+    ret 21
+}
+export function l $thread(l %p, l %a, l %b, l %c, l %d) {
+@start
+    jnz %a, @compare, @join
+@compare
+    %val =l loadl %p
+    %ok =w cultl %val, %b
+    jmp @join
+@join
+    %both =w phi @start 0, @compare %ok
+    jnz %both, @test, @done
+@test
+    %v =l loadl %p
+    %end =w cnel %v, %c
+    jmp @done
+@done
+    %all =w phi @join 0, @test %end
+    jnz %all, @ok, @miss
+@ok
+    storel %b, %p
+    ret 1
+@miss
+    ret %c
+}
+"""
+
+
+@pytest.mark.parametrize('arch', ['amd64', 'arm64'])
+def test_branch_only_comparisons(arch):
+    asm = _compile_both_and_check_parity(_BRANCHES, arch)
+    # Choose, bounded, either and thread branch on the comparisons themselves. The two
+    # decrements retain the subtraction result and branch on its signed or unsigned flags.
+    if arch == 'amd64':
+        assert '\tset' not in asm
+        assert 'subl $1,' in asm and 'jbe ' in asm
+        assert 'subq $4,' in asm and 'jle ' in asm
+    else:
+        assert '\tcset' not in asm
+        assert 'subs\tw' in asm and 'bls\t' in asm
+        assert 'subs\tx' in asm and 'ble\t' in asm
+
+
+_INCREMENTS = """
+export function l $inc(l %p, l %a, l %b, l %c, l %d) {
+@start
+    %full =w ceqw %a, -1
+    jnz %full, @done, @next
+@next
+    %other =w cnel %b, %c
+    jnz %other, @miss, @write
+@write
+    %v =w add %a, 1
+    storew %v, %p
+    jmp @done
+@miss
+    ret -1
+@done
+    ret %a
+}
+export function l $inc64(l %p, l %a, l %b, l %c, l %d) {
+@start
+    %room =w cnel %a, -5
+    jnz %room, @write, @done
+@write
+    %v =l add %a, 5
+    storel %v, %p
+    jmp @done
+@done
+    ret %a
+}
+"""
+
+
+@pytest.mark.parametrize('arch', ['amd64', 'arm64'])
+def test_guarded_increment_uses_zero_flag(arch):
+    asm = _compile_both_and_check_parity(_INCREMENTS, arch)
+    if arch == 'amd64':
+        assert 'addl $1,' in asm and 'addq $5,' in asm
+        assert 'cmpl' not in asm and asm.count('cmpq') == 1  # the second guard
+    else:
+        assert 'adds\tw' in asm and 'adds\tx' in asm
+        assert 'cmn' not in asm and asm.count('cmp\t') == 1
+
+    # A different threshold does not test whether the result is zero.
+    other = _compile_both_and_check_parity(_INCREMENTS.replace('ceqw %a, -1', 'ceqw %a, -2'), arch)
+    assert ('cmpl' if arch == 'amd64' else 'cmn\tw') in other
+
+
+def _atomic_il(packed: int) -> str:
+    return f"""
+export function l $atomic{packed}(l %p, l %a, l %b, l %c, l %d) {{
+@start
+    storeb %a, %p
+    %ok =w casb %p, {packed}
+    jnz %ok, @ok, @miss
+@ok
+    %after =l loadub %p
+    ret %after
+@miss
+    ret -1
+}}
+"""
+
+
+@pytest.mark.parametrize('arch', ['amd64', 'arm64'])
+def test_branch_on_casb_flags(arch):
+    asm = _compile_both_and_check_parity(_atomic_il(513), arch)
+    if arch == 'amd64':
+        assert 'lock cmpxchgb' in asm and '\tset' not in asm
+    else:
+        assert 'ldaxrb' in asm and 'lsr #8' in asm and 'stlxrb' in asm
+        assert 'cset' not in asm
+
+
+@pytest.mark.parametrize('arch', ['amd64', 'arm64'])
+def test_branch_results_and_side_effects(arch):
+    if fuzz.runner(arch) is None:
+        pytest.skip(f'no toolchain for {arch}')
+
+    # Check both edges, the new byte in memory, and a non-branch user of a CAS result.
+    names = ['dec', 'subsigned', 'choose', 'bounded', 'either', 'thread', 'inc', 'inc64']
+    il = _BRANCHES + _INCREMENTS
+    for packed in (1, 255, 256, 513, 65535):
+        il += _atomic_il(packed)
+        names.append(f'atomic{packed}')
+    il += """
+export function l $value(l %p, l %a, l %b, l %c, l %d) {
+@start
+    storeb %a, %p
+    %ok =w casb %p, 513
+    %v =l extuw %ok
+    ret %v
+}
+"""
+    names.append('value')
+    assert fuzz.check(fuzz.make_program(il, names), arch, direct=True) is None
+
+
+@pytest.mark.parametrize('arch', ['amd64', 'arm64'])
+def test_keep_comparison_when_the_threshold_differs(arch):
+    il = """
+export function w $skip(w %n, l %p) {
+@start
+    %small =w cultw %n, 3
+    jnz %small, @done, @store
+@store
+    %v =w sub %n, 1
+    storew %v, %p
+    jmp @done
+@done
+    ret %n
+}
+"""
+    asm = _compile_both_and_check_parity(il, arch)
+    assert ('cmpl $3,' if arch == 'amd64' else ', #3') in asm
 
 
 def test_amd64_jnz_on_64bit_non_compare_tests_low_32_bits():

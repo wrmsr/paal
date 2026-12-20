@@ -339,9 +339,32 @@ def foldint(res: Con, op: int, w: bool, cl: Con, cr: Con) -> bool:
     return False
 
 
+def _long_to_single(x: int) -> float:
+    # A conversion through binary64 can round onto a binary32 midpoint from either side. Round to odd
+    # at 53 bits first, keeping a sticky bit whenever we discard anything. The final f32_to_bits then
+    # sees a tie only for an actual tie.
+    shift = abs(x).bit_length() - 53
+    if shift > 0:
+        mask = (1 << shift) - 1
+        if x & mask:
+            x = (x & ~mask) | (1 << shift)
+    return float(x)
+
+
 def foldflt(ctx: Context, res: Con, op: int, w: bool, cl: Con, cr: Con) -> None:
     if cl.type != CBITS or cr.type != CBITS:
         err(ctx, f"invalid address operand for '{optab[op].name}'")
+
+    res.type = CBITS
+    res.sym = SYM_ZERO
+    res.flt = 2 if w else 1
+    if op in (O.cast, O.neg):
+        # Passing a signaling binary32 NaN through a Python float would set its quiet bit.
+        bits = cl.bits
+        if op == O.neg:
+            bits ^= 1 << (63 if w else 31)
+        res.bits = wrap64(bits) if w else lo32(bits)
+        return
 
     if w:
         ld = bits_to_f64(cl.bits)
@@ -351,9 +374,6 @@ def foldflt(ctx: Context, res: Con, op: int, w: bool, cl: Con, cr: Con) -> None:
 
         elif op == O.sub:
             xd = ld - rd
-
-        elif op == O.neg:
-            xd = -ld
 
         elif op == O.div:
             xd = _fdiv(ld, rd)
@@ -376,16 +396,10 @@ def foldflt(ctx: Context, res: Con, op: int, w: bool, cl: Con, cr: Con) -> None:
         elif op == O.exts:
             xd = bits_to_f32(cl.bits)
 
-        elif op == O.cast:
-            xd = ld
-
         else:
             xd = die('unreachable')
 
-        res.type = CBITS
-        res.sym = SYM_ZERO
         res.bits = wrap64(f64_to_bits(xd))
-        res.flt = 2
     else:
         ls = bits_to_f32(cl.bits)
         rs = bits_to_f32(cr.bits)
@@ -394,9 +408,6 @@ def foldflt(ctx: Context, res: Con, op: int, w: bool, cl: Con, cr: Con) -> None:
 
         elif op == O.sub:
             xs = ls - rs
-
-        elif op == O.neg:
-            xs = -ls
 
         elif op == O.div:
             xs = _fdiv(ls, rs)
@@ -411,24 +422,18 @@ def foldflt(ctx: Context, res: Con, op: int, w: bool, cl: Con, cr: Con) -> None:
             xs = float(lo32(cl.bits))
 
         elif op == O.sltof:
-            xs = float(cl.bits)
+            xs = _long_to_single(cl.bits)
 
         elif op == O.ultof:
-            xs = float(lo64(cl.bits))
+            xs = _long_to_single(lo64(cl.bits))
 
         elif op == O.truncd:
             xs = bits_to_f64(cl.bits)
 
-        elif op == O.cast:
-            xs = ls
-
         else:
             xs = die('unreachable')
 
-        res.type = CBITS
-        res.sym = SYM_ZERO
         res.bits = f32_to_bits(xs)
-        res.flt = 1
 
 
 def _fdiv(a: float, b: float) -> float:

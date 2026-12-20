@@ -58,8 +58,7 @@ shll:
 	add sp, sp, -16
 	sub t0, a1, a2
 	sd t0, 0(a0)
-	sext.w t0, a4
-	sll t0, a3, t0
+	sll t0, a3, a4
 	xor t0, t0, 0
 	snez t0, t0
 	bnez t0, .L10

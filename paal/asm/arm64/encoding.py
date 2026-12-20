@@ -36,6 +36,7 @@ from .fields import MemUImm12Field
 from .fields import MovImmField
 from .fields import MovWideAliasField
 from .fields import RegField
+from .fields import RegShiftField
 from .fields import ShiftAmountField
 from .immediates import encode_logical_immediate
 from .immediates import movz_chunk
@@ -45,6 +46,7 @@ from .operands import Arm64BtiKind
 from .operands import Arm64Condition
 from .operands import Arm64MemOffset
 from .operands import Arm64Operand
+from .operands import Arm64RegShift
 from .operands import Arm64ShiftedImmediate
 from .registers import Arm64Register
 from .registers import Arm64RegisterKind
@@ -385,6 +387,9 @@ def _field_kinds(f: Arm64OperandField) -> ta.Mapping[ta.Any, tuple[int | None, _
 
     if ft is ShiftAmountField:
         return {int: (None, _make_shift_enc(ta.cast(ShiftAmountField, f).width))}
+
+    if ft is RegShiftField:
+        return {Arm64RegShift: (None, ta.cast(RegShiftField, f).bits)}
 
     if ft is BitHighField:
         return {int: (None, _enc_bit_high)}

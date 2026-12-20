@@ -208,6 +208,7 @@ DZ = 6
 
 
 Ref: ta.TypeAlias = int
+TMP_LIMIT = 1 << 29  # TMP0 <= r < TMP_LIMIT for a virtual temporary, indexed by r itself
 
 
 def make_ref(ty: int, val: int) -> Ref:

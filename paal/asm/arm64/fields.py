@@ -31,7 +31,9 @@ from .operands import Arm64Condition
 from .operands import Arm64MemOffset
 from .operands import Arm64MemPostIndex
 from .operands import Arm64MemPreIndex
+from .operands import Arm64RegShift
 from .operands import Arm64ShiftedImmediate
+from .operands import Arm64ShiftKind
 from .registers import Arm64Register
 from .registers import Arm64RegisterKind
 from .registers import find_register
@@ -150,6 +152,38 @@ class RegField(Arm64OperandField):
                 raise DecodingError(f'register number 31 not allocated at bit {self.shift}')
             return find_register(self.alt31, 31)
         return find_register(self.base, idx)
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True, unboxed='auto')
+class RegShiftField(Arm64OperandField):
+    """Add/sub shifted register. Bit 15 must be clear in the word form."""
+
+    width: int
+
+    @property
+    def bit_mask(self) -> int:
+        return (3 << 22) | ((self.width - 1) << 10)
+
+    def matches(self, v: ta.Any) -> bool:
+        return (
+            isinstance(v, Arm64RegShift) and isinstance(v.kind, Arm64ShiftKind) and
+            type(v.amount) is int and 0 <= v.amount < self.width
+        )
+
+    def bits(self, v: Arm64RegShift) -> int | None:
+        if not self.matches(v):
+            return None
+        return (v.kind.value << 22) | (v.amount << 10)
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        return check.not_none(self.bits(v)), None
+
+    def decode(self, word: int) -> Arm64RegShift:
+        kind = (word >> 22) & 3
+        if kind == 3:
+            raise DecodingError('reserved arithmetic register shift')
+        return Arm64RegShift(Arm64ShiftKind(kind), (word >> 10) & (self.width - 1))
 
 
 @dc.dataclass(frozen=True, slots=True)

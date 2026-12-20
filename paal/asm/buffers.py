@@ -1,8 +1,8 @@
 """
-CodeBuffer accumulates assembled output as a sequence of pieces: literal bytes (with relocations), label bindings,
+CodeBuffer accumulates assembled output as a sequence of pieces: literal bytes (with relocations),
 alignment padding, fixed-size patches (e.g. arm64 branches awaiting a label offset), and variable-size relaxable items
 (e.g. amd64 jmp/jcc that may be rel8 or rel32). Literal bytes put one after another are one piece - a run - so the
-layout walks the labels, branches and alignments of a buffer, not its every instruction.
+layout walks runs of bytes, branches and alignments. Labels name the boundaries between pieces.
 
 `finish()` runs the classic grow-only relaxation fixpoint: lay every piece out, let each relaxable item grow if its
 current form cannot reach its target, and repeat until stable. Growth monotonicity guarantees termination (and is
@@ -93,17 +93,6 @@ class _BytesPiece(_Piece):
 
 
 @ta.final
-class _BindPiece(_Piece):
-    __slots__ = ('label',)
-
-    def __init__(self, label: Label) -> None:
-        self.label = label
-
-    def size_at(self, offset: int) -> int:
-        return 0
-
-
-@ta.final
 class _AlignmentPiece(_Piece):
     __slots__ = ('alignment', 'filler')
 
@@ -142,13 +131,14 @@ class _RelaxablePiece(_Piece):
 
 
 class CodeBuffer:
-    __slots__ = ('_pieces', '_bound', '_run')
+    __slots__ = ('_pieces', '_binds', '_relaxables', '_run')
 
     def __init__(self) -> None:
         super().__init__()
 
         self._pieces: list[_Piece] = []
-        self._bound: set[Label] = set()
+        self._binds: dict[Label, int] = {}
+        self._relaxables: list[tuple[int, RelaxableItem]] = []
         self._run: _BytesPiece | None = None  # the last piece, while that is literal bytes
 
     #
@@ -157,10 +147,9 @@ class CodeBuffer:
         return Label(name)
 
     def bind(self, label: Label) -> None:
-        if label in self._bound:
+        if label in self._binds:
             raise LabelError(f'label already bound: {label!r}')
-        self._bound.add(label)
-        self._pieces.append(_BindPiece(label))
+        self._binds[label] = len(self._pieces)
         self._run = None
 
     def ensure_run_data(self) -> bytearray:
@@ -196,6 +185,7 @@ class CodeBuffer:
         self._run = None
 
     def put_relaxable(self, item: RelaxableItem) -> None:
+        self._relaxables.append((len(self._pieces), item))
         self._pieces.append(_RelaxablePiece(item))
         self._run = None
 
@@ -208,82 +198,34 @@ class CodeBuffer:
 
     #
 
-    def _lay_out(self) -> tuple[list[int], dict[Label, int]]:  # noqa: C901
+    def _lay_out(self) -> tuple[list[int], dict[Label, int]]:
         pieces = self._pieces
-
-        # Pass 0: compute initial offsets, sizes, label positions, and alignments in a single walk. Buffers without
-        # relaxables (all of arm64) and buffers whose relaxables stay at initial size finish after pass 0.
-        offsets: list[int] = []
-        sizes: list[int] = []
-        label_offsets: dict[Label, int] = {}
-        binds_list: list[tuple[Label, int]] = []
-        relaxables: list[tuple[int, RelaxableItem, int]] = []
-        placed_idx: list[int] = []
-        placed_align: list[int] = []
+        binds = self._binds
+        active = self._relaxables
+        # One offset per boundary, including the end. Consecutive labels can share a boundary.
+        offsets = [0]
         pos = 0
+        if not active:
+            # All fixed-width buffers (including arm64) need just one pass and no relaxation state.
+            for p in pieces:
+                if type(p) is _BytesPiece:
+                    pos += len(p.data)
+                elif type(p) is _PatchPiece:
+                    pos += p.length
+                else:
+                    pos += p.size_at(pos)
+                offsets.append(pos)
+            return offsets, {l: offsets[i] for l, i in binds.items()}
+
+        sizes: list[int] = []
+        alignments: list[int] = []
         for i, p in enumerate(pieces):
+            if type(p) is _AlignmentPiece:
+                alignments.append(i)
+            sz = p.size_at(pos)
+            sizes.append(sz)
+            pos += sz
             offsets.append(pos)
-            if type(p) is _BytesPiece:
-                sz = len(p.data)
-                sizes.append(sz)
-                pos += sz
-            elif type(p) is _BindPiece:
-                sizes.append(0)
-                label_offsets[p.label] = pos
-                binds_list.append((p.label, i))
-            elif type(p) is _PatchPiece:
-                sz = p.length
-                sizes.append(sz)
-                pos += sz
-            elif type(p) is _RelaxablePiece:
-                sz = p.item.size()
-                sizes.append(sz)
-                relaxables.append((i, p.item, sz))
-                pos += sz
-            elif type(p) is _AlignmentPiece:
-                sizes.append(0)
-                placed_idx.append(i)
-                placed_align.append(p.alignment)
-                pos += -pos % p.alignment
-            else:
-                sizes.append(0)
-                placed_idx.append(i)
-                placed_align.append(0)
-                pos += p.size_at(pos)
-
-        if not relaxables:
-            return offsets, label_offsets
-
-        def resolve0(l: Label) -> int:
-            try:
-                return label_offsets[l]
-            except KeyError:
-                raise LabelError(f'label not bound in this buffer: {l!r}') from None
-
-        # Run pass 0 relaxation directly against label_offsets.
-        changed = False
-        n_pieces = len(pieces)
-        first_changed = n_pieces
-        active: list[tuple[int, RelaxableItem]] = []
-        for i, item, old_sz in relaxables:
-            if item.relax(offsets[i], resolve0):
-                changed = True
-                if i < first_changed:
-                    first_changed = i
-            sz = item.size()
-            if sz < old_sz:
-                check.state(False, 'relaxable items may only grow')
-            if sz != old_sz:
-                sizes[i] = sz
-                if i < first_changed:
-                    first_changed = i
-            if not item.is_fixed():
-                active.append((i, item))
-
-        if not changed:
-            return offsets, label_offsets
-
-        binds: dict[Label, int] = dict(binds_list)
 
         def resolve(l: Label) -> int:
             try:
@@ -291,34 +233,13 @@ class CodeBuffer:
             except KeyError:
                 raise LabelError(f'label not bound in this buffer: {l!r}') from None
 
-        while True:
-            # Only pieces strictly after `first_changed` can have moved.
-            start = first_changed + 1
-            if start < n_pieces:
-                pos = offsets[first_changed] + sizes[first_changed]
-                del offsets[start:]
-                if placed_idx:
-                    pi = bisect.bisect_left(placed_idx, start)
-                    for k in range(pi, len(placed_idx)):
-                        idx = placed_idx[k]
-                        offsets.extend(itertools.accumulate(sizes[start:idx], initial=pos))
-                        pos = offsets[-1]
-                        al = placed_align[k]
-                        pos += (-pos % al) if al else pieces[idx].size_at(pos)
-                        start = idx + 1
-                offsets.extend(itertools.accumulate(sizes[start:], initial=pos))
-                offsets.pop()
-
-            changed = False
-            first_changed = n_pieces
+        n = len(pieces)
+        while active:
+            first_changed = n
             next_active: list[tuple[int, RelaxableItem]] = []
             for i, item in active:
                 old_sz = sizes[i]
-                grew = item.relax(offsets[i], resolve)
-                if grew:
-                    changed = True
-                    if i < first_changed:
-                        first_changed = i
+                item.relax(offsets[i], resolve)
                 sz = item.size()
                 if sz < old_sz:
                     check.state(False, 'relaxable items may only grow')
@@ -326,12 +247,26 @@ class CodeBuffer:
                     sizes[i] = sz
                     if i < first_changed:
                         first_changed = i
-                if not grew or not item.is_fixed():
+                if not item.is_fixed():
                     next_active.append((i, item))
+            if first_changed == n:
+                break
             active = next_active
 
-            if not changed:
-                return offsets, {l: offsets[i] for l, i in binds_list}
+            # Recompute only the suffix after the first change. Padding depends on its new offset.
+            start = first_changed + 1
+            pos = offsets[first_changed] + sizes[first_changed]
+            del offsets[start:]
+            if alignments:
+                for k in range(bisect.bisect_left(alignments, start), len(alignments)):
+                    idx = alignments[k]
+                    offsets.extend(itertools.accumulate(sizes[start:idx], initial=pos))
+                    pos = offsets[-1]
+                    pos += pieces[idx].size_at(pos)
+                    start = idx + 1
+            offsets.extend(itertools.accumulate(sizes[start:], initial=pos))
+
+        return offsets, {l: offsets[i] for l, i in binds.items()}
 
     def finish(self, *, alignment: int = 1) -> Fragment:  # noqa: C901
         offsets, label_offsets = self._lay_out()
@@ -356,9 +291,6 @@ class CodeBuffer:
                         if isinstance(r.target, Label) and r.target not in label_offsets:
                             raise LabelError(f'relocation targets label not bound in this buffer: {r.target!r}')
                         relocations.append(r.shifted(off + start))
-
-            elif type(p) is _BindPiece:
-                pass
 
             elif type(p) is _PatchPiece:
                 data = p.encoder(off, resolve)

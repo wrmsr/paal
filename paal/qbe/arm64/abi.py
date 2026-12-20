@@ -14,6 +14,7 @@ from ..abi import ACOLDMAP
 from ..abi import AVAARG
 from ..abi import AVASTART
 from ..abi import AXXX
+from ..abi import load_aggregate
 from ..cfg import new_blk
 from ..cfg import new_phi
 from ..check import check
@@ -217,7 +218,12 @@ class _Arm64Abi:
         self._ctx = ctx
 
     def _isfloatv(self, t: Typ, cls: list[int]) -> bool:
+        if t.isdark:
+            return False
+
+        max_sz = 0
         for n in range(t.nunion):
+            sz = 0
             for f in t.fields[n]:
                 if f.type == FEND:
                     break
@@ -226,21 +232,27 @@ class _Arm64Abi:
                     if cls[0] == KD:
                         return False
                     cls[0] = KS
+                    sz += 4
 
                 elif f.type == FD:
                     if cls[0] == KS:
                         return False
                     cls[0] = KD
+                    sz += 8
 
                 elif f.type == FTYP:
-                    if self._isfloatv(self._ctx.typ[f.len], cls):
-                        continue
-                    return False
+                    sub = self._ctx.typ[f.len]
+                    if not self._isfloatv(sub, cls):
+                        return False
+                    sz += sub.size
 
                 else:
                     return False
 
-        return True
+            if sz > max_sz:
+                max_sz = sz
+
+        return max_sz == t.size
 
     def _typclass(self, c: _Class, t: Typ, gp: tuple[int, ...], fp: tuple[int, ...]) -> None:
         sz = (t.size + 7) & -8
@@ -258,7 +270,7 @@ class _Arm64Abi:
         c.ishfa = self._isfloatv(t, hfa_base)
         c.hfa_base = hfa_base[0]
         hfasz = t.size // (8 if kwide(c.hfa_base) else 4)  # kwide(Kx) == 1, as in C
-        c.ishfa = c.ishfa and not t.isdark and hfasz <= 4
+        c.ishfa = c.ishfa and not t.isdark and 0 < hfasz <= 4
         c.hfa_size = hfasz
 
         if c.ishfa:
@@ -297,14 +309,13 @@ class _Arm64Abi:
             emit(self._ctx, O.add, KL, r, mem, get_con(off, fn))
             off += 8 if kwide(cls[n]) else 4
 
-    def _ldregs(self, reg: list[int], cls: list[int], n: int, mem: Ref, fn: Fn) -> None:
-        # TODO, may read out of bounds
+    def _ldregs(self, c: _Class, mem: Ref, fn: Fn) -> None:
         off = 0
-        for i in range(n):
+        for i in range(c.nreg):
             r = new_tmp(self._ctx, 'abi', KL, fn)
-            emit(self._ctx, O.load, cls[i], TMP(reg[i]), r, R)
+            load_aggregate(self._ctx, c.cls[i], TMP(c.reg[i]), r, nn(c.t).size - off, fn)
             emit(self._ctx, O.add, KL, r, mem, get_con(off, fn))
-            off += 8 if kwide(cls[i]) else 4
+            off += 8 if kwide(c.cls[i]) else 4
 
     def _selret(self, b: Blk, fn: Fn) -> None:
         j = b.jmp.type
@@ -324,7 +335,7 @@ class _Arm64Abi:
                 emit(self._ctx, O.blit0, 0, R, r, fn.retr)
                 cty = 0
             else:
-                self._ldregs(cr.reg, cr.cls, cr.nreg, r, fn)
+                self._ldregs(cr, r, fn)
                 cty = (cr.nfp << 2) | cr.ngp
         else:
             k = j - J.retw
@@ -489,7 +500,7 @@ class _Arm64Abi:
             if i.op == O.arg or i.op == O.arge or is_argbh(i.op):
                 emit(self._ctx, O.copy, c.cls[0], TMP(c.reg[0]), i.arg0, R)
             if i.op == O.argc:
-                self._ldregs(c.reg, c.cls, c.nreg, i.arg1, fn)
+                self._ldregs(c, i.arg1, fn)
 
         # populate the stack
         off = 0
@@ -516,7 +527,7 @@ class _Arm64Abi:
                 emit(self._ctx, op, 0, R, i.arg0, r)
             else:
                 check(i.op == O.argc)
-                emit(self._ctx, O.blit1, 0, R, INT(c.size), R)
+                emit(self._ctx, O.blit1, 0, R, INT(nn(c.t).size), R)
                 emit(self._ctx, O.blit0, 0, R, i.arg1, r)
 
             emit(self._ctx, O.add, KL, r, TMP(SP), get_con(off, fn))

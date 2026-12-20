@@ -34,7 +34,7 @@ blit:
 	sb t0, -12(fp)
 	add t0, fp, -12
 	add t0, t0, 8
-	ld a1, 0(t0)
+	lwu a1, 0(t0)
 	add t0, fp, -12
 	add t0, t0, 0
 	ld a0, 0(t0)

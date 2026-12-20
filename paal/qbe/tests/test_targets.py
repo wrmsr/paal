@@ -4,11 +4,20 @@ golden.py) for every corpus file and every supported target. Cross targets (arm6
 under qemu when a cross toolchain is installed, mirroring qbe's tools/test.sh (and skipping gracefully when it is not,
 like its exit 77).
 """
+import io
 import os.path
 import subprocess
 
 import pytest
 
+from ...asm.arches import Arch
+from ...utils import dataclasses as dc
+from ..asmemit import AsmOut
+from ..cfg import iter_blks
+from ..driver import Driver
+from ..main import _targets
+from ..util import Context
+from ..util import set_target
 from . import golden
 from . import harness
 
@@ -77,3 +86,37 @@ def test_exec_cross(ssa_file, target, tmp_path):
         assert run.stdout.replace('\r', '') == output
     else:
         assert run.returncode == 0
+
+
+@pytest.mark.parametrize('target', _targets(), ids=lambda t: t.name)
+def test_emission_preserves_branch_edges(target):
+    # The false edge is the fallthrough. Swapping the edges on the block
+    # itself would reverse the branch if the same function were emitted again.
+    il = """export function l $count(l %n) {
+@start
+    jmp @loop
+@loop
+    %v =l phi @start %n, @loop %dec
+    %dec =l sub %v, 1
+    %more =w csgtl %dec, 0
+    jnz %more, @loop, @done
+@done
+    ret %dec
+}
+"""
+
+    def checked_emit(ctx, fn, out):
+        branches = [(b, b.s1, b.s2, b.jmp.arg) for b in iter_blks(fn) if b.s2 is not None]
+        assert any(b.link is s2 for b, _, s2, _ in branches)
+        target.emitfn(ctx, fn, out)
+        for b, s1, s2, arg in branches:
+            assert b.s1 is s1 and b.s2 is s2 and b.jmp.arg == arg
+        if target.asmemitfn:
+            arch = Arch.ARM64 if target.name.startswith('arm64') else Arch.AMD64
+            target.asmemitfn(ctx, fn, AsmOut(arch))
+            for b, s1, s2, arg in branches:
+                assert b.s1 is s1 and b.s2 is s2 and b.jmp.arg == arg
+
+    ctx = Context()
+    set_target(ctx, dc.replace_(target, emitfn=checked_emit))
+    Driver(ctx, io.StringIO()).parse(io.StringIO(il), '-')

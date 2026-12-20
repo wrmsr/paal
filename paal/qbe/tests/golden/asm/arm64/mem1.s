@@ -27,8 +27,7 @@ blit:
 	str	x0, [x1]
 	movz	w0, #221
 	strb	w0, [x29, 20]
-	add	x17, x29, #28
-	ldr	x1, [x17]
+	ldr	w1, [x29, 28]
 	add	x17, x29, #20
 	ldr	x0, [x17]
 	ldp	x29, x30, [sp], 32

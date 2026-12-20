@@ -350,6 +350,11 @@ class _Gvn:
                 check(fail is False)
                 op = O.sub
 
+        # This new operand was made after _dedupins normalized word constants. A carry out of bit 31
+        # must not reach instruction selection as a 64-bit immediate.
+        if i1.cls == KW and c.type == CBITS:
+            c.bits &= 0xFFFFFFFF
+
         i1.op = op
         i1.arg0 = i2.arg0
         i1.arg1 = new_con(c, fn)
@@ -420,7 +425,14 @@ class _Gvn:
         if i1 is not None:
             self._killins(fn, i, i1.to)
 
-    def _usecls(self, utype: int, uobj: Ins | Phi | None, r: Ref, cls: int) -> int:
+    def _usecls(
+            self,
+            utype: int,
+            uobj: Ins | Phi | None,
+            r: Ref,
+            cls: int,
+            b: Blk,
+    ) -> int:
         if utype == UINS:
             i = ta.cast(Ins, nn(uobj))
             k = KX  # widest use
@@ -428,6 +440,7 @@ class _Gvn:
                 k = argcls(i, 0)
             if req(i.arg1, r) and (k == KX or not kwide(k)):
                 k = argcls(i, 1)
+            # A coldmap's observed values live outside arg0/arg1. It needs the whole temporary.
             return cls if k == KX else k
 
         if utype == UPHI:
@@ -437,7 +450,7 @@ class _Gvn:
             return p.cls
 
         if utype == UJMP:
-            return KW
+            return KL if b.jmp.type in (J.retl, J.retc) else KW
         return die('unreachable')
 
     def _propjnz0(self, fn: Fn, bif: Blk, s0: Blk, snon0: Blk, r: Ref, cls: int) -> None:
@@ -460,7 +473,7 @@ class _Gvn:
             uobj = use_obj[uidx]
             b = fn.rpo[utag & USE_BID_MASK]
             # we may compare an l temp with a w comparison; so check that the use does not involve high bits
-            if self._usecls(utag >> USE_TY_SHIFT, uobj, r, cls) == cls and self._branchdom(fn, bif, s0, snon0, b):
+            if self._usecls(utag >> USE_TY_SHIFT, uobj, r, t.cls, b) == cls and self._branchdom(fn, bif, s0, snon0, b):
                 self._replaceuse(fn, utag, uobj, r, CON_Z)
 
     def _dedupjmp(self, fn: Fn, b: Blk) -> None:
@@ -487,7 +500,7 @@ class _Gvn:
         if not cond:
             vv = is_con_bits(fn, b.jmp.arg)
             if vv is not None:
-                v = vv
+                v = vv & 0xFFFFFFFF  # jnz tests a word even when fed a long
                 cond = True
             else:
                 cond, z = self.zeroval(fn, b, b.jmp.arg, KW)

@@ -21,7 +21,7 @@ from .ops import is_alloc
 from .ops import is_load
 from .ops import is_store
 from .ops import optab
-from .ssa import fill_use
+from .ssa import count_use
 from .types import RTMP
 from .types import UINS
 from .types import UJMP
@@ -356,6 +356,11 @@ class _Gcm:
             t = fn.tmp[ref_val(i.to)]
             b = fn.rpo[t.gcmbid]
             if i.op != _ONOP:
+                # The original instruction became a nop. Sinking and scheduling need the new defining
+                # instruction and its position, but neither walks the use lists.
+                t.def_ = i
+                t.bid = b.id
+                i.iid = len(b.ins)
                 b.ins.append(i)
 
     def _gcmmove(self, fn: Fn) -> bool:
@@ -376,6 +381,10 @@ class _Gcm:
             check(t is fn.tmp[ref_val(i.to)])
             if t.gcmbid != NOBID:
                 add_ins(vins, i)
+            else:
+                t.def_ = None
+                t.bid = -1
+                t.ndef = 0
             nopify(i)
             changed = True
 
@@ -504,7 +513,7 @@ class _Gcm:
         return r
 
     def _sink(self, fn: Fn) -> bool:
-        """Redistribute trivial ops to point of use to reduce register pressure; requires rpo, use; breaks use."""
+        """Redistribute trivial ops to point of use. Requires RPO and definition locations, breaks use counts."""
 
         sinkref = self._sinkref
         b = fn.start
@@ -566,13 +575,11 @@ class _Gcm:
                 pruned = True
 
         moved = self._gcmmove(fn)
-        if moved or pruned:
-            fill_use(fn)
         self._ctx.curi = 0
         sunk = self._sink(fn)
         dced = False
         if sunk:
-            fill_use(fn)
+            count_use(fn)
             dced = self._dce_after_sink(fn)
 
         changed = moved or pruned or sunk or dced

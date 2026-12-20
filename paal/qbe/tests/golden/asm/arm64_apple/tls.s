@@ -137,6 +137,8 @@ _main:
 .balign 4
 _thread:
 	hint	#34
+	stp	x29, x30, [sp, -16]!
+	mov	x29, sp
 	adrp	x0, _i@tlvppage
 	ldr	x0, [x0, _i@tlvppageoff]
 	ldr	x1, [x0]
@@ -149,6 +151,7 @@ _thread:
 	ldr	x1, [x0]
 	blr	x1
 	ldrsw	x0, [x0]
+	ldp	x29, x30, [sp], 16
 	ret
 /* end function thread */
 
@@ -156,10 +159,13 @@ _thread:
 .balign 4
 _xaddr:
 	hint	#34
+	stp	x29, x30, [sp, -16]!
+	mov	x29, sp
 	adrp	x0, _x@tlvppage
 	ldr	x0, [x0, _x@tlvppageoff]
 	ldr	x1, [x0]
 	blr	x1
+	ldp	x29, x30, [sp], 16
 	ret
 /* end function xaddr */
 
@@ -167,11 +173,14 @@ _xaddr:
 .balign 4
 _xaddroff4:
 	hint	#34
+	stp	x29, x30, [sp, -16]!
+	mov	x29, sp
 	adrp	x0, _x@tlvppage
 	ldr	x0, [x0, _x@tlvppageoff]
 	ldr	x1, [x0]
 	blr	x1
 	add	x0, x0, #4
+	ldp	x29, x30, [sp], 16
 	ret
 /* end function xaddroff4 */
 

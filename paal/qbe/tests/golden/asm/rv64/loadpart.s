@@ -7,10 +7,8 @@ one:
 	add fp, sp, -16
 	add sp, sp, -16
 	sd a1, 0(a0)
-	sext.w t0, a1
-	srlw t0, t0, 16
+	srlw t0, a1, 16
 	zext.w t0, t0
-	sext.w t0, t0
 	sext.h a0, t0
 	add sp, fp, 16
 	ld ra, 8(fp)
@@ -29,21 +27,16 @@ two:
 	add fp, sp, -16
 	add sp, sp, -16
 	sd a1, 0(a0)
-	sext.w t0, a1
-	srlw t0, t0, 8
+	srlw t0, a1, 8
 	zext.w t0, t0
-	sext.w t0, t0
 	sext.h t0, t0
-	sext.w t1, t0
-	srlw t1, t1, 8
+	srlw t1, t0, 8
 	and t1, t1, 255
-	sext.w t2, a1
-	srlw t2, t2, 16
+	srlw t2, a1, 16
 	li t3, 65280
 	and t2, t2, t3
 	or t1, t1, t2
 	zext.w t1, t1
-	sext.w t1, t1
 	sext.h t1, t1
 	xor a0, t0, t1
 	add sp, fp, 16
@@ -63,14 +56,11 @@ three:
 	add fp, sp, -16
 	add sp, sp, -16
 	sd a1, 0(a0)
-	add t1, a0, 1
-	sext.w t0, a2
-	sh t0, 0(t1)
-	sext.w t0, a2
-	srlw t0, t0, 8
+	add t0, a0, 1
+	sh a2, 0(t0)
+	srlw t0, a2, 8
 	and t0, t0, 255
-	sext.w t1, a1
-	srlw t1, t1, 16
+	srlw t1, a1, 16
 	li t2, 65280
 	and t1, t1, t2
 	or t0, t0, t1
@@ -92,16 +82,12 @@ four:
 	add fp, sp, -16
 	add sp, sp, -16
 	sd a1, 0(a0)
-	sext.w t0, a1
-	srlw t0, t0, 8
+	srlw t0, a1, 8
 	zext.w t0, t0
-	sext.w t0, t0
 	sext.h t0, t0
-	add t2, a0, 4
-	sext.w t1, a2
-	sb t1, 0(t2)
-	sext.w t1, a2
-	sllw t1, t1, 16
+	add t1, a0, 4
+	sb a2, 0(t1)
+	sllw t1, a2, 16
 	li t2, 16711680
 	and t1, t1, t2
 	srl t2, t0, 8

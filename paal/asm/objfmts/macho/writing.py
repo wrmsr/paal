@@ -3,9 +3,9 @@ The Mach-O relocatable object writer (``MH_OBJECT``). One anonymous ``LC_SEGMENT
 (__text/__const/__data and a trailing __bss zerofill), followed by LC_BUILD_VERSION, LC_SYMTAB and LC_DYSYMTAB. Symbols
 are ordered locals, external-defined, undefined, with LC_DYSYMTAB recording the index ranges.
 
-Relocation addends are handled per-arch the way ld64 expects: x86_64 carries the addend in the instruction bytes in
-place (pc-relative references store the user addend, the linker applies the pc adjustment via r_pcrel), while arm64
-carries a nonzero addend in a preceding ``ARM64_RELOC_ADDEND`` entry.
+Both architectures store absolute pointers' addends in place. For instructions, x86_64 carries the addend in the
+instruction bytes (the linker applies the PC adjustment via r_pcrel). Arm64 carries a nonzero addend in a preceding
+``ARM64_RELOC_ADDEND`` entry.
 """
 import typing as ta
 
@@ -13,6 +13,8 @@ from ....utils import check
 from ....utils import dataclasses as dc
 from ...arches import Arch
 from ...bits import align_up
+from ...bits import fits_sint
+from ...errors import RelocationError
 from ...errors import UnsupportedFeatureError
 from ...modules import Module
 from ...sections import SectionKind
@@ -35,6 +37,7 @@ from .structs import RelocationInfo
 from .structs import Section64
 from .structs import SegmentCommand64
 from .structs import SymtabCommand
+from .targets import MachoReloc
 from .targets import macho_target
 
 
@@ -214,6 +217,8 @@ class MachoWriter:
                 spec = self._target.relocs.get(r.kind)
                 if spec is None:
                     raise ValueError(f'no Mach-O relocation for {r.kind} on {self._arch}')
+                if r.offset < 0 or r.offset + (1 << spec.length) > len(data):
+                    raise RelocationError(f'{r.kind} field at {r.offset} outside {sec.kind}')
 
                 atom = local_atoms.get(name)
                 if atom is not None and self._target.addend_in_place and spec.pcrel:
@@ -232,9 +237,11 @@ class MachoWriter:
                     ))
                     continue
 
-                if self._target.addend_in_place:
-                    self._patch_inplace(data, r.offset, r.kind, r.addend, spec)
+                if self._target.addend_in_place or spec.macho_type == consts.ARM64_RELOC_UNSIGNED:
+                    self._patch_inplace(data, r.offset, r.addend, spec)
                 elif r.addend != 0:
+                    if not fits_sint(r.addend, 24):
+                        raise RelocationError(f'arm64 Mach-O addend out of range: {r.addend}')
                     relocs.append(RelocationInfo(
                         r.offset,
                         r.addend & 0xffffff,
@@ -265,7 +272,7 @@ class MachoWriter:
                 out[name] = (sym.defn.section.kind, sym.defn.offset)
         return out
 
-    def _patch_inplace(self, data: bytearray, offset: int, kind: ta.Any, addend: int, spec: ta.Any) -> None:
+    def _patch_inplace(self, data: bytearray, offset: int, addend: int, spec: MachoReloc) -> None:
         # x86_64: store the user addend in the field. our pc-relative relocations carry the ELF-native
         # (addend - 4) form, so recover the user addend by adding 4 (the supported cases have no trailing immediate).
         if spec.pcrel:

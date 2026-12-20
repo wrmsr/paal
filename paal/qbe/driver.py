@@ -31,6 +31,8 @@ from .check import die
 from .check import nn
 from .emit import emitdat
 from .emit import emitdbgfile
+from .ops import OALLOC
+from .ops import OALLOC1
 from .ops import O
 from .types import DEND
 from .types import KL
@@ -125,22 +127,32 @@ class Driver:
             alias.fill_alias(fn)
             if load.load_opt(ctx, fn):
                 ssa.fill_use(fn)
-                alias.fill_alias(fn)
-            if mem.coalesce(ctx, fn):
-                ssa.fill_use(fn)
-            cfg.fill_dom(fn)
+                need_alias = True
+            else:
+                need_alias = False
+
+            # Only allocations in the entry block can participate in slot coalescing. After promotion
+            # the usual JIT input has none, so it needs no alias analysis beyond load forwarding.
+            if ctx.debug['M'] or any(OALLOC <= i.op <= OALLOC1 for i in nn(fn.start).ins):
+                if need_alias:
+                    alias.fill_alias(fn)
+                if mem.coalesce(ctx, fn):
+                    ssa.fill_use(fn)
+            # SSA construction computed dominators. Load forwarding and slot coalescing leave all edges intact.
             if not trusted:
                 ssa.ssacheck(ctx, fn)
             if check_abort is not None:
                 check_abort()
             gvn.gvn(ctx, fn)
-            cfg.fill_cfg(fn)
+            # GVN has already rebuilt the CFG after folding jumps.
             cfg.simpl_cfg(ctx, fn)
             ssa.fill_use(fn)
             cfg.fill_dom(fn)
-            if gcm.gcm(ctx, fn):
-                ssa.fill_use(fn)
+            changed = gcm.gcm(ctx, fn)
+            # Until instruction selection only the optional SSA checks consume use lists or dominators.
             if not trusted:
+                if changed:
+                    ssa.fill_use(fn)
                 ssa.ssacheck(ctx, fn)
 
             if t_.cansel:
@@ -148,25 +160,23 @@ class Driver:
                 old_rpo = fn.rpo
                 # Even an unchanged graph can get a different RPO: GCM has updated the loop weights the traversal uses.
                 cfg.fill_cfg(fn)
-                if changed or len(old_rpo) != fn.nblk or any(b.id != n for n, b in enumerate(old_rpo)):
-                    ssa.fill_use(fn)
-                    cfg.fill_dom(fn)
-
                 if not trusted:
+                    if changed or len(old_rpo) != fn.nblk or any(b.id != n for n, b in enumerate(old_rpo)):
+                        ssa.fill_use(fn)
+                        cfg.fill_dom(fn)
                     ssa.ssacheck(ctx, fn)
         else:
             # Keep `gvn` + `gcm` on `fast=True`: `amd64/isel` relies on `gvn`'s cmp canonicalization, and `gvn`
             # deduplicates pure ops across non-dominating sibling blocks relying on `gcm` to hoist them to a
             # common dominator. Skip `alias`, `load_opt`, `coalesce`, and `ifconvert`.
-            cfg.fill_dom(fn)
             gvn.gvn(ctx, fn)
-            cfg.fill_cfg(fn)
             cfg.simpl_cfg(ctx, fn)
             ssa.fill_use(fn)
             cfg.fill_dom(fn)
-            if gcm.gcm(ctx, fn):
-                ssa.fill_use(fn)
+            changed = gcm.gcm(ctx, fn)
             if not trusted:
+                if changed:
+                    ssa.fill_use(fn)
                 ssa.ssacheck(ctx, fn)
 
         cfg.free_dead(fn)
@@ -178,18 +188,30 @@ class Driver:
             remat.rematerialize(ctx, fn, parameters)
             remat.share_wide_consts(ctx, fn)
             remat.sink_cold_uses(ctx, fn)
-            ssa.fill_use(fn)
+        # Branch simplification and amd64 selection need only counts and definitions. Build
+        # individual use lists for other targets once the branch graph has settled.
+        has_phi = ssa.count_use(fn)
+        if not fast and t_.cansel:
+            branches = ifopt.split_compare_branches(fn)
+            if has_phi:
+                branches += ifopt.thread_phi_branches(fn)
+            if branches:
+                cfg.fill_cfg(fn)
+                has_phi = ssa.count_use(fn)
+        if not t_.name.startswith('amd64'):
+            ssa.scatter_use(fn, has_phi)
+        if not fast:
             ifopt.place_compares(fn)
-        else:
-            ssa.fill_use(fn)
 
         if check_abort is not None:
             check_abort()
         nn(t_.isel)(ctx, fn)
         cfg.fill_cfg(fn)
         cfg.free_dead(fn)
-        live.fill_live(ctx, fn)
+        if not fast:
+            ifopt.fold_guarded_updates(fn)
         cfg.fill_loop(fn)
+        live.fill_live(ctx, fn, loops_only=not ctx.debug['L'])
         spill.fill_cost(ctx, fn)
         first_spill_slot = fn.slot
         fn.first_spill_slot = first_spill_slot

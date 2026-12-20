@@ -11,6 +11,7 @@ from ..bits import bit
 from ..check import check
 from ..check import die
 from ..emit import ColdTramp
+from ..emit import branch_targets
 from ..emit import elf_emitfnfin
 from ..emit import emitdbgloc
 from ..emit import emitfnlnk
@@ -328,7 +329,7 @@ class _Amd64Emitfn:
     def _emitf(self, s: str, i: Ins, e: _E) -> None:  # noqa: C901
         clstoa = ('l', 'q', 'ss', 'sd')
         if s[0] == '+' and req(i.arg1, i.to):
-            i.arg0, i.arg1 = i.arg1, i.arg0
+            i = Ins(i.op, i.cls, i.to, i.arg1, i.arg0)
 
         if s[0] in ('+', '-'):
             check(
@@ -451,15 +452,103 @@ class _Amd64Emitfn:
             e.f.write(f', %{self._regtoa(ref_val(m.index), _SLONG)}, {m.scale}')
         e.f.write(')')
 
+    def _emit_neg_mask(self, i: Ins, e: _E) -> None:
+        e.f.write(
+            f'\txorp{"xxsd"[i.cls]} '
+            f'{self._ctx.T.asloc}fp{stashbits(self._ctx, _NEGMASK[i.cls], 16)}(%rip), '
+            f'%{self._regtoa(ref_val(i.to), _SLONG)}\n',
+        )
+
+    def _emitneg(self, i: Ins, e: _E) -> None:
+        if not req(i.to, i.arg0):
+            self._emitf('mov%k %0, %=', i, e)
+
+        if kbase(i.cls) == 0:
+            self._emitf('neg%k %=', i, e)
+        elif self._ctx.options['textonly']:
+            # Build the sign mask in the reserved scratch register. No reference to a constant pool.
+            self._emitf('pcmpeqd %%xmm15, %%xmm15', i, e)
+            if i.cls == KS:
+                self._emitf('pslld $31, %%xmm15', i, e)
+                self._emitf('xorps %%xmm15, %=', i, e)
+            else:
+                self._emitf('psllq $63, %%xmm15', i, e)
+                self._emitf('xorpd %%xmm15, %=', i, e)
+        else:
+            self._emit_neg_mask(i, e)
+
+    def _emit_symbol_addr(self, i: Ins, e: _E) -> None:
+        con = e.fn.con[ref_val(i.arg0)]
+        check(is_reg(i.to) and con.type == CADDR)
+        sym = str_(self._ctx, con.sym.id)
+        if self._ctx.T.apple and (con.sym.type & STHR):
+            p = '' if sym.startswith('"') else self._ctx.T.assym
+            e.f.write(f'\tmovq {p}{sym}@tlvp(%rip), %{self._regtoa(ref_val(i.to), _SLONG)}\n')
+            return
+
+        if self._ctx.T.windows and con.sym.type != SGLO:
+            die('extern/thread unsupported on amd64_win')
+
+        if con.sym.type == STHR:
+            # derive the symbol address from the TCB address at offset 0 of %fs
+            self._emitf('movq %%fs:0, %L=', i, e)
+            p = '' if sym.startswith('"') else self._ctx.T.assym
+            e.f.write(f'\tleaq {p}{sym}@tpoff')
+            if con.bits:
+                e.f.write(f'{con.bits:+}')
+            e.f.write(f'(%{self._regtoa(ref_val(i.to), _SLONG)}), %{self._regtoa(ref_val(i.to), _SLONG)}\n')
+            return
+
+        if con.sym.type == SEXTTHR:
+            # initial-exec TLS: load offset from GOT, add to thread-base register
+            check(not con.bits)
+            self._emitf('movq %%fs:0, %L=', i, e)
+            p = '' if sym.startswith('"') else self._ctx.T.assym
+            e.f.write(f'\taddq {p}{sym}@gottpoff(%rip), %{self._regtoa(ref_val(i.to), _SLONG)}\n')
+            return
+
+        if con.sym.type == SEXT:
+            # load address from the GOT
+            check(not con.bits)
+            p = '' if sym.startswith('"') else self._ctx.T.assym
+            e.f.write(f'\tmovq {p}{sym}@gotpcrel(%rip), %{self._regtoa(ref_val(i.to), _SLONG)}\n')
+            return
+
+        self._emit_table(i, e)
+
+    def _emit_call_con(self, i: Ins, e: _E) -> None:
+        con = e.fn.con[ref_val(i.arg0)]
+        e.f.write('\tcallq ')
+        self._emitcon(con, e)
+        if con.type == CADDR and (con.sym.type & SEXT) and not self._ctx.T.apple:
+            e.f.write('@plt')
+        e.f.write('\n')
+
+    def _emit_dbgloc(self, i: Ins, e: _E) -> None:
+        emitdbgloc(self._ctx, ref_val(i.arg0), ref_val(i.arg1), e.f)
+
+    def _emit_retaddr(self, i: Ins, e: _E) -> None:
+        check(e.fp == RBP and is_reg(i.to))
+        e.f.write(f'\tmovq 8(%rbp), %{_RNAME[ref_val(i.to)][_SLONG]}\n')
+
+    def _save_rhs(self, i: Ins, e: _E) -> Ins:
+        # A two-address sub or div would overwrite its right operand. Preserve the
+        # allocated instruction and rewrite only the one that needs a scratch.
+        tmp = Ins(i.op, i.cls, i.to, i.arg0, TMP(XMM15))
+        self._emitf('mov%k %=, %1', tmp, e)
+        self._emitf('mov%k %0, %=', tmp, e)
+        tmp.arg0 = i.to
+        return tmp
+
     def _emitins(self, i: Ins, e: _E) -> None:  # noqa: C901
         if i.op == O.nop:
             # just do nothing for nops, they are inserted by some passes
             return
 
         if i.op == O.mul:
-            # here, we try to use the 3-addresss form of multiplication when possible
+            # Use the three-address form of multiplication when possible.
             if rtype(i.arg1) == RCON:
-                i.arg0, i.arg1 = i.arg1, i.arg0
+                i = Ins(i.op, i.cls, i.to, i.arg1, i.arg0)
 
             if kbase(i.cls) == 0 and rtype(i.arg0) == RCON and rtype(i.arg1) == RTMP:
                 # only available for ints
@@ -474,10 +563,7 @@ class _Amd64Emitfn:
             if req(i.to, i.arg1) and not req(i.arg0, i.to):
                 if kbase(i.cls) == 1 and self._ctx.options['textonly']:
                     # (the textonly extension) subtract from xmm15 holding the subtrahend, as div does
-                    i.arg1 = TMP(XMM15)
-                    self._emitf('mov%k %=, %1', i, e)
-                    self._emitf('mov%k %0, %=', i, e)
-                    i.arg0 = i.to
+                    i = self._save_rhs(i, e)
                     self._emit_table(i, e)
                     return
 
@@ -490,27 +576,13 @@ class _Amd64Emitfn:
             return
 
         if i.op == O.neg:
-            if not req(i.to, i.arg0):
-                self._emitf('mov%k %0, %=', i, e)
-
-            if kbase(i.cls) == 0:
-                self._emitf('neg%k %=', i, e)
-            else:
-                e.f.write(
-                    f'\txorp{"xxsd"[i.cls]} '
-                    f'{self._ctx.T.asloc}fp{stashbits(self._ctx, _NEGMASK[i.cls], 16)}(%rip), '
-                    f'%{self._regtoa(ref_val(i.to), _SLONG)}\n',
-                )
-
+            self._emitneg(i, e)
             return
 
         if i.op == O.div:
             # use xmm15 to adjust the instruction when the conversion to 2-address in emitf() would fail
             if req(i.to, i.arg1):
-                i.arg1 = TMP(XMM15)
-                self._emitf('mov%k %=, %1', i, e)
-                self._emitf('mov%k %0, %=', i, e)
-                i.arg0 = i.to
+                i = self._save_rhs(i, e)
 
             self._emit_table(i, e)
             return
@@ -549,8 +621,7 @@ class _Amd64Emitfn:
                 return
 
             if rtype(i.to) == RSLOT and t0 in (RSLOT, RMEM):
-                i.cls = KD if kwide(i.cls) else KS
-                i.arg1 = TMP(XMM15)
+                i = Ins(i.op, KD if kwide(i.cls) else KS, i.to, i.arg0, TMP(XMM15))
                 self._emitf('mov%k %0, %1', i, e)
                 self._emitf('mov%k %1, %=', i, e)
                 return
@@ -564,55 +635,14 @@ class _Amd64Emitfn:
                 self._emit_table(i, e)
                 return
 
-            con = e.fn.con[ref_val(i.arg0)]
-            check(is_reg(i.to) and con.type == CADDR)
-            sym = str_(self._ctx, con.sym.id)
-            if self._ctx.T.apple and (con.sym.type & STHR):
-                p = '' if sym.startswith('"') else self._ctx.T.assym
-                e.f.write(f'\tmovq {p}{sym}@tlvp(%rip), %{self._regtoa(ref_val(i.to), _SLONG)}\n')
-                return
-
-            if self._ctx.T.windows and con.sym.type != SGLO:
-                die('extern/thread unsupported on amd64_win')
-
-            if con.sym.type == STHR:
-                # derive the symbol address from the TCB address at offset 0 of %fs
-                self._emitf('movq %%fs:0, %L=', i, e)
-                p = '' if sym.startswith('"') else self._ctx.T.assym
-                e.f.write(f'\tleaq {p}{sym}@tpoff')
-                if con.bits:
-                    e.f.write(f'{con.bits:+}')
-                e.f.write(f'(%{self._regtoa(ref_val(i.to), _SLONG)}), %{self._regtoa(ref_val(i.to), _SLONG)}\n')
-                return
-
-            if con.sym.type == SEXTTHR:
-                # initial-exec TLS: load offset from GOT, add to thread-base register
-                check(not con.bits)
-                self._emitf('movq %%fs:0, %L=', i, e)
-                p = '' if sym.startswith('"') else self._ctx.T.assym
-                e.f.write(f'\taddq {p}{sym}@gottpoff(%rip), %{self._regtoa(ref_val(i.to), _SLONG)}\n')
-                return
-
-            if con.sym.type == SEXT:
-                # load address from the GOT
-                check(not con.bits)
-                p = '' if sym.startswith('"') else self._ctx.T.assym
-                e.f.write(f'\tmovq {p}{sym}@gotpcrel(%rip), %{self._regtoa(ref_val(i.to), _SLONG)}\n')
-                return
-
-            self._emit_table(i, e)
+            self._emit_symbol_addr(i, e)
             return
 
         if i.op == O.call:
             # calls simply have a weird syntax in AT&T assembly...
             rt = rtype(i.arg0)
             if rt == RCON:
-                con = e.fn.con[ref_val(i.arg0)]
-                e.f.write('\tcallq ')
-                self._emitcon(con, e)
-                if con.type == CADDR and (con.sym.type & SEXT) and not self._ctx.T.apple:
-                    e.f.write('@plt')
-                e.f.write('\n')
+                self._emit_call_con(i, e)
 
             elif rt == RTMP:
                 self._emitf('callq *%L0', i, e)
@@ -646,12 +676,11 @@ class _Amd64Emitfn:
             return
 
         if i.op == O.dbgloc:
-            emitdbgloc(self._ctx, ref_val(i.arg0), ref_val(i.arg1), e.f)
+            self._emit_dbgloc(i, e)
             return
 
         if i.op == O.retaddr:
-            check(e.fp == RBP and is_reg(i.to))
-            e.f.write(f'\tmovq 8(%rbp), %{_RNAME[ref_val(i.to)][_SLONG]}\n')
+            self._emit_retaddr(i, e)
             return
 
         if is_xsel(i.op):
@@ -867,7 +896,7 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
                     else:
                         f.write(f'\tmovl ${site.site_id}, -16(%rsp)\n\tcallq {cm_lbl}\n')
                 else:
-                    self._emitins(i.copy(), e)
+                    self._emitins(i, e)
             lbl = True
             if b.ins and b.ins[-1].op == O.coldmap and fn.cold_sites[rsval(b.ins[-1].arg0)].is_ret:
                 b = b.link
@@ -888,17 +917,12 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
             else:
                 c = jt - JJF
                 if 0 <= c <= NCMP:
-                    if b.link is b.s2:
-                        b.s1, b.s2 = b.s2, b.s1
-                        n = 0
-                    else:
-                        n = 1
-
-                    f.write(f'\tj{_CTOA[c][n]} {self._ctx.T.asloc}bb{self._ctx[self._sysv_id0] + nn_id(b.s2)}\n')
+                    n, target, other = branch_targets(b)
+                    f.write(f'\tj{_CTOA[c][n]} {self._ctx.T.asloc}bb{self._ctx[self._sysv_id0] + nn_id(target)}\n')
 
                     # Jmp:
-                    if b.s1 is not b.link:
-                        f.write(f'\tjmp {self._ctx.T.asloc}bb{self._ctx[self._sysv_id0] + nn_id(b.s1)}\n')
+                    if other is not b.link:
+                        f.write(f'\tjmp {self._ctx.T.asloc}bb{self._ctx[self._sysv_id0] + nn_id(other)}\n')
                     else:
                         lbl = False
                 else:
@@ -983,7 +1007,7 @@ class _Amd64WinabiEmitfn(_Amd64Emitfn):
                 for note in b.comments:
                     f.write(f'\t# {note}\n')
             for i in b.ins:
-                self._emitins(i.copy(), e)
+                self._emitins(i, e)
             lbl = True
             jt = b.jmp.type
             if jt == J.hlt:
@@ -1015,17 +1039,12 @@ class _Amd64WinabiEmitfn(_Amd64Emitfn):
             else:
                 c = jt - JJF
                 if 0 <= c <= NCMP:
-                    if b.link is b.s2 or c >= NCMPI:
-                        b.s1, b.s2 = b.s2, b.s1
-                        n = 0
-                    else:
-                        n = 1
-
+                    n, target, other = branch_targets(b, can_invert=c < NCMPI)
                     f.write(
-                        f'\tj{_CTOA[c][n]} {self._ctx.T.asloc}bb{self._ctx[self._winabi_id0] + nn_id(b.s2)}\n',
+                        f'\tj{_CTOA[c][n]} {self._ctx.T.asloc}bb{self._ctx[self._winabi_id0] + nn_id(target)}\n',
                     )
-                    if b.s1 is not b.link:
-                        f.write(f'\tjmp {self._ctx.T.asloc}bb{self._ctx[self._winabi_id0] + nn_id(b.s1)}\n')
+                    if other is not b.link:
+                        f.write(f'\tjmp {self._ctx.T.asloc}bb{self._ctx[self._winabi_id0] + nn_id(other)}\n')
                     else:
                         lbl = False
                 else:

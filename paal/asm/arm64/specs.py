@@ -31,6 +31,7 @@ from .fields import MemUImm12Field
 from .fields import MovImmField
 from .fields import MovWideAliasField
 from .fields import RegField
+from .fields import RegShiftField
 from .fields import ShiftAmountField
 from .immediates import move_wide_preferred
 from .operands import Arm64Condition
@@ -138,6 +139,8 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     # cmp/cmn are subs/adds with Rd pinned to zr
     put(_spec('cmp', 0xeb00001f, _x(5), _x(16), priority=10))
     put(_spec('cmp', 0x6b00001f, _w(5), _w(16), priority=10))
+    put(_spec('cmp', 0xeb00001f, _x(5), _x(16), RegShiftField(64), priority=10))
+    put(_spec('cmp', 0x6b00001f, _w(5), _w(16), RegShiftField(32), priority=10))
     put(_spec('cmn', 0xab00001f, _x(5), _x(16), priority=10))
     put(_spec('cmn', 0x2b00001f, _w(5), _w(16), priority=10))
 
@@ -147,6 +150,10 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('add', 0x11000000, _wsp(0), _wsp(5), AddSubImmField()))
     put(_spec('sub', 0xd1000000, _xsp(0), _xsp(5), AddSubImmField()))
     put(_spec('sub', 0x51000000, _wsp(0), _wsp(5), AddSubImmField()))
+    put(_spec('adds', 0xb1000000, _x(0), _xsp(5), AddSubImmField()))
+    put(_spec('adds', 0x31000000, _w(0), _wsp(5), AddSubImmField()))
+    put(_spec('subs', 0xf1000000, _x(0), _xsp(5), AddSubImmField()))
+    put(_spec('subs', 0x71000000, _w(0), _wsp(5), AddSubImmField()))
 
     put(_spec('cmp', 0xf100001f, _xsp(5), AddSubImmField(), priority=10))
     put(_spec('cmp', 0x7100001f, _wsp(5), AddSubImmField(), priority=10))

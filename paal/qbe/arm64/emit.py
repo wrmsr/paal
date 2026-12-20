@@ -13,6 +13,7 @@ from ..bits import bit
 from ..check import check
 from ..check import die
 from ..emit import ColdTramp
+from ..emit import branch_targets
 from ..emit import elf_emitfnfin
 from ..emit import emitdbgloc
 from ..emit import emitfnlnk
@@ -600,21 +601,72 @@ class _Arm64Emitfn:
                 else:
                     e.f.write(f'\t{mnem}\t{rn}, #{imm16}\n')
 
-    def _fixarg(self, i: Ins, n: int, sz: int, t: int, e: _E) -> bool:
+    def _fixmem(self, i: Ins, n: int, e: _E) -> Ins:
         r = i.arg0 if n == 0 else i.arg1
-        if rtype(r) == RSLOT:
-            s = self._slot(r, e)
-            if s > sz * 4095 or (s % sz) != 0:
-                if t < 0:
-                    return True
-                i2 = Ins(O.addr, KL, TMP(t), r, R)
-                self._emitins(i2, e)
-                if n == 0:
-                    i.arg0 = TMP(t)
-                else:
-                    i.arg1 = TMP(t)
+        if ref_type(r) != RSLOT:
+            return i
+        s = self._slot(r, e)
+        sz = loadsz(i) if n == 0 else storesz(i)
+        if s <= sz * 4095 and s % sz == 0:
+            return i
 
-        return False
+        # An encodable operand can use the selected instruction unchanged.
+        i = i.copy()
+        t = IP1
+        if n == 1:
+            if not self._ctx.T.apple:
+                t = R18
+            elif i.arg0 == TMP(IP1):
+                # Apple reserves x18. Free ip1 for the address without truncating a
+                # long to a word. Store instructions have class KW at either width.
+                check(i.op in (O.storew, O.storel))
+                k = KD if sz == 8 else KS
+                self._emitins_table(Ins(O.cast, k, TMP(_V31), TMP(IP1)), e)
+                i.arg0 = TMP(_V31)
+                i.op = O.storew + k
+
+        self._emitins(Ins(O.addr, KL, TMP(t), r), e)
+        if n == 0:
+            i.arg0 = TMP(t)
+        else:
+            i.arg1 = TMP(t)
+        return i
+
+    def _emitcopy(self, i: Ins, e: _E) -> None:
+        if i.to == i.arg0:
+            return
+        src = i.arg0
+        rt = ref_type(src)
+        if ref_type(i.to) == RSLOT:
+            k = i.cls
+            if not is_reg(src):
+                # Move the bits through ip1 even for floating-point slots. Loads and stores
+                # both need the normal address expansion for large frames.
+                k = KL if kwide(k) else KW
+                if rt == RSLOT:
+                    self._emitins(Ins(O.load, k, TMP(IP1), src), e)
+                    src = TMP(IP1)
+                else:
+                    check(rt == RCON)
+                    c = e.fn.con[ref_val(src)]
+                    if c.type == CBITS and c.bits == 0:
+                        src = CON_Z
+                    else:
+                        self._loadcon(c, IP1, k, e)
+                        src = TMP(IP1)
+            self._emitins(Ins(O.storew + k, KW, R, src, i.to), e)
+            return
+
+        check(is_reg(i.to))
+        if rt == RCON:
+            self._loadcon(e.fn.con[ref_val(src)], ref_val(i.to), i.cls, e)
+            return
+        if rt == RSLOT:
+            i = Ins(O.load, i.cls, i.to, src)
+            i = self._fixmem(i, 0, e)
+        else:
+            check(ref_val(i.to) != IP1)
+        self._emitins_table(i, e)
 
     def _emitins(self, i: Ins, e: _E) -> None:  # noqa: C901
         if i.op == O.nop:
@@ -633,48 +685,7 @@ class _Arm64Emitfn:
             return
 
         if i.op == O.copy:
-            if req(i.to, i.arg0):
-                return
-
-            if rtype(i.to) == RSLOT:
-                r = i.to
-                if (
-                        kbase(i.cls) == 0 and
-                        rtype(i.arg0) == RCON and
-                        e.fn.con[ref_val(i.arg0)].type == CBITS and
-                        e.fn.con[ref_val(i.arg0)].bits == 0
-                ):
-                    i.op = O.storew + i.cls
-                    i.cls = KW
-                    i.arg0, i.arg1 = CON_Z, r
-                    self._emitins(i, e)
-                    return
-
-                if not is_reg(i.arg0):
-                    i.to = TMP(IP1)
-                    self._emitins(i, e)
-                    i.arg0 = i.to
-
-                i.op = O.storew + i.cls
-                i.cls = KW
-                i.arg1 = r
-                self._emitins(i, e)
-                return
-
-            check(is_reg(i.to))
-            rt = rtype(i.arg0)
-            if rt == RCON:
-                c = e.fn.con[ref_val(i.arg0)]
-                self._loadcon(c, ref_val(i.to), i.cls, e)
-                return
-
-            if rt == RSLOT:
-                i.op = O.load
-                self._emitins_table(i, e)
-                return
-
-            check(ref_val(i.to) != IP1)
-            self._emitins_table(i, e)
+            self._emitcopy(i, e)
             return
 
         if i.op == O.addr:
@@ -726,51 +737,40 @@ class _Arm64Emitfn:
             lb = f'{loc}cas{cid}b'
             cset = f'\tcset\t{_rname(ref_val(i.to), KW)}, eq\n' if not req(i.to, R) else ''
             if i.op == O.casb:
-                exp = e.fn.con[ref_val(i.arg1)].bits
-                e.f.write(
-                    f'{la}:\n'
-                    f'\tldaxrb\tw17, [{addr}]\n'
-                    f'\tcmp\tw17, #{exp}\n'
-                    f'\tb.ne\t{lb}\n'
-                    f'\tstlxrb\tw17, wzr, [{addr}]\n'
-                    f'\tcbnz\tw17, {la}\n'
-                    f'{lb}:\n'
-                    f'{cset}',
-                )
+                des_s = 'wzr'
+                expected = f'#{e.fn.con[ref_val(i.arg1)].bits}'
             else:
                 check(is_reg(i.arg1))
                 des_s = _rname(ref_val(i.arg1), KW)
-                e.f.write(
-                    f'{la}:\n'
-                    f'\tldaxrb\tw17, [{addr}]\n'
-                    f'\tlsl\tw17, w17, #8\n'
-                    f'\teor\tw17, w17, {des_s}\n'
-                    f'\tlsr\tw17, w17, #8\n'
-                    f'\tcmp\tw17, #0\n'
-                    f'\tb.ne\t{lb}\n'
-                    f'\tstlxrb\tw17, {des_s}, [{addr}]\n'
-                    f'\tcbnz\tw17, {la}\n'
-                    f'{lb}:\n'
-                    f'{cset}',
-                )
+                expected = f'{des_s}, lsr #8'
+            e.f.write(
+                f'{la}:\n'
+                f'\tldaxrb\tw17, [{addr}]\n'
+                f'\tcmp\tw17, {expected}\n'
+                f'\tb.ne\t{lb}\n'
+                f'\tstlxrb\tw17, {des_s}, [{addr}]\n'
+                f'\tcbnz\tw17, {la}\n'
+                f'{lb}:\n'
+                f'{cset}',
+            )
             return
 
         if is_load(i.op):
-            self._fixarg(i, 0, loadsz(i), IP1, e)
+            i = self._fixmem(i, 0, e)
 
-        if is_store(i.op):
-            t = -1 if self._ctx.T.apple else R18
-            if self._fixarg(i, 1, storesz(i), t, e):
-                if req(i.arg0, TMP(IP1)):
-                    e.f.write(f'\tfmov\t{"ds"[i.cls == KW]}31, {"xw"[i.cls == KW]}17\n')
-                    i.arg0 = TMP(_V31)
-                    i.op = O.stores + (i.cls - KW)
-
-                self._fixarg(i, 1, storesz(i), IP1, e)
+        elif is_store(i.op):
+            i = self._fixmem(i, 1, e)
 
         self._emitins_table(i, e)
 
     def _emitins_table(self, i: Ins, e: _E) -> None:
+        if i.op == O.acmp and i.to != R:
+            self._emitf('subs %=, %0, %1', i, e)
+            return
+        if i.op == O.acmn and i.to != R:
+            self._emitf('adds %=, %0, %1', i, e)
+            return
+
         # most instructions are just pulled out of the table _OMAP
         unscaled = False
         if is_load(i.op) and ref_type(i.arg0) == RMEM:
@@ -836,7 +836,9 @@ class _Arm64Emitfn:
 
     def _omit_fp(self, e: _E) -> bool:
         fn = e.fn
-        if not fn.leaf or fn.vararg or fn.dynalloc or e.frame != 0:
+        # Even a leaf can use x30, e.g. as the scratch for a parallel move. The
+        # saved link register is outside e.frame and ret still needs its old value.
+        if not fn.leaf or fn.vararg or fn.dynalloc or e.frame != 0 or fn.reg & bit(LR):
             return False
         b = fn.start
         while b is not None:
@@ -1060,12 +1062,15 @@ class _Arm64Emitfn:
                     i = Ins(O.stored if a >= V0 else O.storel, 0, R, TMP(a), SLOT(b_arg))
                     self._emitins(i, e)
 
+        def slot_offset(ref: Ref) -> int:
+            return self._slot(ref, e)
+
         tramp_of_site: dict[int, int] = {}
         tramps: list[ColdTramp] = []
         cm0 = self._ctx[self._cm0]
         if fn.cold_sites:
             tramp_of_site, tramps = plan_coldmaps(
-                self._ctx, fn, lambda ref: self._slot(ref, e), self._FPR_MASK,
+                self._ctx, fn, slot_offset, self._FPR_MASK,
             )
 
         lbl = False
@@ -1076,7 +1081,7 @@ class _Arm64Emitfn:
             if b.comments:
                 for note in b.comments:
                     e.f.write(f'\t// {note}\n')
-            paired = pair_block(b.ins, e.fn, lambda r: self._slot(r, e))
+            paired = pair_block(b.ins, e.fn, slot_offset)
             for item in (b.ins if paired is None else paired):
                 if isinstance(item, MemPair):
                     mnem = 'stp' if item.is_store else 'ldp'
@@ -1096,7 +1101,7 @@ class _Arm64Emitfn:
                     cm_lbl = f'{self._ctx.T.asloc}cm{cm0 + tramp_of_site[sidx]}'
                     e.f.write(f'\t{"b" if site.is_ret else "bl"}\t{cm_lbl}\n')
                 else:
-                    self._emitins(item.copy(), e)
+                    self._emitins(item, e)
 
             lbl = True
             if b.ins and b.ins[-1].op == O.coldmap and fn.cold_sites[rsval(b.ins[-1].arg0)].is_ret:
@@ -1115,58 +1120,32 @@ class _Arm64Emitfn:
                 else:
                     lbl = False
 
-            elif jt in JZERO:
-                # (not in qbe) jnz and its kin: a register tested by the branch itself
-                mns, jk = JZERO[jt]
-                rn = _rname(self._jzreg(b, jk, e), jk)
-                if b.link is b.s2:
-                    b.s1, b.s2 = b.s2, b.s1
-                    n = 0
-                else:
-                    n = 1
-
-                e.f.write(f'\t{mns[n]}\t{rn}, {self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(b.s2)}\n')
-                if b.s1 is not b.link:
-                    e.f.write(f'\tb\t{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(b.s1)}\n')
-                else:
-                    lbl = False
-
-            elif jt in JTBIT:
-                mns, bccs = JTBIT[jt]
-                bit_idx = b.jmp.bit
-                jk = KW if bit_idx < 32 else KL
-                rn = _rname(self._jzreg(b, jk, e), jk)
-                if b.link is b.s2:
-                    b.s1, b.s2 = b.s2, b.s1
-                    n = 0
-                else:
-                    n = 1
-
-                lbl_s2 = f'{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(b.s2)}'
-                if self._tbz_in_range(tb_off, b, b.s2):
-                    e.f.write(f'\t{mns[n]}\t{rn}, #{bit_idx}, {lbl_s2}\n')
-                else:
-                    e.f.write(f'\ttst\t{rn}, #{1 << bit_idx}\n\tb{bccs[n]}\t{lbl_s2}\n')
-
-                if b.s1 is not b.link:
-                    e.f.write(f'\tb\t{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(b.s1)}\n')
-                else:
-                    lbl = False
-
             else:
-                c = jt - JJF
-                if c < 0 or c > NCMP:
-                    die(f'unhandled jump {jt}')
+                n, target, other = branch_targets(b)
+                dest = f'{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(target)}'
+                if jt in JZERO:
+                    mns, jk = JZERO[jt]
+                    rn = _rname(self._jzreg(b, jk, e), jk)
+                    e.f.write(f'\t{mns[n]}\t{rn}, {dest}\n')
 
-                if b.link is b.s2:
-                    b.s1, b.s2 = b.s2, b.s1
-                    n = 0
+                elif jt in JTBIT:
+                    mns, bccs = JTBIT[jt]
+                    bit_idx = b.jmp.bit
+                    jk = KW if bit_idx < 32 else KL
+                    rn = _rname(self._jzreg(b, jk, e), jk)
+                    if self._tbz_in_range(tb_off, b, target):
+                        e.f.write(f'\t{mns[n]}\t{rn}, #{bit_idx}, {dest}\n')
+                    else:
+                        e.f.write(f'\ttst\t{rn}, #{1 << bit_idx}\n\tb{bccs[n]}\t{dest}\n')
+
                 else:
-                    n = 1
+                    c = jt - JJF
+                    if c < 0 or c > NCMP:
+                        die(f'unhandled jump {jt}')
+                    e.f.write(f'\tb{_CTOA[c][n]}\t{dest}\n')
 
-                e.f.write(f'\tb{_CTOA[c][n]}\t{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(b.s2)}\n')
-                if b.s1 is not b.link:
-                    e.f.write(f'\tb\t{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(b.s1)}\n')
+                if other is not b.link:
+                    e.f.write(f'\tb\t{self._ctx.T.asloc}{self._ctx[self._id0] + self._bid(other)}\n')
                 else:
                     lbl = False
 

@@ -37,21 +37,21 @@ f:
 	sd a0, 0(t0)
 	add t0, fp, -48
 	add t0, t0, 8
-	ld a1, 0(t0)
+	lwu a1, 0(t0)
 	add t0, fp, -48
 	add t0, t0, 0
 	ld a0, 0(t0)
 	call phfa3
 	add t0, fp, -32
 	add t0, t0, 8
-	ld a1, 0(t0)
+	lwu a1, 0(t0)
 	add t0, fp, -32
 	add t0, t0, 0
 	ld a0, 0(t0)
 	call phfa3
 	add t0, fp, -16
 	add t0, t0, 8
-	ld a1, 0(t0)
+	lwu a1, 0(t0)
 	add t0, fp, -16
 	add t0, t0, 0
 	ld a0, 0(t0)

@@ -26,13 +26,16 @@ from ..fields import MemUImm12Field
 from ..fields import MovImmField
 from ..fields import MovWideAliasField
 from ..fields import RegField
+from ..fields import RegShiftField
 from ..fields import ShiftAmountField
 from ..instructions import Arm64Instruction
 from ..operands import Arm64Barrier
 from ..operands import Arm64BtiKind
 from ..operands import Arm64Condition
 from ..operands import Arm64MemOffset
+from ..operands import Arm64RegShift
 from ..operands import Arm64ShiftedImmediate
+from ..operands import Arm64ShiftKind
 from ..printing import format_arm64_instruction
 from ..registers import Arm64RegisterKind as K  # noqa: N817
 from ..registers import find_register
@@ -54,6 +57,8 @@ def _reg_samples(f: RegField):
 def _field_samples(f):  # noqa: PLR0911
     if isinstance(f, RegField):
         return _reg_samples(f)
+    if isinstance(f, RegShiftField):
+        return [Arm64RegShift(kind, n) for kind in Arm64ShiftKind for n in (0, 8, f.width - 1)]
     if isinstance(f, MovWideAliasField):
         w = f.width
         if not f.negated:

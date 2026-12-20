@@ -21,7 +21,9 @@ from ...asm.arm64.operands import Arm64Condition
 from ...asm.arm64.operands import Arm64MemOffset
 from ...asm.arm64.operands import Arm64MemPostIndex
 from ...asm.arm64.operands import Arm64MemPreIndex
+from ...asm.arm64.operands import Arm64RegShift
 from ...asm.arm64.operands import Arm64ShiftedImmediate
+from ...asm.arm64.operands import Arm64ShiftKind
 from ...asm.arm64.registers import Arm64Register
 from ...asm.arm64.registers import Arm64Registers
 from ...asm.errors import UnsupportedFeatureError
@@ -31,7 +33,6 @@ from ...asm.relocations import SymbolRefModifier
 from ...clean import defer_clean_warm
 from ...clean import is_scratch_thread
 from ..asmemit import AsmOut
-from ..asmemit import Encoded
 from ..asmemit import InsMemo
 from ..asmemit import ins_memo
 from ..asmemit import remember
@@ -41,9 +42,8 @@ from ..bits import MASK64
 from ..check import check
 from ..check import die
 from ..emit import ColdTramp
+from ..emit import branch_targets
 from ..emit import plan_coldmaps
-from ..load import loadsz
-from ..load import storesz
 from ..ops import JJF
 from ..ops import J
 from ..ops import O
@@ -52,7 +52,6 @@ from ..ops import is_store
 from ..ops import is_xsel
 from ..types import CADDR
 from ..types import CBITS
-from ..types import CON_Z
 from ..types import KD
 from ..types import KL
 from ..types import KS
@@ -102,7 +101,6 @@ from .types import IP0
 from .types import IP1
 from .types import LR
 from .types import R0
-from .types import R18
 from .types import SP
 from .types import V0
 from .types import V30
@@ -220,7 +218,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         self._lit_labels: dict[int, Label] = {}
 
         # what `_emit` has assembled for the Ins being emitted, while that is being kept for the memo
-        self._rec: list[Encoded] | None = None
+        self._rec: bytes | None = None
 
     def _label(self, b: Blk | None) -> Label:
         bid = self._bid(b)
@@ -234,10 +232,12 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         return l
 
     def _emit_ops(self, mnemonic: str, operands: tuple[ta.Any, ...]) -> None:
-        enc = encode_arm64(mnemonic, operands)
-        self._put(*enc)
+        data, relocs = encode_arm64(mnemonic, operands)
+        self._put(data, relocs)
         if (rec := self._rec) is not None:
-            rec.append(enc)
+            # Most instructions emit once. Retain those bytes directly and stop
+            # recording as soon as any component requires relocation.
+            self._rec = None if relocs else rec + data
 
     def _emit(self, mnemonic: str, *operands: ta.Any) -> None:
         self._emit_ops(mnemonic, operands)
@@ -402,48 +402,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             return
 
         if i.op == O.copy:
-            if req(i.to, i.arg0):
-                return
-
-            if rtype(i.to) == RSLOT:
-                r = i.to
-                if (
-                        kbase(i.cls) == 0 and
-                        rtype(i.arg0) == RCON and
-                        e.fn.con[ref_val(i.arg0)].type == CBITS and
-                        e.fn.con[ref_val(i.arg0)].bits == 0
-                ):
-                    i.op = O.storew + i.cls
-                    i.cls = KW
-                    i.arg0, i.arg1 = CON_Z, r
-                    self._emitins(i, e)
-                    return
-
-                if not is_reg(i.arg0):
-                    i.to = TMP(IP1)
-                    self._emitins(i, e)
-                    i.arg0 = i.to
-
-                i.op = O.storew + i.cls
-                i.cls = KW
-                i.arg1 = r
-                self._emitins(i, e)
-                return
-
-            check(is_reg(i.to))
-            rt = rtype(i.arg0)
-            if rt == RCON:
-                c = e.fn.con[ref_val(i.arg0)]
-                self._loadcon(c, ref_val(i.to), i.cls, e)
-                return
-
-            if rt == RSLOT:
-                i.op = O.load
-                self._emitins_table(i, e)
-                return
-
-            check(ref_val(i.to) != IP1)
-            self._emitins_table(i, e)
+            self._emitcopy(i, e)
             return
 
         if i.op == O.addr:
@@ -489,43 +448,28 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             check((req(i.to, R) or is_reg(i.to)) and is_reg(i.arg0))
             addr_m = Arm64MemOffset(_reg(ref_val(i.arg0), KL), 0)
             w17 = Arm64Registers.W17
+            emit('ldaxrb', w17, addr_m)
             if i.op == O.casb:
                 exp = e.fn.con[ref_val(i.arg1)].bits
-                emit('ldaxrb', w17, addr_m)
+                des_r = Arm64Registers.WZR
                 emit('cmp', w17, exp)
-                emit('b.ne', 12)
-                emit('stlxrb', w17, Arm64Registers.WZR, addr_m)
-                emit('cbnz', w17, -16)
-                if not req(i.to, R):
-                    emit('cset', _reg(ref_val(i.to), KW), Arm64Condition.EQ)
             else:
                 check(is_reg(i.arg1))
                 des_r = _reg(ref_val(i.arg1), KW)
-                emit('ldaxrb', w17, addr_m)
-                emit('lsl', w17, w17, 8)
-                emit('eor', w17, w17, des_r)
-                emit('lsr', w17, w17, 8)
-                emit('cmp', w17, 0)
-                emit('b.ne', 12)
-                emit('stlxrb', w17, des_r, addr_m)
-                emit('cbnz', w17, -28)
-                if not req(i.to, R):
-                    emit('cset', _reg(ref_val(i.to), KW), Arm64Condition.EQ)
+                # isel packs (expected << 8) | desired. stlxrb consumes just the low byte.
+                emit('cmp', w17, des_r, Arm64RegShift(Arm64ShiftKind.LSR, 8))
+            emit('b.ne', 12)
+            emit('stlxrb', w17, des_r, addr_m)
+            emit('cbnz', w17, -16)
+            if not req(i.to, R):
+                emit('cset', _reg(ref_val(i.to), KW), Arm64Condition.EQ)
             return
 
         if is_load(i.op):
-            self._fixarg(i, 0, loadsz(i), IP1, e)
+            i = self._fixmem(i, 0, e)
 
-        if is_store(i.op):
-            t = -1 if self._ctx.T.apple else R18
-            if self._fixarg(i, 1, storesz(i), t, e):
-                if req(i.arg0, TMP(IP1)):
-                    w = i.cls == KW
-                    emit('fmov', _reg(_V31, KS if w else KD), _reg(IP1, KW if w else KL))
-                    i.arg0 = TMP(_V31)
-                    i.op = O.stores + (i.cls - KW)
-
-                self._fixarg(i, 1, storesz(i), IP1, e)
+        elif is_store(i.op):
+            i = self._fixmem(i, 1, e)
 
         self._emitins_table(i, e)
 
@@ -688,12 +632,15 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                     i = Ins(O.stored if a >= V0 else O.storel, 0, R, TMP(a), SLOT(b_arg))
                     self._emitins(i, e)
 
+        def slot_offset(ref: Ref) -> int:
+            return self._slot(ref, e)
+
         tramp_of_site: dict[int, int] = {}
         tramps: list[ColdTramp] = []
         cm_labels: list[Label] = []
         if fn.cold_sites:
             tramp_of_site, tramps = plan_coldmaps(
-                self._ctx, fn, lambda ref: self._slot(ref, e), self._FPR_MASK,
+                self._ctx, fn, slot_offset, self._FPR_MASK,
             )
             cm_labels = [Label() for _ in tramps]
             self._out.record_stackmaps(
@@ -714,7 +661,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             # (every block gets its label - binding one costs no code - where the text writes only those jumped to)
             buf.bind(self._label(b))
             run_data: bytearray | None = None
-            paired = pair_block(b.ins, e.fn, lambda r: self._slot(r, e))
+            paired = pair_block(b.ins, e.fn, slot_offset)
             for item in (b.ins if paired is None else paired):
                 if isinstance(item, MemPair):
                     r1 = Arm64Registers.XZR if item.r1 == XZR_REG else _reg(item.r1, item.cls)
@@ -754,11 +701,10 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                     run_data.extend(data)
                     continue
 
-                rec: list[Encoded] = []
-                self._rec = rec
-                self._emitins(i.copy(), e)
+                self._rec = b''
+                self._emitins(i, e)
                 if self._rec is not None:
-                    remember(memo, key, rec)
+                    remember(memo, key, self._rec)
                 self._rec = None
                 run_data = None
 
@@ -776,53 +722,33 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 if b.s1 is not b.link:
                     asm.emit('b', self._label(b.s1))
 
-            elif jt in JZERO:
-                mns, jk = JZERO[jt]
-                rn = _reg(self._jzreg(b, jk, e), jk)
-                if b.link is b.s2:
-                    b.s1, b.s2 = b.s2, b.s1
-                    n = 0
-                else:
-                    n = 1
-
-                asm.emit(mns[n], rn, self._label(b.s2))
-                if b.s1 is not b.link:
-                    asm.emit('b', self._label(b.s1))
-
-            elif jt in JTBIT:
-                mns, bccs = JTBIT[jt]
-                bit_idx = b.jmp.bit
-                jk = KW if bit_idx < 32 else KL
-                rn = _reg(self._jzreg(b, jk, e), jk)
-                if b.link is b.s2:
-                    b.s1, b.s2 = b.s2, b.s1
-                    n = 0
-                else:
-                    n = 1
-
-                if self._tbz_in_range(tb_off, b, b.s2):
-                    asm.emit(mns[n], rn, bit_idx, self._label(b.s2))
-                else:
-                    emit('tst', rn, 1 << bit_idx)
-                    asm.emit(f'b.{bccs[n]}', self._label(b.s2))
-
-                if b.s1 is not b.link:
-                    asm.emit('b', self._label(b.s1))
-
             else:
-                c = jt - JJF
-                if c < 0 or c > NCMP:
-                    die(f'unhandled jump {jt}')
+                n, target, other = branch_targets(b)
+                dest = self._label(target)
+                if jt in JZERO:
+                    mns, jk = JZERO[jt]
+                    rn = _reg(self._jzreg(b, jk, e), jk)
+                    asm.emit(mns[n], rn, dest)
 
-                if b.link is b.s2:
-                    b.s1, b.s2 = b.s2, b.s1
-                    n = 0
+                elif jt in JTBIT:
+                    mns, bccs = JTBIT[jt]
+                    bit_idx = b.jmp.bit
+                    jk = KW if bit_idx < 32 else KL
+                    rn = _reg(self._jzreg(b, jk, e), jk)
+                    if self._tbz_in_range(tb_off, b, target):
+                        asm.emit(mns[n], rn, bit_idx, dest)
+                    else:
+                        emit('tst', rn, 1 << bit_idx)
+                        asm.emit(f'b.{bccs[n]}', dest)
+
                 else:
-                    n = 1
+                    c = jt - JJF
+                    if c < 0 or c > NCMP:
+                        die(f'unhandled jump {jt}')
+                    asm.emit(_BCC[c][n], dest)
 
-                asm.emit(_BCC[c][n], self._label(b.s2))
-                if b.s1 is not b.link:
-                    asm.emit('b', self._label(b.s1))
+                if other is not b.link:
+                    asm.emit('b', self._label(other))
 
             b = b.link
 

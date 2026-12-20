@@ -30,6 +30,7 @@ from .types import KX
 from .types import RTMP
 from .types import TMP
 from .types import TMP0
+from .types import TMP_LIMIT
 from .types import UINS
 from .types import UINS_TAG
 from .types import UJMP
@@ -148,10 +149,10 @@ def _count_use_phi(b: Blk, tmp: list[Tmp]) -> None:
     p = b.phi
     while p is not None:
         to = p.to
-        if ref_type(to) != RTMP or ref_val(to) == 0:  # check(rtype(p.to) == RTMP)
+        if not 0 < to < TMP_LIMIT:
             check(False)
             return
-        tp = ref_val(to)
+        tp = to
         tm = tmp[tp]
         tm.bid = bid
         tm.ndef += 1
@@ -160,8 +161,8 @@ def _count_use_phi(b: Blk, tmp: list[Tmp]) -> None:
             tp = phicls(tp, tmp)
 
         for pa in p.arg:
-            t = ref_val(pa)
-            if ref_type(pa) == RTMP and t != 0:  # rtype(pa) == RTMP
+            if 0 < pa < TMP_LIMIT:
+                t = pa
                 tm_a = tmp[t]
                 if t >= TMP0:
                     tm_a.nuse += 1
@@ -173,16 +174,13 @@ def _count_use_phi(b: Blk, tmp: list[Tmp]) -> None:
         p = p.link
 
 
-_RTMP_LIMIT = 1 << 29  # RTMP == 0, so `0 <= r < _RTMP_LIMIT` iff `ref_type(r) == RTMP` and `ref_val(r) == r`
-
-
 def _count_use_ins_all(start: Blk | None, tmp: list[Tmp], cold_sites: list | None = None) -> bool:
     widths = _WIDTHS_FLAT
     nop = NOP
     kw = KW
     ocoldmap = int(O.coldmap)
     tmp0 = TMP0
-    rtmp_lim = _RTMP_LIMIT
+    tmp_lim = TMP_LIMIT
     has_phi = False
     b = start
     while b is not None:
@@ -193,7 +191,7 @@ def _count_use_ins_all(start: Blk | None, tmp: list[Tmp], cold_sites: list | Non
         for idx, i in enumerate(ins):
             i.iid = idx
             a = i.to
-            if a >= rtmp_lim or a < 0:  # check(rtype(i.to) == RTMP), for any but the null ref
+            if a >= tmp_lim or a < 0:  # check(rtype(i.to) == RTMP), for any but the null ref
                 check(False)
                 return has_phi
             if a != 0:
@@ -207,20 +205,20 @@ def _count_use_ins_all(start: Blk | None, tmp: list[Tmp], cold_sites: list | Non
 
             if i.op == ocoldmap and cold_sites:
                 for vr in cold_sites[rsval(i.arg0)].vals:
-                    if tmp0 <= vr < rtmp_lim:
+                    if tmp0 <= vr < tmp_lim:
                         tmp[vr].nuse += 1
                 continue
 
             a = i.arg0
-            if tmp0 <= a < rtmp_lim:
+            if tmp0 <= a < tmp_lim:
                 tmp[a].nuse += 1
 
             a = i.arg1
-            if tmp0 <= a < rtmp_lim:
+            if tmp0 <= a < tmp_lim:
                 tmp[a].nuse += 1
 
         a = b.jmp.arg
-        if tmp0 <= a < rtmp_lim:
+        if tmp0 <= a < tmp_lim:
             tmp[a].nuse += 1
         b = b.link
     return has_phi
@@ -234,11 +232,11 @@ def _scatter_use_phi(
 ) -> None:
     tag = UPHI_TAG | b.id
     tmp0 = TMP0
-    rtmp_lim = _RTMP_LIMIT
+    tmp_lim = TMP_LIMIT
     p = b.phi
     while p is not None:
         for pa in p.arg:
-            if tmp0 <= pa < rtmp_lim:
+            if tmp0 <= pa < tmp_lim:
                 tm_a = tmp[pa]
                 c = tm_a.nuse
                 tm_a.nuse = c + 1
@@ -257,7 +255,7 @@ def _scatter_use_ins_all(
 ) -> None:
     ocoldmap = int(O.coldmap)
     tmp0 = TMP0
-    rtmp_lim = _RTMP_LIMIT
+    tmp_lim = TMP_LIMIT
     b = start
     while b is not None:
         bid = b.id
@@ -265,7 +263,7 @@ def _scatter_use_ins_all(
         for i in b.ins:
             if i.op == ocoldmap and cold_sites:
                 for vr in cold_sites[rsval(i.arg0)].vals:
-                    if tmp0 <= vr < rtmp_lim:
+                    if tmp0 <= vr < tmp_lim:
                         tm = tmp[vr]
                         c = tm.nuse
                         tm.nuse = c + 1
@@ -275,7 +273,7 @@ def _scatter_use_ins_all(
                 continue
 
             a = i.arg0
-            if tmp0 <= a < rtmp_lim:
+            if tmp0 <= a < tmp_lim:
                 tm = tmp[a]
                 c = tm.nuse
                 tm.nuse = c + 1
@@ -284,7 +282,7 @@ def _scatter_use_ins_all(
                 use_obj[pos] = i
 
             a = i.arg1
-            if tmp0 <= a < rtmp_lim:
+            if tmp0 <= a < tmp_lim:
                 tm = tmp[a]
                 c = tm.nuse
                 tm.nuse = c + 1
@@ -293,7 +291,7 @@ def _scatter_use_ins_all(
                 use_obj[pos] = i
 
         a = b.jmp.arg
-        if tmp0 <= a < rtmp_lim:
+        if tmp0 <= a < tmp_lim:
             tm = tmp[a]
             c = tm.nuse
             tm.nuse = c + 1
@@ -303,14 +301,16 @@ def _scatter_use_ins_all(
         b = b.link
 
 
-def fill_use(fn: Fn) -> None:
-    """Fill usage, width, phi, and class information into flat CSR arrays; must not change .visit fields."""
+def count_use(fn: Fn) -> bool:
+    """Refresh definitions, widths, phi classes and counts without building use lists. Return whether there are phis."""
 
     tmp = fn.tmp
     ntmp = len(tmp)
 
+    fn.use_len = 0
     for t in range(TMP0, ntmp):
         tm = tmp[t]
+        tm.use_off = -1
         tm.def_ = None
         tm.bid = -1
         tm.ndef = 0
@@ -328,6 +328,21 @@ def fill_use(fn: Fn) -> None:
                 _count_use_phi(b, tmp)
             b = b.link
 
+    return has_phi
+
+
+def fill_use(fn: Fn) -> None:
+    """Refresh counts and build flat use lists, leaving .visit fields alone."""
+
+    scatter_use(fn, count_use(fn))
+
+
+def scatter_use(fn: Fn, has_phi: bool) -> None:
+    """Build the use lists from count_use on the same, unchanged function."""
+
+    tmp = fn.tmp
+    ntmp = len(tmp)
+    start = fn.start
     off = 0
     for t in range(TMP0, ntmp):
         tm = tmp[t]
@@ -508,7 +523,7 @@ def _phiins(ctx: Context, fn: Fn) -> None:
     for t in range(TMP0, fn.ntmp):
         tm = tmp[t]
         tm.visit = 0
-        if tm.phi != 0 or tm.ndef == 0:
+        if tm.phi != 0 or tm.def_ is None:
             continue
 
         if tm.ndef == 1:
@@ -581,15 +596,19 @@ def _phiins(ctx: Context, fn: Fn) -> None:
             is_out = (b.id in live_out) if live_out is not None else b.out.has(t)
             for i in b.ins:
                 if r is not None:
-                    a = i.arg0
-                    if ref_type(a) == RTMP and ref_val(a) == t:
+                    # A block-local definition is renamed here and never reaches _renblk1. Rename its
+                    # observed values before processing a possible new definition at this same site.
+                    if i.op == O.coldmap:
+                        vals = fn.cold_sites[rsval(i.arg0)].vals
+                        for vi, vr in enumerate(vals):
+                            if vr == t:
+                                vals[vi] = r
+                    if i.arg0 == t:
                         i.arg0 = r
-                    a = i.arg1
-                    if ref_type(a) == RTMP and ref_val(a) == t:
+                    if i.arg1 == t:
                         i.arg1 = r
 
-                to = i.to
-                if ref_type(to) == RTMP and ref_val(to) == t:
+                if i.to == t:
                     if not is_out:
                         r = _refindex(ctx, t, fn)
                         i.to = r
@@ -602,10 +621,8 @@ def _phiins(ctx: Context, fn: Fn) -> None:
                         if bad:
                             die('invalid input')
 
-            if r is not None:
-                a = b.jmp.arg
-                if ref_type(a) == RTMP and ref_val(a) == t:
-                    b.jmp.arg = r
+            if r is not None and b.jmp.arg == t:
+                b.jmp.arg = r
 
         defs = frozenset(u)
         while stk:
@@ -721,7 +738,6 @@ def ssa(ctx: Context, fn: Fn) -> bool:
     """Require rpo and use."""
 
     nt = fn.ntmp
-    stk: list[_Name | None] = [None] * nt
     d = ctx.debug['L']
     ctx.debug['L'] = False
     fill_dom(fn)
@@ -749,7 +765,7 @@ def ssa(ctx: Context, fn: Fn) -> bool:
             renamed = True
             break
     if renamed:
-        _renblk(ctx, nn(fn.start), stk, fn)
+        _renblk(ctx, nn(fn.start), [None] * nt, fn)
     ctx.debug['L'] = d
     if ctx.debug['N']:
         sys.stderr.write('\n> After SSA construction:\n')

@@ -15,7 +15,7 @@ blit:
 	movq %rax, 1(%rsp)
 	movb $221, 0(%rsp)
 	movq 0(%rsp), %rax
-	movq 8(%rsp), %rdx
+	movl 8(%rsp), %edx
 	addq $16, %rsp
 	ret
 .type blit, @function

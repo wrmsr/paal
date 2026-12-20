@@ -11,5 +11,7 @@ storage in the code-quality work. Keep these fixed captures when comparing backe
 choose different inline plans and helper addresses.
 
 They are compiled, never run: the IL calls absolute addresses of the process it was captured in. `test_jitcases.py`
-compares what qbe makes of each, for amd64 and arm64, with `../golden/jit`; `python -m paal.tools.bench_qbe`
-times them.
+compares what qbe makes of each, for amd64 and arm64, with `../golden/jit`. Run
+`python -m paal.tools.bench.bench_qbe --one-process --repeat 3` to time them and count machine code bytes.
+The default runs the optimizing passes on all 43 cases. Add `--fast base_` to measure first-tier compilation
+on the 32 baseline captures.

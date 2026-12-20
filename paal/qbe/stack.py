@@ -401,14 +401,17 @@ class _WideState:
             if r1 != -1:
                 live_w[slot_wi[r1]] |= slot_bit[r1]
 
-    def symmetrize_row(self, n: int) -> None:
+    def propagate_conflicts(self, n: int) -> None:
+        # A write by n records which other slots are live. Once n has a color, only uncolored
+        # neighbors still need the reverse edge. Edges already propagated to n never return.
         nw = self.nw
         interf_w = self.interf_w
+        colored_w = self.colored_w
         nb = n * nw
         ni = self.slot_wi[n]
         nbit = self.slot_bit[n]
         for k in range(nw):
-            m = interf_w[nb + k]
+            m = interf_w[nb + k] & ~colored_w[k]
             if m != 0:
                 off = k * _WBITS
                 while m != 0:
@@ -661,9 +664,6 @@ def _reuse_slots_wide(
                     interf_w[nb + k] &= ~bit
                     m &= m - 1
 
-    for n in range(nslot):
-        ws.symmetrize_row(n)
-
     for p in range(extent):
         pos_wi[p] = p // _WBITS
         pb = p % _WBITS
@@ -679,6 +679,7 @@ def _reuse_slots_wide(
         pos = ws.color_slot(n)
         if pos < 0:
             return False
+        ws.propagate_conflicts(n)
         end_pos = pos + widths_arr[n]
         if end_pos > size:
             size = end_pos

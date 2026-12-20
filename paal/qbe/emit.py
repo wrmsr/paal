@@ -32,6 +32,7 @@ from .types import LOC_UNDEF
 from .types import RCON
 from .types import RSLOT
 from .types import RTMP
+from .types import Blk
 from .types import Dat
 from .types import Fn
 from .types import Lnk
@@ -49,6 +50,19 @@ from .util import intern
 
 
 ##
+
+
+def branch_targets(b: Blk, *, can_invert: bool = True) -> tuple[int, Blk | None, Blk | None]:
+    """
+    Return the condition index (0 for true, 1 for false), branch target and other successor.
+
+    Prefer to fall through to the next block. Keep the original edges intact so that a
+    second emission of the same function tests the same condition.
+    """
+
+    if b.link is b.s2 or not can_invert:
+        return 0, b.s1, b.s2
+    return 1, b.s2, b.s1
 
 
 _SEC_TEXT = 0

@@ -11,6 +11,13 @@ MASK64 = (1 << 64) - 1
 MASK32 = (1 << 32) - 1
 
 
+def fits_symbol_offset(n: int) -> bool:
+    # Mach-O arm64 instruction relocations carry signed 24-bit addends. Using
+    # that bound for inline offsets also leaves room for the symbol's distance
+    # on targets with a 32-bit PC-relative displacement.
+    return -(1 << 23) <= n < (1 << 23)
+
+
 def bit(n: int) -> int:
     return 1 << n
 
