@@ -581,7 +581,10 @@ class HoistInvariants(Pass):
             has_list_mut = any(type(op) in LIST_MUT_OPS for b in body for op in b.ops)
             has_set_mut = any(type(op) in SET_MUT_OPS for b in body for op in b.ops)
             has_array_mut = any(type(op) in ARRAY_MUT_OPS for b in body for op in b.ops)
-            has_call_c = any(isinstance(op, (CallC, ByteArrayExtend, ByteArrayExtendZero)) for b in body for op in b.ops)
+            has_call_c = any(
+                isinstance(op, (CallC, ByteArrayExtend, ByteArrayExtendZero))
+                for b in body for op in b.ops
+            )
             killed_in_loop = {
                 a
                 for b in body
