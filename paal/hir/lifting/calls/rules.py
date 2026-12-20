@@ -301,12 +301,13 @@ class CallRules:
         arg_entries = st.stack[len(st.stack) - nargs:] if nargs else []
         arg_types = tuple(lf.taken_for(e, None) for e in arg_entries)
         arg_vals = tuple(e.value for e in arg_entries)
-        obs_args = self._ops.observed_call_args(instr.offset, nargs) if speculate and nargs else ()
+        allow_guards = speculate and lf.speculates
+        obs_args = self._ops.observed_call_args(instr.offset, nargs) if allow_guards and nargs else ()
         info = pure_c_info(
             callee.obj,
             arg_types,
             arg_vals=arg_vals,
-            allow_guards=speculate,
+            allow_guards=allow_guards,
             observed_args=obs_args,
         )
         if info is None:
@@ -1117,10 +1118,21 @@ class CallRules:
             ml = _word(id(obj) + _OBJ.method_descr_method_offset)
             self_addr = None
             cls_addr = id(obj.__objclass__)
+        elif (
+            tp is types.ClassMethodDescriptorType and
+            isinstance(receiver, Const) and
+            isinstance(receiver.obj, type) and
+            issubclass(receiver.obj, obj.__objclass__)
+        ):
+            ml = _word(id(obj) + _OBJ.method_descr_method_offset)
+            self_addr = None
+            cls_addr = 0
         else:
             return None
 
         flags = ct.c_int.from_address(ml + _OBJ.methoddef_flags_offset).value
+        if tp is types.ClassMethodDescriptorType:
+            flags &= ~0x10  # strip METH_CLASS (calling convention matches plain method on `cls` receiver)
         meth = _word(ml + _OBJ.methoddef_meth_offset)
         fast = flags in (_OBJ.meth_fastcall, _OBJ.meth_fastcall | _OBJ.meth_keywords)
         meth_fast = cls_addr != 0 and flags == (_OBJ.meth_method | _OBJ.meth_fastcall | _OBJ.meth_keywords)

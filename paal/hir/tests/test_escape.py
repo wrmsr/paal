@@ -3899,3 +3899,53 @@ def test_pea_distinct_virtual_allocs_do_not_alias_across_deopt() -> None:
     check(three_lists, [(_Good(1),), (_Good(2),), (_Good(3),)], [(_Alt(9),)])
     check(two_dicts, [(_Good(1),), (_Good(2),), (_Good(3),)], [(_Alt(9),)])
     check(two_records, [(_Good(10),), (_Good(20),), (_Good(30),)], [(_Alt(99),)])
+
+
+def test_virtual_range_iter_inline_comprehensions() -> None:
+    """
+    Inline list/dict comprehensions over `range(...)` emit `SwapLocal([Null])` + empty container creation between
+    `CallC(range)` and `GetIter(range)`; `_match_range_call_span` preserves those setup ops so the comprehension
+    virtualizes to `VirtualRangeIter` (+ `BytesSliceToInt` fusion), while preserving outer shadowed locals on
+    mid-comprehension deopts and `step=0` `ValueError`.
+    """
+
+    def words_listcomp(buf: bytes) -> list[int]:
+        return [int.from_bytes(buf[i:i + 4], 'big') for i in range(0, len(buf), 4)]
+
+    def squares_dictcomp(n: int) -> dict[int, int]:
+        return {i: i * i for i in range(0, n, 2)}
+
+    def shadowed_listcomp(xs: list[ta.Any], step: int) -> tuple[list[ta.Any], int]:
+        i = 999
+        out = [xs[i] + 1 for i in range(0, len(xs), step)]
+        return out, i
+
+    sample = bytes(range(32))
+    with hir_session(direct_entries=True):
+        drive(words_listcomp, [(sample,), (sample[:16],)])
+        g_lc = graph_of(words_listcomp)
+        assert 'VirtualRangeIter' in g_lc and 'BytesSliceToInt' in g_lc, g_lc
+        assert 'GetIter' not in g_lc and 'BytesSlice ' not in g_lc, g_lc
+        assert words_listcomp(sample) == [int.from_bytes(sample[i:i + 4], 'big') for i in range(0, 32, 4)]
+
+        drive(squares_dictcomp, [(10,), (12,)])
+        g_dc = graph_of(squares_dictcomp)
+        assert 'VirtualRangeIter' in g_dc and 'GetIter' not in g_dc, g_dc
+        assert squares_dictcomp(8) == {0: 0, 2: 4, 4: 16, 6: 36}
+
+        drive(shadowed_listcomp, [([1, 2, 3, 4, 5, 6], 2), ([10, 20, 30, 40], 2)])
+        g_sh = graph_of(shadowed_listcomp)
+        assert 'VirtualRangeIter' in g_sh and 'GetIter' not in g_sh, g_sh
+        # Mid-comprehension deopt (float element) must finish comprehension AND restore outer `i == 999`.
+        assert shadowed_listcomp([1, 2, 3.5, 4, 5, 6], 2) == ([2, 4.5, 6], 999)
+        # `step == 0` must deopt cleanly at `CALL range` and raise ValueError.
+        with pytest.raises(ValueError, match='arg 3 must not be zero'):
+            shadowed_listcomp([1, 2, 3], 0)
+
+    check(words_listcomp, [(sample,), (sample[:8],)], [(b'',), (b'\x01\x02',)])
+    check(squares_dictcomp, [(10,), (8,)], [(0,), (-3,)])
+    check(
+        shadowed_listcomp,
+        [([1, 2, 3, 4, 5, 6], 2), ([10, 20, 30, 40], 2)],
+        [([1, 2, 3.5, 4, 5, 6], 2), ([], 1), ([1, 2, 3], 0)],
+    )

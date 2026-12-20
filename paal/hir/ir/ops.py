@@ -1092,6 +1092,21 @@ class IntBitCount(Op):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True)
+class IntMask(Op):
+    """Pure C `args[0] & mask` for exact `int` `REF` and `0 <= mask < 2**59`, returning unboxed `Rep.INT`."""
+
+    mask: int
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return hex(self.mask)
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
 class SetAdd(Op):
     """Pure C `set.add(key)` on an exact `set` and pure key (`REF` or s59 `INT`); leaves on non-pure or contention."""
 

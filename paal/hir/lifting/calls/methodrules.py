@@ -106,6 +106,11 @@ def _m_int_bit_count(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
     return ctx.int_bitop(site.instr, IntBitCount)
 
 
+@_rb.on_key(int.__dict__['from_bytes'], attrs={'nargs': in_pat(1, 2)}, group='int')
+def _m_int_from_bytes(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
+    return ctx.int_from_bytes_classmethod(site.instr)
+
+
 _DEFAULT_METHOD_RULES: RuleSet[BuiltinOpEmitters, bool] = _rb.build()
 
 

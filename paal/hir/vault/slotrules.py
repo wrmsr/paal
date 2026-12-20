@@ -155,7 +155,7 @@ def _s_c_target(sctx: SlotResolveCtx, slot: CTargetSlot) -> int:
     sctx.extra_pins.append(obj)
     if slot.field == 'ml':
         if slot.is_method:
-            if type(obj) is not types.MethodDescriptorType:
+            if type(obj) not in (types.MethodDescriptorType, types.ClassMethodDescriptorType):
                 raise LoadError(f'CTargetSlot ml target is not MethodDescriptorType: {type(obj)}')
             val = ct.c_void_p.from_address(id(obj) + _OBJ.method_descr_method_offset).value or 0
         else:

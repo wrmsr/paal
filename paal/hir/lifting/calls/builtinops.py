@@ -388,6 +388,15 @@ class BuiltinOpEmitters:
             lf.release(instr, rels)
         return True
 
+    def int_from_bytes_classmethod(self, instr: DecodedInstr) -> bool:
+        """Classmethod-descriptor `int.from_bytes(b[, 'big'|'little'])` when receiver is exact `int`."""
+
+        st = self._l.state
+        recv = st.stack[-(instr.oparg + 1)]
+        if not (isinstance(recv.value, Const) and recv.value.obj is int):
+            return False
+        return self.int_from_bytes(instr)
+
     def chr_of(self, instr: DecodedInstr) -> bool:
         """Inline `chr(i)` returning immortal ASCII singleton for `0 <= i < 128`."""
 

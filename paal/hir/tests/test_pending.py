@@ -675,3 +675,103 @@ def caller_fallback(n, swap_fn):
     check(caller_known_int, [(5, -1), (4, -1)], [(5, 2), (3, 0)])
     check(caller_bound, [(5, -1), (4, -1)], [(5, 2), (3, 0)])
     check(caller_fallback, [(5, None), (4, None)], [(5, mutate_fn)])
+
+
+def test_loop_parallel_unpack_copies_and_tier1_str_join() -> None:
+    """
+    - Parallel tuple-unpack rotations (`BUILD_TUPLE` + `UNPACK_SEQUENCE` + `STORE_FAST_STORE_FAST`) and 2-var swaps
+      (`a, b = b, a + b`) propagate unboxed `Rep.INT` phis across all rotating state locals.
+    - Non-numeric swaps (`x, y = y, x` on strings) and `_TAG_BIG` locals (`s0 = a << 30`) stay safely boxed with
+      zero steady deopts while masked downstream state vars (`(s0 + b) & mask`) stay unboxed `Rep.INT`.
+    - Tier-1 (`tier='first'`) `''.join(<genexpr>)` emits no speculative argument guard and has zero Tier-1 deopts.
+    """
+
+    from ... import _rt  # noqa: PLC0415
+    from ..testing import graph_of  # noqa: PLC0415
+    from ..testing import wait_jit_idle  # noqa: PLC0415
+
+    def rotate4(a, b, c, d, n):
+        mask = 0xFFFFFFFF
+        for i in range(n):
+            a, b, c, d = b, c, d, (a + b + i) & mask
+        return (a + b + c + d) & mask
+
+    def fib_swap(n):
+        a, b = 0, 1
+        for _ in range(n):
+            a, b = b, a + b
+        return a
+
+    def swap_non_num(a, b, n):
+        for _ in range(n):
+            a, b = b, a
+        return a + b
+
+    def rotate_with_big_local(a, b, c, d, n):
+        mask = 0xFFFFFFFF
+        for _ in range(n):
+            s0 = (a << 30) ^ (a >> 2)
+            t = (s0 + b) & mask
+            d, c, b, a = c, b, a, t
+        return (a + b + c + d) & mask
+
+    def join_genexpr(xs):
+        return ''.join(f'{x:02x}' for x in xs)
+
+    ref_rot4 = rotate4(1, 2, 3, 4, 10)
+    ref_rb = rotate_with_big_local(0xDEADBEEF, 10, 20, 30, 16)
+
+    with hir_session(direct_entries=True):
+        drive(rotate4, [(1, 2, 3, 4, 20), (5, 6, 7, 8, 15)])
+        g_rot = graph_of(rotate4)
+        # All 4 rotating state vars are unboxed `int` phis; no boxing/unboxing inside the loop!
+        assert g_rot.count(':int = phi ') >= 5, g_rot
+        assert 'BoxInt' not in g_rot and 'MaterializeLocal' not in g_rot, g_rot
+        assert rotate4(1, 2, 3, 4, 10) == ref_rot4
+
+        drive(fib_swap, [(10,), (20,)])
+        g_fib = graph_of(fib_swap)
+        assert g_fib.count(':int = phi ') >= 3, g_fib
+        assert 'BoxInt' not in g_fib, g_fib
+        assert fib_swap(20) == 6765
+
+        drive(swap_non_num, [('a', 'b', 5), ('x', 'y', 4)])
+        d_sn = _rt.get_code_state(swap_non_num.__code__)['deopts']
+        assert swap_non_num('hi', 'lo', 3) == 'lohi'
+        assert _rt.get_code_state(swap_non_num.__code__)['deopts'] == d_sn
+
+        drive(rotate_with_big_local, [(0x80000001, 2, 3, 4, 12), (0xFFFFFFFF, 5, 6, 7, 12)])
+        for _ in range(40):
+            assert rotate_with_big_local(0xDEADBEEF, 10, 20, 30, 16) == ref_rb
+            assert wait_jit_idle()
+            if (get_compiled_metadata(rotate_with_big_local.__code__) or {}).get('big_int_sites'):
+                break
+        g_rb = graph_of(rotate_with_big_local)
+        assert 'IntMask 0xffffffff' in g_rb, g_rb
+        # `a, b, c, d` + loop counter are unboxed `int` phis while `s0` stays boxed (zero steady deopts).
+        assert g_rb.count(':int = phi ') >= 5, g_rb
+        d_rb = _rt.get_code_state(rotate_with_big_local.__code__)['deopts']
+        assert rotate_with_big_local(0xDEADBEEF, 10, 20, 30, 16) == ref_rb
+        assert _rt.get_code_state(rotate_with_big_local.__code__)['deopts'] == d_rb
+
+    # Tier-1 check: `''.join(<genexpr>)` must compile to `tier='first'` and run with 0 deopts before promotion.
+    with hir_session(threshold=3):
+        sample = [1, 2, 3, 4]
+        for _ in range(3):
+            assert join_genexpr(sample) == '01020304'
+        assert wait_jit_idle()
+        md_j = get_compiled_metadata(join_genexpr.__code__) or {}
+        assert md_j.get('tier') == 'first', md_j
+        for _ in range(4):
+            assert join_genexpr(sample) == '01020304'
+        assert _rt.get_code_state(join_genexpr.__code__)['deopts'] == 0
+
+    check(rotate4, [(1, 2, 3, 4, 12), (5, 6, 7, 8, 10)], [(1, 2, 3, 4, 0), (1.5, 2, 3, 4, 5)])
+    check(fib_swap, [(10,), (15,)], [(0,), (1,), (80,)])
+    check(swap_non_num, [('a', 'b', 5), ('x', 'y', 4)], [([1], [2], 3), (1, 2, 3)])
+    check(
+        rotate_with_big_local,
+        [(0x80000001, 2, 3, 4, 10), (0xFFFFFFFF, 5, 6, 7, 8)],
+        [(0, 0, 0, 0, 0), (-1, -2, -3, -4, 6)],
+    )
+    check(join_genexpr, [([1, 2, 3],), ([10, 255],)], [([],), ([0],)])

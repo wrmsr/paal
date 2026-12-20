@@ -19,6 +19,7 @@ from ...ir.ops import IntBitCount
 from ...ir.ops import IntBitLength
 from ...ir.ops import IntBitop
 from ...ir.ops import IntCompareObj
+from ...ir.ops import IntMask
 from ...ir.ops import IntUnary
 from ...ir.ops import LoadLocal
 from ...ir.ops import MakeGen1
@@ -145,6 +146,18 @@ def _int_bit_count(e: Emitter, op: IntBitCount) -> MirValue | None:
         return check.not_none(emit_ll(e, _ll_i64_bit_count, [(e.val(op.args[0]), LL_MTYPES['i64'])]))
 
     res = check.not_none(b.call(e.helper('ll_int_bit_count'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L))
+    e.must(b.cmp('csgel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return res
+
+
+@lowers(IntMask)
+def _int_mask(e: Emitter, op: IntMask) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('ll_int_and_u59'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, MirConst(op.mask))],
+        ty=Ty.L,
+    ))
     e.must(b.cmp('csgel', res, 0, ty=Ty.W), check.not_none(op.state))
     return res
 

@@ -77,6 +77,9 @@ def class_member(cls: type, name: str) -> tuple[MethodCacheEntry, object] | None
     elif type(value) in (types.FunctionType, types.WrapperDescriptorType, types.MethodDescriptorType):
         func, mode = value, 2
 
+    elif type(value) is types.ClassMethodDescriptorType and issubclass(cls, value.__objclass__):
+        func, mode = value, 1
+
     elif issubclass(type(value), type) and not hasattr(type(value), '__get__'):
         func, mode = value, 2
 

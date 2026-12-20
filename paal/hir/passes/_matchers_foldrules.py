@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'fold_constants' (fingerprint=5a5bdda9776f4bb5)."""
+"""Prebuilt compiled matcher for 'fold_constants' (fingerprint=7dea7dd4df40c2c6)."""
 import typing as ta
 from builtins import bool as _T_bool
 from builtins import bytes as _T_bytes
@@ -42,6 +42,7 @@ from ..ir.ops import IntBinary as _T_IntBinary
 from ..ir.ops import IntBitCount as _T_IntBitCount
 from ..ir.ops import IntBitLength as _T_IntBitLength
 from ..ir.ops import IntCompare as _T_IntCompare
+from ..ir.ops import IntMask as _T_IntMask
 from ..ir.ops import IntToFloat as _T_IntToFloat
 from ..ir.ops import IntToStr as _T_IntToStr
 from ..ir.ops import IsNone as _T_IsNone
@@ -88,6 +89,8 @@ from .foldrules import _fold_int_binary_const as _h__fold_int_binary_const
 from .foldrules import _fold_int_bitop_box_int as _h__fold_int_bitop_box_int
 from .foldrules import _fold_int_compare_const as _h__fold_int_compare_const
 from .foldrules import _fold_int_compare_self as _h__fold_int_compare_self
+from .foldrules import _fold_int_mask_box_int as _h__fold_int_mask_box_int
+from .foldrules import _fold_int_mask_const as _h__fold_int_mask_const
 from .foldrules import _fold_int_minmax_self as _h__fold_int_minmax_self
 from .foldrules import _fold_int_mul_one as _h__fold_int_mul_one
 from .foldrules import _fold_int_mul_zero as _h__fold_int_mul_zero
@@ -137,7 +140,7 @@ from .foldrules import _track_unbox_int as _h__track_unbox_int
 
 MATCHER_NAME: str = 'fold_constants'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '5a5bdda9776f4bb50fa4b99c49761d115b0a77a2917c580d6deb18486ae6ae17'
+FINGERPRINT: str = '7dea7dd4df40c2c61fb85acb092786e782caab9e4be4577fbfbc94706396dd36'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_fold_is_same_self',
@@ -205,6 +208,8 @@ RULE_NAMES: tuple[str, ...] = (
     '_fold_contains_dict_box_int',
     '_fold_container_box_int_key',
     '_fold_int_bitop_box_int',
+    '_fold_int_mask_const',
+    '_fold_int_mask_box_int',
     '_track_unbox_int',
     '_track_unbox_float',
 )
@@ -847,6 +852,23 @@ def _match_IntBitCount(ctx, op):
     return None
 
 
+def _match_IntMask(ctx, op):
+    _args0 = op.args
+    if len(_args0) == 1:
+        _a1 = _args0[0]
+        _e2 = _ext_strip_dup(_a1) if type(_a1) is _T_Dup else _a1
+        _tp3 = type(_e2)
+        if _tp3 is _T_Const:
+            _r = _h__fold_int_mask_const(ctx, op, _e2)
+            if _r is not None:
+                return _r
+        elif _tp3 is _T_BoxInt:
+            _r = _h__fold_int_mask_box_int(ctx, op, _e2)
+            if _r is not None:
+                return _r
+    return None
+
+
 DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_IsSame: _match_IsSame,
     _T_IntBinary: _match_IntBinary,
@@ -887,5 +909,6 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_StoreDictItem: _match_StoreDictItem,
     _T_IntBitLength: _match_IntBitLength,
     _T_IntBitCount: _match_IntBitCount,
+    _T_IntMask: _match_IntMask,
 })
 FALLBACK = None

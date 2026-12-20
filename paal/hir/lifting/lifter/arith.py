@@ -27,6 +27,7 @@ from ...ir.ops import IntBinary
 from ...ir.ops import IntBitop
 from ...ir.ops import IntCompare
 from ...ir.ops import IntCompareObj
+from ...ir.ops import IntMask
 from ...ir.ops import IntUnary
 from ...ir.ops import IsSame
 from ...ir.ops import IsTrue
@@ -100,6 +101,15 @@ def _is_i64_int_const(v: Value) -> bool:
 
 def _is_num_or_plain_ref(entry: Entry) -> bool:
     return entry.value.rep in (Rep.INT, Rep.FLOAT) or is_plain_ref_entry(entry)
+
+
+def _compact_nonneg_mask(entry: Entry) -> int | None:
+    v = entry.value
+    if isinstance(v, Const) and type(v.obj) is int and 0 <= v.obj < _COMPACT_LIMIT:
+        return v.obj
+    if isinstance(v, ConstInt) and 0 <= v.value < _COMPACT_LIMIT:
+        return v.value
+    return None
 
 
 class ArithLifter:
@@ -462,6 +472,19 @@ class ArithLifter:
             ))
             self._finish_binary_num(left, right, res)
             return
+
+        if int_only == 'and':
+            if (mask_r := _compact_nonneg_mask(right)) is not None:
+                lb = ctx.boxed(left)
+                res_m = ctx.emit(IntMask(mask=mask_r, args=[lb.value], state=state))
+                self._finish_binary_num(lb, right, res_m)
+                return
+
+            if (mask_l := _compact_nonneg_mask(left)) is not None:
+                rb = ctx.boxed(right)
+                res_m = ctx.emit(IntMask(mask=mask_l, args=[rb.value], state=state))
+                self._finish_binary_num(left, rb, res_m)
+                return
 
         lb = ctx.boxed(left)
         rb = ctx.boxed(right)

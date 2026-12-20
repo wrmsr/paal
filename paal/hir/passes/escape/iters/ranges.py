@@ -4,6 +4,9 @@ import typing as ta
 from ....ir.graphs import Block
 from ....ir.graphs import ForIter
 from ....ir.graphs import Graph
+from ....ir.ops import BuildEmptyDict
+from ....ir.ops import BuildEmptySet
+from ....ir.ops import BuildList
 from ....ir.ops import Call
 from ....ir.ops import CallC
 from ....ir.ops import CheckBreaker
@@ -17,6 +20,7 @@ from ....ir.ops import LoadStack
 from ....ir.ops import Null
 from ....ir.ops import Op
 from ....ir.ops import Release
+from ....ir.ops import SwapLocal
 from ....ir.ops import UnboxInt
 from ....ir.ops import VirtualBoundMethod
 from ....ir.ops import VirtualEmptyDict
@@ -132,15 +136,28 @@ def _try_virtualize_const_range_iter(graph: Graph, order: list[Block], def_block
     return True
 
 
+def _is_comp_setup_op(op: Op) -> bool:
+    """Pure, non-leaving inline comprehension setup op allowed between `Call(range)` and `GetIter(range)`."""
+
+    if op.state is not None:
+        return False
+    if isinstance(op, SwapLocal):
+        return len(op.args) == 1 and isinstance(op.args[0], Null)
+    if isinstance(op, BuildList):
+        return len(op.args) == 0
+    return isinstance(op, (BuildEmptyDict, BuildEmptySet, Null, Const, ConstInt))
+
+
 def _match_range_call_span(
         def_block: Block,
         i_def: int,
         call_op: Call | CallC,
         arg_ents: ta.Sequence[StackEntry],
-) -> tuple[GetIter, Op | None, int] | None:
+) -> tuple[GetIter, list[Op], Op | None, int] | None:
     """
     Match `Call/CallC(range, ...) -> [Close/Release(owned args) for CallC] -> [CheckBreaker] ->
-    [GuardNoFrameObject] -> [GuardType(range)] -> GetIter(range) -> [Null] -> Close/Release(call_op)`.
+    [GuardNoFrameObject] -> [GuardType(range)] -> [inline comp setup ops] -> GetIter(range) ->
+    [Null] -> Close/Release(call_op)`.
     """
 
     k = i_def + 1
@@ -175,6 +192,11 @@ def _match_range_call_span(
         if isinstance(maybe_gt, GuardType) and maybe_gt.cls is range and maybe_gt.args[0] is call_op:
             k += 1
 
+    mid_ops: list[Op] = []
+    while k < len(def_block.ops) and _is_comp_setup_op(def_block.ops[k]):
+        mid_ops.append(def_block.ops[k])
+        k += 1
+
     if k >= len(def_block.ops):
         return None
     gi = def_block.ops[k]
@@ -189,7 +211,7 @@ def _match_range_call_span(
     if k >= len(def_block.ops) or not is_single_kill(def_block.ops[k], call_op):
         return None
 
-    return gi, null_op, k + 1
+    return gi, mid_ops, null_op, k + 1
 
 
 def _try_virtualize_range_iter(
@@ -226,9 +248,12 @@ def _try_virtualize_range_iter(
     matched = _match_range_call_span(def_block, i_def, call_op, arg_ents)
     if matched is None:
         return False
-    gi, null_op, end_del = matched
+    gi, mid_ops, null_op, end_del = matched
 
-    replaced_ops = {op for op in def_block.ops[i_def:end_del] if op is not null_op}
+    kept_set = set(mid_ops)
+    if null_op is not None:
+        kept_set.add(null_op)
+    replaced_ops = {op for op in def_block.ops[i_def:end_del] if op not in kept_set}
     scan = scan_iter_uses(order, gi, replaced_ops, kill_mode='single_kill', dead_val=call_op)
     if scan is None:
         return False
@@ -274,11 +299,12 @@ def _try_virtualize_range_iter(
         state=None if const_nonzero_step else st_call,
     )))
     insert_ops.append(vri)
-    if null_op is not None:
-        insert_ops.append(null_op)
     for ent in arg_ents:
         if ent.owned and not (isinstance(ent.value, Const) and is_immortal(ent.value.obj)):
             insert_ops.append(ta.cast(Op, graph.add(Close(args=[ent.value]))))
+    insert_ops.extend(mid_ops)
+    if null_op is not None:
+        insert_ops.append(null_op)
 
     def_block.ops[i_def:end_del] = insert_ops
     delete_kill_locs(scan.kill_locs)

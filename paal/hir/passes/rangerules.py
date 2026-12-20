@@ -31,6 +31,7 @@ from ..ir.ops import IntBinary
 from ..ir.ops import IntBitCount
 from ..ir.ops import IntBitLength
 from ..ir.ops import IntCompare
+from ..ir.ops import IntMask
 from ..ir.ops import Length
 from ..ir.ops import LoadMember
 from ..ir.ops import MaterializeLocal
@@ -339,6 +340,11 @@ def _range_bit_count(ctx: RangeCtx, op: IntBitCount) -> RangeResult:
 @_consts.on(group='consts')
 def _range_bit_length(ctx: RangeCtx, op: IntBitLength) -> RangeResult:
     return (0, 60) if op.unboxed else (0, S59_MAX)
+
+
+@_consts.on(group='consts')
+def _range_int_mask(ctx: RangeCtx, op: IntMask) -> RangeResult:
+    return (0, op.mask)
 
 
 @_consts.on(group='consts')

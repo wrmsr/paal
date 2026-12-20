@@ -81,19 +81,22 @@ def import_info(obj: ta.Any) -> tuple[str | None, str | None]:
     if mod and qn and '<locals>' not in qn:
         return mod, qn
 
-    # C method/wrapper/getset/member descriptors (e.g. `list.append`, `object.__init__`, `io.BytesIO.read`).
+    # C method/wrapper/getset/member descriptors (e.g. `list.append`, `object.__init__`, `io.BytesIO.read`,
+    # `int.__dict__['from_bytes']`).
     objcls = getattr(obj, '__objclass__', None)
     name = getattr(obj, '__name__', None)
     if isinstance(objcls, type) and isinstance(name, str) and name:
         cmod = getattr(objcls, '__module__', None)
         cqn = getattr(objcls, '__qualname__', None)
-        if (
-            cmod and
-            cqn and
-            '<locals>' not in cqn and
-            getattr(objcls, name, None) == obj
-        ):
-            return cmod, f'{cqn}.{name}'
+        if cmod and cqn and '<locals>' not in cqn:
+            if getattr(objcls, name, None) == obj:
+                return cmod, f'{cqn}.{name}'
+            if (
+                type(obj) is types.ClassMethodDescriptorType and
+                name.isidentifier() and
+                objcls.__dict__.get(name) is obj
+            ):
+                return cmod, f"{cqn}.__dict__['{name}']"
 
     # Built-in class methods bound to a concrete type (e.g. `object.__new__`, `int.from_bytes`, `dict.fromkeys`).
     self_obj = getattr(obj, '__self__', None)

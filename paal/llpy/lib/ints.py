@@ -326,6 +326,24 @@ def ll_is_plain_int_index(tp: ptr) -> i32:
     return 0
 
 
+# cpy: Objects/longobject.c:long_bitwise, Include/cpython/longintrepr.h:_PyLongValue
+@mir_fn
+def ll_int_and_u59(a: ptr, mask: u64) -> i64:
+    """Pure C `a & mask` for exact `int` `a` and `0 <= mask < 2**59`, returning unboxed `i64` (`-1` on type miss)."""
+
+    if unlikely(PyObj(a).ob_type != INT_TYPE_ADDR):
+        return -1
+    v = PyLong(a)
+    tag: u64 = v.lv_tag
+    nd: u64 = tag >> LONG_NON_SIZE_BITS
+    if nd == 0:
+        return 0
+    low: u64 = u64(v.ob_digit[0]) if nd == 1 else ((u64(v.ob_digit[1]) << 30) | u64(v.ob_digit[0]))
+    if (tag & LONG_SIGN_MASK) == 2:
+        low = u64(0) - low
+    return i64(low & mask)
+
+
 # cpy: Objects/longobject.c:int_bit_length_impl
 @mir_fn
 def ll_int_bit_length(a: ptr) -> i64:
@@ -729,6 +747,7 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_is_plain_int_index', ll_is_plain_int_index)
     reg.register('ll_int_bit_length', ll_int_bit_length)
     reg.register('ll_int_bit_count', ll_int_bit_count)
+    reg.register('ll_int_and_u59', ll_int_and_u59)
     reg.register('ll_int_unary', ll_int_unary)
     reg.register('ll_int_cmp', ll_int_cmp)
     reg.register('ll_int_arith', ll_int_arith)

@@ -654,6 +654,7 @@ _BORROWING_ARGS_SET: frozenset[type[Op]] = frozenset((
     _ops.IntArithObj,
     _ops.IntBitLength,
     _ops.IntBitCount,
+    _ops.IntMask,
     _ops.IntCompareObj,
     _ops.IntUnary,
     _ops.SetAdd,

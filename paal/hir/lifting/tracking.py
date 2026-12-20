@@ -266,6 +266,7 @@ IMMUTABLE_TYPES = frozenset({
     types.MethodType,
     types.BuiltinFunctionType,
     types.MethodDescriptorType,
+    types.ClassMethodDescriptorType,
     types.WrapperDescriptorType,
     _CMETHOD_TYPE,
 })

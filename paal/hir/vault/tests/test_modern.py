@@ -2193,3 +2193,105 @@ def test_struct_ops_cross_process_vault() -> None:
         assert rl['out_attr'] == want_attr, rl
         assert rl['out_unpack'] == want_unpack, rl
         assert rl['out_patch'] == 255, rl
+
+
+def test_int_mask_and_classmethod_descriptor_cached_cross_process() -> None:
+    """
+    Cross-process Vault train + read-only reload for `IntMask` (`ll_int_and_u59` stub reloc) and
+    `types.ClassMethodDescriptorType` (`int.from_bytes` -> `BytesSliceToInt`, `SubInt.from_bytes`, `dict.fromkeys`,
+    `bytes.fromhex` via `CTargetSlot`), verifying `from_cache=True` and `hot_deopts == 0`.
+    """
+
+    mod_src = textwrap.dedent("""
+        class SubInt(int):
+            pass
+
+        def sha_chunk_kernel(buf, seed):
+            mask = 0xFFFFFFFF
+            w = [int.from_bytes(buf[i:i + 4], 'big') for i in range(0, len(buf), 4)]
+            a = seed
+            b = 0x12345678
+            for x in w:
+                s0 = (a << 30) | (a >> 2)
+                a, b = (s0 + x + b) & mask, a
+            return (a + b) & mask
+
+        def classmethod_kernel(ks, hx, raw):
+            d = dict.fromkeys(ks, 3)
+            b = bytes.fromhex(hx)
+            s = SubInt.from_bytes(raw, 'big')
+            return len(d) + d[ks[0]] + len(b) + int(s) + (1 if type(s) is SubInt else 0)
+    """)
+
+    runner = textwrap.dedent("""
+        import json, sys
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+        import cm_mask_mod as m
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
+        eng = register_engine(cfg, name='hir_cache_cm_mask')
+        paal.install(threshold=2, engine='hir_cache_cm_mask', direct_entries=True)
+        try:
+            buf = bytes(range(32))
+            rounds = 64 if phase != 'reload' else 8
+            for i in range(rounds):
+                m.sha_chunk_kernel(buf, 0x80000001)
+                m.classmethod_kernel(('a', 'b'), 'deadbeef', b'\\x01\\x02')
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+                if phase != 'reload' and i >= 24:
+                    md_s = paal.get_compiled_metadata(m.sha_chunk_kernel.__code__) or {}
+                    md_c = paal.get_compiled_metadata(m.classmethod_kernel.__code__) or {}
+                    if md_s.get('big_int_sites') and md_c.get('tier') == 'optimizing':
+                        break
+
+            fns = (m.sha_chunk_kernel, m.classmethod_kernel)
+            mds = {f.__name__: (paal.get_compiled_metadata(f.__code__) or {}) for f in fns}
+            hot_deopts = sum(_rt.get_code_state(f.__code__).get('deopts', 0) for f in fns)
+            out_sha = m.sha_chunk_kernel(buf, 0xCAFEBABE)
+            out_cm = m.classmethod_kernel(('x', 'y', 'z'), '0a0b0c', b'\\x00\\x10')
+            errs = list(eng._cache_errors)
+        finally:
+            paal.shutdown()
+
+        print('JSON_RESULT:' + json.dumps({
+            'out_sha': out_sha,
+            'out_cm': out_cm,
+            'big_int_sites': list(mds['sha_chunk_kernel'].get('big_int_sites') or ()),
+            'from_cache': {k: bool(v.get('from_disk_cache')) for k, v in mds.items()},
+            'hot_deopts': hot_deopts,
+            'errors': errs,
+        }))
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        with open(f'{mod_dir}/cm_mask_mod.py', 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert len(tr['big_int_sites']) == 1, tr
+        assert tr['out_cm'] == 3 + 3 + 3 + 16 + 1, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert all(rl['from_cache'].values()), rl
+        assert rl['hot_deopts'] == 0, rl
+        assert rl['out_sha'] == tr['out_sha'], (rl, tr)
+        assert rl['out_cm'] == tr['out_cm'], (rl, tr)

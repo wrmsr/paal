@@ -1413,3 +1413,42 @@ def test_ll_list_clear_nofin_edge_cases() -> None:
     assert not worker_err, worker_err[0]
 
     assert clear_nofin((1, 2, 3), tstate, tid) == 1
+
+
+def test_ll_int_and_u59_edge_cases() -> None:
+    """Direct ABI + edge-case tests for `ll_int_and_u59` across 0/1/2/3+ digits, negative ints, and non-exact ints."""
+
+    import enum  # noqa: PLC0415
+
+    reg = ensure_loaded()
+    syms = SymbolTable(_rt.get_helper_addrs())
+    and_u59 = ct.PYFUNCTYPE(ct.c_int64, ct.py_object, ct.c_uint64)(
+        check.not_none(reg.resolve_addr('ll_int_and_u59', syms)),
+    )
+
+    vals = [
+        0, 1, -1, 5, -5,
+        (1 << 30) - 1, 1 << 30, -(1 << 30), -((1 << 30) - 1),
+        (1 << 59) - 1, 1 << 59, -(1 << 59), -(1 << 59) - 1,
+        (1 << 60) - 1, 1 << 60, -(1 << 60), -(1 << 60) - 5,
+        (1 << 64) - 1, 1 << 64, -(1 << 64), -(1 << 64) - 1,
+        (1 << 100) + 0x123456789ABCDEF,
+        -((1 << 100) + 0x123456789ABCDEF),
+    ]
+    masks = [0, 1, 0xFF, 0xFFFFFFFF, (1 << 59) - 1]
+    for v in vals:
+        for m in masks:
+            assert and_u59(v, m) == (v & m), (v, hex(m))
+
+    class SubInt(int):
+        pass
+
+    class Flag(enum.IntEnum):
+        A = 3
+
+    class CustomAnd:
+        def __and__(self, other: int) -> int:
+            return other
+
+    for bad in (True, False, SubInt(7), Flag.A, 1.5, 'x', None, CustomAnd()):
+        assert and_u59(bad, 0xFFFFFFFF) == -1, repr(bad)

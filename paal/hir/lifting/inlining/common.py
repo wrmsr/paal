@@ -139,6 +139,7 @@ PURE_LEAF_ABORT_OPS: tuple[type[_ops.Op], ...] = (
     _ops.IntBitop,
     _ops.IntBitCount,
     _ops.IntBitLength,
+    _ops.IntMask,
     _ops.IntArithObj,
     _ops.IntToFloat,
     _ops.FloatBinary,

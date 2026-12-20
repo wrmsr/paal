@@ -45,6 +45,7 @@ from ..ir.ops import GuardUnshadowed
 from ..ir.ops import IntAbs
 from ..ir.ops import IntBinary
 from ..ir.ops import IntCompare
+from ..ir.ops import IntMask
 from ..ir.ops import IntToFloat
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
@@ -294,6 +295,10 @@ def _cse_unary_scalar(op: Op, repl: dict[Value, Value]) -> tuple[ta.Any, ...]:
     return (type(op), _norm_cse_val(op.args[0], repl))
 
 
+def _cse_int_mask(op: IntMask, repl: dict[Value, Value]) -> tuple[ta.Any, ...]:
+    return (IntMask, op.mask, strip_dup(op.args[0]))
+
+
 def _cse_float_trig(op: FloatTrig, repl: dict[Value, Value]) -> tuple[ta.Any, ...]:
     return (FloatTrig, op.op, _norm_cse_val(op.args[0], repl))
 
@@ -312,6 +317,7 @@ _CSE_KEY_FNS: ta.Mapping[type[Op], ta.Callable[[ta.Any, dict[Value, Value]], tup
     FloatNeg: _cse_unary_scalar,
     FloatAbs: _cse_unary_scalar,
     IntAbs: _cse_unary_scalar,
+    IntMask: _cse_int_mask,
     FloatSqrt: _cse_unary_scalar,
     FloatTrig: _cse_float_trig,
 })

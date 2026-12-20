@@ -1752,3 +1752,196 @@ def test_layer2_p1a_array_u32_u8_append_pop_and_viter() -> None:
     check(push_and_grow, [lambda: (_array.array('I'), 20)], [lambda: (_array.array('q'), 50)])
     check(pop_all, [lambda: (_array.array('I', [10, 20, 30]),)], [lambda: (_array.array('q', [-1, 1 << 50]),)])
     check(sum_array_viter, [(_array.array('I', [1, 2, 3]),)], [(_array.array('q', [1, 1 << 61, 2]),)])
+
+
+def test_int_mask_narrow_big_ints_and_classmethod_descriptors() -> None:
+    """
+    - Narrow `big_ints` promotion: overflowing `a << 30` promotes only that single site (not unrelated 32-bit bitops
+      in the same function), and `IntMask` breaks big-int contagion back to `Rep.INT` at `& mask` (both operand
+      orders), folding `Const` and `BoxInt` inputs cleanly.
+    - `types.ClassMethodDescriptorType`: `int.from_bytes(b[i:i+4], 'big'|'little')` plans without `Generic LOAD_ATTR`
+      and fuses to `BytesSliceToInt`; subclasses preserve subclass type and override/monkeypatch invalidation;
+      `dict.fromkeys`, `bytes.fromhex`, and `float.fromhex` compile directly without `Generic LOAD_ATTR`.
+    """
+
+    import enum  # noqa: PLC0415
+
+    from ... import _rt  # noqa: PLC0415
+    from ... import get_compiled_metadata  # noqa: PLC0415
+
+    class SubInt(int):
+        pass
+
+    class OverrideInt(int):
+        @classmethod
+        def from_bytes(cls, b, byteorder='big', *, signed=False):
+            return cls(super().from_bytes(b, byteorder, signed=signed) + 1000)
+
+    class MutInt(int):
+        pass
+
+    class MyFlag(enum.IntEnum):
+        X = 7
+
+    class CustomAnd:
+        def __and__(self, other):
+            return other ^ 0x55
+
+        def __rand__(self, other):
+            return other ^ 0xAA
+
+    def sha_like(a, b, n):
+        mask = 0xFFFFFFFF
+        acc = 0
+        # Loop 1: pure 32-bit bitops - must stay unboxed Rep.INT even though Loop 2 has a >59-bit shift.
+        for i in range(n):
+            acc = (acc ^ ((i << 7) | (i >> 1))) & mask
+        # Loop 2: single >59-bit shift `a << 30`, masked back via `IntMask` (both `expr & mask` and `mask & expr`).
+        x = a
+        y = b
+        for _ in range(n):
+            wide = (x << 30) | (x >> 2)
+            x = (wide + y) & mask
+            y = mask & ((y << 30) ^ x)
+        return (acc + x + y) & mask
+
+    def mask_sym_and_neg(x):
+        return (0xFFFF & (x << 40)) + (((x << 40) - 5) & 0xFFFFFFFF)
+
+    def mask_const_and_box(x):
+        c_folded = ((1 << 100) + 0xDEADBEEF) & 0xFFFFFFFF
+        y = x << 40
+        z = (y & 0xFF) + c_folded
+        return z
+
+    def from_bytes_direct(buf):
+        s = 0
+        for i in range(0, len(buf), 4):
+            s += int.from_bytes(buf[i:i + 4], 'big')
+        return s
+
+    def from_bytes_little(buf):
+        s = 0
+        for i in range(0, len(buf), 4):
+            s += int.from_bytes(buf[i:i + 4], 'little')
+        return s
+
+    def classmethod_misc(ks, v, hx, fhx):
+        d = dict.fromkeys(ks, v)
+        raw = bytes.fromhex(hx)
+        flt = float.fromhex(fhx)
+        return len(d), d[ks[0]], raw, flt
+
+    def subint_from_bytes(cls, raw):
+        return cls.from_bytes(raw, 'big')
+
+    def mutint_from_bytes(raw):
+        return MutInt.from_bytes(raw, 'big')
+
+    ref_r1 = sha_like(0xDEADBEEF, 0xCAFEBABE, 16)
+    ref_r2 = sha_like(0xFFFFFFFF, 0x80000000, 16)
+
+    with hir_session(direct_entries=True):
+        # 1. Narrow big_ints promotion + IntMask contagion break
+        drive(sha_like, [(0x80000001, 0xCAFEBABE, 8), (0xFFFFFFFF, 0x12345678, 8)])
+        # Trigger and settle the overflow storms on the two `<< 30` sites.
+        for _ in range(64):
+            assert sha_like(0xDEADBEEF, 0xCAFEBABE, 16) == ref_r1
+            assert wait_jit_idle()
+            if len((get_compiled_metadata(sha_like.__code__) or {}).get('big_int_sites', ())) >= 2:
+                break
+        g_sha = graph_of(sha_like)
+        md_sha = get_compiled_metadata(sha_like.__code__) or {}
+        big_sites = md_sha.get('big_int_sites', ())
+        assert len(big_sites) == 2, (big_sites, g_sha)
+        assert 'IntMask 0xffffffff' in g_sha, g_sha
+        assert 'IntBinary lshift' in g_sha, g_sha
+        d_sha = _rt.get_code_state(sha_like.__code__)['deopts']
+        assert sha_like(0xDEADBEEF, 0xCAFEBABE, 16) == ref_r1
+        assert sha_like(0xFFFFFFFF, 0x80000000, 16) == ref_r2
+        assert _rt.get_code_state(sha_like.__code__)['deopts'] == d_sha
+
+        # Negative big ints, bool, IntEnum, and custom __and__ deopt cleanly
+        drive(mask_sym_and_neg, [(1 << 30,), (-(1 << 30),)])
+        assert 'IntMask' in graph_of(mask_sym_and_neg)
+        assert mask_sym_and_neg(-1) == (0xFFFF & (-1 << 40)) + (((-1 << 40) - 5) & 0xFFFFFFFF)
+        assert mask_sym_and_neg(0) == ((-5) & 0xFFFFFFFF)
+        assert mask_sym_and_neg(MyFlag.X) == (0xFFFF & (7 << 40)) + (((7 << 40) - 5) & 0xFFFFFFFF)
+
+        drive(mask_const_and_box, [(1 << 30,), (1 << 35,)])
+        g_mcb = graph_of(mask_const_and_box)
+        assert 'IntMask 0xff' in g_mcb, g_mcb
+        assert mask_const_and_box(3) == (((3 << 40) & 0xFF) + 0xDEADBEEF)
+
+        # 2. ClassMethodDescriptorType: int.from_bytes -> BytesSliceToInt
+        sample = bytes(range(32))
+        drive(from_bytes_direct, [(sample,), (sample[:16],)])
+        g_fb = graph_of(from_bytes_direct)
+        assert 'BytesSliceToInt' in g_fb, g_fb
+        assert 'Generic LOAD_ATTR' not in g_fb and 'BytesSlice ' not in g_fb, g_fb
+        assert from_bytes_direct(sample) == sum(int.from_bytes(sample[i:i + 4], 'big') for i in range(0, 32, 4))
+
+        drive(from_bytes_little, [(sample,), (sample[:16],)])
+        g_fbl = graph_of(from_bytes_little)
+        assert 'BytesSliceToInt' in g_fbl and 'Generic LOAD_ATTR' not in g_fbl, g_fbl
+
+        # 3. Other ClassMethodDescriptorType builtins: dict.fromkeys, bytes.fromhex, float.fromhex
+        drive(classmethod_misc, [(('a', 'b'), 7, '0a0b', '0x1.8p+1'), (('x',), 9, 'ff', '0x1.0p+2')])
+        g_cm = graph_of(classmethod_misc)
+        assert 'Generic LOAD_ATTR' not in g_cm, g_cm
+        assert classmethod_misc(('k1', 'k2'), 5, 'deadbeef', '0x1.0p+3') == (2, 5, b'\xde\xad\xbe\xef', 8.0)
+
+        # 4. int subclass preservation + override + GuardClassVersion invalidation on monkeypatch
+        drive(subint_from_bytes, [(SubInt, b'\x01\x02'), (SubInt, b'\x00\x05')])
+        out_sub = subint_from_bytes(SubInt, b'\x01\x02')
+        assert type(out_sub) is SubInt and out_sub == 0x0102
+        out_ov = subint_from_bytes(OverrideInt, b'\x00\x05')
+        assert type(out_ov) is OverrideInt and out_ov == 1005
+
+        drive(mutint_from_bytes, [(b'\x00\x07',), (b'\x00\x08',)])
+        assert type(mutint_from_bytes(b'\x00\x07')) is MutInt and mutint_from_bytes(b'\x00\x07') == 7
+        setattr(MutInt, 'from_bytes', classmethod(lambda cls, b, bo='big': cls(999)))
+        try:
+            out_mut = mutint_from_bytes(b'\x00\x07')
+            assert type(out_mut) is MutInt and out_mut == 999
+        finally:
+            delattr(MutInt, 'from_bytes')
+
+    def custom_and_fn(x):
+        return (x & 0xFF) + (0xFF & x)
+
+    check(
+        sha_like,
+        [(0x80000001, 0xCAFEBABE, 8), (0xFFFFFFFF, 0x12345678, 6)],
+        [(0, 0, 4), (-1, -5, 4), (1 << 70, -(1 << 80), 4), (MyFlag.X, 1, 4)],
+    )
+    check(
+        mask_sym_and_neg,
+        [(1 << 30,), (1 << 35,)],
+        [(0,), (-1,), (-(1 << 60) - 5,), (True,), (MyFlag.X,)],
+    )
+    check(
+        custom_and_fn,
+        [(1 << 70,), (-(1 << 70),)],
+        [(CustomAnd(),), (True,), (MyFlag.X,)],
+    )
+    check(
+        from_bytes_direct,
+        [(bytes(range(16)),), (bytes(range(8)),)],
+        [(b'',), (b'\x01\x02',), (bytearray(b'\x01\x02\x03\x04'),)],
+    )
+    check(
+        from_bytes_little,
+        [(bytes(range(16)),), (bytes(range(8)),)],
+        [(b'',), (b'\x01\x02\x03',)],
+    )
+    check(
+        classmethod_misc,
+        [(('a', 'b'), 7, '0a0b', '0x1.8p+1'), (('x',), 9, 'ff', '0x1.0p+2')],
+        [(['p', 'q'], None, '00ff', '-0x1.4p+0')],
+    )
+    check(
+        subint_from_bytes,
+        [(SubInt, b'\x01\x02'), (SubInt, b'\x00\x05')],
+        [(int, b'\x01\x02'), (OverrideInt, b'\x00\x05')],
+    )

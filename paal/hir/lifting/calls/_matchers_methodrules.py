@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'builtin_method_calls' (fingerprint=93e07f30c7de66f2)."""
+"""Prebuilt compiled matcher for 'builtin_method_calls' (fingerprint=8512892763d6ef0b)."""
 import typing as ta
 from array import array as _Q_array
 from builtins import dict as _Q_dict
@@ -20,6 +20,7 @@ from .methodrules import _m_dict_pop as _h__m_dict_pop
 from .methodrules import _m_frozendict_get as _h__m_frozendict_get
 from .methodrules import _m_int_bit_count as _h__m_int_bit_count
 from .methodrules import _m_int_bit_length as _h__m_int_bit_length
+from .methodrules import _m_int_from_bytes as _h__m_int_from_bytes
 from .methodrules import _m_list_append as _h__m_list_append
 from .methodrules import _m_list_extend as _h__m_list_extend
 from .methodrules import _m_object_init as _h__m_object_init
@@ -41,6 +42,7 @@ _C_set_add = _Q_set.add
 _C_set_discard = _Q_set.discard
 _C_int_bit_length = _Q_int.bit_length
 _C_int_bit_count = _Q_int.bit_count
+_C_int_from_bytes = _Q_int.__dict__['from_bytes']
 
 
 ##
@@ -48,7 +50,7 @@ _C_int_bit_count = _Q_int.bit_count
 
 MATCHER_NAME: str = 'builtin_method_calls'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '93e07f30c7de66f26f7cbc54d47b14b8768c34b1832f4d889c14abf83bef14c1'
+FINGERPRINT: str = '8512892763d6ef0b217b51736fabb8d03c8f42fdbc3dced03faaeacd8a86f44c'
 DISPATCH_BY: ta.Any = ('obj',)
 RULE_NAMES: tuple[str, ...] = (
     '_m_object_init',
@@ -64,6 +66,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_m_set_discard',
     '_m_int_bit_length',
     '_m_int_bit_count',
+    '_m_int_from_bytes',
 )
 
 
@@ -165,6 +168,13 @@ def _match_int_bit_count(ctx, op):
     return None
 
 
+def _match_int_from_bytes(ctx, op):
+    _f0 = op.nargs
+    if _f0 in (1, 2):
+        return _h__m_int_from_bytes(ctx, op)
+    return None
+
+
 DISPATCH: ta.Mapping[ta.Any, ta.Callable[..., ta.Any]] = frozendict({
     _C_object___init__: _match_object___init__,
     _C_list_append: _match_list_append,
@@ -180,5 +190,6 @@ DISPATCH: ta.Mapping[ta.Any, ta.Callable[..., ta.Any]] = frozendict({
     _C_set_discard: _match_set_discard,
     _C_int_bit_length: _match_int_bit_length,
     _C_int_bit_count: _match_int_bit_count,
+    _C_int_from_bytes: _match_int_from_bytes,
 })
 FALLBACK = None

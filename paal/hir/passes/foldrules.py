@@ -47,6 +47,7 @@ from ..ir.ops import IntBinary
 from ..ir.ops import IntBitCount
 from ..ir.ops import IntBitLength
 from ..ir.ops import IntCompare
+from ..ir.ops import IntMask
 from ..ir.ops import IntToFloat
 from ..ir.ops import IntToStr
 from ..ir.ops import IsNone
@@ -819,12 +820,33 @@ def _fold_int_bitop_box_int(
     return None
 
 
+def _fold_int_mask_const(
+        ctx: FoldCtx,
+        op: IntMask,
+        a: ta.Annotated[Const, STRIP_DUP],
+) -> FoldResult | None:
+    if type(a.obj) is int:
+        return ctx.emit_const_int(a.obj & op.mask)
+    return None
+
+
+def _fold_int_mask_box_int(
+        ctx: FoldCtx,
+        op: IntMask,
+        a: ta.Annotated[BoxInt, STRIP_DUP],
+) -> FoldResult:
+    cm = ctx.emit_const_int(op.mask)
+    return ctx.emit(IntBinary, op='and', args=[a.args[0], cm], checked=False, state=None)
+
+
 def container_fold_rules() -> RuleSet[FoldCtx, FoldResult]:
     rb = RuleBuilder[FoldCtx, FoldResult](name='fold-container', group='container')
     rb.on(_fold_contains_set_box_int)
     rb.on(_fold_contains_dict_box_int)
     rb.on(exact_args=False)(_fold_container_box_int_key)
     rb.on(_fold_int_bitop_box_int)
+    rb.on(_fold_int_mask_const)
+    rb.on(_fold_int_mask_box_int)
     return rb.build()
 
 

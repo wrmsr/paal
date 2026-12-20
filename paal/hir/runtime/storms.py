@@ -738,18 +738,9 @@ class StormReviewer:
         if not direct_big:
             return sites, False
 
-        # A >59-bit overflow at any bitop/shift site (or alongside bitop sites in the same function)
-        # signals wide-integer bitset/64-bit arithmetic: promote all bitop sites in the function together
-        # in one compile instead of cascading 1 site per storm round (e.g. _rotate_right, reuse_slots).
-        bitop_sites = frozenset(rs.prev.get('bitop_int_sites', ()))
-        if bitop_sites and (direct_big & bitop_sites or len(bitop_sites) <= 32):
-            extra_big = frozenset(
-                off
-                for off in bitop_sites
-                if off not in rs.big_ints and rp_check.operand_types(off) in ((int, int), (int,))
-            )
-            direct_big |= extra_big
-
+        # Promote only the specific site(s) that overflowed `[-2**59, 2**59 - 1]`. Dataflow in `ArithLifter`
+        # propagates wide ints to immediate consumers while `IntMask` breaks contagion at compact `& mask` sites,
+        # avoiding blanket promotion of unrelated 32-bit/59-bit loops in the same function.
         rs.big_ints |= direct_big
         return sites - direct_big, True
 

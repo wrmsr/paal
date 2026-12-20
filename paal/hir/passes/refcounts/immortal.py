@@ -31,6 +31,7 @@ from ...ir.ops import IntBitCount
 from ...ir.ops import IntBitLength
 from ...ir.ops import IntBitop
 from ...ir.ops import IntCompareObj
+from ...ir.ops import IntMask
 from ...ir.ops import IntToStr
 from ...ir.ops import IntUnary
 from ...ir.ops import IsNone
@@ -219,7 +220,7 @@ def _record_op_pure_facts(
                 _add_with_stripped(raw_a, pure_base, dom_pure, added_pure, dup_cache)
         return True
 
-    if isinstance(op, IntUnary) or (isinstance(op, (IntBitLength, IntBitCount)) and not op.unboxed):
+    if isinstance(op, (IntUnary, IntMask)) or (isinstance(op, (IntBitLength, IntBitCount)) and not op.unboxed):
         _add_with_stripped(op.args[0], pure_base, dom_pure, added_pure, dup_cache)
         return True
 

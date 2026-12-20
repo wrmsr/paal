@@ -81,6 +81,25 @@ _NON_NUM_PREV = frozenset({
     'FORMAT_WITH_SPEC',
 })
 
+# Abstract stack tags for `_analyze_loop_body`'s per-block symbolic scan.
+_TAG_NON_NUM = '_NON_NUM'
+_TAG_BIG = '_BIG'
+_TAG_MASK = '_MASK'
+_TAG_ARITH = '_ARITH'
+_TAG_LOCAL = '_LOCAL'
+_TAG_TUPLE = '_TUPLE'
+
+_FAST_LOAD_ONE = frozenset({
+    'LOAD_FAST',
+    'LOAD_FAST_BORROW',
+    'LOAD_FAST_CHECK',
+})
+
+_FAST_LOAD_PAIR = frozenset({
+    'LOAD_FAST_LOAD_FAST',
+    'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
+})
+
 
 def _invalid_for_predicted_rep(rep: Rep, vals: ta.Sequence[Local]) -> bool:
     if rep is Rep.INT:
@@ -260,6 +279,76 @@ class JoinAndLoopLifter:
 
         return out
 
+    def _attr_or_call_rep(self, instr: DecodedInstr) -> Rep | None:
+        ctx = self._ctx
+        name = instr.opinfo.name
+        if name == 'LOAD_ATTR' and not (instr.oparg & 1):
+            recv = ctx.profile.read(Receivers, instr.offset)
+            if recv is not None and recv.one is not None:
+                attr_name = sys.intern(ctx.code.co_names[instr.oparg >> 1])
+                pm = _rt.plan_member_attr(recv.one, attr_name)
+                if pm is not None:
+                    mkind = pm[2]
+                    if mkind in ('i8', 'u8', 'i16', 'u16', 'i32', 'u32'):
+                        return Rep.INT
+                    if mkind in ('f32', 'f64'):
+                        return Rep.FLOAT
+                prop = plan_property(recv.one, attr_name)
+                if prop is not None:
+                    return self.code_returns_rep(prop.getter.__code__)
+            return None
+
+        if name == 'CALL':
+            bplan = ctx.call_plans.builtin.get(instr.offset)
+            if bplan is not None and bplan.kind == 'len':
+                return Rep.INT
+            cal = ctx.profile.read(Callees, instr.offset)
+            if cal is not None and cal.kind == 'function' and cal.code is not None:
+                return self.code_returns_rep(cal.code)
+            return None
+
+        return None
+
+    def _binary_op_rep(self, instr: DecodedInstr) -> Rep | None:
+        ctx = self._ctx
+        if instr.offset in ctx.big_ints or ctx.profile.operand_big_int(instr.offset):
+            return None
+
+        if instr.oparg == SUBSCR:
+            seen = ctx.profile.operand_types(instr.offset)
+            if seen is not None and len(seen) == 2 and seen[0] is _array.array and seen[1] is int:
+                return Rep.INT if self._arrays.array_elem_kind(instr) is int else Rep.FLOAT
+            return None
+
+        op = _ARITH.get(instr.oparg)
+        if op is None:
+            if _INT_ONLY_OPS.get(instr.oparg) is not None:
+                seen = ctx.profile.operand_types(instr.offset)
+                if seen is not None and len(seen) == 2 and seen[0] is int and seen[1] is int:
+                    return Rep.INT
+            return None
+
+        seen = ctx.profile.operand_types(instr.offset)
+        if seen is None or len(seen) != 2:
+            return None
+
+        if set(seen) <= {int, float}:
+            if float in seen or op == 'div':
+                return Rep.FLOAT
+            return Rep.INT if op in _INT_ARITH else None
+
+        nums = ctx.profile.operand_numbers(instr.offset)
+        if (
+                nums is not None and
+                len(nums) == 2 and
+                (seen[0] in (int, float) or nums[0]) and
+                (seen[1] in (int, float) or nums[1]) and
+                (op == 'div' or float in seen)
+        ):
+            return Rep.FLOAT
+
+        return None
+
     def number_fed(self, store: DecodedInstr) -> Rep | None:
         """What kind of machine number the instruction laid out before a store leaves, going by the profile."""
 
@@ -293,68 +382,11 @@ class JoinAndLoopLifter:
                 return Rep.FLOAT
             return None
 
-        if pname == 'LOAD_ATTR' and not (prev.oparg & 1):
-            recv = ctx.profile.read(Receivers, prev.offset)
-            if recv is not None and recv.one is not None:
-                attr_name = sys.intern(ctx.code.co_names[prev.oparg >> 1])
-                pm = _rt.plan_member_attr(recv.one, attr_name)
-                if pm is not None:
-                    mkind = pm[2]
-                    if mkind in ('i8', 'u8', 'i16', 'u16', 'i32', 'u32'):
-                        return Rep.INT
-                    if mkind in ('f32', 'f64'):
-                        return Rep.FLOAT
-                prop = plan_property(recv.one, attr_name)
-                if prop is not None:
-                    return self.code_returns_rep(prop.getter.__code__)
-            return None
+        if pname in ('LOAD_ATTR', 'CALL'):
+            return self._attr_or_call_rep(prev)
 
-        if pname == 'CALL':
-            bplan = ctx.call_plans.builtin.get(prev.offset)
-            if bplan is not None and bplan.kind == 'len':
-                return Rep.INT
-            cal = ctx.profile.read(Callees, prev.offset)
-            if cal is not None and cal.kind == 'function' and cal.code is not None:
-                return self.code_returns_rep(cal.code)
-            return None
-
-        if pname != 'BINARY_OP':
-            return None
-        if prev.offset in ctx.big_ints or ctx.profile.operand_big_int(prev.offset):
-            return None
-
-        if prev.oparg == SUBSCR:
-            seen = ctx.profile.operand_types(prev.offset)
-            if seen is not None and len(seen) == 2 and seen[0] is _array.array and seen[1] is int:
-                return Rep.INT if self._arrays.array_elem_kind(prev) is int else Rep.FLOAT
-            return None
-
-        op = _ARITH.get(prev.oparg)
-        if op is None:
-            if _INT_ONLY_OPS.get(prev.oparg) is not None:
-                seen = ctx.profile.operand_types(prev.offset)
-                if seen is not None and len(seen) == 2 and seen[0] is int and seen[1] is int:
-                    return Rep.INT
-            return None
-
-        seen = ctx.profile.operand_types(prev.offset)
-        if seen is None or len(seen) != 2:
-            return None
-
-        if set(seen) <= {int, float}:
-            if float in seen or op == 'div':
-                return Rep.FLOAT
-            return Rep.INT if op in _INT_ARITH else None
-
-        nums = ctx.profile.operand_numbers(prev.offset)
-        if (
-                nums is not None and
-                len(nums) == 2 and
-                (seen[0] in (int, float) or nums[0]) and
-                (seen[1] in (int, float) or nums[1]) and
-                (op == 'div' or float in seen)
-        ):
-            return Rep.FLOAT
+        if pname == 'BINARY_OP':
+            return self._binary_op_rep(prev)
 
         return None
 
@@ -402,65 +434,352 @@ class JoinAndLoopLifter:
             )
         )
 
-    def _analyze_loop_body(self, header: str, body: set[str]) -> None:
+    def _const_mask_locals(self, order: list[DecodedBlock]) -> frozenset[int]:
+        """Non-parameter locals written once in the entry block from a compact non-negative int constant."""
+
         ctx = self._ctx
-        found: dict[int, Rep | None] = {}
-        arith_fed: set[int] = set()
-        conflicts: set[int] = set()
-        seen_unknown: set[int] = set()
-        unprof_int: set[int] = set()
+        code = ctx.code
+        n_params = (
+            code.co_argcount +
+            code.co_kwonlyargcount +
+            bool(code.co_flags & 0x04) +
+            bool(code.co_flags & 0x08)
+        )
+        entry = order[0] if order else None
+        counts: dict[int, int] = {}
+        ok_mask: set[int] = set()
+        for blk in order:
+            in_entry = blk is entry
+            prev_mask = False
+            for ins in blk.instrs:
+                nm = ins.opinfo.name
+                if nm == 'LOAD_SMALL_INT':
+                    prev_mask = True
+                    continue
+                if nm == 'LOAD_CONST':
+                    c = code.co_consts[ins.oparg]
+                    prev_mask = type(c) is int and 0 <= c < _COMPACT_LIMIT
+                    continue
+                if nm == 'LOAD_COMMON_CONSTANT':
+                    c = _COMMON_CONSTANTS[ins.oparg]
+                    prev_mask = type(c) is int and 0 <= c < _COMPACT_LIMIT
+                    continue
+                if nm in _STORES:
+                    i1 = _STORES[nm](ins.oparg)
+                    counts[i1] = counts.get(i1, 0) + 1
+                    if in_entry and i1 >= n_params and prev_mask and counts[i1] == 1:
+                        ok_mask.add(i1)
+                    else:
+                        ok_mask.discard(i1)
+                    if nm == 'STORE_FAST_STORE_FAST':
+                        i2 = ins.oparg & 15
+                        counts[i2] = counts.get(i2, 0) + 1
+                        ok_mask.discard(i2)
+                elif nm in _SLOT_WRITERS:
+                    counts[ins.oparg] = counts.get(ins.oparg, 0) + 2
+                    ok_mask.discard(ins.oparg)
+                elif nm in _LOCAL_WRITERS:
+                    return frozenset()
+                prev_mask = False
 
-        def note_conflict(index: int) -> None:
-            conflicts.add(index)
-            found[index] = None
+        return frozenset(i for i in ok_mask if counts.get(i) == 1)
 
-        def note(index: int, rep: Rep | None, *, is_arith: bool = False, definite_non_num: bool = False) -> None:
-            if definite_non_num:
-                note_conflict(index)
-                return
-            if index in conflicts:
-                found[index] = None
-                return
-            if rep is not None:
-                prev_rep = found.get(index)
-                if prev_rep is not None and prev_rep is not rep:
-                    note_conflict(index)
-                    return
-                found[index] = rep
-                if is_arith:
-                    arith_fed.add(index)
+    def _sim_loop_block(
+            self,
+            instrs: ta.Sequence[DecodedInstr],
+            const_masks: frozenset[int],
+            big_locals: set[int],
+            record_store: ta.Callable[[int, ta.Any, DecodedInstr, bool], None],
+            note_conflict: ta.Callable[[int], None],
+    ) -> None:
+        ctx = self._ctx
+        stk: list[ta.Any] = []
+
+        def pop1() -> ta.Any:
+            return stk.pop() if stk else None
+
+        def load_tag(idx: int) -> ta.Any:
+            if idx in big_locals:
+                return _TAG_BIG
+            if idx in const_masks:
+                return _TAG_MASK
+            return (_TAG_LOCAL, idx)
+
+        for instr in instrs:
+            name = instr.opinfo.name
+            arg = instr.oparg
+
+            if name == 'LOAD_SMALL_INT':
+                stk.append(_TAG_MASK)
+            elif name == 'LOAD_COMMON_CONSTANT':
+                c = _COMMON_CONSTANTS[arg]
+                if type(c) is int:
+                    stk.append(_TAG_MASK if 0 <= c < _COMPACT_LIMIT else Rep.INT)
+                else:
+                    stk.append(_TAG_NON_NUM)
+            elif name == 'LOAD_CONST':
+                c = ctx.code.co_consts[arg]
+                if type(c) is int:
+                    if 0 <= c < _COMPACT_LIMIT:
+                        stk.append(_TAG_MASK)
+                    elif -_COMPACT_LIMIT < c < _COMPACT_LIMIT:
+                        stk.append(Rep.INT)
+                    else:
+                        stk.append(_TAG_BIG)
+                elif type(c) is float:
+                    stk.append(Rep.FLOAT)
+                else:
+                    stk.append(_TAG_NON_NUM)
+            elif name in _FAST_LOAD_ONE:
+                stk.append(load_tag(arg))
+            elif name in _FAST_LOAD_PAIR:
+                stk.append(load_tag(arg >> 4))
+                stk.append(load_tag(arg & 15))
+            elif name == 'COPY':
+                stk.append(stk[-arg] if 1 <= arg <= len(stk) else None)
+            elif name == 'SWAP':
+                if 2 <= arg <= len(stk):
+                    stk[-1], stk[-arg] = stk[-arg], stk[-1]
+                else:
+                    stk.clear()
+            elif name == 'BUILD_TUPLE':
+                if arg == 0:
+                    stk.append((_TAG_TUPLE, ()))
+                elif len(stk) >= arg:
+                    items = tuple(stk[len(stk) - arg:])
+                    del stk[len(stk) - arg:]
+                    stk.append((_TAG_TUPLE, items))
+                else:
+                    stk.clear()
+                    stk.append((_TAG_TUPLE, (None,) * arg))
+            elif name == 'UNPACK_SEQUENCE':
+                top = pop1()
+                if isinstance(top, tuple) and top[0] == _TAG_TUPLE and len(top[1]) == arg:
+                    stk.extend(reversed(top[1]))
+                else:
+                    stk.extend((None,) * arg)
+            elif name == 'BINARY_OP':
+                rhs = pop1()
+                lhs = pop1()
+                is_big = (
+                    instr.offset in ctx.big_ints or
+                    ctx.profile.operand_big_int(instr.offset) or
+                    lhs == _TAG_BIG or
+                    rhs == _TAG_BIG
+                )
+                if is_big:
+                    if (
+                        _INT_ONLY_OPS.get(arg) == 'and' and
+                        (lhs == _TAG_MASK or rhs == _TAG_MASK) and
+                        ctx.profile.operand_types(instr.offset) in ((int, int), None)
+                    ):
+                        stk.append((_TAG_ARITH, Rep.INT))
+                    else:
+                        stk.append(_TAG_BIG)
+                else:
+                    brep = self._binary_op_rep(instr)
+                    stk.append((_TAG_ARITH, brep) if brep is not None else None)
+            elif name == 'UNARY_INVERT':
+                top = pop1()
+                if instr.offset in ctx.big_ints or ctx.profile.operand_big_int(instr.offset) or top == _TAG_BIG:
+                    stk.append(_TAG_BIG)
+                elif ctx.profile.operand_types(instr.offset) == (int,):
+                    stk.append((_TAG_ARITH, Rep.INT))
+                else:
+                    stk.append(None)
+            elif name == 'UNARY_NEGATIVE':
+                top = pop1()
+                if instr.offset in ctx.big_ints or ctx.profile.operand_big_int(instr.offset) or top == _TAG_BIG:
+                    stk.append(_TAG_BIG)
+                else:
+                    seen_u = ctx.profile.operand_types(instr.offset)
+                    if seen_u == (int,):
+                        stk.append((_TAG_ARITH, Rep.INT))
+                    elif seen_u == (float,):
+                        stk.append((_TAG_ARITH, Rep.FLOAT))
+                    else:
+                        stk.append(None)
+            elif name == 'STORE_FAST':
+                record_store(arg, pop1(), instr, True)
+            elif name == 'STORE_FAST_LOAD_FAST':
+                record_store(arg >> 4, pop1(), instr, True)
+                stk.append(load_tag(arg & 15))
+            elif name == 'STORE_FAST_STORE_FAST':
+                v1 = pop1()
+                v2 = pop1()
+                record_store(arg >> 4, v1, instr, True)
+                record_store(arg & 15, v2, instr, False)
             else:
-                found.setdefault(index, None)
-
-        for label in body:
-            for instr in ctx.by_label[label].instrs:
-                name = instr.opinfo.name
-                if name in _STORES:
-                    idx = _STORES[name](instr.oparg)
-                    fed = self.number_fed(instr)
-                    at_i = ctx.at[instr.offset]
-                    prev_ins = ctx.ordered[at_i - 1] if at_i > 0 else None
-                    prev_name = prev_ins.opinfo.name if prev_ins is not None else ''
-                    if fed is None and prev_ins is not None and self._is_unprofiled_int_recurrence(idx, at_i, prev_ins):
-                        fed = Rep.INT
-                        unprof_int.add(idx)
-
-                    is_arith = fed is not None and prev_name in ('BINARY_OP', 'UNARY_NEGATIVE', 'LOAD_ATTR', 'CALL')
-                    def_non_num = fed is None and prev_name in _NON_NUM_PREV
-                    if fed is None and not def_non_num:
-                        seen_unknown.add(idx)
-                    note(idx, fed, is_arith=is_arith, definite_non_num=def_non_num)
-                    if name == 'STORE_FAST_STORE_FAST':
-                        idx2 = instr.oparg & 15
-                        seen_unknown.add(idx2)
-                        note(idx2, None)
-
-                elif name in _SLOT_WRITERS:
-                    note_conflict(instr.oparg)
-
+                if name in _SLOT_WRITERS:
+                    note_conflict(arg)
                 elif name in _LOCAL_WRITERS:
                     for index in range(ctx.nlocalsplus):
                         note_conflict(index)
+
+                pops = instr.opinfo.pops(arg)
+                pushes = instr.opinfo.pushes(arg)
+                if pops > 0:
+                    if pops >= len(stk):
+                        stk.clear()
+                    else:
+                        del stk[len(stk) - pops:]
+                if name in ('LOAD_ATTR', 'CALL') and pushes == 1:
+                    crep = self._attr_or_call_rep(instr)
+                    stk.append((_TAG_ARITH, crep) if crep is not None else None)
+                elif name in _NON_NUM_PREV and pushes == 1:
+                    stk.append(_TAG_NON_NUM)
+                elif pushes > 0:
+                    stk.extend((None,) * pushes)
+
+    def _close_loop_copies(
+            self,
+            found: dict[int, Rep | None],
+            arith_fed: set[int],
+            conflicts: set[int],
+            seen_unknown: set[int],
+            copy_sources: dict[int, set[int]],
+    ) -> None:
+        """Propagate inferred numeric reps along loop-local copy edges (e.g. `a, b, c = b, c, expr`)."""
+
+        if not (copy_sources and self._ctx.speculates):
+            for idx in copy_sources:
+                seen_unknown.add(idx)
+            return
+
+        changed = True
+        while changed:
+            changed = False
+            for dst, srcs in copy_sources.items():
+                if dst in conflicts:
+                    continue
+                if any(s in conflicts for s in srcs):
+                    conflicts.add(dst)
+                    found[dst] = None
+                    changed = True
+                    continue
+                src_reps: set[Rep] = set()
+                all_resolved = True
+                for s in srcs:
+                    sr = found.get(s)
+                    if sr is None:
+                        all_resolved = False
+                        break
+                    src_reps.add(sr)
+                if not all_resolved:
+                    continue
+                if len(src_reps) != 1:
+                    conflicts.add(dst)
+                    found[dst] = None
+                    changed = True
+                    continue
+                rep = next(iter(src_reps))
+                cur = found.get(dst)
+                if cur is not None and cur is not rep:
+                    conflicts.add(dst)
+                    found[dst] = None
+                    changed = True
+                    continue
+                if cur is None:
+                    found[dst] = rep
+                    changed = True
+                if dst not in arith_fed and any(s in arith_fed for s in srcs):
+                    arith_fed.add(dst)
+                    changed = True
+
+        for dst, srcs in copy_sources.items():
+            if dst in conflicts:
+                continue
+            cur = found.get(dst)
+            if cur is None or any(found.get(s) is not cur for s in srcs):
+                seen_unknown.add(dst)
+
+    def _analyze_loop_body(
+            self,
+            header: str,
+            body: set[str],
+            const_masks: frozenset[int] = frozenset(),
+    ) -> None:
+        ctx = self._ctx
+        big_locals: set[int] = set()
+
+        while True:
+            found: dict[int, Rep | None] = {}
+            arith_fed: set[int] = set()
+            conflicts: set[int] = set()
+            seen_unknown: set[int] = set()
+            unprof_int: set[int] = set()
+            copy_sources: dict[int, set[int]] = {}
+            prev_big_n = len(big_locals)
+
+            def note_conflict(index: int) -> None:
+                conflicts.add(index)
+                found[index] = None
+
+            def note(index: int, rep: Rep | None, *, is_arith: bool = False, definite_non_num: bool = False) -> None:
+                if definite_non_num:
+                    note_conflict(index)
+                    return
+                if index in conflicts:
+                    found[index] = None
+                    return
+                if rep is not None:
+                    prev_rep = found.get(index)
+                    if prev_rep is not None and prev_rep is not rep:
+                        note_conflict(index)
+                        return
+                    found[index] = rep
+                    if is_arith:
+                        arith_fed.add(index)
+                else:
+                    found.setdefault(index, None)
+
+            def record_store(idx: int, val: ta.Any, instr: DecodedInstr, is_first: bool) -> None:
+                if val == _TAG_BIG:
+                    big_locals.add(idx)
+                    note_conflict(idx)
+                    return
+                if val == _TAG_NON_NUM or (isinstance(val, tuple) and val[0] == _TAG_TUPLE):
+                    note_conflict(idx)
+                    return
+                if val == _TAG_MASK:
+                    note(idx, Rep.INT, is_arith=False)
+                    return
+                if val in NUMBERS:
+                    note(idx, val, is_arith=False)
+                    return
+                if isinstance(val, tuple) and val[0] == _TAG_ARITH:
+                    note(idx, val[1], is_arith=True)
+                    return
+                if isinstance(val, tuple) and val[0] == _TAG_LOCAL:
+                    src = val[1]
+                    if src != idx:
+                        copy_sources.setdefault(idx, set()).add(src)
+                    found.setdefault(idx, None)
+                    return
+
+                if is_first:
+                    at_i = ctx.at[instr.offset]
+                    prev_ins = ctx.ordered[at_i - 1] if at_i > 0 else None
+                    if prev_ins is not None and self._is_unprofiled_int_recurrence(idx, at_i, prev_ins):
+                        unprof_int.add(idx)
+                        note(idx, Rep.INT, is_arith=True)
+                        return
+                seen_unknown.add(idx)
+                note(idx, None)
+
+            for label in body:
+                self._sim_loop_block(
+                    ctx.by_label[label].instrs,
+                    const_masks,
+                    big_locals,
+                    record_store,
+                    note_conflict,
+                )
+
+            if len(big_locals) == prev_big_n:
+                break
+
+        self._close_loop_copies(found, arith_fed, conflicts, seen_unknown, copy_sources)
 
         for idx in seen_unknown:
             if not ctx.speculates or idx not in arith_fed:
@@ -510,8 +829,9 @@ class JoinAndLoopLifter:
                     body.add(label)
                     work.extend(preds.get(label, ()))
 
+        const_masks = self._const_mask_locals(order)
         for header, body in members.items():
-            self._analyze_loop_body(header, body)
+            self._analyze_loop_body(header, body, const_masks)
 
         ctx.loop_number_locals = frozenset(
             index for found in ctx.loops.values() for index, rep in found.items() if rep is not None
