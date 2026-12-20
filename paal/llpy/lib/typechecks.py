@@ -746,11 +746,11 @@ def ll_isinstance_abc_site(inst: ptr, cls: ptr, words: ptr, counter: ptr) -> i32
     version: u32 = PyType(tp).tp_version_tag
     known: i32 = stub_call(ll_isinstance_remembered, inst, cls)
     if (
-            known < 0
-            or version == u32(0)
-            or counter == NULL
-            or tok0 == u64(0)
-            or tok0 >= (u64(1) << u64(31))
+            known < 0 or
+            version == u32(0) or
+            counter == NULL or
+            tok0 == u64(0) or
+            tok0 >= (u64(1) << u64(31))
     ):
         return known
 

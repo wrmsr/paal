@@ -181,12 +181,12 @@ def ll_array_set_double(arr: ptr, idx: i64, val: f64) -> i32:
     ok: i32 = 0
     fmt: ptr = view.format
     if (
-            view.ndim == i32(1)
-            and view.readonly == 0
-            and fmt != NULL
-            and load_u8(fmt, 0) == CH_d
-            and load_u8(fmt, 1) == 0
-            and view.itemsize == 8
+            view.ndim == i32(1) and
+            view.readonly == 0 and
+            fmt != NULL and
+            load_u8(fmt, 0) == CH_d and
+            load_u8(fmt, 1) == 0 and
+            view.itemsize == 8
     ):
         n: i64 = view.len >> 3
         if idx < 0:

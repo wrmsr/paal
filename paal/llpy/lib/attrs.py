@@ -197,9 +197,9 @@ def ll_store_attr_values(owner: ptr, value_bits: sr, version: u32, offset: i64) 
         return 0
 
     if unlikely(
-            PyType(PyObj(owner).ob_type).tp_version_tag != version
-            or get_managed_dict(owner) != NULL
-            or PyDictValues(get_inline_values(owner)).valid == 0,
+            PyType(PyObj(owner).ob_type).tp_version_tag != version or
+            get_managed_dict(owner) != NULL or
+            PyDictValues(get_inline_values(owner)).valid == 0,
     ):
         mutex_unlock(owner)
         return 0
@@ -229,8 +229,8 @@ def ll_store_attr_values_fresh(owner: ptr, stolen_value: ptr, offset: i64) -> No
 @mir_fn
 def ll_store_attr_slot_locked(owner: ptr, value_bits: sr, version: u32, offset: i64) -> i32:
     if unlikely(
-            (version != u32(0) and PyType(PyObj(owner).ob_type).tp_version_tag != version)
-            or not mutex_trylock(owner),
+            (version != u32(0) and PyType(PyObj(owner).ob_type).tp_version_tag != version) or
+            not mutex_trylock(owner),
     ):
         return 0
     slot: ptr = owner + offset
@@ -291,7 +291,12 @@ def store_attr_slot_keep_inline(owner: ptr, value_bits: sr, version: u32, offset
 # cpy: Python/bytecodes.c:_STORE_ATTR_SLOT
 @mir_inline
 def store_attr_slot_keep_fast_inline(
-        owner: ptr, value_bits: sr, version: u32, offset: i64, tstate: ptr, tid: u64,
+        owner: ptr,
+        value_bits: sr,
+        version: u32,
+        offset: i64,
+        tstate: ptr,
+        tid: u64,
 ) -> sr:
     if version != u32(0) and unlikely(PyType(PyObj(owner).ob_type).tp_version_tag != version):
         return sr(0)
@@ -363,7 +368,14 @@ def store_attr_values_keep_fast_inline(
 
 # cpy: Python/bytecodes.c:_STORE_ATTR_SLOT
 @mir_fn
-def ll_store_attr_slot_keep(owner: ptr, value_bits: sr, version: u32, offset: i64, old_out: ptr, tid: u64) -> i32:
+def ll_store_attr_slot_keep(
+        owner: ptr,
+        value_bits: sr,
+        version: u32,
+        offset: i64,
+        old_out: ptr,
+        tid: u64,
+) -> i32:
     res: sr = store_attr_slot_keep_inline(owner, value_bits, version, offset, tid)
     if unlikely(u64(res) == u64(0)):
         return 0
@@ -373,7 +385,14 @@ def ll_store_attr_slot_keep(owner: ptr, value_bits: sr, version: u32, offset: i6
 
 # cpy: Python/bytecodes.c:_STORE_ATTR_INSTANCE_VALUE, Objects/dictobject.c:_PyObject_StoreInstanceAttribute
 @mir_fn
-def ll_store_attr_values_named(owner: ptr, value_bits: sr, version: u32, offset: i64, name: ptr, tid: u64) -> i32:
+def ll_store_attr_values_named(
+        owner: ptr,
+        value_bits: sr,
+        version: u32,
+        offset: i64,
+        name: ptr,
+        tid: u64,
+) -> i32:
     if is_unique_unlocked(owner, tid):
         if unlikely(PyType(PyObj(owner).ob_type).tp_version_tag != version):
             return 0
@@ -415,11 +434,11 @@ def ll_store_attr_values_named(owner: ptr, value_bits: sr, version: u32, offset:
         return 1
 
     if (
-            name != NULL
-            and mdict != NULL
-            and PyObj(mdict).ob_type == DICT_TYPE_ADDR
-            and PyObj(owner).ob_tid == tid
-            and valid == 0
+            name != NULL and
+            mdict != NULL and
+            PyObj(mdict).ob_type == DICT_TYPE_ADDR and
+            PyObj(owner).ob_tid == tid and
+            valid == 0
     ):
         incref(mdict, tid)
         mutex_unlock(owner)
@@ -489,11 +508,11 @@ def ll_store_attr_values_keep_named(
         return 1
 
     if (
-            name != NULL
-            and mdict != NULL
-            and PyObj(mdict).ob_type == DICT_TYPE_ADDR
-            and PyObj(owner).ob_tid == tid
-            and valid == 0
+            name != NULL and
+            mdict != NULL and
+            PyObj(mdict).ob_type == DICT_TYPE_ADDR and
+            PyObj(owner).ob_tid == tid and
+            valid == 0
     ):
         incref(mdict, tid)
         mutex_unlock(owner)
@@ -552,11 +571,11 @@ def ll_resolve_method(obj: ptr, name: ptr, tid: u64) -> ptr:
                             return NULL
 
                         if (
-                                cfn != NULL
-                                and tp_ver != u32(0)
-                                and ctp == tp
-                                and (cvers & u64(0xFFFFFFFF)) == u64(tp_ver)
-                                and t.tp_version_tag == tp_ver
+                                cfn != NULL and
+                                tp_ver != u32(0) and
+                                ctp == tp and
+                                (cvers & u64(0xFFFFFFFF)) == u64(tp_ver) and
+                                t.tp_version_tag == tp_ver
                         ):
                             incref(cfn, tid)
                             return cfn
@@ -639,10 +658,10 @@ def ll_resolve_method(obj: ptr, name: ptr, tid: u64) -> ptr:
     if can_cache and ae != NULL and split_keys != NULL:
         tv_now: u32 = t.tp_version_tag
         if (
-                tv_now != u32(0)
-                and tv_now == tp_ver
-                and PyDictKeys(split_keys).dk_version == keys_ver
-                and (PyObj(member).ob_gc_bits & u8(GC_BITS_DEFERRED)) != u8(0)
+                tv_now != u32(0) and
+                tv_now == tp_ver and
+                PyDictKeys(split_keys).dk_version == keys_ver and
+                (PyObj(member).ob_gc_bits & u8(GC_BITS_DEFERRED)) != u8(0)
         ):
             if casb(ae + 8, 0, 1):
                 s: u64 = load_u64(ae, 0)

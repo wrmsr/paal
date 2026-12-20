@@ -122,10 +122,10 @@ def bytearray_write_buf_inline(ba: ptr, off: i64, src: ptr, size: i64, non_neg: 
         return -2
     o = PyObj(ba)
     if (
-            o.ob_ref_local == u32(1)
-            and o.ob_tid == tid
-            and o.ob_ref_shared == 0
-            and atomic_load_u8_relaxed(ba, OB_MUTEX_OFF) == u8(0)
+            o.ob_ref_local == u32(1) and
+            o.ob_tid == tid and
+            o.ob_ref_shared == 0 and
+            atomic_load_u8_relaxed(ba, OB_MUTEX_OFF) == u8(0)
     ):
         sz0: i64 = load_i64(ba, BA_SIZE_OFF)
         lim0: i64 = sz0 - size
@@ -221,10 +221,10 @@ def bytearray_read_scalar_inline(
         return -2
     o = PyObj(ba)
     if (
-            o.ob_ref_local == u32(1)
-            and o.ob_tid == tid
-            and o.ob_ref_shared == 0
-            and atomic_load_u8_relaxed(ba, OB_MUTEX_OFF) == u8(0)
+            o.ob_ref_local == u32(1) and
+            o.ob_tid == tid and
+            o.ob_ref_shared == 0 and
+            atomic_load_u8_relaxed(ba, OB_MUTEX_OFF) == u8(0)
     ):
         sz0: i64 = load_i64(ba, BA_SIZE_OFF)
         if exact:

@@ -223,10 +223,10 @@ def is_thread_local_obj(obj: ptr, tid: u64) -> bool_:
         return True
     o = PyObj(obj)
     return (
-        o.ob_ref_local == u32(1)
-        and o.ob_tid == tid
-        and (o.ob_gc_bits & GC_BITS_SHARED) == 0
-        and o.ob_ref_shared == 0
+        o.ob_ref_local == u32(1) and
+        o.ob_tid == tid and
+        (o.ob_gc_bits & GC_BITS_SHARED) == 0 and
+        o.ob_ref_shared == 0
     )
 
 
@@ -425,8 +425,8 @@ def int_obj_eq_i64(ek: ptr, k: i64) -> i32:
         return 1 if bval == k else 0
 
     if (
-            ek == NONE_ADDR
-            or tp in (UNICODE_TYPE_ADDR, BYTES_TYPE_ADDR, TYPE_TYPE_ADDR, SENTINEL_TYPE_ADDR)
+            ek == NONE_ADDR or
+            tp in (UNICODE_TYPE_ADDR, BYTES_TYPE_ADDR, TYPE_TYPE_ADDR, SENTINEL_TYPE_ADDR)
     ):
         return 0
 

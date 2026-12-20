@@ -289,15 +289,15 @@ def set_probe0_int_inline(anyset: ptr, key: ptr, h: i64, frozen: i32, tid: u64) 
         return 1
 
     if (
-            ek != SET_DUMMY_ADDR
-            and load_i64(entry, SETENTRY_HASH_OFF) == h
-            and PyObj(ek).ob_type == INT_TYPE_ADDR
+            ek != SET_DUMMY_ADDR and
+            load_i64(entry, SETENTRY_HASH_OFF) == h and
+            PyObj(ek).ob_type == INT_TYPE_ADDR
     ):
         tk: u64 = PyLong(key).lv_tag
         if (
-                PyLong(ek).lv_tag == tk
-                and tk < u64(LONG_BOTH_COMPACT_LIMIT)
-                and PyLong(ek).ob_digit[0] == PyLong(key).ob_digit[0]
+                PyLong(ek).lv_tag == tk and
+                tk < u64(LONG_BOTH_COMPACT_LIMIT) and
+                PyLong(ek).ob_digit[0] == PyLong(key).ob_digit[0]
         ):
             if locked:
                 mutex_unlock(anyset)
@@ -1444,9 +1444,9 @@ def ll_set_ior_sub(dst: ptr, a: ptr, b: ptr, tid: u64) -> ptr:
     sa_tp: ptr = sa.ob_type
     sb_tp: ptr = sb.ob_type
     if unlikely(
-        sd.ob_type != SET_TYPE_ADDR
-        or (sa_tp != SET_TYPE_ADDR and sa_tp != FROZENSET_TYPE_ADDR)
-        or (sb_tp != SET_TYPE_ADDR and sb_tp != FROZENSET_TYPE_ADDR),
+        sd.ob_type != SET_TYPE_ADDR or
+        (sa_tp != SET_TYPE_ADDR and sa_tp != FROZENSET_TYPE_ADDR) or
+        (sb_tp != SET_TYPE_ADDR and sb_tp != FROZENSET_TYPE_ADDR),
     ):
         return NULL
 
@@ -1656,16 +1656,25 @@ def ll_set_and_len(a: ptr, b: ptr, tid: u64) -> i64:
     sa_tp: ptr = sa.ob_type
     sb_tp: ptr = sb.ob_type
     if unlikely(
-        (sa_tp != SET_TYPE_ADDR and sa_tp != FROZENSET_TYPE_ADDR)
-        or (sb_tp != SET_TYPE_ADDR and sb_tp != FROZENSET_TYPE_ADDR),
+        (sa_tp != SET_TYPE_ADDR and sa_tp != FROZENSET_TYPE_ADDR) or
+        (sb_tp != SET_TYPE_ADDR and sb_tp != FROZENSET_TYPE_ADDR),
     ):
         return -1
 
-    need_a: bool_ = sa_tp == SET_TYPE_ADDR and not (
-        sa.ob_tid == tid and (sa.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(a, tid)
+    need_a: bool_ = sa_tp == (
+        SET_TYPE_ADDR and
+        not (
+            sa.ob_tid == tid and
+            (sa.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(a, tid)
+        )
     )
-    need_b: bool_ = sb_tp == SET_TYPE_ADDR and a != b and not (
-        sb.ob_tid == tid and (sb.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(b, tid)
+    need_b: bool_ = (
+        sb_tp == SET_TYPE_ADDR and
+        a != b and
+        not (
+            sb.ob_tid == tid and
+            (sb.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(b, tid)
+        )
     )
     if need_a:
         if unlikely(not mutex_trylock(a)):

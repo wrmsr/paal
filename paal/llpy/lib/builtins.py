@@ -355,8 +355,8 @@ def _ll_call1_fast(tstate: ptr, func: ptr, tid: u64, arg: ptr) -> ptr:
                             if likely(mcs != NULL):
                                 mfl: ptr = atomic_load_ptr_acquire(mcs + CODE_STATE_FAST_FRAMELESS_OFF)
                                 if likely(
-                                        mfl != NULL
-                                        and atomic_load_ptr_acquire(mcs + CODE_STATE_FAST_DIRECT_OFF) != NULL,
+                                        mfl != NULL and
+                                        atomic_load_ptr_acquire(mcs + CODE_STATE_FAST_DIRECT_OFF) != NULL,
                                 ):
                                     m_self: ptr = load_ptr(func, METHOD_SELF_OFF)
                                     mfl_tcs: ptr = ll_tcs_get(tstate)
@@ -382,9 +382,9 @@ def _ll_call1_fast(tstate: ptr, func: ptr, tid: u64, arg: ptr) -> ptr:
         ml: ptr = load_ptr(func, CFUNCTION_ML_OFF)
         here: ptr = stack_alloc(8)
         if (
-                load_i32(ml, METHODDEF_FLAGS_OFF) == i32(METH_O)
-                and _breaker_clean(tstate)
-                and u64(here) >= load_u64(tstate, TSTATE_C_STACK_SOFT_LIMIT_OFF)
+                load_i32(ml, METHODDEF_FLAGS_OFF) == i32(METH_O) and
+                _breaker_clean(tstate) and
+                u64(here) >= load_u64(tstate, TSTATE_C_STACK_SOFT_LIMIT_OFF)
         ):
             meth: ptr = load_ptr(ml, METHODDEF_METH_OFF)
             c_self: ptr = load_ptr(func, CFUNCTION_SELF_OFF)
@@ -478,9 +478,9 @@ def _ll_iter_next_fast(tstate: ptr, it: ptr, tid: u64) -> ptr:
             mapped: ptr = _ll_call1_fast(tstate, fn_m, tid, raw_item)
             decref(raw_item, tid)
             if unlikely(
-                    mapped == NULL
-                    and cpy.PyErr_Occurred() != NULL
-                    and cpy.PyErr_ExceptionMatches(ptr(STOP_ITER_ADDR)) != i32(0),
+                    mapped == NULL and
+                    cpy.PyErr_Occurred() != NULL and
+                    cpy.PyErr_ExceptionMatches(ptr(STOP_ITER_ADDR)) != i32(0),
             ):
                 cpy.PyErr_Clear()
             return mapped
@@ -1180,10 +1180,10 @@ def _ll_builtin_minmax(tstate: ptr, iterable: ptr, key: ptr, is_max: bool_) -> p
     if tp == DICT_TYPE_ADDR and key != NULL and key != NONE_ADDR:
         d = PyDict(iterable)
         if likely(
-                d.ob_tid == tid
-                and d.ma_values == NULL
-                and atomic_load_u8_relaxed(iterable, OB_MUTEX_OFF) == u8(0)
-                and _st_fast_ts(tstate),
+                d.ob_tid == tid and
+                d.ma_values == NULL and
+                atomic_load_u8_relaxed(iterable, OB_MUTEX_OFF) == u8(0) and
+                _st_fast_ts(tstate),
         ):
             dk: ptr = d.ma_keys
             kind: u8 = PyDictKeys(dk).dk_kind

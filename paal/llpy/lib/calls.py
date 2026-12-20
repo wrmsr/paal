@@ -440,10 +440,10 @@ def ll_call_known_defaults(tstate: ptr, caller: ptr, window: ptr, oparg: i32, co
         else 0
     )
     if unlikely(
-            missing < 0
-            or i64(missing) > ndefaults
-            or co.co_kwonlyargcount != 0
-            or not _func_is_plain(func_obj),
+            missing < 0 or
+            i64(missing) > ndefaults or
+            co.co_kwonlyargcount != 0 or
+            not _func_is_plain(func_obj),
     ):
         return rt.rt_call_py(tstate, caller, window, oparg)
 
@@ -595,9 +595,9 @@ def ll_call_getter(tstate: ptr, caller: ptr, slot: ptr, fget: ptr, code_state: p
     code: ptr = cs.code
     tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
     if unlikely(
-            PyFunction(fget).func_code != code
-            or not _func_is_plain(fget)
-            or not _has_stack_space(tstate, PyCode(code).co_framesize),
+            PyFunction(fget).func_code != code or
+            not _func_is_plain(fget) or
+            not _has_stack_space(tstate, PyCode(code).co_framesize),
     ):
         owner: sr = load_sr(slot, 0)
         res: ptr = cpy.PyObject_CallOneArg(fget, sr_as_obj_borrow(owner))
@@ -704,9 +704,9 @@ def ll_load_special(tstate: ptr, method_and_self: ptr, oparg: i32) -> i32:
                 else load_ptr(entry, SPECIAL_METHOD_ERR_OFF)
             )
             if (
-                    load_u8(errfmt, 0) == u8(39)
-                    and load_u8(errfmt, 1) == u8(37)
-                    and load_u8(errfmt, 2) == u8(84)
+                    load_u8(errfmt, 0) == u8(39) and
+                    load_u8(errfmt, 1) == u8(37) and
+                    load_u8(errfmt, 2) == u8(84)
             ):
                 s_suf: ptr = cpy.PyUnicode_FromString(errfmt + 3)
                 if s_suf != NULL:
@@ -968,9 +968,9 @@ def _paal_yf_depth1_ended(
         tmp_body: ptr = stack_alloc(8)
         tmp_bc: ptr = stack_alloc(8)
         if likely(
-                extra_idx >= 0
-                and _breaker_clean(tstate)
-                and _gen_resolve_native(gen0, extra_idx, index, tmp_cs, tmp_body, tmp_bc),
+                extra_idx >= 0 and
+                _breaker_clean(tstate) and
+                _gen_resolve_native(gen0, extra_idx, index, tmp_cs, tmp_body, tmp_bc),
         ):
             cs0: ptr = load_ptr(tmp_cs, 0)
             body0: ptr = load_ptr(tmp_body, 0)
@@ -1079,9 +1079,9 @@ def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
             op1: u8 = load_u8(resume_ip, 4)
             op2: u8 = load_u8(resume_ip, 6)
             if unlikely(
-                    (op0 != u8(OP_RESUME) and op0 != u8(OP_RESUME_CHECK))
-                    or op1 != u8(OP_JUMP_BACKWARD_NO_INTERRUPT)
-                    or op2 != u8(OP_END_SEND),
+                    (op0 != u8(OP_RESUME) and op0 != u8(OP_RESUME_CHECK)) or
+                    op1 != u8(OP_JUMP_BACKWARD_NO_INTERRUPT) or
+                    op2 != u8(OP_END_SEND),
             ):
                 walking = False
             else:
@@ -1101,17 +1101,19 @@ def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
                         else:
                             sub_tp: ptr = PyObj(sub).ob_type
                             if unlikely(
-                                    (sub_tp != ptr(GEN_TYPE_ADDR) and sub_tp != ptr(CORO_TYPE_ADDR))
-                                    or atomic_load_u8_relaxed(sub, GEN_FRAME_STATE_OFF)
-                                    >= u8(FRAME_SUSPENDED_YIELD_FROM_LOCKED),
+                                (sub_tp != ptr(GEN_TYPE_ADDR) and sub_tp != ptr(CORO_TYPE_ADDR)) or
+                                (
+                                    atomic_load_u8_relaxed(sub, GEN_FRAME_STATE_OFF) >=
+                                    u8(FRAME_SUSPENDED_YIELD_FROM_LOCKED)
+                                ),
                             ):
                                 walking = False
                             else:
                                 sub_frame: ptr = sub + GEN_IFRAME_OFF
                                 sub_code: ptr = ptr(load_u64(sub_frame, FRAME_EXECUTABLE_OFF) & u64(STACKREF_OBJ_MASK))
                                 same_code: bool_ = (
-                                    sub_code == cur_code
-                                    and i64(load_i32(sub_frame, FRAME_TLBC_INDEX_OFF)) == index
+                                    sub_code == cur_code and
+                                    i64(load_i32(sub_frame, FRAME_TLBC_INDEX_OFF)) == index
                                 )
                                 if likely(same_code):
                                     next_cs: ptr = cur_cs
@@ -1125,8 +1127,8 @@ def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
                                     next_bc = load_ptr(tmp_bc, 0)
 
                                 if unlikely(
-                                        not resolved
-                                        or not casb(
+                                        not resolved or
+                                        not casb(
                                             cur + GEN_FRAME_STATE_OFF,
                                             FRAME_SUSPENDED_YIELD_FROM,
                                             FRAME_EXECUTING,
@@ -1186,8 +1188,8 @@ def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
         # Refresh `fast_gen_entry` & eval breaker before resuming a popped parent (leaf was just validated).
         live_body: ptr = atomic_load_ptr_acquire(cur_cs + CODE_STATE_FAST_GEN_OFF)
         if likely(
-                live_body != NULL
-                and _breaker_clean(tstate),
+                live_body != NULL and
+                _breaker_clean(tstate),
         ):
             d_yf: u64 = ll_tcs_push_code(tcs_yf, live_body)
             result: ptr = call_ptr(
@@ -1320,9 +1322,9 @@ def ll_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
     op1: u8 = load_u8(resume_ip, 4)
     op2: u8 = load_u8(resume_ip, 6)
     if unlikely(
-            (op0 != u8(OP_RESUME) and op0 != u8(OP_RESUME_CHECK))
-            or op1 != u8(OP_JUMP_BACKWARD_NO_INTERRUPT)
-            or op2 != u8(OP_END_SEND),
+            (op0 != u8(OP_RESUME) and op0 != u8(OP_RESUME_CHECK)) or
+            op1 != u8(OP_JUMP_BACKWARD_NO_INTERRUPT) or
+            op2 != u8(OP_END_SEND),
     ):
         return 2
     jump_arg: i64 = i64(load_u8(resume_ip, 5))
@@ -1442,10 +1444,10 @@ def ll_gen_next_fast(tstate: ptr, gen: ptr, tid: u64) -> ptr:
             here: ptr = stack_alloc(8)
             orig_depth: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF)
             if likely(
-                    extra_idx >= 0
-                    and _breaker_clean(tstate)
-                    and u64(here) >= load_u64(tstate, TSTATE_C_STACK_SOFT_LIMIT_OFF)
-                    and orig_depth > 0,
+                    extra_idx >= 0 and
+                    _breaker_clean(tstate) and
+                    u64(here) >= load_u64(tstate, TSTATE_C_STACK_SOFT_LIMIT_OFF) and
+                    orig_depth > 0,
             ):
                 index: i64 = i64(load_i32(tstate, TSTATE_TLBC_INDEX_OFF))
                 tmp_cs: ptr = stack_alloc(8)
@@ -1571,11 +1573,11 @@ def ll_gen_sum_int(
         if likely(fstate == u8(FRAME_SUSPENDED) or fstate == u8(FRAME_CREATED)):
             orig_depth: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF)
             if unlikely(
-                    not has_native
-                    or _code_has_local_monitors(gcode)
-                    or atomic_load_ptr_acquire(gcs + CODE_STATE_FAST_GEN_OFF) != gbody
-                    or not _breaker_clean(tstate)
-                    or orig_depth <= 0,
+                    not has_native or
+                    _code_has_local_monitors(gcode) or
+                    atomic_load_ptr_acquire(gcs + CODE_STATE_FAST_GEN_OFF) != gbody or
+                    not _breaker_clean(tstate) or
+                    orig_depth <= 0,
             ):
                 store_i64(acc_out, 0, acc)
                 store_i32(status_out, 0, 2)

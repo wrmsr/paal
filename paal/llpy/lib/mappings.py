@@ -83,9 +83,9 @@ def contains_str_fast(haystack: ptr, needle: ptr) -> i32:
     nu = PyUnicode(needle)
     hu = PyUnicode(haystack)
     if (
-            nu.length == 1
-            and (nu.state & UNICODE_COMPACT_ASCII_MASK) == UNICODE_COMPACT_ASCII_VALUE
-            and (hu.state & UNICODE_COMPACT_ASCII_MASK) == UNICODE_COMPACT_ASCII_VALUE
+            nu.length == 1 and
+            (nu.state & UNICODE_COMPACT_ASCII_MASK) == UNICODE_COMPACT_ASCII_VALUE and
+            (hu.state & UNICODE_COMPACT_ASCII_MASK) == UNICODE_COMPACT_ASCII_VALUE
     ):
         hlen: i64 = hu.length
         if hlen == 0:
@@ -152,8 +152,8 @@ def ll_contains_pure(haystack: ptr, needle: ptr, tid: u64) -> i32:
 @mir_fn
 def ll_contains_list_int(lst: ptr, needle: i64, tstate: ptr) -> i32:
     st_fast: bool_ = (
-        atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
-        and _st_fast_ts(tstate)
+        atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0) and
+        _st_fast_ts(tstate)
     )
     if not st_fast:
         if unlikely(not mutex_trylock(lst)):
@@ -204,8 +204,8 @@ def ll_contains_list_int(lst: ptr, needle: i64, tstate: ptr) -> i32:
 @mir_fn
 def ll_contains_list_pure(lst: ptr, needle: ptr, tstate: ptr) -> i32:
     st_fast: bool_ = (
-        atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
-        and _st_fast_ts(tstate)
+        atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0) and
+        _st_fast_ts(tstate)
     )
     if not st_fast:
         if unlikely(not mutex_trylock(lst)):

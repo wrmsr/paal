@@ -121,10 +121,10 @@ def bytearray_item_inline(ba: ptr, idx: i64, tid: u64) -> i64:
         return -2
     o = PyObj(ba)
     if (
-            o.ob_ref_local == u32(1)
-            and o.ob_tid == tid
-            and o.ob_ref_shared == 0
-            and atomic_load_u8_relaxed(ba, OB_MUTEX_OFF) == u8(0)
+            o.ob_ref_local == u32(1) and
+            o.ob_tid == tid and
+            o.ob_ref_shared == 0 and
+            atomic_load_u8_relaxed(ba, OB_MUTEX_OFF) == u8(0)
     ):
         sz0: i64 = load_i64(ba, BA_SIZE_OFF)
         if idx < 0:
@@ -161,10 +161,10 @@ def bytearray_store_inline(ba: ptr, idx: i64, val: i64, tid: u64) -> i32:
         return -2
     o = PyObj(ba)
     if (
-            o.ob_ref_local == u32(1)
-            and o.ob_tid == tid
-            and o.ob_ref_shared == 0
-            and atomic_load_u8_relaxed(ba, OB_MUTEX_OFF) == u8(0)
+            o.ob_ref_local == u32(1) and
+            o.ob_tid == tid and
+            o.ob_ref_shared == 0 and
+            atomic_load_u8_relaxed(ba, OB_MUTEX_OFF) == u8(0)
     ):
         sz0: i64 = load_i64(ba, BA_SIZE_OFF)
         if idx < 0:
@@ -708,8 +708,8 @@ def ll_str_repeat(s: ptr, n: i64) -> ptr:
         cpy.Py_IncRef(s)
         return s
     if (
-            likely(slen == 1 and n <= 4096)
-            and likely((u.state & UNICODE_COMPACT_ASCII_MASK) == UNICODE_COMPACT_ASCII_VALUE)
+            likely(slen == 1 and n <= 4096) and
+            likely((u.state & UNICODE_COMPACT_ASCII_MASK) == UNICODE_COMPACT_ASCII_VALUE)
     ):
         ch: i32 = i32(load_u8(s + ASCII_OBJECT_SIZE, 0))
         out: ptr = cpy.PyUnicode_New(n, i32(127))

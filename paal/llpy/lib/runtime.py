@@ -403,9 +403,9 @@ def is_identity_key(obj: ptr) -> bool_:
         return True
     t = PyType(tp)
     if (
-            (t.tp_flags & TPFLAGS_TYPE_SUBCLASS) != 0
-            and t.tp_hash == TYPE_TP_HASH
-            and t.tp_richcompare == TYPE_TP_RICHCOMPARE
+            (t.tp_flags & TPFLAGS_TYPE_SUBCLASS) != 0 and
+            t.tp_hash == TYPE_TP_HASH and
+            t.tp_richcompare == TYPE_TP_RICHCOMPARE
     ):
         return True
 
@@ -420,9 +420,9 @@ def is_plain_int_key(obj: ptr) -> bool_:
         return True
     t = PyType(tp)
     return (
-        (t.tp_flags & TPFLAGS_LONG_SUBCLASS) != 0
-        and t.tp_hash == LONG_TP_HASH
-        and t.tp_richcompare == LONG_TP_RICHCOMPARE
+        (t.tp_flags & TPFLAGS_LONG_SUBCLASS) != 0 and
+        t.tp_hash == LONG_TP_HASH and
+        t.tp_richcompare == LONG_TP_RICHCOMPARE
     )
 
 
@@ -531,23 +531,23 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
                 return
 
             if (
-                    cur in (u64(INT_TYPE_ADDR), u64(FLOAT_TYPE_ADDR), u64(SEEN_NUMBER), u64(SEEN_BIG_INT))
-                    and value in (u64(INT_TYPE_ADDR), u64(FLOAT_TYPE_ADDR), u64(SEEN_BIG_INT))
+                    cur in (u64(INT_TYPE_ADDR), u64(FLOAT_TYPE_ADDR), u64(SEEN_NUMBER), u64(SEEN_BIG_INT)) and
+                    value in (u64(INT_TYPE_ADDR), u64(FLOAT_TYPE_ADDR), u64(SEEN_BIG_INT))
             ):
                 if cur != u64(SEEN_NUMBER):
                     atomic_store_u64_relaxed(word, u64(SEEN_NUMBER))
                 return
 
             if (
-                    ARR_VALID == 1
-                    and cur in (
+                    ARR_VALID == 1 and
+                    cur in (
                         u64(SEEN_ARRAY_INT),
                         u64(SEEN_ARRAY_INT_I),
                         u64(SEEN_ARRAY_INT_U32),
                         u64(SEEN_ARRAY_INT_Q),
                         u64(SEEN_ARRAY_INT_B),
-                    )
-                    and value in (
+                    ) and
+                    value in (
                         u64(SEEN_ARRAY_INT),
                         u64(SEEN_ARRAY_INT_I),
                         u64(SEEN_ARRAY_INT_U32),
@@ -560,8 +560,8 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
                 return
 
             if (
-                    ARR_VALID == 1
-                    and cur in (
+                    ARR_VALID == 1 and
+                    cur in (
                         u64(ARRAY_TYPE_ADDR),
                         u64(SEEN_ARRAY_INT),
                         u64(SEEN_ARRAY_INT_I),
@@ -569,8 +569,8 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
                         u64(SEEN_ARRAY_INT_Q),
                         u64(SEEN_ARRAY_INT_B),
                         u64(SEEN_ARRAY_DBL),
-                    )
-                    and value in (
+                    ) and
+                    value in (
                         u64(ARRAY_TYPE_ADDR),
                         u64(SEEN_ARRAY_INT),
                         u64(SEEN_ARRAY_INT_I),
@@ -782,11 +782,11 @@ def ll_load_global(tstate: ptr, frame: ptr, oparg: u32) -> u64:
     globs: ptr = f.f_globals
     tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
     if (
-            (PyObj(globs).ob_type == DICT_TYPE_ADDR or PyObj(globs).ob_type == FROZENDICT_TYPE_ADDR)
-            and PyDict(globs).ob_tid == tid
-            and (PyDict(globs).ob_gc_bits & u8(GC_BITS_SHARED)) == u8(0)
-            and atomic_load_u8_relaxed(globs, OB_MUTEX_OFF) == u8(0)
-            and _st_fast_ts(tstate)
+            (PyObj(globs).ob_type == DICT_TYPE_ADDR or PyObj(globs).ob_type == FROZENDICT_TYPE_ADDR) and
+            PyDict(globs).ob_tid == tid and
+            (PyDict(globs).ob_gc_bits & u8(GC_BITS_SHARED)) == u8(0) and
+            atomic_load_u8_relaxed(globs, OB_MUTEX_OFF) == u8(0) and
+            _st_fast_ts(tstate)
     ):
         gd = PyDict(globs)
         if gd.ma_values == NULL:
@@ -972,9 +972,9 @@ def ll_list_extend(tstate: ptr, lst: ptr, iterable: ptr) -> i32:
     none_val: ptr = cpy.PyList_ExtendInternal(lst, iterable)
     if unlikely(none_val == NULL):
         if (
-                cpy.PyErr_ExceptionMatches(TYPE_ERROR_ADDR) != 0
-                and PyType(PyObj(iterable).ob_type).tp_iter == NULL
-                and cpy.PySequence_Check(iterable) == 0
+                cpy.PyErr_ExceptionMatches(TYPE_ERROR_ADDR) != 0 and
+                PyType(PyObj(iterable).ob_type).tp_iter == NULL and
+                cpy.PySequence_Check(iterable) == 0
         ):
             cpy.PyErr_Clear()
             set_err_cstr_suffix(TYPE_ERROR_ADDR, ERR_LIST_EXTEND_ADDR, PyType(PyObj(iterable).ob_type).tp_name)
@@ -1679,10 +1679,10 @@ def ll_new_tuple_record(
     fn = PyFunction(new_fn)
     ns: ptr = fn.func_globals
     if unlikely(
-            fn.func_code != new_code
-            or PyObj(ns).ob_type != DICT_TYPE_ADDR
-            or not _is_plain_function(new_fn)
-            or _code_monitored(tstate, new_code),
+            fn.func_code != new_code or
+            PyObj(ns).ob_type != DICT_TYPE_ADDR or
+            not _is_plain_function(new_fn) or
+            _code_monitored(tstate, new_code),
     ):
         return ptr(1)
 
@@ -1690,10 +1690,10 @@ def ll_new_tuple_record(
     d = PyDict(ns)
     ok_ns: bool_ = False
     if (
-            d.ob_tid == tid
-            and (d.ob_gc_bits & u8(GC_BITS_SHARED)) == u8(0)
-            and atomic_load_u8_relaxed(ns, OB_MUTEX_OFF) == u8(0)
-            and _st_fast_ts(tstate)
+            d.ob_tid == tid and
+            (d.ob_gc_bits & u8(GC_BITS_SHARED)) == u8(0) and
+            atomic_load_u8_relaxed(ns, OB_MUTEX_OFF) == u8(0) and
+            _st_fast_ts(tstate)
     ):
         keys0: ptr = d.ma_keys
         if PyDictKeys(keys0).dk_kind == u8(DICT_KEYS_UNICODE):
@@ -1723,10 +1723,10 @@ def ll_new_tuple_record(
             guard: u64 = atomic_load_u64_acquire(cell)
             entry: u64 = atomic_load_u64_relaxed(cell, 8)
             if (
-                    guard != u64(0)
-                    and (guard >> u64(32)) == ver
-                    and (entry >> u64(32)) == ver
-                    and (guard & u64(0xFFFFFFFF)) == u64(0)
+                    guard != u64(0) and
+                    (guard >> u64(32)) == ver and
+                    (entry >> u64(32)) == ver and
+                    (guard & u64(0xFFFFFFFF)) == u64(0)
             ):
                 ok_ns = atomic_load_ptr_acquire(keys_s + i64(entry & u64(0xFFFFFFFF))) == TUPLE_NEW_ADDR
                 fast_hit = True
@@ -1802,10 +1802,10 @@ def ll_new_dataclass(
     cell_obj: ptr = ptr(cell_bits & ~u64(1))
     want_cell: ptr = ptr(OBJECT_SETATTR_ADDR) if (cell_bits & u64(1)) != u64(0) else ptr(BASEOBJECT_TYPE_ADDR)
     if unlikely(
-            PyFunction(init_fn).func_code != init_code
-            or not _is_plain_function(init_fn)
-            or _code_monitored(tstate, init_code)
-            or (cell_obj != NULL and atomic_load_ptr_acquire(cell_obj + CELL_REF_OFF) != want_cell),
+            PyFunction(init_fn).func_code != init_code or
+            not _is_plain_function(init_fn) or
+            _code_monitored(tstate, init_code) or
+            (cell_obj != NULL and atomic_load_ptr_acquire(cell_obj + CELL_REF_OFF) != want_cell),
     ):
         return ptr(1)
 

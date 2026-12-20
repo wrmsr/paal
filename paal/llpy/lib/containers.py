@@ -294,9 +294,9 @@ def ll_make_tuple3_steal(a0: sr, a1: sr, a2: sr, tid: u64) -> ptr:
     t.ob_item[1] = i1
     t.ob_item[2] = i2
     gc_flags: u64 = (
-        PyType(PyObj(i0).ob_type).tp_flags
-        | PyType(PyObj(i1).ob_type).tp_flags
-        | PyType(PyObj(i2).ob_type).tp_flags
+        PyType(PyObj(i0).ob_type).tp_flags |
+        PyType(PyObj(i1).ob_type).tp_flags |
+        PyType(PyObj(i2).ob_type).tp_flags
     )
     if (gc_flags & TPFLAGS_HAVE_GC) == 0:
         cpy.PyObject_GC_UnTrack(tup)
@@ -1089,8 +1089,8 @@ def try_close_float_freelist_inline(ref: sr, tstate: ptr, tid: u64) -> bool_:
     o = PyObj(obj)
     if likely(o.ob_type == FLOAT_TYPE_ADDR and o.ob_tid == tid and o.ob_ref_local == u32(1)):
         if likely(
-                atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) == u64(0)
-                and load_ptr(REF_TRACER_FUNC_ADDR) == NULL,
+                atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) == u64(0) and
+                load_ptr(REF_TRACER_FUNC_ADDR) == NULL,
         ):
             fl: ptr = tstate + TSTATE_FREELISTS_FLOATS_OFF
             sz: i64 = load_i64(fl, FREELIST_SIZE_OFF)

@@ -345,9 +345,9 @@ def ll_builtin_list_sort(tstate: ptr, lst: ptr, key: ptr, reverse: ptr) -> i32:
         return _ll_list_sort_delegate(lst, key, reverse)
     l_obj = PyList(lst)
     if unlikely(
-            l_obj.ob_tid != tid
-            or atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) != u8(0)
-            or not _st_fast_ts(tstate),
+            l_obj.ob_tid != tid or
+            atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) != u8(0) or
+            not _st_fast_ts(tstate),
     ):
         return _ll_list_sort_delegate(lst, key, reverse)
 

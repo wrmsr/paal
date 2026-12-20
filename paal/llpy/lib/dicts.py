@@ -139,18 +139,22 @@ def dict_probe_unicode_owned(
     perturb: u64 = u64(h)
     i: u64 = perturb & mask
     entries: ptr = dictkeys_entries(keys)
+
     while True:
         ix: i64 = dictkeys_get_index(keys, i)
         if ix >= 0:
             ep: ptr = entries + ix * DICT_UNICODE_ENTRY_SIZE
             ek: ptr = load_ptr(ep, DICT_UNICODE_ENTRY_KEY_OFF)
+
             match: bool_ = ek == key
             if not match and ek != NULL and PyUnicode(ek).hash == h:
                 match = cpy.PyUnicode_Equal(ek, key) != 0
 
             if match:
-                v: ptr = load_ptr(values, DICTVALUES_VALUES_OFF + ix * 8) if values != NULL else load_ptr(
-                    ep, DICT_UNICODE_ENTRY_VAL_OFF,
+                v: ptr = (
+                    load_ptr(values, DICTVALUES_VALUES_OFF + ix * 8)
+                    if values != NULL else
+                    load_ptr(ep, DICT_UNICODE_ENTRY_VAL_OFF)
                 )
                 if v != NULL:
                     if out_val != NULL:
@@ -170,16 +174,25 @@ def dict_probe_unicode_owned(
 
 # cpy: Objects/dictobject.c:dictkeys_generic_lookup, Objects/dictobject.c:_Py_dict_lookup
 @mir_inline
-def dict_probe_general_owned(key_kind: i32, keys: ptr, key: ptr, h: i64, out_val: ptr, tid: u64) -> i32:
+def dict_probe_general_owned(
+        key_kind: i32,
+        keys: ptr,
+        key: ptr,
+        h: i64,
+        out_val: ptr,
+        tid: u64,
+) -> i32:
     mask: u64 = (u64(1) << u64(PyDictKeys(keys).dk_log2_size)) - 1
     perturb: u64 = u64(h)
     i: u64 = perturb & mask
     entries: ptr = dictkeys_entries(keys)
+
     while True:
         ix: i64 = dictkeys_get_index(keys, i)
         if ix >= 0:
             ep: ptr = entries + ix * DICT_KEY_ENTRY_SIZE
             ek: ptr = load_ptr(ep, DICT_KEY_ENTRY_KEY_OFF)
+
             if ek == key:
                 v0: ptr = load_ptr(ep, DICT_KEY_ENTRY_VAL_OFF)
                 if v0 != NULL:
@@ -218,23 +231,34 @@ def dict_probe_general_owned(key_kind: i32, keys: ptr, key: ptr, h: i64, out_val
 # cpy: Objects/dictobject.c:unicodekeys_lookup_unicode_threadsafe
 # cpy: Objects/dictobject.c:dictkeys_generic_lookup_threadsafe
 @mir_fn
-def ll_dict_probe_shared(mp_ptr: ptr, key: ptr, h: i64, is_str: i32, out_val: ptr, tid: u64) -> i32:
+def ll_dict_probe_shared(
+        mp_ptr: ptr,
+        key: ptr,
+        h: i64,
+        is_str: i32,
+        out_val: ptr,
+        tid: u64,
+) -> i32:
     # Returns 1=hit, 0=miss, -1=uncertain, -2=retry under lock.
     dk: ptr = atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF)
     kind: u8 = PyDictKeys(dk).dk_kind
+
     if kind == DICT_KEYS_UNICODE:
         if is_str == 0:
             return 0 if dk == atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF) else -2
+
         mask: u64 = (u64(1) << u64(PyDictKeys(dk).dk_log2_size)) - 1
         perturb: u64 = u64(h)
         i: u64 = perturb & mask
         entries: ptr = dictkeys_entries(dk)
+
         while True:
             ix: i64 = dictkeys_get_index(dk, i)
             if ix >= 0:
                 ep: ptr = entries + ix * DICT_UNICODE_ENTRY_SIZE
                 kslot: ptr = ep + DICT_UNICODE_ENTRY_KEY_OFF
                 ek: ptr = atomic_load_ptr_acquire(kslot)
+
                 match: bool_ = False
                 if ek == key:
                     match = True
@@ -242,10 +266,12 @@ def ll_dict_probe_shared(mp_ptr: ptr, key: ptr, h: i64, is_str: i32, out_val: pt
                 elif ek != NULL:
                     if PyObj(ek).ob_ref_local == IMMORTAL_LOCAL:
                         match = PyUnicode(ek).hash == h and cpy.PyUnicode_Equal(ek, key) != 0
+
                     else:
                         taken_k: ptr = sr_try_new_compare_strong(kslot, ek, tid)
                         if unlikely(taken_k == NULL):
                             return -2
+
                         match = PyUnicode(taken_k).hash == h and cpy.PyUnicode_Equal(taken_k, key) != 0
                         decref(taken_k, tid)
 
@@ -255,11 +281,12 @@ def ll_dict_probe_shared(mp_ptr: ptr, key: ptr, h: i64, is_str: i32, out_val: pt
                         vraw: ptr = atomic_load_ptr_acquire(vslot)
                         if vraw == NULL:
                             return 0 if dk == atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF) else -2
+
                         v: ptr = sr_try_new_compare_strong(vslot, vraw, tid)
                         if unlikely(v == NULL):
                             if (
-                                    atomic_load_ptr_acquire(vslot) == NULL
-                                    and dk == atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF)
+                                    atomic_load_ptr_acquire(vslot) == NULL and
+                                    dk == atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF)
                             ):
                                 return 0
 
@@ -275,6 +302,7 @@ def ll_dict_probe_shared(mp_ptr: ptr, key: ptr, h: i64, is_str: i32, out_val: pt
                     vcheck: ptr = atomic_load_ptr_acquire(vslot)
                     if unlikely(dk != atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF)):
                         return -2
+
                     return 1 if vcheck != NULL else 0
 
             elif ix == DKIX_EMPTY:
@@ -288,12 +316,14 @@ def ll_dict_probe_shared(mp_ptr: ptr, key: ptr, h: i64, is_str: i32, out_val: pt
         gperturb: u64 = u64(h)
         gi: u64 = gperturb & gmask
         gentries: ptr = dictkeys_entries(dk)
+
         while True:
             gix: i64 = dictkeys_get_index(dk, gi)
             if gix >= 0:
                 gep: ptr = gentries + gix * DICT_KEY_ENTRY_SIZE
                 gkslot: ptr = gep + DICT_KEY_ENTRY_KEY_OFF
                 gek: ptr = atomic_load_ptr_acquire(gkslot)
+
                 gmatch: bool_ = False
                 if gek == key:
                     gmatch = True
@@ -311,6 +341,7 @@ def ll_dict_probe_shared(mp_ptr: ptr, key: ptr, h: i64, is_str: i32, out_val: pt
 
                     if eq < 0:
                         return -1
+
                     gmatch = eq == 1
 
                 if gmatch:
@@ -322,8 +353,8 @@ def ll_dict_probe_shared(mp_ptr: ptr, key: ptr, h: i64, is_str: i32, out_val: pt
                         gv: ptr = sr_try_new_compare_strong(gvslot, gvraw, tid)
                         if unlikely(gv == NULL):
                             if (
-                                    atomic_load_ptr_acquire(gvslot) == NULL
-                                    and dk == atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF)
+                                    atomic_load_ptr_acquire(gvslot) == NULL and
+                                    dk == atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF)
                             ):
                                 return 0
 
@@ -339,6 +370,7 @@ def ll_dict_probe_shared(mp_ptr: ptr, key: ptr, h: i64, is_str: i32, out_val: pt
                     gvcheck: ptr = atomic_load_ptr_acquire(gvslot)
                     if unlikely(dk != atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF)):
                         return -2
+
                     return 1 if gvcheck != NULL else 0
 
             elif gix == DKIX_EMPTY:
@@ -354,18 +386,29 @@ def ll_dict_probe_shared(mp_ptr: ptr, key: ptr, h: i64, is_str: i32, out_val: pt
 
 # cpy: Objects/dictobject.c:_PyDict_GetItemRef_KnownHash_LockHeld, Objects/dictobject.c:_Py_dict_lookup
 @mir_fn
-def ll_dict_probe_locked(dict_obj: ptr, key: ptr, h: i64, is_str: i32, out_val: ptr, tid: u64) -> i32:
+def ll_dict_probe_locked(
+        dict_obj: ptr,
+        key: ptr,
+        h: i64,
+        is_str: i32,
+        out_val: ptr,
+        tid: u64,
+) -> i32:
     cs: ptr = stack_alloc(CS_SIZE)
     cpy.PyCriticalSection_Begin(cs, dict_obj)
+
     mp = PyDict(dict_obj)
     status: i32 = -1
     found_buf: ptr = stack_alloc(8)
     store_ptr(found_buf, NULL)
+
     if mp.ma_used == 0:
         status = 0
+
     else:
         keys: ptr = mp.ma_keys
         kind: u8 = PyDictKeys(keys).dk_kind
+
         if kind in (DICT_KEYS_UNICODE, DICT_KEYS_SPLIT):
             if is_str == 0:
                 status = 0
@@ -381,6 +424,7 @@ def ll_dict_probe_locked(dict_obj: ptr, key: ptr, h: i64, is_str: i32, out_val: 
             status = dict_probe_general_owned(KEY_ANY, keys, key, h, found_buf, tid)
 
     cpy.PyCriticalSection_End(cs)
+
     if status == 1:
         found: ptr = load_ptr(found_buf)
         if out_val != NULL:
@@ -394,21 +438,32 @@ def ll_dict_probe_locked(dict_obj: ptr, key: ptr, h: i64, is_str: i32, out_val: 
 
 # cpy: Objects/dictobject.c:_Py_dict_lookup, Objects/dictobject.c:_Py_dict_lookup_threadsafe
 @mir_inline
-def dict_probe_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i32, out_val: ptr, tid: u64) -> i32:
+def dict_probe_dispatch(
+        key_kind: i32,
+        dict_obj: ptr,
+        key: ptr,
+        h: i64,
+        is_str: i32,
+        out_val: ptr,
+        tid: u64,
+) -> i32:
     mp = PyDict(dict_obj)
     if is_dict_lockfree(dict_obj, tid):
         if mp.ma_used == 0:
             return 0
+
         keys: ptr = mp.ma_keys
         kind: u8 = PyDictKeys(keys).dk_kind
         if kind == DICT_KEYS_UNICODE:
             if is_str == 0:
                 return 0
+
             return dict_probe_unicode_owned(keys, NULL, key, h, out_val, tid)
 
         if kind == DICT_KEYS_SPLIT:
             if is_str == 0:
                 return 0
+
             if mp.ob_type != FROZENDICT_TYPE_ADDR and _st_fast_global():
                 vals: ptr = mp.ma_values
                 if vals != NULL:
@@ -427,12 +482,18 @@ def dict_probe_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: 
 
 # cpy: Objects/dictobject.c:lookup_threadsafe_unicode, Objects/dictobject.c:unicodekeys_lookup_unicode
 @mir_inline
-def dict_probe0_str_inline(dict_obj: ptr, key: ptr, h: i64, tid: u64) -> ptr:
+def dict_probe0_str_inline(
+        dict_obj: ptr,
+        key: ptr,
+        h: i64,
+        tid: u64,
+) -> ptr:
     # Fast inline probe-0 lookup for exact `str` keys: returns owned `v`, `NULL` (guaranteed miss), or `ptr(1)` (slow).
     if unlikely(h == -1):
         return ptr(1)
 
     mp = PyDict(dict_obj)
+
     owned: bool_ = is_dict_lockfree(dict_obj, tid)
     if owned:
         if mp.ma_used == 0:
@@ -472,18 +533,27 @@ def dict_probe0_str_inline(dict_obj: ptr, key: ptr, h: i64, tid: u64) -> ptr:
     vraw: ptr = atomic_load_ptr_acquire(vslot)
     if vraw == NULL:
         return NULL if dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF) else ptr(1)
+
     v: ptr = sr_try_new_compare_strong(vslot, vraw, tid)
     if unlikely(v == NULL):
         return ptr(1)
+
     if unlikely(dk != atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
         decref(v, tid)
         return ptr(1)
+
     return v
 
 
 # cpy: Objects/dictobject.c:_Py_dict_lookup_threadsafe, Objects/dictobject.c:dictkeys_generic_lookup
 @mir_inline
-def dict_probe0_gen_inline(dict_obj: ptr, key: ptr, h: i64, is_int: i32, tid: u64) -> ptr:
+def dict_probe0_gen_inline(
+        dict_obj: ptr,
+        key: ptr,
+        h: i64,
+        is_int: i32,
+        tid: u64,
+) -> ptr:
     # Fast inline probe-0 lookup for non-str (`int`/`type`) keys: owned `v`, `NULL` (miss), or `ptr(1)` (slow).
     if unlikely(h == -1):
         return ptr(1)
@@ -531,6 +601,7 @@ def dict_probe0_gen_inline(dict_obj: ptr, key: ptr, h: i64, is_int: i32, tid: u6
         tk: u64 = PyLong(key).lv_tag
         if PyLong(gek).lv_tag != tk:
             return ptr(1)
+
         nd: u64 = tk >> LONG_NON_SIZE_BITS
         if nd == 1:
             if PyLong(gek).ob_digit[0] != PyLong(key).ob_digit[0]:
@@ -557,19 +628,27 @@ def dict_probe0_gen_inline(dict_obj: ptr, key: ptr, h: i64, is_int: i32, tid: u6
     vraw: ptr = atomic_load_ptr_acquire(vslot)
     if vraw == NULL:
         return NULL if dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF) else ptr(1)
+
     v: ptr = sr_try_new_compare_strong(vslot, vraw, tid)
     if unlikely(v == NULL):
         return ptr(1)
+
     if unlikely(dk != atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
         decref(v, tid)
         return ptr(1)
+
     return v
 
 
 # cpy: Objects/dictobject.c:_PyDict_Contains_KnownHash
 # cpy: Objects/dictobject.c:unicodekeys_lookup_unicode_threadsafe
 @mir_inline
-def dict_probe0_contains_str_inline(dict_obj: ptr, key: ptr, h: i64, tid: u64) -> i32:
+def dict_probe0_contains_str_inline(
+        dict_obj: ptr,
+        key: ptr,
+        h: i64,
+        tid: u64,
+) -> i32:
     if unlikely(h == -1):
         return -1
 
@@ -605,13 +684,20 @@ def dict_probe0_contains_str_inline(dict_obj: ptr, key: ptr, h: i64, tid: u64) -
     vraw: ptr = atomic_load_ptr_acquire(ep + DICT_UNICODE_ENTRY_VAL_OFF)
     if not owned and unlikely(dk != atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
         return -1
+
     return 1 if vraw != NULL else 0
 
 
 # cpy: Objects/dictobject.c:_PyDict_Contains_KnownHash
 # cpy: Objects/dictobject.c:dictkeys_generic_lookup_threadsafe
 @mir_inline
-def dict_probe0_contains_gen_inline(dict_obj: ptr, key: ptr, h: i64, is_int: i32, tid: u64) -> i32:
+def dict_probe0_contains_gen_inline(
+        dict_obj: ptr,
+        key: ptr,
+        h: i64,
+        is_int: i32,
+        tid: u64,
+) -> i32:
     if unlikely(h == -1):
         return -1
 
@@ -658,6 +744,7 @@ def dict_probe0_contains_gen_inline(dict_obj: ptr, key: ptr, h: i64, is_int: i32
         tk: u64 = PyLong(key).lv_tag
         if PyLong(gek).lv_tag != tk:
             return -1
+
         nd: u64 = tk >> LONG_NON_SIZE_BITS
         if nd == 1:
             if PyLong(gek).ob_digit[0] != PyLong(key).ob_digit[0]:
@@ -676,6 +763,7 @@ def dict_probe0_contains_gen_inline(dict_obj: ptr, key: ptr, h: i64, is_int: i32
     vraw: ptr = atomic_load_ptr_acquire(gep + DICT_KEY_ENTRY_VAL_OFF)
     if not owned and unlikely(dk != atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
         return -1
+
     return 1 if vraw != NULL else 0
 
 
@@ -684,27 +772,69 @@ def dict_probe0_contains_gen_inline(dict_obj: ptr, key: ptr, h: i64, is_int: i32
 def ll_dict_get_exact(key_kind: i32, dict_obj: ptr, key: ptr, tid: u64) -> ptr:
     vbuf: ptr = stack_alloc(8)
     rc: i32 = 0
+
     if key_kind == KEY_STR:
-        rc = dict_probe_dispatch(KEY_STR, dict_obj, key, str_hash_fast(key), 1, vbuf, tid)
+        rc = dict_probe_dispatch(
+            KEY_STR,
+            dict_obj,
+            key,
+            str_hash_fast(key),
+            1,
+            vbuf,
+            tid,
+        )
 
     elif key_kind == KEY_INT:
-        rc = dict_probe_dispatch(KEY_INT, dict_obj, key, compact_int_hash_fast(key), 0, vbuf, tid)
+        rc = dict_probe_dispatch(
+            KEY_INT,
+            dict_obj,
+            key,
+            compact_int_hash_fast(key),
+            0,
+            vbuf,
+            tid,
+        )
 
     else:
         hbuf: ptr = stack_alloc(8)
         sbuf: ptr = stack_alloc(4)
         if unlikely(not pure_key_hash_any(key, hbuf, sbuf)):
             return NULL
-        rc = dict_probe_dispatch(KEY_ANY, dict_obj, key, load_i64(hbuf), load_i32(sbuf), vbuf, tid)
+
+        rc = dict_probe_dispatch(
+            KEY_ANY,
+            dict_obj,
+            key,
+            load_i64(hbuf),
+            load_i32(sbuf),
+            vbuf,
+            tid,
+        )
 
     return load_ptr(vbuf) if rc == 1 else NULL
 
 
 # cpy: Objects/dictobject.c:_PyDict_SubscriptKnownHash
 @mir_fn
-def ll_dict_get_exact_kh(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, tid: u64) -> ptr:
+def ll_dict_get_exact_kh(
+        key_kind: i32,
+        dict_obj: ptr,
+        key: ptr,
+        h: i64,
+        tid: u64,
+) -> ptr:
     vbuf: ptr = stack_alloc(8)
-    rc: i32 = dict_probe_dispatch(key_kind, dict_obj, key, h, 1 if key_kind == KEY_STR else 0, vbuf, tid)
+
+    rc: i32 = dict_probe_dispatch(
+        key_kind,
+        dict_obj,
+        key,
+        h,
+        1 if key_kind == KEY_STR else 0,
+        vbuf,
+        tid,
+    )
+
     return load_ptr(vbuf) if rc == 1 else NULL
 
 
@@ -713,55 +843,132 @@ def ll_dict_get_exact_kh(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, tid: u6
 def ll_dict_get_status(key_kind: i32, dict_obj: ptr, key: ptr, tid: u64) -> ptr:
     vbuf: ptr = stack_alloc(8)
     rc: i32 = 0
+
     if key_kind == KEY_STR:
-        rc = dict_probe_dispatch(KEY_STR, dict_obj, key, str_hash_fast(key), 1, vbuf, tid)
+        rc = dict_probe_dispatch(
+            KEY_STR,
+            dict_obj,
+            key,
+            str_hash_fast(key),
+            1,
+            vbuf,
+            tid,
+        )
 
     elif key_kind == KEY_INT:
-        rc = dict_probe_dispatch(KEY_INT, dict_obj, key, compact_int_hash_fast(key), 0, vbuf, tid)
+        rc = dict_probe_dispatch(
+            KEY_INT,
+            dict_obj,
+            key,
+            compact_int_hash_fast(key),
+            0,
+            vbuf,
+            tid,
+        )
 
     else:
         hbuf: ptr = stack_alloc(8)
         sbuf: ptr = stack_alloc(4)
         if unlikely(not pure_key_hash_any(key, hbuf, sbuf)):
             return ptr(1)
-        rc = dict_probe_dispatch(KEY_ANY, dict_obj, key, load_i64(hbuf), load_i32(sbuf), vbuf, tid)
+
+        rc = dict_probe_dispatch(
+            KEY_ANY,
+            dict_obj,
+            key,
+            load_i64(hbuf),
+            load_i32(sbuf),
+            vbuf,
+            tid,
+        )
 
     if rc == 1:
         return load_ptr(vbuf)
+
     if rc == 0:
         return NULL
+
     return ptr(1)
 
 
 # cpy: Objects/dictobject.c:_PyDict_GetItemRef_KnownHash
 @mir_fn
-def ll_dict_get_status_kh(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, tid: u64) -> ptr:
+def ll_dict_get_status_kh(
+        key_kind: i32,
+        dict_obj: ptr,
+        key: ptr,
+        h: i64,
+        tid: u64,
+) -> ptr:
     vbuf: ptr = stack_alloc(8)
-    rc: i32 = dict_probe_dispatch(key_kind, dict_obj, key, h, 1 if key_kind == KEY_STR else 0, vbuf, tid)
+
+    rc: i32 = dict_probe_dispatch(
+        key_kind,
+        dict_obj,
+        key,
+        h,
+        1 if key_kind == KEY_STR else 0,
+        vbuf,
+        tid,
+    )
+
     if rc == 1:
         return load_ptr(vbuf)
     if rc == 0:
         return NULL
+
     return ptr(1)
 
 
 # cpy: Objects/dictobject.c:dict_get_impl
 @mir_fn
-def ll_dict_get_default(key_kind: i32, dict_obj: ptr, key: ptr, default: ptr, tid: u64) -> ptr:
+def ll_dict_get_default(
+        key_kind: i32,
+        dict_obj: ptr,
+        key: ptr,
+        default: ptr,
+        tid: u64,
+) -> ptr:
     vbuf: ptr = stack_alloc(8)
     rc: i32 = 0
+
     if key_kind == KEY_STR:
-        rc = dict_probe_dispatch(KEY_STR, dict_obj, key, str_hash_fast(key), 1, vbuf, tid)
+        rc = dict_probe_dispatch(
+            KEY_STR,
+            dict_obj,
+            key,
+            str_hash_fast(key),
+            1,
+            vbuf,
+            tid,
+        )
 
     elif key_kind == KEY_INT:
-        rc = dict_probe_dispatch(KEY_INT, dict_obj, key, compact_int_hash_fast(key), 0, vbuf, tid)
+        rc = dict_probe_dispatch(
+            KEY_INT,
+            dict_obj,
+            key,
+            compact_int_hash_fast(key),
+            0,
+            vbuf,
+            tid,
+        )
 
     else:
         hbuf: ptr = stack_alloc(8)
         sbuf: ptr = stack_alloc(4)
         if unlikely(not pure_key_hash_any(key, hbuf, sbuf)):
             return NULL
-        rc = dict_probe_dispatch(KEY_ANY, dict_obj, key, load_i64(hbuf), load_i32(sbuf), vbuf, tid)
+
+        rc = dict_probe_dispatch(
+            KEY_ANY,
+            dict_obj,
+            key,
+            load_i64(hbuf),
+            load_i32(sbuf),
+            vbuf,
+            tid,
+        )
 
     if rc == 1:
         return load_ptr(vbuf)
@@ -775,7 +982,14 @@ def ll_dict_get_default(key_kind: i32, dict_obj: ptr, key: ptr, default: ptr, ti
 
 # cpy: Objects/dictobject.c:dict_get_impl, Objects/dictobject.c:_PyDict_GetItemRef_KnownHash
 @mir_fn
-def ll_dict_get_default_kh(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, default: ptr, tid: u64) -> ptr:
+def ll_dict_get_default_kh(
+        key_kind: i32,
+        dict_obj: ptr,
+        key: ptr,
+        h: i64,
+        default: ptr,
+        tid: u64,
+) -> ptr:
     vbuf: ptr = stack_alloc(8)
     rc: i32 = dict_probe_dispatch(key_kind, dict_obj, key, h, 1 if key_kind == KEY_STR else 0, vbuf, tid)
     if rc == 1:
@@ -792,26 +1006,77 @@ def ll_dict_get_default_kh(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, defau
 @mir_fn
 def ll_contains_dict_exact(key_kind: i32, dict_obj: ptr, key: ptr, tid: u64) -> i32:
     if key_kind == KEY_STR:
-        return dict_probe_dispatch(KEY_STR, dict_obj, key, str_hash_fast(key), 1, NULL, tid)
+        return dict_probe_dispatch(
+            KEY_STR,
+            dict_obj,
+            key,
+            str_hash_fast(key),
+            1,
+            NULL,
+            tid,
+        )
+
     if key_kind == KEY_INT:
-        return dict_probe_dispatch(KEY_INT, dict_obj, key, compact_int_hash_fast(key), 0, NULL, tid)
+        return dict_probe_dispatch(
+            KEY_INT,
+            dict_obj,
+            key,
+            compact_int_hash_fast(key),
+            0,
+            NULL,
+            tid,
+        )
+
     hbuf: ptr = stack_alloc(8)
     sbuf: ptr = stack_alloc(4)
+
     if unlikely(not pure_key_hash_any(key, hbuf, sbuf)):
         return -1
-    return dict_probe_dispatch(KEY_ANY, dict_obj, key, load_i64(hbuf), load_i32(sbuf), NULL, tid)
+
+    return dict_probe_dispatch(
+        KEY_ANY,
+        dict_obj,
+        key,
+        load_i64(hbuf),
+        load_i32(sbuf),
+        NULL,
+        tid,
+    )
 
 
 # cpy: Objects/dictobject.c:_PyDict_Contains_KnownHash
 @mir_fn
-def ll_contains_dict_exact_kh(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, tid: u64) -> i32:
-    return dict_probe_dispatch(key_kind, dict_obj, key, h, 1 if key_kind == KEY_STR else 0, NULL, tid)
+def ll_contains_dict_exact_kh(
+        key_kind: i32,
+        dict_obj: ptr,
+        key: ptr,
+        h: i64,
+        tid: u64,
+) -> i32:
+    return dict_probe_dispatch(
+        key_kind,
+        dict_obj,
+        key,
+        h,
+        1 if key_kind == KEY_STR else 0,
+        NULL,
+        tid,
+    )
 
 
 # cpy: Objects/dictobject.c:_PyDict_Pop_KnownHash, Objects/dictobject.c:delitem_common
 @mir_inline
-def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i32, default: ptr, tid: u64) -> ptr:
+def dict_pop_dispatch(
+        key_kind: i32,
+        dict_obj: ptr,
+        key: ptr,
+        h: i64,
+        is_str: i32,
+        default: ptr,
+        tid: u64,
+) -> ptr:
     mp = PyDict(dict_obj)
+
     owned: bool_ = mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(dict_obj, tid)
     if not owned:
         if unlikely(not mutex_trylock(dict_obj)):
@@ -835,6 +1100,7 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
         if not owned:
             mutex_unlock(dict_obj)
         return NULL
+
     kind: u8 = dk.dk_kind
     if kind == DICT_KEYS_UNICODE:
         if is_str == 0:
@@ -848,11 +1114,13 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
         perturb: u64 = u64(h)
         i: u64 = perturb & mask
         entries: ptr = dictkeys_entries(keys)
+
         while True:
             ix: i64 = dictkeys_get_index(keys, i)
             if ix >= 0:
                 ep: ptr = entries + ix * DICT_UNICODE_ENTRY_SIZE
                 ek: ptr = load_ptr(ep, DICT_UNICODE_ENTRY_KEY_OFF)
+
                 match: bool_ = ek == key
                 if not match and ek != NULL and PyUnicode(ek).hash == h:
                     match = cpy.PyUnicode_Equal(ek, key) != 0
@@ -872,6 +1140,7 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
                         if unlikely(not is_dict_unshared_locked(dict_obj, tid)):
                             mutex_unlock(dict_obj)
                             return NULL
+
                         dictkeys_set_index(keys, i, DKIX_DUMMY)
                         atomic_store_ptr_release(ep + DICT_UNICODE_ENTRY_VAL_OFF, NULL)
                         atomic_store_ptr_release(ep + DICT_UNICODE_ENTRY_KEY_OFF, NULL)
@@ -904,11 +1173,13 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
         gperturb: u64 = u64(h)
         gi: u64 = gperturb & gmask
         gentries: ptr = dictkeys_entries(keys)
+
         while True:
             gix: i64 = dictkeys_get_index(keys, gi)
             if gix >= 0:
                 gep: ptr = gentries + gix * DICT_KEY_ENTRY_SIZE
                 gek: ptr = load_ptr(gep, DICT_KEY_ENTRY_KEY_OFF)
+
                 gmatch: bool_ = gek == key
                 if not gmatch and load_i64(gep, DICT_KEY_ENTRY_HASH_OFF) == h and gek != NULL:
                     eq: i32 = pure_key_equal_k(key_kind, gek, key)
@@ -931,10 +1202,12 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
                         if not owned:
                             mutex_unlock(dict_obj)
                         return NULL
+
                     if not owned:
                         if unlikely(not is_dict_unshared_locked(dict_obj, tid)):
                             mutex_unlock(dict_obj)
                             return NULL
+
                         dk.dk_version = u32(0)
                         dictkeys_set_index(keys, gi, DKIX_DUMMY)
                         atomic_store_i64_relaxed(gep, DICT_KEY_ENTRY_HASH_OFF, 0)
@@ -966,12 +1239,19 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
 
     if not owned:
         mutex_unlock(dict_obj)
+
     return NULL
 
 
 # cpy: Objects/dictobject.c:dict_pop_impl, Objects/dictobject.c:_PyDict_Pop_KnownHash
 @mir_fn
-def ll_dict_pop_pure(key_kind: i32, dict_obj: ptr, key: ptr, default: ptr, tid: u64) -> ptr:
+def ll_dict_pop_pure(
+        key_kind: i32,
+        dict_obj: ptr,
+        key: ptr,
+        default: ptr,
+        tid: u64,
+) -> ptr:
     if unlikely(PyObj(dict_obj).ob_type != DICT_TYPE_ADDR):
         return NULL
     if key_kind == KEY_STR:
@@ -987,7 +1267,14 @@ def ll_dict_pop_pure(key_kind: i32, dict_obj: ptr, key: ptr, default: ptr, tid: 
 
 # cpy: Objects/dictobject.c:_PyDict_Pop_KnownHash
 @mir_fn
-def ll_dict_pop_pure_kh(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, default: ptr, tid: u64) -> ptr:
+def ll_dict_pop_pure_kh(
+        key_kind: i32,
+        dict_obj: ptr,
+        key: ptr,
+        h: i64,
+        default: ptr,
+        tid: u64,
+) -> ptr:
     if unlikely(PyObj(dict_obj).ob_type != DICT_TYPE_ADDR):
         return NULL
     return dict_pop_dispatch(key_kind, dict_obj, key, h, 1 if key_kind == KEY_STR else 0, default, tid)
@@ -1131,8 +1418,8 @@ def dict_store_probe_combined(
                 # Holding `mp`'s mutex while `ob_tid == tid && (ob_gc_bits & GC_BITS_SHARED) == 0` guarantees no
                 # concurrent lock-free readers or locked writers exist, so direct `dk_usable > 0` insert is safe.
                 if (
-                    (not shared_locked or (mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0))
-                    and dk.dk_usable > 0
+                        (not shared_locked or (mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0)) and
+                        dk.dk_usable > 0
                 ):
                     slot: u64 = first_dummy if first_dummy != U64_MAX else i
                     n: i64 = dk.dk_nentries
@@ -1190,8 +1477,8 @@ def dict_store_probe_combined(
 
             elif gix == DKIX_EMPTY:
                 if (
-                    (not shared_locked or (mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0))
-                    and dk.dk_usable > 0
+                        (not shared_locked or (mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0)) and
+                        dk.dk_usable > 0
                 ):
                     gslot: u64 = gfirst_dummy if gfirst_dummy != U64_MAX else gi
                     gn: i64 = dk.dk_nentries
@@ -1237,7 +1524,18 @@ def ll_dict_store_shared(
         mutex_unlock(dict_obj)
         return 0
 
-    rc: i32 = dict_store_probe_combined(KEY_ANY, dict_obj, mp.ma_keys, key, h, is_str, value_bits, True, old_out, tid)
+    rc: i32 = dict_store_probe_combined(
+        KEY_ANY,
+        dict_obj,
+        mp.ma_keys,
+        key,
+        h,
+        is_str,
+        value_bits,
+        True,
+        old_out,
+        tid,
+    )
     if rc == 1:
         mutex_unlock(dict_obj)
         return 1
@@ -1275,7 +1573,16 @@ def dict_store_dispatch(
         if unlikely((mp.ma_watcher_tag & DICT_WATCHER_MASK) != 0 or mp.ma_values != NULL):
             return 0
         rc: i32 = dict_store_probe_combined(
-            key_kind, dict_obj, mp.ma_keys, key, h, is_str, value_bits, False, old_out, tid,
+            key_kind,
+            dict_obj,
+            mp.ma_keys,
+            key,
+            h,
+            is_str,
+            value_bits,
+            False,
+            old_out,
+            tid,
         )
         if rc == 1:
             return 1
@@ -1644,8 +1951,8 @@ def ll_store_subscr_dict_int_keep(
 
             elif gix == DKIX_EMPTY:
                 if (
-                    (not locked or (mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0))
-                    and dk.dk_usable > 0
+                        (not locked or (mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0)) and
+                        dk.dk_usable > 0
                 ):
                     new_k: ptr = _box_s59_for_set(k, tstate, tid)
                     if unlikely(new_k == NULL):
@@ -1706,7 +2013,15 @@ def ll_dict_probe_any_noout(dict_obj: ptr, key: ptr, tid: u64) -> i32:
     sbuf: ptr = stack_alloc(4)
     if unlikely(not pure_key_hash_any(key, hbuf, sbuf)):
         return -1
-    return dict_probe_dispatch(KEY_ANY, dict_obj, key, load_i64(hbuf), load_i32(sbuf), NULL, tid)
+    return dict_probe_dispatch(
+        KEY_ANY,
+        dict_obj,
+        key,
+        load_i64(hbuf),
+        load_i32(sbuf),
+        NULL,
+        tid,
+    )
 
 
 # cpy: Objects/dictobject.c:PyDict_Copy, Objects/dictobject.c:copy_lock_held_untracked
