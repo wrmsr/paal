@@ -21,7 +21,7 @@ if _sysconfig.get_config_var('Py_GIL_DISABLED') != 1:
 ##
 
 
-from .api import (
+lazy from .api import (
     code_arena_stats,
     disable_code,
     enqueue_compile_request,

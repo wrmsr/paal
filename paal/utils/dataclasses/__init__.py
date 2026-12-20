@@ -50,7 +50,7 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     dataclass,
 )
 
-from .configs import (
+lazy from .configs import (
     CodegenMode,
     PackageConfig,
     NamedPackageConfig,
@@ -58,7 +58,7 @@ from .configs import (
     init_package,
 )
 
-from .fields_ import (
+lazy from .fields_ import (
     fields_by_name,
 
     field_names,
@@ -68,7 +68,7 @@ from .fields_ import (
     make_field,
 )
 
-from .misc import (  # noqa
+lazy from .misc import (  # noqa
     replace as _replace,
     replace_,
 
@@ -82,16 +82,19 @@ from .misc import (  # noqa
     dataclass_descriptor_method,
 )
 
-from .processing.driving import (  # noqa
+lazy from .processing.api import (  # noqa
     dataclass as _dataclass,
+)
+
+lazy from .processing.driving import (  # noqa
     processing_options_context,
 )
 
-from .soa import (  # noqa
+lazy from .soa import (  # noqa
     Soa,
 )
 
-from .specs import (  # noqa
+lazy from .specs import (  # noqa
     REPR_FN_KINDS,
     ReprFn,
     ReprFnKind,
@@ -111,11 +114,27 @@ from .specs import (  # noqa
     get_field_options,
 )
 
-from .unboxed import (  # noqa
+lazy from .unboxed import (  # noqa
     UnboxedType,
     UNBOXED_TYPES,
 )
 
 
-globals()['dataclass'] = _dataclass
-globals()['replace'] = _replace
+##
+
+
+import sys as _sys  # noqa
+
+
+def _self_patching_global_proxy(l, r, ak_fn=None):
+    def inner(*args, **kwargs):
+        fn = getattr(_sys.modules[__name__], r)
+        globals()[l] = fn
+        if ak_fn:
+            args, kwargs = ak_fn(*args, **kwargs)
+        return fn(*args, **kwargs)
+    return inner
+
+
+globals()['dataclass'] = _self_patching_global_proxy('dataclass', '_dataclass')
+globals()['replace'] = _self_patching_global_proxy('replace', '_replace')
