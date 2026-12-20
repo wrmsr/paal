@@ -92,6 +92,15 @@ eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag);
 bool
 hookless_queue_func_wref(RtState *state, CodeState *code_state, PyObject *wref);
 
+void *
+alloc_self_swap_pending();
+
+void
+free_self_swap_pending(void *vec);
+
+int
+traverse_self_swap_pending(void *vec, visitproc visit, void *arg);
+
 
 // === Hot inline helpers ===
 

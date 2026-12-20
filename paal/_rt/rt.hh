@@ -120,6 +120,7 @@ struct CodeState {
     uint32_t storm_recompiles;      // consecutive storm-triggered recompiles within cooldown (drives backoff)
     uint32_t detached_for_storm;    // non-zero if current detachment was triggered by a storm (not DepSet invalidation)
     uint8_t self_code;              // 0 = unchecked, 1 = self-accel eligible compiler code, 2 = ineligible
+    uint8_t hookless_self_queued;   // 0 = not in self_swap_pending, 1 = queued for next swap_vectorcalls batch
 };
 
 
@@ -152,6 +153,7 @@ struct RtState {
     PyObject *monitoring_disable;
     PyMutex swap_mutex;
     PyObject *swap_pending;
+    void *self_swap_pending;        // std::vector<PyObject *>* of self-accel funcs awaiting vectorcall swap (swap_mutex)
     // Synchronous single-thread debug mode (invoked on the calling thread instead of background workers)
     PyObject *sync_callback;
     int sync_pending;

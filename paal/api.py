@@ -195,8 +195,6 @@ def install(
 
     if self_accel and not supports_direct_entries:
         raise ValueError('self_accel=True is only supported with the hir engine (engine="hir")')
-    if self_accel and hookless:
-        raise ValueError('self_accel=True is not supported with hookless=True')
     if self_accel and dbg_sync:
         raise ValueError('self_accel=True is not supported with debug.sync=True')
     if self_max_bytecode < 0:
@@ -276,6 +274,10 @@ def install(
                     fresh=fresh,
                     hookless=True,
                     monitoring_disable=sys.monitoring.DISABLE,
+                    self_threshold=self_threshold,
+                    self_prefixes=_self_accel_prefixes() if self_accel else None,
+                    self_interleave=self_interleave if self_accel else 0,
+                    self_max_bytecode=self_max_bytecode,
                     max_code_bytes=max_code_bytes,
                     high_watermark_bytes=high_watermark_bytes,
                     low_watermark_bytes=low_watermark_bytes,

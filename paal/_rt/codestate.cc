@@ -323,6 +323,7 @@ get_or_create_code_state(RtState *state, PyCodeObject *code)
                     &code_state->tier_up_at, _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + 1);
             }
             _Py_atomic_store_uint32_relaxed(&code_state->hookless_queued, 0);
+            _Py_atomic_store_uint8_relaxed(&code_state->hookless_self_queued, 0);
             Py_CLEAR(code_state->hookless_func_wref);
             _Py_atomic_store_uint8_relaxed(&code_state->self_code, 0);
             _Py_atomic_store_uint64_relaxed(&code_state->generation, want_gen);
@@ -404,6 +405,7 @@ get_or_create_code_state(RtState *state, PyCodeObject *code)
     code_state->storm_recompiles = 0;
     code_state->detached_for_storm = 0;
     code_state->self_code = 0;
+    code_state->hookless_self_queued = 0;
 
     if (PyUnstable_Code_SetExtra(reinterpret_cast<PyObject *>(code), extra_index, code_state) != 0) {
         PyMem_RawFree(code_state);

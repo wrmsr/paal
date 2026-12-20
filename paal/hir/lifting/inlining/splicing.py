@@ -378,7 +378,7 @@ def _emit_splice_guards(
         defaults=func_defaults,
         kwdefaults=func_kwdefaults,
         state=call_state,
-        own=_rt.entry_mode() == 'vectorcall',
+        own=_rt.entry_mode() == 'vectorcall' or _rt.has_vectorcall_entry(req.func),
     ))
     if func_defaults is not None:
         lf.graph.pins.append(func_defaults)

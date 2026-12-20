@@ -5,6 +5,9 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <new>
+#include <vector>
+
 #include "codestate.hh"
 #include "eval.hh"
 #include "raii.hh"
@@ -602,6 +605,85 @@ vectorcall_entry(PyObject *func, PyObject *const *args, size_t nargsf, PyObject 
 }
 
 
+using SelfSwapVec = std::vector<PyObject *>;
+
+
+void *
+alloc_self_swap_pending()
+{
+    auto *vec = new (std::nothrow) SelfSwapVec();
+    if (vec == nullptr) {
+        PyErr_NoMemory();
+        return nullptr;
+    }
+    return vec;
+}
+
+
+void
+free_self_swap_pending(void *vec)
+{
+    auto *items = static_cast<SelfSwapVec *>(vec);
+    if (items == nullptr) {
+        return;
+    }
+    for (PyObject *fn : *items) {
+        Py_XDECREF(fn);
+    }
+    delete items;
+}
+
+
+int
+traverse_self_swap_pending(void *vec, visitproc visit, void *arg)
+{
+    auto *items = static_cast<SelfSwapVec *>(vec);
+    if (items == nullptr) {
+        return 0;
+    }
+    for (PyObject *fn : *items) {
+        Py_VISIT(fn);
+    }
+    return 0;
+}
+
+
+static bool
+hookless_queue_self_func(RtState *state, CodeState *code_state, PyObject *func)
+{
+    if (func == nullptr || _Py_atomic_load_uint32_relaxed(&code_state->hookless_queued) >= 64) {
+        return false;
+    }
+    uint8_t expected = 0;
+    if (!_Py_atomic_compare_exchange_uint8(&code_state->hookless_self_queued, &expected, 1)) {
+        return false;
+    }
+    bool added = false;
+    {
+        PyMutexGuard guard(&state->swap_mutex);
+        auto *items = static_cast<SelfSwapVec *>(state->self_swap_pending);
+        if (items != nullptr) {
+            try {
+                items->push_back(func);
+                Py_INCREF(func);
+                added = true;
+            }
+            catch (...) {
+                // Best-effort under OOM; reset the dedup flag below so a later call can retry.
+                added = false;
+            }
+        }
+    }
+    if (added) {
+        _Py_atomic_add_uint32(&code_state->hookless_queued, 1);
+    }
+    else {
+        _Py_atomic_store_uint8_release(&code_state->hookless_self_queued, 0);
+    }
+    return added;
+}
+
+
 bool
 hookless_queue_func_wref(RtState *state, CodeState *code_state, PyObject *wref)
 {
@@ -685,37 +767,65 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
 
     int status = cs_status(code_state);
     if (status == CODE_COUNTING) {
-        uint64_t n = cs_bump(&code_state->counter);
-        if (
-            n >= effective_threshold_for(state, code) &&
-            !budget_compile_paused() &&
-            cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
-        ) {
-            // Capture a weakref to the triggering PyFunctionObject now so `attach_code` can immediately enqueue it
-            // for `swap_vectorcalls` when Tier-1 lands, avoiding an extra `ceval` round-trip and delayed entry.
-            PyObject *func = hookless_eligible_func(code, frame);
+        if (__builtin_expect(tls_self, 0)) {
+            if (cs_is_self_eligible(state, code_state, code)) {
+                uint64_t n = cs_bump(&code_state->counter);
+                if (
+                    n >= _Py_atomic_load_uint64_relaxed(&state->self_threshold) &&
+                    !budget_compile_paused() &&
+                    cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
+                ) {
+                    // Skip allocating a GC-tracked PyWeakref_NewRef on `paal-scratch`; the first call after
+                    // attach_code will queue `func` via the raw-pointer `self_swap_pending` vector.
+                    if (!enqueue_claimed(
+                        state, code_state, code, CODE_COUNTING, false, frame,
+                        false, false, nullptr, false, true)) {
+                        return nullptr;
+                    }
+                    status = cs_status(code_state);
+                }
+            }
+            else {
+                // Ineligible code seen on `paal-scratch`: leave COUNTING untouched and never return
+                // `monitoring_disable` (user threads still need PY_START on stdlib functions).
+                Py_RETURN_NONE;
+            }
+        }
+        else {
+            uint64_t n = cs_bump(&code_state->counter);
             if (
-                func != nullptr &&
-                reinterpret_cast<PyFunctionObject *>(func)->vectorcall == default_function_vectorcall &&
-                _Py_atomic_load_uint32_relaxed(&code_state->hookless_queued) < 64
+                n >= effective_threshold_for(state, code) &&
+                !budget_compile_paused() &&
+                cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
             ) {
-                PyRef wref = PyRef::steal(PyWeakref_NewRef(func, nullptr));
-                if (!wref) {
-                    PyErr_Clear();
+                // Capture a weakref to the triggering PyFunctionObject now so `attach_code` can immediately enqueue it
+                // for `swap_vectorcalls` when Tier-1 lands, avoiding an extra `ceval` round-trip and delayed entry.
+                PyObject *func = hookless_eligible_func(code, frame);
+                if (
+                    func != nullptr &&
+                    reinterpret_cast<PyFunctionObject *>(func)->vectorcall == default_function_vectorcall &&
+                    _Py_atomic_load_uint32_relaxed(&code_state->hookless_queued) < 64
+                ) {
+                    PyRef wref = PyRef::steal(PyWeakref_NewRef(func, nullptr));
+                    if (!wref) {
+                        PyErr_Clear();
+                    }
+                    else {
+                        RuntimeLockGuard guard;
+                        Py_XSETREF(code_state->hookless_func_wref, wref.release());
+                    }
                 }
-                else {
-                    RuntimeLockGuard guard;
-                    Py_XSETREF(code_state->hookless_func_wref, wref.release());
+                if (!enqueue_claimed(state, code_state, code, CODE_COUNTING, false, frame)) {
+                    return nullptr;
                 }
+                status = cs_status(code_state);
             }
-            if (!enqueue_claimed(state, code_state, code, CODE_COUNTING, false, frame)) {
-                return nullptr;
-            }
-            status = cs_status(code_state);
         }
     }
     else if (status == CODE_QUEUED) {
-        cs_bump(&code_state->counter);
+        if (!tls_self || cs_is_self_eligible(state, code_state, code)) {
+            cs_bump(&code_state->counter);
+        }
     }
 
     if (status == CODE_READY) {
@@ -724,7 +834,7 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
         }
         PyObject *func = hookless_eligible_func(code, frame);
         if (func == nullptr) {
-            if (state->monitoring_disable != nullptr) {
+            if (!tls_self && state->monitoring_disable != nullptr) {
                 return Py_NewRef(state->monitoring_disable);
             }
             Py_RETURN_NONE;
@@ -733,39 +843,46 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
             // Ephemeral closure factories allocate a fresh PyFunctionObject per call; stop queueing weakrefs and
             // triggering stop-the-world swaps once a single code object has already queued 64 distinct functions.
             if (_Py_atomic_load_uint32_relaxed(&code_state->hookless_queued) >= 64) {
-                if (state->monitoring_disable != nullptr) {
+                if (!tls_self && state->monitoring_disable != nullptr) {
                     return Py_NewRef(state->monitoring_disable);
                 }
                 Py_RETURN_NONE;
             }
-            // (put down weakly: a function waiting for the entry is not kept alive by the wait - nor are the
-            // objects its closure holds, which the program may expect gone as soon as it drops them)
-            PyRef ref = PyRef::steal(PyWeakref_NewRef(func, nullptr));
-            if (!ref) {
-                PyErr_Clear();
+            bool queued = false;
+            if (__builtin_expect(tls_self, 0)) {
+                queued = hookless_queue_self_func(state, code_state, func);
             }
-            else if (hookless_queue_func_wref(state, code_state, ref.get())) {
-                if (__builtin_expect(_Py_atomic_load_int_relaxed(&sync_mode) != 0, 0)) {
-                    if (sync_eval_event_pending()) {
-                        _Py_atomic_store_int_release(&state->sync_pending, 1);
+            else {
+                // (put down weakly: a function waiting for the entry is not kept alive by the wait - nor are the
+                // objects its closure holds, which the program may expect gone as soon as it drops them)
+                PyRef ref = PyRef::steal(PyWeakref_NewRef(func, nullptr));
+                if (!ref) {
+                    PyErr_Clear();
+                }
+                else {
+                    queued = hookless_queue_func_wref(state, code_state, ref.get());
+                }
+            }
+            if (queued && __builtin_expect(_Py_atomic_load_int_relaxed(&sync_mode) != 0, 0)) {
+                if (sync_eval_event_pending()) {
+                    _Py_atomic_store_int_release(&state->sync_pending, 1);
+                }
+                else {
+                    PyObject *sync_cb = nullptr;
+                    {
+                        RuntimeLockGuard guard;
+                        if (state->installed && state->sync_callback != nullptr) {
+                            sync_cb = Py_NewRef(state->sync_callback);
+                        }
                     }
-                    else {
-                        PyObject *sync_cb = nullptr;
-                        {
-                            RuntimeLockGuard guard;
-                            if (state->installed && state->sync_callback != nullptr) {
-                                sync_cb = Py_NewRef(state->sync_callback);
-                            }
-                        }
-                        if (sync_cb != nullptr && !invoke_sync_callback(sync_cb)) {
-                            return nullptr;
-                        }
+                    if (sync_cb != nullptr && !invoke_sync_callback(sync_cb)) {
+                        return nullptr;
                     }
                 }
             }
         }
     }
-    else if (status != CODE_COUNTING && status != CODE_QUEUED && state->monitoring_disable != nullptr) {
+    else if (status != CODE_COUNTING && status != CODE_QUEUED && !tls_self && state->monitoring_disable != nullptr) {
         return Py_NewRef(state->monitoring_disable);
     }
     Py_RETURN_NONE;
@@ -793,38 +910,81 @@ py_swap_vectorcalls(PyObject *module, PyObject *Py_UNUSED(args))
     if (!fresh) {
         return nullptr;
     }
+    void *fresh_self = alloc_self_swap_pending();
+    if (fresh_self == nullptr) {
+        return nullptr;
+    }
     PyRef taken;
+    SelfSwapVec *taken_self = nullptr;
     {
         PyMutexGuard guard(&state->swap_mutex);
         taken = PyRef::steal(state->swap_pending);
         state->swap_pending = taken ? fresh.release() : nullptr;
+        taken_self = static_cast<SelfSwapVec *>(state->self_swap_pending);
+        if (taken_self != nullptr) {
+            state->self_swap_pending = fresh_self;
+            fresh_self = nullptr;
+        }
     }
-    if (!taken) {
+    free_self_swap_pending(fresh_self);
+    if (!taken && (taken_self == nullptr || taken_self->empty())) {
+        free_self_swap_pending(taken_self);
         return PyLong_FromLong(0);
     }
-    PyRef refs = PyRef::steal(PySequence_List(taken.get()));
-    taken.reset();
-    if (!refs) {
-        return nullptr;
-    }
+
+    auto reset_self_flags = [state, taken_self]() {
+        if (taken_self == nullptr || taken_self->empty()) {
+            return;
+        }
+        RuntimeLockGuard guard;
+        for (PyObject *fn_obj : *taken_self) {
+            if (fn_obj != nullptr && PyFunction_Check(fn_obj)) {
+                PyObject *co = reinterpret_cast<PyFunctionObject *>(fn_obj)->func_code;
+                if (co != nullptr && PyCode_Check(co)) {
+                    CodeState *cs = find_code_state(state, reinterpret_cast<PyCodeObject *>(co));
+                    if (cs != nullptr) {
+                        _Py_atomic_store_uint8_release(&cs->hookless_self_queued, 0);
+                    }
+                }
+            }
+        }
+    };
+
     // the functions still alive, held for the length of the batch
     PyRef funcs = PyRef::steal(PyList_New(0));
     if (!funcs) {
+        reset_self_flags();
+        free_self_swap_pending(taken_self);
         return nullptr;
     }
-    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(refs.get()); i++) {
-        PyObject *func = nullptr;
-        if (PyWeakref_GetRef(PyList_GET_ITEM(refs.get(), i), &func) == 1) {
-            if (PyFunction_Check(func) && PyList_Append(funcs.get(), func) < 0) {
+    if (taken) {
+        PyRef refs = PyRef::steal(PySequence_List(taken.get()));
+        taken.reset();
+        if (!refs) {
+            reset_self_flags();
+            free_self_swap_pending(taken_self);
+            return nullptr;
+        }
+        for (Py_ssize_t i = 0; i < PyList_GET_SIZE(refs.get()); i++) {
+            PyObject *func = nullptr;
+            if (PyWeakref_GetRef(PyList_GET_ITEM(refs.get(), i), &func) == 1) {
+                if (PyFunction_Check(func) && PyList_Append(funcs.get(), func) < 0) {
+                    PyErr_Clear();
+                }
+                Py_DECREF(func);
+            }
+            else {
                 PyErr_Clear();
             }
-            Py_DECREF(func);
-        }
-        else {
-            PyErr_Clear();
         }
     }
-    refs.reset();
+    if (taken_self != nullptr) {
+        for (PyObject *func : *taken_self) {
+            if (func != nullptr && PyFunction_Check(func) && PyList_Append(funcs.get(), func) < 0) {
+                PyErr_Clear();
+            }
+        }
+    }
 
     long swapped = 0;
     Py_ssize_t n = PyList_GET_SIZE(funcs.get());
@@ -844,6 +1004,8 @@ py_swap_vectorcalls(PyObject *module, PyObject *Py_UNUSED(args))
         }
         _PyEval_StartTheWorld(interp);
     }
+    reset_self_flags();
+    free_self_swap_pending(taken_self);
     return PyLong_FromLong(swapped);
 }
 RT_METHOD(
@@ -863,6 +1025,10 @@ py_pending_swaps(PyObject *module, PyObject *Py_UNUSED(args))
     }
     PyMutexGuard guard(&state->swap_mutex);
     Py_ssize_t n = state->swap_pending != nullptr ? PySet_GET_SIZE(state->swap_pending) : 0;
+    auto *self_vec = static_cast<SelfSwapVec *>(state->self_swap_pending);
+    if (self_vec != nullptr) {
+        n += static_cast<Py_ssize_t>(self_vec->size());
+    }
     return PyLong_FromSsize_t(n);
 }
 RT_METHOD(

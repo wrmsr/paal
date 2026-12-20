@@ -503,7 +503,7 @@ class BuiltinRules:
         if not state_addr:
             return False
 
-        own = _rt.entry_mode() == 'vectorcall'
+        own = _rt.entry_mode() == 'vectorcall' or _rt.has_vectorcall_entry(fn)
         fver = _rt.code_version(code)
         if not own and not fver:
             return False

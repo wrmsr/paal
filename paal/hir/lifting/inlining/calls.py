@@ -448,7 +448,7 @@ def _emit_bound_guards(
         defaults=func_defaults,
         kwdefaults=func_kwdefaults,
         state=guard_state,
-        own=_rt.entry_mode() == 'vectorcall',
+        own=_rt.entry_mode() == 'vectorcall' or _rt.has_vectorcall_entry(func),
     ))
     lf.pin(func)
     lf.pin(code)

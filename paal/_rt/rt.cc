@@ -177,12 +177,28 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
         return nullptr;
     }
 
+    void *self_pending = nullptr;
+    if (hookless) {
+        self_pending = alloc_self_swap_pending();
+        if (self_pending == nullptr) {
+            free_self_prefixes(parsed_self_prefixes);
+            return nullptr;
+        }
+    }
+
     state->previous_eval_frame = current;
     Py_XSETREF(state->monitoring_disable, hookless ? Py_XNewRef(monitoring_disable) : nullptr);
+    PyObject *old_swap_pending = nullptr;
+    void *old_self_swap_pending = nullptr;
     {
         PyMutexGuard guard(&state->swap_mutex);
-        Py_XSETREF(state->swap_pending, pending.release());
+        old_swap_pending = state->swap_pending;
+        state->swap_pending = pending.release();
+        old_self_swap_pending = state->self_swap_pending;
+        state->self_swap_pending = self_pending;
     }
+    Py_XDECREF(old_swap_pending);
+    free_self_swap_pending(old_self_swap_pending);
     _Py_atomic_store_uintptr_release(&clean_ivers, UINTPTR_MAX);
     _Py_atomic_store_uintptr_release(&monitored_ivers, UINTPTR_MAX);
     _Py_atomic_store_uint64_relaxed(&own_monitors, hookless ? OWN_MONITORS : 0);
@@ -287,10 +303,17 @@ py_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
     else {
         // (the functions given the entry keep it: with no session installed it runs them in the interpreter)
         _Py_atomic_store_uint64_relaxed(&own_monitors, 0);
+        PyObject *old_swap_pending = nullptr;
+        void *old_self_swap_pending = nullptr;
         {
             PyMutexGuard guard(&state->swap_mutex);
-            Py_CLEAR(state->swap_pending);
+            old_swap_pending = state->swap_pending;
+            state->swap_pending = nullptr;
+            old_self_swap_pending = state->self_swap_pending;
+            state->self_swap_pending = nullptr;
         }
+        Py_XDECREF(old_swap_pending);
+        free_self_swap_pending(old_self_swap_pending);
         Py_CLEAR(state->monitoring_disable);
         _Py_atomic_store_int_relaxed(&state->hookless, 0);
     }
@@ -402,7 +425,8 @@ py_has_vectorcall_entry(PyObject *Py_UNUSED(module), PyObject *func)
         PyErr_SetString(PyExc_TypeError, "expected a function");
         return nullptr;
     }
-    return PyBool_FromLong(reinterpret_cast<PyFunctionObject *>(func)->vectorcall == vectorcall_entry);
+    void *vc = _Py_atomic_load_ptr_relaxed(&reinterpret_cast<PyFunctionObject *>(func)->vectorcall);
+    return PyBool_FromLong(vc == reinterpret_cast<void *>(vectorcall_entry));
 }
 RT_METHOD(
     has_vectorcall_entry,
@@ -1908,6 +1932,8 @@ rt_exec(PyObject *module)
     state->code_memory_type = nullptr;
     state->raw_words_type = nullptr;
     state->profile_store_type = nullptr;
+    state->swap_pending = nullptr;
+    state->self_swap_pending = nullptr;
     state->next_active = nullptr;
 
     reclaim_init();
@@ -1979,6 +2005,9 @@ rt_traverse(PyObject *module, visitproc visit, void *arg)
     Py_VISIT(state->profile_store_type);
     Py_VISIT(state->monitoring_disable);
     Py_VISIT(state->swap_pending);
+    if (traverse_self_swap_pending(state->self_swap_pending, visit, arg) < 0) {
+        return -1;
+    }
     Py_VISIT(state->sync_callback);
 
     return 0;
@@ -2013,7 +2042,17 @@ rt_clear(PyObject *module)
     Py_CLEAR(state->raw_words_type);
     Py_CLEAR(state->profile_store_type);
     Py_CLEAR(state->monitoring_disable);
-    Py_CLEAR(state->swap_pending);
+    PyObject *old_swap_pending = nullptr;
+    void *old_self_swap_pending = nullptr;
+    {
+        PyMutexGuard guard(&state->swap_mutex);
+        old_swap_pending = state->swap_pending;
+        state->swap_pending = nullptr;
+        old_self_swap_pending = state->self_swap_pending;
+        state->self_swap_pending = nullptr;
+    }
+    Py_XDECREF(old_swap_pending);
+    free_self_swap_pending(old_self_swap_pending);
 
     return 0;
 }

@@ -91,7 +91,7 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
         '--self-accel',
         action='store_true',
         default=None,
-        help='enable live self-acceleration of the compiler (only supported with --hir, not --hookless)',
+        help='enable live self-acceleration of the compiler (only supported with --hir)',
     )
     parser.add_argument(
         '--debug-sync',
@@ -197,8 +197,6 @@ def _validate_config(cfg: InstallConfig, parser: argparse.ArgumentParser) -> Non
         parser.error('--direct-entries is only supported with --hir')
     if cfg.self_accel and engine != 'hir':
         parser.error('--self-accel is only supported with --hir')
-    if cfg.self_accel and cfg.hookless:
-        parser.error('--self-accel is not supported with --hookless')
     if cfg.reclaim is not None:
         if (
                 cfg.reclaim.enabled is False and
