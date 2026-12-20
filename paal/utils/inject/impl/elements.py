@@ -24,10 +24,13 @@ from ..privates import Private
 from .multis import make_multi_provider_impl
 from .providers import ProviderImpl
 from .providers import make_provider_impl
+lazy from . import plans as _plans
 lazy from . import privates as _privates
 
 
 ElementT = ta.TypeVar('ElementT', bound=Element)
+
+_MISSING: ta.Final = object()
 
 
 ##
@@ -66,6 +69,7 @@ class ElementCollection(CollectedElements):
         self._element_multimap: ta.Mapping[Key | None, tuple[Element, ...]] | None = None
         self._binding_impl_map: ta.Mapping[Key, BindingImpl] | None = None
         self._sorted_eager_keys: tuple[Key, ...] | None = None
+        self._provision_plans: dict[Key, _plans.ProvisionPlan | None] = {}
 
     @property
     def elements(self) -> Elements:
@@ -220,6 +224,26 @@ class ElementCollection(CollectedElements):
             res = tuple(ordered)
             self._sorted_eager_keys = res
             return res
+
+    def provision_plan(self, key: Key) -> _plans.ProvisionPlan | None:
+        """
+        Returns the compiled provision plan for a locally-bound key, or None if the key compiles to a degenerate hole
+        (multis, privates, custom providers) where direct interpretation is used instead. Raises UnboundKeyError for
+        unbound keys without caching failures. Thread-safe and shared across every injector over this collection.
+        """
+
+        check.isinstance(key, Key)
+        if (cached := self._provision_plans.get(key, _MISSING)) is not _MISSING:
+            return ta.cast('_plans.ProvisionPlan | None', cached)
+
+        if key not in self.binding_impl_map():
+            raise UnboundKeyError(key, chain=KeyChain().add(key))
+
+        compiled = _plans.ProvisionPlanCompiler(self).compile(key)
+        res = None if compiled.is_degenerate else compiled
+
+        with self._lock:
+            return self._provision_plans.setdefault(key, res)
 
 
 ##

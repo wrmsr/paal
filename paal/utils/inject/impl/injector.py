@@ -243,11 +243,13 @@ class InjectorImpl(Injector):
             p: InjectorImpl | None = None,
             *,
             weak_parent: bool = False,
+            no_plans: bool | None = None,
     ) -> None:
         super().__init__()
 
         self._ec = check.isinstance(ec, ElementCollection)
         p = check.isinstance(p, (InjectorImpl, None))
+        self._no_plans: bool = p._no_plans if (no_plans is None and p is not None) else bool(no_plans)  # noqa: SLF001
 
         self._p: InjectorImpl | None
         self._p_ref: weakref.ref[InjectorImpl] | None
@@ -347,6 +349,7 @@ class InjectorImpl(Injector):
             cr = _Request(owner)
             tok = _CURRENT_REQUEST_STACK.set(_RequestFrame(weakref.ref(self), cr, head))
 
+        trace_key = True
         try:
             if (rv := cr.handle_key(key)).present:
                 return rv.must()
@@ -356,6 +359,16 @@ class InjectorImpl(Injector):
 
             bi = self._bim.get(key)
             if bi is not None:
+                if not self._no_plans:
+                    # Compiled plans and compile-time failures record their own keys on error, including this root.
+                    trace_key = False
+                    if (plan := self._ec.provision_plan(key)) is not None:
+                        v = plan._run(self, cr, tok is None)  # noqa: SLF001
+                        if (mv := cr._provisions.get(key)) is not None:  # noqa: SLF001
+                            return mv
+                        return cr.handle_provision(key, just(v))
+                    trace_key = True
+
                 if bi.singleton:
                     v = self._singletons.get_or_provide(key, lambda: bi.provider.provide(self))
                 else:
@@ -370,7 +383,8 @@ class InjectorImpl(Injector):
             return cr.handle_provision(key, nothing())
 
         except (CyclicDependencyError, UnboundKeyError) as e:
-            e.chain = KeyChain.prepend(e.chain, key, injector=self)
+            if trace_key:
+                e.chain = KeyChain.prepend(e.chain, key, injector=self)
             raise
 
         finally:
@@ -427,11 +441,13 @@ def create_injector_impl(
         p: Injector | None = None,
         *,
         weak_parent: bool = False,
+        no_plans: bool | None = None,
 ) -> Injector:
     i = InjectorImpl(
         ce,
         check.isinstance(p, (InjectorImpl, None)),
         weak_parent=weak_parent,
+        no_plans=no_plans,
     )
     i._init()  # noqa: SLF001
     return i

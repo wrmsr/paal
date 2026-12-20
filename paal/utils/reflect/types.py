@@ -17,7 +17,9 @@ lazy from . import typeops as _typeops
 
 
 if ta.TYPE_CHECKING:
+    from .keys import StandardTypeKeyPolicy
     from .keys import TypeKey
+    from .keys import TypeKeyPolicy
     from .mro import Mro
     from .visitors import TypeVisitor
 
@@ -69,6 +71,12 @@ class Type(Abstract):
     """Nominal reflection type hierarchy."""
 
     _type_key: ta.Any = dc.field(default=_UNSET_KEY, init=False, repr=False, compare=False)
+    _type_key_cache: dict[StandardTypeKeyPolicy, TypeKey | None] | None = dc.field(
+        default=None,
+        init=False,
+        repr=False,
+        compare=False,
+    )
 
     def __str__(self) -> str:
         return _strconv.type_str(self)
@@ -104,18 +112,42 @@ class Type(Abstract):
 
     #
 
-    def type_key_or_none(self) -> TypeKey | None:
-        cached = self._type_key
-        if cached is not _UNSET_KEY:
-            return cached
-        tk = _keys.type_key_or_none(self)
-        object.__setattr__(self, '_type_key', tk)
-        return tk
+    def type_key_or_none(
+            self,
+            policy: TypeKeyPolicy | StandardTypeKeyPolicy | None = None,
+    ) -> TypeKey | None:
+        if policy is None or policy == 'default':
+            cached = self._type_key
+            if cached is not _UNSET_KEY:
+                return cached
+            tk = _keys.type_key_or_none(self)
+            object.__setattr__(self, '_type_key', tk)
+            return tk
 
-    def type_key(self) -> TypeKey:
-        key = self.type_key_or_none()
+        if isinstance(policy, str):
+            cache = self._type_key_cache
+            if cache is not None:
+                try:
+                    return cache[policy]
+                except KeyError:
+                    pass
+            tk = _keys.type_key_or_none(self, policy)
+            if cache is None:
+                cache = {policy: tk}
+                object.__setattr__(self, '_type_key_cache', cache)
+            else:
+                cache[policy] = tk
+            return tk
+
+        return _keys.type_key_or_none(self, policy)
+
+    def type_key(
+            self,
+            policy: TypeKeyPolicy | StandardTypeKeyPolicy | None = None,
+    ) -> TypeKey:
+        key = self.type_key_or_none(policy)
         if key is None:
-            raise ReflectionTypeError(f'Type key is not available for type: {self!r}')
+            raise _keys.make_type_key_not_implemented_exception(self, policy)
         return key
 
 

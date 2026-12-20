@@ -161,11 +161,18 @@ def test_tuples_unions_optionals_literals_callables_annotated() -> None:
     assert rfl.to_runtime_annotation(c_cat) == cabc.Callable[ta.Concatenate[str, P], int]
 
     # Annotated, ClassVar, Final, type[T]
+    ann_hashable = m.reflect_type(ta.Annotated[int, 'meta'])
+    assert isinstance(ann_hashable, rfl.AnnotatedType)
+    assert ann_hashable.metadata == ('meta',)
+    assert rfl.is_same_type(rfl.get_proper_type(ann_hashable), m.reflect_type(int))
+    assert ann_hashable.type_key() == ann_hashable.type_key()
+
     ann = m.reflect_type(ta.Annotated[int, 'meta', {'unhashable': 1}])
     assert isinstance(ann, rfl.AnnotatedType)
     assert ann.metadata == ('meta', {'unhashable': 1})
     assert rfl.is_same_type(rfl.get_proper_type(ann), m.reflect_type(int))
-    assert ann.type_key() == ann.type_key()
+    assert ann.type_key_or_none() is None
+    assert ann.type_key('structural') == m.reflect_type(int).type_key('structural')
 
     assert rfl.is_same_type(m.reflect_type(ta.ClassVar[int]), m.reflect_type(int))
     assert rfl.is_same_type(m.reflect_type(ta.Final[str]), m.reflect_type(str))

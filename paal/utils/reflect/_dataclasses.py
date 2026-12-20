@@ -29,6 +29,149 @@ IMPLEMENTATION_KEY = '3c353bb132fd208b512f651cc4977cd6e4e460dc00e4caf6dc1da471b9
 
 
 @_register(
+    installer_sha1='e7398132f4e522a3a84482787b42d88b6763560e',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, True, True, False, False, False, None, False, False, False,"
+            " False, False), ((('alpha', True, True, None, True, True, None, False, None), 'instance', 'value', False),"
+            " (('structural', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('exclude"
+            "_annotated_metadata', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('di"
+            "scard_alias_identity', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('d"
+            "iscard_newtype_identity', True, True, None, True, True, None, False, None), 'instance', 'value', False), ("
+            "('discard_forward_ref_identity', True, True, None, True, True, None, False, None), 'instance', 'value', Fa"
+            "lse)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (N"
+            "one,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.utils.reflect.keys', 'TypeKeyPolicy'),
+    ),
+)
+def _process_dataclass__e7398132f4e522a3a84482787b42d88b6763560e():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__alpha__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__discard_alias_identity__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__discard_forward_ref_identity__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__discard_newtype_identity__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__exclude_annotated_metadata__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__structural__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.alpha == other.alpha and
+                    self.structural == other.structural and
+                    self.exclude_annotated_metadata == other.exclude_annotated_metadata and
+                    self.discard_alias_identity == other.discard_alias_identity and
+                    self.discard_newtype_identity == other.discard_newtype_identity and
+                    self.discard_forward_ref_identity == other.discard_forward_ref_identity
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('alpha', 'structural', 'exclude_annotated_metadata', 'discard_alias_identity', 'discard_newtype_identity', 'discard_forward_ref_identity'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.alpha,
+                self.structural,
+                self.exclude_annotated_metadata,
+                self.discard_alias_identity,
+                self.discard_newtype_identity,
+                self.discard_forward_ref_identity,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            *,
+            alpha=__dc_gen__init__default__alpha__,
+            structural=__dc_gen__init__default__structural__,
+            exclude_annotated_metadata=__dc_gen__init__default__exclude_annotated_metadata__,
+            discard_alias_identity=__dc_gen__init__default__discard_alias_identity__,
+            discard_newtype_identity=__dc_gen__init__default__discard_newtype_identity__,
+            discard_forward_ref_identity=__dc_gen__init__default__discard_forward_ref_identity__,
+        ):
+            __dc_gen__object_setattr__(self, 'alpha', alpha)
+            __dc_gen__object_setattr__(self, 'structural', structural)
+            __dc_gen__object_setattr__(self, 'exclude_annotated_metadata', exclude_annotated_metadata)
+            __dc_gen__object_setattr__(self, 'discard_alias_identity', discard_alias_identity)
+            __dc_gen__object_setattr__(self, 'discard_newtype_identity', discard_newtype_identity)
+            __dc_gen__object_setattr__(self, 'discard_forward_ref_identity', discard_forward_ref_identity)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'alpha',
+                'structural',
+                'exclude_annotated_metadata',
+                'discard_alias_identity',
+                'discard_newtype_identity',
+                'discard_forward_ref_identity',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"alpha={self.alpha!r}, "
+                f"structural={self.structural!r}, "
+                f"exclude_annotated_metadata={self.exclude_annotated_metadata!r}, "
+                f"discard_alias_identity={self.discard_alias_identity!r}, "
+                f"discard_newtype_identity={self.discard_newtype_identity!r}, "
+                f"discard_forward_ref_identity={self.discard_forward_ref_identity!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
     installer_sha1='2b90501a7cba2c177506943cb256d26603e3e65c',
     spec_keys=(
         (
@@ -419,21 +562,22 @@ def _process_dataclass__01d266e7edfd9b0ec856e594ac74bce7bb84f815():
 
 
 @_register(
-    installer_sha1='8d0c1c7039eb935c146ec8b82ac78505eed24a5e',
+    installer_sha1='d65cd05144a1af8bc0ea0c10283dab3f226911dc',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
             "se, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'valu"
-            "e', False), (('item', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'metadata', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((F"
-            "alse,), (), ('none',), (False, True), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'value'"
+            ", False), (('item', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('m"
+            "etadata', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((Fal"
+            "se,), (), ('none',), (False, True), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.utils.reflect.types', 'AnnotatedType'),
     ),
 )
-def _process_dataclass__8d0c1c7039eb935c146ec8b82ac78505eed24a5e():
+def _process_dataclass__d65cd05144a1af8bc0ea0c10283dab3f226911dc():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -441,11 +585,12 @@ def _process_dataclass__8d0c1c7039eb935c146ec8b82ac78505eed24a5e():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default___type_key_cache__ = __dc_gen__spec__.fields[1].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'item', 'metadata'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', '_type_key_cache', 'item', 'metadata'))
 
         def __setattr__(
             self,
@@ -474,6 +619,7 @@ def _process_dataclass__8d0c1c7039eb935c146ec8b82ac78505eed24a5e():
             metadata,
         ):
             __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, '_type_key_cache', __dc_gen__init__default___type_key_cache__)
             __dc_gen__object_setattr__(self, 'item', item)
             __dc_gen__object_setattr__(self, 'metadata', metadata)
             self.__post_init__()
@@ -495,13 +641,14 @@ def _process_dataclass__8d0c1c7039eb935c146ec8b82ac78505eed24a5e():
 
 
 @_register(
-    installer_sha1='0400c532d1a4ef61c15be8934088e96f06955ea5',
+    installer_sha1='07a54ab2dc1b9827409b54406fd83bceb7a7f033',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
             "se, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'valu"
-            "e', False),), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (Fal"
-            "se,), (None,)))"
+            "e', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'value'"
+            ", False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,"
+            "), (None,)))"
         ),
     ),
     cls_names=(
@@ -510,7 +657,7 @@ def _process_dataclass__8d0c1c7039eb935c146ec8b82ac78505eed24a5e():
         ('paal.utils.reflect.types', 'UninhabitedType'),
     ),
 )
-def _process_dataclass__0400c532d1a4ef61c15be8934088e96f06955ea5():
+def _process_dataclass__07a54ab2dc1b9827409b54406fd83bceb7a7f033():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -518,11 +665,12 @@ def _process_dataclass__0400c532d1a4ef61c15be8934088e96f06955ea5():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default___type_key_cache__ = __dc_gen__spec__.fields[1].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __dc_gen__frozen_field_names__ = frozenset(('_type_key',))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', '_type_key_cache'))
 
         def __setattr__(
             self,
@@ -547,6 +695,7 @@ def _process_dataclass__0400c532d1a4ef61c15be8934088e96f06955ea5():
 
         def __init__(self):
             __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, '_type_key_cache', __dc_gen__init__default___type_key_cache__)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -562,26 +711,27 @@ def _process_dataclass__0400c532d1a4ef61c15be8934088e96f06955ea5():
 
 
 @_register(
-    installer_sha1='f23a77181b4cfba3c918bab07d87c8aa013d3f91',
+    installer_sha1='ce12eb16ad4bf5f920ae98f4eecd844b9de1b325',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
             "se, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'valu"
-            "e', False), (('arg_types', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
-            "), (('arg_kinds', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('arg"
-            "_names', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('ret_type', T"
-            "rue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('fallback', True, True,"
-            " None, True, False, None, False, None), 'instance', 'missing', False), (('variables', True, True, None, Tr"
-            "ue, True, None, False, None), 'instance', 'value', False), (('is_ellipsis_args', True, True, None, True, T"
-            "rue, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, True), (("
-            "), (), False, False), (), (False,), (False,), (None,)))"
+            "e', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'value'"
+            ", False), (('arg_types', True, True, None, True, False, None, False, None), 'instance', 'missing', False),"
+            " (('arg_kinds', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('arg_n"
+            "ames', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('ret_type', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('fallback', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'missing', False), (('variables', True, True, None, True"
+            ", True, None, False, None), 'instance', 'value', False), (('is_ellipsis_args', True, True, None, True, Tru"
+            "e, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, True), ((),"
+            " (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.utils.reflect.types', 'CallableType'),
     ),
 )
-def _process_dataclass__f23a77181b4cfba3c918bab07d87c8aa013d3f91():
+def _process_dataclass__ce12eb16ad4bf5f920ae98f4eecd844b9de1b325():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -589,13 +739,14 @@ def _process_dataclass__f23a77181b4cfba3c918bab07d87c8aa013d3f91():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__is_ellipsis_args__ = __dc_gen__spec__.fields[7].default
-        __dc_gen__init__default__variables__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default___type_key_cache__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__is_ellipsis_args__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__variables__ = __dc_gen__spec__.fields[7].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'arg_types', 'arg_kinds', 'arg_names', 'ret_type', 'fallback', 'variables', 'is_ellipsis_args'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', '_type_key_cache', 'arg_types', 'arg_kinds', 'arg_names', 'ret_type', 'fallback', 'variables', 'is_ellipsis_args'))
 
         def __setattr__(
             self,
@@ -630,6 +781,7 @@ def _process_dataclass__f23a77181b4cfba3c918bab07d87c8aa013d3f91():
             is_ellipsis_args=__dc_gen__init__default__is_ellipsis_args__,
         ):
             __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, '_type_key_cache', __dc_gen__init__default___type_key_cache__)
             __dc_gen__object_setattr__(self, 'arg_types', arg_types)
             __dc_gen__object_setattr__(self, 'arg_kinds', arg_kinds)
             __dc_gen__object_setattr__(self, 'arg_names', arg_names)
@@ -661,36 +813,38 @@ def _process_dataclass__f23a77181b4cfba3c918bab07d87c8aa013d3f91():
 
 
 @_register(
-    installer_sha1='5d01964ecd7d6efb7bfd6ed903eb8532f3e08a57',
+    installer_sha1='6ecbcff1883407db9d934f96d4c96f8a282f2920',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
             "se, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'valu"
-            "e', False), (('type', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'args', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('_mro', False, F"
-            "alse, None, False, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none'"
-            ",), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'value'"
+            ", False), (('type', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('a"
+            "rgs', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('_mro', False, Fal"
+            "se, None, False, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',)"
+            ", (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.utils.reflect.types', 'Instance'),
     ),
 )
-def _process_dataclass__5d01964ecd7d6efb7bfd6ed903eb8532f3e08a57():
+def _process_dataclass__6ecbcff1883407db9d934f96d4c96f8a282f2920():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default___mro__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default___mro__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__args__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default___type_key_cache__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__args__ = __dc_gen__spec__.fields[3].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'type', 'args', '_mro'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', '_type_key_cache', 'type', 'args', '_mro'))
 
         def __setattr__(
             self,
@@ -719,6 +873,7 @@ def _process_dataclass__5d01964ecd7d6efb7bfd6ed903eb8532f3e08a57():
             args=__dc_gen__init__default__args__,
         ):
             __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, '_type_key_cache', __dc_gen__init__default___type_key_cache__)
             __dc_gen__object_setattr__(self, 'type', type)
             __dc_gen__object_setattr__(self, 'args', args)
             __dc_gen__object_setattr__(self, '_mro', __dc_gen__init__default___mro__)
@@ -740,21 +895,22 @@ def _process_dataclass__5d01964ecd7d6efb7bfd6ed903eb8532f3e08a57():
 
 
 @_register(
-    installer_sha1='7fb95fdb304405c84041899cedd0e2ebf76e868f',
+    installer_sha1='305039703b96dda117121a4d507ad5a0a78cd28c',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
             "se, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'valu"
-            "e', False), (('value', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
-            "('fallback', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), (("
-            "False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'value'"
+            ", False), (('value', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
+            "fallback', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), False), ((Fa"
+            "lse,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.utils.reflect.types', 'LiteralType'),
     ),
 )
-def _process_dataclass__7fb95fdb304405c84041899cedd0e2ebf76e868f():
+def _process_dataclass__305039703b96dda117121a4d507ad5a0a78cd28c():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -762,11 +918,12 @@ def _process_dataclass__7fb95fdb304405c84041899cedd0e2ebf76e868f():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default___type_key_cache__ = __dc_gen__spec__.fields[1].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'value', 'fallback'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', '_type_key_cache', 'value', 'fallback'))
 
         def __setattr__(
             self,
@@ -795,6 +952,7 @@ def _process_dataclass__7fb95fdb304405c84041899cedd0e2ebf76e868f():
             fallback,
         ):
             __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, '_type_key_cache', __dc_gen__init__default___type_key_cache__)
             __dc_gen__object_setattr__(self, 'value', value)
             __dc_gen__object_setattr__(self, 'fallback', fallback)
 
@@ -815,25 +973,26 @@ def _process_dataclass__7fb95fdb304405c84041899cedd0e2ebf76e868f():
 
 
 @_register(
-    installer_sha1='32ef5b96002e74a860f0b211de23771e36905107',
+    installer_sha1='6a1b11b8be77faee960765b2adf8c33950e28598',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
             "se, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'valu"
-            "e', False), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'fullname', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('id', True"
-            ", True, None, True, False, None, False, None), 'instance', 'missing', False), (('upper_bound', True, True,"
-            " None, True, False, None, False, None), 'instance', 'missing', False), (('default', True, True, None, True"
-            ", False, None, False, None), 'instance', 'missing', False), (('runtime_object', True, True, None, True, Tr"
-            "ue, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), (("
-            "), (), False, False), (), (False,), (False,), (None,)))"
+            "e', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'value'"
+            ", False), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('f"
+            "ullname', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('id', True, "
+            "True, None, True, False, None, False, None), 'instance', 'missing', False), (('upper_bound', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'missing', False), (('default', True, True, None, True, "
+            "False, None, False, None), 'instance', 'missing', False), (('runtime_object', True, True, None, True, True"
+            ", None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((),"
+            " (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.utils.reflect.types', 'ParamSpecType'),
     ),
 )
-def _process_dataclass__32ef5b96002e74a860f0b211de23771e36905107():
+def _process_dataclass__6a1b11b8be77faee960765b2adf8c33950e28598():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -841,12 +1000,13 @@ def _process_dataclass__32ef5b96002e74a860f0b211de23771e36905107():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__runtime_object__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default___type_key_cache__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__runtime_object__ = __dc_gen__spec__.fields[7].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'name', 'fullname', 'id', 'upper_bound', 'default', 'runtime_object'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', '_type_key_cache', 'name', 'fullname', 'id', 'upper_bound', 'default', 'runtime_object'))
 
         def __setattr__(
             self,
@@ -880,6 +1040,7 @@ def _process_dataclass__32ef5b96002e74a860f0b211de23771e36905107():
             runtime_object=__dc_gen__init__default__runtime_object__,
         ):
             __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, '_type_key_cache', __dc_gen__init__default___type_key_cache__)
             __dc_gen__object_setattr__(self, 'name', name)
             __dc_gen__object_setattr__(self, 'fullname', fullname)
             __dc_gen__object_setattr__(self, 'id', id)
@@ -908,19 +1069,21 @@ def _process_dataclass__32ef5b96002e74a860f0b211de23771e36905107():
 
 
 @_register(
-    installer_sha1='b0c0c14508811e2cda8504ec98f6c2f3735c582f',
+    installer_sha1='a22b53767bb3ecb6001a1fee2f8c19e947c2484a',
     spec_keys=(
         (
             "(((False, False, False, False, False, True, False, False, True, False, False, False, None, False, False, F"
             "alse, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'va"
-            "lue', False),), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (F"
-            "alse,), (None,)))"
+            "lue', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'valu"
+            "e', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (Fals"
+            "e,), (None,)))"
         ),
         (
             "(((False, False, False, False, False, True, False, False, True, False, False, False, None, False, False, F"
             "alse, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'va"
-            "lue', False),), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (T"
-            "rue,), (None,)))"
+            "lue', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'valu"
+            "e', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (True"
+            ",), (None,)))"
         ),
     ),
     cls_names=(
@@ -928,7 +1091,7 @@ def _process_dataclass__32ef5b96002e74a860f0b211de23771e36905107():
         ('paal.utils.reflect.types', 'Type'),
     ),
 )
-def _process_dataclass__b0c0c14508811e2cda8504ec98f6c2f3735c582f():
+def _process_dataclass__a22b53767bb3ecb6001a1fee2f8c19e947c2484a():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -938,7 +1101,7 @@ def _process_dataclass__b0c0c14508811e2cda8504ec98f6c2f3735c582f():
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __dc_gen__frozen_field_names__ = frozenset(('_type_key',))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', '_type_key_cache'))
 
         def __setattr__(
             self,
@@ -965,21 +1128,22 @@ def _process_dataclass__b0c0c14508811e2cda8504ec98f6c2f3735c582f():
 
 
 @_register(
-    installer_sha1='47e04ad33a3e17143fe24dd81048f7a7524407ad',
+    installer_sha1='07a4a1c33426effee833a8c7d961ff388cecc0f8',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
             "se, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'valu"
-            "e', False), (('items', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
-            "('partial_fallback', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), Fa"
-            "lse), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'value'"
+            ", False), (('items', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
+            "partial_fallback', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), Fals"
+            "e), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.utils.reflect.types', 'TupleType'),
     ),
 )
-def _process_dataclass__47e04ad33a3e17143fe24dd81048f7a7524407ad():
+def _process_dataclass__07a4a1c33426effee833a8c7d961ff388cecc0f8():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -987,11 +1151,12 @@ def _process_dataclass__47e04ad33a3e17143fe24dd81048f7a7524407ad():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default___type_key_cache__ = __dc_gen__spec__.fields[1].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'items', 'partial_fallback'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', '_type_key_cache', 'items', 'partial_fallback'))
 
         def __setattr__(
             self,
@@ -1020,6 +1185,7 @@ def _process_dataclass__47e04ad33a3e17143fe24dd81048f7a7524407ad():
             partial_fallback,
         ):
             __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, '_type_key_cache', __dc_gen__init__default___type_key_cache__)
             __dc_gen__object_setattr__(self, 'items', items)
             __dc_gen__object_setattr__(self, 'partial_fallback', partial_fallback)
 
@@ -1040,21 +1206,22 @@ def _process_dataclass__47e04ad33a3e17143fe24dd81048f7a7524407ad():
 
 
 @_register(
-    installer_sha1='c7a1347659e6c6c9b1c747f7fbc71f6e21d8e541',
+    installer_sha1='bdec47881ec493f661f4064287c2528b3e9230e3',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
             "se, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'valu"
-            "e', False), (('alias', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
-            "('args', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,"
-            "), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'value'"
+            ", False), (('alias', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
+            "args', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,),"
+            " (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.utils.reflect.types', 'TypeAliasType'),
     ),
 )
-def _process_dataclass__c7a1347659e6c6c9b1c747f7fbc71f6e21d8e541():
+def _process_dataclass__bdec47881ec493f661f4064287c2528b3e9230e3():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1062,12 +1229,13 @@ def _process_dataclass__c7a1347659e6c6c9b1c747f7fbc71f6e21d8e541():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__args__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default___type_key_cache__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__args__ = __dc_gen__spec__.fields[3].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'alias', 'args'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', '_type_key_cache', 'alias', 'args'))
 
         def __setattr__(
             self,
@@ -1096,6 +1264,7 @@ def _process_dataclass__c7a1347659e6c6c9b1c747f7fbc71f6e21d8e541():
             args=__dc_gen__init__default__args__,
         ):
             __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, '_type_key_cache', __dc_gen__init__default___type_key_cache__)
             __dc_gen__object_setattr__(self, 'alias', alias)
             __dc_gen__object_setattr__(self, 'args', args)
 
@@ -1116,20 +1285,21 @@ def _process_dataclass__c7a1347659e6c6c9b1c747f7fbc71f6e21d8e541():
 
 
 @_register(
-    installer_sha1='1da94badf8fb88e674ac374630b13a590f59ad17',
+    installer_sha1='4438a12a5c013adf5ad74232b36be1619d391053',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
             "se, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'valu"
-            "e', False), (('item', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), F"
-            "alse), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'value'"
+            ", False), (('item', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), Fal"
+            "se), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.utils.reflect.types', 'TypeType'),
     ),
 )
-def _process_dataclass__1da94badf8fb88e674ac374630b13a590f59ad17():
+def _process_dataclass__4438a12a5c013adf5ad74232b36be1619d391053():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1137,11 +1307,12 @@ def _process_dataclass__1da94badf8fb88e674ac374630b13a590f59ad17():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default___type_key_cache__ = __dc_gen__spec__.fields[1].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'item'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', '_type_key_cache', 'item'))
 
         def __setattr__(
             self,
@@ -1169,6 +1340,7 @@ def _process_dataclass__1da94badf8fb88e674ac374630b13a590f59ad17():
             item,
         ):
             __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, '_type_key_cache', __dc_gen__init__default___type_key_cache__)
             __dc_gen__object_setattr__(self, 'item', item)
 
         __dc_gen__set_cls_attr__(
@@ -1283,25 +1455,26 @@ def _process_dataclass__ca6d14cfa2d62b49fa429961945ae30756a8c126():
 
 
 @_register(
-    installer_sha1='aa8220577d14807b247cef8593899ae036087f85',
+    installer_sha1='8ac874c0f98e09ecb370c293e969b0ab5e298ed4',
     spec_keys=(
         (
             "(((False, False, False, False, False, True, False, False, True, False, False, False, None, False, False, F"
             "alse, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'va"
-            "lue', False), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), "
-            "(('fullname', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('id', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('upper_bound', True, Tru"
-            "e, None, True, False, None, False, None), 'instance', 'missing', False), (('default', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'missing', False), (('runtime_object', True, True, None, True, "
-            "True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), "
-            "((), (), False, False), (), (False,), (False,), (None,)))"
+            "lue', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'valu"
+            "e', False), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
+            "'fullname', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('id', True"
+            ", True, None, True, False, None, False, None), 'instance', 'missing', False), (('upper_bound', True, True,"
+            " None, True, False, None, False, None), 'instance', 'missing', False), (('default', True, True, None, True"
+            ", False, None, False, None), 'instance', 'missing', False), (('runtime_object', True, True, None, True, Tr"
+            "ue, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), (("
+            "), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.utils.reflect.types', 'TypeVarLikeType'),
     ),
 )
-def _process_dataclass__aa8220577d14807b247cef8593899ae036087f85():
+def _process_dataclass__8ac874c0f98e09ecb370c293e969b0ab5e298ed4():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1311,7 +1484,7 @@ def _process_dataclass__aa8220577d14807b247cef8593899ae036087f85():
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'name', 'fullname', 'id', 'upper_bound', 'default', 'runtime_object'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', '_type_key_cache', 'name', 'fullname', 'id', 'upper_bound', 'default', 'runtime_object'))
 
         def __setattr__(
             self,
@@ -1338,26 +1511,27 @@ def _process_dataclass__aa8220577d14807b247cef8593899ae036087f85():
 
 
 @_register(
-    installer_sha1='9c9acdfcb9c97eaf958950aa67d09bef0104742f',
+    installer_sha1='7293fad664806e21b15420ae9cbecc6966813f81',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
             "se, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'valu"
-            "e', False), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'fullname', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('id', True"
-            ", True, None, True, False, None, False, None), 'instance', 'missing', False), (('upper_bound', True, True,"
-            " None, True, False, None, False, None), 'instance', 'missing', False), (('default', True, True, None, True"
-            ", False, None, False, None), 'instance', 'missing', False), (('runtime_object', True, True, None, True, Tr"
-            "ue, None, False, None), 'instance', 'value', False), (('tuple_fallback', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), ("
-            "), False, False), (), (False,), (False,), (None,)))"
+            "e', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'value'"
+            ", False), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('f"
+            "ullname', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('id', True, "
+            "True, None, True, False, None, False, None), 'instance', 'missing', False), (('upper_bound', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'missing', False), (('default', True, True, None, True, "
+            "False, None, False, None), 'instance', 'missing', False), (('runtime_object', True, True, None, True, True"
+            ", None, False, None), 'instance', 'value', False), (('tuple_fallback', True, True, None, True, False, None"
+            ", False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False), ((), (),"
+            " False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.utils.reflect.types', 'TypeVarTupleType'),
     ),
 )
-def _process_dataclass__9c9acdfcb9c97eaf958950aa67d09bef0104742f():
+def _process_dataclass__7293fad664806e21b15420ae9cbecc6966813f81():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1365,12 +1539,13 @@ def _process_dataclass__9c9acdfcb9c97eaf958950aa67d09bef0104742f():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__runtime_object__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default___type_key_cache__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__runtime_object__ = __dc_gen__spec__.fields[7].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'name', 'fullname', 'id', 'upper_bound', 'default', 'runtime_object', 'tuple_fallback'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', '_type_key_cache', 'name', 'fullname', 'id', 'upper_bound', 'default', 'runtime_object', 'tuple_fallback'))
 
         def __setattr__(
             self,
@@ -1405,6 +1580,7 @@ def _process_dataclass__9c9acdfcb9c97eaf958950aa67d09bef0104742f():
             runtime_object=__dc_gen__init__default__runtime_object__,
         ):
             __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, '_type_key_cache', __dc_gen__init__default___type_key_cache__)
             __dc_gen__object_setattr__(self, 'name', name)
             __dc_gen__object_setattr__(self, 'fullname', fullname)
             __dc_gen__object_setattr__(self, 'id', id)
@@ -1435,27 +1611,28 @@ def _process_dataclass__9c9acdfcb9c97eaf958950aa67d09bef0104742f():
 
 
 @_register(
-    installer_sha1='e13dfd1f59a0b6ba58d4cb62c5585d5e033192cd',
+    installer_sha1='8ed904a06915edec8acd0311f0697a8f2e619060',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
             "se, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'valu"
-            "e', False), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'fullname', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('id', True"
-            ", True, None, True, False, None, False, None), 'instance', 'missing', False), (('upper_bound', True, True,"
-            " None, True, False, None, False, None), 'instance', 'missing', False), (('default', True, True, None, True"
-            ", False, None, False, None), 'instance', 'missing', False), (('runtime_object', True, True, None, True, Tr"
-            "ue, None, False, None), 'instance', 'value', False), (('values', True, True, None, True, False, None, Fals"
-            "e, None), 'instance', 'value', False), (('variance', True, True, None, True, False, None, False, None), 'i"
-            "nstance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), "
-            "(False,), (False,), (None,)))"
+            "e', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'value'"
+            ", False), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('f"
+            "ullname', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('id', True, "
+            "True, None, True, False, None, False, None), 'instance', 'missing', False), (('upper_bound', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'missing', False), (('default', True, True, None, True, "
+            "False, None, False, None), 'instance', 'missing', False), (('runtime_object', True, True, None, True, True"
+            ", None, False, None), 'instance', 'value', False), (('values', True, True, None, True, False, None, False,"
+            " None), 'instance', 'value', False), (('variance', True, True, None, True, False, None, False, None), 'ins"
+            "tance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (F"
+            "alse,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.utils.reflect.types', 'TypeVarType'),
     ),
 )
-def _process_dataclass__e13dfd1f59a0b6ba58d4cb62c5585d5e033192cd():
+def _process_dataclass__8ed904a06915edec8acd0311f0697a8f2e619060():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1463,14 +1640,15 @@ def _process_dataclass__e13dfd1f59a0b6ba58d4cb62c5585d5e033192cd():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__runtime_object__ = __dc_gen__spec__.fields[6].default
-        __dc_gen__init__default__values__ = __dc_gen__spec__.fields[7].default
-        __dc_gen__init__default__variance__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default___type_key_cache__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__runtime_object__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__values__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__variance__ = __dc_gen__spec__.fields[9].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'name', 'fullname', 'id', 'upper_bound', 'default', 'runtime_object', 'values', 'variance'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', '_type_key_cache', 'name', 'fullname', 'id', 'upper_bound', 'default', 'runtime_object', 'values', 'variance'))
 
         def __setattr__(
             self,
@@ -1506,6 +1684,7 @@ def _process_dataclass__e13dfd1f59a0b6ba58d4cb62c5585d5e033192cd():
             runtime_object=__dc_gen__init__default__runtime_object__,
         ):
             __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, '_type_key_cache', __dc_gen__init__default___type_key_cache__)
             __dc_gen__object_setattr__(self, 'name', name)
             __dc_gen__object_setattr__(self, 'fullname', fullname)
             __dc_gen__object_setattr__(self, 'id', id)
@@ -1538,22 +1717,23 @@ def _process_dataclass__e13dfd1f59a0b6ba58d4cb62c5585d5e033192cd():
 
 
 @_register(
-    installer_sha1='e1fbad8f98385fa267024dd1c3db72f57cb3b667',
+    installer_sha1='aaba5b71fab438e928cf61b662e58c2613df1a12',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
             "se, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'valu"
-            "e', False), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'args', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('runtime_object'"
-            ", True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ("
-            "'none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'value'"
+            ", False), (('name', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('a"
+            "rgs', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('runtime_object', "
+            "True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('n"
+            "one',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.utils.reflect.types', 'UnboundType'),
     ),
 )
-def _process_dataclass__e1fbad8f98385fa267024dd1c3db72f57cb3b667():
+def _process_dataclass__aaba5b71fab438e928cf61b662e58c2613df1a12():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1561,13 +1741,14 @@ def _process_dataclass__e1fbad8f98385fa267024dd1c3db72f57cb3b667():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__args__ = __dc_gen__spec__.fields[2].default
-        __dc_gen__init__default__runtime_object__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default___type_key_cache__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__args__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__runtime_object__ = __dc_gen__spec__.fields[4].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'name', 'args', 'runtime_object'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', '_type_key_cache', 'name', 'args', 'runtime_object'))
 
         def __setattr__(
             self,
@@ -1598,6 +1779,7 @@ def _process_dataclass__e1fbad8f98385fa267024dd1c3db72f57cb3b667():
             runtime_object=__dc_gen__init__default__runtime_object__,
         ):
             __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, '_type_key_cache', __dc_gen__init__default___type_key_cache__)
             __dc_gen__object_setattr__(self, 'name', name)
             __dc_gen__object_setattr__(self, 'args', args)
             __dc_gen__object_setattr__(self, 'runtime_object', runtime_object)
@@ -1620,20 +1802,21 @@ def _process_dataclass__e1fbad8f98385fa267024dd1c3db72f57cb3b667():
 
 
 @_register(
-    installer_sha1='a83b85a5d9085fedf3bf0ce0515413ea66359d31',
+    installer_sha1='53fc2692f55d804b953721b85504259703edf672',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
             "se, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'valu"
-            "e', False), (('items', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), "
-            "False), ((False,), (), ('none',), (False, True), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'value'"
+            ", False), (('items', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), Fa"
+            "lse), ((False,), (), ('none',), (False, True), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.utils.reflect.types', 'UnionType'),
     ),
 )
-def _process_dataclass__a83b85a5d9085fedf3bf0ce0515413ea66359d31():
+def _process_dataclass__53fc2692f55d804b953721b85504259703edf672():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1641,11 +1824,12 @@ def _process_dataclass__a83b85a5d9085fedf3bf0ce0515413ea66359d31():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default___type_key_cache__ = __dc_gen__spec__.fields[1].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'items'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', '_type_key_cache', 'items'))
 
         def __setattr__(
             self,
@@ -1673,6 +1857,7 @@ def _process_dataclass__a83b85a5d9085fedf3bf0ce0515413ea66359d31():
             items,
         ):
             __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, '_type_key_cache', __dc_gen__init__default___type_key_cache__)
             __dc_gen__object_setattr__(self, 'items', items)
             self.__post_init__()
 
@@ -1692,20 +1877,21 @@ def _process_dataclass__a83b85a5d9085fedf3bf0ce0515413ea66359d31():
 
 
 @_register(
-    installer_sha1='e301dee849786602fd545eb919168f258c65acf5',
+    installer_sha1='29762ef2299bc4bbd18144f3a992eb020b762496',
     spec_keys=(
         (
             "(((True, False, False, False, False, True, True, False, True, False, False, False, None, False, False, Fal"
             "se, False, False), ((('_type_key', False, False, None, False, False, None, False, None), 'instance', 'valu"
-            "e', False), (('type', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), F"
-            "alse), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+            "e', False), (('_type_key_cache', False, False, None, False, False, None, False, None), 'instance', 'value'"
+            ", False), (('type', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), Fal"
+            "se), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.utils.reflect.types', 'UnpackType'),
     ),
 )
-def _process_dataclass__e301dee849786602fd545eb919168f258c65acf5():
+def _process_dataclass__29762ef2299bc4bbd18144f3a992eb020b762496():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1713,11 +1899,12 @@ def _process_dataclass__e301dee849786602fd545eb919168f258c65acf5():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default___type_key__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default___type_key_cache__ = __dc_gen__spec__.fields[1].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
 
-        __dc_gen__frozen_field_names__ = frozenset(('_type_key', 'type'))
+        __dc_gen__frozen_field_names__ = frozenset(('_type_key', '_type_key_cache', 'type'))
 
         def __setattr__(
             self,
@@ -1745,6 +1932,7 @@ def _process_dataclass__e301dee849786602fd545eb919168f258c65acf5():
             type,
         ):
             __dc_gen__object_setattr__(self, '_type_key', __dc_gen__init__default___type_key__)
+            __dc_gen__object_setattr__(self, '_type_key_cache', __dc_gen__init__default___type_key_cache__)
             __dc_gen__object_setattr__(self, 'type', type)
 
         __dc_gen__set_cls_attr__(

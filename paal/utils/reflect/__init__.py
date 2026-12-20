@@ -45,10 +45,19 @@ lazy from .internals import (
 )
 
 lazy from .keys import (
+    ALPHA_STRUCTURAL_TYPE_KEY,
+    ALPHA_TYPE_KEY,
+    STRUCTURAL_TYPE_KEY,
+    TYPE_KEY,
+    StandardTypeKeyPolicy,
     TypeKey,
+    TypeKeyPolicy,
+    get_type_key_policy,
     is_same_type,
+    make_type_key_not_implemented_exception,
     type_key,
     type_key_or_none,
+    type_key_policy_display,
 )
 
 lazy from .mirror import (
