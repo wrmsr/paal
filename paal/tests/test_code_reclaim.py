@@ -38,6 +38,26 @@ def _require_native() -> None:
         pytest.skip('no native backend for this arch')
 
 
+def _drain_reclaim(*, timeout: float = 5.0) -> dict[str, int]:
+    """
+    Wait for background compiles to settle and poll Design A reclamation until `pending == 0` (or `timeout`),
+    giving recently-joined threads and idle worker threads time to cross a CPython QSBR quiescent state.
+    """
+
+    deadline = time.monotonic() + timeout
+    wait_jit_idle(timeout=timeout)
+    rec = api.reclaim_code_memory(force_poll=True)
+    while rec['pending'] != 0 and time.monotonic() < deadline:
+        wait_jit_idle(timeout=max(0.1, deadline - time.monotonic()))
+        time.sleep(0.01)
+        rec = api.reclaim_code_memory(force_poll=True)
+    return rec
+
+
+# Keep `_drain_reclaim` interpreted so it can never compile/tier-up and pin its own frame while polling reclamation.
+_rt.disable_code(_drain_reclaim.__code__)
+
+
 def test_default_code_budget_and_background_reclaim_are_disabled() -> None:
     _require_native()
     ns: dict[str, ta.Any] = {}
@@ -146,7 +166,7 @@ def test_tier_up_reclaims_transient_code_and_metadata() -> None:
         assert fn(20) == sum(i * 3 + 1 for i in range(20))
 
         # Reclaim retired Tier-1 code and verify both stats and monotonic per-code retired counter.
-        rec = api.reclaim_code_memory(force_poll=True)
+        rec = _drain_reclaim()
         after = api.code_arena_stats()
         assert rec['pending'] == 0
         assert after['reclamation']['total_retired'] > before['reclamation']['total_retired']
@@ -195,13 +215,14 @@ def test_reclamation_releases_pinned_objects_and_deopt_tables() -> None:
 
         # Replace the watched global function `helper`: invalidates DepSet & GuardGlobal, forcing a recompile
         # whose retirement must release the old compile's keepalive tuple and pinned reference to `old_helper`!
+        retired_before = api.get_code_state(fn)['retired']
         ns['helper'] = _make_helper(99)
         for _ in range(40):
             assert fn(5) == 104
             wait_jit_idle()
-            if api.get_code_state(fn)['retired'] >= 2:
+            if api.get_code_state(fn)['retired'] > retired_before:
                 break
-        assert api.get_code_state(fn)['retired'] >= 2
+        assert api.get_code_state(fn)['retired'] > retired_before
 
         # Run Design A reclamation + GC: the old compile's keepalive tuple & pins must be released!
         for _ in range(5):
@@ -239,10 +260,18 @@ def test_active_frame_pins_retired_code_until_return_under_poison() -> None:
         fn = ns['blocking_fn']
         with jit_session(threshold=2, engine='hir', reclaim=CodeReclaimConfig(enabled=True)):
             drive_to_optimized(ns['get_bonus'])
+            ev_warm = threading.Event()
+            ev_warm.set()
+            # Warm both branches so `if ev_in is not None:` is compiled natively (not pruned as a cold Leave).
+            drive_to_optimized(fn, ev_warm, ev_warm, 10)
             md1 = drive_to_optimized(fn, None, None, 10)
             assert md1.get('kind') == 'hir'
+            deopts_before = api.get_code_state(fn)['deopts']
             assert fn(None, None, 10) == 17
-            api.reclaim_code_memory(force_poll=True)
+            assert fn(ev_warm, ev_warm, 10) == 17
+            assert api.get_code_state(fn)['deopts'] == deopts_before
+            rec0 = _drain_reclaim()
+            assert rec0['pending'] == 0
             assert api.code_arena_stats()['reclamation']['retired_pending'] == 0
 
             ev_in = threading.Event()
@@ -250,6 +279,8 @@ def test_active_frame_pins_retired_code_until_return_under_poison() -> None:
             out: list[int] = []
 
             def _runner() -> None:
+                # Warm this worker thread's TLBC for `blocking_fn` so the blocking call executes v1's native code.
+                fn(None, None, 0)
                 out.append(fn(ev_in, ev_go, 100))
 
             t = threading.Thread(target=_runner)
@@ -260,13 +291,16 @@ def test_active_frame_pins_retired_code_until_return_under_poison() -> None:
                 time.sleep(0.05)
 
                 # Replace `get_bonus` to invalidate blocking_fn v1's DepSet and compile v2 while v1 is STILL on stack!
+                retired_before = api.get_code_state(fn)['retired']
                 exec('def get_bonus():\n    return 1000\n', ns)
                 for _ in range(50):
                     assert fn(None, None, 1) == 1001
                     wait_jit_idle()
-                    if api.get_code_state(fn)['retired'] >= 2:
+                    st = api.get_code_state(fn)
+                    if st['retired'] > retired_before and st['state'] == 'READY':
                         break
-                assert api.get_code_state(fn)['retired'] >= 2
+                st = api.get_code_state(fn)
+                assert st['retired'] > retired_before and st['state'] == 'READY'
                 assert t.is_alive(), 'worker thread exited before v2 finished compiling'
 
                 # Multiple aggressive sweeps MUST NOT reap v1 while `t` is inside v1!
@@ -282,8 +316,8 @@ def test_active_frame_pins_retired_code_until_return_under_poison() -> None:
             assert not t.is_alive()
             assert out == [107]
 
-            # Now v1 is off the stack -> next sweep MUST reap v1 immediately!
-            rec_after = api.reclaim_code_memory(force_poll=True)
+            # Now v1 is off the stack -> sweeping once `t` and workers pass QSBR MUST reap v1!
+            rec_after = _drain_reclaim()
             assert rec_after['pending'] == 0
             assert api.code_arena_stats()['reclamation']['total_reaped'] > reaped_while_active
     finally:
@@ -345,14 +379,17 @@ def test_deep_recursion_grows_tcs_slots_under_poison() -> None:
                 assert ev_in.wait(_WAIT_S)
                 time.sleep(0.05)
 
+                retired_before = api.get_code_state(rw)['retired']
                 ns['TRIGGER'] = False
                 ns['SCALE'] = 2
                 for _ in range(40):
                     assert rw(3) == 6
                     wait_jit_idle()
-                    if api.get_code_state(rw)['retired'] >= 2:
+                    st = api.get_code_state(rw)
+                    if st['retired'] > retired_before and st['state'] == 'READY':
                         break
-                assert api.get_code_state(rw)['retired'] >= 2
+                st = api.get_code_state(rw)
+                assert st['retired'] > retired_before and st['state'] == 'READY'
                 assert t.is_alive(), 'worker thread exited before rec_wait v2 finished compiling'
                 assert api.reclaim_code_memory(force_poll=True)['pending'] >= 1
             finally:
@@ -360,7 +397,7 @@ def test_deep_recursion_grows_tcs_slots_under_poison() -> None:
                 t.join(timeout=_WAIT_S)
             assert not t.is_alive()
             assert res_box == [300]
-            assert api.reclaim_code_memory(force_poll=True)['pending'] == 0
+            assert _drain_reclaim()['pending'] == 0
     finally:
         sys.setrecursionlimit(old_limit)
         _rt.set_poison_freed_code(prev_poison)
@@ -410,7 +447,8 @@ def test_frameless_and_generators_concurrent_reclaim_under_poison() -> None:
         drive_gens = ns['drive_gens']
         xs = list(range(16))
 
-        with jit_session(threshold=2, reclaim=CodeReclaimConfig(enabled=True)):
+        before_reaped = api.code_arena_stats()['reclamation']['total_reaped']
+        with jit_session(threshold=2, engine='hir', reclaim=CodeReclaimConfig(enabled=True)):
             drive_to_optimized(ns['leaf'], 3)
             drive_to_optimized(ns['mid'], 3)
             drive_to_optimized(outer_fl, xs)
@@ -451,10 +489,9 @@ def test_frameless_and_generators_concurrent_reclaim_under_poison() -> None:
                 w.join(timeout=30.0)
             assert not errors, errors
 
-            wait_jit_idle()
-            rec = api.reclaim_code_memory(force_poll=True)
+            rec = _drain_reclaim()
             assert rec['pending'] == 0
-            assert api.code_arena_stats()['reclamation']['total_reaped'] > 0
+            assert api.code_arena_stats()['reclamation']['total_reaped'] > before_reaped
     finally:
         _rt.set_poison_freed_code(prev_poison)
 

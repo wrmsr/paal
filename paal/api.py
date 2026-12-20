@@ -9,6 +9,7 @@ from .engines import DEFAULT_ENGINE
 from .runtime import _RUNTIME
 from .runtime import configure_runtime
 from .runtime import configure_runtime_reclaim
+from .runtime import disable_runtime_control_code
 from .runtime import get_runtime_compile_failure
 from .runtime import get_runtime_compiled_metadata
 from .runtime import shutdown_runtime
@@ -354,8 +355,9 @@ def install(
             if not _rt.is_installed():
                 shutdown_runtime()
             raise
-        _rt.disable_code(_RUNTIME._run.__code__)  # noqa: SLF001
+        disable_runtime_control_code()
         disable_scratch_runner_code()
+        _disable_api_code()
         _RUNTIME._refresh_st_head_if_idle()  # noqa: SLF001
     finally:
         _rt.set_thread_disabled(False)
@@ -410,3 +412,32 @@ def take_compile_request(*, timeout: float | None = None) -> types.CodeType | No
 
 def enqueue_compile_request(obj: ta.Any) -> bool:
     return _rt.enqueue_compile_request(_as_code(obj))
+
+
+_API_CONTROL_FUNCS: tuple[ta.Any, ...] = (
+    _as_code,
+    get_build_info,
+    code_arena_stats,
+    reclaim_code_memory,
+    get_code_state,
+    get_compile_failure,
+    get_compiled_metadata,
+    is_compiled,
+    get_code_info,
+    disable_code,
+    take_compile_request,
+    enqueue_compile_request,
+    is_installed,
+    uninstall,
+    shutdown,
+)
+
+
+def _disable_api_code() -> None:
+    """
+    Disable JIT compilation of public introspection/reclamation/control wrappers so calling `reclaim_code_memory()`,
+    `code_arena_stats()`, or `get_code_state()` never self-pins a retiring wrapper frame or perturbs arena stats.
+    """
+
+    for fn in _API_CONTROL_FUNCS:
+        _rt.disable_code(fn.__code__)

@@ -206,6 +206,20 @@ def _drive_engine(
             rounds += 1
 
 
+# Keep test-harness polling/driving helpers interpreted so waiting for compiles or reclamation never triggers
+# self-compiles, tier-ups, or retirements in the helpers themselves.
+for _testing_helper in (
+    _default_timeout,
+    instrumented,
+    wait_compiled,
+    wait_jit_idle,
+    settle_jit,
+    drive_to_optimized,
+    _drive_engine,
+):
+    _rt.disable_code(_testing_helper.__code__)
+
+
 _FAIL_NOTHING = (1, 1)  # _testcapi.set_nomemory's (start, stop): fail after one request, until the first - never
 
 

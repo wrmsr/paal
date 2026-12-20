@@ -942,7 +942,7 @@ class JitRuntime:
             _rt.set_thread_disabled(True)
             try:
                 if _rt.is_installed():
-                    _rt.disable_code(self._run.__code__)
+                    disable_runtime_control_code()
                     disable_scratch_runner_code()
                 ready_events = [threading.Event() for _ in range(n)]
                 self._clean_runner = CleanRunner(name=f'{THREAD_PREFIX}-clean') if n > 1 else None
@@ -1073,3 +1073,28 @@ def remove_runtime_trace_listener(listener: TraceListener) -> None:
 
 def get_runtime_compiled_codes() -> list[types.CodeType]:
     return _RUNTIME.compiled_codes()
+
+
+_RUNTIME_CONTROL_FUNCS: tuple[ta.Any, ...] = (
+    JitRuntime._run,  # noqa: SLF001
+    JitRuntime.is_idle,
+    JitRuntime.flush_swaps,
+    JitRuntime.get_compile_failure,
+    JitRuntime.get_compiled_metadata,
+    CodeMap.get,
+    HooklessSession.is_active,
+    is_runtime_idle,
+    flush_runtime_swaps,
+    get_runtime_compile_failure,
+    get_runtime_compiled_metadata,
+)
+
+
+def disable_runtime_control_code() -> None:
+    """
+    Disable JIT compilation of runtime worker/introspection/control-plane functions so querying runtime state or
+    polling for idle never compiles, tiers up, or retires runtime plumbing.
+    """
+
+    for fn in _RUNTIME_CONTROL_FUNCS:
+        _rt.disable_code(fn.__code__)
