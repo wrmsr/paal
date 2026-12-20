@@ -518,3 +518,34 @@ def test_lazy_engine_applies_pending_direct_entries() -> None:
     )
     assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
     assert json.loads(res.stdout.strip()) == {'before': False, 'direct_entries': False}
+
+
+def test_lazy_get_engine_after_install_does_not_compile_compiler() -> None:
+    import json  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+
+    for engine_name in ('hir', 'rote'):
+        script = (
+            'import json, paal\n'
+            'from paal import _rt\n'
+            'from paal.engines import get_engine\n'
+            'from paal.testing import wait_jit_idle\n'
+            f'paal.install(threshold=2, engine={engine_name!r})\n'
+            f'eng = get_engine({engine_name!r})\n'
+            '_rt.set_thread_disabled(True)\n'
+            'idle = wait_jit_idle(timeout=15.0)\n'
+            'by_tier = dict(getattr(eng, "by_tier", {}))\n'
+            'compiled = int(getattr(eng, "compiled", 0))\n'
+            'paal.shutdown()\n'
+            'print(json.dumps({"idle": idle, "by_tier": by_tier, "compiled": compiled}))\n'
+        )
+        res = subprocess.run(  # noqa: S603
+            [sys.executable, '-W', 'ignore', '-c', script],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        assert res.returncode == 0, (engine_name, res.returncode, res.stdout, res.stderr)
+        data = json.loads(res.stdout.strip())
+        assert data == {'idle': True, 'by_tier': {}, 'compiled': 0}, (engine_name, data)

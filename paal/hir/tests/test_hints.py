@@ -99,18 +99,23 @@ def test_a_hint_is_taken_until_it_is_wrong_and_no_tier_is_made_from_what_it_left
     want_floats = work(*floats)
     _warm(work, *ints)  # (the interpreter sees ints)
     compare, = _offsets(work, 'COMPARE_OP')
+    mul = _offsets(work, 'BINARY_OP')[0]  # `x * k`, after the guard at `compare`
     with hir_session(threshold=10**9):
         engine = get_engine('hir')
         engine.compile_one(_RUNTIME, work.__code__, None)  # the function's first compile
         md = get_compiled_metadata(work)
         assert md is not None and md['kind'] == 'hir_first' and md['typed'] > 0, md
         assert md['hints'][compare] == (int, int)
+        assert md['hints'][mul] == (int, int)
         store = md['profile']
         # the hint holds: typed code, the same answer; and wrong: a guard leaves, the interpreter's answer
         assert [work(*ints) for _ in range(5)] == [want_ints] * 5
         assert [work(*floats) for _ in range(5)] == [want_floats] * 5
-        # (what the floats' executions did after leaving was not recorded: the profile still says ints)
-        assert RecordedProfile(store).read(OperandTypes, compare) == (Seen(1, int), Seen(1, int))
+        # (`compare`'s own probe runs before its guard leaves, but what the floats' executions did after leaving
+        # at `compare` was not recorded: downstream sites like `x * k` still say ints)
+        assert RecordedProfile(store).read(OperandTypes, compare) == (
+            Seen(2, number=True), Seen(2, number=True))
+        assert RecordedProfile(store).read(OperandTypes, mul) == (Seen(1, int), Seen(1, int))
 
         # asked about again - its count has run out - it is not made in the next tier from that: the first tier
         # again, from nothing
@@ -120,7 +125,7 @@ def test_a_hint_is_taken_until_it_is_wrong_and_no_tier_is_made_from_what_it_left
         assert again['profile'] is store and not again['settled']
         assert [work(*floats) for _ in range(5)] == [want_floats] * 5
         assert [work(*ints) for _ in range(2)] == [want_ints] * 2
-        assert RecordedProfile(store).read(OperandTypes, compare) == (
+        assert RecordedProfile(store).read(OperandTypes, mul) == (
             Seen(2, number=True), Seen(2, number=True))
 
         # ... and then the next tier, from all of it

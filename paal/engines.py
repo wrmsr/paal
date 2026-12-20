@@ -12,6 +12,8 @@ import types
 import typing as ta
 lazy import importlib
 
+lazy from . import _rt
+
 
 if ta.TYPE_CHECKING:
     from .runtime import JitRuntime
@@ -121,7 +123,14 @@ class EngineRegistry:
             raise ValueError(f'no such engine: {name!r} (there are: {", ".join(self.names())})') from None
 
         mod_name, _, attr = spec.partition(':')
-        engine = ta.cast(Engine, getattr(importlib.import_module(mod_name), attr)())
+        prev_disabled = _rt.is_thread_disabled()
+        if not prev_disabled:
+            _rt.set_thread_disabled(True)
+        try:
+            engine = ta.cast(Engine, getattr(importlib.import_module(mod_name), attr)())
+        finally:
+            if not prev_disabled:
+                _rt.set_thread_disabled(False)
         made = self._made.setdefault(name, engine)
         if name in self._pending_direct_entries and hasattr(made, 'direct_entries'):
             setattr(made, 'direct_entries', self._pending_direct_entries[name])

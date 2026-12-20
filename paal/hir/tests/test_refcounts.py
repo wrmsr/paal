@@ -368,18 +368,35 @@ def _count_leaked(
         types_: tuple[type, ...],
         body: ta.Callable[[], None],
 ) -> tuple[int, list[str]]:
+    from ... import disable_code  # noqa: PLC0415
+    from ...engines import get_engine  # noqa: PLC0415
     from ...testing import wait_jit_idle  # noqa: PLC0415
 
-    # Warm `body` (and any inner helpers/genexprs) past JIT compile/OSR thresholds before snapshotting.
-    for _ in range(10):
+    # Disable compilation of the test-harness wrapper `body` itself so it cannot promote to Tier 2 mid-measurement
+    # (whose compiler metadata/keepalives otherwise show up as tuple/list/dict objects in `gc.get_objects()`).
+    disable_code(body)
+    by_tier = getattr(get_engine('hir'), 'by_tier', None)
+
+    def _compiles() -> int:
+        return sum(by_tier.values()) if isinstance(by_tier, dict) else 0
+
+    # Warm inner helpers/genexprs until two consecutive passes trigger zero compiles.
+    calm = 0
+    for _ in range(25):
+        before = _compiles()
         body()
-    assert wait_jit_idle()
+        assert wait_jit_idle()
+        calm = calm + 1 if _compiles() == before else 0
+        if calm >= 2:
+            break
     gc.collect()
     gc.disable()
     try:
+        before = _compiles()
         ids0 = {id(o) for o in gc.get_objects()}
         body()
         assert wait_jit_idle()
+        assert _compiles() == before, 'unexpected background compile during leak measurement'
         leaked = [
             type(o).__name__
             for o in gc.get_objects()
