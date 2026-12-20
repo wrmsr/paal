@@ -310,6 +310,7 @@ class JitRuntime:
         self._workers: int = 0  # compile threads with a text-stage worker subprocess each (install(compile_workers=))
         self._self_accel: bool = False  # live self-acceleration of compiler code on scratch threads
         self._reclaim_code: bool = False  # opt-in background Stage 2/3 code-memory reaping & cache sweep
+        self._max_bytecode_bytes: int | None = None  # optional override for engine max bytecode size (0 = unlimited)
         self._debug: DebugConfig | None = None
         self._trace_listeners: tuple[TraceListener, ...] = ()
         self._atexit_registered: bool = False
@@ -343,6 +344,13 @@ class JitRuntime:
 
     def configure_reclaim(self, enabled: bool) -> None:
         self._reclaim_code = bool(enabled)
+
+    @property
+    def max_bytecode_bytes(self) -> int | None:
+        return self._max_bytecode_bytes
+
+    def configure_max_bytecode(self, max_bytes: int | None) -> None:
+        self._max_bytecode_bytes = max_bytes
 
     @property
     def compiles(self) -> int:

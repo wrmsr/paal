@@ -251,3 +251,75 @@ def test_late_arriving_type_reprofiles_into_polymorphic_pic() -> None:
             assert touch(Base(0, 0), i) == 2 * i + 1
             assert touch(Sub(0, 0, 1), i) == 2 * i + 1
         assert get_code_state(touch)['deopts'] == before
+
+
+def test_hir_max_bytecode_cap_refuses_oversized_functions() -> None:
+    from ... import get_compile_failure  # noqa: PLC0415
+    from ... import install  # noqa: PLC0415
+    from ... import shutdown  # noqa: PLC0415
+    from ...api import force_fresh_next_session  # noqa: PLC0415
+    from ...engines import get_engine  # noqa: PLC0415
+
+    with pytest.raises(ValueError, match='max_bytecode'):
+        install(engine='hir', max_bytecode=-1)
+
+    body = ''.join(f'    x = x + {i}\n' for i in range(40))
+    ns: dict = {}
+    exec(f'def medium(x):\n{body}    return x\n', ns)  # noqa: S102
+    medium = ns['medium']
+    assert len(medium.__code__.co_code) > 200
+
+    # Strict cap below medium's bytecode refuses it as 'too_large' cleanly without stalling workers.
+    force_fresh_next_session()
+    install(engine='hir', threshold=1, max_bytecode=128)
+    try:
+        before_ref = get_engine('hir').refused.get('too_large', 0)  # type: ignore[attr-defined]
+        assert medium(10) == 10 + sum(range(40))
+        assert wait_jit_idle()
+        assert get_code_state(medium)['state'] == 'FAILED'
+        fail = get_compile_failure(medium)
+        assert fail is not None and fail.reason == 'too_large', fail
+        assert get_engine('hir').refused.get('too_large', 0) > before_ref  # type: ignore[attr-defined]
+    finally:
+        shutdown()
+
+    # max_bytecode=0 disables the limit and compiles the same function normally.
+    force_fresh_next_session()
+    install(engine='hir', threshold=1, max_bytecode=0)
+    try:
+        assert medium(10) == 10 + sum(range(40))
+        assert wait_jit_idle()
+        assert get_code_state(medium)['state'] == 'READY'
+    finally:
+        shutdown()
+
+
+def test_size_scaled_enqueue_threshold_defers_large_cold_functions() -> None:
+    from ... import install  # noqa: PLC0415
+    from ... import shutdown  # noqa: PLC0415
+
+    # Build a >2 KB function (~2.9 KB bytecode) and a tiny function (<100 B).
+    body = ''.join(f'    x = (x + {i}) ^ {i + 1}\n' for i in range(90))
+    ns: dict = {}
+    exec(f'def big_cold(x):\n{body}    return x\ndef tiny_hot(x):\n    return x + 1\n', ns)  # noqa: S102
+    big_cold, tiny_hot = ns['big_cold'], ns['tiny_hot']
+    assert 2048 < len(big_cold.__code__.co_code) <= 4096
+    assert len(tiny_hot.__code__.co_code) < 100
+    expected = big_cold(7)
+
+    install(engine='hir', threshold=2)
+    try:
+        for _ in range(3):
+            assert tiny_hot(5) == 6
+            assert big_cold(7) == expected
+        assert wait_jit_idle()
+        # Tiny function compiles immediately at threshold=2, while >2 KB function waits for 8x threshold (16 calls).
+        assert get_code_state(tiny_hot)['state'] == 'READY'
+        assert get_code_state(big_cold)['state'] == 'COUNTING'
+
+        for _ in range(20):
+            assert big_cold(7) == expected
+        assert wait_jit_idle()
+        assert get_code_state(big_cold)['state'] == 'READY'
+    finally:
+        shutdown()

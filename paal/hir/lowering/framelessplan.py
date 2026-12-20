@@ -114,7 +114,7 @@ class FramelessConfig:
 
     max_locals: int = 48
     max_blocks: int = 128
-    max_machine_bytes: int = 65536
+    max_machine_bytes: int = 98304
     unboxed_max_machine_bytes: int = 36864
     max_args: int = FRAMELESS_MAX_ARGS
 

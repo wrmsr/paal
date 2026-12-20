@@ -13,9 +13,10 @@
 #include "rt.hh"
 
 #include "internal/pycore_ceval.h"
-#include "internal/pycore_function.h"     // FUNC_VERSION_CLEARED, FUNC_VERSION_FIRST_VALID
+#include "internal/pycore_function.h"         // FUNC_VERSION_CLEARED, FUNC_VERSION_FIRST_VALID
 #include "internal/pycore_instruments.h"
-#include "internal/pycore_pystate.h"      // _PyEval_StopTheWorld, _PyEval_StartTheWorld
+#include "internal/pycore_opcode_metadata.h"  // _PyOpcode_Deopt
+#include "internal/pycore_pystate.h"          // _PyEval_StopTheWorld, _PyEval_StartTheWorld
 
 namespace rt {
 
@@ -144,6 +145,53 @@ make_generator(PyThreadState *tstate, _PyInterpreterFrame *frame)
 }
 
 
+// Whether a native->interpreter handover was triggered by a periodic runtime event (GC scheduled, STW, refcount
+// merge, signal) at a loop back-edge or by active sys.monitoring rather than a speculation guard failure.
+// Counting those as speculation deopts would falsely detach hot loops and cascade StormReviewer into `observed=True`
+// / Tier-1 demotion under sustained GC or multi-threaded load.
+__attribute__((noinline)) bool
+is_periodic_handover(
+    PyThreadState *tstate,
+    CodeState *code_state,
+    PyCodeObject *code,
+    _PyInterpreterFrame *frame
+) {
+    if (frame == nullptr || code_state == nullptr || frame->frame_obj != nullptr) {
+        return false;
+    }
+    uint64_t *dep_valid = static_cast<uint64_t *>(_Py_atomic_load_ptr_acquire(&code_state->active_dep_valid));
+    if (dep_valid != nullptr && _Py_atomic_load_uint64_relaxed(dep_valid) == 0) {
+        return false;
+    }
+    if (
+        monitoring_active_tstate(tstate, code) &&
+        _Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) == 0
+    ) {
+        return true;
+    }
+    if ((_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) == 0) {
+        return false;
+    }
+    _Py_CODEUNIT *base = frame_bytecode(frame, code);
+    _Py_CODEUNIT *end = base + Py_SIZE(code);
+    _Py_CODEUNIT *ip = frame->instr_ptr;
+    while (ip >= base && ip < end) {
+        uint8_t op = _Py_atomic_load_uint8_relaxed(&ip->op.code);
+        uint8_t base_op = _PyOpcode_Deopt[op];
+        if (base_op == EXTENDED_ARG) {
+            ip++;
+            continue;
+        }
+        return (
+            base_op == JUMP_BACKWARD ||
+            base_op == JUMP_BACKWARD_NO_INTERRUPT ||
+            op == INSTRUMENTED_JUMP_BACKWARD
+        );
+    }
+    return false;
+}
+
+
 // A frame's native code returned the deopt sentinel (the slow path only: it is about to run ceval - and out of line,
 // shared by everything that enters native code).
 __attribute__((noinline)) PyObject *
@@ -153,7 +201,10 @@ resume_in_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame, CodeSta
     // the site (docs/53): the frame's instr_ptr is the instruction the interpreter resumes at - the one that deopted
     uint32_t offset = static_cast<uint32_t>(
         (frame->instr_ptr - frame_bytecode(frame, code)) * sizeof(_Py_CODEUNIT));
-    if (!note_deopt(tstate, nullptr, entry_code_state, code, frame, offset)) {
+    if (
+        !is_periodic_handover(tstate, entry_code_state, code, frame) &&
+        !note_deopt(tstate, nullptr, entry_code_state, code, frame, offset)
+    ) {
         tstate->current_frame = frame->previous;
         clear_and_pop_frame(tstate, frame);
         return nullptr;
@@ -242,6 +293,31 @@ frame_wants_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame)
 // === Eval-frame hook (locked slow path + lock-free fast path) ===
 
 
+// Size-scaled initial enqueue threshold: normal functions (<= 2 KB bytecode) use `state->effective_threshold`
+// verbatim, while multi-kilobyte cold/import-time functions must prove proportionally hotter before spending
+// compile worker time (disabled under `threshold <= 1` or `sync_mode` for deterministic tests).
+static inline uint64_t
+effective_threshold_for(RtState *state, PyCodeObject *code)
+{
+    uint64_t eff = _Py_atomic_load_uint64_relaxed(&state->effective_threshold);
+    if (eff <= 1 || _Py_atomic_load_int_relaxed(&sync_mode) != 0) {
+        return eff;
+    }
+    uint64_t bc_bytes = static_cast<uint64_t>(Py_SIZE(code)) * sizeof(_Py_CODEUNIT);
+    if (bc_bytes <= 2048) {
+        return eff;
+    }
+    uint64_t mult = 8;
+    if (bc_bytes > 8192) {
+        mult = 64;
+    }
+    else if (bc_bytes > 4096) {
+        mult = 32;
+    }
+    return eff <= (UINT64_MAX / mult) ? (eff * mult) : UINT64_MAX;
+}
+
+
 // The original, fully locked path: first sight of a code object (its state is created), a state from a previous install
 // session (reset), or another interpreter's frames.
 static PyObject *
@@ -327,7 +403,7 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
                 else {
                     uint64_t n = cs_bump(&code_state->counter);
                     if (
-                        n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
+                        n >= effective_threshold_for(state, code) &&
                         !budget_compile_paused() &&
                         cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
                     ) {
@@ -454,7 +530,7 @@ eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
         else {
             uint64_t n = cs_bump(&code_state->counter);
             if (
-                n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
+                n >= effective_threshold_for(state, code) &&
                 !budget_compile_paused() &&
                 cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
             ) {
@@ -611,7 +687,7 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
     if (status == CODE_COUNTING) {
         uint64_t n = cs_bump(&code_state->counter);
         if (
-            n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
+            n >= effective_threshold_for(state, code) &&
             !budget_compile_paused() &&
             cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
         ) {

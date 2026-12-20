@@ -9,6 +9,7 @@ import types
 import typing as ta
 
 from ... import _rt
+from ...bytecode.codeattrs import code_bytes
 from ...bytecode.decoding import decode as decode_bytecode
 from ...clean import EMPTY_DICT
 from ...runtime import JitRuntime
@@ -60,6 +61,15 @@ _REPROF_TAGS: tuple[str, ...] = (Receivers.name, OperandTypes.name, Callees.name
 _REPROF_BITS: ta.Mapping[str, int] = frozendict({Receivers.name: 0, OperandTypes.name: 1, Callees.name: 2})
 _BIT_OPARGS: frozenset[int] = frozenset((1, 3, 7, 9, 12, 14, 16, 20, 22, 25))
 
+# Functions at or above this bytecode size cost seconds per optimizing compile; tighten their re-tier, re-profile, and
+# storm recompile budgets so polymorphic mega-functions (e.g. sympy `Mul.flatten`) don't serialize 6-8 consecutive
+# ~10s recompiles.
+LARGE_CODE_BYTES = 4096
+LARGE_MAX_STORMS = 2
+LARGE_MAX_RETIERS = 0
+LARGE_MAX_REPROFILES = 0
+LARGE_MAX_INSTANT_REPROFILES = 1
+
 
 ##
 
@@ -78,6 +88,7 @@ class StormPolicy:
     keep_one_in: int = KEEP_ONE_IN
     counted_enough: int = COUNTED_ENOUGH
     count_for: int = COUNT_FOR
+    large_code_bytes: int = LARGE_CODE_BYTES
 
 
 DEFAULT_STORM_POLICY = StormPolicy()
@@ -150,6 +161,7 @@ class _ReviewState:
     quiet: frozenset[int] = dc.field() | dc.field_options(repr_fn='short')
     use_deps: bool
     dep_invalidations: int
+    is_large: bool = False
     reprofile_done: bool = False
     counts: dict[int, int] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     decided: set[int] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
@@ -368,6 +380,10 @@ class StormReviewer:
         tier = tiers.BY_KIND[str(prev.get('kind'))]
         state = _rt.get_code_state(code)
         rs = _ReviewState.from_prev(prev, tier, state)
+        rs.is_large = (
+            self._policy.large_code_bytes > 0 and
+            len(code_bytes(code)) >= self._policy.large_code_bytes
+        )
 
         if self._callee_invalidated(prev, runtime):
             return rs.make_plan(counted=(), keep_deopt_base=True)
@@ -592,8 +608,23 @@ class StormReviewer:
             big_int_early=big_int_early,
         )
 
+    def _max_storms(self, rs: _ReviewState) -> int:
+        return min(self._policy.max_storms, LARGE_MAX_STORMS) if rs.is_large else self._policy.max_storms
+
+    def _max_retiers(self, rs: _ReviewState) -> int:
+        return min(self._policy.max_retiers, LARGE_MAX_RETIERS) if rs.is_large else self._policy.max_retiers
+
+    def _max_reprofiles(self, rs: _ReviewState) -> int:
+        return min(self._policy.max_reprofiles, LARGE_MAX_REPROFILES) if rs.is_large else self._policy.max_reprofiles
+
+    def _max_instant_reprofiles(self, rs: _ReviewState) -> int:
+        return (
+            min(self._policy.max_instant_reprofiles, LARGE_MAX_INSTANT_REPROFILES)
+            if rs.is_large else
+            self._policy.max_instant_reprofiles
+        )
+
     def _review_storm(self, rs: _ReviewState, finding: _StormFinding) -> Plan | None:
-        p = self._policy
         sites = finding.sites
         frame = finding.frame
         regular_storm = finding.regular_storm
@@ -601,6 +632,7 @@ class StormReviewer:
         reprof_map = self._build_reprof_map(rs.prev, rs.despecialize)
         miss_store = rs.prev.get('miss_store')
         spliced_set = frozenset(rs.prev.get('spliced_sites', ()))
+        max_inst_reprof = self._max_instant_reprofiles(rs)
 
         if regular_storm and rs.counts is None:
             # If a spliced dynamic call site recorded a callee miss in `miss_store` (`GuardIs` missed because a
@@ -614,7 +646,7 @@ class StormReviewer:
                         reprof_map.get(off) == Callees.name and
                         isinstance(rs.store, ProfileStore) and
                         isinstance(miss_store, ProfileStore) and
-                        rs.instant_reprofiles < p.max_instant_reprofiles and
+                        rs.instant_reprofiles < max_inst_reprof and
                         miss_store.address_and_count(Callees.name, off)[0] != 0 and
                         any(miss_store.read(Callees.name, off) or ())
                     )
@@ -677,7 +709,7 @@ class StormReviewer:
             )
         ):
             rs.storms += 1
-            if rs.storms > p.max_storms or (not sites and rs.observed):
+            if rs.storms > self._max_storms(rs) or (not sites and rs.observed):
                 # nothing more a compile from a profile can do: the first tier, with nothing asked of the
                 # frame either (what it kept leaving at may have been just that)
                 return Plan(tiers.ENTRY, settled=True, observed=True, storms=rs.storms)
@@ -733,7 +765,7 @@ class StormReviewer:
             reprof_candidates and
             isinstance(rs.store, ProfileStore) and
             isinstance(miss_store, ProfileStore) and
-            rs.instant_reprofiles < self._policy.max_instant_reprofiles
+            rs.instant_reprofiles < self._max_instant_reprofiles(rs)
         ):
             for off in reprof_candidates:
                 rs.store.merge_miss(miss_store, reprof_map[off], off)
@@ -773,13 +805,13 @@ class StormReviewer:
         if not reprof_candidates or not isinstance(rs.store, ProfileStore):
             return None
 
-        p = self._policy
         raw_snaps = rs.prev.get('compile_snaps')
         compile_snaps: ta.Mapping[int, bytes] = (
             dict(zip(raw_snaps[::2], raw_snaps[1::2]))
             if isinstance(raw_snaps, tuple) else
             (raw_snaps or EMPTY_DICT)
         )
+        max_inst_reprof = self._max_instant_reprofiles(rs)
         already_updated = (
             frozenset(
                 off
@@ -789,7 +821,7 @@ class StormReviewer:
                     rs.store.read_bytes(reprof_map[off], off) != compile_snaps[skey]
                 )
             )
-            if rs.instant_reprofiles < p.max_instant_reprofiles else
+            if rs.instant_reprofiles < max_inst_reprof else
             frozenset()
         )
         if already_updated and already_updated == reprof_candidates:
@@ -800,7 +832,7 @@ class StormReviewer:
                 return demote
             return rs.make_plan(instant_reprofiles=rs.instant_reprofiles + 1)
 
-        if rs.reprofiles >= p.max_reprofiles:
+        if rs.reprofiles >= self._max_reprofiles(rs):
             return None
 
         can_reprofile = reprof_candidates
@@ -844,7 +876,7 @@ class StormReviewer:
 
         if give_up or frame:
             rs.storms += 1
-            if rs.storms > self._policy.max_storms:
+            if rs.storms > self._max_storms(rs):
                 return Plan(tiers.ENTRY, settled=True, observed=True, storms=rs.storms)
             rs.despecialize |= give_up
             if frame:
@@ -853,8 +885,10 @@ class StormReviewer:
         return None
 
     def _try_retier(self, rs: _ReviewState) -> Plan | None:
-        p = self._policy
-        if rs.prev.get('held_back') and rs.retiers < p.max_retiers:
+        max_retiers = self._max_retiers(rs)
+        if max_retiers <= 0:
+            return None
+        if rs.prev.get('held_back') and rs.retiers < max_retiers:
             rs.retiers += 1  # (compiled again: its callees may have profiles by now)
             return rs.make_plan(keep_deopt_base=True)
 
@@ -869,10 +903,10 @@ class StormReviewer:
                     any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits)
                 )
             else:
-                ub_ready = rs.retiers < p.max_retiers and any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits)
+                ub_ready = rs.retiers < max_retiers and any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits)
 
         fl_ready = bool(
-            rs.retiers < p.max_retiers and
+            rs.retiers < max_retiers and
             fl_waits and
             rs.prev.get('frameless_offset') is None and
             all(_rt.state_frameless_status(sa) == 1 for sa in fl_waits),

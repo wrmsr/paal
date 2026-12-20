@@ -3851,3 +3851,54 @@ def test_pea_virtual_arg_exposed_across_non_cut_resumed_not_clobbered() -> None:
         [([_Cell(1), _Cell(2)],), ([_Cell(3), _Cell(4)],)],
         [([_Cell(1), _AltCell(99), _Cell(2)],), ([_Cell(99)],)],
     )
+
+
+def test_pea_distinct_virtual_allocs_do_not_alias_across_deopt() -> None:
+    """
+    Regression (sympy `StrPrinter._print_Mul`): PEA's dominator-tree snapshot cache (`_dom_vr_cache` in
+    `commitsnap.py`) must key by `vid` so distinct virtual allocations with identical initial contents (e.g.
+    `a = []; b = []; c = []`, two empty dicts, or two identically initialized mutable instances) do not share a
+    single `VirtualList`/`VirtualDict`/`VirtualRecord` op and materialize as aliases of one object on deopt.
+    """
+
+    class _Good:
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+    class _Alt:
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+    class _Mut:
+        __slots__ = ('v',)
+
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+    def three_lists(obj: ta.Any) -> tuple[bool, list[int], list[int], list[int]]:
+        a: list[int] = []
+        b: list[int] = []
+        c: list[int] = []
+        # Deopt trigger before lists escape/materialize: `_Good.x` is specialized, `_Alt` deopts here.
+        v = obj.x
+        a.append(v)
+        b.append(v + 1)
+        return (a is not b and a is not c and b is not c), a, b, c
+
+    def two_dicts(obj: ta.Any) -> tuple[bool, dict[str, int], dict[str, int]]:
+        d1: dict[str, int] = {}
+        d2: dict[str, int] = {}
+        v = obj.x
+        d1['a'] = v
+        return (d1 is not d2), d1, d2
+
+    def two_records(obj: ta.Any) -> tuple[bool, int, int]:
+        p = _Mut(1)
+        q = _Mut(1)
+        v = obj.x
+        p.v = v
+        return (p is not q), p.v, q.v
+
+    check(three_lists, [(_Good(1),), (_Good(2),), (_Good(3),)], [(_Alt(9),)])
+    check(two_dicts, [(_Good(1),), (_Good(2),), (_Good(3),)], [(_Alt(9),)])
+    check(two_records, [(_Good(10),), (_Good(20),), (_Good(30),)], [(_Alt(99),)])

@@ -173,11 +173,16 @@ def _count_use_phi(b: Blk, tmp: list[Tmp]) -> None:
         p = p.link
 
 
+_RTMP_LIMIT = 1 << 29  # RTMP == 0, so `0 <= r < _RTMP_LIMIT` iff `ref_type(r) == RTMP` and `ref_val(r) == r`
+
+
 def _count_use_ins_all(start: Blk | None, tmp: list[Tmp], cold_sites: list | None = None) -> bool:
     widths = _WIDTHS_FLAT
     nop = NOP
     kw = KW
     ocoldmap = int(O.coldmap)
+    tmp0 = TMP0
+    rtmp_lim = _RTMP_LIMIT
     has_phi = False
     b = start
     while b is not None:
@@ -185,16 +190,14 @@ def _count_use_ins_all(start: Blk | None, tmp: list[Tmp], cold_sites: list | Non
             has_phi = True
         bid = b.id
         ins = b.ins
-        for idx in range(len(ins)):
-            i = ins[idx]
+        for idx, i in enumerate(ins):
             i.iid = idx
             a = i.to
-            if ref_type(a) != RTMP:  # check(rtype(i.to) == RTMP), for any but the null ref
+            if a >= rtmp_lim or a < 0:  # check(rtype(i.to) == RTMP), for any but the null ref
                 check(False)
                 return has_phi
-            t = ref_val(a)
-            if t != 0:
-                tm = tmp[t]
+            if a != 0:
+                tm = tmp[a]
                 icls = i.cls
                 tm.width = widths[i.op + (nop if icls == kw else 0)]
                 tm.def_ = i
@@ -204,29 +207,21 @@ def _count_use_ins_all(start: Blk | None, tmp: list[Tmp], cold_sites: list | Non
 
             if i.op == ocoldmap and cold_sites:
                 for vr in cold_sites[rsval(i.arg0)].vals:
-                    if ref_type(vr) == RTMP:
-                        vt = ref_val(vr)
-                        if vt >= TMP0:
-                            tmp[vt].nuse += 1
+                    if tmp0 <= vr < rtmp_lim:
+                        tmp[vr].nuse += 1
                 continue
 
             a = i.arg0
-            if ref_type(a) == RTMP:
-                t = ref_val(a)
-                if t >= TMP0:
-                    tmp[t].nuse += 1
+            if tmp0 <= a < rtmp_lim:
+                tmp[a].nuse += 1
 
             a = i.arg1
-            if ref_type(a) == RTMP:
-                t = ref_val(a)
-                if t >= TMP0:
-                    tmp[t].nuse += 1
+            if tmp0 <= a < rtmp_lim:
+                tmp[a].nuse += 1
 
         a = b.jmp.arg
-        if ref_type(a) == RTMP:
-            t = ref_val(a)
-            if t >= TMP0:
-                tmp[t].nuse += 1
+        if tmp0 <= a < rtmp_lim:
+            tmp[a].nuse += 1
         b = b.link
     return has_phi
 
@@ -238,18 +233,18 @@ def _scatter_use_phi(
         use_obj: list[Ins | Phi | None],
 ) -> None:
     tag = UPHI_TAG | b.id
+    tmp0 = TMP0
+    rtmp_lim = _RTMP_LIMIT
     p = b.phi
     while p is not None:
         for pa in p.arg:
-            if ref_type(pa) == RTMP:
-                t = ref_val(pa)
-                if t >= TMP0:
-                    tm_a = tmp[t]
-                    c = tm_a.nuse
-                    tm_a.nuse = c + 1
-                    pos = tm_a.use_off + c
-                    use_tag[pos] = tag
-                    use_obj[pos] = p
+            if tmp0 <= pa < rtmp_lim:
+                tm_a = tmp[pa]
+                c = tm_a.nuse
+                tm_a.nuse = c + 1
+                pos = tm_a.use_off + c
+                use_tag[pos] = tag
+                use_obj[pos] = p
         p = p.link
 
 
@@ -261,58 +256,50 @@ def _scatter_use_ins_all(
         cold_sites: list | None = None,
 ) -> None:
     ocoldmap = int(O.coldmap)
+    tmp0 = TMP0
+    rtmp_lim = _RTMP_LIMIT
     b = start
     while b is not None:
         bid = b.id
-        ins = b.ins
         tag_ins = UINS_TAG | bid
-        for idx in range(len(ins)):
-            i = ins[idx]
+        for i in b.ins:
             if i.op == ocoldmap and cold_sites:
                 for vr in cold_sites[rsval(i.arg0)].vals:
-                    if ref_type(vr) == RTMP:
-                        t = ref_val(vr)
-                        if t >= TMP0:
-                            tm = tmp[t]
-                            c = tm.nuse
-                            tm.nuse = c + 1
-                            pos = tm.use_off + c
-                            use_tag[pos] = tag_ins
-                            use_obj[pos] = i
+                    if tmp0 <= vr < rtmp_lim:
+                        tm = tmp[vr]
+                        c = tm.nuse
+                        tm.nuse = c + 1
+                        pos = tm.use_off + c
+                        use_tag[pos] = tag_ins
+                        use_obj[pos] = i
                 continue
 
             a = i.arg0
-            if ref_type(a) == RTMP:
-                t = ref_val(a)
-                if t >= TMP0:
-                    tm = tmp[t]
-                    c = tm.nuse
-                    tm.nuse = c + 1
-                    pos = tm.use_off + c
-                    use_tag[pos] = tag_ins
-                    use_obj[pos] = i
-
-            a = i.arg1
-            if ref_type(a) == RTMP:
-                t = ref_val(a)
-                if t >= TMP0:
-                    tm = tmp[t]
-                    c = tm.nuse
-                    tm.nuse = c + 1
-                    pos = tm.use_off + c
-                    use_tag[pos] = tag_ins
-                    use_obj[pos] = i
-
-        a = b.jmp.arg
-        if ref_type(a) == RTMP:
-            t = ref_val(a)
-            if t >= TMP0:
-                tm = tmp[t]
+            if tmp0 <= a < rtmp_lim:
+                tm = tmp[a]
                 c = tm.nuse
                 tm.nuse = c + 1
                 pos = tm.use_off + c
-                use_tag[pos] = UJMP_TAG | bid
-                use_obj[pos] = None
+                use_tag[pos] = tag_ins
+                use_obj[pos] = i
+
+            a = i.arg1
+            if tmp0 <= a < rtmp_lim:
+                tm = tmp[a]
+                c = tm.nuse
+                tm.nuse = c + 1
+                pos = tm.use_off + c
+                use_tag[pos] = tag_ins
+                use_obj[pos] = i
+
+        a = b.jmp.arg
+        if tmp0 <= a < rtmp_lim:
+            tm = tmp[a]
+            c = tm.nuse
+            tm.nuse = c + 1
+            pos = tm.use_off + c
+            use_tag[pos] = UJMP_TAG | bid
+            use_obj[pos] = None
         b = b.link
 
 
@@ -373,24 +360,141 @@ def _refindex(ctx: Context, t: int, fn: Fn) -> Ref:
     return new_tmp(ctx, fn.tmp[t].name, fn.tmp[t].cls, fn)
 
 
-def _defblks(fn: Fn) -> dict[int, list[Blk]]:
-    """The blocks holding an instruction that defines it, per temporary - in layout order."""
+def _defblks(
+        fn: Fn,
+        only: set[int] | frozenset[int] | None = None,
+) -> tuple[dict[int, list[Blk]], dict[int, set[int]]]:
+    """The blocks defining each temporary in `b.ins` (layout order) and via `b.phi` (block-id sets)."""
 
     defblks: dict[int, list[Blk]] = {}
+    phi_defids: dict[int, set[int]] = {}
     b = fn.start
     while b is not None:
+        p = b.phi
+        while p is not None:
+            to = p.to
+            if ref_type(to) == RTMP:
+                t = ref_val(to)
+                if t >= TMP0 and (only is None or t in only):
+                    ps = phi_defids.get(t)
+                    if ps is None:
+                        phi_defids[t] = {b.id}
+                    else:
+                        ps.add(b.id)
+            p = p.link
         for i in b.ins:
             to = i.to
-            if ref_type(to) == RTMP and ref_val(to) >= TMP0:
-                bs = defblks.get(ref_val(to))
-                if bs is None:
-                    defblks[ref_val(to)] = [b]
-
-                elif bs[-1] is not b:
-                    bs.append(b)
+            if ref_type(to) == RTMP:
+                t = ref_val(to)
+                if t >= TMP0 and (only is None or t in only):
+                    bs = defblks.get(t)
+                    if bs is None:
+                        defblks[t] = [b]
+                    elif bs[-1] is not b:
+                        bs.append(b)
         b = b.link
 
-    return defblks
+    return defblks, phi_defids
+
+
+def _single_tmp_live(
+        fn: Fn,
+        t: int,
+        def_blks: list[Blk],
+        phi_def_ids: set[int] | frozenset[int] = frozenset(),
+) -> tuple[set[int], set[int]]:
+    """
+    Exact per-temporary `(live_in_ids, live_out_ids)` via backward CFG DFS from uses, stopping at defining blocks.
+    Avoids running a full-function bitset `fill_live` over tens of thousands of already-SSA temporaries when only a
+    handful of promoted temporaries need phi insertion.
+    """
+
+    tm = fn.tmp[t]
+    rpo = fn.rpo
+    use_tag = fn.use_tag
+    use_obj = fn.use_obj
+    def_ids = {b.id for b in def_blks}
+    live_in: set[int] = set()
+    live_out: set[int] = set()
+    wl: list[Blk] = []
+    seen_use_blks: set[int] = set()
+    cold_sites = fn.cold_sites
+    ocoldmap = int(O.coldmap)
+
+    uoff = tm.use_off
+    for uidx in range(uoff, uoff + tm.nuse):
+        tag = use_tag[uidx]
+        ty = tag >> USE_TY_SHIFT
+        if ty == UPHI:
+            phi = use_obj[uidx]
+            if not isinstance(phi, Phi):
+                continue
+            for a in range(phi.narg):
+                pa = phi.arg[a]
+                if ref_type(pa) == RTMP and ref_val(pa) == t:
+                    pb = phi.blk[a]
+                    pbid = pb.id
+                    if pbid not in live_out:
+                        live_out.add(pbid)
+                        if pbid not in def_ids and pbid not in live_in:
+                            live_in.add(pbid)
+                            if pbid not in phi_def_ids:
+                                wl.append(pb)
+            continue
+
+        bid = tag & USE_BID_MASK
+        if bid in seen_use_blks or bid in live_in:
+            continue
+        seen_use_blks.add(bid)
+        ub = rpo[bid]
+        if bid not in def_ids:
+            live_in.add(bid)
+            if bid not in phi_def_ids:
+                wl.append(ub)
+            continue
+
+        # Block both defines and uses `t`: upward-exposed iff a use precedes the first def in `ub.ins`.
+        for i in ub.ins:
+            if i.op == ocoldmap and cold_sites:
+                for vr in cold_sites[rsval(i.arg0)].vals:
+                    if ref_type(vr) == RTMP and ref_val(vr) == t:
+                        live_in.add(bid)
+                        if bid not in phi_def_ids:
+                            wl.append(ub)
+                        break
+                else:
+                    if ref_type(i.to) == RTMP and ref_val(i.to) == t:
+                        break
+                    continue
+                break
+            a0 = i.arg0
+            if ref_type(a0) == RTMP and ref_val(a0) == t:
+                live_in.add(bid)
+                if bid not in phi_def_ids:
+                    wl.append(ub)
+                break
+            a1 = i.arg1
+            if ref_type(a1) == RTMP and ref_val(a1) == t:
+                live_in.add(bid)
+                if bid not in phi_def_ids:
+                    wl.append(ub)
+                break
+            to = i.to
+            if ref_type(to) == RTMP and ref_val(to) == t:
+                break
+
+    while wl:
+        b = wl.pop()
+        for p in b.pred:
+            pbid = p.id
+            if pbid not in live_out:
+                live_out.add(pbid)
+                if pbid not in def_ids and pbid not in live_in:
+                    live_in.add(pbid)
+                    if pbid not in phi_def_ids:
+                        wl.append(p)
+
+    return live_in, live_out
 
 
 def _phiins(ctx: Context, fn: Fn) -> None:
@@ -398,15 +502,9 @@ def _phiins(ctx: Context, fn: Fn) -> None:
     tmp = fn.tmp
     rpo = fn.rpo
     use_tag = fn.use_tag
+    start_id = nn(fn.start).id
 
-    # qbe walks every instruction of the function for each temporary that gets this far - and each temporary without a
-    # definition does, of which a function can have thousands. The walk zeroes every block's visit count and acts on
-    # the blocks defining the temporary. Here those blocks come from an index made at the first walk (a walk changes
-    # the definitions of its own temporary only), and from the second walk on the only counts to zero are the ones
-    # the walk before raised (`counted`).
-    defblks: dict[int, list[Blk]] | None = None
-    counted: list[Blk] = []
-    u: set[int] = set()  # the ids of the blocks on stk
+    cands: list[int] = []
     for t in range(TMP0, fn.ntmp):
         tm = tmp[t]
         tm.visit = 0
@@ -427,7 +525,7 @@ def _phiins(ctx: Context, fn: Fn) -> None:
             else:
                 continue
 
-            if defb == nn(fn.start).id:
+            if defb == start_id:
                 continue
 
             # paal extension (opt-in, util.options['ssa_input']): a single definition whose block dominates every use is
@@ -443,23 +541,44 @@ def _phiins(ctx: Context, fn: Fn) -> None:
                 else:
                     continue
 
-        if defblks is None:
-            fill_fron(fn)
-            fill_live(ctx, fn)
-            defblks = _defblks(fn)
-            b_clr = fn.start
-            while b_clr is not None:
-                b_clr.visit = 0
-                b_clr = b_clr.link
-        else:
+        cands.append(t)
+
+    if not cands:
+        return
+
+    fill_fron(fn)
+    use_per_tmp_live = len(cands) <= 128
+    if not use_per_tmp_live:
+        fill_live(ctx, fn)
+    defblks, phi_defids = _defblks(fn, set(cands))
+    b_clr = fn.start
+    while b_clr is not None:
+        b_clr.visit = 0
+        b_clr = b_clr.link
+
+    counted: list[Blk] = []
+    u: set[int] = set()  # the ids of the blocks on stk
+    for t in cands:
+        tm = tmp[t]
+        if counted:
             for b in counted:
                 b.visit = 0
             counted.clear()
 
+        t_defblks = defblks.get(t, ())
+        live_in: set[int] | None
+        live_out: set[int] | None
+        if use_per_tmp_live:
+            live_in, live_out = _single_tmp_live(fn, t, list(t_defblks), phi_defids.get(t, frozenset()))
+        else:
+            live_in = None
+            live_out = None
+
         k = KX
         stk: list[Blk] = []
-        for b in defblks.get(t, ()):
+        for b in t_defblks:
             r: Ref | None = None
+            is_out = (b.id in live_out) if live_out is not None else b.out.has(t)
             for i in b.ins:
                 if r is not None:
                     a = i.arg0
@@ -471,7 +590,7 @@ def _phiins(ctx: Context, fn: Fn) -> None:
 
                 to = i.to
                 if ref_type(to) == RTMP and ref_val(to) == t:
-                    if not b.out.has(t):
+                    if not is_out:
                         r = _refindex(ctx, t, fn)
                         i.to = r
                     else:
@@ -498,7 +617,8 @@ def _phiins(ctx: Context, fn: Fn) -> None:
                     fb.visit += 1
                     if fb.visit == 1:
                         counted.append(fb)
-                        if fb.in_.has(t):
+                        is_in = (fb.id in live_in) if live_in is not None else fb.in_.has(t)
+                        if is_in:
                             fb.phi = new_phi(fn, cls=k, to=TMP(t), link=fb.phi)
                             if fb.id not in defs and fb.id not in u:
                                 u.add(fb.id)

@@ -107,6 +107,7 @@ _ENV_MODE = 'PAAL_PYPERF_MODE'
 _ENV_THRESHOLD = 'PAAL_PYPERF_THRESHOLD'
 _ENV_WORKERS = 'PAAL_PYPERF_WORKERS'
 _ENV_SETTLE_TIMEOUT = 'PAAL_PYPERF_SETTLE_TIMEOUT'
+_ENV_TIMEOUT = 'PAAL_PYPERF_TIMEOUT'
 _ENV_FACTS_OUT = 'PAAL_PYPERF_FACTS_OUT'
 _ENV_EXT_WARMUP = 'PAAL_PYPERF_EXT_WARMUP'
 
@@ -662,6 +663,8 @@ def _settle_task(
         dummy_task: ta.Any,
         *,
         settle_timeout_s: float,
+        threshold: int = 2,
+        engine: str = '',
 ) -> None:
     """
     Drive `task_func` until the JIT has compiled, tier-promoted, and settled with zero background compiles in flight.
@@ -672,6 +675,13 @@ def _settle_task(
 
     _rt.set_thread_disabled(True)
     try:
+        promote_after = 0
+        if engine.startswith('hir'):
+            from ...hir.runtime import tiers  # noqa: PLC0415
+
+            promote_after = tiers.FIRST.promote_after
+        promote_loops = threshold + promote_after
+
         started = time.monotonic()
         deadline = started + settle_timeout_s
 
@@ -685,30 +695,39 @@ def _settle_task(
             _rt.set_thread_disabled(True)
         testing.wait_jit_idle(timeout=max(1.0, deadline - time.monotonic()))
 
-        # Choose a per-pass batch size large enough to cross threshold + promote_after=8 + RETIER_AFTER=64 quickly
-        # without spending excessive wall time on slow benchmarks.
+        # Choose a per-pass batch size large enough to cross threshold + promote_after + RETIER_AFTER quickly
+        # without spending excessive wall time or serial wait_jit_idle barriers on slower benchmarks.
         if one_s < 0.0005:
             batch = 64
         elif one_s < 0.005:
             batch = 16
         elif one_s < 0.05:
-            batch = max(2, min(16, int(0.08 / one_s)))
+            batch = max(4, min(16, int(0.25 / one_s)))
+        elif one_s < 0.20:
+            batch = max(3, min(6, int(0.50 / one_s)))
+        elif one_s < 0.70:
+            batch = 2
         else:
             batch = 1
 
         calm_passes = 0
         total_loops = 1
-        # Ensure slow single-call-per-iter benchmarks cross threshold + Tier-1 has_loop promote (4) before settling.
-        min_loops = 10 if one_s < 0.25 else 7
-        max_passes = 30 if one_s < 0.15 else 20
+        # Ensure once-per-iter functions cross `threshold + FIRST.promote_after` on moderate-timescale benchmarks
+        # (and `threshold + has_loop promote (4)` on slower ones) before settling. Include `batch` headroom because
+        # hookless swaps / queuing passes can execute up to one batch in ceval before Tier-1 native calls begin.
+        min_loops = max(10, promote_loops + batch + 2) if one_s < 0.25 else 7
+        max_passes = max(20 if one_s < 0.15 else 12, (min_loops + batch - 1) // batch + 6)
         for i in range(max_passes):
             rem = deadline - time.monotonic()
             if rem <= 0:
                 break
             before = (runtime._RUNTIME.compiles, runtime._RUNTIME.swaps[1])  # noqa: SLF001
             n_loops = batch
-            if i == 1 and one_s < 0.05 and n_loops < 10:
-                n_loops = 10
+            if i == 0 and batch > 1 and one_s >= 0.05:
+                # Cross `threshold` cleanly on pass 0 without burning `batch - 1` extra calls in ceval before Tier-1.
+                n_loops = max(1, threshold - 1)
+            elif i == 1 and one_s < 0.05 and n_loops < promote_loops:
+                n_loops = promote_loops
             elif i == 0 and batch == 1 and one_s < 0.05:
                 n_loops = 2
             _rt.set_thread_disabled(False)
@@ -780,8 +799,17 @@ def run_inprocess_bench(
     threshold = int(cfg['threshold'])
     compile_workers = int(cfg['compile_workers'])
     settle_timeout_s = float(cfg['settle_timeout_s'])
+    proc_timeout_s = float(cfg.get('timeout_s') or 0.0)
     facts_out = str(cfg['facts_out'])
     _WORKER_STATE['engine'] = engine
+
+    # Bound cumulative settle time across multi-sub-benchmark scripts (e.g. `sympy` with 4 sub-benchmarks) so they
+    # cannot exhaust the outer subprocess timeout solely in settle loops (no-op for single-benchmark scripts).
+    effective_settle_s = settle_timeout_s
+    if proc_timeout_s > 0.0:
+        spent_s = sum(_WORKER_STATE['settled_s'].values())
+        proc_settle_cap = max(12.0, proc_timeout_s * 0.55 - spent_s)
+        effective_settle_s = min(effective_settle_s, proc_settle_cap)
 
     worker_mod = importlib.import_module('pyperf._worker')
 
@@ -789,6 +817,8 @@ def run_inprocess_bench(
     try:
         if not _WORKER_STATE['installed']:
             _install_engine(engine, threshold=threshold, compile_workers=compile_workers)
+            # `api.install()` resets `set_thread_disabled(False)` in its finally block; re-disable for harness setup.
+            _rt.set_thread_disabled(True)
             _WORKER_STATE['installed'] = True
             _register_worker_finish(facts_out)
 
@@ -796,7 +826,14 @@ def run_inprocess_bench(
         orig_task_func = getattr(manager, '_task_func')
         func_meta = getattr(manager, '_func_metadata')
         dummy_task = worker_mod.WorkerProcessTask(manager.runner, task_name, orig_task_func, func_meta)
-        _settle_task(task_name, orig_task_func, dummy_task, settle_timeout_s=settle_timeout_s)
+        _settle_task(
+            task_name,
+            orig_task_func,
+            dummy_task,
+            settle_timeout_s=effective_settle_s,
+            threshold=threshold,
+            engine=engine,
+        )
 
         # Keep pyperf's own loop harness, metadata collector (psutil/platform), and JSON dumper out of the JIT queue
         # so compiles/deopts/code_kb reflect only the benchmark itself and no background compiles start mid-run.
@@ -813,8 +850,9 @@ def run_inprocess_bench(
             return orig_create_bench(manager)
         finally:
             setattr(manager, '_task_func', orig_task_func)
-    finally:
+    except BaseException:
         _rt.set_thread_disabled(False)
+        raise
 
 
 ##
@@ -1040,6 +1078,7 @@ def run_one(
                 env[_ENV_THRESHOLD] = str(threshold)
                 env[_ENV_WORKERS] = str(compile_workers)
                 env[_ENV_SETTLE_TIMEOUT] = str(settle_timeout_s)
+                env[_ENV_TIMEOUT] = str(timeout_s)
                 env[_ENV_FACTS_OUT] = facts_json
 
         if cpu_affinity and (taskset := shutil.which('taskset')):

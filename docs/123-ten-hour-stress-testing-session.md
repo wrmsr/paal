@@ -490,6 +490,17 @@ Expanded `paal/tests/fuzz/` ahead of sustained campaigns:
       Verified clean across release, 3-layer TSan (`0` reports), 4-layer ASan (`0` reports), `qemu-aarch64`, and
       Campaign H (exact re-run of Campaign G's `--seed 7777` -> **126/126 ok, 0 findings**) + Campaign I (**101/101
       ok, 0 findings** across all 8 modes).
+23. **PEA `_dom_vr_cache` aliasing distinct virtual allocations across deopts (surfaced during `sympy_str` profiling,
+    `paal/hir/passes/escape/pea/commitsnap.py`):**
+    - `build_virtual_snapshot_op()` keyed `_dom_vr_cache` by `dom_sig` without `vid`, so distinct virtual allocations
+      with identical initial contents (`a = []; b = []; pow_paren = []` in `StrPrinter._print_Mul`, or two empty dicts
+      / identically initialized mutable records) shared a single `VirtualList`/`VirtualDict`/`VirtualRecord` op across
+      dominated `FrameState`s. When `CheckBreaker` deopted at offset `1516` before materialization, `virt_cache`
+      allocated one `list` and bound all three locals (`id(a) == id(b) == id(pow_paren)`), crashing with
+      `AttributeError: 'Integer' object has no attribute 'base'`.
+    - Included `vid` in `dom_sig` for `TupleDesc`, `ListDesc`, `DictDesc`, `RecordDesc`, and `AllocDesc` (preserving
+      cross-deopt deduplication for the same virtual object while never aliasing distinct allocations). Added permanent
+      regression test `test_pea_distinct_virtual_allocs_do_not_alias_across_deopt` in `paal/hir/tests/test_escape.py`.
 
 ### 8.2 Non-Trivial Bugs / Design Issues for Owner Discussion
 
@@ -521,13 +532,48 @@ Expanded `paal/tests/fuzz/` ahead of sustained campaigns:
    - Verified in `paal/_rt/eval.cc` that `swap_pending` already stores weakrefs (`PyWeakref_NewRef`) and caps per-code
      queueing at `hookless_queued >= 64` for ephemeral closure factories; only the active `py_swap_vectorcalls()` batch
      briefly holds strong references in its local `funcs` list during one STW. Documented both behaviors in `CAVEATS.md`.
-3. **`sympy` 180s compile timeout across all 3 JIT modes (`hir direct`, `hir hookless`, `rote`) + `still_compiling`
-   at 60s cap on 12 large `pyperformance` apps:**
-   - `sympy` timed out at 180s on all three JIT columns (`ceval` passes in ~0.8s across 4 sub-benchmarks), and 10–12
-     large apps (`dask`, `docutils`, `fastapi`, `regex_compile`, `regex_v8`, `sphinx`, `sqlalchemy_declarative`,
-     `sqlglot_v2_*`) hit the 60s settle cap so compiles continued during timed measurements.
-   - **Discussion:** Consider a compile-budget / function-size / queue-priority audit for large-graph apps (and check
-     whether any remaining quadratic pass in HIR/PEA/refcounts or QBE slows down `sympy` specifically).
+3. **[RESOLVED] `sympy` 180s compile timeout across all 3 JIT modes (`hir direct`, `hir hookless`, `rote`) +
+   `still_compiling` at 60s cap on large `pyperformance` apps (4A + 4B + 4C):**
+   - **Root causes identified:**
+     - *4A (compiler hot spots):* On large functions like `Mul.flatten` (8,526 B), `paal/qbe/ssa.py::_phiins` ran
+       full-function `fill_live` over 22,296 temps for just 13 promoted candidates (`1.021 s`); `fill_use` made ~7.7M
+       Python calls to `ref_type`/`ref_val`; Tier-1 (`hir_first`) ran all 15 `default_passes()` (`0.779 s`) plus
+       `alias`/`coalesce` and `stack.reuse_slots` (`> 32` slots) in `qbe/driver.py`.
+     - *4B/4C (large-app queue & recompile amplification):* No configurable bytecode ceiling in `HirEngine`; FIFO/raw
+       call-count queueing let multi-KB cold functions block small hot functions; `threshold=2` enqueued multi-KB cold
+       helpers after 2 calls; and `StormReviewer` applied small-function budgets (`max_retiers=3`,
+       `max_instant_reprofiles=6`, `max_reprofiles=2`, `max_storms=8`) to 8.5 KB polymorphic functions, causing
+       `Mul.flatten` to serialize **8 consecutive ~10 s recompiles (72 s)**. Finally, `bench_pyperf.py` ran 4
+       sub-benchmarks sequentially in one 180 s subprocess with independent 60 s settle budgets (`4 * 60 = 240 s > 180 s`).
+   - **Resolution (4A + 4B + 4C):**
+     - **4A (compile-time speedups):** Added exact per-candidate backward CFG DFS `_single_tmp_live` (with `phi_def_ids`
+       handling, verified bit-for-bit against `live.fill_live`) in `paal/qbe/ssa.py` (`QBE ssa` on `Mul.flatten`:
+       **`1.021 s -> 0.144 s`, 7.09x faster**) and inlined `TMP0 <= a < _RTMP_LIMIT` in `fill_use`; added lean
+       `first_tier_passes()` (`FoldConstants`, `SimplifyCfg`, `OptimizeRefcounts`, `EliminateGuards`) in
+       `paal/hir/passes/pipelines.py`; skipped `alias`, `load_opt`, `coalesce`, `ifconvert` and raised fast-mode
+       `reuse_slots` threshold `32 -> 512` in `paal/qbe/driver.py` (keeping `gvn` + `gcm` paired for `amd64/isel` and
+       SSA dominance). Cut `Mul.flatten` Tier-1 compile time **>2x**.
+     - **4B (configurable HIR size cap):** Added `max_bytecode: int | None = None` to `InstallConfig`, `install()`,
+       `install_from_config()`, `JitRuntime.max_bytecode_bytes`, and `HirEngine.max_bytecode_bytes`
+       (`DEFAULT_MAX_BYTECODE_BYTES = 12288` / `PAAL_HIR_MAX_BYTECODE`, `0` = unlimited; keeps all hot `paal/qbe` &
+       `paal/mir` methods up to 10.6 KB eligible) refusing oversized code upfront as `reason='too_large'`.
+     - **4C (cost-aware queue priority, size scaling, backpressure & large-code storm dampening):** Updated
+       `queue_hottest_to_head` (`paal/_rt/codestate.cc`) to Smith's-rule priority `(count << 12) / (bc_bytes + 256)`,
+       raised `refresh_effective_threshold_locked` backpressure cap `15 -> 63` (`eff <= 254`), added
+       `effective_threshold_for()` size scaling (`<=2 KB: 1x`, `2–4 KB: 8x`, `4–8 KB: 32x`, `>8 KB: 64x` when
+       `eff > 1 && !sync_mode`) in `paal/_rt/eval.cc`, added `StormPolicy.large_code_bytes = 4096` dampening
+       (`max_retiers=0`, `max_reprofiles=0`, `max_instant_reprofiles=1`, `max_storms=2`) in
+       `paal/hir/runtime/storms.py`, and added cumulative multi-sub-benchmark settle budgeting + inter-sub-benchmark
+       `set_thread_disabled(True)` in `paal/tools/bench/{bench_pyperf.py,pyperf_site/sitecustomize.py}`.
+   - **Verification & impact:** Added permanent unit/regression tests in `paal/qbe/tests/test_units.py`
+     (`test_ssa_single_tmp_live_matches_fill_live`, `test_driver_fast_preserves_gvn_and_gcm_invariants`),
+     `paal/hir/tests/test_tiers.py` (`test_hir_max_bytecode_cap_refuses_oversized_functions`,
+     `test_size_scaled_enqueue_threshold_defers_large_cold_functions`), and `paal/hir/tests/test_storms.py`
+     (`test_large_code_bytes_dampens_retier_and_probe_reprofile`); verified under release, 4-layer ASan (`0` reports),
+     3-layer TSan (`0` PAAL reports), and Darwin `-U__linux__ -Werror`. Under PGO+LTO `bench_pyperf` (default 180 s
+     timeout, even under host load average ~60), **`sympy` now passes all 4 sub-benchmarks with 0 errors on both
+     `hir direct` (`178.0 s`) and `hir hookless` (`172.1 s`)** (previously 180 s `TIMEOUT` on both; `4` sub-benchmarks
+     settle to `idle=True` in `90.0 s` total on quiet 5-call runs).
 4. **[RESOLVED] `paal/_rt/gc.cc` abandoned-segment path (`abandoned_sweep_visit_cb`) violated CPython 3.15t
    `ensure_shared_on_resize` invariant by pinning live C-local / stack-only `list`s across STW release:**
    - **Caught by:** `paal/tests/test_combined_stress.py::test_mt_jit_reclaim_and_paal_gc_concurrent[False]` under
@@ -612,21 +658,48 @@ Expanded `paal/tests/fuzz/` ahead of sustained campaigns:
      - Verified `make fgc` (`flake8`, `ruff`, `mypy` across 1,205 files) + 664+ tests (`test_clean`, `test_import`,
        `test_autoload`, `test_independence`, `test_lazy_imports`, `test_self_accel`, `test_compile_workers`,
        `dataclasses/tests`, `rote/tests`, `llpy/tests`, `cpy/tests`, `mir/tests`, `opinfo/tests`, `gc/tests/test_probe`).
-2. **`async_tree_eager` `+56%` regression vs `20261205` (`107.7 -> 168.3 ms`, `0.83x -> 1.27x` vs `ceval`, all
-   `async_tree*` +5% to +56%):**
-   - Settled cleanly (`9.79 s`, `still_compiling=[]`, only 18 deopts, rock-solid `vals=[172.7, 175.5, 158.3, 160.5,
-     174.3]`), yet `opt_compiles` dropped from **`83 -> 57`** and `code_kb` from **`453 -> 341 KB`**! 26 fewer
-     functions (likely in `asyncio` task/future/gather machinery) reached Tier 2 compared to `20261205`.
-3. **`richards_super` `+36%` regression vs `20261205` (`10.7 -> 14.6 ms`, 0 deopts, `still=[]`):**
-   - **Root-caused:** Completely stable (`[14.6, 14.6, 14.5, 14.6, 14.6] ms`, 0 deopts) while plain `richards` only
-     moved `10.8 -> 11.2 ms` (`1.04x`). Direct compile-metadata comparison showed `Task.runTask` dropped from
-     **`spliced=3` (`71.2 KB`)** in `richards` to **`spliced=2` (`32.5 KB`)** in `richards_super` because
-     `super().fn(...)` grew the callees past the inline splice budget, forcing a non-spliced dispatch on the hot loop!
-4. **`raytrace` mid-run regression (`102.1 -> 138.6 ms` mean vs `95.0 ms` min, `+36%`):**
-   - First timed value is **`95.0 ms`** (beating `20261205`'s `102.1 ms`!), then values 2–5 jump to **`[147.2, 157.0,
-     158.5, 135.1] ms`**. Direct inspection shows 6 core methods (`Canvas.plot`, `Point.__sub__`,
-     `Sphere.intersectionTime`, `Vector.scale`, `Vector.dot`, `addColours`) each hit `deopts = 32` (storm recompile
-     threshold), degrading steady-state code quality mid-benchmark (`deopts = 475` total).
+2. **[RESOLVED] `async_tree_eager` `+56%` regression vs `20261205` (`107.7 -> 168.3 ms`, `0.83x -> 1.27x` vs `ceval`,
+   all `async_tree*` +5% to +56%):**
+   - **Root cause:** `FIRST.promote_after` was intentionally raised (`4 -> 16` for non-loop functions), so once-per-iter
+     coroutines in `async_tree_eager` needed `threshold + promote_after = 18` settle loops to reach Tier 2, whereas
+     `bench_pyperf.py::_settle_task` stopped at `min_loops = 10`, leaving 26 `asyncio` functions at Tier 1 during
+     measurement.
+   - **Resolution:** Kept `FIRST.promote_after = 16` as intended and updated `_settle_task` in
+     `paal/tools/bench/bench_pyperf.py` to read `tiers.FIRST.promote_after` (under `_rt.set_thread_disabled(True)`,
+     fixing an import-leak trap where `api.install()` reset `set_thread_disabled(False)`), keep Pass 0 at
+     `max(1, threshold - 1)`, and set `min_loops = max(10, threshold + promote_after + batch + 2)` for moderate-timescale
+     benchmarks (`one_s < 0.25 s`).
+   - **Post-fix PGO+LTO impact:** `async_tree_eager`: **`0.84x–0.88x`** (`hir direct`, `115.14 ms` vs `130.57 ms` quiet /
+     `179.63 ms` vs `213.72 ms` under load, `167–175` compiles, 16–18 deopts) and **`0.96x–0.97x`** (`hir hookless`),
+     fully restoring the `20261205` `0.83x` ratio.
+3. **[RESOLVED] `richards_super` `+36%` regression vs `20261205` (`10.7 -> 14.6 ms`, 0 deopts, `still=[]`):**
+   - **Root cause & A/B benchmark (2A vs 2A+2B):** `HandlerTask.fn` (79 KB machine code) exceeded
+     `FramelessConfig.max_machine_bytes = 64 KB`, losing its frameless entry and in turn stripping `Task.runTask`'s
+     frameless entry. Benchmarked **2A alone** (`max_machine_bytes: 65536 -> 98304` = `96 KB` in
+     `paal/hir/lowering/framelessplan.py`) vs **2A+2B** (adding `super()` splice bonus in `splicing.py`): 2B spliced
+     `DeviceTask.fn` into `Task.runTask`, pushing `Task.runTask` past `max_blocks = 128`, stripping its frameless entry,
+     and regressing `richards_super` by **1.55x** (`75.3 ms` vs `48.95 ms`). Kept **2A alone**, which unlocked frameless
+     entries on **both** `HandlerTask.fn` (`fl_code_bytes=59,990`) and `Task.runTask` (`fl_code_bytes=31,522`), enabling
+     frameless-to-frameless dispatch across all 4 `*.fn` methods.
+   - **Post-fix quiet PGO+LTO impact:** `richards_super`: **`14.6 ms -> 10.77 ms` (`0.17x`, 0 deopts)** (`hir direct`,
+     matching `20261205`'s `10.75 ms`) and **`11.86 ms` (`0.18x`, 0 deopts)** (`hir hookless`); plain `richards` also
+     improved to **`9.22 ms` (`0.16x`, 0 deopts)** (`hir direct`, 14% faster than `20261205`'s `10.76 ms`) and
+     **`10.33 ms` (`0.18x`, 0 deopts)** (`hir hookless`).
+4. **[RESOLVED] `raytrace` mid-run regression (`102.1 -> 138.6 ms` mean vs `95.0 ms` min, `+36%`):**
+   - **Root cause:** Periodic runtime events (`_PY_GC_SCHEDULED_BIT`, `_PY_EVAL_PLEASE_STOP_BIT` from concurrent GC/STW)
+     handing over at loop `BackEdge` (`JUMP_BACKWARD`) were counted by `note_deopt()` as speculation deopts and exposed
+     in `site_leaves`, tripping `StormReviewer` (`deopts = 32`) on 6 core methods (`Canvas.plot`, `Point.__sub__`,
+     `Sphere.intersectionTime`, `Vector.scale`, `Vector.dot`, `addColours`) mid-benchmark and degrading steady-state
+     code quality.
+   - **Resolution:** Added `is_periodic_handover()` in `paal/_rt/{eval.hh,eval.cc}` (guarded in `resume_in_interpreter`
+     and `hir_frameless_finish` in `paal/_rt/hir_frames.cc`) to skip `note_deopt()` when handing over for monitoring or
+     `_PY_EVAL_EVENTS_MASK` at a `JUMP_BACKWARD*` opcode (past `EXTENDED_ARG`, via atomic `_PyOpcode_Deopt`) with
+     `!dep_invalid` and `frame->frame_obj == nullptr`, and excluded `BackEdge` / `CheckBreaker` from `site_leaves` in
+     `paal/hir/runtime/compiling.py`. Added permanent regression test
+     `test_periodic_backedge_gc_does_not_cause_deopt_storm` in `paal/hir/tests/test_storms.py` (verified under release,
+     4-layer ASan `0` reports, 3-layer TSan `0` warnings, and Darwin `-U__linux__ -Werror`).
+   - **Post-fix quiet PGO+LTO impact:** `raytrace`: **`138.6 ms -> 105.27 ms` (`0.32x`)** (`hir direct`, 0 periodic
+     `BackEdge` deopts even under 10 ms background `gc.collect(0)`) and **`111.67 ms` (`0.33x`)** (`hir hookless`).
 5. **Hookless vs Direct gaps (`richards` `4.26x`, `coroutines` `13.3x`, `regex_compile` `1.67x`, `sqlglot_v2_transpile`
    `1.58x`, `hirbench real` `0.544x` vs `0.499x` with 13x leaves):**
    - `coroutines` (`0.988x` vs `0.075x`) and `gen_pipeline`/`await_chain` are expected per `CAVEATS.md` (generators /

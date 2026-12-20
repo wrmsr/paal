@@ -121,42 +121,51 @@ class Driver:
         if check_abort is not None:
             check_abort()
 
-        need_alias = True
         if not fast:
             alias.fill_alias(fn)
             if load.load_opt(ctx, fn):
                 ssa.fill_use(fn)
-            else:
-                need_alias = False
-
-        if need_alias:
-            alias.fill_alias(fn)
-        if mem.coalesce(ctx, fn):
-            ssa.fill_use(fn)
-        cfg.fill_dom(fn)
-        if not trusted:
-            ssa.ssacheck(ctx, fn)
-        if check_abort is not None:
-            check_abort()
-        gvn.gvn(ctx, fn)
-        cfg.fill_cfg(fn)
-        cfg.simpl_cfg(ctx, fn)
-        ssa.fill_use(fn)
-        cfg.fill_dom(fn)
-        if gcm.gcm(ctx, fn):
-            ssa.fill_use(fn)
-        if not trusted:
-            ssa.ssacheck(ctx, fn)
-
-        if not fast and t_.cansel:
-            changed = ifopt.ifconvert(ctx, fn)
-            old_rpo = fn.rpo
-            # Even an unchanged graph can get a different RPO: GCM has updated the loop weights the traversal uses.
-            cfg.fill_cfg(fn)
-            if changed or len(old_rpo) != fn.nblk or any(b.id != n for n, b in enumerate(old_rpo)):
+                alias.fill_alias(fn)
+            if mem.coalesce(ctx, fn):
                 ssa.fill_use(fn)
-                cfg.fill_dom(fn)
+            cfg.fill_dom(fn)
+            if not trusted:
+                ssa.ssacheck(ctx, fn)
+            if check_abort is not None:
+                check_abort()
+            gvn.gvn(ctx, fn)
+            cfg.fill_cfg(fn)
+            cfg.simpl_cfg(ctx, fn)
+            ssa.fill_use(fn)
+            cfg.fill_dom(fn)
+            if gcm.gcm(ctx, fn):
+                ssa.fill_use(fn)
+            if not trusted:
+                ssa.ssacheck(ctx, fn)
 
+            if t_.cansel:
+                changed = ifopt.ifconvert(ctx, fn)
+                old_rpo = fn.rpo
+                # Even an unchanged graph can get a different RPO: GCM has updated the loop weights the traversal uses.
+                cfg.fill_cfg(fn)
+                if changed or len(old_rpo) != fn.nblk or any(b.id != n for n, b in enumerate(old_rpo)):
+                    ssa.fill_use(fn)
+                    cfg.fill_dom(fn)
+
+                if not trusted:
+                    ssa.ssacheck(ctx, fn)
+        else:
+            # Keep `gvn` + `gcm` on `fast=True`: `amd64/isel` relies on `gvn`'s cmp canonicalization, and `gvn`
+            # deduplicates pure ops across non-dominating sibling blocks relying on `gcm` to hoist them to a
+            # common dominator. Skip `alias`, `load_opt`, `coalesce`, and `ifconvert`.
+            cfg.fill_dom(fn)
+            gvn.gvn(ctx, fn)
+            cfg.fill_cfg(fn)
+            cfg.simpl_cfg(ctx, fn)
+            ssa.fill_use(fn)
+            cfg.fill_dom(fn)
+            if gcm.gcm(ctx, fn):
+                ssa.fill_use(fn)
             if not trusted:
                 ssa.ssacheck(ctx, fn)
 
@@ -207,7 +216,7 @@ class Driver:
             else:
                 order[n].link = order[n + 1]
 
-        if not fast or fn.slot - first_spill_slot > 32:
+        if not fast or fn.slot - first_spill_slot > 512:
             prefer_high = t_.name.startswith('amd64') and (not fn.leaf or fn.dynalloc) and not fn.vararg
             stack.reuse_slots(fn, first_spill_slot, prefer_high=prefer_high)
 

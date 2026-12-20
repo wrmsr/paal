@@ -36,6 +36,7 @@ class InstallConfig:
     self_threshold: int | None = None
     self_interleave: int | None = None
     self_max_bytecode: int | None = None
+    max_bytecode: int | None = None
     reclaim: CodeReclaimConfig | None = None
     debug: DebugConfig | None = None
 

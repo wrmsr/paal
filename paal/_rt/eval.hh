@@ -74,6 +74,9 @@ finish_yield(PyThreadState *tstate, _PyInterpreterFrame *frame, PyObject *tagged
 __attribute__((noinline)) PyObject *
 make_generator(PyThreadState *tstate, _PyInterpreterFrame *frame);
 
+__attribute__((noinline)) bool
+is_periodic_handover(PyThreadState *tstate, CodeState *code_state, PyCodeObject *code, _PyInterpreterFrame *frame);
+
 __attribute__((noinline)) PyObject *
 resume_in_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame, CodeState *entry_code_state);
 

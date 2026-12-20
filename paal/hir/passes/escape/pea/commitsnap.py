@@ -425,7 +425,7 @@ def build_virtual_snapshot_op(
 
     if isinstance(desc, TupleDesc):
         targs = [_snap_val(fields[('t', k)]) for k in range(desc.size)]
-        dom_sig: ta.Any = ('tuple', desc.size, tuple(targs))
+        dom_sig: ta.Any = ('tuple', vid, desc.size, tuple(targs))
         if (cached := _lookup_dom_vr(dom_sig)) is not None:
             cache[vid] = cached
             return cached
@@ -439,7 +439,7 @@ def build_virtual_snapshot_op(
     if isinstance(desc, ListDesc):
         n_lst_s = len(fields)
         lvals = [_snap_val(fields[('l', k)]) for k in range(n_lst_s)]
-        dom_sig = ('list', nf_val, tuple(lvals))
+        dom_sig = ('list', vid, nf_val, tuple(lvals))
         if (cached := _lookup_dom_vr(dom_sig)) is not None:
             if nf_val is None:
                 cache[vid] = cached
@@ -462,7 +462,7 @@ def build_virtual_snapshot_op(
             k_meta = check.isinstance(slot.meta, Const)
             d_items.append((k_meta.obj, type(k_meta.obj), _snap_val(slot)))
 
-        dom_sig = ('dict', nf_val, tuple(d_items))
+        dom_sig = ('dict', vid, nf_val, tuple(d_items))
         if (cached := _lookup_dom_vr(dom_sig)) is not None:
             if nf_val is None:
                 cache[vid] = cached
@@ -487,7 +487,7 @@ def build_virtual_snapshot_op(
 
     if isinstance(desc, RecordDesc):
         fvals_r = [_snap_val(fields[('r', k)]) for k in range(desc.nfields)]
-        dom_sig = ('record', desc.cls, desc.ctor, nf_val, tuple(fvals_r))
+        dom_sig = ('record', vid, desc.cls, desc.ctor, nf_val, tuple(fvals_r))
         if (cached := _lookup_dom_vr(dom_sig)) is not None:
             if nf_val is None:
                 cache[vid] = cached
@@ -524,7 +524,7 @@ def build_virtual_snapshot_op(
     store_items.sort(key=lambda it: it[0])
     alloc_stores = tuple((off, kind, attr) for off, kind, attr, _ in store_items)
     fvals_a = tuple(v for _, _, _, v in store_items)
-    dom_sig = ('alloc', desc.cls, alloc_stores, nf_val, fvals_a)
+    dom_sig = ('alloc', vid, desc.cls, alloc_stores, nf_val, fvals_a)
     if (cached := _lookup_dom_vr(dom_sig)) is not None:
         if nf_val is None:
             cache[vid] = cached

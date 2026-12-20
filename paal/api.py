@@ -142,6 +142,7 @@ def install(
         self_threshold: int = DEFAULT_SELF_THRESHOLD,
         self_interleave: int = DEFAULT_SELF_INTERLEAVE,
         self_max_bytecode: int = DEFAULT_SELF_MAX_BYTECODE,
+        max_bytecode: int | None = None,
         reclaim: CodeReclaimConfig | None = None,
         debug: DebugConfig | None = None,
 ) -> None:
@@ -200,6 +201,8 @@ def install(
         raise ValueError('self_accel=True is not supported with debug.sync=True')
     if self_max_bytecode < 0:
         raise ValueError('self_max_bytecode must be >= 0')
+    if max_bytecode is not None and max_bytecode < 0:
+        raise ValueError('max_bytecode must be >= 0')
     if max_code_bytes < 0 or high_watermark_bytes < 0 or low_watermark_bytes < 0:
         raise ValueError('code cache budget byte parameters must be >= 0')
     if evict_idle_s < 0:
@@ -228,6 +231,7 @@ def install(
 
     configure_runtime(engine=eng, engine_name=engine_name)
     configure_runtime_reclaim(effective_reclaim_code)
+    _RUNTIME.configure_max_bytecode(max_bytecode)
     attr_misses = diag.get().attr_misses if os.environ.get('PAAL_DIAG') else False
     _rt.set_diagnostics(attr_misses=attr_misses)  # (counting in a C fallback: no effect on the code)
 
@@ -330,6 +334,7 @@ def install_from_config(cfg: InstallConfig) -> None:
         self_threshold=cfg.self_threshold if cfg.self_threshold is not None else DEFAULT_SELF_THRESHOLD,
         self_interleave=cfg.self_interleave if cfg.self_interleave is not None else DEFAULT_SELF_INTERLEAVE,
         self_max_bytecode=cfg.self_max_bytecode if cfg.self_max_bytecode is not None else DEFAULT_SELF_MAX_BYTECODE,
+        max_bytecode=cfg.max_bytecode,
         reclaim=cfg.reclaim,
         debug=cfg.debug,
     )

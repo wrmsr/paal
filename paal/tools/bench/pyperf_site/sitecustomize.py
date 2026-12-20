@@ -186,6 +186,7 @@ def _activate() -> None:
         'threshold': int(os.environ.get('PAAL_PYPERF_THRESHOLD', '2')),
         'compile_workers': int(os.environ.get('PAAL_PYPERF_WORKERS', '0')),
         'settle_timeout_s': float(os.environ.get('PAAL_PYPERF_SETTLE_TIMEOUT', '60.0')),
+        'timeout_s': float(os.environ.get('PAAL_PYPERF_TIMEOUT', '0.0')),
         'facts_out': os.environ.pop('PAAL_PYPERF_FACTS_OUT', ''),
     }
 

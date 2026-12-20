@@ -12,6 +12,7 @@ What the engine cannot compile, it does not hand to another engine. A function t
 interpreter's. A function the next tier refuses keeps its first-tier code; one whose optimized code keeps
 leaving, past what a recompile can answer, goes back to the first tier for good.
 """
+import os
 import threading
 import time
 import types
@@ -19,6 +20,7 @@ import typing as ta
 import weakref
 
 from ... import _rt
+from ...bytecode.codeattrs import code_bytes
 from ...bytecode.codeattrs import warm_code_attrs
 from ...clean import EMPTY_DICT
 from ...clean import clone_clean
@@ -348,15 +350,36 @@ def _build_recording(plan: Plan, tier: Tier, store: ProfileStore) -> Recording |
 ##
 
 
+DEFAULT_MAX_BYTECODE_BYTES: int = 12288
+
+
+def _default_max_bytecode_bytes() -> int:
+    raw = os.environ.get('PAAL_HIR_MAX_BYTECODE')
+    if raw is not None and raw.strip():
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    return DEFAULT_MAX_BYTECODE_BYTES
+
+
 class HirEngine:
     # its code can be reached with no eval-frame hook (paal.hookless)
     hookless = True
 
-    def __init__(self, *, policy: StormPolicy = DEFAULT_STORM_POLICY) -> None:
+    def __init__(
+            self,
+            *,
+            policy: StormPolicy = DEFAULT_STORM_POLICY,
+            max_bytecode_bytes: int | None = None,
+    ) -> None:
         super().__init__()
 
         self._policy = policy
         self._reviewer = StormReviewer(policy)
+        self.max_bytecode_bytes: int = (
+            max_bytecode_bytes if max_bytecode_bytes is not None else _default_max_bytecode_bytes()
+        )
 
         # Direct entries and generator resume stubs (docs/80, lowering.entries): on by default for hir.
         self.direct_entries = True
@@ -405,6 +428,16 @@ class HirEngine:
         plan: Plan | None
 
         if prev is None or tier is None:
+            max_bc = runtime.max_bytecode_bytes if runtime.max_bytecode_bytes is not None else self.max_bytecode_bytes
+            if max_bc > 0:
+                bc_len = len(code_bytes(code))
+                if bc_len > max_bc:
+                    detail = f'bytecode {bc_len}B exceeds max_bytecode_bytes={max_bc}'
+                    runtime.run_clean(
+                        lambda: self.refused.__setitem__('too_large', self.refused.get('too_large', 0) + 1),
+                    )
+                    self._cannot(runtime, code, None, None, Plan(ENTRY), False, 'too_large', detail)
+                    return
             plan = Plan(ENTRY)  # (nothing of this engine's is attached: the function begins)
 
         elif not tier.speculates:

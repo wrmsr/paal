@@ -12024,7 +12024,7 @@ def _process_dataclass__dec7436b17f045bb1c5436d373d48550cf460f41():
 
 
 @_register(
-    installer_sha1='fcd6d651678382365e1ed0a071a423a5f11146e5',
+    installer_sha1='2b9d81b4b5ba1a08445ca24cfe00f5462276e746',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
@@ -12037,15 +12037,16 @@ def _process_dataclass__dec7436b17f045bb1c5436d373d48550cf460f41():
             "e, None, True, False, None, False, None), 'instance', 'value', False), (('keep_one_in', True, True, None, "
             "True, False, None, False, None), 'instance', 'value', False), (('counted_enough', True, True, None, True, "
             "False, None, False, None), 'instance', 'value', False), (('count_for', True, True, None, True, False, None"
-            ", False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), Fa"
-            "lse, False), (), (False,), (False,), (None,)))"
+            ", False, None), 'instance', 'value', False), (('large_code_bytes', True, True, None, True, False, None, Fa"
+            "lse, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False,"
+            " False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.runtime.storms', 'StormPolicy'),
     ),
 )
-def _process_dataclass__fcd6d651678382365e1ed0a071a423a5f11146e5():
+def _process_dataclass__2b9d81b4b5ba1a08445ca24cfe00f5462276e746():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -12055,6 +12056,7 @@ def _process_dataclass__fcd6d651678382365e1ed0a071a423a5f11146e5():
         __dc_gen__init__default__count_for__ = __dc_gen__spec__.fields[9].default
         __dc_gen__init__default__counted_enough__ = __dc_gen__spec__.fields[8].default
         __dc_gen__init__default__keep_one_in__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__large_code_bytes__ = __dc_gen__spec__.fields[10].default
         __dc_gen__init__default__max_instant_reprofiles__ = __dc_gen__spec__.fields[6].default
         __dc_gen__init__default__max_reprofiles__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__max_retiers__ = __dc_gen__spec__.fields[3].default
@@ -12084,13 +12086,14 @@ def _process_dataclass__fcd6d651678382365e1ed0a071a423a5f11146e5():
                     self.max_instant_reprofiles == other.max_instant_reprofiles and
                     self.keep_one_in == other.keep_one_in and
                     self.counted_enough == other.counted_enough and
-                    self.count_for == other.count_for
+                    self.count_for == other.count_for and
+                    self.large_code_bytes == other.large_code_bytes
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('storm', 'max_storms', 'retier_after', 'max_retiers', 'reprofile_for', 'max_reprofiles', 'max_instant_reprofiles', 'keep_one_in', 'counted_enough', 'count_for'))
+        __dc_gen__frozen_field_names__ = frozenset(('storm', 'max_storms', 'retier_after', 'max_retiers', 'reprofile_for', 'max_reprofiles', 'max_instant_reprofiles', 'keep_one_in', 'counted_enough', 'count_for', 'large_code_bytes'))
 
         def __setattr__(
             self,
@@ -12125,6 +12128,7 @@ def _process_dataclass__fcd6d651678382365e1ed0a071a423a5f11146e5():
                 self.keep_one_in,
                 self.counted_enough,
                 self.count_for,
+                self.large_code_bytes,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -12141,6 +12145,7 @@ def _process_dataclass__fcd6d651678382365e1ed0a071a423a5f11146e5():
             keep_one_in=__dc_gen__init__default__keep_one_in__,
             counted_enough=__dc_gen__init__default__counted_enough__,
             count_for=__dc_gen__init__default__count_for__,
+            large_code_bytes=__dc_gen__init__default__large_code_bytes__,
         ):
             __dc_gen__object_setattr__(self, 'storm', storm)
             __dc_gen__object_setattr__(self, 'max_storms', max_storms)
@@ -12152,6 +12157,7 @@ def _process_dataclass__fcd6d651678382365e1ed0a071a423a5f11146e5():
             __dc_gen__object_setattr__(self, 'keep_one_in', keep_one_in)
             __dc_gen__object_setattr__(self, 'counted_enough', counted_enough)
             __dc_gen__object_setattr__(self, 'count_for', count_for)
+            __dc_gen__object_setattr__(self, 'large_code_bytes', large_code_bytes)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -12170,6 +12176,7 @@ def _process_dataclass__fcd6d651678382365e1ed0a071a423a5f11146e5():
                 'keep_one_in',
                 'counted_enough',
                 'count_for',
+                'large_code_bytes',
             ),
             return_type=None,
         )
@@ -12187,7 +12194,8 @@ def _process_dataclass__fcd6d651678382365e1ed0a071a423a5f11146e5():
                 f"max_instant_reprofiles={self.max_instant_reprofiles!r}, "
                 f"keep_one_in={self.keep_one_in!r}, "
                 f"counted_enough={self.counted_enough!r}, "
-                f"count_for={self.count_for!r}"
+                f"count_for={self.count_for!r}, "
+                f"large_code_bytes={self.large_code_bytes!r}"
                 ")"
             )
 
@@ -12197,7 +12205,7 @@ def _process_dataclass__fcd6d651678382365e1ed0a071a423a5f11146e5():
 
 
 @_register(
-    installer_sha1='7cb720cd4269ddfffe4a4331a89a5a777198fd29',
+    installer_sha1='662e5a23f3ce4a4411c1710d6a5bf1c3ae886a3f',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
@@ -12220,29 +12228,31 @@ def _process_dataclass__fcd6d651678382365e1ed0a071a423a5f11146e5():
             "ant_reprofiles', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('quie"
             "t', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('use_deps', True"
             ", True, None, True, False, None, False, None), 'instance', 'missing', False), (('dep_invalidations', True,"
-            " True, None, True, False, None, False, None), 'instance', 'missing', False), (('reprofile_done', True, Tru"
-            "e, None, True, False, None, False, None), 'instance', 'value', False), (('counts', True, True, None, True,"
-            " False, None, False, None), 'instance', 'value', 'short'), (('decided', True, True, None, True, False, Non"
-            "e, False, None), 'instance', 'factory', 'short'), (('counted', True, True, None, True, False, None, False,"
-            " None), 'instance', 'value', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), Fal"
-            "se, False), (), (False,), (False,), (None,)))"
+            " True, None, True, False, None, False, None), 'instance', 'missing', False), (('is_large', True, True, Non"
+            "e, True, False, None, False, None), 'instance', 'value', False), (('reprofile_done', True, True, None, Tru"
+            "e, False, None, False, None), 'instance', 'value', False), (('counts', True, True, None, True, False, None"
+            ", False, None), 'instance', 'value', 'short'), (('decided', True, True, None, True, False, None, False, No"
+            "ne), 'instance', 'factory', 'short'), (('counted', True, True, None, True, False, None, False, None), 'ins"
+            "tance', 'value', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), "
+            "(), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.runtime.storms', '_ReviewState'),
     ),
 )
-def _process_dataclass__7cb720cd4269ddfffe4a4331a89a5a777198fd29():
+def _process_dataclass__662e5a23f3ce4a4411c1710d6a5bf1c3ae886a3f():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__counted__ = __dc_gen__spec__.fields[24].default
-        __dc_gen__init__default__counts__ = __dc_gen__spec__.fields[22].default
-        __dc_gen__init__default__reprofile_done__ = __dc_gen__spec__.fields[21].default
-        __dc_gen__init__factory__decided__ = __dc_gen__spec__.fields[23].default_factory
+        __dc_gen__init__default__counted__ = __dc_gen__spec__.fields[25].default
+        __dc_gen__init__default__counts__ = __dc_gen__spec__.fields[23].default
+        __dc_gen__init__default__is_large__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__reprofile_done__ = __dc_gen__spec__.fields[22].default
+        __dc_gen__init__factory__decided__ = __dc_gen__spec__.fields[24].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
@@ -12277,6 +12287,7 @@ def _process_dataclass__7cb720cd4269ddfffe4a4331a89a5a777198fd29():
                     self.quiet == other.quiet and
                     self.use_deps == other.use_deps and
                     self.dep_invalidations == other.dep_invalidations and
+                    self.is_large == other.is_large and
                     self.reprofile_done == other.reprofile_done and
                     self.counts == other.counts and
                     self.decided == other.decided and
@@ -12311,6 +12322,7 @@ def _process_dataclass__7cb720cd4269ddfffe4a4331a89a5a777198fd29():
             quiet,
             use_deps,
             dep_invalidations,
+            is_large=__dc_gen__init__default__is_large__,
             reprofile_done=__dc_gen__init__default__reprofile_done__,
             counts=__dc_gen__init__default__counts__,
             decided=__dc_gen__HAS_DEFAULT_FACTORY__,
@@ -12337,6 +12349,7 @@ def _process_dataclass__7cb720cd4269ddfffe4a4331a89a5a777198fd29():
             self.quiet = quiet
             self.use_deps = use_deps
             self.dep_invalidations = dep_invalidations
+            self.is_large = is_large
             self.reprofile_done = reprofile_done
             self.counts = counts
             self.decided = __dc_gen__init__factory__decided__() if decided is __dc_gen__HAS_DEFAULT_FACTORY__ else decided
@@ -12370,6 +12383,7 @@ def _process_dataclass__7cb720cd4269ddfffe4a4331a89a5a777198fd29():
                 'quiet',
                 'use_deps',
                 'dep_invalidations',
+                'is_large',
                 'reprofile_done',
                 'counts',
                 'decided',
@@ -12413,6 +12427,7 @@ def _process_dataclass__7cb720cd4269ddfffe4a4331a89a5a777198fd29():
                 parts.append(f"quiet={s}")
             parts.append(f"use_deps={self.use_deps!r}")
             parts.append(f"dep_invalidations={self.dep_invalidations!r}")
+            parts.append(f"is_large={self.is_large!r}")
             parts.append(f"reprofile_done={self.reprofile_done!r}")
             if (s := __dc_gen__short_repr__(self.counts)) is not None:
                 parts.append(f"counts={s}")

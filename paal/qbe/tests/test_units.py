@@ -347,3 +347,150 @@ def test_ref_sugar_helpers_optimize_away_in_hir():
             for i in range(100)
         )
         assert _rt.get_code_state(ref_kernel.__code__)['deopts'] == d0
+
+
+def test_ssa_single_tmp_live_matches_fill_live():
+    """Per-candidate backward DFS liveness in `ssa._single_tmp_live` must match `live.fill_live` bit-for-bit."""
+
+    import io as _io
+
+    from .. import cfg
+    from .. import live
+    from .. import mem
+    from .. import parse
+    from .. import ssa
+    from .. import util
+    from ..amd64.targ import t_amd64_sysv
+    from ..build import Builder
+    from ..check import nn
+    from ..types import TMP0
+
+    il = """
+export function l $loop_mem(l %n, l %flag) {
+@start
+    %slot =l alloc8 8
+    storel 1, %slot
+    %i =l alloc8 8
+    storel 0, %i
+@hdr
+    %iv =l loadl %i
+    %c =w csltl %iv, %n
+    jnz %c, @body, @done
+@body
+    %acc =l loadl %slot
+    jnz %flag, @left, @right
+@left
+    %acc2 =l add %acc, %iv
+    storel %acc2, %slot
+    jmp @latch
+@right
+    %acc3 =l mul %acc, 2
+    storel %acc3, %slot
+    jmp @latch
+@latch
+    %iv2 =l add %iv, 1
+    storel %iv2, %i
+    jmp @hdr
+@done
+    %res =l loadl %slot
+    ret %res
+}
+"""
+    checked = 0
+
+    def _check(fn):
+        nonlocal checked
+        nn(ctx.T.abi0)(ctx, fn)
+        cfg.fill_cfg(fn)
+        ssa.fill_use(fn)
+        mem.promote(ctx, fn)
+        ssa.fill_use(fn)
+        cfg.fill_dom(fn)
+        live.fill_live(ctx, fn)
+
+        defblks, phi_defids = ssa._defblks(fn)  # noqa: SLF001
+        for t in range(TMP0, fn.ntmp):
+            tm = fn.tmp[t]
+            if tm.phi != 0 or tm.ndef == 0:
+                continue
+            live_in, live_out = ssa._single_tmp_live(  # noqa: SLF001
+                fn,
+                t,
+                defblks.get(t, []),
+                phi_defids.get(t, frozenset()),
+            )
+            exp_in = {blk.id for blk in fn.rpo[:fn.nblk] if blk.in_.has(t)}
+            exp_out = {blk.id for blk in fn.rpo[:fn.nblk] if blk.out.has(t)}
+            assert live_in == exp_in, (tm.name, live_in, exp_in)
+            assert live_out == exp_out, (tm.name, live_out, exp_out)
+            checked += 1
+
+    il_phi = """
+export function l $chained_phi(l %a, l %b, l %c1, l %c2) {
+@start
+    jnz %c1, @l1, @r1
+@l1
+    jmp @m1
+@r1
+    jmp @m1
+@m1
+    %p1 =l phi @l1 %a, @r1 %b
+    jnz %c2, @m2, @alt
+@alt
+    jmp @m2
+@m2
+    %p2 =l phi @m1 %p1, @alt %b
+    ret %p2
+}
+"""
+
+    ctx = util.Context()
+    ctx.T = t_amd64_sysv()
+    ctx.insb = [None] * 1024  # type: ignore[list-item]
+    b = Builder(ctx, '<test>', dbgfile=lambda _: None, data=lambda _: None, func=_check)
+    parse.Parser(b).parse(_io.StringIO(il + '\n' + il_phi), '<test>')
+    b.close()
+    assert checked >= 3
+
+
+def test_driver_fast_preserves_gvn_and_gcm_invariants() -> None:
+    """
+    `fast=True` in `qbe.driver.Driver` must preserve both `gvn` (constant-first word-compare canonicalization
+    expected by `amd64/isel._selcmp`) and `gcm` (hoisting `gvn`-deduped sibling pure ops to a common dominator so
+    SSA dominance holds across multi-entry/diamond CFGs such as generators).
+    """
+
+    import io as _io
+
+    from .. import driver
+    from .. import util
+    from ..amd64.targ import t_amd64_sysv
+
+    il = """
+export function l $fast_diamond_and_const_cmp(l %base, w %flag, w %x) {
+@start
+    %c =w csltw 1, %x
+    jnz %flag, @left, @right
+@left
+    %p1 =l add %base, 112
+    %v1 =l add %p1, 1
+    jmp @join
+@right
+    %p2 =l add %base, 112
+    %v2 =l add %p2, 2
+    jmp @join
+@join
+    %v =l phi @left %v1, @right %v2
+    %cl =l extsw %c
+    %r =l add %v, %cl
+    ret %r
+}
+"""
+    ctx = util.Context()
+    ctx.T = t_amd64_sysv()
+    ctx.options['fast'] = True
+    ctx.options['trusted_ir'] = False  # enforces ssa.ssacheck after gvn+gcm
+    out = _io.StringIO()
+    drv = driver.Driver(ctx, out)
+    drv.parse(_io.StringIO(il), '<test>')
+    assert 'fast_diamond_and_const_cmp' in out.getvalue()

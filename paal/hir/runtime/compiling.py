@@ -40,6 +40,8 @@ from ...utils import dataclasses as dc
 from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
 from ..ir.graphs import Leave
+from ..ir.ops import BackEdge
+from ..ir.ops import CheckBreaker
 from ..ir.ops import Const
 from ..ir.ops import ConstFloat
 from ..ir.ops import Generic
@@ -83,6 +85,7 @@ from ..lowering.mirlowering import Lowerer
 from ..lowering.sitewords import SiteWords
 from ..passes.base import Pass
 from ..passes.pipelines import default_passes
+from ..passes.pipelines import first_tier_passes
 from ..profiling.hints import InterpreterHints
 from ..profiling.kinds.callees import Callees
 from ..profiling.kinds.executions import Executions
@@ -467,11 +470,21 @@ def build_graph(
     try:
         verify(graph)
 
-        for p in default_passes() if passes is None else passes:
+        run_passes = (
+            passes if passes is not None else
+            default_passes() if made.tier.speculates else
+            first_tier_passes()
+        )
+        changed_any = False
+        for p in run_passes:
             if check_abort is not None:
                 check_abort()
             if p.run(graph):
-                verify(graph)
+                changed_any = True
+                if made.tier.speculates or passes is not None:
+                    verify(graph)
+        if changed_any and not made.tier.speculates and passes is None:
+            verify(graph)
     except BaseException:
         _dispose_graph(graph)
         raise
@@ -986,6 +999,12 @@ def _collect_leave_sites(
             elif isinstance(op, (GuardNoFrameObject, Release)):
                 # (a non-quiet Release's way out is the same question, asked after a finalizer ran)
                 frame_guards.add(check.not_none(op.state).instr.offset)
+
+            elif isinstance(op, (BackEdge, CheckBreaker)):
+                # Periodic back-edge and post-call eval-breaker checks are never despecializable speculation guards;
+                # only frame-object materialization during a pending-locals signal handler warrants `observed=True`.
+                if op.state is not None and op.state.pending:
+                    frame_guards.add(op.state.instr.offset)
 
             elif isinstance(op, Generic):
                 site_leaves.add(op.instr.offset)

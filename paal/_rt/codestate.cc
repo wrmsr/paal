@@ -559,13 +559,16 @@ queue_hottest_to_head(CodeQueue *q, RtState *state, bool tier_up)
 {
     Py_ssize_t best = 0;
     uint64_t best_count = 0;
+    uint64_t best_score = 0;
     uint64_t head_count = 0;
+    uint64_t head_score = 0;
     for (Py_ssize_t i = 0; i < q->len; i++) {
         Py_ssize_t index = q->head + i;
         if (index >= q->cap) {
             index -= q->cap;
         }
-        CodeState *code_state = find_code_state(state, q->buf[index].code);
+        PyCodeObject *code = q->buf[index].code;
+        CodeState *code_state = find_code_state(state, code);
         uint64_t count = 0;
         if (code_state != nullptr) {
             if (tier_up) {
@@ -579,15 +582,28 @@ queue_hottest_to_head(CodeQueue *q, RtState *state, bool tier_up)
                 count = _Py_atomic_load_uint64_relaxed(&code_state->counter);
             }
         }
+        // Smith's-rule priority score: hotness divided by estimated compile cost (bytecode size + smoothing) so small
+        // hot functions jump ahead of multi-kilobyte cold/lukewarm compiles under large-app queue bursts.
+        uint64_t bc_bytes = code != nullptr ? (static_cast<uint64_t>(Py_SIZE(code)) * sizeof(_Py_CODEUNIT)) : 0;
+        uint64_t denom = bc_bytes + 256;
+        uint64_t score = (count < (UINT64_MAX >> 12))
+            ? ((count << 12) / denom)
+            : (count / ((denom >> 12) ? (denom >> 12) : 1));
         if (i == 0) {
             head_count = count;
+            head_score = score;
         }
-        if (i == 0 || count > best_count) {
+        if (i == 0 || score > best_score || (score == best_score && count > best_count)) {
             best = index;
             best_count = count;
+            best_score = score;
         }
     }
-    if (best != q->head && best_count >= head_count + PRIORITY_MARGIN) {
+    bool hot_enough = (
+        best_count >= head_count + PRIORITY_MARGIN ||
+        (best_count >= 16 && best_score > 0 && (best_score / 4) >= head_score)
+    );
+    if (best != q->head && hot_enough) {
         CompileRequest tmp = q->buf[q->head];
         q->buf[q->head] = q->buf[best];
         q->buf[best] = tmp;
@@ -682,12 +698,12 @@ refresh_effective_threshold_locked(RtState *state)
     uint64_t base = state->threshold;
     Py_ssize_t qlen = state->compile_queue.len;
     uint64_t eff = base;
-    if (qlen > BACKPRESSURE_QUEUE_SOFT && base < (UINT64_MAX / 16)) {
+    if (qlen > BACKPRESSURE_QUEUE_SOFT && base < (UINT64_MAX / 64)) {
         uint64_t excess = static_cast<uint64_t>(qlen - BACKPRESSURE_QUEUE_SOFT);
         uint64_t step = base > 4 ? base : 4;
         uint64_t mult = excess / 16;
-        if (mult > 15) {
-            mult = 15;
+        if (mult > 63) {
+            mult = 63;
         }
         eff = base + mult * step;
     }

@@ -697,7 +697,7 @@ hir_frameless_finish(
         RtState *state = static_cast<RtState *>(_Py_atomic_load_ptr_acquire(&hot_state));
         if (state != nullptr) {
             CodeState *leaf_cs = find_code_state(state, leaf_code);
-            if (leaf_cs != nullptr) {
+            if (leaf_cs != nullptr && !is_periodic_handover(tstate, leaf_cs, leaf_code, prev)) {
                 uint32_t offset = static_cast<uint32_t>(
                     (prev->instr_ptr - frame_bytecode(prev, leaf_code)) * sizeof(_Py_CODEUNIT));
                 note_deopt(tstate, state, leaf_cs, leaf_code, prev, offset, false);

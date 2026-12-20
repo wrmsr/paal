@@ -393,3 +393,133 @@ def dispatch(fn, x):
             assert dispatch(f2, 10) == 12
             assert dispatch(f3, 10) == 13
         assert get_code_state(dispatch)['deopts'] == before
+
+
+def test_periodic_backedge_gc_does_not_cause_deopt_storm() -> None:
+    """
+    Periodic runtime events (`_PY_GC_SCHEDULED_BIT`, `_PY_EVAL_PLEASE_STOP_BIT` from concurrent GC/STW) handing
+    over at a loop `BackEdge` (`deopt_on_pending=True` framed or frameless) must not count as speculation deopts,
+    detach the code, or cascade `StormReviewer` into `observed=True` / Tier-1 demotion.
+    """
+
+    import dis  # noqa: PLC0415
+    import gc  # noqa: PLC0415
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    src = """
+class Box:
+    def __init__(self, k):
+        self.k = k
+
+
+def frameless_loop(xs):
+    s = 0
+    for x in xs:
+        s += x
+    return s
+
+
+def hoisted_alloc_loop(box, xs):
+    out = []
+    for x in xs[1:]:
+        out.append((x + box.k, x))
+    return len(out)
+"""
+    ns: dict = {'__name__': 'paal_hir_storms_periodic_backedge'}
+    exec(compile(src, '<hir-storms-periodic-backedge>', 'exec'), ns)  # noqa: S102
+    box_cls = ns['Box']
+    frameless_loop = ns['frameless_loop']
+    hoisted_alloc_loop = ns['hoisted_alloc_loop']
+
+    box = box_cls(7)
+    small = list(range(40))
+    big = list(range(1000))
+
+    jb_offs_by_fn = {
+        fn: {i.offset for i in dis.get_instructions(fn) if i.opname.startswith('JUMP_BACKWARD')}
+        for fn in (frameless_loop, hoisted_alloc_loop)
+    }
+    for fn, jb_offs in jb_offs_by_fn.items():
+        assert jb_offs, fn.__name__
+
+    with hir_session():
+        drive(frameless_loop, [(small,)])
+        drive(hoisted_alloc_loop, [(box, small)])
+
+        md_fl = dict(get_compiled_metadata(frameless_loop) or {})
+        md_ho = dict(get_compiled_metadata(hoisted_alloc_loop) or {})
+        assert md_fl.get('kind') == 'hir' and md_fl.get('frameless_offset') is not None, md_fl
+        assert md_ho.get('kind') == 'hir', md_ho
+
+        # Neither function should expose JUMP_BACKWARD in `site_leaves`.
+        for fn, md in ((frameless_loop, md_fl), (hoisted_alloc_loop, md_ho)):
+            jb_offs = jb_offs_by_fn[fn]
+            assert not (jb_offs & set(md.get('site_leaves', ()))), (fn.__name__, jb_offs, md.get('site_leaves'))
+
+        deopts_fl_before = get_code_state(frameless_loop)['deopts']
+        deopts_ho_before = get_code_state(hoisted_alloc_loop)['deopts']
+
+        stop = threading.Event()
+
+        def gc_poker() -> None:
+            from ... import _rt  # noqa: PLC0415
+
+            _rt.set_thread_disabled(True)
+            try:
+                for _ in range(80):
+                    if stop.is_set():
+                        break
+                    gc.collect(0)
+                    time.sleep(0.005)
+            finally:
+                _rt.set_thread_disabled(False)
+
+        t = threading.Thread(target=gc_poker)
+        t.start()
+        try:
+            for _ in range(25):
+                assert frameless_loop(big) == 499500
+                assert hoisted_alloc_loop(box, big) == 999
+        finally:
+            stop.set()
+            t.join(10)
+
+        assert wait_jit_idle()
+        assert get_code_state(frameless_loop)['deopts'] == deopts_fl_before
+        assert get_code_state(hoisted_alloc_loop)['deopts'] == deopts_ho_before
+        for fn in (frameless_loop, hoisted_alloc_loop):
+            md_after = dict(get_compiled_metadata(fn) or {})
+            assert md_after.get('kind') == 'hir', md_after
+            assert md_after.get('storms', 0) == 0, md_after
+            assert not md_after.get('observed'), md_after
+
+
+def test_large_code_bytes_dampens_retier_and_probe_reprofile() -> None:
+    """
+    Functions at or above `StormPolicy.large_code_bytes` skip speculative retiers and 2-compile probe-reprofile
+    rounds and cap storm recompiles so large polymorphic functions (e.g. sympy `Mul.flatten`) do not serialize
+    6-8 multi-second recompiles.
+    """
+
+    from ..runtime.storms import StormPolicy  # noqa: PLC0415
+    from ..runtime.storms import StormReviewer  # noqa: PLC0415
+
+    def sample(x: int) -> int:
+        return x + 1
+
+    small_rev = StormReviewer(StormPolicy(large_code_bytes=4096))
+    large_rev = StormReviewer(StormPolicy(large_code_bytes=1))
+
+    prev_retier = {
+        'kind': 'hir',
+        'held_back': 2,
+        'retiers': 0,
+        'deopts_at_compile': 0,
+        'deopt_sites_at_compile': {},
+        'native_calls_at_compile': 0,
+    }
+    p_small = small_rev.review(sample.__code__, prev_retier)
+    p_large = large_rev.review(sample.__code__, prev_retier)
+    assert p_small is not None and p_small.retiers == 1, p_small
+    assert p_large is None, p_large
