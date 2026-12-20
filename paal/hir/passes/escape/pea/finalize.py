@@ -362,7 +362,7 @@ class _PlanFinalizer:
                     active_dead_phis.add(dp_phi)
 
         for cut in ana.resumed_cuts.values():
-            if cut.vid in self.active and len(cut.b_join.preds) == 2:
+            if cut.vid in self.active and len(cut.b_join.preds) == 2 and cut.join_phi is not None:
                 del_val_owner[cut.join_phi] = cut.vid
                 active_dead_phis.add(cut.join_phi)
 
