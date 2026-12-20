@@ -55,71 +55,119 @@ static bool
 parse_member_kind(const char *kind, MemberKindInfo *out)
 {
     if (std::strcmp(kind, "obj") == 0) {
-        *out = {Py_T_OBJECT_EX, static_cast<Py_ssize_t>(sizeof(PyObject *)), static_cast<Py_ssize_t>(alignof(PyObject *))};
+        *out = {
+            Py_T_OBJECT_EX,
+            static_cast<Py_ssize_t>(sizeof(PyObject *)),
+            static_cast<Py_ssize_t>(alignof(PyObject *)),
+        };
         return true;
     }
 
     if (std::strcmp(kind, "i8") == 0) {
-        *out = {Py_T_BYTE, static_cast<Py_ssize_t>(sizeof(signed char)), static_cast<Py_ssize_t>(alignof(signed char))};
+        *out = {
+            Py_T_BYTE,
+            static_cast<Py_ssize_t>(sizeof(signed char)),
+            static_cast<Py_ssize_t>(alignof(signed char)),
+        };
         return true;
     }
 
     if (std::strcmp(kind, "u8") == 0) {
-        *out = {Py_T_UBYTE, static_cast<Py_ssize_t>(sizeof(unsigned char)), static_cast<Py_ssize_t>(alignof(unsigned char))};
+        *out = {
+            Py_T_UBYTE,
+            static_cast<Py_ssize_t>(sizeof(unsigned char)),
+            static_cast<Py_ssize_t>(alignof(unsigned char)),
+        };
         return true;
     }
 
     if (std::strcmp(kind, "i16") == 0) {
         static_assert(sizeof(short) == 2);
-        *out = {Py_T_SHORT, static_cast<Py_ssize_t>(sizeof(short)), static_cast<Py_ssize_t>(alignof(short))};
+        *out = {
+            Py_T_SHORT,
+            static_cast<Py_ssize_t>(sizeof(short)),
+            static_cast<Py_ssize_t>(alignof(short)),
+        };
         return true;
     }
 
     if (std::strcmp(kind, "u16") == 0) {
         static_assert(sizeof(unsigned short) == 2);
-        *out = {Py_T_USHORT, static_cast<Py_ssize_t>(sizeof(unsigned short)), static_cast<Py_ssize_t>(alignof(unsigned short))};
+        *out = {
+            Py_T_USHORT,
+            static_cast<Py_ssize_t>(sizeof(unsigned short)),
+            static_cast<Py_ssize_t>(alignof(unsigned short)),
+        };
         return true;
     }
 
     if (std::strcmp(kind, "i32") == 0) {
         static_assert(sizeof(int) == 4);
-        *out = {Py_T_INT, static_cast<Py_ssize_t>(sizeof(int)), static_cast<Py_ssize_t>(alignof(int))};
+        *out = {
+            Py_T_INT,
+            static_cast<Py_ssize_t>(sizeof(int)),
+            static_cast<Py_ssize_t>(alignof(int)),
+        };
         return true;
     }
 
     if (std::strcmp(kind, "u32") == 0) {
         static_assert(sizeof(unsigned int) == 4);
-        *out = {Py_T_UINT, static_cast<Py_ssize_t>(sizeof(unsigned int)), static_cast<Py_ssize_t>(alignof(unsigned int))};
+        *out = {
+            Py_T_UINT,
+            static_cast<Py_ssize_t>(sizeof(unsigned int)),
+            static_cast<Py_ssize_t>(alignof(unsigned int)),
+        };
         return true;
     }
 
     if (std::strcmp(kind, "i64") == 0) {
         static_assert(sizeof(long long) == 8);
-        *out = {Py_T_LONGLONG, static_cast<Py_ssize_t>(sizeof(long long)), static_cast<Py_ssize_t>(alignof(long long))};
+        *out = {
+            Py_T_LONGLONG,
+            static_cast<Py_ssize_t>(sizeof(long long)),
+            static_cast<Py_ssize_t>(alignof(long long)),
+        };
         return true;
     }
 
     if (std::strcmp(kind, "u64") == 0) {
         static_assert(sizeof(unsigned long long) == 8);
-        *out = {Py_T_ULONGLONG, static_cast<Py_ssize_t>(sizeof(unsigned long long)), static_cast<Py_ssize_t>(alignof(unsigned long long))};
+        *out = {
+            Py_T_ULONGLONG,
+            static_cast<Py_ssize_t>(sizeof(unsigned long long)),
+            static_cast<Py_ssize_t>(alignof(unsigned long long)),
+        };
         return true;
     }
 
     if (std::strcmp(kind, "f32") == 0) {
         static_assert(sizeof(float) == 4);
-        *out = {Py_T_FLOAT, static_cast<Py_ssize_t>(sizeof(float)), static_cast<Py_ssize_t>(alignof(float))};
+        *out = {
+            Py_T_FLOAT,
+            static_cast<Py_ssize_t>(sizeof(float)),
+            static_cast<Py_ssize_t>(alignof(float)),
+        };
         return true;
     }
 
     if (std::strcmp(kind, "f64") == 0) {
         static_assert(sizeof(double) == 8);
-        *out = {Py_T_DOUBLE, static_cast<Py_ssize_t>(sizeof(double)), static_cast<Py_ssize_t>(alignof(double))};
+        *out = {
+            Py_T_DOUBLE,
+            static_cast<Py_ssize_t>(sizeof(double)),
+            static_cast<Py_ssize_t>(alignof(double)),
+        };
         return true;
     }
 
     if (std::strcmp(kind, "bool") == 0) {
         static_assert(sizeof(char) == 1);
-        *out = {Py_T_BOOL, static_cast<Py_ssize_t>(sizeof(char)), static_cast<Py_ssize_t>(alignof(char))};
+        *out = {
+            Py_T_BOOL,
+            static_cast<Py_ssize_t>(sizeof(char)),
+            static_cast<Py_ssize_t>(alignof(char)),
+        };
         return true;
     }
 

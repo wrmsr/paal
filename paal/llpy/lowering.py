@@ -191,10 +191,13 @@ class _Compiler:
 
     def _cast(self, val: Val, dst: MType) -> Val:
         src = val.mt
+
         if src == dst:
             return val
+
         if src.struct is not None and dst is _PTR:
             return Val(val.v, _PTR, val.cval)
+
         if src is _PTR and dst.struct is not None:
             return Val(val.v, dst, val.cval)
 
@@ -275,6 +278,7 @@ class _Compiler:
 
         if val.mt.ty is Ty.L:
             return Val(self.b.cmp('cnel', val.v, 0, ty=Ty.W), _BOOL)
+
         if val.mt.ty is Ty.W:
             return Val(self.b.cmp('cnew', val.v, 0, ty=Ty.W), _BOOL)
 
@@ -287,14 +291,19 @@ class _Compiler:
     def _promote_pair(self, a: Val, b: Val) -> tuple[Val, Val, MType]:
         if a.mt == b.mt:
             return a, b, a.mt
+
         if a.cval is not None and b.cval is None and _is_int(a.mt) and _is_int(b.mt):
             return self._cast(a, b.mt), b, b.mt
+
         if b.cval is not None and a.cval is None and _is_int(a.mt) and _is_int(b.mt):
             return a, self._cast(b, a.mt), a.mt
+
         if a.mt.is_float or b.mt.is_float:
             return self._cast(a, _F64), self._cast(b, _F64), _F64
+
         if a.mt.is_ptr and _is_int(b.mt):
             return a, self._cast(b, _I64), a.mt
+
         if b.mt.is_ptr and _is_int(a.mt):
             return self._cast(a, _I64), b, b.mt
 
@@ -335,30 +344,41 @@ class _Compiler:
     def _eval(self, node: ast.expr) -> Val:
         if isinstance(node, ast.Constant):
             v = node.value
+
             if isinstance(v, bool):
                 return Val(Const(1 if v else 0), _BOOL, v)
+
             if isinstance(v, int):
                 return Val(Const(v), _I64, v)
+
             if isinstance(v, float):
                 return self._f64_const(v)
+
             if v is None:
                 return Val(Const(0), _PTR, 0)
+
             raise TypeError(f'unsupported constant: {v!r}')
 
         if isinstance(node, ast.Name):
             if node.id in self._env:
                 return self._env[node.id]
+
             if node.id == 'NULL':
                 return Val(Const(0), _PTR, 0)
+
             ns = self._fns[-1].ns
             if node.id in ns:
                 val = ns[node.id]
+
                 if isinstance(val, bool):
                     return Val(Const(1 if val else 0), _BOOL, val)
+
                 if isinstance(val, int):
                     return Val(Const(val), _I64, val)
+
                 if isinstance(val, float):
                     return self._f64_const(val)
+
                 if val is None:
                     return Val(Const(0), _PTR, 0)
 
@@ -369,8 +389,10 @@ class _Compiler:
             if ok and isinstance(obj, (int, bool, float)):
                 if isinstance(obj, bool):
                     return Val(Const(1 if obj else 0), _BOOL, obj)
+
                 if isinstance(obj, int):
                     return Val(Const(obj), _I64, obj)
+
                 return self._f64_const(obj)
 
             base = self._eval(node.value)
@@ -505,26 +527,37 @@ class _Compiler:
                 return Val(Const(c), mt, c)
 
         b = self.b
+
         if isinstance(op, ast.Add):
             return Val(b.add(lhs.v, rhs.v, ty=ty), mt)
+
         if isinstance(op, ast.Sub):
             return Val(b.sub(lhs.v, rhs.v, ty=ty), mt)
+
         if isinstance(op, ast.Mult):
             return Val(b.mul(lhs.v, rhs.v, ty=ty), mt)
+
         if isinstance(op, (ast.Div, ast.FloorDiv)):
             return Val(b.div(lhs.v, rhs.v, ty=ty) if (mt.is_float or mt.signed) else b.udiv(lhs.v, rhs.v, ty=ty), mt)
+
         if isinstance(op, ast.Mod):
             return Val(b.rem(lhs.v, rhs.v, ty=ty) if mt.signed else b.urem(lhs.v, rhs.v, ty=ty), mt)
+
         if isinstance(op, ast.BitAnd):
             return Val(b.and_(lhs.v, rhs.v, ty=ty), mt)
+
         if isinstance(op, ast.BitOr):
             return Val(b.or_(lhs.v, rhs.v, ty=ty), mt)
+
         if isinstance(op, ast.BitXor):
             return Val(b.xor(lhs.v, rhs.v, ty=ty), mt)
+
         if isinstance(op, ast.LShift):
             return Val(b.shl(lhs.v, rhs.v, ty=ty), mt)
+
         if isinstance(op, ast.RShift):
             return Val(b.sar(lhs.v, rhs.v, ty=ty) if mt.signed else b.shr(lhs.v, rhs.v, ty=ty), mt)
+
         raise TypeError(f'unsupported binop: {op!r}')
 
     def _eval_compare(self, node: ast.Compare) -> Val:
@@ -1269,19 +1302,25 @@ class _Compiler:
             exact: ta.Mapping[str, type] | None = None,
     ) -> Value | None:
         ret_mt = self._resolve_mtype(fdef.returns, ns)
+
         rt_params = [p for p in fdef.args.args if p.arg not in spec_keys]
         if len(args) != len(rt_params):
             raise TypeError(f'{fn.__name__} expects {len(rt_params)} runtime args, got {len(args)}')
+
         exit_lbl = self.new_label(f'inl_done_{fn.__name__}')
         exact_left = dict(exact) if exact else {}
+
         for p, (av, amt) in zip(rt_params, args):
             pmt = self._resolve_mtype(p.annotation, ns)
             cv = av.value if isinstance(av, Const) else None
             pv = self._env[p.arg] = self._cast(Val(av, amt, cv), pmt)
+
             if (cls := exact_left.pop(p.arg, None)) is not None:
                 if pmt is not _PTR and pmt.struct is None:
                     raise TypeError(f'{fn.__name__}: `exact` is of an object, and {p.arg!r} is a {pmt.name}')
+
                 tp = exact_type_addr(cls)
+
                 # (by the parameter's own value - what its reads go through, whatever the cast made of the argument)
                 if self._exact.setdefault(pv.v, tp) != tp:
                     raise TypeError(f'{fn.__name__}: {p.arg!r} is said to be exactly of two types')
@@ -1293,6 +1332,7 @@ class _Compiler:
         ctx = _FnCtx(ret_mt=ret_mt, inline_exit=exit_lbl, inline_returns=[], ns=ns, declared=declared)
         self._fns.append(ctx)
         self._lower_stmts(fdef.body)
+
         if not self.terminated:
             if ret_mt is not _VOID:
                 raise RuntimeError(f'non-void inlined function {fn.__name__} fell off the end')
@@ -1301,10 +1341,12 @@ class _Compiler:
 
         self._fns.pop()
         self.open(exit_lbl)
+
         if ret_mt is _VOID:
             return None
         if len(ctx.inline_returns) == 1:
             return check.not_none(ctx.inline_returns[0][1]).v
+
         dst = self.b.tmp()
         incoming = tuple((lbl, v.v) for lbl, v in ctx.inline_returns if v is not None)
         self.b.emit(Phi(dst, _ty(ret_mt), incoming))
