@@ -9,6 +9,7 @@ import pytest
 from .. import autoload
 from ..config import CONFIG_ENV_VAR
 from ..config import Config
+from ..config import VaultConfig
 
 
 ##
@@ -51,6 +52,11 @@ def test_read_config_defaults_and_json() -> None:
             'direct_entries': False,
             'threshold': 4,
             'compile_workers': 2,
+            'vault': {
+                'enabled': True,
+                'read_only': True,
+                'compact_threshold': 8,
+            },
         }),
     })
     assert cfg == Config(
@@ -59,6 +65,11 @@ def test_read_config_defaults_and_json() -> None:
         direct_entries=False,
         threshold=4,
         compile_workers=2,
+        vault=VaultConfig(
+            enabled=True,
+            read_only=True,
+            compact_threshold=8,
+        ),
     )
 
     assert autoload.read_config({CONFIG_ENV_VAR: 'false'}) is None

@@ -18,6 +18,7 @@ from . import api
 from .config import CodeReclaimConfig
 from .config import DebugConfig
 from .config import InstallConfig
+from .config import VaultConfig
 from .engines import DEFAULT_ENGINE
 from .utils import dataclasses as dc
 
@@ -30,7 +31,7 @@ TargetKind: ta.TypeAlias = ta.Literal['script', 'module', 'command']
 
 _ROOT_PKG = __name__.partition('.')[0]
 
-_VALUE_OPTS = frozenset({'--threshold', '--compile-workers', '--max-code-bytes'})
+_VALUE_OPTS = frozenset({'--threshold', '--compile-workers', '--max-code-bytes', '--vault-dir'})
 
 
 @dc.dataclass(frozen=True, kw_only=True)
@@ -133,6 +134,30 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
         default=None,
         help=f'opt-in executable code cache budget in bytes (0 = unlimited, default: {api.DEFAULT_MAX_CODE_BYTES})',
     )
+    parser.add_argument(
+        '--vault',
+        dest='vault',
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help='enable/disable persistent HIR disk code cache in __pycache__/__paal__ (default: off)',
+    )
+    parser.add_argument(
+        '--vault-dir',
+        default=None,
+        help='explicit vault cache directory (implies --vault; default uses per-root-package __pycache__/__paal__)',
+    )
+    parser.add_argument(
+        '--vault-read-only',
+        action='store_true',
+        default=False,
+        help='load from vault without writing new packs (implies --vault)',
+    )
+    parser.add_argument(
+        '--vault-no-compact',
+        action='store_true',
+        default=False,
+        help='disable automatic background compaction of vault packfiles',
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -177,6 +202,19 @@ def _config_from_namespace(args: argparse.Namespace) -> InstallConfig:
             enabled=args.reclaim_code,
             max_code_bytes=args.max_code_bytes,
         )
+    vault: VaultConfig | None = None
+    if args.vault is not None or args.vault_dir is not None or args.vault_read_only or args.vault_no_compact:
+        vault_enabled = (
+            bool(args.vault)
+            if args.vault is not None else
+            bool(args.vault_dir is not None or args.vault_read_only or args.vault_no_compact)
+        )
+        vault = VaultConfig(
+            enabled=vault_enabled,
+            cache_dir=args.vault_dir,
+            read_only=bool(args.vault_read_only),
+            auto_compact=not bool(args.vault_no_compact),
+        )
     return InstallConfig(
         engine=args.engine,
         hookless=args.hookless,
@@ -186,6 +224,7 @@ def _config_from_namespace(args: argparse.Namespace) -> InstallConfig:
         self_accel=args.self_accel,
         reclaim=reclaim,
         debug=debug,
+        vault=vault,
     )
 
 
@@ -197,6 +236,8 @@ def _validate_config(cfg: InstallConfig, parser: argparse.ArgumentParser) -> Non
         parser.error('--direct-entries is only supported with --hir')
     if cfg.self_accel and engine != 'hir':
         parser.error('--self-accel is only supported with --hir')
+    if cfg.vault is not None and cfg.vault.enabled and engine != 'hir':
+        parser.error('--vault is only supported with --hir')
     if cfg.reclaim is not None:
         if (
                 cfg.reclaim.enabled is False and

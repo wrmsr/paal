@@ -1,4 +1,5 @@
 import dataclasses as dc
+import typing as ta
 
 
 ##
@@ -25,6 +26,31 @@ class DebugConfig:
 
 
 @dc.dataclass(frozen=True, kw_only=True)
+class VaultConfig:
+    enabled: bool = True
+    cache_dir: str | None = None
+    fallback_dir: str | None = None
+    read_only: bool = False
+    write_only: bool = False
+    compress: bool = True
+    single_pass: bool = True
+    use_profiles: bool = True
+    include_modules: tuple[str, ...] | None = None
+    exclude_modules: tuple[str, ...] = ()
+    min_compile_seconds: float = 0.0
+    flush_entries: int = 32
+    flush_bytes: int = 262_144
+    compact_threshold: int = 6
+    auto_compact: bool = True
+    max_package_bytes: int = 0
+    max_variants: int = 4
+    epoch: str | None = None
+    epoch_mode: ta.Literal['fast', 'content'] = 'fast'
+    use_reloc_worker: bool = False
+    worker_preload_cache: bool = False
+
+
+@dc.dataclass(frozen=True, kw_only=True)
 class InstallConfig:
     engine: str | None = None
     hookless: bool | None = None
@@ -39,6 +65,7 @@ class InstallConfig:
     max_bytecode: int | None = None
     reclaim: CodeReclaimConfig | None = None
     debug: DebugConfig | None = None
+    vault: VaultConfig | None = None
 
 
 Config = InstallConfig

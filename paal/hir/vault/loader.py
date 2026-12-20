@@ -114,7 +114,7 @@ class LiveHelpersCache:
             store: ta.Any = None,
             read_only: bool = False,
     ) -> SymbolTable:
-        store_key = getattr(store, 'epoch_dir', '') if store is not None else ''
+        store_key = (getattr(store, 'cache_key', '') or getattr(store, 'epoch_dir', '')) if store is not None else ''
         key = (tgt.arch, direct_entries, store_key, bool(read_only))
         cached = self._cache.get(key)
         if cached is not None:

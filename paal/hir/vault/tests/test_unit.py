@@ -291,6 +291,8 @@ def test_artifact_codec_and_corruption() -> None:
 
 
 def test_disk_store_variants_and_resilience() -> None:
+    import os
+
     with tempfile.TemporaryDirectory() as d:
         store = DiskCacheStore(d, epoch='epoch_a', max_variants=2)
         a1 = _dummy_artifact(epoch='epoch_a', observed=False)
@@ -300,50 +302,65 @@ def test_disk_store_variants_and_resilience() -> None:
         loaded = store.load_variants(a1.code_digest.hex())
         assert len(loaded) == 2
         assert {x.variant.observed for x in loaded} == {False, True}
-        assert store.disk_usage()['code_files'] == 1
+        # Both variants flush into ONE single packfile!
+        usage = store.disk_usage()
+        assert usage['pack_files'] == 1
+        assert usage['code_entries'] == 2
 
         # Different epoch sees empty cache.
         store_b = DiskCacheStore(d, epoch='epoch_b')
         assert store_b.load_variants(a1.code_digest.hex()) == ()
 
-        # Corrupt file on disk returns empty tuple cleanly.
-        with open(store.code_path(a1.code_digest.hex()), 'wb') as f:
-            f.write(b'corrupt_garbage')
+        # Corrupt packfile on disk returns empty tuple cleanly (fail-closed).
+        for fn in os.listdir(store.pack_dir):
+            if fn.endswith('.pvpack'):
+                with open(os.path.join(store.pack_dir, fn), 'wb') as f:
+                    f.write(b'corrupt_garbage')
+        store.refresh(force=True)
         assert store.load_variants(a1.code_digest.hex()) == ()
 
 
 def test_disk_store_gc_and_epoch_pruning() -> None:
     import os
+    import time
 
     with tempfile.TemporaryDirectory() as d:
         s_old = DiskCacheStore(d, epoch='0000000000000001')
-        s_cur = DiskCacheStore(d, epoch='0000000000000002')
+        s_cur = DiskCacheStore(d, epoch='0000000000000002', auto_compact=False)
         # Unrelated user directory must NOT be touched by prune_stale_epochs!
         unrelated = os.path.join(d, 'keep_me')
         os.makedirs(unrelated, exist_ok=True)
 
         a_old = _dummy_artifact(epoch='0000000000000001')
         s_old.save_artifact(a_old)
+        s_old.flush()
 
         keys = []
         for i in range(5):
             dig = bytes([i + 1]) * 32
-            art = dc.replace(_dummy_artifact(epoch='0000000000000002'), code_digest=dig)
-            p = s_cur.save_artifact(art)
-            # Assign strictly ascending mtimes so oldest keys are deterministic.
-            os.utime(p, (1000 + i * 10, 1000 + i * 10))
+            # Give each artifact incompressible random-looking text so each entry has distinct size.
+            blob = bytes((i * 37 + j * 13) & 0xFF for j in range(512))
+            art = dc.replace(
+                _dummy_artifact(epoch='0000000000000002'),
+                code_digest=dig,
+                text_bytes=blob,
+                pt_offset=len(blob),
+            )
+            s_cur.save_artifact(art)
+            s_cur.flush(compact=False)
+            time.sleep(0.002)
             keys.append(dig.hex())
 
         pruned = s_cur.prune_stale_epochs()
         assert pruned['removed_epochs'] == 1
         assert pruned['removed_bytes'] > 0
-        assert not os.path.exists(s_old.epoch_dir)
+        assert s_old.list_code_keys() == []
         assert os.path.isdir(unrelated)
         assert len(s_cur.list_code_keys()) == 5
 
         usage_before = s_cur.disk_usage()['total_bytes']
         ev = s_cur.enforce_max_bytes(usage_before // 2)
-        assert ev['removed_files'] >= 2
+        assert ev['removed_entries'] >= 2
         assert ev['remaining_bytes'] <= usage_before // 2
         rem = set(s_cur.list_code_keys())
         # Newest entry must survive; oldest entry must be evicted first!

@@ -18,10 +18,19 @@ _dc.init_package(
 ##
 
 
+from ...config import VaultConfig
+
 from .artifact import (
     CachedArtifact,
     decode_artifact,
     encode_artifact,
+    variant_subkey,
+)
+
+from .compact import (
+    CompactResult,
+    compact_pack_dir,
+    live_code_digests_for_source,
 )
 
 from .engine import (
@@ -34,6 +43,8 @@ from .engine import (
 )
 
 from .epoch import (
+    CACHE_FORMAT_VERSION,
+    EpochMode,
     compute_epoch,
     current_epoch,
     current_epoch_inputs,
@@ -53,13 +64,40 @@ from .loader import (
     patch_arm64_text,
 )
 
+from .pack import (
+    PACK_EXT,
+    PACK_MAGIC,
+    Codec,
+    EntryKind,
+    PackEntryMeta,
+    PackFormatError,
+    PackHeader,
+    PackReader,
+    PackWriteItem,
+    ParsedPackName,
+    pack_filename,
+    parse_pack_filename,
+    write_pack,
+)
+
 from .reloc import (
     UncacheableError,
     compile_relocatable,
 )
 
+from .routing import (
+    PAAL_CACHE_DIRNAME,
+    SourceProvenance,
+    VaultRouter,
+    compute_source_provenance,
+    discover_vault_dirs,
+    pycache_vault_dir,
+    resolve_root_package_dir,
+)
+
 from .store import (
     DiskCacheStore,
+    PackStore,
 )
 
 from .stubs_cache import (

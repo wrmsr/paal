@@ -14,6 +14,8 @@ Each `CachedArtifact` stores:
 Serialization uses a compact versioned binary envelope `[MAGIC | VERSION | FLAGS | CRC32 | PAYLOAD]` with optional
 zlib compression (and safe custom tagged encoding — no `pickle` execution of arbitrary callables!).
 """
+import compression.zstd as _zstd
+import hashlib
 import marshal
 import struct
 import typing as ta
@@ -378,6 +380,7 @@ class CachedArtifact:
 
 _MAGIC = b'PAALCC01'
 _FLAG_ZLIB = 1 << 0
+_FLAG_ZSTD = 1 << 1
 
 
 class ArtifactFormatError(Exception):
@@ -517,10 +520,10 @@ def _pack_blob(ver: int, obj: object, *, compress: bool) -> bytes:
     payload = marshal.dumps(_to_tree(obj), 4)
     flags = 0
     if compress and len(payload) > 256:
-        z = zlib.compress(payload, level=1)
+        z = _zstd.compress(payload, level=3)
         if len(z) < len(payload):
             payload = z
-            flags |= _FLAG_ZLIB
+            flags |= _FLAG_ZSTD
 
     crc = zlib.crc32(payload) & 0xFFFF_FFFF
     return _MAGIC + struct.pack('<BBI', ver, flags, crc) + payload
@@ -536,7 +539,12 @@ def _unpack_blob(data: bytes, expected_ver: int) -> ta.Any:
     if (zlib.crc32(payload) & 0xFFFF_FFFF) != crc:
         raise ArtifactFormatError('CRC32 mismatch')
 
-    if flags & _FLAG_ZLIB:
+    if flags & _FLAG_ZSTD:
+        try:
+            payload = _zstd.decompress(payload)
+        except Exception as e:  # noqa: BLE001
+            raise ArtifactFormatError(f'zstd error: {e}') from e
+    elif flags & _FLAG_ZLIB:
         try:
             payload = zlib.decompress(payload)
         except zlib.error as e:
@@ -549,6 +557,13 @@ def _unpack_blob(data: bytes, expected_ver: int) -> ta.Any:
         raise ArtifactFormatError(f'marshal error: {e}') from e
 
     return _from_tree(tree)
+
+
+def variant_subkey(artifact: CachedArtifact) -> bytes:
+    """16-byte deterministic subkey distinguishing distinct compile variants of the same `code_digest`."""
+
+    raw = marshal.dumps(_to_tree((artifact.variant, artifact.watch_dicts_refs)), 4)
+    return hashlib.sha256(raw).digest()[:16]
 
 
 def encode_artifact(artifact: CachedArtifact, *, compress: bool = True) -> bytes:

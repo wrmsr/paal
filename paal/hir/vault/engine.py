@@ -36,6 +36,7 @@ from ...clean import clone_clean
 from ...clean import clone_clean_metadata
 from ...clean import format_exc_clean
 from ...clean import is_scratch_thread
+from ...config import VaultConfig
 from ...runtime import JitRuntime
 from ...targets import get_native_target
 from ...utils import dataclasses as dc
@@ -51,6 +52,8 @@ from ..runtime.engine import _CleanCompileData
 from ..runtime.engine import _native_keepalive
 from ..runtime.tiers import BY_KIND
 from ..runtime.tiers import TIERS
+from .compact import CompactResult
+from .epoch import EpochMode
 from .keys import code_digest
 from .keys import code_key_hex
 from .loader import LiveHelpersCache
@@ -58,7 +61,7 @@ from .loader import LoadError
 from .loader import materialize_artifact
 from .reloc import UncacheableError
 from .reloc import compile_relocatable
-from .store import DiskCacheStore
+from .routing import VaultRouter
 from .stubs_cache import ensure_cached_entry_stubs
 from .warmup import warm_vault
 
@@ -70,7 +73,8 @@ from .warmup import warm_vault
 class CacheConfig:
     """Explicit configuration for `CachingHirEngine` (no environment variables)."""
 
-    cache_dir: str
+    cache_dir: str | None = None
+    fallback_dir: str | None = None
     read_only: bool = False
     write_only: bool = False
     compress: bool = True
@@ -85,12 +89,45 @@ class CacheConfig:
     exclude_modules: tuple[str, ...] = ()
     # Minimum compile_seconds threshold before persisting (0.0 = persist all settled optimizing compiles).
     min_compile_seconds: float = 0.0
-    # Optional custom epoch override (for tests).
+    # LSM batching & compaction controls.
+    flush_entries: int = 32
+    flush_bytes: int = 262_144
+    compact_threshold: int = 6
+    auto_compact: bool = True
+    max_package_bytes: int = 0
+    max_variants: int = 4
+    # Optional custom epoch override (for tests) and epoch mode ('fast' or 'content').
     epoch: str | None = None
+    epoch_mode: EpochMode = 'fast'
     # Offload relocatable QBE+ASM compilation to per-thread subprocess workers (`paal.hir.vault.worker`).
     use_reloc_worker: bool = False
     # If `use_reloc_worker=True`, preload cached `paal.{qbe,asm}` inside worker subprocesses at worker boot!
     worker_preload_cache: bool = False
+
+    @classmethod
+    def from_vault_config(cls, cfg: VaultConfig) -> CacheConfig:
+        return cls(
+            cache_dir=cfg.cache_dir,
+            fallback_dir=cfg.fallback_dir,
+            read_only=cfg.read_only,
+            write_only=cfg.write_only,
+            compress=cfg.compress,
+            single_pass=cfg.single_pass,
+            use_profiles=cfg.use_profiles,
+            include_modules=cfg.include_modules,
+            exclude_modules=cfg.exclude_modules,
+            min_compile_seconds=cfg.min_compile_seconds,
+            flush_entries=cfg.flush_entries,
+            flush_bytes=cfg.flush_bytes,
+            compact_threshold=cfg.compact_threshold,
+            auto_compact=cfg.auto_compact,
+            max_package_bytes=cfg.max_package_bytes,
+            max_variants=cfg.max_variants,
+            epoch=cfg.epoch,
+            epoch_mode=cfg.epoch_mode,
+            use_reloc_worker=cfg.use_reloc_worker,
+            worker_preload_cache=cfg.worker_preload_cache,
+        )
 
 
 @dc.dataclass(slots=True)
@@ -163,25 +200,83 @@ class _CleanRelocData:
 class CachingHirEngine(HirEngine):
     """`HirEngine` with transparent local disk caching of settled optimizing compiles."""
 
-    def __init__(self, config: CacheConfig) -> None:
+    def __init__(self, config: CacheConfig | VaultConfig | None = None) -> None:
         super().__init__()
 
-        self.config = config
-        self.store = DiskCacheStore(config.cache_dir, epoch=config.epoch, compress=config.compress)
+        if config is None:
+            cfg = CacheConfig()
+        elif isinstance(config, VaultConfig):
+            cfg = CacheConfig.from_vault_config(config)
+        else:
+            cfg = config
+
+        self.config = cfg
+        self.router = VaultRouter(
+            cache_dir=cfg.cache_dir,
+            fallback_dir=cfg.fallback_dir,
+            epoch=cfg.epoch,
+            epoch_mode=cfg.epoch_mode,
+            read_only=cfg.read_only,
+            compress=cfg.compress,
+            max_variants=cfg.max_variants,
+            flush_entries=cfg.flush_entries,
+            flush_bytes=cfg.flush_bytes,
+            compact_threshold=cfg.compact_threshold,
+            auto_compact=cfg.auto_compact,
+            max_package_bytes=cfg.max_package_bytes,
+        )
+        self.store: ta.Any = self.router.fixed_store if self.router.fixed_store is not None else self.router
         self.helpers_cache = LiveHelpersCache()
         self.stats = CacheStats()
         self._stats_lock = threading.Lock()
         self._attempted_keys: set[tuple[int, str]] = set()
         self._cache_errors: list[tuple[str, str]] = []
         self._worker_pool: ta.Any = None
-        if config.use_reloc_worker:
+        if cfg.use_reloc_worker:
             from .worker import create_worker_pool  # noqa: PLC0415
 
             self._worker_pool = create_worker_pool(
-                preload_cache_dir=config.cache_dir if config.worker_preload_cache else None,
+                preload_cache_dir=cfg.cache_dir if cfg.worker_preload_cache else None,
             )
 
+    def flush(self, *, compact: bool | None = None) -> int:
+        """Flush buffered memtable entries to immutable `.pvpack` files across all touched stores."""
+
+        return self.router.flush_all(compact=compact)
+
+    def compact(
+            self,
+            *,
+            force: bool = False,
+            blocking: bool = False,
+            check_sources: bool = True,
+            max_bytes: int | None = None,
+    ) -> dict[str, CompactResult]:
+        """Run pack compaction and live `.py`/`.pyc` GC across all active package stores."""
+
+        return self.router.compact_all(
+            force=force,
+            blocking=blocking,
+            check_sources=check_sources,
+            max_bytes=max_bytes,
+        )
+
+    def on_idle(self) -> None:
+        """Runtime hook invoked when the compile queue drains: flush batched packs and auto-compact if due."""
+
+        if not self.config.read_only:
+            self.flush()
+
+    def on_shutdown(self) -> None:
+        """Runtime hook invoked on `uninstall()`/`shutdown()`: flush pending entries cleanly."""
+
+        if not self.config.read_only:
+            self.flush(compact=False)
+        if self._worker_pool is not None:
+            self._worker_pool.close_all()
+
     def close(self) -> None:
+        self.router.close()
         self.helpers_cache.clear()
         if self._worker_pool is not None:
             self._worker_pool.close_all()
@@ -236,11 +331,18 @@ class CachingHirEngine(HirEngine):
             return False
 
         t0 = time.perf_counter()
+        target_store, _ = self.router.store_for_code(code, dicts, for_write=False)
+        if target_store is None:
+            if not is_preload:
+                with self._stats_lock:
+                    self.stats.misses += 1
+            return False
+
         if digest is None:
             digest = code_digest(code)
         if key is None:
             key = digest.hex()
-        variants = self.store.load_variants(key)
+        variants = target_store.load_variants(key)
         if not variants:
             if not is_preload:
                 with self._stats_lock:
@@ -257,7 +359,7 @@ class CachingHirEngine(HirEngine):
         want_de = self.direct_entries
         if want_de:
             st_obj, _ = ensure_cached_entry_stubs(
-                self.store,
+                self.router,
                 target=tgt,
                 read_only=self.config.read_only,
                 run_scratch=runtime.run_scratch if runtime is not None else None,
@@ -295,7 +397,7 @@ class CachingHirEngine(HirEngine):
                     target=tgt,
                     verify_epoch=(self.config.epoch is None),
                     expected_digest=digest,
-                    cache_store=self.store,
+                    cache_store=self.router,
                     read_only=self.config.read_only,
                     helpers_cache=self.helpers_cache,
                 )
@@ -308,7 +410,7 @@ class CachingHirEngine(HirEngine):
             def _finish_load() -> list[types.CodeType]:
                 md = clone_clean_metadata(loaded.metadata) if from_scratch else loaded.metadata
                 if self.config.use_profiles:
-                    raw_prof = self.store.load_profile_bytes(key)
+                    raw_prof = target_store.load_profile_bytes(key)
                     if raw_prof is not None:
                         from .profiles import deserialize_profile  # noqa: PLC0415
 
@@ -415,13 +517,24 @@ class CachingHirEngine(HirEngine):
     ) -> bool:
         from .profiles import deserialize_profile  # noqa: PLC0415
 
+        target_store, _ = self.router.store_for_code(code, dicts, for_write=False)
+        if target_store is None:
+            return False
         key = code_key_hex(code)
-        raw = self.store.load_profile_bytes(key)
+        raw = target_store.load_profile_bytes(key)
         if raw is None:
             return False
         own_g = dicts[0] if dicts is not None else None
         own_b = dicts[1] if dicts is not None else None
-        store = runtime.run_clean(lambda: deserialize_profile(raw, code, own_globals=own_g, own_builtins=own_b))
+        store = runtime.run_clean(
+            lambda: deserialize_profile(
+                raw,
+                code,
+                own_globals=own_g,
+                own_builtins=own_b,
+                verify_epoch=(self.config.epoch is None),
+            ),
+        )
         if store is None:
             return False
         # Promote directly to optimizing tier with the hydrated profile!
@@ -454,7 +567,7 @@ class CachingHirEngine(HirEngine):
 
         if self.direct_entries and plan.tier.speculates:
             ensure_cached_entry_stubs(
-                self.store,
+                self.router,
                 read_only=self.config.read_only,
                 run_scratch=runtime.run_scratch if runtime is not None else None,
             )
@@ -547,7 +660,7 @@ class CachingHirEngine(HirEngine):
                 settled=plan.settled,
                 use_deps=plan.use_deps,
                 reloc_worker=self._worker_pool,
-                cache_store=self.store,
+                cache_store=self.router,
                 read_only=self.config.read_only,
             )
             if self.config.epoch is not None:
@@ -597,7 +710,7 @@ class CachingHirEngine(HirEngine):
                 direct_entries=self.direct_entries,
                 profile_store=store,
                 verify_epoch=(self.config.epoch is None),
-                cache_store=self.store,
+                cache_store=self.router,
                 read_only=self.config.read_only,
                 helpers_cache=self.helpers_cache,
             )
@@ -607,14 +720,24 @@ class CachingHirEngine(HirEngine):
         elapsed_local = time.perf_counter() - t0
         saved_ok = False
         save_dt = 0.0
-        should_save = elapsed_local >= self.config.min_compile_seconds
-        if should_save and data.artifact.hir_meta.held_back:
-            existing = self.store.load_variants(data.artifact.code_digest.hex())
+        target_store, prov = self.router.store_for_code(code, dicts, for_write=True)
+        should_save = (
+            target_store is not None and
+            not target_store.read_only and
+            elapsed_local >= self.config.min_compile_seconds
+        )
+        if should_save and target_store is not None and data.artifact.hir_meta.held_back:
+            existing = target_store.load_variants(data.artifact.code_digest.hex())
             if any(v.variant == data.artifact.variant and not v.hir_meta.held_back for v in existing):
                 should_save = False
-        if should_save:
+        if should_save and target_store is not None:
             ts = time.perf_counter()
-            self.store.save_artifact(data.artifact)
+            target_store.save_artifact(
+                data.artifact,
+                source_relpath=prov.relpath,
+                source_mtime_ns=prov.mtime_ns,
+                source_size=prov.size,
+            )
             save_dt = time.perf_counter() - ts
             saved_ok = True
 
@@ -713,10 +836,15 @@ class CachingHirEngine(HirEngine):
         t0 = time.perf_counter()
         warm_compiler(direct_entries=False, run_clean=runtime.run_clean)
         warm_vault(run_clean=runtime.run_clean)
-        runtime.run_clean(lambda: warm_code_attrs(code))
+
+        def _warm_clean() -> None:
+            warm_code_attrs(code)
+            self.router.warm_readers()
+
+        runtime.run_clean(_warm_clean)
         if self.direct_entries:
             ensure_cached_entry_stubs(
-                self.store,
+                self.router,
                 read_only=self.config.read_only,
                 run_scratch=runtime.run_scratch if runtime is not None else None,
             )
@@ -776,10 +904,14 @@ class CachingHirEngine(HirEngine):
         if md.get('counted_sites') or md.get('reprofile_sites'):
             return
         warm_vault(run_clean=runtime.run_clean)
+        runtime.run_clean(self.router.warm_readers)
+        target_store, prov = runtime.run_clean(lambda: self.router.store_for_code(code, dicts, for_write=True))
+        if target_store is None or target_store.read_only:
+            return
         t0 = time.perf_counter()
         epoch_override = self.config.epoch
 
-        def _persist_on_scratch() -> tuple[str, str]:
+        def _persist_on_scratch() -> tuple[str, ta.Any]:
             try:
                 made = made_from(md, dicts=dicts, resolve_code=runtime.resolve_code)
                 if made.recording is not None:
@@ -791,25 +923,33 @@ class CachingHirEngine(HirEngine):
                     settled=bool(md.get('settled', True)),
                     use_deps=bool(md.get('use_deps', True)),
                     reloc_worker=self._worker_pool,
-                    cache_store=self.store,
+                    cache_store=self.router,
                     read_only=self.config.read_only,
                 )
                 if epoch_override is not None:
                     artifact = dc.replace(artifact, epoch=epoch_override)
-                if artifact.hir_meta.held_back:
-                    existing = self.store.load_variants(artifact.code_digest.hex())
-                    if any(v.variant == artifact.variant and not v.hir_meta.held_back for v in existing):
-                        return 'skip', ''
-                self.store.save_artifact(artifact)
-                return 'saved', ''
+                return 'ok', artifact
             except UncacheableError as e:
                 return 'uncacheable', e.reason
             except Exception:  # noqa: BLE001
                 return 'error', 'persist_error'
 
-        def _commit_persist(raw: tuple[str, str]) -> tuple[str, str]:
-            st, msg = raw
-            return st, msg
+        def _commit_persist(raw: tuple[str, ta.Any]) -> tuple[str, str]:
+            st, payload = raw
+            if st != 'ok':
+                return st, str(payload)
+            artifact = payload
+            if artifact.hir_meta.held_back:
+                existing = target_store.load_variants(artifact.code_digest.hex())
+                if any(v.variant == artifact.variant and not v.hir_meta.held_back for v in existing):
+                    return 'skip', ''
+            target_store.save_artifact(
+                artifact,
+                source_relpath=prov.relpath,
+                source_mtime_ns=prov.mtime_ns,
+                source_size=prov.size,
+            )
+            return 'saved', ''
 
         st, msg = runtime.run_scratch(_persist_on_scratch, commit=_commit_persist)
         if st == 'saved':
@@ -831,6 +971,9 @@ class CachingHirEngine(HirEngine):
     ) -> None:
         from .profiles import serialize_profile  # noqa: PLC0415
 
+        target_store, prov = runtime.run_clean(lambda: self.router.store_for_code(code, dicts, for_write=True))
+        if target_store is None or target_store.read_only:
+            return
         own_g = dicts[0] if dicts is not None else None
         own_b = dicts[1] if dicts is not None else None
         raw = serialize_profile(
@@ -841,16 +984,29 @@ class CachingHirEngine(HirEngine):
             resolve_code=runtime.resolve_code,
         )
         if raw is not None:
-            self.store.save_profile_bytes(code_key_hex(code), raw)
+            key = code_key_hex(code)
+            qual = code.co_qualname
+
+            def _commit_profile() -> None:
+                target_store.save_profile_bytes(
+                    key,
+                    raw,
+                    source_relpath=prov.relpath,
+                    source_mtime_ns=prov.mtime_ns,
+                    source_size=prov.size,
+                    qualname=qual,
+                )
+
+            runtime.run_clean(_commit_profile)
             with self._stats_lock:
                 self.stats.profile_saved += 1
 
 
 ##
-# Registration & Eager Boot-Time Preloader (ZERO edits to paal/!)
+# Registration & Eager Boot-Time Preloader
 
 
-def register_engine(config: CacheConfig, *, name: str = 'hir-cached') -> CachingHirEngine:
+def register_engine(config: CacheConfig | VaultConfig | None = None, *, name: str = 'hir-cached') -> CachingHirEngine:
     """
     Create and register a `CachingHirEngine` inside `paal.engines` so `paal.install(engine=name, ...)` works
     directly without modifying any file under `paal/`.
@@ -1043,16 +1199,31 @@ def preload_modules(
         tgt = get_native_target()
         stubs_from_cache = False
         if engine.direct_entries:
-            _, stubs_from_cache = ensure_cached_entry_stubs(engine.store, target=tgt, read_only=engine.config.read_only)
-            engine.helpers_cache.get(tgt, direct_entries=True, store=engine.store, read_only=engine.config.read_only)
+            _, stubs_from_cache = ensure_cached_entry_stubs(
+                engine.router,
+                target=tgt,
+                read_only=engine.config.read_only,
+            )
+            engine.helpers_cache.get(tgt, direct_entries=True, store=engine.router, read_only=engine.config.read_only)
         else:
-            engine.helpers_cache.get(tgt, direct_entries=False, store=engine.store, read_only=engine.config.read_only)
+            engine.helpers_cache.get(tgt, direct_entries=False, store=engine.router, read_only=engine.config.read_only)
 
         pairs = collect_module_codes(module_prefixes, warm_dataclasses=warm_dataclasses)
-        cached_keys = set(engine.store.list_code_keys())
+        keys_by_pack_dir: dict[str, set[str]] = {}
+        pair_stores: list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], set[str] | None]] = []
+        for code, dicts in pairs:
+            st, _ = engine.router.store_for_code(code, dicts, for_write=False)
+            if st is None:
+                pair_stores.append((code, dicts, None))
+                continue
+            kset = keys_by_pack_dir.get(st.pack_dir)
+            if kset is None:
+                kset = set(st.list_code_keys())
+                keys_by_pack_dir[st.pack_dir] = kset
+            pair_stores.append((code, dicts, kset))
 
         def load_chunk(
-                chunk: list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]]]],
+                chunk: list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], set[str] | None]],
                 *,
                 disable_thread: bool,
         ) -> tuple[int, int, int]:
@@ -1061,10 +1232,13 @@ def preload_modules(
 
             try:
                 loc_loaded = loc_skipped = loc_missing = 0
-                for code, dicts in chunk:
+                for code, dicts, kset in chunk:
+                    if not kset:
+                        loc_missing += 1
+                        continue
                     digest = code_digest(code)
                     key = digest.hex()
-                    if key not in cached_keys:
+                    if key not in kset:
                         loc_missing += 1
                         continue
 
@@ -1079,15 +1253,15 @@ def preload_modules(
                     _rt.set_thread_disabled(False)
 
         n_workers = max(1, min(workers, 8))
-        if n_workers <= 1 or len(pairs) < 64:
-            loaded, skipped, missing = load_chunk(pairs, disable_thread=False)
+        if n_workers <= 1 or len(pair_stores) < 64:
+            loaded, skipped, missing = load_chunk(pair_stores, disable_thread=False)
         else:
             # Spawn raw `_thread` workers so no `threading.Thread` bootstrap/Condition/Event Python frames run
             # before `_worker_entry` sets `paal_rt_tls_disabled = True` (avoiding spurious compiles & st_head churn).
             import _thread  # noqa: PLC0415
 
-            step = (len(pairs) + n_workers - 1) // n_workers
-            chunks = [pairs[i:i + step] for i in range(0, len(pairs), step)]
+            step = (len(pair_stores) + n_workers - 1) // n_workers
+            chunks = [pair_stores[i:i + step] for i in range(0, len(pair_stores), step)]
             results: list[tuple[int, int, int] | None] = [None] * len(chunks)
             errors: list[BaseException] = []
             dones = [_thread.allocate_lock() for _ in chunks]
@@ -1096,7 +1270,7 @@ def preload_modules(
 
             def _worker_entry(
                     idx: int,
-                    ch: list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]]]],
+                    ch: list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], set[str] | None]],
                     done_lk: ta.Any,
             ) -> None:
                 _rt.set_thread_disabled(True)

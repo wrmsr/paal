@@ -1,17 +1,10 @@
 """
-Disk caching for `paal`'s 6 process-wide direct-entry & generator-resume stubs (`paal.hir.lowering.entries`).
-
-Normally, the very first time a session enables direct entries, `entries.stubs()` invokes QBE + asm 6 times to
-compile `_direct_entry` (`known`, `found`, `bound`, `vec`), `_for_iter_stub`, and `_send_stub` (~200-400ms of pure
-Python compilation!).
-
-By compiling those 6 stubs once through our `$__pt` relocatable pipeline (`_rewrite_mir_with_patch_table` +
-`_assemble_relocatable`) and persisting them under `<cache_dir>/<epoch>/stubs_<arch>.pcc`, a warm-cache cold boot
-can load, patch, and attach ALL 6 entry stubs in `< 1 ms` with ZERO QBE invocations!
+Disk caching for `paal`'s 6 process-wide direct-entry & generator-resume stubs (`paal.hir.lowering.entries`) and
+pure-Python `paal/llpy` native stubs (`STUBS`), stored as `ENTRY_STUBS` / `LL_STUB` entries inside LSM `.pvpack`
+files (in `paal/__pycache__/__paal__/<ver>/` or an explicit `PackStore`).
 """
 import ctypes as ct
 import json
-import os
 import struct
 import sys
 import threading
@@ -44,10 +37,25 @@ from .reloc import _assemble_relocatable
 from .reloc import _rewrite_mir_with_patch_table
 from .reloccommon import _KNOWN_SAFE_IMMS
 from .reloccommon import _build_runtime_addr_map
-from .store import DiskCacheStore
+from .store import PackStore
+
+
+if ta.TYPE_CHECKING:
+    from .routing import VaultRouter
 
 
 ##
+
+
+def _resolve_pack_store(store: PackStore | VaultRouter | None) -> PackStore | None:
+    if store is None:
+        return None
+    fn = getattr(store, 'stubs_store', None)
+    if callable(fn):
+        return ta.cast('PackStore | None', fn())
+    if isinstance(store, PackStore):
+        return store
+    return None
 
 
 _PACK_U64 = struct.Struct('<Q').pack_into
@@ -272,7 +280,7 @@ def materialize_stub_bundle(
 
 
 def ensure_cached_entry_stubs(
-        store: DiskCacheStore,
+        store: PackStore | VaultRouter | None,
         *,
         target: Target | None = None,
         read_only: bool = False,
@@ -280,63 +288,55 @@ def ensure_cached_entry_stubs(
         run_scratch: ta.Callable[..., ta.Any] | None = None,
 ) -> tuple[_entries.Stubs, bool]:
     """
-    Populate `paal.hir.lowering.entries._STUBS` from disk cache if present (or build relocatable stubs and save to
-    disk if missing). Returns `(stubs, from_disk_cache)`.
+    Populate `paal.hir.lowering.entries._STUBS` from the vault pack store if present (or build relocatable stubs and
+    persist them if missing). Returns `(stubs, from_disk_cache)`.
     Pass `disable_hook=True` when calling from an application thread while `paal.install()` is active.
     When `run_scratch` is provided, a cache-miss build runs on the ephemeral scratch thread and returns encoded bytes
     so temporary QBE/ASM allocations never fragment the clean coordinator heap.
     """
 
     tgt = target or get_native_target()
+    ps = _resolve_pack_store(store)
     if disable_hook:
         _rt.set_thread_disabled(True)
 
     try:
-        if _entries.layout().code_extra_index >= (1 << 63):
+        lay = _entries.layout()
+        if lay.code_extra_index >= (1 << 63) or ps is None:
             return _entries.stubs(SymbolTable(_rt.get_helper_addrs()), tgt), False
         with _entries._STUBS_LOCK:  # noqa: SLF001
             if _entries._STUBS:  # noqa: SLF001
                 return _entries._STUBS[0], False  # noqa: SLF001
 
-            path = os.path.join(store.epoch_dir, f'stubs_{tgt.arch}.pcc')
+            eff_ro = read_only or ps.read_only
             helpers: SymbolTable = CachingSymbolTable(
-                _rt.get_helper_addrs(), store=store, target=tgt, read_only=read_only,
+                _rt.get_helper_addrs(), store=ps, target=tgt, read_only=eff_ro,
             )
 
-            if os.path.isfile(path):
+            raw = ps.load_entry_stubs(lay.code_extra_index)
+            if raw is not None:
                 try:
-                    with open(path, 'rb') as f:
-                        raw = f.read()
                     bundle = decode_stub_bundle(raw)
-                    st = materialize_stub_bundle(bundle, helpers, tgt, expected_epoch=store.epoch)
+                    st = materialize_stub_bundle(bundle, helpers, tgt, expected_epoch=ps.epoch)
                     _entries._STUBS.append(st)  # noqa: SLF001
                     return st, True
-                except (OSError, LoadError):
+                except LoadError:
                     pass
 
-            # Cache miss: build relocatable stubs once (on scratch if available), persist atomically, and install!
+            # Cache miss: build relocatable stubs once (on scratch if available), buffer into pack store, and install!
             if run_scratch is not None:
                 def _build_encoded() -> bytes:
-                    return encode_stub_bundle(build_relocatable_stubs(helpers, tgt, epoch=store.epoch))
+                    return encode_stub_bundle(build_relocatable_stubs(helpers, tgt, epoch=ps.epoch))
 
                 encoded_raw: bytes = run_scratch(_build_encoded)
                 bundle = decode_stub_bundle(encoded_raw)
             else:
-                bundle = build_relocatable_stubs(helpers, tgt, epoch=store.epoch)
+                bundle = build_relocatable_stubs(helpers, tgt, epoch=ps.epoch)
                 encoded_raw = encode_stub_bundle(bundle)
-            st = materialize_stub_bundle(bundle, helpers, tgt, expected_epoch=store.epoch)
+            st = materialize_stub_bundle(bundle, helpers, tgt, expected_epoch=ps.epoch)
             _entries._STUBS.append(st)  # noqa: SLF001
-            if not read_only:
-                try:
-                    os.makedirs(store.epoch_dir, exist_ok=True)
-                    tmp = f'{path}.tmp.{os.getpid()}.{threading.get_ident()}'
-                    with open(tmp, 'wb') as wf:
-                        wf.write(encoded_raw)
-                        wf.flush()
-
-                    os.replace(tmp, path)
-                except OSError:
-                    pass
+            if not eff_ro:
+                ps.save_entry_stubs(lay.code_extra_index, encoded_raw)
 
             return st, False
     finally:
@@ -350,10 +350,6 @@ def ensure_cached_entry_stubs(
 
 _LL_STUB_MAGIC = b'PAALLL01'
 _FLOAT_FVAL_OFF = _rt.get_float_layout()['fval_offset']
-
-
-def _ll_stub_path(store: DiskCacheStore, arch: str, name: str) -> str:
-    return os.path.join(store.epoch_dir, f'll_{arch}', f'{name}.pcc')
 
 
 def _encode_ll_stub(epoch: str, arch: str, part: CachedStubPart) -> bytes:
@@ -497,7 +493,7 @@ def _build_ll_stub_part(
 
 
 def ensure_cached_ll_stub(
-        store: DiskCacheStore,
+        store: PackStore | VaultRouter | None,
         name: str,
         helpers: SymbolTable,
         *,
@@ -505,8 +501,8 @@ def ensure_cached_ll_stub(
         read_only: bool = False,
 ) -> int | None:
     """
-    Resolve a `paal/llpy` stub through the disk cache (`<epoch_dir>/ll_<arch>/<name>.pcc`), installing it straight
-    into `STUBS._compiled` with zero QBE invocations on warm cache hit! Returns `None` if `name` is not an ll stub.
+    Resolve a `paal/llpy` stub through the vault pack store (`EntryKind.LL_STUB`), installing it straight into
+    `STUBS._compiled` with zero QBE invocations on warm cache hit! Returns `None` if `name` is not an ll stub.
     """
 
     reg = ensure_ll_loaded()
@@ -514,13 +510,17 @@ def ensure_cached_ll_stub(
     arch = tgt.arch
     key = f'{name}:{arch}'
 
-    path = _ll_stub_path(store, arch, name)
+    ps = _resolve_pack_store(store)
+    if ps is None:
+        return reg.resolve_addr(name, helpers, arch=arch) if reg.has(name) else None
+
+    eff_ro = read_only or ps.read_only
     hit_addr = reg.get_compiled_addr(key)
-    if hit_addr is not None and (read_only or not reg.has(name) or os.path.isfile(path)):
+    if hit_addr is not None and (eff_ro or not reg.has(name) or ps.has_ll_stub(name)):
         return hit_addr
 
     is_known = reg.has(name)
-    if not is_known and not os.path.isfile(path):
+    if not is_known and not ps.has_ll_stub(name):
         return None
 
     # Coordinate directly on `reg._lock` and `reg._in_flight` (the exact same lock/in-flight map used by
@@ -530,7 +530,7 @@ def ensure_cached_ll_stub(
     while True:
         with reg._lock:  # noqa: SLF001
             hit_addr = reg.get_compiled_addr(key)
-            if hit_addr is not None and (read_only or not reg.has(name) or os.path.isfile(path)):
+            if hit_addr is not None and (eff_ro or not reg.has(name) or ps.has_ll_stub(name)):
                 return hit_addr
             inflight = reg._in_flight.get(key)  # noqa: SLF001
             if inflight is None:
@@ -547,22 +547,22 @@ def ensure_cached_ll_stub(
         ev.wait()
 
     try:
-        # 1. Try loading from disk cache (handles both registered stubs and dynamic `_ll_*` sub-stubs!).
-        if hit_addr is None and os.path.isfile(path):
-            try:
-                with open(path, 'rb') as f:
-                    raw = f.read()
-                ep, got_arch, part = _decode_ll_stub(raw)
-                if ep == store.epoch and got_arch == arch:
-                    stub = _materialize_ll_part(part, helpers, arch)
-                    return reg.store_compiled_mem(key, stub.mem)
-            except (OSError, LoadError):
-                pass
+        # 1. Try loading from pack store (handles both registered stubs and dynamic `_ll_*` sub-stubs!).
+        if hit_addr is None:
+            raw = ps.load_ll_stub(name)
+            if raw is not None:
+                try:
+                    ep, got_arch, part = _decode_ll_stub(raw)
+                    if ep == ps.epoch and got_arch == arch:
+                        stub = _materialize_ll_part(part, helpers, arch)
+                        return reg.store_compiled_mem(key, stub.mem)
+                except LoadError:
+                    pass
 
         if not reg.has(name):
             return hit_addr
 
-        # 2. Cache miss (or already in memory from tier-1, not yet persisted on disk): build relocatable stub & save!
+        # 2. Cache miss (or already in memory from tier-1, not yet persisted): build relocatable stub & save!
         fn, spec = reg.get_def(name)
 
         def _resolve_sub(sub_fn: types.FunctionType) -> int:
@@ -572,7 +572,7 @@ def ensure_cached_ll_stub(
                     sub_name = f'_ll_{sub_fn.__name__}'
                     reg.register(sub_name, sub_fn)
 
-            addr = ensure_cached_ll_stub(store, sub_name, helpers, target=tgt, read_only=read_only)
+            addr = ensure_cached_ll_stub(ps, sub_name, helpers, target=tgt, read_only=eff_ro)
             if addr is None:
                 addr = reg.resolve_addr(sub_name, helpers, arch=arch)
             if addr is None:
@@ -582,17 +582,8 @@ def ensure_cached_ll_stub(
 
         try:
             part = _build_ll_stub_part(name, fn, spec, helpers, arch, stub_resolver=_resolve_sub)
-            if not read_only:
-                try:
-                    os.makedirs(os.path.dirname(path), exist_ok=True)
-                    tmp = f'{path}.tmp.{os.getpid()}.{threading.get_ident()}'
-                    with open(tmp, 'wb') as wf:
-                        wf.write(_encode_ll_stub(store.epoch, arch, part))
-                        wf.flush()
-
-                    os.replace(tmp, path)
-                except OSError:
-                    pass
+            if not eff_ro:
+                ps.save_ll_stub(name, _encode_ll_stub(ps.epoch, arch, part))
 
             if hit_addr is not None:
                 return hit_addr
@@ -617,19 +608,19 @@ def ensure_cached_ll_stub(
 
 
 class CachingSymbolTable(SymbolTable):
-    """`SymbolTable` subclass resolving `paal/llpy` stubs through `DiskCacheStore` instead of cold QBE compiles."""
+    """`SymbolTable` subclass resolving `paal/llpy` stubs through the vault pack store instead of cold QBE compiles."""
 
     def __init__(
             self,
             initial: ta.Mapping[str, int],
             *,
-            store: DiskCacheStore,
+            store: PackStore | VaultRouter | None,
             target: Target | None = None,
             read_only: bool = False,
     ) -> None:
         super().__init__(initial)
 
-        self._store = store
+        self._store = _resolve_pack_store(store)
         self._target = target or get_native_target()
         self._read_only = read_only
 

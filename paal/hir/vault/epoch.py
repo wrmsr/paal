@@ -4,6 +4,11 @@ Global cache-busting epoch fingerprint for the HIR persistent code cache.
 Any change to the CPython build, `_rt.so` native extension, struct layout offsets/flags, target architecture,
 or `paal` / `paal/hir/vault` compiler sources produces a distinct epoch digest so stale machine code is never
 loaded across compiler or runtime updates.
+
+Modes:
+- `'fast'` (default): uses `paal.__about__.__revision__` when build-stamped (zero filesystem walk), otherwise
+  fingerprints `_rt` and `paal`'s `.py` tree by `(st_size, st_mtime_ns)` via `os.scandir` (~2 ms cold boot).
+- `'content'`: hashes the full byte contents of `_rt` and every `.py` source file with SHA-256.
 """
 import hashlib
 import os
@@ -13,15 +18,19 @@ import sys
 import typing as ta
 
 from ... import _rt
+from ...__about__ import __revision__ as _paal_revision
 from ...cpy.layout import object_layout
 from ...utils import dataclasses as dc
 from ..lowering.entries import layout as entry_layout
 
 
+EpochMode: ta.TypeAlias = ta.Literal['fast', 'content']
+
+
 ##
 
 
-CACHE_FORMAT_VERSION = 9
+CACHE_FORMAT_VERSION = 10
 
 # Source trees whose edits alter HIR lifting, lowering, legalization, QBE/ASM emission, ll stubs, or vault reload.
 _PAAL_SUBDIRS: tuple[str, ...] = (
@@ -37,7 +46,9 @@ _PAAL_SUBDIRS: tuple[str, ...] = (
     'utils',
 )
 
-_CACHED: tuple[str, ta.Mapping[str, str]] | None = None
+_SKIP_DIRS = frozenset({'__pycache__', 'tests', 'bench', '.pytest_cache'})
+
+_CACHED: dict[EpochMode, tuple[str, ta.Mapping[str, str]]] = {}
 
 
 def _is_address_field(name: str) -> bool:
@@ -85,29 +96,62 @@ def _digest_file(path: str) -> str:
         return _digest(f.read())
 
 
-def _iter_py_files(root: str, prefix: str) -> list[tuple[str, str]]:
-    out: list[tuple[str, str]] = []
+def _stat_fingerprint(path: str) -> str:
+    st = os.stat(path)
+    return f'{st.st_size}:{st.st_mtime_ns}'
+
+
+def _scan_py_files(
+        root: str,
+        prefix: str,
+        *,
+        fast: bool,
+        out: dict[str, str],
+) -> None:
     if not os.path.isdir(root):
-        return out
+        return
 
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in ('__pycache__', 'tests', 'bench', '.pytest_cache'))
-        for fn in sorted(filenames):
-            if fn.endswith('.py'):
-                full = os.path.join(dirpath, fn)
-                rel = prefix + '/' + os.path.relpath(full, root).replace(os.sep, '/')
-                out.append((rel, full))
+    stack: list[tuple[str, str]] = [(root, prefix)]
+    while stack:
+        cur_dir, cur_pref = stack.pop()
+        try:
+            it = os.scandir(cur_dir)
+        except OSError:
+            continue
+        with it:
+            for entry in it:
+                name = entry.name
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        if name not in _SKIP_DIRS:
+                            stack.append((entry.path, f'{cur_pref}/{name}'))
+                    elif name.endswith('.py'):
+                        rel = f'{cur_pref}/{name}'
+                        if fast:
+                            st = entry.stat(follow_symlinks=True)
+                            out[rel] = f'{st.st_size}:{st.st_mtime_ns}'
+                        else:
+                            out[rel] = _digest_file(entry.path)
+                except OSError:
+                    continue
 
-    return out
 
-
-def epoch_inputs(*, extra_salt: str = '') -> dict[str, str]:
+def epoch_inputs(
+        *,
+        extra_salt: str = '',
+        mode: EpochMode = 'fast',
+        revision: str | None = None,
+) -> dict[str, str]:
     """
-    Everything the epoch is a hash of, by name, each with a digest of its own: the interpreter, `_rt`'s binary, the
-    layouts, and every source file (the names with a `/` in them). Two processes that disagree on the epoch disagree
-    on one of these, and comparing what each was made from says which.
+    Everything the epoch is a hash of, by name, each with a fingerprint of its own: the interpreter, `_rt`'s binary,
+    the layouts, and either the build stamp (`__revision__`) or every source file (the names with a `/` in them). Two
+    processes that disagree on the epoch disagree on one of these, and comparing what each was made from says which.
     """
 
+    if mode not in ('fast', 'content'):
+        raise ValueError(f'unsupported epoch mode: {mode!r}')
+
+    fast = mode == 'fast'
     out: dict[str, str] = {}
     gil_fn = getattr(sys, '_is_gil_enabled', None)
     gil_on = bool(gil_fn()) if gil_fn is not None else True
@@ -120,10 +164,10 @@ def epoch_inputs(*, extra_salt: str = '') -> dict[str, str]:
     # Build-constant boolean delta (True - False) is baked into _bool_ref arithmetic.
     out['bool_delta'] = _digest(struct.pack('<q', id(True) - id(False)))
 
-    # Hash `_rt` binary directly so any C++ extension rebuild invalidates the epoch.
+    # Fingerprint `_rt` binary so any C++ extension rebuild invalidates the epoch.
     rt_file = getattr(_rt, '__file__', None)
     if isinstance(rt_file, str) and os.path.isfile(rt_file):
-        out['_rt'] = _digest_file(rt_file)
+        out['_rt'] = _stat_fingerprint(rt_file) if fast else _digest_file(rt_file)
     else:
         out['_rt'] = _digest_mapping_structural(_rt.get_build_info())
 
@@ -135,20 +179,31 @@ def epoch_inputs(*, extra_salt: str = '') -> dict[str, str]:
     out['float_layout'] = _digest_mapping_structural(_rt.get_float_layout())
     out['ll_layout'] = _digest_mapping_structural(_rt.get_ll_layout())
 
-    # Hash all relevant compiler source files (including vault and llpy).
+    rev = revision if revision is not None else _paal_revision
+    if fast and rev:
+        out['revision'] = rev
+        return out
+
+    # Fingerprint all relevant compiler source files (including vault and llpy).
     pkg_name = __name__.partition('.')[0]
-    pkg_root = os.path.dirname(os.path.abspath(_rt.__file__ or ''))
-    files: list[tuple[str, str]] = []
-    if os.path.isdir(pkg_root):
-        for fn in sorted(os.listdir(pkg_root)):
-            if fn.endswith('.py'):
-                files.append((f'{pkg_name}/{fn}', os.path.join(pkg_root, fn)))
+    pkg_root = os.path.dirname(os.path.abspath(rt_file)) if isinstance(rt_file, str) and rt_file else ''
+    if pkg_root and os.path.isdir(pkg_root):
+        try:
+            with os.scandir(pkg_root) as it:
+                for entry in it:
+                    name = entry.name
+                    if name.endswith('.py') and entry.is_file(follow_symlinks=True):
+                        rel = f'{pkg_name}/{name}'
+                        if fast:
+                            st = entry.stat(follow_symlinks=True)
+                            out[rel] = f'{st.st_size}:{st.st_mtime_ns}'
+                        else:
+                            out[rel] = _digest_file(entry.path)
+        except OSError:
+            pass
 
         for sub in _PAAL_SUBDIRS:
-            files.extend(_iter_py_files(os.path.join(pkg_root, sub), f'{pkg_name}/{sub}'))
-
-    for rel, full in files:
-        out[rel] = _digest_file(full)
+            _scan_py_files(os.path.join(pkg_root, sub), f'{pkg_name}/{sub}', fast=fast, out=out)
 
     return out
 
@@ -161,27 +216,28 @@ def _epoch_of(inputs: ta.Mapping[str, str]) -> str:
     return h.hexdigest()[:16]
 
 
-def compute_epoch(*, extra_salt: str = '') -> str:
+def compute_epoch(*, extra_salt: str = '', mode: EpochMode = 'fast', revision: str | None = None) -> str:
     """Compute the 16-hex-character epoch fingerprint for this exact runtime and compiler tree."""
 
-    return _epoch_of(epoch_inputs(extra_salt=extra_salt))
+    return _epoch_of(epoch_inputs(extra_salt=extra_salt, mode=mode, revision=revision))
 
 
-def _current() -> tuple[str, ta.Mapping[str, str]]:
-    global _CACHED  # noqa: PLW0603
-    if _CACHED is None:
-        inputs = epoch_inputs()
-        _CACHED = (_epoch_of(inputs), inputs)
-    return _CACHED
+def _current(mode: EpochMode = 'fast') -> tuple[str, ta.Mapping[str, str]]:
+    cached = _CACHED.get(mode)
+    if cached is None:
+        inputs = epoch_inputs(mode=mode)
+        cached = (_epoch_of(inputs), inputs)
+        _CACHED[mode] = cached
+    return cached
 
 
-def current_epoch() -> str:
+def current_epoch(*, mode: EpochMode = 'fast') -> str:
     """Process-cached epoch fingerprint."""
 
-    return _current()[0]
+    return _current(mode)[0]
 
 
-def current_epoch_inputs() -> ta.Mapping[str, str]:
+def current_epoch_inputs(*, mode: EpochMode = 'fast') -> ta.Mapping[str, str]:
     """What the process-cached epoch was made from (`epoch_inputs`, as read when it was first asked for)."""
 
-    return _current()[1]
+    return _current(mode)[1]

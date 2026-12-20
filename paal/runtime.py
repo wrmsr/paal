@@ -563,6 +563,11 @@ class JitRuntime:
                                     swapped_at = now
                             except MemoryError:
                                 pass
+                    if first and idle == 1 and self._busy == 0:
+                        try:
+                            self.notify_engine_idle()
+                        except MemoryError:
+                            pass
                     if first and self._reclaim_code and idle == 2 and self._compiles != last_reclaim_compiles:
                         try:
                             reclaimed_at = time.monotonic()
@@ -794,6 +799,35 @@ class JitRuntime:
                     self._busy -= 1
 
         self.flush_swaps()
+        self.notify_engine_idle()
+
+    def notify_engine_idle(self) -> None:
+        eng = self._engine
+        on_idle = getattr(eng, 'on_idle', None) if eng is not None else None
+        if on_idle is None:
+            return
+        try:
+            clean_runner = self._clean_runner
+            if clean_runner is not None and clean_runner.alive:
+                clean_runner.run(on_idle)
+            else:
+                on_idle()
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+    def flush_engine(self) -> None:
+        eng = self._engine
+        on_shutdown = getattr(eng, 'on_shutdown', None) if eng is not None else None
+        if on_shutdown is None:
+            return
+        try:
+            clean_runner = self._clean_runner
+            if clean_runner is not None and clean_runner.alive:
+                clean_runner.run(on_shutdown)
+            else:
+                on_shutdown()
+        except Exception:  # noqa: BLE001, S110
+            pass
 
     def _compile_one(self, code: types.CodeType, dicts: tuple[dict, dict] | None = None) -> None:
         if self.is_stopping:
@@ -969,6 +1003,7 @@ class JitRuntime:
                 if thread.is_alive():
                     raise RuntimeError('JIT worker thread did not stop')
 
+        self.flush_engine()
         with self._lock:
             clean_runner = self._clean_runner
             self._clean_runner = None

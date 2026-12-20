@@ -120,8 +120,9 @@ def take_scratch_deferred() -> list[tuple[ta.Callable[..., None], tuple[ta.Any, 
     deferred: list[tuple[ta.Callable[..., None], tuple[ta.Any, ...]]] | None = getattr(_SCRATCH_TLS, 'deferred', None)
     if not deferred:
         return None
-    _SCRATCH_TLS.deferred = []
-    return deferred
+    taken = list(deferred)
+    deferred.clear()
+    return taken
 
 
 def format_exc_clean(exc: BaseException) -> str:

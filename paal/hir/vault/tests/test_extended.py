@@ -304,11 +304,12 @@ def test_stdlib_subset_cross_process_reload() -> None:
 
 
 def test_stubs_cache_corrupt_file_recovery() -> None:
-    """Corrupted `stubs_<arch>.pcc` falls back cleanly to rebuilding relocatable stubs across fresh processes."""
+    """Corrupted entry-stub packfile falls back cleanly to rebuilding relocatable stubs across fresh processes."""
 
     runner = textwrap.dedent("""
         import json, os, sys
         import paal
+        from paal.hir.vault.pack import pack_filename
         from paal.hir.vault.store import DiskCacheStore
         from paal.hir.vault.stubs_cache import ensure_cached_entry_stubs
         from paal.targets import get_native_target
@@ -319,13 +320,14 @@ def test_stubs_cache_corrupt_file_recovery() -> None:
             store = DiskCacheStore(cache_dir)
             tgt = get_native_target()
             if phase == 'corrupt':
-                os.makedirs(store.epoch_dir, exist_ok=True)
-                bad_path = os.path.join(store.epoch_dir, f'stubs_{tgt.arch}.pcc')
+                os.makedirs(store.pack_dir, exist_ok=True)
+                bad_path = os.path.join(store.pack_dir, pack_filename(tgt.arch, store.epoch, 0))
                 with open(bad_path, 'wb') as f:
-                    f.write(b'PAALST01CORRUPTED_BYTES')
+                    f.write(b'PAALPK01CORRUPTED_BYTES')
             st, from_c = ensure_cached_entry_stubs(
                 store, target=tgt, read_only=(phase == 'reload'), disable_hook=True,
             )
+            store.flush()
             print('JSON_RESULT:' + json.dumps({'from_c': from_c, 'known': st.known}))
         finally:
             paal.shutdown()

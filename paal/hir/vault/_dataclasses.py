@@ -3924,47 +3924,379 @@ def _process_dataclass__88bfadcc06c02e8aa302812124ad124a57f8b674():
 
 
 @_register(
-    installer_sha1='6618c36a3dfa193a768776290ca00f1e2804b169',
+    installer_sha1='e428faa3d5a875e52780527024919b054444a59d',
     spec_keys=(
         (
-            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
-            ", False), ((('cache_dir', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
-            ", (('read_only', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('write_"
-            "only', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('compress', True,"
-            " True, None, True, False, None, False, None), 'instance', 'value', False), (('single_pass', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'value', False), (('use_profiles', True, True, None, True"
-            ", False, None, False, None), 'instance', 'value', False), (('include_modules', True, True, None, True, Fal"
-            "se, None, False, None), 'instance', 'value', False), (('exclude_modules', True, True, None, True, False, N"
-            "one, False, None), 'instance', 'value', False), (('min_compile_seconds', True, True, None, True, False, No"
-            "ne, False, None), 'instance', 'value', False), (('epoch', True, True, None, True, False, None, False, None"
-            "), 'instance', 'value', False), (('use_reloc_worker', True, True, None, True, False, None, False, None), '"
-            "instance', 'value', False), (('worker_preload_cache', True, True, None, True, False, None, False, None), '"
-            "instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), "
-            "(False,), (False,), (None,)))"
+            "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
+            " False), ((('packs_before', True, True, None, True, False, None, False, None), 'instance', 'value', False)"
+            ", (('packs_after', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('entr"
+            "ies_kept', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('entries_dedu"
+            "ped', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('entries_gc_droppe"
+            "d', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('entries_evicted', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'value', False), (('stale_packs_removed', Tr"
+            "ue, True, None, True, False, None, False, None), 'instance', 'value', False), (('stale_bytes_removed', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'value', False), (('bytes_before', True, True,"
+            " None, True, False, None, False, None), 'instance', 'value', False), (('bytes_after', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'value', False), (('skipped_locked', True, True, None, True, Fa"
+            "lse, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), (("
+            "), (), False, False), (), (False,), (False,), (None,)))"
         ),
     ),
     cls_names=(
-        ('paal.hir.vault.engine', 'CacheConfig'),
+        ('paal.hir.vault.compact', 'CompactResult'),
     ),
 )
-def _process_dataclass__6618c36a3dfa193a768776290ca00f1e2804b169():
+def _process_dataclass__e428faa3d5a875e52780527024919b054444a59d():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__compress__ = __dc_gen__spec__.fields[3].default
-        __dc_gen__init__default__epoch__ = __dc_gen__spec__.fields[9].default
-        __dc_gen__init__default__exclude_modules__ = __dc_gen__spec__.fields[7].default
-        __dc_gen__init__default__include_modules__ = __dc_gen__spec__.fields[6].default
-        __dc_gen__init__default__min_compile_seconds__ = __dc_gen__spec__.fields[8].default
-        __dc_gen__init__default__read_only__ = __dc_gen__spec__.fields[1].default
-        __dc_gen__init__default__single_pass__ = __dc_gen__spec__.fields[4].default
-        __dc_gen__init__default__use_profiles__ = __dc_gen__spec__.fields[5].default
-        __dc_gen__init__default__use_reloc_worker__ = __dc_gen__spec__.fields[10].default
-        __dc_gen__init__default__worker_preload_cache__ = __dc_gen__spec__.fields[11].default
-        __dc_gen__init__default__write_only__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__bytes_after__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__bytes_before__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__entries_deduped__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__entries_evicted__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__entries_gc_dropped__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__entries_kept__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__packs_after__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__packs_before__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__skipped_locked__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__init__default__stale_bytes_removed__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__stale_packs_removed__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.packs_before == other.packs_before and
+                    self.packs_after == other.packs_after and
+                    self.entries_kept == other.entries_kept and
+                    self.entries_deduped == other.entries_deduped and
+                    self.entries_gc_dropped == other.entries_gc_dropped and
+                    self.entries_evicted == other.entries_evicted and
+                    self.stale_packs_removed == other.stale_packs_removed and
+                    self.stale_bytes_removed == other.stale_bytes_removed and
+                    self.bytes_before == other.bytes_before and
+                    self.bytes_after == other.bytes_after and
+                    self.skipped_locked == other.skipped_locked
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('packs_before', 'packs_after', 'entries_kept', 'entries_deduped', 'entries_gc_dropped', 'entries_evicted', 'stale_packs_removed', 'stale_bytes_removed', 'bytes_before', 'bytes_after', 'skipped_locked'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.packs_before,
+                self.packs_after,
+                self.entries_kept,
+                self.entries_deduped,
+                self.entries_gc_dropped,
+                self.entries_evicted,
+                self.stale_packs_removed,
+                self.stale_bytes_removed,
+                self.bytes_before,
+                self.bytes_after,
+                self.skipped_locked,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            packs_before=__dc_gen__init__default__packs_before__,
+            packs_after=__dc_gen__init__default__packs_after__,
+            entries_kept=__dc_gen__init__default__entries_kept__,
+            entries_deduped=__dc_gen__init__default__entries_deduped__,
+            entries_gc_dropped=__dc_gen__init__default__entries_gc_dropped__,
+            entries_evicted=__dc_gen__init__default__entries_evicted__,
+            stale_packs_removed=__dc_gen__init__default__stale_packs_removed__,
+            stale_bytes_removed=__dc_gen__init__default__stale_bytes_removed__,
+            bytes_before=__dc_gen__init__default__bytes_before__,
+            bytes_after=__dc_gen__init__default__bytes_after__,
+            skipped_locked=__dc_gen__init__default__skipped_locked__,
+        ):
+            __dc_gen__object_setattr__(self, 'packs_before', packs_before)
+            __dc_gen__object_setattr__(self, 'packs_after', packs_after)
+            __dc_gen__object_setattr__(self, 'entries_kept', entries_kept)
+            __dc_gen__object_setattr__(self, 'entries_deduped', entries_deduped)
+            __dc_gen__object_setattr__(self, 'entries_gc_dropped', entries_gc_dropped)
+            __dc_gen__object_setattr__(self, 'entries_evicted', entries_evicted)
+            __dc_gen__object_setattr__(self, 'stale_packs_removed', stale_packs_removed)
+            __dc_gen__object_setattr__(self, 'stale_bytes_removed', stale_bytes_removed)
+            __dc_gen__object_setattr__(self, 'bytes_before', bytes_before)
+            __dc_gen__object_setattr__(self, 'bytes_after', bytes_after)
+            __dc_gen__object_setattr__(self, 'skipped_locked', skipped_locked)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'packs_before',
+                'packs_after',
+                'entries_kept',
+                'entries_deduped',
+                'entries_gc_dropped',
+                'entries_evicted',
+                'stale_packs_removed',
+                'stale_bytes_removed',
+                'bytes_before',
+                'bytes_after',
+                'skipped_locked',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"packs_before={self.packs_before!r}, "
+                f"packs_after={self.packs_after!r}, "
+                f"entries_kept={self.entries_kept!r}, "
+                f"entries_deduped={self.entries_deduped!r}, "
+                f"entries_gc_dropped={self.entries_gc_dropped!r}, "
+                f"entries_evicted={self.entries_evicted!r}, "
+                f"stale_packs_removed={self.stale_packs_removed!r}, "
+                f"stale_bytes_removed={self.stale_bytes_removed!r}, "
+                f"bytes_before={self.bytes_before!r}, "
+                f"bytes_after={self.bytes_after!r}, "
+                f"skipped_locked={self.skipped_locked!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='a6420c4b99efcf0110684bcfd8e907a15fbed708',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
+            " False), ((('reader_idx', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
+            ", (('created_ns', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('pac"
+            "k_id', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('meta', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'missing', False), (('source_mtime_ns', True, True"
+            ", None, True, False, None, False, None), 'instance', 'missing', False), (('source_size', True, True, None,"
+            " True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False,"
+            " False), ((), (), False, False), (), (False,), (False,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.vault.compact', '_Candidate'),
+    ),
+)
+def _process_dataclass__a6420c4b99efcf0110684bcfd8e907a15fbed708():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.reader_idx == other.reader_idx and
+                    self.created_ns == other.created_ns and
+                    self.pack_id == other.pack_id and
+                    self.meta == other.meta and
+                    self.source_mtime_ns == other.source_mtime_ns and
+                    self.source_size == other.source_size
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('reader_idx', 'created_ns', 'pack_id', 'meta', 'source_mtime_ns', 'source_size'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.reader_idx,
+                self.created_ns,
+                self.pack_id,
+                self.meta,
+                self.source_mtime_ns,
+                self.source_size,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            reader_idx,
+            created_ns,
+            pack_id,
+            meta,
+            source_mtime_ns,
+            source_size,
+        ):
+            __dc_gen__object_setattr__(self, 'reader_idx', reader_idx)
+            __dc_gen__object_setattr__(self, 'created_ns', created_ns)
+            __dc_gen__object_setattr__(self, 'pack_id', pack_id)
+            __dc_gen__object_setattr__(self, 'meta', meta)
+            __dc_gen__object_setattr__(self, 'source_mtime_ns', source_mtime_ns)
+            __dc_gen__object_setattr__(self, 'source_size', source_size)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'reader_idx',
+                'created_ns',
+                'pack_id',
+                'meta',
+                'source_mtime_ns',
+                'source_size',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"reader_idx={self.reader_idx!r}, "
+                f"created_ns={self.created_ns!r}, "
+                f"pack_id={self.pack_id!r}, "
+                f"meta={self.meta!r}, "
+                f"source_mtime_ns={self.source_mtime_ns!r}, "
+                f"source_size={self.source_size!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='df85b1811e8a473cbf46463ca12502165ee4b3b1',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
+            ", False), ((('cache_dir', True, True, None, True, False, None, False, None), 'instance', 'value', False), "
+            "(('fallback_dir', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('read_"
+            "only', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('write_only', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'value', False), (('compress', True, True, Non"
+            "e, True, False, None, False, None), 'instance', 'value', False), (('single_pass', True, True, None, True, "
+            "False, None, False, None), 'instance', 'value', False), (('use_profiles', True, True, None, True, False, N"
+            "one, False, None), 'instance', 'value', False), (('include_modules', True, True, None, True, False, None, "
+            "False, None), 'instance', 'value', False), (('exclude_modules', True, True, None, True, False, None, False"
+            ", None), 'instance', 'value', False), (('min_compile_seconds', True, True, None, True, False, None, False,"
+            " None), 'instance', 'value', False), (('flush_entries', True, True, None, True, False, None, False, None),"
+            " 'instance', 'value', False), (('flush_bytes', True, True, None, True, False, None, False, None), 'instanc"
+            "e', 'value', False), (('compact_threshold', True, True, None, True, False, None, False, None), 'instance',"
+            " 'value', False), (('auto_compact', True, True, None, True, False, None, False, None), 'instance', 'value'"
+            ", False), (('max_package_bytes', True, True, None, True, False, None, False, None), 'instance', 'value', F"
+            "alse), (('max_variants', True, True, None, True, False, None, False, None), 'instance', 'value', False), ("
+            "('epoch', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('epoch_mode', "
+            "True, True, None, True, False, None, False, None), 'instance', 'value', False), (('use_reloc_worker', True"
+            ", True, None, True, False, None, False, None), 'instance', 'value', False), (('worker_preload_cache', True"
+            ", True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add'"
+            ",), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.vault.engine', 'CacheConfig'),
+    ),
+)
+def _process_dataclass__df85b1811e8a473cbf46463ca12502165ee4b3b1():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__auto_compact__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__cache_dir__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__compact_threshold__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__compress__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__epoch__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__epoch_mode__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__exclude_modules__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__fallback_dir__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__flush_bytes__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__flush_entries__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__init__default__include_modules__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__max_package_bytes__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__max_variants__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__min_compile_seconds__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__read_only__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__single_pass__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__use_profiles__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__use_reloc_worker__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__worker_preload_cache__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__write_only__ = __dc_gen__spec__.fields[3].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -3979,6 +4311,7 @@ def _process_dataclass__6618c36a3dfa193a768776290ca00f1e2804b169():
             if other.__class__ is self.__class__:
                 return (
                     self.cache_dir == other.cache_dir and
+                    self.fallback_dir == other.fallback_dir and
                     self.read_only == other.read_only and
                     self.write_only == other.write_only and
                     self.compress == other.compress and
@@ -3987,7 +4320,14 @@ def _process_dataclass__6618c36a3dfa193a768776290ca00f1e2804b169():
                     self.include_modules == other.include_modules and
                     self.exclude_modules == other.exclude_modules and
                     self.min_compile_seconds == other.min_compile_seconds and
+                    self.flush_entries == other.flush_entries and
+                    self.flush_bytes == other.flush_bytes and
+                    self.compact_threshold == other.compact_threshold and
+                    self.auto_compact == other.auto_compact and
+                    self.max_package_bytes == other.max_package_bytes and
+                    self.max_variants == other.max_variants and
                     self.epoch == other.epoch and
+                    self.epoch_mode == other.epoch_mode and
                     self.use_reloc_worker == other.use_reloc_worker and
                     self.worker_preload_cache == other.worker_preload_cache
                 )
@@ -3995,7 +4335,7 @@ def _process_dataclass__6618c36a3dfa193a768776290ca00f1e2804b169():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('cache_dir', 'read_only', 'write_only', 'compress', 'single_pass', 'use_profiles', 'include_modules', 'exclude_modules', 'min_compile_seconds', 'epoch', 'use_reloc_worker', 'worker_preload_cache'))
+        __dc_gen__frozen_field_names__ = frozenset(('cache_dir', 'fallback_dir', 'read_only', 'write_only', 'compress', 'single_pass', 'use_profiles', 'include_modules', 'exclude_modules', 'min_compile_seconds', 'flush_entries', 'flush_bytes', 'compact_threshold', 'auto_compact', 'max_package_bytes', 'max_variants', 'epoch', 'epoch_mode', 'use_reloc_worker', 'worker_preload_cache'))
 
         def __setattr__(
             self,
@@ -4021,6 +4361,7 @@ def _process_dataclass__6618c36a3dfa193a768776290ca00f1e2804b169():
         def __hash__(self):
             return hash((
                 self.cache_dir,
+                self.fallback_dir,
                 self.read_only,
                 self.write_only,
                 self.compress,
@@ -4029,7 +4370,14 @@ def _process_dataclass__6618c36a3dfa193a768776290ca00f1e2804b169():
                 self.include_modules,
                 self.exclude_modules,
                 self.min_compile_seconds,
+                self.flush_entries,
+                self.flush_bytes,
+                self.compact_threshold,
+                self.auto_compact,
+                self.max_package_bytes,
+                self.max_variants,
                 self.epoch,
+                self.epoch_mode,
                 self.use_reloc_worker,
                 self.worker_preload_cache,
             ))
@@ -4038,7 +4386,8 @@ def _process_dataclass__6618c36a3dfa193a768776290ca00f1e2804b169():
 
         def __init__(
             self,
-            cache_dir,
+            cache_dir=__dc_gen__init__default__cache_dir__,
+            fallback_dir=__dc_gen__init__default__fallback_dir__,
             read_only=__dc_gen__init__default__read_only__,
             write_only=__dc_gen__init__default__write_only__,
             compress=__dc_gen__init__default__compress__,
@@ -4047,11 +4396,19 @@ def _process_dataclass__6618c36a3dfa193a768776290ca00f1e2804b169():
             include_modules=__dc_gen__init__default__include_modules__,
             exclude_modules=__dc_gen__init__default__exclude_modules__,
             min_compile_seconds=__dc_gen__init__default__min_compile_seconds__,
+            flush_entries=__dc_gen__init__default__flush_entries__,
+            flush_bytes=__dc_gen__init__default__flush_bytes__,
+            compact_threshold=__dc_gen__init__default__compact_threshold__,
+            auto_compact=__dc_gen__init__default__auto_compact__,
+            max_package_bytes=__dc_gen__init__default__max_package_bytes__,
+            max_variants=__dc_gen__init__default__max_variants__,
             epoch=__dc_gen__init__default__epoch__,
+            epoch_mode=__dc_gen__init__default__epoch_mode__,
             use_reloc_worker=__dc_gen__init__default__use_reloc_worker__,
             worker_preload_cache=__dc_gen__init__default__worker_preload_cache__,
         ):
             __dc_gen__object_setattr__(self, 'cache_dir', cache_dir)
+            __dc_gen__object_setattr__(self, 'fallback_dir', fallback_dir)
             __dc_gen__object_setattr__(self, 'read_only', read_only)
             __dc_gen__object_setattr__(self, 'write_only', write_only)
             __dc_gen__object_setattr__(self, 'compress', compress)
@@ -4060,7 +4417,14 @@ def _process_dataclass__6618c36a3dfa193a768776290ca00f1e2804b169():
             __dc_gen__object_setattr__(self, 'include_modules', include_modules)
             __dc_gen__object_setattr__(self, 'exclude_modules', exclude_modules)
             __dc_gen__object_setattr__(self, 'min_compile_seconds', min_compile_seconds)
+            __dc_gen__object_setattr__(self, 'flush_entries', flush_entries)
+            __dc_gen__object_setattr__(self, 'flush_bytes', flush_bytes)
+            __dc_gen__object_setattr__(self, 'compact_threshold', compact_threshold)
+            __dc_gen__object_setattr__(self, 'auto_compact', auto_compact)
+            __dc_gen__object_setattr__(self, 'max_package_bytes', max_package_bytes)
+            __dc_gen__object_setattr__(self, 'max_variants', max_variants)
             __dc_gen__object_setattr__(self, 'epoch', epoch)
+            __dc_gen__object_setattr__(self, 'epoch_mode', epoch_mode)
             __dc_gen__object_setattr__(self, 'use_reloc_worker', use_reloc_worker)
             __dc_gen__object_setattr__(self, 'worker_preload_cache', worker_preload_cache)
 
@@ -4072,6 +4436,7 @@ def _process_dataclass__6618c36a3dfa193a768776290ca00f1e2804b169():
             set_qualname=True,
             annotation_fields=(
                 'cache_dir',
+                'fallback_dir',
                 'read_only',
                 'write_only',
                 'compress',
@@ -4080,7 +4445,14 @@ def _process_dataclass__6618c36a3dfa193a768776290ca00f1e2804b169():
                 'include_modules',
                 'exclude_modules',
                 'min_compile_seconds',
+                'flush_entries',
+                'flush_bytes',
+                'compact_threshold',
+                'auto_compact',
+                'max_package_bytes',
+                'max_variants',
                 'epoch',
+                'epoch_mode',
                 'use_reloc_worker',
                 'worker_preload_cache',
             ),
@@ -4092,6 +4464,7 @@ def _process_dataclass__6618c36a3dfa193a768776290ca00f1e2804b169():
             return (
                 f"{self.__class__.__qualname__}("
                 f"cache_dir={self.cache_dir!r}, "
+                f"fallback_dir={self.fallback_dir!r}, "
                 f"read_only={self.read_only!r}, "
                 f"write_only={self.write_only!r}, "
                 f"compress={self.compress!r}, "
@@ -4100,7 +4473,14 @@ def _process_dataclass__6618c36a3dfa193a768776290ca00f1e2804b169():
                 f"include_modules={self.include_modules!r}, "
                 f"exclude_modules={self.exclude_modules!r}, "
                 f"min_compile_seconds={self.min_compile_seconds!r}, "
+                f"flush_entries={self.flush_entries!r}, "
+                f"flush_bytes={self.flush_bytes!r}, "
+                f"compact_threshold={self.compact_threshold!r}, "
+                f"auto_compact={self.auto_compact!r}, "
+                f"max_package_bytes={self.max_package_bytes!r}, "
+                f"max_variants={self.max_variants!r}, "
                 f"epoch={self.epoch!r}, "
+                f"epoch_mode={self.epoch_mode!r}, "
                 f"use_reloc_worker={self.use_reloc_worker!r}, "
                 f"worker_preload_cache={self.worker_preload_cache!r}"
                 ")"
@@ -5277,6 +5657,664 @@ def _process_dataclass__3811c0647f3f12bc0a9ad0c8df2fd43ec261a7d0():
             return (
                 f"{self.__class__.__qualname__}("
                 f"name={self.name!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='81a54ac94c0b91541b6eec1fa933a1e50af86258',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
+            " False), ((('kind', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('k"
+            "ey', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('subkey', True,"
+            " True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('flags', True, True, None"
+            ", True, False, None, False, None), 'instance', 'missing', False), (('codec', True, True, None, True, False"
+            ", None, False, None), 'instance', 'missing', False), (('source_relpath', True, True, None, True, False, No"
+            "ne, False, None), 'instance', 'missing', False), (('source_mtime_ns', True, True, None, True, False, None,"
+            " False, None), 'instance', 'missing', False), (('source_size', True, True, None, True, False, None, False,"
+            " None), 'instance', 'missing', False), (('qualname', True, True, None, True, False, None, False, None), 'i"
+            "nstance', 'missing', False), (('payload_off', True, True, None, True, False, None, False, None), 'instance"
+            "', 'missing', False), (('payload_len', True, True, None, True, False, None, False, None), 'instance', 'mis"
+            "sing', False), (('raw_len', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('payload_crc', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), Fa"
+            "lse), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.vault.pack', 'PackEntryMeta'),
+    ),
+)
+def _process_dataclass__81a54ac94c0b91541b6eec1fa933a1e50af86258():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.kind == other.kind and
+                    self.key == other.key and
+                    self.subkey == other.subkey and
+                    self.flags == other.flags and
+                    self.codec == other.codec and
+                    self.source_relpath == other.source_relpath and
+                    self.source_mtime_ns == other.source_mtime_ns and
+                    self.source_size == other.source_size and
+                    self.qualname == other.qualname and
+                    self.payload_off == other.payload_off and
+                    self.payload_len == other.payload_len and
+                    self.raw_len == other.raw_len and
+                    self.payload_crc == other.payload_crc
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('kind', 'key', 'subkey', 'flags', 'codec', 'source_relpath', 'source_mtime_ns', 'source_size', 'qualname', 'payload_off', 'payload_len', 'raw_len', 'payload_crc'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.kind,
+                self.key,
+                self.subkey,
+                self.flags,
+                self.codec,
+                self.source_relpath,
+                self.source_mtime_ns,
+                self.source_size,
+                self.qualname,
+                self.payload_off,
+                self.payload_len,
+                self.raw_len,
+                self.payload_crc,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            kind,
+            key,
+            subkey,
+            flags,
+            codec,
+            source_relpath,
+            source_mtime_ns,
+            source_size,
+            qualname,
+            payload_off,
+            payload_len,
+            raw_len,
+            payload_crc,
+        ):
+            __dc_gen__object_setattr__(self, 'kind', kind)
+            __dc_gen__object_setattr__(self, 'key', key)
+            __dc_gen__object_setattr__(self, 'subkey', subkey)
+            __dc_gen__object_setattr__(self, 'flags', flags)
+            __dc_gen__object_setattr__(self, 'codec', codec)
+            __dc_gen__object_setattr__(self, 'source_relpath', source_relpath)
+            __dc_gen__object_setattr__(self, 'source_mtime_ns', source_mtime_ns)
+            __dc_gen__object_setattr__(self, 'source_size', source_size)
+            __dc_gen__object_setattr__(self, 'qualname', qualname)
+            __dc_gen__object_setattr__(self, 'payload_off', payload_off)
+            __dc_gen__object_setattr__(self, 'payload_len', payload_len)
+            __dc_gen__object_setattr__(self, 'raw_len', raw_len)
+            __dc_gen__object_setattr__(self, 'payload_crc', payload_crc)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'kind',
+                'key',
+                'subkey',
+                'flags',
+                'codec',
+                'source_relpath',
+                'source_mtime_ns',
+                'source_size',
+                'qualname',
+                'payload_off',
+                'payload_len',
+                'raw_len',
+                'payload_crc',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            parts = []
+            parts.append(f"kind={self.kind!r}")
+            if (s := __dc_gen__short_repr__(self.key)) is not None:
+                parts.append(f"key={s}")
+            if (s := __dc_gen__short_repr__(self.subkey)) is not None:
+                parts.append(f"subkey={s}")
+            parts.append(f"flags={self.flags!r}")
+            parts.append(f"codec={self.codec!r}")
+            parts.append(f"source_relpath={self.source_relpath!r}")
+            parts.append(f"source_mtime_ns={self.source_mtime_ns!r}")
+            parts.append(f"source_size={self.source_size!r}")
+            parts.append(f"qualname={self.qualname!r}")
+            parts.append(f"payload_off={self.payload_off!r}")
+            parts.append(f"payload_len={self.payload_len!r}")
+            parts.append(f"raw_len={self.raw_len!r}")
+            parts.append(f"payload_crc={self.payload_crc!r}")
+            return (
+                f"{self.__class__.__qualname__}("
+                f"{', '.join(parts)}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='2ce5ec33141d1550d2f20894de5349fc5b677a9f',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
+            " False), ((('format_ver', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
+            ", (('pack_flags', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('arc"
+            "h', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('epoch', True, Tru"
+            "e, None, True, False, None, False, None), 'instance', 'missing', False), (('created_ns', True, True, None,"
+            " True, False, None, False, None), 'instance', 'missing', False), (('entry_count', True, True, None, True, "
+            "False, None, False, None), 'instance', 'missing', False), (('file_size', True, True, None, True, False, No"
+            "ne, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), ()"
+            ", False, False), (), (False,), (False,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.vault.pack', 'PackHeader'),
+    ),
+)
+def _process_dataclass__2ce5ec33141d1550d2f20894de5349fc5b677a9f():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.format_ver == other.format_ver and
+                    self.pack_flags == other.pack_flags and
+                    self.arch == other.arch and
+                    self.epoch == other.epoch and
+                    self.created_ns == other.created_ns and
+                    self.entry_count == other.entry_count and
+                    self.file_size == other.file_size
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('format_ver', 'pack_flags', 'arch', 'epoch', 'created_ns', 'entry_count', 'file_size'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.format_ver,
+                self.pack_flags,
+                self.arch,
+                self.epoch,
+                self.created_ns,
+                self.entry_count,
+                self.file_size,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            format_ver,
+            pack_flags,
+            arch,
+            epoch,
+            created_ns,
+            entry_count,
+            file_size,
+        ):
+            __dc_gen__object_setattr__(self, 'format_ver', format_ver)
+            __dc_gen__object_setattr__(self, 'pack_flags', pack_flags)
+            __dc_gen__object_setattr__(self, 'arch', arch)
+            __dc_gen__object_setattr__(self, 'epoch', epoch)
+            __dc_gen__object_setattr__(self, 'created_ns', created_ns)
+            __dc_gen__object_setattr__(self, 'entry_count', entry_count)
+            __dc_gen__object_setattr__(self, 'file_size', file_size)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'format_ver',
+                'pack_flags',
+                'arch',
+                'epoch',
+                'created_ns',
+                'entry_count',
+                'file_size',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"format_ver={self.format_ver!r}, "
+                f"pack_flags={self.pack_flags!r}, "
+                f"arch={self.arch!r}, "
+                f"epoch={self.epoch!r}, "
+                f"created_ns={self.created_ns!r}, "
+                f"entry_count={self.entry_count!r}, "
+                f"file_size={self.file_size!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='3693482a12ae7fc92f1c43e8b1e40e54b9189505',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
+            " False), ((('kind', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('k"
+            "ey', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('subkey', True,"
+            " True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('raw_bytes', True, True, "
+            "None, True, False, None, False, None), 'instance', 'missing', 'short'), (('flags', True, True, None, True,"
+            " False, None, False, None), 'instance', 'value', False), (('source_relpath', True, True, None, True, False"
+            ", None, False, None), 'instance', 'value', False), (('source_mtime_ns', True, True, None, True, False, Non"
+            "e, False, None), 'instance', 'value', False), (('source_size', True, True, None, True, False, None, False,"
+            " None), 'instance', 'value', False), (('qualname', True, True, None, True, False, None, False, None), 'ins"
+            "tance', 'value', False), (('precompressed_bytes', True, True, None, True, False, None, False, None), 'inst"
+            "ance', 'value', 'short'), (('precompressed_codec', True, True, None, True, False, None, False, None), 'ins"
+            "tance', 'value', False), (('precompressed_crc', True, True, None, True, False, None, False, None), 'instan"
+            "ce', 'value', False), (('precompressed_raw_len', True, True, None, True, False, None, False, None), 'insta"
+            "nce', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (Fals"
+            "e,), (False,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.vault.pack', 'PackWriteItem'),
+    ),
+)
+def _process_dataclass__3693482a12ae7fc92f1c43e8b1e40e54b9189505():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__flags__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__precompressed_bytes__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__precompressed_codec__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__init__default__precompressed_crc__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__precompressed_raw_len__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__qualname__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__source_mtime_ns__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__source_relpath__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__source_size__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.kind == other.kind and
+                    self.key == other.key and
+                    self.subkey == other.subkey and
+                    self.raw_bytes == other.raw_bytes and
+                    self.flags == other.flags and
+                    self.source_relpath == other.source_relpath and
+                    self.source_mtime_ns == other.source_mtime_ns and
+                    self.source_size == other.source_size and
+                    self.qualname == other.qualname and
+                    self.precompressed_bytes == other.precompressed_bytes and
+                    self.precompressed_codec == other.precompressed_codec and
+                    self.precompressed_crc == other.precompressed_crc and
+                    self.precompressed_raw_len == other.precompressed_raw_len
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('kind', 'key', 'subkey', 'raw_bytes', 'flags', 'source_relpath', 'source_mtime_ns', 'source_size', 'qualname', 'precompressed_bytes', 'precompressed_codec', 'precompressed_crc', 'precompressed_raw_len'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.kind,
+                self.key,
+                self.subkey,
+                self.raw_bytes,
+                self.flags,
+                self.source_relpath,
+                self.source_mtime_ns,
+                self.source_size,
+                self.qualname,
+                self.precompressed_bytes,
+                self.precompressed_codec,
+                self.precompressed_crc,
+                self.precompressed_raw_len,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            kind,
+            key,
+            subkey,
+            raw_bytes,
+            flags=__dc_gen__init__default__flags__,
+            source_relpath=__dc_gen__init__default__source_relpath__,
+            source_mtime_ns=__dc_gen__init__default__source_mtime_ns__,
+            source_size=__dc_gen__init__default__source_size__,
+            qualname=__dc_gen__init__default__qualname__,
+            precompressed_bytes=__dc_gen__init__default__precompressed_bytes__,
+            precompressed_codec=__dc_gen__init__default__precompressed_codec__,
+            precompressed_crc=__dc_gen__init__default__precompressed_crc__,
+            precompressed_raw_len=__dc_gen__init__default__precompressed_raw_len__,
+        ):
+            __dc_gen__object_setattr__(self, 'kind', kind)
+            __dc_gen__object_setattr__(self, 'key', key)
+            __dc_gen__object_setattr__(self, 'subkey', subkey)
+            __dc_gen__object_setattr__(self, 'raw_bytes', raw_bytes)
+            __dc_gen__object_setattr__(self, 'flags', flags)
+            __dc_gen__object_setattr__(self, 'source_relpath', source_relpath)
+            __dc_gen__object_setattr__(self, 'source_mtime_ns', source_mtime_ns)
+            __dc_gen__object_setattr__(self, 'source_size', source_size)
+            __dc_gen__object_setattr__(self, 'qualname', qualname)
+            __dc_gen__object_setattr__(self, 'precompressed_bytes', precompressed_bytes)
+            __dc_gen__object_setattr__(self, 'precompressed_codec', precompressed_codec)
+            __dc_gen__object_setattr__(self, 'precompressed_crc', precompressed_crc)
+            __dc_gen__object_setattr__(self, 'precompressed_raw_len', precompressed_raw_len)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'kind',
+                'key',
+                'subkey',
+                'raw_bytes',
+                'flags',
+                'source_relpath',
+                'source_mtime_ns',
+                'source_size',
+                'qualname',
+                'precompressed_bytes',
+                'precompressed_codec',
+                'precompressed_crc',
+                'precompressed_raw_len',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            parts = []
+            parts.append(f"kind={self.kind!r}")
+            if (s := __dc_gen__short_repr__(self.key)) is not None:
+                parts.append(f"key={s}")
+            if (s := __dc_gen__short_repr__(self.subkey)) is not None:
+                parts.append(f"subkey={s}")
+            if (s := __dc_gen__short_repr__(self.raw_bytes)) is not None:
+                parts.append(f"raw_bytes={s}")
+            parts.append(f"flags={self.flags!r}")
+            parts.append(f"source_relpath={self.source_relpath!r}")
+            parts.append(f"source_mtime_ns={self.source_mtime_ns!r}")
+            parts.append(f"source_size={self.source_size!r}")
+            parts.append(f"qualname={self.qualname!r}")
+            if (s := __dc_gen__short_repr__(self.precompressed_bytes)) is not None:
+                parts.append(f"precompressed_bytes={s}")
+            parts.append(f"precompressed_codec={self.precompressed_codec!r}")
+            parts.append(f"precompressed_crc={self.precompressed_crc!r}")
+            parts.append(f"precompressed_raw_len={self.precompressed_raw_len!r}")
+            return (
+                f"{self.__class__.__qualname__}("
+                f"{', '.join(parts)}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='71d30905b029b5e3a62102d1ca626a0fe18d6237',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
+            " False), ((('filename', True, True, None, True, False, None, False, None), 'instance', 'missing', False), "
+            "(('arch', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('epoch', Tru"
+            "e, True, None, True, False, None, False, None), 'instance', 'missing', False), (('level', True, True, None"
+            ", True, False, None, False, None), 'instance', 'missing', False), (('pack_id', True, True, None, True, Fal"
+            "se, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ("
+            "(), (), False, False), (), (False,), (False,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.vault.pack', 'ParsedPackName'),
+    ),
+)
+def _process_dataclass__71d30905b029b5e3a62102d1ca626a0fe18d6237():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.filename == other.filename and
+                    self.arch == other.arch and
+                    self.epoch == other.epoch and
+                    self.level == other.level and
+                    self.pack_id == other.pack_id
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('filename', 'arch', 'epoch', 'level', 'pack_id'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.filename,
+                self.arch,
+                self.epoch,
+                self.level,
+                self.pack_id,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            filename,
+            arch,
+            epoch,
+            level,
+            pack_id,
+        ):
+            __dc_gen__object_setattr__(self, 'filename', filename)
+            __dc_gen__object_setattr__(self, 'arch', arch)
+            __dc_gen__object_setattr__(self, 'epoch', epoch)
+            __dc_gen__object_setattr__(self, 'level', level)
+            __dc_gen__object_setattr__(self, 'pack_id', pack_id)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'filename',
+                'arch',
+                'epoch',
+                'level',
+                'pack_id',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"filename={self.filename!r}, "
+                f"arch={self.arch!r}, "
+                f"epoch={self.epoch!r}, "
+                f"level={self.level!r}, "
+                f"pack_id={self.pack_id!r}"
                 ")"
             )
 
@@ -7303,6 +8341,123 @@ def _process_dataclass__ef8cfab93040a29d9e63e741423d1104a36e34bd():
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='2a9fd9f5db54ce28c3f1c4ad7b46ec7258f51815',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
+            " False), ((('relpath', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('"
+            "mtime_ns', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('size', True,"
+            " True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',"
+            "), (False, False), ((), (), False, False), (), (False,), (False,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.vault.routing', 'SourceProvenance'),
+    ),
+)
+def _process_dataclass__2a9fd9f5db54ce28c3f1c4ad7b46ec7258f51815():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__mtime_ns__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__relpath__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__size__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.relpath == other.relpath and
+                    self.mtime_ns == other.mtime_ns and
+                    self.size == other.size
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('relpath', 'mtime_ns', 'size'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.relpath,
+                self.mtime_ns,
+                self.size,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            relpath=__dc_gen__init__default__relpath__,
+            mtime_ns=__dc_gen__init__default__mtime_ns__,
+            size=__dc_gen__init__default__size__,
+        ):
+            __dc_gen__object_setattr__(self, 'relpath', relpath)
+            __dc_gen__object_setattr__(self, 'mtime_ns', mtime_ns)
+            __dc_gen__object_setattr__(self, 'size', size)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'relpath',
+                'mtime_ns',
+                'size',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"relpath={self.relpath!r}, "
+                f"mtime_ns={self.mtime_ns!r}, "
+                f"size={self.size!r}"
                 ")"
             )
 

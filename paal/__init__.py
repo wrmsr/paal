@@ -53,6 +53,7 @@ lazy from .config import (
     Config,
     DebugConfig,
     InstallConfig,
+    VaultConfig,
 )
 
 lazy from .marks import (

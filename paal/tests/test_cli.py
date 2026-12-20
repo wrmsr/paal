@@ -50,6 +50,23 @@ def test_cli_help_and_validation() -> None:
     res_conflict = _run_cli('--hir', '--rote', '-c', 'pass')
     assert res_conflict.returncode == 2
 
+    res_vault_rote = _run_cli('--rote', '--vault', '-c', 'pass')
+    assert res_vault_rote.returncode == 2
+    assert '--vault' in res_vault_rote.stderr
+
+    parsed_vault = cli.parse_args([
+        '--vault-dir', 'var/paal_v', '--vault-read-only', '--vault-no-compact', '-c', 'pass',
+    ])
+    assert parsed_vault.config.vault is not None
+    assert parsed_vault.config.vault.enabled is True
+    assert parsed_vault.config.vault.cache_dir == 'var/paal_v'
+    assert parsed_vault.config.vault.read_only is True
+    assert parsed_vault.config.vault.auto_compact is False
+
+    parsed_no_vault = cli.parse_args(['--no-vault', '-c', 'pass'])
+    assert parsed_no_vault.config.vault is not None
+    assert parsed_no_vault.config.vault.enabled is False
+
 
 def test_cli_command_c_with_args_and_jit() -> None:
     code = (
@@ -220,3 +237,36 @@ def test_install_from_config_subprocess() -> None:
     assert out['hl'] == [True, 'vectorcall']
     assert out['rote'] == [True, 'hook']
     assert out['bad'] is True
+
+
+def test_cli_vault_dir_train_and_reload(tmp_path: pathlib.Path) -> None:
+    vdir = tmp_path / 'vcache'
+    script = tmp_path / 'vwork.py'
+    script.write_text(
+        'import json, paal\n'
+        'from paal.testing import wait_jit_idle\n'
+        'def hot(n):\n'
+        '    s = 0\n'
+        '    for i in range(n):\n'
+        '        s += i * 2 + 1\n'
+        '    return s\n'
+        'for _ in range(5):\n'
+        '    for _ in range(15):\n'
+        '        val = hot(30)\n'
+        '    wait_jit_idle(timeout=30.0)\n'
+        'md = paal.get_compiled_metadata(hot.__code__) or {}\n'
+        'print(json.dumps({"val": val, "from_cache": bool(md.get("from_disk_cache"))}))\n',
+        encoding='utf-8',
+    )
+
+    r1 = _run_cli('--threshold', '2', '--vault-dir', str(vdir), str(script))
+    assert r1.returncode == 0, r1.stderr
+    o1 = json.loads(r1.stdout.strip())
+    assert o1['val'] == sum(i * 2 + 1 for i in range(30))
+    assert o1['from_cache'] is False
+
+    r2 = _run_cli('--threshold', '2', '--vault-dir', str(vdir), '--vault-read-only', str(script))
+    assert r2.returncode == 0, r2.stderr
+    o2 = json.loads(r2.stdout.strip())
+    assert o2['val'] == o1['val']
+    assert o2['from_cache'] is True

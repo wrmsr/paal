@@ -19,6 +19,7 @@ lazy from .compiler import CompileFailure
 lazy from .config import CodeReclaimConfig
 lazy from .config import DebugConfig
 lazy from .config import InstallConfig
+lazy from .config import VaultConfig
 
 
 ##
@@ -145,6 +146,7 @@ def install(
         max_bytecode: int | None = None,
         reclaim: CodeReclaimConfig | None = None,
         debug: DebugConfig | None = None,
+        vault: VaultConfig | bool | None = None,
 ) -> None:
     # call_stats=True counts every native call in get_code_state()['native_calls'] (tests use it to prove code ran
     # native). Off by default: a per-call store to shared state costs scaling under free threading.
@@ -214,6 +216,32 @@ def install(
         raise ValueError('code reclamation is not supported with debug.sync=True')
     evict_idle_ns = int(evict_idle_s * 1_000_000_000)
 
+    vault_cfg: VaultConfig | None
+    if vault is None or vault is False:
+        vault_cfg = None
+    elif vault is True:
+        vault_cfg = VaultConfig()
+    elif isinstance(vault, VaultConfig):
+        vault_cfg = vault if vault.enabled else None
+    else:
+        raise TypeError(f'vault must be a VaultConfig, bool, or None, got {type(vault).__name__}')
+
+    if vault_cfg is not None:
+        if engine_name != 'hir':
+            raise ValueError('vault is only supported with the hir engine (engine="hir")')
+        if vault_cfg.flush_entries < 1:
+            raise ValueError('vault.flush_entries must be >= 1')
+        if vault_cfg.flush_bytes < 1:
+            raise ValueError('vault.flush_bytes must be >= 1')
+        if vault_cfg.compact_threshold < 2:
+            raise ValueError('vault.compact_threshold must be >= 2')
+        if vault_cfg.max_package_bytes < 0:
+            raise ValueError('vault.max_package_bytes must be >= 0')
+        if vault_cfg.max_variants < 1:
+            raise ValueError('vault.max_variants must be >= 1')
+        if vault_cfg.epoch_mode not in ('fast', 'content'):
+            raise ValueError(f'vault.epoch_mode must be "fast" or "content", got {vault_cfg.epoch_mode!r}')
+
     # direct_entries=True (docs/80; engine='hir'): a compiled function gets an entry of its own that a compiled
     # caller calls with the call's window - the callee makes its frame, where the runtime made it and asked its eight
     # questions first. Not with call_stats, which counts every call.
@@ -224,10 +252,19 @@ def install(
         )
     if direct_entries and not supports_direct_entries:
         raise ValueError('direct_entries=True is for the hir engine (engine="hir")')
-    if supports_direct_entries:
-        _RUNTIME.engines.set_direct_entries(engine_name, bool(direct_entries) and not call_stats)
 
-    configure_runtime(engine=eng, engine_name=engine_name)
+    eff_direct_entries = bool(direct_entries) and not call_stats
+    session_engine_name = engine_name
+    if vault_cfg is not None:
+        vault_eng = _RUNTIME.engines.make_vault_engine(vault_cfg)
+        if hasattr(vault_eng, 'direct_entries'):
+            setattr(vault_eng, 'direct_entries', eff_direct_entries)
+        eng = vault_eng
+        session_engine_name = 'hir-vault'
+    elif supports_direct_entries:
+        _RUNTIME.engines.set_direct_entries(engine_name, eff_direct_entries)
+
+    configure_runtime(engine=eng, engine_name=session_engine_name)
     configure_runtime_reclaim(effective_reclaim_code)
     _RUNTIME.configure_max_bytecode(max_bytecode)
     attr_misses = diag.get().attr_misses if os.environ.get('PAAL_DIAG') else False
@@ -240,8 +277,8 @@ def install(
     # what this engine would have made, and the runtime counts each function, and has it compiled, again (`fresh`).
     fresh = False
     if not _rt.is_installed():
-        fresh = _RUNTIME.last_session_engine is not None and _RUNTIME.last_session_engine != engine_name
-        _RUNTIME.last_session_engine = engine_name
+        fresh = _RUNTIME.last_session_engine is not None and _RUNTIME.last_session_engine != session_engine_name
+        _RUNTIME.last_session_engine = session_engine_name
 
     # Reject toggling sync or self_accel while an active session is installed (matches hookless mode switching); after
     # a bare `uninstall()`, recycle idle workers if the new install switches sync or self_accel.
@@ -339,10 +376,12 @@ def install_from_config(cfg: InstallConfig) -> None:
         max_bytecode=cfg.max_bytecode,
         reclaim=cfg.reclaim,
         debug=cfg.debug,
+        vault=cfg.vault,
     )
 
 
 def uninstall() -> None:
+    _RUNTIME.flush_engine()
     configure_runtime_reclaim(False)
     if _RUNTIME.self_accel:
         # Stop self-accel compile/scratch threads before tearing down the eval-frame hook so no in-flight native

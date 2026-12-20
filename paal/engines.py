@@ -65,6 +65,8 @@ DEFAULT_ENGINE_SPECS: ta.Mapping[str, str] = frozendict({
     'rote': f'{_ROOT_PKG}.rote.engine:RoteEngine',
 })
 
+DEFAULT_VAULT_ENGINE_SPEC = f'{_ROOT_PKG}.hir.vault.engine:CachingHirEngine'
+
 DEFAULT_ENGINE_CAPABILITIES: ta.Mapping[str, EngineCapabilities] = frozendict({
     'hir': EngineCapabilities(hookless=True, direct_entries=True),
     'rote': EngineCapabilities(hookless=False, direct_entries=False),
@@ -135,6 +137,12 @@ class EngineRegistry:
         if name in self._pending_direct_entries and hasattr(made, 'direct_entries'):
             setattr(made, 'direct_entries', self._pending_direct_entries[name])
         return made
+
+    def make_vault_engine(self, config: ta.Any) -> Engine:
+        """Dynamically construct a vault-backed HIR engine without statically coupling core modules to `paal.hir`."""
+
+        mod_name, _, attr = DEFAULT_VAULT_ENGINE_SPEC.partition(':')
+        return ta.cast(Engine, getattr(importlib.import_module(mod_name), attr)(config))
 
     def register(self, name: str, engine: Engine, *, spec: str | None = None) -> None:
         """Register an already-constructed engine instance under `name`."""

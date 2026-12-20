@@ -271,7 +271,7 @@ def test_ll_builtins_and_virtual_record_cached_cross_process() -> None:
 
 
 def test_ll_stubs_disk_cached_zero_qbe_reload() -> None:
-    """Verify `paal/llpy` stubs persist to `<epoch>/ll_<arch>/*.pcc` and cold-reload in Process 2 with 0 QBE calls."""
+    """Verify `paal/llpy` stubs batch into LSM packfiles and cold-reload in Process 2 with 0 QBE calls."""
 
     script = textwrap.dedent("""
         import json, os, sys
@@ -306,12 +306,12 @@ def test_ll_stubs_disk_cached_zero_qbe_reload() -> None:
         tgt = get_native_target()
         h = CachingSymbolTable(_rt.get_helper_addrs(), store=store, target=tgt, read_only=(phase == 'reload'))
         addrs = {n: h[n] for n in sample}
-        ll_dir = os.path.join(store.epoch_dir, f'll_{tgt.arch}')
-        n_files = len(os.listdir(ll_dir)) if os.path.isdir(ll_dir) else 0
+        usage = store.disk_usage()
         print('JSON_RESULT:' + json.dumps({
             'all_nonzero': all(v > 0 for v in addrs.values()),
             'qbe_calls': qbe_calls[0],
-            'n_files': n_files,
+            'n_stubs': usage['stub_entries'],
+            'n_packs': usage['pack_files'],
         }))
     """)
 
@@ -328,7 +328,8 @@ def test_ll_stubs_disk_cached_zero_qbe_reload() -> None:
 
         tr = run('train')
         assert tr['all_nonzero'] is True
-        assert tr['n_files'] >= 10
+        assert tr['n_stubs'] >= 10
+        assert tr['n_packs'] == 1
         assert tr['qbe_calls'] >= 10
 
         rl = run('reload')
@@ -2037,21 +2038,27 @@ def test_array_cache_cached_cross_process() -> None:
         assert not tr['errors'], tr
         assert tr['tier'] == 'optimizing', tr
         assert tr['res_hot'] == exp_hot and tr['res_resize'] == exp_resize, tr
-        # Confirm the saved `.pcc` vault artifact actually serialized `ll_array_cache_load_batch` + `Holder` relocs!
+        # Confirm the saved `.pvpack` vault artifact actually serialized `ll_array_cache_load_batch` + `Holder` relocs!
         from ..artifact import ArtifactFormatError  # noqa: PLC0415
-        from ..artifact import decode_variants  # noqa: PLC0415
+        from ..artifact import decode_artifact  # noqa: PLC0415
+        from ..pack import EntryKind  # noqa: PLC0415
+        from ..pack import PackReader  # noqa: PLC0415
         reloc_dump = []
         for root, _dirs, files in os.walk(cache_dir):
             for fn in files:
-                if fn.endswith('.pcc'):
-                    with open(os.path.join(root, fn), 'rb') as fp:
-                        raw = fp.read()
+                if fn.endswith('.pvpack'):
+                    rdr = PackReader(os.path.join(root, fn))
                     try:
-                        arts = decode_variants(raw)
-                    except ArtifactFormatError:
-                        continue
-                    for art in arts:
-                        reloc_dump.append(repr(art))
+                        for meta in rdr.entries:
+                            if meta.kind != EntryKind.ARTIFACT:
+                                continue
+                            try:
+                                art = decode_artifact(rdr.read_payload(meta))
+                            except ArtifactFormatError:
+                                continue
+                            reloc_dump.append(repr(art))
+                    finally:
+                        rdr.close()
         joined = '\n'.join(reloc_dump)
         assert 'll_array_cache_load_batch' in joined, f'ArrayCacheLoad was not emitted/cached:\n{joined[:800]}'
         assert 'Holder' in joined, f'Holder owner_cls relocation missing from vault cache:\n{joined[:800]}'

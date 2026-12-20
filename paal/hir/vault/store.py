@@ -1,290 +1,882 @@
 """
-Atomic, crash-safe, concurrent-process-safe local disk cache for HIR artifacts and symbolic profiles.
+LSM packfile store (`PackStore` / `DiskCacheStore`) for `paal/hir/vault`.
 
-Directory layout:
-    <root>/<epoch>/
-        code/<hh>/<code_key_hex>.pcc       # Multi-variant CachedArtifact container (CRC32 + optional zlib)
-        prof/<hh>/<code_key_hex>.pprof     # Symbolic ProfileStore blob (CRC32 + optional zlib)
+Directory layout inside `<pack_dir>` (e.g. `<root_pkg>/__pycache__/__paal__/<CACHE_FORMAT_VERSION>/` or
+`<cache_dir>/<CACHE_FORMAT_VERSION>/`):
+    p-<arch>-<epoch>-L0-<uuid7>.pvpack    # Batched incremental delta packs
+    p-<arch>-<epoch>-L1-<uuid7>.pvpack    # Compacted base pack
+    .compact.lock                         # Advisory non-blocking compaction lock
 
 Concurrency & durability guarantees:
-- Readers are 100% lock-free: every file is written to a unique temp path `<dest>.tmp.<pid>.<tid>.<seq>`,
-  flushed, and published atomically via `os.replace`.
-- Corrupt, truncated, or wrong-epoch files are ignored cleanly (returning empty results, never crashing).
-- Epoch directories provide instant cache-busting whenever CPython, `_rt.so`, or `paal` sources change.
+- Readers are 100% lock-free over immutable `.pvpack` files (`os.pread` on refcounted fds); an `ENOENT` caused by
+  concurrent compaction triggers one automatic directory refresh and retry.
+- Writes buffer in a clean-heap-safe in-memory memtable (keyed by `(kind, key, subkey)`) and flush atomically into
+  a single `L0` `.pvpack` via `tmp` + `os.replace` once batch thresholds are reached, on runtime idle, on `flush()`,
+  or at process exit (`atexit`).
+- `.pyc` failure semantics: permission / read-only filesystem errors degrade the store cleanly to read-only rather
+  than crashing user code.
 """
+import atexit
 import os
+import struct
 import threading
+import weakref
 
+from ...clean import defer_clean_warm
+from ...clean import is_scratch_thread
+from ...targets import get_native_target
 from .artifact import ArtifactFormatError
 from .artifact import CachedArtifact
-from .artifact import decode_variants
-from .artifact import encode_variants
+from .artifact import decode_artifact
+from .artifact import encode_artifact
+from .artifact import variant_subkey
+from .compact import CompactResult
+from .compact import compact_pack_dir
+from .epoch import CACHE_FORMAT_VERSION
+from .epoch import EpochMode
 from .epoch import current_epoch
+from .pack import ENTRY_FLAG_HELD_BACK
+from .pack import PACK_EXT
+from .pack import EntryKind
+from .pack import PackEntryMeta
+from .pack import PackFormatError
+from .pack import PackReader
+from .pack import PackWriteItem
+from .pack import ParsedPackName
+from .pack import parse_pack_filename
+from .pack import sort_packs_newest_first
+from .pack import write_pack
 
 
 ##
 
 
-class DiskCacheStore:
-    """Content-addressed local disk cache namespaced by compiler/runtime epoch."""
+_U64_PACK = struct.Struct('<Q').pack
+_ENTRY_STUBS_KEY = b'entry_stubs'
+
+_LIVE_STORES_LOCK = threading.Lock()
+_LIVE_STORES: list[weakref.ref[PackStore]] = []
+_ATEXIT_REGISTERED = False
+
+
+def _flush_all_live_stores() -> None:
+    with _LIVE_STORES_LOCK:
+        refs = list(_LIVE_STORES)
+        _LIVE_STORES[:] = [r for r in refs if r() is not None]
+    for r in refs:
+        store = r()
+        if store is None:
+            continue
+        try:
+            store.flush(compact=False)
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+
+def _register_live_store(store: PackStore) -> None:
+    global _ATEXIT_REGISTERED  # noqa: PLW0603
+    with _LIVE_STORES_LOCK:
+        if not _ATEXIT_REGISTERED:
+            atexit.register(_flush_all_live_stores)
+            _ATEXIT_REGISTERED = True
+        if len(_LIVE_STORES) > 128:
+            _LIVE_STORES[:] = [r for r in _LIVE_STORES if r() is not None]
+        _LIVE_STORES.append(weakref.ref(store))
+
+
+def _dir_sig(path: str) -> tuple[int, int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
+
+
+class PackStore:
+    """
+    Single-directory LSM packfile store for one `(pack_dir, arch, epoch)`.
+
+    Reads search the in-memory memtable first, then `L0` packs newest-first, then `L1` packs newest-first.
+    """
 
     def __init__(
             self,
-            root: str,
+            pack_dir: str,
             *,
+            arch: str | None = None,
             epoch: str | None = None,
+            epoch_mode: EpochMode = 'fast',
+            pkg_root_dir: str | None = None,
+            read_only: bool = False,
             compress: bool = True,
             max_variants: int = 4,
+            flush_entries: int = 32,
+            flush_bytes: int = 262_144,
+            compact_threshold: int = 6,
+            auto_compact: bool = True,
+            max_bytes: int = 0,
             fsync: bool = False,
     ) -> None:
         super().__init__()
 
-        self._root = os.path.abspath(root)
-        self._epoch = epoch if epoch is not None else current_epoch()
-        self._compress = compress
-        self._max_variants = max_variants
-        self._fsync = fsync
-        self._seq = 0
-        self._seq_lock = threading.Lock()
-        self._code_dir = os.path.join(self._root, self._epoch, 'code')
-        self._prof_dir = os.path.join(self._root, self._epoch, 'prof')
+        self._pack_dir = os.path.abspath(pack_dir)
+        self._arch = arch if arch is not None else get_native_target().arch
+        self._epoch = epoch if epoch is not None else current_epoch(mode=epoch_mode)
+        self._pkg_root_dir = os.path.abspath(pkg_root_dir) if pkg_root_dir is not None else None
+        self._read_only = bool(read_only)
+        self._compress = bool(compress)
+        self._max_variants = max(1, int(max_variants))
+        self._flush_entries = max(1, int(flush_entries))
+        self._flush_bytes = max(1, int(flush_bytes))
+        self._compact_threshold = max(2, int(compact_threshold))
+        self._auto_compact = bool(auto_compact)
+        self._max_bytes = max(0, int(max_bytes))
+        self._fsync = bool(fsync)
+
+        self._lock = threading.Lock()
+        self._pending: dict[tuple[int, bytes, bytes], PackWriteItem] = {}
+        self._pending_bytes = 0
+        self._readers_by_name: dict[str, PackReader] = {}
+        self._readers: tuple[PackReader, ...] = ()
+        self._dir_sig: tuple[int, int, int] | None = None
+        self._scanned = False
+
+        _register_live_store(self)
+
+    @property
+    def pack_dir(self) -> str:
+        return self._pack_dir
 
     @property
     def root(self) -> str:
-        return self._root
+        return self._pack_dir
+
+    @property
+    def epoch_dir(self) -> str:
+        return self._pack_dir
+
+    @property
+    def arch(self) -> str:
+        return self._arch
 
     @property
     def epoch(self) -> str:
         return self._epoch
 
     @property
-    def epoch_dir(self) -> str:
-        return os.path.join(self._root, self._epoch)
+    def pkg_root_dir(self) -> str | None:
+        return self._pkg_root_dir
 
-    def code_path(self, key_hex: str) -> str:
-        return os.path.join(self._code_dir, key_hex[:2], f'{key_hex}.pcc')
+    @property
+    def read_only(self) -> bool:
+        return self._read_only
 
-    def profile_path(self, key_hex: str) -> str:
-        return os.path.join(self._prof_dir, key_hex[:2], f'{key_hex}.pprof')
+    @property
+    def pending_count(self) -> int:
+        with self._lock:
+            return len(self._pending)
 
-    def _next_seq(self) -> int:
-        with self._seq_lock:
-            self._seq += 1
-            return self._seq
+    @property
+    def cache_key(self) -> str:
+        return f'{self._pack_dir}:{self._arch}:{self._epoch}'
 
-    def _atomic_write(self, dest: str, data: bytes) -> None:
-        parent = os.path.dirname(dest)
-        os.makedirs(parent, exist_ok=True)
-        tmp = f'{dest}.tmp.{os.getpid()}.{threading.get_ident()}.{self._next_seq()}'
+    def stubs_store(self) -> PackStore:
+        return self
+
+    ##
+    # Pack discovery & reader management
+
+    def _scan_active_pack_names(self) -> list[ParsedPackName]:
+        found: list[ParsedPackName] = []
         try:
-            with open(tmp, 'wb') as f:
-                f.write(data)
-                f.flush()
-                if self._fsync:
-                    os.fsync(f.fileno())
-
-            os.replace(tmp, dest)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-
-            raise
-
-    def load_variants(self, key_hex: str) -> tuple[CachedArtifact, ...]:
-        """Read all cached variants for `key_hex`. Returns `()` on miss or any corruption."""
-
-        path = self.code_path(key_hex)
-        try:
-            with open(path, 'rb') as f:
-                raw = f.read()
+            with os.scandir(self._pack_dir) as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.endswith(PACK_EXT) or name.startswith('.tmp.'):
+                        continue
+                    parsed = parse_pack_filename(name)
+                    if parsed is None:
+                        continue
+                    if parsed.arch == self._arch and parsed.epoch == self._epoch:
+                        found.append(parsed)
         except OSError:
+            return []
+        return sort_packs_newest_first(found)
+
+    def _refresh_deferred(self) -> None:
+        self.refresh(force=True)
+
+    def _put_item_deferred(self, item: PackWriteItem) -> None:
+        self._put_item(item)
+
+    def refresh(self, *, force: bool = False) -> tuple[PackReader, ...]:
+        """Refresh open `PackReader`s if the directory changed (or `force=True`). Clean-heap safe."""
+
+        sig = _dir_sig(self._pack_dir)
+        with self._lock:
+            if not force and self._scanned and sig == self._dir_sig:
+                return self._readers
+
+        if is_scratch_thread():
+            # Never allocate and store long-lived `PackReader` dicts on a disposable `paal-scratch` heap.
+            defer_clean_warm(self._refresh_deferred)
+            with self._lock:
+                return self._readers
+
+        if sig is None:
+            to_close: list[PackReader] = []
+            with self._lock:
+                to_close = list(self._readers_by_name.values())
+                self._readers_by_name.clear()
+                self._readers = ()
+                self._dir_sig = None
+                self._scanned = True
+            for r in to_close:
+                r.close()
             return ()
 
-        try:
-            variants = decode_variants(raw)
-        except ArtifactFormatError:
-            return ()
+        parsed_list = self._scan_active_pack_names()
+        want_names = {p.filename for p in parsed_list}
 
-        return tuple(v for v in variants if v.epoch == self._epoch)
+        with self._lock:
+            existing = dict(self._readers_by_name)
 
-    def save_artifact(self, artifact: CachedArtifact) -> str:
-        """Atomically persist `artifact` under its `code_digest` key, merging multi-variant entries."""
-
-        key_hex = artifact.code_digest.hex()
-        existing = list(self.load_variants(key_hex))
-        # Replace any prior variant with the same `VariantSpec` and `watch_dicts_refs`, keep distinct ones up to cap.
-        merged: list[CachedArtifact] = [artifact]
-        for prev in existing:
-            if prev.variant == artifact.variant and prev.watch_dicts_refs == artifact.watch_dicts_refs:
+        opened: dict[str, PackReader] = {}
+        new_readers: list[PackReader] = []
+        for p in parsed_list:
+            rdr = existing.get(p.filename)
+            if rdr is not None:
+                opened[p.filename] = rdr
+                new_readers.append(rdr)
                 continue
-            if len(merged) >= self._max_variants:
+            ppath = os.path.join(self._pack_dir, p.filename)
+            try:
+                rdr = PackReader(ppath, parsed=p)
+            except (OSError, PackFormatError):
+                continue
+            if rdr.header.arch != self._arch or rdr.header.epoch != self._epoch:
+                rdr.close()
+                continue
+            opened[p.filename] = rdr
+            new_readers.append(rdr)
+
+        removed: list[PackReader] = []
+        with self._lock:
+            for name, old_r in list(self._readers_by_name.items()):
+                if name not in want_names:
+                    removed.append(old_r)
+            # Re-close any concurrently opened duplicate reader for the same filename.
+            for name, rdr in opened.items():
+                prev = self._readers_by_name.get(name)
+                if prev is not None and prev is not rdr:
+                    removed.append(rdr)
+                    opened[name] = prev
+            self._readers_by_name = opened
+            self._readers = tuple(opened[p.filename] for p in parsed_list if p.filename in opened)
+            self._dir_sig = sig
+            self._scanned = True
+            snap = self._readers
+
+        for r in removed:
+            r.close()
+        return snap
+
+    def _scratch_scan_read(
+            self,
+            kind: int,
+            key: bytes,
+    ) -> list[tuple[bytes, int, bytes]]:
+        """Fallback transient read when `is_scratch_thread()` sees an unrefreshed directory."""
+
+        out: list[tuple[bytes, int, bytes]] = []
+        seen_sub: dict[bytes, int] = {}
+        for p in self._scan_active_pack_names():
+            ppath = os.path.join(self._pack_dir, p.filename)
+            try:
+                rdr = PackReader(ppath, parsed=p)
+            except (OSError, PackFormatError):
+                continue
+            try:
+                if rdr.header.arch != self._arch or rdr.header.epoch != self._epoch:
+                    continue
+                for meta in rdr.lookup(kind, key):
+                    prev_flags = seen_sub.get(meta.subkey)
+                    if prev_flags is not None:
+                        if not (
+                            kind == EntryKind.ARTIFACT and
+                            (prev_flags & ENTRY_FLAG_HELD_BACK) and
+                            not (meta.flags & ENTRY_FLAG_HELD_BACK)
+                        ):
+                            continue
+                    try:
+                        raw = rdr.read_payload(meta)
+                    except (OSError, PackFormatError):
+                        continue
+                    seen_sub[meta.subkey] = meta.flags
+                    out.append((meta.subkey, meta.flags, raw))
+            finally:
+                rdr.close()
+        return out
+
+    def _read_entries(self, kind: int, key: bytes) -> list[tuple[bytes, int, bytes]]:
+        """
+        Return `[(subkey, flags, raw_bytes), ...]` for `(kind, key)` across memtable + active packs, deduplicated by
+        `subkey` in newest-first order (preferring non-`HELD_BACK` over `HELD_BACK` for `ARTIFACT`).
+        """
+
+        chosen: dict[bytes, tuple[int, bytes]] = {}
+        order: list[bytes] = []
+
+        def _consider(subkey: bytes, flags: int, raw: bytes) -> None:
+            prev = chosen.get(subkey)
+            if prev is None:
+                chosen[subkey] = (flags, raw)
+                order.append(subkey)
+                return
+            if (
+                kind == EntryKind.ARTIFACT and
+                (prev[0] & ENTRY_FLAG_HELD_BACK) and
+                not (flags & ENTRY_FLAG_HELD_BACK)
+            ):
+                chosen[subkey] = (flags, raw)
+
+        # 1. Memtable first (read-your-own-writes).
+        with self._lock:
+            for (pk, pkey, psub), item in self._pending.items():
+                if pk == kind and pkey == key:
+                    _consider(psub, item.flags, item.raw_bytes)
+
+        # 2. Active on-disk packs (retry once on ENOENT from concurrent compaction).
+        for attempt in range(2):
+            if is_scratch_thread():
+                sig = _dir_sig(self._pack_dir)
+                with self._lock:
+                    stale = not self._scanned or sig != self._dir_sig
+                    readers = self._readers
+                if stale:
+                    for sub, fl, raw in self._scratch_scan_read(kind, key):
+                        _consider(sub, fl, raw)
+                    break
+            else:
+                readers = self.refresh(force=(attempt > 0))
+
+            need_retry = False
+            for rdr in readers:
+                metas = rdr.lookup(kind, key)
+                if not metas:
+                    continue
+                for meta in metas:
+                    prev = chosen.get(meta.subkey)
+                    if prev is not None and not (
+                        kind == EntryKind.ARTIFACT and
+                        (prev[0] & ENTRY_FLAG_HELD_BACK) and
+                        not (meta.flags & ENTRY_FLAG_HELD_BACK)
+                    ):
+                        continue
+                    try:
+                        raw = rdr.read_payload(meta)
+                    except OSError:
+                        need_retry = True
+                        break
+                    except PackFormatError:
+                        continue
+                    _consider(meta.subkey, meta.flags, raw)
+                if need_retry:
+                    break
+
+            if not need_retry:
                 break
-            merged.append(prev)
 
-        blob = encode_variants(merged, compress=self._compress)
-        dest = self.code_path(key_hex)
-        self._atomic_write(dest, blob)
-        return dest
+        return [(sub, chosen[sub][0], chosen[sub][1]) for sub in order]
 
-    def load_profile_bytes(self, key_hex: str) -> bytes | None:
-        """Read raw persisted profile bytes for `key_hex`, or `None` on miss."""
+    def _read_single(self, kind: int, key: bytes, subkey: bytes = b'') -> bytes | None:
+        with self._lock:
+            item = self._pending.get((kind, key, subkey))
+            if item is not None:
+                return item.raw_bytes
 
-        path = self.profile_path(key_hex)
-        try:
-            with open(path, 'rb') as f:
-                return f.read()
-        except OSError:
+        for attempt in range(2):
+            if is_scratch_thread():
+                sig = _dir_sig(self._pack_dir)
+                with self._lock:
+                    stale = not self._scanned or sig != self._dir_sig
+                    readers = self._readers
+                if stale:
+                    for sub, _fl, raw in self._scratch_scan_read(kind, key):
+                        if sub == subkey:
+                            return raw
+                    return None
+            else:
+                readers = self.refresh(force=(attempt > 0))
+
+            need_retry = False
+            for rdr in readers:
+                for meta in rdr.lookup(kind, key):
+                    if meta.subkey != subkey:
+                        continue
+                    try:
+                        return rdr.read_payload(meta)
+                    except OSError:
+                        need_retry = True
+                        break
+                    except PackFormatError:
+                        continue
+                if need_retry:
+                    break
+            if not need_retry:
+                break
+        return None
+
+    ##
+    # Memtable writes, flushing, & compaction
+
+    def _put_item(self, item: PackWriteItem) -> str | None:
+        if self._read_only:
+            return None
+        if is_scratch_thread():
+            defer_clean_warm(self._put_item_deferred, item)
             return None
 
-    def save_profile_bytes(self, key_hex: str, data: bytes) -> str:
-        """Atomically persist serialized profile bytes for `key_hex`."""
+        ck = (item.kind, item.key, item.subkey)
+        should_flush = False
+        with self._lock:
+            prev = self._pending.get(ck)
+            if (
+                prev is not None and
+                item.kind == EntryKind.ARTIFACT and
+                (item.flags & ENTRY_FLAG_HELD_BACK) and
+                not (prev.flags & ENTRY_FLAG_HELD_BACK)
+            ):
+                return None
+            if prev is not None:
+                self._pending_bytes -= len(prev.raw_bytes)
+            self._pending[ck] = item
+            self._pending_bytes += len(item.raw_bytes)
+            should_flush = (
+                len(self._pending) >= self._flush_entries or
+                self._pending_bytes >= self._flush_bytes
+            )
 
-        dest = self.profile_path(key_hex)
-        self._atomic_write(dest, data)
+        if should_flush:
+            return self.flush()
+        return None
+
+    def flush(self, *, compact: bool | None = None) -> str | None:
+        """
+        Flush buffered memtable entries into one new immutable `L0` `.pvpack` file.
+        Returns the published pack path, or `None` if nothing was pending or the store is read-only.
+        """
+
+        if self._read_only:
+            return None
+        with self._lock:
+            if self._read_only or not self._pending:
+                return None
+            items = list(self._pending.values())
+            self._pending.clear()
+            self._pending_bytes = 0
+
+        try:
+            dest = write_pack(
+                self._pack_dir,
+                arch=self._arch,
+                epoch=self._epoch,
+                level=0,
+                items=items,
+                compress=self._compress,
+                fsync=self._fsync,
+            )
+        except OSError:
+            # `.pyc` semantics: silently degrade to read-only if the directory cannot be created or written.
+            with self._lock:
+                self._read_only = True
+            return None
+
+        readers = self.refresh(force=True)
+        do_compact = self._auto_compact if compact is None else compact
+        if do_compact and len(readers) >= self._compact_threshold:
+            self.compact(force=False, blocking=False)
         return dest
 
-    def list_code_keys(self) -> list[str]:
-        """Return all cached `code_key_hex` strings in the current epoch directory."""
+    def compact(
+            self,
+            *,
+            force: bool = False,
+            blocking: bool = False,
+            check_sources: bool = True,
+            max_bytes: int | None = None,
+            prune_stale_epochs: bool = True,
+            keep_epochs: tuple[str, ...] = (),
+    ) -> CompactResult:
+        """Compact active packs into a single `L1` pack, running live `.py`/`.pyc` GC and stale-epoch pruning."""
 
-        out: list[str] = []
-        if not os.path.isdir(self._code_dir):
-            return out
+        if self._read_only:
+            return CompactResult(skipped_locked=True)
+        self.flush(compact=False)
+        cap = self._max_bytes if max_bytes is None else max_bytes
+        res = compact_pack_dir(
+            self._pack_dir,
+            arch=self._arch,
+            epoch=self._epoch,
+            pkg_root_dir=self._pkg_root_dir,
+            max_variants=self._max_variants,
+            max_bytes=cap,
+            check_sources=check_sources,
+            compress=self._compress,
+            fsync=self._fsync,
+            force=force,
+            blocking=blocking,
+            prune_stale_epochs=prune_stale_epochs,
+            keep_epochs=keep_epochs,
+        )
+        self.refresh(force=True)
+        return res
 
-        for sub in sorted(os.listdir(self._code_dir)):
-            spath = os.path.join(self._code_dir, sub)
-            if not os.path.isdir(spath):
+    ##
+    # Typed artifact / profile / stub operations
+
+    def load_variants(self, key_hex: str) -> tuple[CachedArtifact, ...]:
+        """Read all cached variants for `key_hex`. Returns `()` on miss or corruption."""
+
+        try:
+            digest = bytes.fromhex(key_hex)
+        except ValueError:
+            return ()
+
+        rows = self._read_entries(EntryKind.ARTIFACT, digest)
+        if not rows:
+            return ()
+
+        out: list[CachedArtifact] = []
+        for _sub, _fl, raw in rows:
+            try:
+                art = decode_artifact(raw)
+            except ArtifactFormatError:
                 continue
+            if art.epoch == self._epoch:
+                out.append(art)
+                if len(out) >= self._max_variants:
+                    break
+        return tuple(out)
 
-            for fn in sorted(os.listdir(spath)):
-                if fn.endswith('.pcc'):
-                    out.append(fn[:-4])
+    def save_artifact(
+            self,
+            artifact: CachedArtifact,
+            *,
+            source_relpath: str = '',
+            source_mtime_ns: int = 0,
+            source_size: int = 0,
+    ) -> str | None:
+        """Buffer (and flush when batch threshold is reached) `artifact` into the LSM pack store."""
 
+        if self._read_only:
+            return None
+        # Store raw artifact bytes inside the pack so the packfile compresses once with zstd (no double compression).
+        raw = encode_artifact(artifact, compress=False)
+        sub = variant_subkey(artifact)
+        flags = ENTRY_FLAG_HELD_BACK if artifact.hir_meta.held_back else 0
+        item = PackWriteItem(
+            kind=int(EntryKind.ARTIFACT),
+            key=artifact.code_digest,
+            subkey=sub,
+            raw_bytes=raw,
+            flags=flags,
+            source_relpath=source_relpath,
+            source_mtime_ns=source_mtime_ns,
+            source_size=source_size,
+            qualname=artifact.hir_meta.qualname,
+        )
+        return self._put_item(item)
+
+    def load_profile_bytes(self, key_hex: str) -> bytes | None:
+        try:
+            digest = bytes.fromhex(key_hex)
+        except ValueError:
+            return None
+        return self._read_single(EntryKind.PROFILE, digest, b'')
+
+    def save_profile_bytes(
+            self,
+            key_hex: str,
+            data: bytes,
+            *,
+            source_relpath: str = '',
+            source_mtime_ns: int = 0,
+            source_size: int = 0,
+            qualname: str = '',
+    ) -> str | None:
+        if self._read_only:
+            return None
+        digest = bytes.fromhex(key_hex)
+        item = PackWriteItem(
+            kind=int(EntryKind.PROFILE),
+            key=digest,
+            subkey=b'',
+            raw_bytes=data,
+            source_relpath=source_relpath,
+            source_mtime_ns=source_mtime_ns,
+            source_size=source_size,
+            qualname=qualname,
+        )
+        return self._put_item(item)
+
+    def load_entry_stubs(self, code_extra_index: int) -> bytes | None:
+        return self._read_single(EntryKind.ENTRY_STUBS, _ENTRY_STUBS_KEY, _U64_PACK(code_extra_index))
+
+    def save_entry_stubs(self, code_extra_index: int, data: bytes) -> str | None:
+        if self._read_only:
+            return None
+        item = PackWriteItem(
+            kind=int(EntryKind.ENTRY_STUBS),
+            key=_ENTRY_STUBS_KEY,
+            subkey=_U64_PACK(code_extra_index),
+            raw_bytes=data,
+            qualname='entry_stubs',
+        )
+        return self._put_item(item)
+
+    def load_ll_stub(self, name: str) -> bytes | None:
+        return self._read_single(EntryKind.LL_STUB, name.encode('utf-8'), b'')
+
+    def has_ll_stub(self, name: str) -> bool:
+        key = name.encode('utf-8')
+        with self._lock:
+            if (int(EntryKind.LL_STUB), key, b'') in self._pending:
+                return True
+            if is_scratch_thread():
+                readers = self._readers
+            else:
+                readers = ()
+        if not is_scratch_thread():
+            readers = self.refresh()
+        return any(rdr.has_key(EntryKind.LL_STUB, key) for rdr in readers)
+
+    def save_ll_stub(self, name: str, data: bytes) -> str | None:
+        if self._read_only:
+            return None
+        item = PackWriteItem(
+            kind=int(EntryKind.LL_STUB),
+            key=name.encode('utf-8'),
+            subkey=b'',
+            raw_bytes=data,
+            qualname=name,
+        )
+        return self._put_item(item)
+
+    ##
+    # Introspection, pruning, & lifecycle
+
+    def list_code_keys(self) -> list[str]:
+        keys: set[bytes] = set()
+        with self._lock:
+            for (kind, key, _sub) in self._pending:
+                if kind == EntryKind.ARTIFACT:
+                    keys.add(key)
+        for rdr in self.refresh():
+            keys.update(rdr.keys_of_kind(EntryKind.ARTIFACT))
+        return sorted(k.hex() for k in keys)
+
+    def list_ll_stub_names(self) -> list[str]:
+        names: set[str] = set()
+        with self._lock:
+            for (kind, key, _sub) in self._pending:
+                if kind == EntryKind.LL_STUB:
+                    names.add(key.decode('utf-8', 'replace'))
+        for rdr in self.refresh():
+            for k in rdr.keys_of_kind(EntryKind.LL_STUB):
+                names.add(k.decode('utf-8', 'replace'))
+        return sorted(names)
+
+    def list_entries(self) -> list[PackEntryMeta]:
+        """Return deduplicated on-disk `PackEntryMeta` records after flushing pending writes."""
+
+        self.flush(compact=False)
+        seen: set[tuple[int, bytes, bytes]] = set()
+        out: list[PackEntryMeta] = []
+        for rdr in self.refresh():
+            for meta in rdr.entries:
+                ck = (meta.kind, meta.key, meta.subkey)
+                if ck not in seen:
+                    seen.add(ck)
+                    out.append(meta)
         return out
 
     def disk_usage(self) -> dict[str, int]:
-        """Count files and total bytes stored for the current epoch."""
+        """Flush pending writes and report pack counts, entry counts, and byte sizes for `(arch, epoch)`."""
 
-        code_files = code_bytes = prof_files = prof_bytes = 0
-        for kind, root in (('code', self._code_dir), ('prof', self._prof_dir)):
-            if not os.path.isdir(root):
-                continue
-
-            for dp, _, fns in os.walk(root):
-                for fn in fns:
-                    if fn.endswith(('.pcc', '.pprof')):
-                        try:
-                            sz = os.path.getsize(os.path.join(dp, fn))
-                        except OSError:
-                            continue
-
-                        if kind == 'code':
-                            code_files += 1
-                            code_bytes += sz
-                        else:
-                            prof_files += 1
-                            prof_bytes += sz
+        self.flush(compact=False)
+        readers = self.refresh(force=True)
+        l0_packs = l1_packs = total_bytes = 0
+        code_entries = prof_entries = stub_entries = 0
+        code_bytes = prof_bytes = stub_bytes = 0
+        seen: set[tuple[int, bytes, bytes]] = set()
+        for rdr in readers:
+            total_bytes += rdr.header.file_size
+            lvl = rdr.parsed.level if rdr.parsed is not None else 0
+            if lvl == 0:
+                l0_packs += 1
+            else:
+                l1_packs += 1
+            for meta in rdr.entries:
+                ck = (meta.kind, meta.key, meta.subkey)
+                if ck in seen:
+                    continue
+                seen.add(ck)
+                if meta.kind == EntryKind.ARTIFACT:
+                    code_entries += 1
+                    code_bytes += meta.payload_len
+                elif meta.kind == EntryKind.PROFILE:
+                    prof_entries += 1
+                    prof_bytes += meta.payload_len
+                else:
+                    stub_entries += 1
+                    stub_bytes += meta.payload_len
 
         return {
-            'code_files': code_files,
+            'pack_files': len(readers),
+            'l0_packs': l0_packs,
+            'l1_packs': l1_packs,
+            'code_files': len(readers),
+            'code_entries': code_entries,
             'code_bytes': code_bytes,
-            'profile_files': prof_files,
+            'profile_files': prof_entries,
+            'profile_entries': prof_entries,
             'profile_bytes': prof_bytes,
-            'total_bytes': code_bytes + prof_bytes,
+            'stub_entries': stub_entries,
+            'stub_bytes': stub_bytes,
+            'total_bytes': total_bytes,
         }
 
-    def clear_epoch(self) -> None:
-        """Remove all cached files in the current epoch directory."""
+    def clear_epoch(self) -> int:
+        """Remove all packfiles for `(arch, epoch)` in `pack_dir` and discard pending writes."""
 
-        import shutil  # noqa: PLC0415
-
-        if os.path.isdir(self.epoch_dir):
-            shutil.rmtree(self.epoch_dir, ignore_errors=True)
+        with self._lock:
+            self._pending.clear()
+            self._pending_bytes = 0
+        self.close()
+        removed = 0
+        for p in self._scan_active_pack_names():
+            try:
+                os.unlink(os.path.join(self._pack_dir, p.filename))
+                removed += 1
+            except OSError:
+                pass
+        self.refresh(force=True)
+        return removed
 
     def prune_stale_epochs(self, *, keep_epochs: tuple[str, ...] = ()) -> dict[str, int]:
-        """
-        Remove stale epoch subdirectories under `self.root` (anything other than `self.epoch` and `keep_epochs`
-        that looks like a codecache epoch dir — 16-hex name or contains `code/`/`prof/`).
-        """
-
-        import shutil  # noqa: PLC0415
+        """Remove stale-epoch `.pvpack` files for `self.arch` in `self.pack_dir`."""
 
         keep = {self._epoch, *keep_epochs}
-        removed_dirs = 0
+        removed_packs = 0
         removed_bytes = 0
-        if not os.path.isdir(self._root):
-            return {'removed_epochs': 0, 'removed_bytes': 0}
-        hex_chars = frozenset('0123456789abcdef')
-        for entry in os.scandir(self._root):
-            if not entry.is_dir(follow_symlinks=False):
-                continue
-            name = entry.name
-            if name in keep:
-                continue
-            is_epoch_dir = (
-                (len(name) == 16 and all(ch in hex_chars for ch in name)) or
-                os.path.isdir(os.path.join(entry.path, 'code')) or
-                os.path.isdir(os.path.join(entry.path, 'prof'))
-            )
-            if not is_epoch_dir:
-                continue
+        removed_epochs: set[str] = set()
+        if not os.path.isdir(self._pack_dir):
+            return {'removed_epochs': 0, 'removed_packs': 0, 'removed_bytes': 0}
 
-            for dp, _, fns in os.walk(entry.path):
-                for fn in fns:
+        try:
+            with os.scandir(self._pack_dir) as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.endswith(PACK_EXT) or name.startswith('.tmp.'):
+                        continue
+                    parsed = parse_pack_filename(name)
+                    if parsed is None or parsed.arch != self._arch or parsed.epoch in keep:
+                        continue
                     try:
-                        removed_bytes += os.path.getsize(os.path.join(dp, fn))
+                        removed_bytes += entry.stat(follow_symlinks=False).st_size
+                        os.unlink(entry.path)
+                        removed_packs += 1
+                        removed_epochs.add(parsed.epoch)
                     except OSError:
                         pass
+        except OSError:
+            pass
 
-            shutil.rmtree(entry.path, ignore_errors=True)
-            removed_dirs += 1
-
-        return {'removed_epochs': removed_dirs, 'removed_bytes': removed_bytes}
+        return {
+            'removed_epochs': len(removed_epochs),
+            'removed_packs': removed_packs,
+            'removed_bytes': removed_bytes,
+        }
 
     def enforce_max_bytes(self, max_bytes: int) -> dict[str, int]:
-        """
-        Evict oldest `.pcc` / `.pprof` files (by `st_mtime`) in the current epoch until total size is `<= max_bytes`.
-        Safe under concurrent readers (`os.unlink` on POSIX lets open readers finish cleanly).
-        """
+        """Compact active packs and evict oldest code/profile entries until total pack size <= `max_bytes`."""
 
         if max_bytes < 0:
             raise ValueError('max_bytes must be >= 0')
-        entries: list[tuple[float, int, str]] = []
-        total = 0
-        for root in (self._code_dir, self._prof_dir):
-            if not os.path.isdir(root):
-                continue
+        self.flush(compact=False)
+        res = self.compact(
+            force=True,
+            blocking=True,
+            check_sources=False,
+            max_bytes=max_bytes if max_bytes > 0 else 1,
+        )
+        if max_bytes == 0 and res.packs_after > 0:
+            self.clear_epoch()
+            return {
+                'removed_entries': res.entries_evicted + res.entries_kept,
+                'removed_bytes': res.bytes_before,
+                'remaining_bytes': 0,
+            }
+        return {
+            'removed_entries': res.entries_evicted,
+            'removed_bytes': max(0, res.bytes_before - res.bytes_after),
+            'remaining_bytes': res.bytes_after,
+        }
 
-            for dp, _, fns in os.walk(root):
-                for fn in fns:
-                    if not fn.endswith(('.pcc', '.pprof')):
-                        continue
-                    path = os.path.join(dp, fn)
-                    try:
-                        st = os.stat(path)
-                    except OSError:
-                        continue
+    def close(self) -> None:
+        with self._lock:
+            readers = list(self._readers_by_name.values())
+            self._readers_by_name.clear()
+            self._readers = ()
+            self._dir_sig = None
+            self._scanned = False
+        for r in readers:
+            r.close()
 
-                    entries.append((st.st_mtime, st.st_size, path))
-                    total += st.st_size
 
-        if total <= max_bytes:
-            return {'removed_files': 0, 'removed_bytes': 0, 'remaining_bytes': total}
-        entries.sort(key=lambda t: t[0])
-        removed_files = 0
-        removed_bytes = 0
-        for _mtime, sz, path in entries:
-            if total <= max_bytes:
-                break
+class DiskCacheStore(PackStore):
+    """
+    Backward-compatible single-root LSM `PackStore` storing versioned packs under `<root>/<CACHE_FORMAT_VERSION>/`.
+    """
 
-            try:
-                os.unlink(path)
-            except OSError:
-                continue
+    def __init__(
+            self,
+            root: str,
+            *,
+            arch: str | None = None,
+            epoch: str | None = None,
+            epoch_mode: EpochMode = 'fast',
+            pkg_root_dir: str | None = None,
+            read_only: bool = False,
+            compress: bool = True,
+            max_variants: int = 4,
+            flush_entries: int = 32,
+            flush_bytes: int = 262_144,
+            compact_threshold: int = 6,
+            auto_compact: bool = True,
+            max_bytes: int = 0,
+            fsync: bool = False,
+    ) -> None:
+        self._base_root = os.path.abspath(root)
+        pack_dir = os.path.join(self._base_root, str(CACHE_FORMAT_VERSION))
+        super().__init__(
+            pack_dir,
+            arch=arch,
+            epoch=epoch,
+            epoch_mode=epoch_mode,
+            pkg_root_dir=pkg_root_dir,
+            read_only=read_only,
+            compress=compress,
+            max_variants=max_variants,
+            flush_entries=flush_entries,
+            flush_bytes=flush_bytes,
+            compact_threshold=compact_threshold,
+            auto_compact=auto_compact,
+            max_bytes=max_bytes,
+            fsync=fsync,
+        )
 
-            total -= sz
-            removed_files += 1
-            removed_bytes += sz
-
-        return {'removed_files': removed_files, 'removed_bytes': removed_bytes, 'remaining_bytes': total}
+    @property
+    def root(self) -> str:
+        return self._base_root
