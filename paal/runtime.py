@@ -368,7 +368,20 @@ class JitRuntime:
     def swaps(self) -> tuple[int, int]:
         """(stop-the-worlds made to give functions the vectorcall entry, functions given it) - paal.hookless."""
 
-        return (self._swaps, self._swapped)
+        with self._lock:
+            return (self._swaps, self._swapped)
+
+    def flush_swaps(self) -> int:
+        """Give any functions waiting in hookless `swap_pending` the vectorcall entry now."""
+
+        if not self.hookless_session.is_active() or _rt.pending_swaps() == 0:
+            return 0
+        n = _rt.swap_vectorcalls()
+        if n > 0:
+            with self._lock:
+                self._swapped += n
+                self._swaps += 1
+        return n
 
     def _live_thread_count_locked(self) -> int:
         return (
@@ -503,8 +516,7 @@ class JitRuntime:
                     now = time.monotonic()
                     if first and self.hookless_session.swap_due(swapped_at, now):
                         swapped_at = now
-                        self._swapped += _rt.swap_vectorcalls()
-                        self._swaps += 1
+                        self.flush_swaps()
                     if first and self._reclaim_code and (
                         (self._compiles != last_reclaim_compiles and (now - reclaimed_at) >= 0.25) or
                         (now - reclaimed_at) >= 1.0
@@ -527,6 +539,14 @@ class JitRuntime:
 
                 if taken is None:
                     idle += 1
+                    if first and self.hookless_session.is_active() and _rt.pending_swaps() > 0:
+                        now = time.monotonic()
+                        if idle == 1 or self.hookless_session.swap_due(swapped_at, now):
+                            try:
+                                if self.flush_swaps() > 0:
+                                    swapped_at = now
+                            except MemoryError:
+                                pass
                     if first and self._reclaim_code and idle == 2 and self._compiles != last_reclaim_compiles:
                         try:
                             reclaimed_at = time.monotonic()
@@ -556,7 +576,10 @@ class JitRuntime:
                         elif idle - st_refresh_at >= 40:
                             need_st_refresh = False
 
-                    stop.wait(_IDLE_POLL_S if idle < _IDLE_SETTLED_AFTER else _IDLE_SETTLED_POLL_S)
+                    has_pending_swaps = first and self.hookless_session.is_active() and _rt.pending_swaps() > 0
+                    stop.wait(
+                        _IDLE_POLL_S if (idle < _IDLE_SETTLED_AFTER or has_pending_swaps) else _IDLE_SETTLED_POLL_S,
+                    )
                     continue
 
                 idle = 0
@@ -755,9 +778,7 @@ class JitRuntime:
                 with self._lock:
                     self._busy -= 1
 
-        if self.hookless_session.is_active() and _rt.pending_swaps() > 0:
-            self._swapped += _rt.swap_vectorcalls()
-            self._swaps += 1
+        self.flush_swaps()
 
     def _compile_one(self, code: types.CodeType, dicts: tuple[dict, dict] | None = None) -> None:
         if not self.compiles_under_monitoring(code) and is_instrumented(code):
@@ -962,6 +983,10 @@ def shutdown_runtime() -> None:
 
 def is_runtime_idle() -> bool:
     return _RUNTIME.is_idle()
+
+
+def flush_runtime_swaps() -> int:
+    return _RUNTIME.flush_swaps()
 
 
 def get_runtime_compile_failure(code: types.CodeType) -> CompileFailure | None:

@@ -526,6 +526,48 @@ vectorcall_entry(PyObject *func, PyObject *const *args, size_t nargsf, PyObject 
 }
 
 
+bool
+hookless_queue_func_wref(RtState *state, CodeState *code_state, PyObject *wref)
+{
+    if (wref == nullptr || _Py_atomic_load_uint32_relaxed(&code_state->hookless_queued) >= 64) {
+        return false;
+    }
+    bool added = false;
+    {
+        PyMutexGuard guard(&state->swap_mutex);
+        if (state->swap_pending != nullptr) {
+            Py_ssize_t before = PySet_GET_SIZE(state->swap_pending);
+            if (PySet_Add(state->swap_pending, wref) < 0) {
+                PyErr_Clear();
+            }
+            else {
+                added = PySet_GET_SIZE(state->swap_pending) > before;
+            }
+        }
+    }
+    if (added) {
+        _Py_atomic_add_uint32(&code_state->hookless_queued, 1);
+    }
+    return added;
+}
+
+
+static PyObject *
+hookless_eligible_func(PyCodeObject *code, _PyInterpreterFrame *frame) noexcept
+{
+    // Generators/coroutines/async generators are resumed by gen_send_ex2 (or compiled FOR_ITER/SEND stubs),
+    // never through function->vectorcall, and module/class bodies have no function object at all.
+    if ((code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0) {
+        return nullptr;
+    }
+    PyObject *func = PyStackRef_AsPyObjectBorrow(frame->f_funcobj);
+    if (func == nullptr || !PyFunction_Check(func)) {
+        return nullptr;
+    }
+    return func;
+}
+
+
 // sys.monitoring's PY_START callback where no hook is installed (docs/74): the interpreter has started a frame. Its
 // code is counted toward a compile, as the hook counts it. Where the code is compiled already, the function is one
 // the interpreter still runs itself: it is put down to be given the entry with the next batch. A code object nothing
@@ -573,6 +615,23 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
             !budget_compile_paused() &&
             cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
         ) {
+            // Capture a weakref to the triggering PyFunctionObject now so `attach_code` can immediately enqueue it
+            // for `swap_vectorcalls` when Tier-1 lands, avoiding an extra `ceval` round-trip and delayed entry.
+            PyObject *func = hookless_eligible_func(code, frame);
+            if (
+                func != nullptr &&
+                reinterpret_cast<PyFunctionObject *>(func)->vectorcall == default_function_vectorcall &&
+                _Py_atomic_load_uint32_relaxed(&code_state->hookless_queued) < 64
+            ) {
+                PyRef wref = PyRef::steal(PyWeakref_NewRef(func, nullptr));
+                if (!wref) {
+                    PyErr_Clear();
+                }
+                else {
+                    RuntimeLockGuard guard;
+                    Py_XSETREF(code_state->hookless_func_wref, wref.release());
+                }
+            }
             if (!enqueue_claimed(state, code_state, code, CODE_COUNTING, false, frame)) {
                 return nullptr;
             }
@@ -587,15 +646,8 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
         if (__builtin_expect(_Py_atomic_load_uint8_relaxed(&code_state->cold_probe_state) == 1, 0)) {
             reclaim_touch_code_state(code_state);
         }
-        // Generators/coroutines/async generators are resumed by gen_send_ex2 (or compiled FOR_ITER/SEND stubs),
-        // never through function->vectorcall, and module/class bodies have no function object at all: disable PY_START
-        // so the interpreter stops firing callbacks on every call.
-        PyObject *func = PyStackRef_AsPyObjectBorrow(frame->f_funcobj);
-        if (
-            (code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0 ||
-            func == nullptr ||
-            !PyFunction_Check(func)
-        ) {
+        PyObject *func = hookless_eligible_func(code, frame);
+        if (func == nullptr) {
             if (state->monitoring_disable != nullptr) {
                 return Py_NewRef(state->monitoring_disable);
             }
@@ -616,37 +668,21 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
             if (!ref) {
                 PyErr_Clear();
             }
-            else {
-                bool added = false;
-                {
-                    PyMutexGuard guard(&state->swap_mutex);
-                    if (state->swap_pending != nullptr) {
-                        Py_ssize_t before = PySet_GET_SIZE(state->swap_pending);
-                        if (PySet_Add(state->swap_pending, ref.get()) < 0) {
-                            PyErr_Clear();
-                        }
-                        else {
-                            added = PySet_GET_SIZE(state->swap_pending) > before;
-                        }
+            else if (hookless_queue_func_wref(state, code_state, ref.get())) {
+                if (__builtin_expect(_Py_atomic_load_int_relaxed(&sync_mode) != 0, 0)) {
+                    if (sync_eval_event_pending()) {
+                        _Py_atomic_store_int_release(&state->sync_pending, 1);
                     }
-                }
-                if (added) {
-                    _Py_atomic_add_uint32(&code_state->hookless_queued, 1);
-                    if (__builtin_expect(_Py_atomic_load_int_relaxed(&sync_mode) != 0, 0)) {
-                        if (sync_eval_event_pending()) {
-                            _Py_atomic_store_int_release(&state->sync_pending, 1);
+                    else {
+                        PyObject *sync_cb = nullptr;
+                        {
+                            RuntimeLockGuard guard;
+                            if (state->installed && state->sync_callback != nullptr) {
+                                sync_cb = Py_NewRef(state->sync_callback);
+                            }
                         }
-                        else {
-                            PyObject *sync_cb = nullptr;
-                            {
-                                RuntimeLockGuard guard;
-                                if (state->installed && state->sync_callback != nullptr) {
-                                    sync_cb = Py_NewRef(state->sync_callback);
-                                }
-                            }
-                            if (sync_cb != nullptr && !invoke_sync_callback(sync_cb)) {
-                                return nullptr;
-                            }
+                        if (sync_cb != nullptr && !invoke_sync_callback(sync_cb)) {
+                            return nullptr;
                         }
                     }
                 }

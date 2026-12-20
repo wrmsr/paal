@@ -68,11 +68,13 @@ def wait_jit_idle(*, timeout: float | None = None) -> bool:
     under free threading the GC it drives stops every thread - timing taken meanwhile is skewed. True if idle in time.
     """
 
+    from .runtime import flush_runtime_swaps  # deferred: the runtime module imports the compiler stack
     from .runtime import is_runtime_idle  # deferred: the runtime module imports the compiler stack
 
     deadline = time.monotonic() + _default_timeout(timeout)
     calm = 0
     while time.monotonic() < deadline:
+        flush_runtime_swaps()
         calm = calm + 1 if is_runtime_idle() else 0
         if calm >= 2:
             return True
@@ -175,6 +177,7 @@ def _drive_engine(
     from . import _rt  # noqa: PLC0415
     from . import get_compile_failure  # noqa: PLC0415
     from . import get_compiled_metadata  # noqa: PLC0415
+    from .runtime import flush_runtime_swaps  # noqa: PLC0415
 
     # Keep `_drive_engine` itself interpreted so it never wastes time compiling itself and, in hookless mode,
     # calling `fn(*args)` goes through CPython's `PY_START` callback so `fn->vectorcall` gets queued for swap.
@@ -188,8 +191,7 @@ def _drive_engine(
         refused = engine == 'hir' and get_compile_failure(fn) is not None
         kinds = (engine, 'hir_first') if refused else (engine,)
         if md is not None and md.get('kind') in kinds and rounds >= 3:
-            if _rt.entry_mode() == 'vectorcall' and _rt.pending_swaps() > 0:
-                _rt.swap_vectorcalls()
+            flush_runtime_swaps()
             return md
         if time.monotonic() > deadline:
             raise AssertionError(f'{getattr(fn, "__name__", fn)} never compiled under the {engine} engine: {md}')
@@ -199,8 +201,7 @@ def _drive_engine(
             except Exception:  # noqa: BLE001, S110
                 pass
         wait_jit_idle(timeout=max(0.1, deadline - time.monotonic()))
-        if _rt.entry_mode() == 'vectorcall' and _rt.pending_swaps() > 0:
-            _rt.swap_vectorcalls()
+        flush_runtime_swaps()
         if md is not None and md.get('kind') in kinds:
             rounds += 1
 

@@ -975,6 +975,7 @@ py_disable_code(PyObject *module, PyObject *arg)
         if (code_state == nullptr) {
             return nullptr;
         }
+        Py_CLEAR(code_state->hookless_func_wref);
         if (code_state->code_mem != nullptr) {
             CodeMemory *old_cm = reinterpret_cast<CodeMemory *>(code_state->code_mem);
             retired.code_mem = code_state->code_mem;
@@ -1454,6 +1455,7 @@ py_mark_failed(PyObject *module, PyObject *args)
 
         Py_INCREF(reason);
         Py_XSETREF(code_state->failure_reason, reason);
+        Py_CLEAR(code_state->hookless_func_wref);
         cs_set_status(code_state, CODE_FAILED);
         _Py_atomic_store_uint8_release(&code_state->cold_probe_state, 0);
         _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
@@ -1543,12 +1545,17 @@ py_attach_code(PyObject *module, PyObject *args)
 
     RetiredCompile retired;
     bool has_retired = false;
+    PyRef stashed_hookless_wref;
+    CodeState *attached_code_state = nullptr;
     {
         RuntimeLockGuard guard;
         CodeState *code_state = get_or_create_code_state(state, code);
         if (code_state == nullptr) {
             return nullptr;
         }
+        attached_code_state = code_state;
+        stashed_hookless_wref = PyRef::steal(code_state->hookless_func_wref);
+        code_state->hookless_func_wref = nullptr;
         if (code_state->code_mem != nullptr) {
             // A re-attach (tier-up, bounded re-tier, storm, dep invalidation, or fresh session): move the superseded
             // (code_mem, metadata, owned_unboxed_target) bundle to Design A deferred reclamation once rt_lock drops.
@@ -1623,6 +1630,11 @@ py_attach_code(PyObject *module, PyObject *args)
         cs_refresh_fast(code_state);
         live_list_update(code_state, mem->map_size, static_cast<size_t>(deopt_bytes));
     }
+
+    if (stashed_hookless_wref && _Py_atomic_load_int_relaxed(&state->hookless)) {
+        hookless_queue_func_wref(state, attached_code_state, stashed_hookless_wref.get());
+    }
+    stashed_hookless_wref.reset();
 
     if (has_retired) {
         reclaim_enqueue(retired);

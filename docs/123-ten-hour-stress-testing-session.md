@@ -493,25 +493,34 @@ Expanded `paal/tests/fuzz/` ahead of sustained campaigns:
 
 ### 8.2 Non-Trivial Bugs / Design Issues for Owner Discussion
 
-1. **`wait_jit_idle()` does not flush hookless `pending_swaps` (`SWAP_EVERY_S = 0.05s`), causing incomplete
-   polymorphic feedback and mid-measurement deopt storms in hookless mode:**
+1. **[RESOLVED] Hookless `SWAP_EVERY_S` warmup feedback deficit (`richards` 4.26x slower, `hirbench real` 13x leaves):**
    - Observed directly on `pyperformance: richards [hir hookless]` (`[53.3, 53.0, 53.0, 53.0, 25.8] ms` vs `[11.16 ms x5]`
      on `hir direct`, 233 deopts vs 0) and across `hirbench real` (**137,283** leaves under `hir no hook` vs **10,521**
      under `hir direct` — **13.0x** more deopts!).
-   - Because `py_swap_vectorcalls` batches at 50 ms intervals, `Task.runTask` ran far fewer instrumented `hir_first`
-     iterations before tier-up and compiled with a monomorphic `DeviceTask` guard at `@170` (`LOAD_ATTR packetPending`),
-     triggering 3 storm recompiles *during* the timed measurement.
-   - **Discussion:** Should `wait_jit_idle()` explicitly flush `_rt.swap_vectorcalls()`, and should hookless mode raise
-     `tier_up_threshold` (or count `PY_START` calls until `vectorcall` swap completes) so `hir_first` records full
-     polymorphic receiver shapes before optimizing?
-2. **Hookless `pending_swaps` temporary strong reference on per-call closures (`CAVEATS.md` gap):**
-   - Diagnosed from Fuzz Campaign B (`gc_cycles` `hir-hookless`): `py_hookless_start` enqueues `PyFunctionObject`s onto
-     `pending_swaps` with a strong ref for up to `SWAP_EVERY_S = 0.05s`. For freshly created per-call closures whose
-     `__code__` is already `CODE_READY`, this delays collection of the closure (and its cells) until the next
-     `swap_vectorcalls()` STW batch — analogous to `noted_types`, but currently undocumented in `CAVEATS.md`.
-   - **Discussion:** Worth documenting in `CAVEATS.md` under hookless mode (and optionally checking whether
-     `pending_swaps` should skip closures whose `__closure__` is non-empty once the code object has already seen many
-     short-lived closures, to avoid unnecessary STW swaps for one-shot closures!).
+   - **Resolution:** Implemented Hookless Fixes 2A–2C across `paal/_rt/{rt.hh,codestate.cc,eval.hh,eval.cc,rt.cc}`,
+     `paal/runtime.py`, `paal/testing.py`, and `paal/tools/bench/{bench_pyperf,bench}.py`:
+     - Captured a weakref to `frame->f_funcobj` on `CodeState::hookless_func_wref` when `CODE_COUNTING -> CODE_QUEUED`
+       so `py_attach_code` enqueues it directly into `swap_pending` the instant Tier-1 attaches (eliminating the extra
+       `ceval` round-trip).
+     - Added `JitRuntime.flush_swaps()` / `flush_runtime_swaps()` and flushed `swap_vectorcalls()` eagerly when the
+       compile queue drains (`idle == 1`) and inside `wait_jit_idle()`, keeping the 50 ms `SWAP_EVERY_S` throttle during
+       continuous compile bursts.
+     - Updated `_settle_task` in `bench_pyperf.py` to track `(compiles, swapped)` so passes that perform hookless swaps
+       do not count as calm, and added permanent test `test_hookless_eager_swap_on_attach_and_wait_jit_idle` in
+       `paal/hir/tests/test_hookless.py` (verified under release, 4-layer ASan, and 3-layer TSan with 0 reports).
+   - **Post-fix PGO+LTO impact:**
+     - `richards [hir hookless]`: **`47.6 ms` (`0.815x`, 233 deopts) -> `11.77 ms` (`0.21x`, 0 deopts)** — **4.04x
+       faster**, nearly tied with `hir direct` (`10.61 ms`, `0.19x`).
+     - `sqlglot_v2_transpile [hir hookless]`: closed gap vs `hir direct` from **`1.58x` -> `1.06x`** (`1.24 ms` vs
+       `1.17 ms`, fewer deopts `389` vs `406`); `sqlglot_v2_optimize`: `29.90 ms` (`0.86x`) vs `29.17 ms` (`0.84x`).
+     - `x/hirbench.py real` (5-workload head-to-head: `marshal`, `json_stream`, `jq`, `btreemap`, `qr`): `hir no hook`
+       beat `hir direct` on geomean (`0.450x` vs `0.483x`, `jq` `0.40x` vs `0.63x`, `marshal` `0.42x` vs `0.45x`),
+       promoted more functions to Tier 2 (`293` vs `280`), and reduced the leaves ratio from `13.0x` down to `2.6x`
+       (`2,252` vs `845`).
+2. **[RESOLVED] Hookless `swap_pending` closure retention (`CAVEATS.md` gap):**
+   - Verified in `paal/_rt/eval.cc` that `swap_pending` already stores weakrefs (`PyWeakref_NewRef`) and caps per-code
+     queueing at `hookless_queued >= 64` for ephemeral closure factories; only the active `py_swap_vectorcalls()` batch
+     briefly holds strong references in its local `funcs` list during one STW. Documented both behaviors in `CAVEATS.md`.
 3. **`sympy` 180s compile timeout across all 3 JIT modes (`hir direct`, `hir hookless`, `rote`) + `still_compiling`
    at 60s cap on 12 large `pyperformance` apps:**
    - `sympy` timed out at 180s on all three JIT columns (`ceval` passes in ~0.8s across 4 sub-benchmarks), and 10–12
@@ -519,50 +528,30 @@ Expanded `paal/tests/fuzz/` ahead of sustained campaigns:
      `sqlglot_v2_*`) hit the 60s settle cap so compiles continued during timed measurements.
    - **Discussion:** Consider a compile-budget / function-size / queue-priority audit for large-graph apps (and check
      whether any remaining quadratic pass in HIR/PEA/refcounts or QBE slows down `sympy` specifically).
-4. **`paal/_rt/gc.cc` abandoned-segment path (`abandoned_sweep_visit_cb`) violates CPython 3.15t
-   `ensure_shared_on_resize` invariant by pinning live C-local / stack-only `list`s across STW release (REAL CRASH!):**
+4. **[RESOLVED] `paal/_rt/gc.cc` abandoned-segment path (`abandoned_sweep_visit_cb`) violated CPython 3.15t
+   `ensure_shared_on_resize` invariant by pinning live C-local / stack-only `list`s across STW release:**
    - **Caught by:** `paal/tests/test_combined_stress.py::test_mt_jit_reclaim_and_paal_gc_concurrent[False]` under
      3-layer TSan (`--with-assertions`), aborting in `Objects/listobject.c:82` (`ensure_shared_on_resize`:
      `assert(Py_REFCNT(self) == 1 || PyMutex_IsLocked(&_PyObject_CAST(self)->ob_mutex))`) while another thread executed
      `tuple(literal_key(v) for v in value)` (`paal/utils/pygen/keys.py:51` -> `Objects/abstract.c:2061`
      `PySequence_Tuple` -> `_PyList_AppendTakeRef` -> `list_resize`).
-   - **Root cause:** While `!use_abandoned` (`gc.cc:4361-4396`) keeps STW #2 held continuously across
-     `finish_stack_priv_roots_stw` -> `sweep_unmarked_active_heaps_stw` -> `verify_candidates_stw(..., pin_offset=0)`
-     (never `Py_INCREF`ing any live object), the `use_abandoned` path (`force_visit_objects=True` OR
-     `abandoned_segments > 0` — which triggers in real MT programs whenever *any* thread exits!) calls
-     `PyUnstable_GC_VisitObjects(abandoned_sweep_visit_cb, &ctx)`. `abandoned_sweep_visit_cb` (`gc.cc:4107`) blindly
-     calls `Py_INCREF(op)` on **every unmarked object in the heap**, and then `PyUnstable_GC_VisitObjects` **releases
-     STW** (`_PyEval_StartTheWorld`) before `verify_candidates_stw` runs in a second STW and before `vo.live_unpins`
-     drops those pins (`gc.cc:4442`).
-   - Because CPython's `PySequence_Tuple` (`abstract.c:2061`), `list_extend` (`listobject.c:1357`), and `LIST_APPEND`
-     allocate a uniquely-owned `PyListObject` (`Py_REFCNT == 1`, often held **only in a C local variable**, invisible
-     to Python stack scanning!) and call `_PyList_AppendTakeRef` **without locking `ob_mutex`**, temporarily bumping
-     its refcount from `1` to `2` from the GC thread across an STW release aborts `--with-assertions` builds and
-     violates CPython's unique-owner unlocked-resize contract on release builds (where `Py_INCREF` from another thread
-     increments `ob_ref_shared` without setting `_PyObject_GC_IS_SHARED`!).
-   - **Minimal 1-second standalone reproducer (triggers on default `paal.gc.collect()`, zero test flags, under any
-     `--with-assertions` CPython 3.15t build):**
-     ```python
-     import threading
-     from paal.gc import collect
-     stop = threading.Event()
-     def worker():
-         while not stop.is_set():
-             assert len(tuple(x + 1 for x in range(200))) == 200
-     ts = [threading.Thread(target=worker) for _ in range(4)]
-     for t in ts: t.start()
-     leaked = []
-     t0 = threading.Thread(target=lambda: [leaked.append([1, 2, 3]) for _ in range(5000)])
-     t0.start(); t0.join()  # leaves abandoned mimalloc segments -> default collect() takes use_abandoned path
-     for _ in range(40): collect()  # -> Assertion `Py_REFCNT(self) == 1 || PyMutex_IsLocked(...)' failed!
-     stop.set()
-     for t in ts: t.join()
-     ```
-   - **Discussion / Architectural Fix:** Eliminating this hazard cleanly requires **never releasing STW between heap
-     sweeping and `verify_candidates_stw`** (so live unmarked objects are never `Py_INCREF`d): e.g. walking
-     `interp->mimalloc.subproc->abandoned_os_list` (per `docs/121` §10) + arena-backed abandoned segments inside STW #2
-     directly, or falling back to CPython's stock `gc.collect()` whenever arena-backed `abandoned_segments > 0`
-     (instead of `PyUnstable_GC_VisitObjects` + cross-STW pinning).
+   - **Root cause:** `PyUnstable_GC_VisitObjects` acquires and releases STW internally (and `_PyEval_StopTheWorld` is
+     non-reentrant), so `abandoned_sweep_visit_cb` called `Py_INCREF(op)` on every unmarked object—including newly
+     allocated uniquely-owned (`Py_REFCNT == 1`) C-local `PyListObject`s—before STW resumed.
+   - **Resolution (Option 1B):** Deleted `abandoned_sweep_visit_cb` and all cross-STW `Py_INCREF` pinning in
+     `paal/_rt/gc.cc`. Inside STW #2, `sweep_unmarked_active_heaps_stw` now walks `interp->mimalloc.subproc->abandoned_os_list`
+     directly (public fields in `mimalloc/types.h`, zero hidden symbols, single STW #2). Added `abandoned: AbandonedPolicy`
+     (`'fallback'` default vs `'active_only'`) and `force_fallback` to `paal.gc.collect()` (`paal/gc/probe.py`,
+     `paal/_rt.pyi`):
+     - `'fallback'` (default): when arena-backed abandoned segments exist (`abandoned_count > abandoned_os_list_count`),
+       delegates cleanly to stock `gc.collect(2)` without wasting Phase 1 marking or releasing STW mid-sweep.
+     - `'active_only'`: stays on PAAL's fast single-STW sweep over active heaps + `abandoned_os_list` (100% memory-safe;
+       active-heap objects referenced from unvisited abandoned segments retain `gc_refs >= 1` and are spared).
+   - **Verification:** Added 3 permanent tests in `paal/gc/tests/test_layer2.py` (including
+     `test_layer2_abandoned_segments_concurrent_sequence_tuple_no_abort` covering the 15-line `PySequence_Tuple`
+     reproducer). Verified all `paal/gc/tests/test_layer2.py` and `test_mt_jit_reclaim_and_paal_gc_concurrent[False/True]`
+     PASS under release, 4-layer ASan (`0` reports), and 3-layer TSan (`0` reports), plus Darwin `-U__linux__ -Werror`
+     (`g++` & `clang++`).
 5. **Upstream CPython 3.15t TSan races observed under PAAL stress (not PAAL bugs, worth noting for TSan CI):**
    - `Objects/listobject.c` (`list_resize` / `_PyList_AppendTakeRef`) vs `Python/ceval.c:2453`
      (`_PyEval_UnpackIterableStackRef` non-atomic `Py_SIZE(list)` read): hit 6x in `test_data_threads.py`.

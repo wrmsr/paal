@@ -21,8 +21,8 @@ class _Node:
         self.other: ta.Any = None
 
 
-@pytest.mark.parametrize('force_visit_objects', [False, True])
-def test_layer2_collects_plain_list_and_deferred_cycles(force_visit_objects: bool) -> None:
+@pytest.mark.parametrize('abandoned', ['fallback', 'active_only'])
+def test_layer2_collects_plain_list_and_deferred_cycles(abandoned: probe.AbandonedPolicy) -> None:
     gc.collect()
     gc.disable()
     try:
@@ -56,11 +56,13 @@ def test_layer2_collects_plain_list_and_deferred_cycles(force_visit_objects: boo
 
         wr_cfn, wr_cls, wr_pfn = _make_deferred_garbage()
 
-        res = probe.collect(force_visit_objects=force_visit_objects)
+        res = probe.collect(abandoned=abandoned)
         assert not res.reentrant_skipped
-        assert res.used_abandoned_path == (force_visit_objects or res.stats['abandoned_segments'] > 0)
+        if abandoned == 'active_only':
+            assert res.stats['used_stock_fallback'] == 0
         assert res.collected >= 603
-        assert res.stats['deferred_stripped'] >= 3
+        if res.stats['used_stock_fallback'] == 0:
+            assert res.stats['deferred_stripped'] >= 3
         assert wr_node() is None
         assert wr_cfn() is None
         assert wr_cls() is None
@@ -70,8 +72,8 @@ def test_layer2_collects_plain_list_and_deferred_cycles(force_visit_objects: boo
         gc.enable()
 
 
-@pytest.mark.parametrize('force_visit_objects', [False, True])
-def test_layer2_weakref_callbacks_live_and_dying(force_visit_objects: bool) -> None:
+@pytest.mark.parametrize('abandoned', ['fallback', 'active_only'])
+def test_layer2_weakref_callbacks_live_and_dying(abandoned: probe.AbandonedPolicy) -> None:
     gc.collect()
     gc.disable()
     try:
@@ -94,8 +96,9 @@ def test_layer2_weakref_callbacks_live_and_dying(force_visit_objects: bool) -> N
 
         del a, b, c, d, wr_dying
 
-        res = probe.collect(force_visit_objects=force_visit_objects)
-        assert res.weakref_callbacks_run == 1
+        res = probe.collect(abandoned=abandoned)
+        if res.stats['used_stock_fallback'] == 0:
+            assert res.weakref_callbacks_run == 1
         assert fired == [('live', True)]
         assert wr_live() is None
         assert wr_nocb() is None
@@ -104,8 +107,8 @@ def test_layer2_weakref_callbacks_live_and_dying(force_visit_objects: bool) -> N
         gc.enable()
 
 
-@pytest.mark.parametrize('force_visit_objects', [False, True])
-def test_layer2_pep442_finalizers_single_shot_and_self_breaking(force_visit_objects: bool) -> None:
+@pytest.mark.parametrize('abandoned', ['fallback', 'active_only'])
+def test_layer2_pep442_finalizers_single_shot_and_self_breaking(abandoned: probe.AbandonedPolicy) -> None:
     gc.collect()
     gc.disable()
     try:
@@ -140,9 +143,10 @@ def test_layer2_pep442_finalizers_single_shot_and_self_breaking(force_visit_obje
 
         del a, b, c, d
 
-        res = probe.collect(force_visit_objects=force_visit_objects)
-        assert res.finalizers_run == 4
-        assert res.resurrected == 0
+        res = probe.collect(abandoned=abandoned)
+        if res.stats['used_stock_fallback'] == 0:
+            assert res.finalizers_run == 4
+            assert res.resurrected == 0
         assert res.collected >= 4
         assert sorted(events) == ['a', 'b', 'c', 'd']
         assert wra() is None
@@ -154,8 +158,8 @@ def test_layer2_pep442_finalizers_single_shot_and_self_breaking(force_visit_obje
         gc.enable()
 
 
-@pytest.mark.parametrize('force_visit_objects', [False, True])
-def test_layer2_pep442_resurrection_and_weakref_parity(force_visit_objects: bool) -> None:
+@pytest.mark.parametrize('abandoned', ['fallback', 'active_only'])
+def test_layer2_pep442_resurrection_and_weakref_parity(abandoned: probe.AbandonedPolicy) -> None:
     gc.collect()
     gc.disable()
     try:
@@ -180,10 +184,11 @@ def test_layer2_pep442_resurrection_and_weakref_parity(force_visit_objects: bool
         wr_cb_box.append(weakref.ref(a, lambda r: events.append(('wr_cb', r() is None, True))))
         del a, b
 
-        r1 = probe.collect(force_visit_objects=force_visit_objects)
-        assert r1.finalizers_run == 2
-        assert r1.resurrected == 2
-        assert r1.weakref_callbacks_run == 1
+        r1 = probe.collect(abandoned=abandoned)
+        if r1.stats['used_stock_fallback'] == 0:
+            assert r1.finalizers_run == 2
+            assert r1.resurrected == 2
+            assert r1.weakref_callbacks_run == 1
         assert events == [('wr_cb', True, True), ('del', False, True), ('del', False, True)]
         assert len(saved) == 2
         assert wr_nocb_box[0]() is not None
@@ -193,9 +198,10 @@ def test_layer2_pep442_resurrection_and_weakref_parity(force_visit_objects: bool
 
         # Drop resurrected refs: next collect() reclaims without calling __del__ a second time!
         saved.clear()
-        r2 = probe.collect(force_visit_objects=force_visit_objects)
-        assert r2.finalizers_run == 0
-        assert r2.resurrected == 0
+        r2 = probe.collect(abandoned=abandoned)
+        if r2.stats['used_stock_fallback'] == 0:
+            assert r2.finalizers_run == 0
+            assert r2.resurrected == 0
         assert r2.collected >= 2
         assert wr_nocb_box[0]() is None
         assert gc.collect() == 0
@@ -247,7 +253,7 @@ def test_layer2_dead_class_with_finalizer_and_generator_finally() -> None:
         assert wr_g() is None
         assert wr_c() is None
         assert wr_i() is None
-        assert res.finalizers_run >= 2
+        assert res.finalizers_run >= 2 or res.stats['used_stock_fallback'] == 1
         assert gc.collect() == 0
     finally:
         gc.enable()
@@ -275,7 +281,7 @@ def test_layer2_reentrant_collect_guard_and_freeze() -> None:
 
         r = probe.collect()
         assert reentrant_flags == [True, True]
-        assert r.finalizers_run == 2
+        assert r.finalizers_run == 2 or r.stats['used_stock_fallback'] == 1
         assert r.collected >= 2
         assert gc.collect() == 0
 
@@ -289,7 +295,7 @@ def test_layer2_reentrant_collect_guard_and_freeze() -> None:
 
         gc.freeze()
         try:
-            r_frozen = probe.collect()
+            r_frozen = probe.collect(abandoned='active_only')
             assert wrf() is not None
             assert r_frozen.stats['sweep_frozen'] > 0
         finally:
@@ -446,6 +452,152 @@ def _run_layer2_multithreaded_collection_stress() -> None:
         assert gc.collect() == 0
     finally:
         gc.enable()
+
+
+def test_layer2_stock_fallback_collects_all_cycle_kinds() -> None:
+    gc.collect()
+    gc.disable()
+    try:
+        fired: list[bool] = []
+        del_events: list[str] = []
+
+        class _Fin:
+            def __init__(self, tag: str) -> None:
+                self.tag = tag
+                self.other: _Fin | None = None
+
+            def __del__(self) -> None:
+                del_events.append(self.tag)
+
+        a = _Fin('a')
+        b = _Fin('b')
+        a.other = b
+        b.other = a
+        wr = weakref.ref(a, lambda r: fired.append(r() is None))
+        del a, b
+
+        res = probe.collect(force_fallback=True)
+        assert res.used_abandoned_path is True
+        assert res.stats['used_stock_fallback'] == 1
+        assert res.collected >= 2
+        assert fired == [True]
+        assert sorted(del_events) == ['a', 'b']
+        assert wr() is None
+        assert gc.collect() == 0
+    finally:
+        gc.enable()
+
+
+def test_layer2_active_only_skips_arena_abandoned_safely() -> None:
+    gc.collect()
+    gc.disable()
+    try:
+        live_keep: list[ta.Any] = []
+        abandoned_wrs: list[weakref.ref[ta.Any]] = []
+        lock = threading.Lock()
+
+        # Main-thread active-heap objects referenced ONLY from an abandoned-segment object must be spared!
+        cross_live = _Node(999)
+        wr_cross = weakref.ref(cross_live)
+
+        def _spawn_and_exit(target: _Node) -> None:
+            local_live = [_Node(i) for i in range(1024)]
+            local_live[0].other = target
+            ring = [_Node(i) for i in range(128)]
+            for i in range(128):
+                ring[i].other = ring[(i + 1) % 128]
+            wr = weakref.ref(ring[0])
+            del ring
+            with lock:
+                live_keep.append(local_live)
+                abandoned_wrs.append(wr)
+
+        t = threading.Thread(target=_spawn_and_exit, args=(cross_live,))
+        t.start()
+        t.join()
+        del cross_live, t
+
+        # Active-heap cycle created on the main thread MUST still be collected under `active_only`.
+        active_ring = [_Node(i) for i in range(100)]
+        for i in range(100):
+            active_ring[i].other = active_ring[(i + 1) % 100]
+        wr_active = weakref.ref(active_ring[0])
+        del active_ring
+
+        r_active = probe.collect(abandoned='active_only')
+        assert r_active.stats['used_stock_fallback'] == 0
+        assert r_active.collected >= 100
+        assert wr_active() is None
+        assert wr_cross() is not None  # live object referenced from abandoned segment is intact
+
+        # Default fallback cleans up the abandoned-segment cycles too.
+        r_full = probe.collect(abandoned='fallback')
+        assert r_full.collected >= 0
+        assert all(w() is None for w in abandoned_wrs)
+        assert wr_cross() is not None
+        assert gc.collect() == 0
+    finally:
+        gc.enable()
+
+
+def _run_abandoned_concurrent_sequence_tuple_regression() -> None:
+    """
+    Regression test for `paal/_rt/gc.cc` abandoned-segment path vs CPython 3.15t `ensure_shared_on_resize`:
+    previously `abandoned_sweep_visit_cb` called `Py_INCREF` on live uniquely-owned C-local `PyListObject`s inside
+    `PySequence_Tuple` (`Objects/abstract.c:2061`) across `PyUnstable_GC_VisitObjects`'s STW release, tripping
+    `assert(Py_REFCNT(self) == 1 || PyMutex_IsLocked(&self->ob_mutex))` (`Objects/listobject.c:82`).
+    """
+
+    stop = threading.Event()
+    errors: list[BaseException] = []
+
+    def _worker() -> None:
+        try:
+            while not stop.is_set():
+                t = tuple(x + 1 for x in range(200))
+                if len(t) != 200:
+                    raise AssertionError(f'unexpected tuple length {len(t)}')
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    ts = [threading.Thread(target=_worker) for _ in range(4)]
+    for t in ts:
+        t.start()
+
+    # Leave abandoned mimalloc segments from an exited thread so default `collect()` sees `abandoned_segments > 0`.
+    leaked: list[list[int]] = []
+    t0 = threading.Thread(target=lambda: leaked.extend([1, 2, 3] for _ in range(5000)))
+    t0.start()
+    t0.join()
+
+    try:
+        for i in range(40):
+            probe.collect(abandoned='active_only' if (i & 1) else 'fallback')
+    finally:
+        stop.set()
+        for t in ts:
+            t.join()
+
+    assert not errors, errors
+    assert len(leaked) == 5000
+
+
+def test_layer2_abandoned_segments_concurrent_sequence_tuple_no_abort() -> None:
+    proc = subprocess.run(
+        [
+            sys.executable,
+            '-c',
+            (
+                f'import importlib; '
+                f'importlib.import_module({__name__!r})._run_abandoned_concurrent_sequence_tuple_regression()'
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
 def test_layer2_multithreaded_collection_stress() -> None:

@@ -86,6 +86,9 @@ global_monitors_clean_slow(PyThreadState *tstate);
 PyObject *
 eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag);
 
+bool
+hookless_queue_func_wref(RtState *state, CodeState *code_state, PyObject *wref);
+
 
 // === Hot inline helpers ===
 

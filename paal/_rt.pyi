@@ -602,6 +602,6 @@ def gc_collect(
         sample_user_type: type | None = None,
         deque_type: type | None = None,
         batch_qsbr: int = 64,
-        force_visit_objects: bool = False,
+        abandoned_mode: int = 0,
         /,
 ) -> dict[str, ta.Any]: ...

@@ -2,7 +2,7 @@
 Combined multi-subsystem torture tests exercising feature intersections not covered by single-feature suites:
 
 - Multi-threaded HIR execution (hooked `direct_entries=True` and `hookless=True`) interleaved with tight
-  `CodeReclaimConfig` eviction/reclamation AND concurrent `paal.gc.collect(force_visit_objects=False/True)`.
+  `CodeReclaimConfig` eviction/reclamation AND concurrent `paal.gc.collect(abandoned='fallback'|'active_only')`.
 - `Arena` + `no_gc=True` / `arena=True` / `soa=True` / `inline=True` dataclasses interleaved with code reclamation
   and `paal.gc.collect()`.
 - `DebugConfig(sync=True, raise_on_error=True)` combined with PEA virtual containers, `TupleSplice`,
@@ -175,7 +175,7 @@ def test_mt_jit_reclaim_and_paal_gc_concurrent(hookless: bool) -> None:
         try:
             turn = 0
             while not stop.is_set():
-                paal_gc_collect(force_visit_objects=bool(turn & 1))
+                paal_gc_collect(abandoned='active_only' if (turn & 1) else 'fallback')
                 _rt.sweep_code_cache(force=True)
                 api.reclaim_code_memory(force_poll=True)
                 if hookless:
@@ -196,7 +196,7 @@ def test_mt_jit_reclaim_and_paal_gc_concurrent(hookless: bool) -> None:
         stop.set()
         jt.join()
         wait_jit_idle()
-        res = paal_gc_collect(force_visit_objects=False)
+        res = paal_gc_collect(abandoned='fallback')
         assert res.collected >= 0
         api.reclaim_code_memory(force_poll=True)
 
@@ -269,14 +269,14 @@ def test_arena_soa_reclaim_and_paal_gc_interleaved() -> None:
         for t in threads:
             t.start()
         for k in range(6):
-            paal_gc_collect(force_visit_objects=bool(k & 1))
+            paal_gc_collect(abandoned='active_only' if (k & 1) else 'fallback')
             _rt.sweep_code_cache(force=True)
             api.reclaim_code_memory(force_poll=True)
             time.sleep(0.01)
         for t in threads:
             t.join()
         arena_reclaim()
-        paal_gc_collect(force_visit_objects=True)
+        paal_gc_collect(abandoned='fallback', force_fallback=True)
         api.reclaim_code_memory(force_poll=True)
 
     assert not errors, errors[:3]
@@ -323,7 +323,7 @@ def test_sync_mode_pea_exceptions_generators_and_paal_gc() -> None:
             assert fn(5, d, _PolyA(7), False) == want_a
             assert fn(5, d, object(), True) == want_b
             if (step & 3) == 3:
-                paal_gc_collect(force_visit_objects=bool(step & 4))
+                paal_gc_collect(abandoned='active_only' if (step & 4) else 'fallback')
 
 
 def test_dynamic_churn_reclaim_and_paal_gc_hookless() -> None:
@@ -365,13 +365,13 @@ def test_dynamic_churn_reclaim_and_paal_gc_hookless() -> None:
             _rt.settle_noted_types()
             _rt.sweep_code_cache(force=True)
             api.reclaim_code_memory(force_poll=True)
-            paal_gc_collect(force_visit_objects=bool(r & 1))
+            paal_gc_collect(abandoned='active_only' if (r & 1) else 'fallback')
 
         wait_jit_idle()
         _rt.swap_vectorcalls()
         _rt.settle_noted_types()
         api.reclaim_code_memory(force_poll=True)
-        paal_gc_collect(force_visit_objects=True)
+        paal_gc_collect(abandoned='fallback', force_fallback=True)
         gc.collect()
 
     # After shutdown + settle + reclaim + GC, all transient dynamic classes must be collectable.

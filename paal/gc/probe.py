@@ -475,12 +475,35 @@ class CollectResult:
         return self.timings.get('reclaim_ns', 0) / 1e6
 
 
+AbandonedPolicy: ta.TypeAlias = ta.Literal['fallback', 'active_only']
+
+_ABANDONED_MODES: ta.Mapping[AbandonedPolicy, int] = {
+    'fallback': 0,
+    'active_only': 1,
+}
+
+
 def collect(
         *,
         batch_qsbr: int = 64,
-        force_visit_objects: bool = False,
+        abandoned: AbandonedPolicy = 'fallback',
+        force_fallback: bool = False,
 ) -> CollectResult:
-    raw = _rt.gc_collect(_SampleUserObject, collections.deque, batch_qsbr, force_visit_objects)
+    """
+    Run Layer 2 concurrent cycle collection.
+
+    `abandoned` controls behavior when arena-backed abandoned mimalloc segments from exited threads exist (segments on
+    `abandoned_os_list` are always walked directly inside STW #2):
+    - `'fallback'` (default): delegate to stock `gc.collect(2)` for 100% cycle-collection parity without releasing STW
+      between heap sweep and verification.
+    - `'active_only'`: stay on PAAL's single-STW path over active heaps + `abandoned_os_list` only (100% memory-safe;
+      any active-heap object referenced from an unvisited abandoned segment keeps `gc_refs >= 1` and is spared).
+    """
+
+    if abandoned not in _ABANDONED_MODES:
+        raise ValueError(f'unknown abandoned policy: {abandoned!r} (expected "fallback" or "active_only")')
+    mode = 2 if force_fallback else _ABANDONED_MODES[abandoned]
+    raw = _rt.gc_collect(_SampleUserObject, collections.deque, batch_qsbr, mode)
     return CollectResult(
         collected=int(raw['collected']),
         uncollectable=int(raw['uncollectable']),

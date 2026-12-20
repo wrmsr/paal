@@ -165,6 +165,7 @@ free_code_state(void *ptr)
     Py_XDECREF(code_state->failure_reason);
     Py_XDECREF(code_state->code_mem);
     Py_XDECREF(code_state->metadata);
+    Py_XDECREF(code_state->hookless_func_wref);
     PyMem_RawFree(code_state->owned_unboxed_target);
     PyMem_RawFree(code_state);
 }
@@ -322,6 +323,7 @@ get_or_create_code_state(RtState *state, PyCodeObject *code)
                     &code_state->tier_up_at, _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + 1);
             }
             _Py_atomic_store_uint32_relaxed(&code_state->hookless_queued, 0);
+            Py_CLEAR(code_state->hookless_func_wref);
             _Py_atomic_store_uint8_relaxed(&code_state->self_code, 0);
             _Py_atomic_store_uint64_relaxed(&code_state->generation, want_gen);
             cs_refresh_fast(code_state);
@@ -372,6 +374,7 @@ get_or_create_code_state(RtState *state, PyCodeObject *code)
     code_state->tier_up_queued = 0;
     _Py_atomic_store_int_relaxed(&code_state->run_under_monitoring, 0);
     code_state->hookless_queued = 0;
+    code_state->hookless_func_wref = nullptr;
     code_state->owned_unboxed_target = nullptr;
     code_state->live_prev = nullptr;
     code_state->live_next = nullptr;

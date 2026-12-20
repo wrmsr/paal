@@ -467,7 +467,7 @@ def execute_case(
                 if tap.mode.reclaim_code:
                     tap.trigger_reclaim(force_evict=False)
                 if tap.mode.concurrent_gc:
-                    gc_err = tap.trigger_concurrent_gc(force_visit_objects=False)
+                    gc_err = tap.trigger_concurrent_gc(active_only=True)
                     if gc_err is not None:
                         return EngineResult(
                             case_id=case.case_id,
@@ -496,7 +496,7 @@ def execute_case(
                     if tap.mode.reclaim_code:
                         tap.trigger_reclaim(force_evict=True)
                     if tap.mode.concurrent_gc:
-                        gc_err = tap.trigger_concurrent_gc(force_visit_objects=True)
+                        gc_err = tap.trigger_concurrent_gc(active_only=False)
                         if gc_err is not None:
                             return EngineResult(
                                 case_id=case.case_id,
@@ -555,7 +555,7 @@ def execute_case(
             if tap.is_jit and tap.mode.reclaim_code:
                 tap.trigger_reclaim(force_evict=True)
             if tap.is_jit and tap.mode.concurrent_gc:
-                gc_err = tap.trigger_concurrent_gc(force_visit_objects=False)
+                gc_err = tap.trigger_concurrent_gc(active_only=False)
                 if gc_err is not None:
                     return EngineResult(
                         case_id=case.case_id,
@@ -698,7 +698,7 @@ def execute_case(
                         else None
                     ),
                     concurrent_gc_fn=(
-                        (lambda fvo: tap.trigger_concurrent_gc(force_visit_objects=fvo))
+                        (lambda alt: tap.trigger_concurrent_gc(active_only=alt))
                         if tap.mode.concurrent_gc
                         else None
                     ),

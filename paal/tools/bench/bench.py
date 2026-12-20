@@ -518,6 +518,7 @@ def _wait(
     while time.monotonic() < end:
         for _ in range(20):
             fn(arg)
+        _RUNTIME.flush_swaps()
         if progress is not None and time.monotonic() - said >= 15.0:
             said = time.monotonic()
             print(f'  {progress}: {said - start:4.0f} s, {_RUNTIME.compiles} compiles', file=sys.stderr, flush=True)

@@ -5,6 +5,7 @@ Conceptually orthogonal to the rest of `paal`: no public API on `paal`, never ea
 consumer of `_rt.gc_*`.
 """
 from .probe import (  # noqa: F401
+    AbandonedPolicy,
     CollectResult,
     ConcurrentMarkResult,
     GcSnapshot,

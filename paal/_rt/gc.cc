@@ -4058,54 +4058,72 @@ delete_garbage_concurrent(std::vector<PyObject *> &objs)
 }
 
 
-struct AbandonedSweepCtx {
-    const MarkBitmap *bitmap;
-    uint64_t cache_key = MarkBitmap::kEmptyKey;
-    const uint64_t *cache_words = nullptr;
-    std::vector<PyObject *> *candidates;
-    int64_t tracked = 0;
-    int64_t marked = 0;
-    int64_t frozen = 0;
-    int64_t brc_skipped = 0;
-    bool oom = false;
-};
-
-
-static int
-abandoned_sweep_visit_cb(PyObject *op, void *arg) noexcept
+template <typename InspectFn>
+static void
+sweep_page_unmarked_stw(
+    mi_page_t *page,
+    size_t obj_offset,
+    const std::vector<mi_block_t *> *delayed_blocks,
+    std::vector<uint64_t> &free_bits,
+    InspectFn &&inspect_block
+)
 {
-    auto *ctx = static_cast<AbandonedSweepCtx *>(arg);
-    ctx->tracked++;
-    if (ctx->bitmap->test_cached(op, ctx->cache_key, ctx->cache_words)) {
-        ctx->marked++;
-        return 1;
+    uint16_t cap = page->capacity;
+    if (cap == 0 || page->page_start == nullptr || page->block_size == 0) {
+        return;
     }
-    uint8_t gc_bits = _Py_atomic_load_uint8_relaxed(&op->ob_gc_bits);
-    if ((gc_bits & _PyGC_BITS_FROZEN) != 0) {
-        ctx->frozen++;
-        return 1;
+    const uint8_t *start = page->page_start;
+    const size_t bsize = page->block_size;
+    mi_block_t *tf = mi_page_thread_free(page);
+    const bool has_delayed = (delayed_blocks != nullptr && !delayed_blocks->empty());
+
+    if (page->used == 0 && tf == nullptr && !has_delayed) {
+        return;
     }
-    if (_Py_IsImmortal(op)) {
-        return 1;
+    if (
+        page->used == cap &&
+        page->free == nullptr &&
+        page->local_free == nullptr &&
+        tf == nullptr &&
+        !has_delayed
+    ) {
+        for (uint16_t i = 0; i < cap; i++) {
+            inspect_block(start + static_cast<size_t>(i) * bsize, obj_offset);
+        }
+        return;
     }
-    Py_ssize_t shared = _Py_atomic_load_ssize_relaxed(&op->ob_ref_shared);
-    if ((shared & _Py_REF_SHARED_FLAG_MASK) == _Py_REF_QUEUED) {
-        ctx->brc_skipped++;
-        return 1;
+
+    const size_t nwords = (static_cast<size_t>(cap) + 63) / 64;
+    free_bits.assign(nwords, 0);
+    if ((cap & 63) != 0) {
+        free_bits[nwords - 1] = ~uint64_t{0} << (cap & 63);
     }
-    uint32_t local = _Py_atomic_load_uint32_relaxed(&op->ob_ref_local);
-    if (static_cast<Py_ssize_t>(local) + (shared >> _Py_REF_SHARED_SHIFT) <= 0) {
-        return 1;
+    int64_t steps = 0;
+    int64_t mfree = 0;
+    mark_freelist_chain(page, page->free, start, bsize, cap, free_bits, steps, mfree);
+    mark_freelist_chain(page, page->local_free, start, bsize, cap, free_bits, steps, mfree);
+    mark_freelist_chain(page, tf, start, bsize, cap, free_bits, steps, mfree);
+    if (has_delayed) {
+        for (mi_block_t *db : *delayed_blocks) {
+            const uint8_t *bp = reinterpret_cast<const uint8_t *>(db);
+            if (bp >= start) {
+                size_t idx = static_cast<size_t>(bp - start) / bsize;
+                if (idx < cap) {
+                    free_bits[idx >> 6] |= (uint64_t{1} << (idx & 63));
+                }
+            }
+        }
     }
-    try {
-        ctx->candidates->push_back(op);
+
+    for (size_t w = 0; w < nwords; w++) {
+        uint64_t live_mask = ~free_bits[w];
+        while (live_mask != 0) {
+            unsigned bit = static_cast<unsigned>(__builtin_ctzll(live_mask));
+            live_mask &= (live_mask - 1);
+            size_t idx = (w << 6) + bit;
+            inspect_block(start + idx * bsize, obj_offset);
+        }
     }
-    catch (...) {
-        ctx->oom = true;
-        return 0;
-    }
-    Py_INCREF(op);
-    return 1;
 }
 
 
@@ -4116,7 +4134,8 @@ sweep_unmarked_active_heaps_stw(
     std::vector<PyObject *> &residue_out,
     int64_t &tracked_out,
     int64_t &marked_out,
-    int64_t &frozen_out
+    int64_t &frozen_out,
+    bool sweep_abandoned_os_list
 )
 {
     std::vector<uint64_t> free_bits;
@@ -4164,69 +4183,81 @@ sweep_unmarked_active_heaps_stw(
 
             for (size_t bin = 0; bin <= MI_BIN_FULL; bin++) {
                 for (mi_page_t *page = heap->pages[bin].first; page != nullptr; page = page->next) {
-                    uint16_t cap = page->capacity;
-                    if (cap == 0 || page->page_start == nullptr || page->block_size == 0) {
-                        continue;
-                    }
-                    const uint8_t *start = page->page_start;
-                    const size_t bsize = page->block_size;
-                    mi_block_t *tf = mi_page_thread_free(page);
                     auto dl_it = delayed_by_page.find(page);
-                    const bool has_delayed = (dl_it != delayed_by_page.end() && !dl_it->second.empty());
-
-                    if (page->used == 0 && tf == nullptr && !has_delayed) {
-                        continue;
-                    }
-                    if (
-                        page->used == cap &&
-                        page->free == nullptr &&
-                        page->local_free == nullptr &&
-                        tf == nullptr &&
-                        !has_delayed
-                    ) {
-                        for (uint16_t i = 0; i < cap; i++) {
-                            inspect_block(start + static_cast<size_t>(i) * bsize, obj_offset);
-                        }
-                        continue;
-                    }
-
-                    const size_t nwords = (static_cast<size_t>(cap) + 63) / 64;
-                    free_bits.assign(nwords, 0);
-                    if ((cap & 63) != 0) {
-                        free_bits[nwords - 1] = ~uint64_t{0} << (cap & 63);
-                    }
-                    int64_t steps = 0;
-                    int64_t mfree = 0;
-                    mark_freelist_chain(page, page->free, start, bsize, cap, free_bits, steps, mfree);
-                    mark_freelist_chain(page, page->local_free, start, bsize, cap, free_bits, steps, mfree);
-                    mark_freelist_chain(page, tf, start, bsize, cap, free_bits, steps, mfree);
-                    if (has_delayed) {
-                        for (mi_block_t *db : dl_it->second) {
-                            const uint8_t *bp = reinterpret_cast<const uint8_t *>(db);
-                            if (bp >= start) {
-                                size_t idx = static_cast<size_t>(bp - start) / bsize;
-                                if (idx < cap) {
-                                    free_bits[idx >> 6] |= (uint64_t{1} << (idx & 63));
-                                }
-                            }
-                        }
-                    }
-
-                    for (size_t w = 0; w < nwords; w++) {
-                        uint64_t live_mask = ~free_bits[w];
-                        while (live_mask != 0) {
-                            unsigned bit = static_cast<unsigned>(__builtin_ctzll(live_mask));
-                            live_mask &= (live_mask - 1);
-                            size_t idx = (w << 6) + bit;
-                            inspect_block(start + idx * bsize, obj_offset);
-                        }
-                    }
+                    const std::vector<mi_block_t *> *delayed =
+                        (dl_it != delayed_by_page.end()) ? &dl_it->second : nullptr;
+                    sweep_page_unmarked_stw(page, obj_offset, delayed, free_bits, inspect_block);
                 }
             }
         }
     }
     PyMutex_Unlock(&interp->runtime->interpreters.mutex);
+
+    // Walk OS-allocated abandoned segments directly inside STW #2 (public fields on `mi_subproc_t`, zero hidden
+    // symbols, zero cross-STW `Py_INCREF`). Abandoned pages have `MI_NEVER_DELAYED_FREE`, so no delayed-free list.
+    if (sweep_abandoned_os_list && interp->mimalloc.subproc != nullptr) {
+        mi_subproc_t *subproc = interp->mimalloc.subproc;
+        for (mi_segment_t *seg = subproc->abandoned_os_list; seg != nullptr; seg = seg->abandoned_os_next) {
+            if (seg->slice_entries == 0) {
+                continue;
+            }
+            mi_slice_t *slice = &seg->slices[0];
+            const mi_slice_t *end = &seg->slices[seg->slice_entries];
+            if (slice->slice_count == 0) {
+                continue;
+            }
+            slice += slice->slice_count;  // skip segment-info slices (matches `mi_slices_start_iterate`)
+            while (slice < end) {
+                if (slice->block_size > 0) {
+                    mi_page_t *page = mi_slice_to_page(slice);
+                    if (
+                        page->heap_tag == _Py_MIMALLOC_HEAP_GC ||
+                        page->heap_tag == _Py_MIMALLOC_HEAP_GC_PRE
+                    ) {
+                        const size_t obj_offset =
+                            (page->heap_tag == _Py_MIMALLOC_HEAP_GC_PRE) ? (2 * sizeof(PyObject *)) : 0;
+                        sweep_page_unmarked_stw(page, obj_offset, nullptr, free_bits, inspect_block);
+                    }
+                }
+                if (slice->slice_count == 0) {
+                    break;
+                }
+                slice += slice->slice_count;
+            }
+        }
+    }
 }
+
+
+static bool
+run_stock_gc_collect_fallback(int64_t &collected_out, int64_t &elapsed_ns_out)
+{
+    int64_t t0 = now_ns();
+    PyObject *gc_mod = PyImport_ImportModule("gc");
+    if (gc_mod == nullptr) {
+        return false;
+    }
+    PyObject *res = PyObject_CallMethod(gc_mod, "collect", "i", 2);
+    Py_DECREF(gc_mod);
+    if (res == nullptr) {
+        return false;
+    }
+    long long n = PyLong_AsLongLong(res);
+    Py_DECREF(res);
+    if (n == -1 && PyErr_Occurred()) {
+        return false;
+    }
+    collected_out = static_cast<int64_t>(n);
+    elapsed_ns_out = now_ns() - t0;
+    return true;
+}
+
+
+enum AbandonedMode : int {
+    ABANDONED_FALLBACK = 0,
+    ABANDONED_ACTIVE_ONLY = 1,
+    ABANDONED_FORCE_FALLBACK = 2,
+};
 
 
 static std::atomic<bool> g_collect_in_progress{false};
@@ -4257,7 +4288,7 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     if (nargs > 4) {
         PyErr_SetString(
             PyExc_TypeError,
-            "gc_collect(sample_user_type=None, deque_type=None, batch_qsbr=64, force_visit_objects=False)"
+            "gc_collect(sample_user_type=None, deque_type=None, batch_qsbr=64, abandoned_mode=0)"
         );
         return nullptr;
     }
@@ -4274,13 +4305,16 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
             batch_qsbr = 1;
         }
     }
-    bool force_visit_objects = false;
+    long abandoned_mode = ABANDONED_FALLBACK;
     if (nargs >= 4) {
-        int b = PyObject_IsTrue(args[3]);
-        if (b < 0) {
+        abandoned_mode = PyLong_AsLong(args[3]);
+        if (abandoned_mode == -1 && PyErr_Occurred()) {
             return nullptr;
         }
-        force_visit_objects = (b != 0);
+        if (abandoned_mode < ABANDONED_FALLBACK || abandoned_mode > ABANDONED_FORCE_FALLBACK) {
+            PyErr_SetString(PyExc_ValueError, "abandoned_mode must be 0 (fallback), 1 (active_only), or 2 (force_fallback)");
+            return nullptr;
+        }
     }
 
     CollectGuard guard;
@@ -4311,7 +4345,6 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         return out;
     }
 
-    KnownTypes kt = init_known_types(sample_user_type, deque_type);
     PyInterpreterState *interp = PyInterpreterState_Get();
 
     int64_t collected = 0;
@@ -4320,6 +4353,7 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     int64_t resurrected = 0;
     int64_t wr_callbacks_run = 0;
     int64_t used_abandoned_path = 0;
+    int64_t used_stock_fallback = 0;
 
     int64_t stw2_enter_ns = 0;
     int64_t stw2_sweep_ns = 0;
@@ -4336,51 +4370,101 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
     int64_t sweep_frozen = 0;
     int64_t sweep_residue = 0;
     int64_t abandoned_segments = 0;
+    int64_t abandoned_os_list_segments = 0;
+    int64_t abandoned_arena_skipped = 0;
     int64_t deferred_stripped = 0;
     int64_t brc_queued_skipped = 0;
 
-    try {
-        // Phase 1: STW #1 root snapshot + concurrent LIFO DFS mark.
-        ConcurrentMarker marker(interp, kt);
-        marker.snapshot_roots_stw();
-        marker.drain_concurrent(batch_qsbr);
-
-        // Phase 2: Short STW #2 heap sweep + flat-table trial-deletion verification.
+    auto read_abandoned_counts = [&]() {
         if (interp->mimalloc.subproc != nullptr) {
             abandoned_segments = static_cast<int64_t>(
                 mi_atomic_load_relaxed(&interp->mimalloc.subproc->abandoned_count)
             );
+            abandoned_os_list_segments = static_cast<int64_t>(
+                mi_atomic_load_relaxed(&interp->mimalloc.subproc->abandoned_os_list_count)
+            );
         }
+        else {
+            abandoned_segments = 0;
+            abandoned_os_list_segments = 0;
+        }
+    };
 
-        VerifyOutcome vo;
-        std::vector<PyObject *> residue;
-        residue.reserve(16384);
+    try {
+        read_abandoned_counts();
+        bool early_fallback =
+            (abandoned_mode == ABANDONED_FORCE_FALLBACK) ||
+            (abandoned_mode == ABANDONED_FALLBACK && abandoned_segments > abandoned_os_list_segments);
 
-        bool use_abandoned = (force_visit_objects || abandoned_segments > 0);
-        if (!use_abandoned) {
+        ConcurrentMarkStats mst{};
+        int64_t bitmap_bytes = 0;
+
+        if (early_fallback) {
+            // Arena-backed abandoned segments cannot be walked inside our single STW #2 without hidden CPython
+            // symbols, and pinning live unmarked objects across `PyUnstable_GC_VisitObjects`'s STW release violates
+            // CPython 3.15t's unique-owner unlocked-resize invariant (`ensure_shared_on_resize`). Delegate cleanly to
+            // stock `gc.collect(2)` without paying for Phase 1 concurrent marking.
+            used_abandoned_path = 1;
+            used_stock_fallback = 1;
+            if (!run_stock_gc_collect_fallback(collected, stw2_sweep_ns)) {
+                return nullptr;
+            }
+        }
+        else {
+            KnownTypes kt = init_known_types(sample_user_type, deque_type);
+
+            // Phase 1: STW #1 root snapshot + concurrent LIFO DFS mark.
+            ConcurrentMarker marker(interp, kt);
+            marker.snapshot_roots_stw();
+            marker.drain_concurrent(batch_qsbr);
+            mst = marker.st;
+            bitmap_bytes = static_cast<int64_t>(marker.bitmap.bytes_used());
+
+            // Phase 2: Single STW #2 heap sweep + flat-table trial-deletion verification (zero cross-STW Py_INCREF).
+            VerifyOutcome vo;
+            std::vector<PyObject *> residue;
+            residue.reserve(16384);
+            bool late_fallback = false;
+
             int64_t t0 = now_ns();
             _PyEval_StopTheWorld(interp);
             int64_t t1 = now_ns();
             stw2_enter_ns = t1 - t0;
 
-            // Re-check `abandoned_count` inside STW in case a thread exited right before STW #2.
-            if (interp->mimalloc.subproc != nullptr) {
-                abandoned_segments = static_cast<int64_t>(
-                    mi_atomic_load_relaxed(&interp->mimalloc.subproc->abandoned_count)
-                );
-            }
-            if (abandoned_segments > 0) {
+            // Re-check abandoned counts inside STW #2 in case a thread exited during Phase 1 concurrent mark.
+            read_abandoned_counts();
+            int64_t arena_abandoned =
+                (abandoned_segments > abandoned_os_list_segments)
+                    ? (abandoned_segments - abandoned_os_list_segments)
+                    : 0;
+
+            if (abandoned_mode == ABANDONED_FALLBACK && arena_abandoned > 0) {
                 int64_t tx = now_ns();
                 _PyEval_StartTheWorld(interp);
-                stw2_exit_ns += (now_ns() - tx);
-                use_abandoned = true;
+                stw2_exit_ns = now_ns() - tx;
+                late_fallback = true;
             }
             else {
                 if (marker.st.stack_priv_roots_skipped > 0) {
                     finish_stack_priv_roots_stw(interp, marker.bitmap, kt);
                 }
+                bool walk_os_list = (abandoned_os_list_segments > 0);
+                if (walk_os_list) {
+                    used_abandoned_path = 1;
+                }
+                if (arena_abandoned > 0) {
+                    // `ABANDONED_ACTIVE_ONLY`: conservatively skip arena-backed abandoned segments. Any active-heap
+                    // object referenced from an unvisited abandoned segment keeps `gc_refs >= 1` and is spared.
+                    abandoned_arena_skipped = arena_abandoned;
+                }
                 sweep_unmarked_active_heaps_stw(
-                    interp, marker.bitmap, residue, sweep_tracked, sweep_marked, sweep_frozen
+                    interp,
+                    marker.bitmap,
+                    residue,
+                    sweep_tracked,
+                    sweep_marked,
+                    sweep_frozen,
+                    walk_os_list
                 );
                 sweep_residue = static_cast<int64_t>(residue.size());
                 int64_t t2 = now_ns();
@@ -4395,111 +4479,86 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
                 _PyEval_StartTheWorld(interp);
                 stw2_exit_ns = now_ns() - t3;
             }
-        }
 
-        if (use_abandoned) {
-            used_abandoned_path = 1;
-            AbandonedSweepCtx ctx{&marker.bitmap, MarkBitmap::kEmptyKey, nullptr, &residue};
-            int64_t ts0 = now_ns();
-            PyUnstable_GC_VisitObjects(abandoned_sweep_visit_cb, &ctx);
-            stw2_sweep_ns = now_ns() - ts0;
-            if (ctx.oom) {
-                for (PyObject *op : residue) {
+            if (late_fallback) {
+                used_abandoned_path = 1;
+                used_stock_fallback = 1;
+                int64_t stock_ns = 0;
+                if (!run_stock_gc_collect_fallback(collected, stock_ns)) {
+                    return nullptr;
+                }
+                stw2_sweep_ns += stock_ns;
+            }
+            else {
+                uncollectable += vo.uncollectable;
+                deferred_stripped += vo.deferred_stripped;
+                brc_queued_skipped += vo.brc_queued_skipped;
+
+                // Phase 3: Outside STW — fire weakref callbacks and reclaim `delete_now`.
+                int64_t tr0 = now_ns();
+                for (PyObject *op : vo.live_unpins) {
                     Py_DECREF(op);
                 }
-                return PyErr_NoMemory();
-            }
+                vo.live_unpins.clear();
 
-            sweep_tracked = ctx.tracked;
-            sweep_marked = ctx.marked;
-            sweep_frozen = ctx.frozen;
-            sweep_residue = static_cast<int64_t>(residue.size());
-            brc_queued_skipped += ctx.brc_skipped;
+                wr_callbacks_run += static_cast<int64_t>(vo.wr_cbs.size());
+                run_weakref_callbacks_concurrent(vo.wr_cbs);
 
-            if (!residue.empty()) {
-                int64_t t0 = now_ns();
-                _PyEval_StopTheWorld(interp);
-                int64_t t1 = now_ns();
-                stw2_enter_ns += (t1 - t0);
+                collected += static_cast<int64_t>(vo.delete_now.size());
+                delete_garbage_concurrent(vo.delete_now);
+                reclaim_ns = now_ns() - tr0;
 
-                vo = verify_candidates_stw(
-                    interp, residue, /*pin_offset=*/1, /*allow_finalize=*/true, /*from_finalized=*/false
-                );
-                int64_t t2 = now_ns();
-                stw2_verify_ns = t2 - t1;
-
-                _PyEval_StartTheWorld(interp);
-                stw2_exit_ns += (now_ns() - t2);
-            }
-        }
-
-        uncollectable += vo.uncollectable;
-        deferred_stripped += vo.deferred_stripped;
-        brc_queued_skipped += vo.brc_queued_skipped;
-
-        // Phase 3: Outside STW — release live candidate pins, fire weakref callbacks, reclaim `delete_now`.
-        int64_t tr0 = now_ns();
-        for (PyObject *op : vo.live_unpins) {
-            Py_DECREF(op);
-        }
-        vo.live_unpins.clear();
-
-        wr_callbacks_run += static_cast<int64_t>(vo.wr_cbs.size());
-        run_weakref_callbacks_concurrent(vo.wr_cbs);
-
-        collected += static_cast<int64_t>(vo.delete_now.size());
-        delete_garbage_concurrent(vo.delete_now);
-        reclaim_ns = now_ns() - tr0;
-
-        // Phase 4 (Option a): If any unreachable objects had un-invoked `tp_finalize`, run them outside STW, then run
-        // a tiny STW #3 re-verify over ONLY `finalized_set` (zero heap scan) to reclaim non-resurrected objects in one
-        // call.
-        if (!vo.finalized_set.empty()) {
-            int64_t tf0 = now_ns();
-            for (PyObject *op : vo.to_finalize) {
-                destructor fin = Py_TYPE(op)->tp_finalize;
-                if (fin != nullptr) {
-                    fin(op);
-                    if (PyErr_Occurred()) {
-                        PyErr_WriteUnraisable(op);
+                // Phase 4 (Option a): If any unreachable objects had un-invoked `tp_finalize`, run them outside STW,
+                // then run a tiny STW #3 re-verify over ONLY `finalized_set` (zero heap scan) to reclaim
+                // non-resurrected objects in one call.
+                if (!vo.finalized_set.empty()) {
+                    int64_t tf0 = now_ns();
+                    for (PyObject *op : vo.to_finalize) {
+                        destructor fin = Py_TYPE(op)->tp_finalize;
+                        if (fin != nullptr) {
+                            fin(op);
+                            if (PyErr_Occurred()) {
+                                PyErr_WriteUnraisable(op);
+                            }
+                            finalizers_run++;
+                        }
                     }
-                    finalizers_run++;
+                    vo.to_finalize.clear();
+                    finalize_ns = now_ns() - tf0;
+
+                    int64_t t3_0 = now_ns();
+                    _PyEval_StopTheWorld(interp);
+                    int64_t t3_1 = now_ns();
+                    stw3_enter_ns = t3_1 - t3_0;
+
+                    VerifyOutcome vo3 = verify_candidates_stw(
+                        interp, vo.finalized_set, /*pin_offset=*/1, /*allow_finalize=*/false, /*from_finalized=*/true
+                    );
+                    int64_t t3_2 = now_ns();
+                    stw3_verify_ns = t3_2 - t3_1;
+
+                    _PyEval_StartTheWorld(interp);
+                    stw3_exit_ns = now_ns() - t3_2;
+
+                    resurrected += vo3.resurrected;
+                    uncollectable += vo3.uncollectable;
+                    deferred_stripped += vo3.deferred_stripped;
+                    brc_queued_skipped += vo3.brc_queued_skipped;
+
+                    int64_t tr3_0 = now_ns();
+                    wr_callbacks_run += static_cast<int64_t>(vo3.wr_cbs.size());
+                    run_weakref_callbacks_concurrent(vo3.wr_cbs);
+
+                    for (PyObject *op : vo3.live_unpins) {
+                        Py_DECREF(op);
+                    }
+                    vo3.live_unpins.clear();
+
+                    collected += static_cast<int64_t>(vo3.delete_now.size());
+                    delete_garbage_concurrent(vo3.delete_now);
+                    reclaim_ns += (now_ns() - tr3_0);
                 }
             }
-            vo.to_finalize.clear();
-            finalize_ns = now_ns() - tf0;
-
-            int64_t t3_0 = now_ns();
-            _PyEval_StopTheWorld(interp);
-            int64_t t3_1 = now_ns();
-            stw3_enter_ns = t3_1 - t3_0;
-
-            VerifyOutcome vo3 = verify_candidates_stw(
-                interp, vo.finalized_set, /*pin_offset=*/1, /*allow_finalize=*/false, /*from_finalized=*/true
-            );
-            int64_t t3_2 = now_ns();
-            stw3_verify_ns = t3_2 - t3_1;
-
-            _PyEval_StartTheWorld(interp);
-            stw3_exit_ns = now_ns() - t3_2;
-
-            resurrected += vo3.resurrected;
-            uncollectable += vo3.uncollectable;
-            deferred_stripped += vo3.deferred_stripped;
-            brc_queued_skipped += vo3.brc_queued_skipped;
-
-            int64_t tr3_0 = now_ns();
-            wr_callbacks_run += static_cast<int64_t>(vo3.wr_cbs.size());
-            run_weakref_callbacks_concurrent(vo3.wr_cbs);
-
-            for (PyObject *op : vo3.live_unpins) {
-                Py_DECREF(op);
-            }
-            vo3.live_unpins.clear();
-
-            collected += static_cast<int64_t>(vo3.delete_now.size());
-            delete_garbage_concurrent(vo3.delete_now);
-            reclaim_ns += (now_ns() - tr3_0);
         }
 
         // Report quiescence after reclamation work.
@@ -4518,7 +4577,6 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
             return nullptr;
         }
 
-        const ConcurrentMarkStats &mst = marker.st;
         bool ok = true;
         ok = ok && dict_set_i64(out, "collected", collected) == 0;
         ok = ok && dict_set_i64(out, "uncollectable", uncollectable) == 0;
@@ -4549,9 +4607,12 @@ py_gc_collect(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         ok = ok && dict_set_i64(stats, "sweep_frozen", sweep_frozen) == 0;
         ok = ok && dict_set_i64(stats, "sweep_residue", sweep_residue) == 0;
         ok = ok && dict_set_i64(stats, "abandoned_segments", abandoned_segments) == 0;
+        ok = ok && dict_set_i64(stats, "abandoned_os_list_segments", abandoned_os_list_segments) == 0;
+        ok = ok && dict_set_i64(stats, "abandoned_arena_skipped", abandoned_arena_skipped) == 0;
+        ok = ok && dict_set_i64(stats, "used_stock_fallback", used_stock_fallback) == 0;
         ok = ok && dict_set_i64(stats, "deferred_stripped", deferred_stripped) == 0;
         ok = ok && dict_set_i64(stats, "brc_queued_skipped", brc_queued_skipped) == 0;
-        ok = ok && dict_set_i64(stats, "bitmap_bytes", static_cast<int64_t>(marker.bitmap.bytes_used())) == 0;
+        ok = ok && dict_set_i64(stats, "bitmap_bytes", bitmap_bytes) == 0;
         ok = ok && dict_set_i64(stats, "qsbr_reports", mst.qsbr_reports) == 0;
         ok = ok && dict_set_i64(stats, "stw_yields", mst.stw_yields) == 0;
 

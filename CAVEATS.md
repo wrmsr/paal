@@ -217,8 +217,13 @@ What is said above of the optimizing tier's values outside the frame holds for i
 ## With no eval-frame hook (`install(engine='hir', hookless=True)`, paal.hookless)
 
 - **Stop-the-world pauses.** Unlike everything above (docs/63), this mode makes them: a function's `vectorcall`
-  is changed inside one, as CPython's own `PyFunction_SetVectorcall` changes it. They are batched - at most one
-  every 50 ms, and none when no function is waiting - on the compile thread.
+  is changed inside one, as CPython's own `PyFunction_SetVectorcall` changes it. During compile bursts they are
+  batched to at most one every 50 ms on the compile thread, and flushed eagerly when the compile queue drains (or on
+  `wait_jit_idle()`).
+- **Ephemeral closure factories and brief batch references.** Waiting functions are held weakly in `swap_pending`,
+  and once a single code object has queued 64 distinct function instances it stops queueing further ones (so one-shot
+  closure factories do not keep triggering stop-the-world swaps). While a `swap_vectorcalls()` batch is actively
+  running, the functions in that batch are briefly held strongly in a local list until the stop-the-world completes.
 - **Functions keep the entry.** After `shutdown()` a function that was given paal's entry still has it; it then
   runs the function in the interpreter. Its version stays cleared, so the interpreter no longer specializes calls
   of it (`dis.dis(..., adaptive=True)` shows the generic `CALL`).

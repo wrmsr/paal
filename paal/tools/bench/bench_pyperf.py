@@ -705,7 +705,7 @@ def _settle_task(
             rem = deadline - time.monotonic()
             if rem <= 0:
                 break
-            before = runtime._RUNTIME.compiles  # noqa: SLF001
+            before = (runtime._RUNTIME.compiles, runtime._RUNTIME.swaps[1])  # noqa: SLF001
             n_loops = batch
             if i == 1 and one_s < 0.05 and n_loops < 10:
                 n_loops = 10
@@ -718,7 +718,7 @@ def _settle_task(
                 _rt.set_thread_disabled(True)
             total_loops += n_loops
             testing.wait_jit_idle(timeout=max(1.0, deadline - time.monotonic()))
-            after = runtime._RUNTIME.compiles  # noqa: SLF001
+            after = (runtime._RUNTIME.compiles, runtime._RUNTIME.swaps[1])  # noqa: SLF001
             if after == before and runtime.is_runtime_idle():
                 calm_passes += 1
                 if calm_passes >= 2 and total_loops >= min_loops:

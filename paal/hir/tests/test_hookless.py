@@ -263,3 +263,19 @@ def test_the_switch_is_made_at_install() -> None:
         with pytest.raises(RuntimeError, match='shut it down'):
             install(threshold=2, engine='hir', hookless=True)
     shutdown()
+
+
+def test_hookless_eager_swap_on_attach_and_wait_jit_idle() -> None:
+    def triple(x: int) -> int:
+        return x * 3 + 1
+
+    with hir_session(hookless=True):
+        # Just `threshold` calls (2) in ceval trigger Tier-1 compile and stash `triple`'s weakref on `CodeState`;
+        # once Tier-1 attaches and the compile queue drains / `wait_jit_idle()` runs, `triple` gets its vectorcall
+        # entry immediately without requiring an extra ceval call or waiting out a 50 ms batch window.
+        assert operator.call(triple, 4) == 13
+        assert operator.call(triple, 5) == 16
+        assert wait_jit_idle()
+        assert _rt.pending_swaps() == 0
+        assert _rt.has_vectorcall_entry(triple)
+        assert triple(10) == 31

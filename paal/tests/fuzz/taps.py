@@ -330,12 +330,15 @@ class EngineTap:
         except Exception:  # noqa: BLE001, S110
             pass
 
-    def trigger_concurrent_gc(self, *, force_visit_objects: bool = False) -> str | None:
+    def trigger_concurrent_gc(self, *, active_only: bool = False, force_fallback: bool = False) -> str | None:
         if not self._mode.concurrent_gc:
             return None
         try:
             gc_mod = importlib.import_module('paal.gc')
-            res = gc_mod.collect(force_visit_objects=force_visit_objects)
+            res = gc_mod.collect(
+                abandoned='active_only' if active_only else 'fallback',
+                force_fallback=force_fallback,
+            )
             if not res.reentrant_skipped and res.collected < 0:
                 return f'invalid paal.gc.collect() result: {res}'
             return None

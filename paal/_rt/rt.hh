@@ -92,6 +92,7 @@ struct CodeState {
     int tier_up_queued;
     int run_under_monitoring;
     uint32_t hookless_queued;
+    PyObject *hookless_func_wref;         // weakref to func captured at COUNTING->QUEUED in hookless mode (rt_lock)
     UnboxedTarget *owned_unboxed_target;  // owned allocation for current compile (reclaimed on retire/free)
     CodeState *live_prev;                 // intrusive live active-code list (Stage 3 budget & eviction)
     CodeState *live_next;
