@@ -10,10 +10,10 @@ import os
 import sys
 import typing as ta
 
-from . import api
-from .config import CONFIG_ENV_VAR
-from .config import Config
-lazy from .utils import marshal as msh
+from .. import api
+from ..config import CONFIG_ENV_VAR
+from ..config import Config
+lazy from ..utils import marshal as msh
 
 
 ##
@@ -24,6 +24,9 @@ _ROOT_PKG = __name__.partition('.')[0]
 _SKIP_MODULES = frozenset({
     _ROOT_PKG,
     f'{_ROOT_PKG}.__main__',
+    f'{_ROOT_PKG}.autoload',
+    f'{_ROOT_PKG}.autoload.__main__',
+    f'{_ROOT_PKG}.autoload.cli',
     f'{_ROOT_PKG}.cli',
     f'{_ROOT_PKG}.hir.vault',
     f'{_ROOT_PKG}.hir.vault.__main__',

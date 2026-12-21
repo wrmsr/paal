@@ -1,5 +1,6 @@
 include paal/_rt/*.cc
 include paal/_rt/*.hh
+include paal/autoload/autoload.start
 include paal/viz/viz.html
 include paal/viz/viz.css
 include paal/viz/viz.mjs

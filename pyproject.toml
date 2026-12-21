@@ -76,7 +76,7 @@ namespaces = false
     '_rt/*.cc',
     '_rt/*.hh',
 
-    'autoload.start',
+    'autoload/autoload.start',
 
     '.manifests.json',
 

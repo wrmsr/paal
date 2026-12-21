@@ -6,10 +6,12 @@ import sys
 
 import pytest
 
-from .. import autoload
-from ..config import CONFIG_ENV_VAR
-from ..config import Config
-from ..config import VaultConfig
+from ... import autoload
+from ...config import CONFIG_ENV_VAR
+from ...config import Config
+from ...config import VaultConfig
+from .. import _autoload
+from .. import cli
 
 
 ##
@@ -22,14 +24,14 @@ def _make_autoload_env(
 ) -> dict[str, str]:
     start_dir = tmp_path / 'autoload_site'
     start_dir.mkdir(exist_ok=True)
-    (start_dir / 'paal_autoload.start').write_text('paal.autoload:do_autoload\n', encoding='utf-8')
+    (start_dir / cli.START_DST_FILE_NAME).write_bytes(cli.read_start_bytes())
     (start_dir / 'sitecustomize.py').write_text(
         'import os, site\n'
         'site.addsitedir(os.path.dirname(__file__))\n',
         encoding='utf-8',
     )
     env = os.environ.copy()
-    repo_root = str(pathlib.Path(__file__).resolve().parents[2])
+    repo_root = str(pathlib.Path(__file__).resolve().parents[3])
     existing_pp = env.get('PYTHONPATH', '')
     env['PYTHONPATH'] = os.pathsep.join(p for p in (str(start_dir), repo_root, existing_pp) if p)
     if paal_config is None:
@@ -87,12 +89,14 @@ def test_read_config_defaults_and_json() -> None:
 
 
 def test_invoked_module_parsing() -> None:
-    invoked = autoload._invoked_module  # noqa: SLF001
+    invoked = _autoload._invoked_module
     assert invoked(['python', '-m', 'paal', 'script.py']) == 'paal'
     assert invoked(['python', '-mpaal', 'script.py']) == 'paal'
     assert invoked(['python', '-um', 'paal', 'script.py']) == 'paal'
     assert invoked(['python', '-u', '-X', 'dev', '-m', 'paal.mir.worker']) == 'paal.mir.worker'
     assert invoked(['python', '-Xdev', '-W', 'ignore', '-m', 'paal.cli']) == 'paal.cli'
+    assert invoked(['python', '-m', 'paal.autoload', 'install']) == 'paal.autoload'
+    assert invoked(['python', '-m', 'paal.autoload.cli', 'uninstall']) == 'paal.autoload.cli'
     assert invoked(['python', '-W', 'ignore', '-c', 'pass', '-m', 'paal']) is None
     assert invoked(['python', 'script.py', '-m', 'paal']) is None
     assert invoked(['python', '--', '-m', 'paal']) is None
@@ -202,3 +206,31 @@ def test_autoload_with_compile_workers_and_cli_override(tmp_path: pathlib.Path) 
     )
     assert res_cli.returncode == 0, res_cli.stderr
     assert json.loads(res_cli.stdout.strip()) == {'installed': True, 'mode': 'vectorcall'}
+
+
+def test_autoload_does_not_import_cli(tmp_path: pathlib.Path) -> None:
+    snippet = (
+        'import json, sys\n'
+        'print(json.dumps({\n'
+        '    "autoload": "paal.autoload" in sys.modules,\n'
+        '    "impl": "paal.autoload._autoload" in sys.modules,\n'
+        '    "cli": "paal.autoload.cli" in sys.modules,\n'
+        '    "argparse": "argparse" in sys.modules,\n'
+        '}))\n'
+    )
+    for paal_config in (None, 'false'):
+        res = subprocess.run(
+            [sys.executable, '-c', snippet],
+            env=_make_autoload_env(tmp_path, paal_config=paal_config),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        assert res.returncode == 0, res.stderr
+        assert json.loads(res.stdout.strip()) == {
+            'autoload': True,
+            'impl': True,
+            'cli': False,
+            'argparse': False,
+        }
