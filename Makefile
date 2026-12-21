@@ -17,7 +17,7 @@ fgc: fix gen check
 
 ### Bootstrap
 
-BOOTSTRAP_PYTHON ?= $$( \
+BOOTSTRAP_PYTHON?=$$( \
 	p="$$HOME/.pyenv/versions/${PYTHON_VERSION}t/bin/python" ; \
 	\
 	if [ -f "$$p" ] && [ -x "$$p" ] ; then \
