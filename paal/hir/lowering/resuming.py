@@ -42,6 +42,7 @@ from ..ir.values import Value
 from .entries import FOR_ITER_STUB
 from .loops import Step
 from .loops import for_iter
+from .releases import release_val_type
 
 
 if ta.TYPE_CHECKING:
@@ -1111,7 +1112,7 @@ class CalleeResumer:
         if leave or lo.sides == lo.force_side:
             b.jmp(slow)
         elif op.quiet:
-            lo.emit_close_if_nofin(ref, slow, cont, val_type=op.args[0].type)
+            lo.emit_close_if_nofin(ref, slow, cont, val_type=release_val_type(op.args[0]))
         else:
             b.jnz(b.sr_close_fast(ref), slow, cont)
 

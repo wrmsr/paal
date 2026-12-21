@@ -183,6 +183,7 @@ def test_layer1_traverses_all_safe_types() -> None:
             mod_pure,
         )
         res_pure = probe.concurrent_mark(root=pure_root, verify_stw=False)
+        assert res_pure.stats['skipped_set'] >= 1
         assert res_pure.stats['skipped_foreign'] == 0
         assert res_pure.stats['skipped_frame_gen'] == 0
         assert res_pure.stats['visited'] == res_pure.bitmap['bits_set']

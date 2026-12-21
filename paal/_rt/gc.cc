@@ -2484,6 +2484,7 @@ struct ConcurrentMarkStats {
     int64_t locks_taken = 0;
     int64_t type_locks_taken = 0;
     int64_t lockfree_nodes = 0;
+    int64_t skipped_set = 0;
     int64_t skipped_foreign = 0;
     int64_t skipped_frame_gen = 0;
     int64_t qsbr_reports = 0;
@@ -2877,10 +2878,13 @@ struct ConcurrentMarker {
             return;
         }
         if (tp == &PySet_Type) {
-            st.locks_taken++;
-            Py_BEGIN_CRITICAL_SECTION(parent);
-            walk_set_contents(parent);
-            Py_END_CRITICAL_SECTION();
+            // CPython 3.15t PEP 649 (`__conditional_annotations__`, `Python/codegen.c:5734`) stores an exact `set`
+            // into a published module/class dict and mutates it via unlocked `SET_ADD` -> `_PySet_AddTakeRef` ->
+            // `set_add_entry_takeref` (including `set_table_resize`, which transiently sets `so->table = NULL` and
+            // frees `oldtable` without QSBR when `!SET_IS_SHARED(so)`). Per `gh-154902`, user code can also rebind
+            // `__conditional_annotations__` to any exact `set`. Defer exact `set` contents to STW #2 (`frozenset` is
+            // immutable and `set` subclasses are rejected by `SET_ADD`'s `PySet_CheckExact` guard).
+            st.skipped_set++;
             return;
         }
         if (tp == &PyCell_Type) {
@@ -3278,6 +3282,7 @@ py_gc_concurrent_mark(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
         ok = ok && dict_set_i64(stats, "locks_taken", st.locks_taken) == 0;
         ok = ok && dict_set_i64(stats, "type_locks_taken", st.type_locks_taken) == 0;
         ok = ok && dict_set_i64(stats, "lockfree_nodes", st.lockfree_nodes) == 0;
+        ok = ok && dict_set_i64(stats, "skipped_set", st.skipped_set) == 0;
         ok = ok && dict_set_i64(stats, "skipped_foreign", st.skipped_foreign) == 0;
         ok = ok && dict_set_i64(stats, "skipped_frame_gen", st.skipped_frame_gen) == 0;
         ok = ok && dict_set_i64(stats, "qsbr_reports", st.qsbr_reports) == 0;

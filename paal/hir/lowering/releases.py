@@ -9,9 +9,13 @@ from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ..ir.ops import Release
+from ..ir.ops import StoreField
+from ..ir.ops import StoreListInt
+from ..ir.ops import SwapLocal
 from ..ir.optraits import VIRTUAL_VALUE_OPS
 from ..ir.reps import Rep
 from ..ir.states import FrameState
+from ..ir.values import Value
 
 
 if ta.TYPE_CHECKING:
@@ -24,6 +28,23 @@ if ta.TYPE_CHECKING:
 
 _OBJ = object_layout()
 _LL = _rt.get_ll_layout()
+
+
+def release_val_type(val: Value) -> type | None:
+    """
+    Infer the likely type of a released reference for inline freelist selection (still type-checked at runtime):
+    a `StoreListInt`, `SwapLocal`, or `StoreField` writing a `float` usually evicts a `float`.
+    """
+
+    if val.type is not None:
+        return val.type
+    if isinstance(val, StoreListInt) and len(val.args) >= 3 and val.args[2].type is float:
+        return float
+    if isinstance(val, SwapLocal) and val.args and val.args[0].type is float:
+        return float
+    if isinstance(val, StoreField) and len(val.args) >= 2 and val.args[1].type is float:
+        return float
+    return None
 
 
 def emit_close_if_nofin(
@@ -133,7 +154,7 @@ def _release_quiet(
     if leave or lo.sides == lo.force_side:
         b.jmp(slow)
     else:
-        emit_close_if_nofin(lo.ctx, ref, slow, cont, val_type=op.args[0].type)
+        emit_close_if_nofin(lo.ctx, ref, slow, cont, val_type=release_val_type(op.args[0]))
 
     lo.sides += 1
     b.block(slow, cold=True)
@@ -183,7 +204,7 @@ def _release_slow(
     if leave or lo.sides == lo.force_side:
         b.jmp(slow)
     else:
-        emit_close_if_nofin(lo.ctx, ref, slow, cont, val_type=op.args[0].type)
+        emit_close_if_nofin(lo.ctx, ref, slow, cont, val_type=release_val_type(op.args[0]))
 
     lo.sides += 1
 
@@ -257,7 +278,7 @@ def emit_release(lo: Lowerer, op: Release, *, leave: bool) -> None:
         if leave or lo.sides == lo.force_side:
             b.jmp(slow)
         else:
-            emit_close_if_nofin(lo.ctx, ref, slow, cont, val_type=op.args[0].type)
+            emit_close_if_nofin(lo.ctx, ref, slow, cont, val_type=release_val_type(op.args[0]))
 
         lo.sides += 1
         b.block(slow, cold=True)

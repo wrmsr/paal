@@ -615,3 +615,75 @@ def test_layer2_multithreaded_collection_stress() -> None:
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_layer2_concurrent_pep649_conditional_annotations_set_add() -> None:
+    """
+    Regression test for CPython 3.15t PEP 649 `__conditional_annotations__`: module-level annotated assignments publish
+    an exact `set` into `mod.__dict__` (already reachable from `sys.modules`) and then mutate and resize it via unlocked
+    `SET_ADD` (`_PySet_AddTakeRef`). Concurrent `collect()` must defer exact `set` traversal to STW #2 without racing,
+    crashing on transient `so->table == NULL`, or leaking unreachable cycles that involve exact `set` objects.
+    """
+
+    mod_src = '\n'.join(f'x{i}: int = {i}' for i in range(40)) + '\n'
+    mod_code = compile(mod_src, '<pep649-set-add-test>', 'exec')
+    mod_names = ['_paal_gc_test_pep649_a', '_paal_gc_test_pep649_b']
+
+    stop = threading.Event()
+    errors: list[BaseException] = []
+    live_nodes = [_Node(i) for i in range(64)]
+    live_set = set(live_nodes)
+
+    def mutator(slot: int) -> None:
+        mname = mod_names[slot]
+        try:
+            while not stop.is_set():
+                mod = type(sys)(mname)
+                sys.modules[mname] = mod
+                exec(mod_code, mod.__dict__)  # noqa: S102
+                # Also create an unreachable cycle involving an exact `set` to verify STW #2 collects it cleanly.
+                dead_a = _Node(slot)
+                dead_b = _Node(slot + 1)
+                dead_s: set[ta.Any] = {dead_a, dead_b}
+                dead_a.other = dead_s
+                dead_b.other = dead_a
+                del dead_a, dead_b, dead_s
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    gc.collect()
+    gc.disable()
+    try:
+        threads = [threading.Thread(target=mutator, args=(i,)) for i in range(len(mod_names))]
+        for t in threads:
+            t.start()
+        try:
+            for _ in range(25):
+                res = probe.collect()
+                assert res.collected >= 0
+                time.sleep(0.002)
+        finally:
+            stop.set()
+            for t in threads:
+                t.join(timeout=10.0)
+                assert not t.is_alive()
+            for mname in mod_names:
+                sys.modules.pop(mname, None)
+
+        assert not errors, errors
+        # Finalize collection after mutators stop and verify live set members survive while dead set-cycles are freed.
+        wr_dead: list[weakref.ref[ta.Any]] = []
+        for i in range(20):
+            da = _Node(i)
+            db = _Node(i + 1)
+            ds: set[ta.Any] = {da, db}
+            da.other = ds
+            db.other = da
+            wr_dead.append(weakref.ref(da))
+            del da, db, ds
+        probe.collect()
+        assert all(wr() is None for wr in wr_dead)
+        assert len(live_set) == len(live_nodes)
+        assert all(n in live_set for n in live_nodes)
+    finally:
+        gc.enable()

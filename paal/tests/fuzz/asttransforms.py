@@ -526,9 +526,11 @@ def _tx_rare_monitoring_pulse(tree: ast.Module, fn: ast.FunctionDef, rng: random
     """Pulse `sys.monitoring` tool 3 on a rare step (safely freed in `finally`) to trigger monitoring deopts."""
 
     _ensure_import(tree, 'sys')
+    _ensure_import(tree, 'threading')
     tag = _unique_tag(rng)
     helper_src = f"""
 _AT_MON_CTR_{tag} = 0
+_AT_MON_LOCK_{tag} = threading.Lock()
 
 def _at_mon_inner_{tag}(x):
     return x + 1
@@ -536,16 +538,17 @@ def _at_mon_inner_{tag}(x):
 def _at_mon_pulse_{tag}(x):
     global _AT_MON_CTR_{tag}
     _AT_MON_CTR_{tag} += 1
-    if (_AT_MON_CTR_{tag} % 13) == 12:
+    if (_AT_MON_CTR_{tag} % 13) == 12 and _AT_MON_LOCK_{tag}.acquire(blocking=False):
         mon = sys.monitoring
         tid = 3
         owned = False
         try:
-            mon.use_tool_id(tid, 'paal-fuzz-ast-mon')
-            owned = True
-            mon.set_events(tid, mon.events.PY_START)
-            return _at_mon_inner_{tag}(x)
-        except ValueError:
+            try:
+                mon.use_tool_id(tid, 'paal-fuzz-ast-mon')
+                owned = True
+                mon.set_events(tid, mon.events.PY_START)
+            except ValueError:
+                pass
             return _at_mon_inner_{tag}(x)
         finally:
             if owned:
@@ -554,6 +557,7 @@ def _at_mon_pulse_{tag}(x):
                     mon.free_tool_id(tid)
                 except ValueError:
                     pass
+            _AT_MON_LOCK_{tag}.release()
     return _at_mon_inner_{tag}(x)
 """
     tree.body.extend(_parse_stmts(helper_src))

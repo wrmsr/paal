@@ -190,6 +190,9 @@ def run_adversarial(step):
         src = """
 import gc
 import sys
+import threading
+
+_MON_POLL_LOCK = threading.Lock()
 
 def _work(n):
     s = 0
@@ -200,22 +203,29 @@ def _work(n):
 def mon_gc_step(step):
     mon = sys.monitoring
     tid = 3
-    owned = False
-    try:
-        if step == 1:
-            mon.use_tool_id(tid, 'paal-session-polluter')
-            owned = True
-            mon.set_events(tid, mon.events.PY_START)
-        out = _work(12 + step)
-    except ValueError:
-        out = _work(12 + step)
-    finally:
-        if owned:
+    if step == 1:
+        if _MON_POLL_LOCK.acquire(blocking=False):
+            owned = False
             try:
-                mon.set_events(tid, 0)
-                mon.free_tool_id(tid)
-            except ValueError:
-                pass
+                try:
+                    mon.use_tool_id(tid, 'paal-session-polluter')
+                    owned = True
+                    mon.set_events(tid, mon.events.PY_START)
+                except ValueError:
+                    pass
+                out = _work(12 + step)
+            finally:
+                if owned:
+                    try:
+                        mon.set_events(tid, 0)
+                        mon.free_tool_id(tid)
+                    except ValueError:
+                        pass
+                _MON_POLL_LOCK.release()
+        else:
+            out = _work(12 + step)
+    else:
+        out = _work(12 + step)
     if step == 2:
         gc.collect(0)
     return out

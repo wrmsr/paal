@@ -805,3 +805,70 @@ def test_bytecode_liveness_matches_per_offset_reference() -> None:
             for off in offset_map:
                 ref = local_dead_at_offset(dec, li, off, by_label=by_label, offset_map=offset_map, cache=cache)
                 assert lv.is_dead_at_offset(li, off) == ref, (fn.__name__, li, off)
+
+
+def test_release_float_freelist_hint_for_overwritten_containers_and_finalizers() -> None:
+    """
+    `StoreListInt` / `SwapLocal` / `StoreField` writing `float` values hint `val_type=float` to
+    `emit_close_if_nofin` while remaining 100% sound when overwriting non-float or `__del__` objects.
+    """
+
+    from ..lowering import releases as _releases  # noqa: PLC0415
+
+    finalized: list[int] = []
+
+    class WithDel:
+        def __init__(self, tag: int) -> None:
+            self.tag = tag
+
+        def __del__(self) -> None:
+            finalized.append(self.tag)
+
+    def update_floats(xs: list[ta.Any], dt: float, n: int) -> float:
+        acc = 0.0
+        for i in range(n):
+            v = xs[0]
+            if isinstance(v, float):
+                xs[0] = v + dt * (i + 1)
+                acc += xs[0]
+            else:
+                xs[0] = dt + i
+                acc += dt
+        return acc
+
+    seen_types: list[type | None] = []
+    orig_emit = _releases.emit_close_if_nofin
+
+    def spy_emit(ctx: ta.Any, ref: ta.Any, slow: str, cont: str, *, val_type: type | None = None) -> None:
+        if ctx.code is update_floats.__code__:
+            seen_types.append(val_type)
+        orig_emit(ctx, ref, slow, cont, val_type=val_type)
+
+    _releases.emit_close_if_nofin = spy_emit
+    try:
+        with hir_session():
+            drive(update_floats, [([1.5], 0.25, 8), ([2.0], 0.5, 6)])
+            assert float in seen_types, seen_types
+            xs_f: list[ta.Any] = [1.0]
+            assert update_floats(xs_f, 0.5, 4) == pytest.approx(1.5 + 2.5 + 4.0 + 6.0)
+            assert xs_f[0] == pytest.approx(6.0)
+
+            # Overwriting an int, a str, and an object with a `__del__` finalizer must remain exact.
+            xs_i: list[ta.Any] = [42]
+            assert update_floats(xs_i, 0.5, 2) == pytest.approx(0.5 + 1.5)
+            xs_s: list[ta.Any] = ['hello']
+            assert update_floats(xs_s, 0.25, 2) == pytest.approx(0.25 + 0.75)
+
+            finalized.clear()
+            xs_d: list[ta.Any] = [WithDel(77)]
+            assert update_floats(xs_d, 0.5, 2) == pytest.approx(0.5 + 1.5)
+            gc.collect()
+            assert finalized == [77], finalized
+    finally:
+        _releases.emit_close_if_nofin = orig_emit
+
+    check(
+        update_floats,
+        [lambda: ([1.5], 0.25, 6), lambda: ([2.0], 0.5, 4)],
+        [lambda: ([123], 0.5, 3), lambda: (['abc'], 0.25, 3), lambda: ([None], 0.5, 2)],
+    )
