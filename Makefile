@@ -3,15 +3,7 @@
 
 SHELL:=/bin/bash
 
-
 PYTHON_VERSION:=3.15.3
-
-BOOTSTRAP_PYTHON?=~/.pyenv/versions/${PYTHON_VERSION}t/bin/python
-
-PYTHON:=.venv/bin/python
-
-ABS_PYTHON:=$$(${PYTHON} -c 'import sys; print(sys.executable)')
-
 
 SRCS:=\
 	paal \
@@ -23,26 +15,37 @@ all:
 fgc: fix gen check
 
 
-### Clean
+### Bootstrap
 
-#.PHONY: clean
-#clean:
-#	-rm -rf build
-#	-rm *.so
-#	-find ${PKG} -name '*.so' -delete
+BOOTSTRAP_PYTHON ?= $$( \
+	p="$$HOME/.pyenv/versions/${PYTHON_VERSION}t/bin/python" ; \
+	\
+	if [ -f "$$p" ] && [ -x "$$p" ] ; then \
+		printf '%s\n' "$$p" ; \
+	else \
+		uv python find "${PYTHON_VERSION}t" ; \
+	fi \
+)
 
 
 ### Venv
 
+PYTHON:=.venv/bin/python
+
+ABS_PYTHON:=$$(${PYTHON} -c 'import sys; print(sys.executable)')
+
 .PHONY: venv
 venv:
-	@if ! [ -d .venv ] ; then \
-		if ! [ -f ${BOOTSTRAP_PYTHON} ] ; then \
-			echo 'boostrap python ${BOOTSTRAP_PYTHON} not found!' >&2 ; \
+	@if [ ! -d .venv ] ; then \
+		set -e ; \
+		\
+		BOOTSTRAP="${BOOTSTRAP_PYTHON}" ; \
+		if [ ! -f "$$BOOTSTRAP" ] || [ ! -x "$$BOOTSTRAP" ] ; then \
+			printf 'Invalid bootstrap Python for %s: "%s"\n' "${PYTHON_VERSION}t" "$$BOOTSTRAP" >&2 ; \
 			exit 1 ; \
 		fi ; \
 		\
-		${BOOTSTRAP_PYTHON} -mvenv .venv ; \
+		"$$BOOTSTRAP" -m venv .venv ; \
 		\
 		${MAKE} dep-refresh ; \
 		\
