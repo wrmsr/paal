@@ -16,6 +16,7 @@ import re
 import typing as ta
 
 from .models import CoverageSample
+from .models import EngineMode
 from .models import EngineResult
 from .models import Finding
 from .models import FuzzCase
@@ -383,6 +384,7 @@ def render_repro_script(
         *,
         summary: str = '',
         run_forcing: bool = False,
+        mode: EngineMode | None = None,
 ) -> str:
     """Render a self-contained, directly runnable Python reproducer script for a finding."""
 
@@ -399,24 +401,33 @@ def render_repro_script(
         f'Run with: ./python <this_file>\n'
         f'"""\n'
     )
-    forcing_kw = ', run_forcing=True' if run_forcing else ''
+    forcing_kw = ', run_forcing=True' if (run_forcing or (mode is not None and mode.forcing)) else ''
+    if mode is not None:
+        mode_json = json.dumps(mode.to_dict(), indent=2)
+        mode_import = 'from paal.tests.fuzz.models import EngineMode'
+        mode_const = f'MODE_DATA = json.loads({mode_json!r})'
+        mode_init = 'mode = EngineMode.from_dict(MODE_DATA)'
+    else:
+        mode_import = 'from paal.tests.fuzz.models import resolve_mode'
+        mode_const = f'MODE_NAME = {mode_name!r}'
+        mode_init = 'mode = resolve_mode(MODE_NAME)'
     body = f"""import json
 import sys
 
 from paal.tests.fuzz.models import CEVAL_MODE
+{mode_import}
 from paal.tests.fuzz.models import FuzzCase
-from paal.tests.fuzz.models import resolve_mode
 from paal.tests.fuzz.oracle import execute_case
 from paal.tests.fuzz.taps import EngineTap
 from paal.tests.fuzz.taps import check_malformed_code
 
 CASE_DATA = json.loads({case_json!r})
-MODE_NAME = {mode_name!r}
+{mode_const}
 
 
 def main() -> int:
     case = FuzzCase.from_dict(CASE_DATA)
-    mode = resolve_mode(MODE_NAME)
+    {mode_init}
     if case.kind == 'malformed':
         from paal.tests.fuzz.bytecodegen import build_malformed_code
 
@@ -504,6 +515,7 @@ class FindingStore:
             finding: Finding,
             *,
             batch_history: ta.Sequence[FuzzCase] = (),
+            mode: EngineMode | None = None,
     ) -> tuple[bool, str]:
         """
         Persist `finding` if its fingerprint is new (otherwise increment its occurrence count).
@@ -556,6 +568,7 @@ class FindingStore:
                 finding.mode,
                 summary=finding.summary,
                 run_forcing=(finding.failure_kind == 'forcing_mismatch'),
+                mode=mode,
             ))
         if finding.case.source:
             with open(os.path.join(fdir, 'source.py'), 'w') as f:
@@ -571,7 +584,15 @@ class FindingStore:
                 json.dump([c.to_dict() for c in batch_history], f, indent=2)
         return True, fdir
 
-    def save_minimized(self, fp: str, minimized: FuzzCase, mode_name: str, summary: str = '') -> str:
+    def save_minimized(
+            self,
+            fp: str,
+            minimized: FuzzCase,
+            mode_name: str,
+            summary: str = '',
+            *,
+            mode: EngineMode | None = None,
+    ) -> str:
         fdir = os.path.join(self._findings_dir, fp)
         os.makedirs(fdir, exist_ok=True)
         with open(os.path.join(fdir, 'minimized_case.json'), 'w') as f:
@@ -583,6 +604,7 @@ class FindingStore:
                 mode_name,
                 summary=summary,
                 run_forcing=summary.startswith('forced '),
+                mode=mode,
             ))
         if minimized.source:
             with open(os.path.join(fdir, 'minimized_source.py'), 'w') as f:

@@ -7,6 +7,7 @@ Unit and end-to-end tests for advanced fuzzer subsystems:
 - Long-lived shared-process Session Fuzzing with polluters
 - New profiles (`bytes_and_bigints`, `packed_dataclasses`, `llpy_containers_stress`) and combo modes
 """
+import dataclasses as dc
 import random
 
 import pytest
@@ -18,12 +19,14 @@ from ..asttransforms import apply_ast_transform
 from ..cli import main as cli_main
 from ..corpus import Corpus
 from ..corpus import CoverageTracker
+from ..corpus import render_repro_script
 from ..introspect import IntrospectionSample
 from ..introspect import compute_instability_score
 from ..models import CEVAL_MODE
 from ..models import HIR_HOOKLESS_SELFACCEL_MODE
 from ..models import HIR_MODE
 from ..models import HIR_SELFACCEL_VAULT_MODE
+from ..models import HIR_VAULT_MODE
 from ..models import CoverageSample
 from ..models import FuzzCase
 from ..oracle import execute_case
@@ -34,6 +37,7 @@ from ..session import generate_polluter_case
 from ..session import render_session_repro_script
 from ..sourcegen import generate_source_case
 from ..taps import EngineTap
+from ..workers import merge_sanitizer_options
 from ..workers import run_standalone
 from ..workers import run_vault_roundtrip
 
@@ -262,6 +266,18 @@ def test_session_fuzzer_with_polluters_and_repro_script(tmp_path):
 
     script = render_session_repro_script(polluters[:2], 'hir', summary='demo')
     compile(script, '<session-repro>', 'exec')
+    assert 'mode.vault' in script
+    assert 'mode.use_vault' not in script
+
+    mt_vault_mode = dc.replace(HIR_VAULT_MODE, threads=True, forcing=True)
+    mt_script = render_repro_script(polluters[0], mt_vault_mode.name, summary='mt-demo', mode=mt_vault_mode)
+    compile(mt_script, '<repro>', 'exec')
+    assert '"threads": true' in mt_script
+    assert '"forcing": true' in mt_script
+    mt_sess = render_session_repro_script(polluters[:2], mt_vault_mode.name, summary='mt-sess', mode=mt_vault_mode)
+    compile(mt_sess, '<session-repro-mt>', 'exec')
+    assert '"threads": true' in mt_sess
+    assert '"vault": true' in mt_sess
 
     out_dir = str(tmp_path / 'sess')
     cfg = SessionConfig(
@@ -295,3 +311,37 @@ def test_session_fuzzer_with_polluters_and_repro_script(tmp_path):
         '--quiet',
     ])
     assert rc == 0
+
+
+def test_merge_sanitizer_options_preserves_parent_flags():
+    assert merge_sanitizer_options('', {'log_path': 'logs/san'}) == 'log_path=logs/san'
+    assert (
+        merge_sanitizer_options(
+            'suppressions=rules/s.supp:second_deadlock_stack=1',
+            {'log_path': 'logs/san'},
+        )
+        == 'suppressions=rules/s.supp:second_deadlock_stack=1:log_path=logs/san'
+    )
+    assert (
+        merge_sanitizer_options(
+            'log_path=old/path:suppressions=rules/s.supp:halt_on_error=0',
+            {'log_path': 'new/path'},
+        )
+        == 'suppressions=rules/s.supp:halt_on_error=0:log_path=new/path'
+    )
+    assert (
+        merge_sanitizer_options(
+            'suppressions=rules/a.supp',
+            overrides={'log_path': 'logs/asan'},
+            defaults={'detect_leaks': '0'},
+        )
+        == 'suppressions=rules/a.supp:detect_leaks=0:log_path=logs/asan'
+    )
+    assert (
+        merge_sanitizer_options(
+            'detect_leaks=1:suppressions=rules/a.supp',
+            overrides={'log_path': 'logs/asan'},
+            defaults={'detect_leaks': '0'},
+        )
+        == 'detect_leaks=1:suppressions=rules/a.supp:log_path=logs/asan'
+    )

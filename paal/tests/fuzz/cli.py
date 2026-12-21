@@ -251,7 +251,7 @@ def _cmd_shrink(args: argparse.Namespace) -> int:
         out_path = os.path.join(args.target, 'minimized.py')
         with open(os.path.join(args.target, 'minimized_case.json'), 'w') as f:
             json.dump(minimized.to_dict(), f, indent=2)
-    repro = render_repro_script(minimized, mode.name)
+    repro = render_repro_script(minimized, mode.name, mode=mode)
     if out_path is not None:
         with open(out_path, 'w') as f:
             f.write(repro)

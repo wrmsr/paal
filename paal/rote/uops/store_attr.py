@@ -51,7 +51,7 @@ def _guard_type_version_locked(s: Site, type_version: Temp) -> None:
     # (owner -- owner): the lock is taken, and the version compared under it, where the store is made. Here the
     # version is compared without it: an owner of another type leaves before anything is called.
     tp = s.type_of(s.obj(s.peek()))
-    version = s.b.load_u32(s.b.add(tp, L.type_version_offset))
+    version = s.b.load_u32(s.b.add(tp, L.type_version_offset), atomic='relaxed')
     s.exit_if(s.b.cmp('cnel', version, type_version, ty=Ty.W))
 
 

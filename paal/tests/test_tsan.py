@@ -427,6 +427,43 @@ def test_tsan_concurrent_generators_hookless_and_rote() -> None:
             _run_threads(4, worker)
 
 
+def test_tsan_concurrent_rote_type_version_guards() -> None:
+    """
+    Regression test for relaxed atomic `tp_version_tag` loads in rote's `_CHECK_ATTR_CLASS` and
+    `_GUARD_TYPE_VERSION_LOCKED` uops when another thread concurrently mutates a class attribute
+    (`set_version_unlocked` uses `_Py_atomic_store_uint_relaxed`).
+    """
+
+    class Box:
+        shared_def = 42
+
+        def __init__(self, a: int) -> None:
+            self.a = a
+            self.b = 0
+
+    def read_class_and_store_inst(b: Box, val: int) -> int:
+        b.b = val
+        return Box.shared_def + b.a + b.b
+
+    iters = 150 if _TSAN else 400
+    with jit_session(threshold=10, engine='rote'):
+        _warm_stubs()
+        warm_box = Box(1)
+        for i in range(25):
+            assert read_class_and_store_inst(warm_box, i) == 42 + 1 + i
+        _drive_tier2(read_class_and_store_inst, lambda i: read_class_and_store_inst(warm_box, i))
+
+        def worker(tid: int) -> None:
+            box = Box(tid)
+            for i in range(iters):
+                if tid == 0 and (i & 3) == 0:
+                    Box.shared_def = 42 + (i & 7)
+                res = read_class_and_store_inst(box, i)
+                assert res >= tid + i + 42
+
+        _run_threads(4, worker)
+
+
 def test_tsan_concurrent_isinstance_and_records() -> None:
     def check_ops(obj: ta.Any, i: int) -> int:
         r = 0

@@ -330,7 +330,7 @@ class FuzzCoordinator:
             confirmed_standalone=confirmed,
         )
         with self._lock:
-            is_new, fdir = self._store.record(finding, batch_history=batch_history)
+            is_new, fdir = self._store.record(finding, batch_history=batch_history, mode=mode)
             self._stats.unique_findings = self._store.unique_count
             self._stats.total_findings = self._store.total_count
             self._stats.by_mode_failures[mode.name] = self._stats.by_mode_failures.get(mode.name, 0) + 1
@@ -360,6 +360,7 @@ class FuzzCoordinator:
                             minimized,
                             mode.name,
                             summary=finding.summary,
+                            mode=mode,
                         )
                     if not self._quiet:
                         print(f'    shrunk reproducer: {mpath}', flush=True)

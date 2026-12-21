@@ -25,6 +25,7 @@ from .corpus import CoverageTracker
 from .corpus import FindingStore
 from .corpus import make_finding_from_result
 from .models import CEVAL_MODE
+from .models import EngineMode
 from .models import FuzzCase
 from .models import resolve_mode
 from .sourcegen import DEFAULT_REGISTRY
@@ -302,10 +303,20 @@ def render_session_repro_script(
         mode_name: str,
         *,
         summary: str = '',
+        mode: EngineMode | None = None,
 ) -> str:
     """Render a standalone Python script that replays an entire polluted session in one process."""
 
     cases_json = json.dumps([c.to_dict() for c in transcript], indent=2)
+    if mode is not None:
+        mode_json = json.dumps(mode.to_dict(), indent=2)
+        mode_import = 'from paal.tests.fuzz.models import EngineMode'
+        mode_const = f'MODE_DATA = json.loads({mode_json!r})'
+        mode_init = 'mode = EngineMode.from_dict(MODE_DATA)'
+    else:
+        mode_import = 'from paal.tests.fuzz.models import resolve_mode'
+        mode_const = f'MODE_NAME = {mode_name!r}'
+        mode_init = 'mode = resolve_mode(MODE_NAME)'
     return f'''"""
 Auto-generated paal SESSION fuzz reproducer.
 Mode: {mode_name}
@@ -318,24 +329,24 @@ import shutil
 import tempfile
 
 from paal.tests.fuzz.models import CEVAL_MODE
+{mode_import}
 from paal.tests.fuzz.models import FuzzCase
-from paal.tests.fuzz.models import resolve_mode
 from paal.tests.fuzz.oracle import execute_case
 from paal.tests.fuzz.taps import EngineTap
 
 TRANSCRIPT = [FuzzCase.from_dict(d) for d in json.loads({cases_json!r})]
-MODE_NAME = {mode_name!r}
+{mode_const}
 
 
 def main() -> int:
-    mode = resolve_mode(MODE_NAME)
+    {mode_init}
     ceval_tap = EngineTap(CEVAL_MODE)
     refs = []
     for c in TRANSCRIPT:
         r = execute_case(c, ceval_tap)
         refs.append(r.phases if r.ok else None)
 
-    vdir = tempfile.mkdtemp(prefix='paal_session_repro_') if mode.use_vault else None
+    vdir = tempfile.mkdtemp(prefix='paal_session_repro_') if mode.vault else None
     tap = EngineTap(mode, vault_dir=vdir)
     tap.install()
     try:
@@ -584,7 +595,7 @@ class SessionFuzzer:
                             confirmed_standalone=standalone,
                         )
                         with self._lock:
-                            is_new, fdir = self._store.record(finding, batch_history=tuple(transcript))
+                            is_new, fdir = self._store.record(finding, batch_history=tuple(transcript), mode=mode)
                             self._stats.unique_findings = self._store.unique_count
                             if is_new and not standalone:
                                 self._stats.state_dependent_findings += 1
@@ -596,6 +607,7 @@ class SessionFuzzer:
                                         transcript,
                                         mode.name,
                                         summary=finding.summary,
+                                        mode=mode,
                                     ))
                             except OSError:
                                 pass

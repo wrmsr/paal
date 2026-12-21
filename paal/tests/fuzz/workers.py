@@ -46,6 +46,35 @@ def _current_rss_mb() -> float:
     return usage / 1024.0
 
 
+def merge_sanitizer_options(
+        existing: str,
+        overrides: ta.Mapping[str, str],
+        defaults: ta.Mapping[str, str] | None = None,
+) -> str:
+    """
+    Merge sanitizer runtime option strings (colon-separated `k=v` tokens) while preserving caller flags such as
+    `suppressions=...` or `second_deadlock_stack=1`. Keys in `overrides` replace any existing entry; keys in
+    `defaults` are appended only when absent.
+    """
+
+    tokens = [tok for tok in existing.split(':') if tok]
+    kept: list[str] = []
+    present: set[str] = set()
+    for tok in tokens:
+        key = tok.split('=', 1)[0].strip()
+        if key in overrides:
+            continue
+        kept.append(tok)
+        present.add(key)
+    if defaults:
+        for k, v in defaults.items():
+            if k not in present and k not in overrides:
+                kept.append(f'{k}={v}')
+    for k, v in overrides.items():
+        kept.append(f'{k}={v}')
+    return ':'.join(kept)
+
+
 def _worker_main(argv: ta.Sequence[str]) -> int:
     # Reserve private FD for JSON protocol; redirect fd 1 -> fd 2 so user/runtime output cannot corrupt protocol.
     proto_fd = os.dup(1)
@@ -282,9 +311,16 @@ class WorkerHandle:
         env = dict(os.environ)
         env['PYTHONPATH'] = _REPO_ROOT + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
         if self._caps.asan:
-            env['ASAN_OPTIONS'] = f'detect_leaks=0:log_path={self._san_prefix}'
+            env['ASAN_OPTIONS'] = merge_sanitizer_options(
+                env.get('ASAN_OPTIONS', ''),
+                overrides={'log_path': self._san_prefix},
+                defaults={'detect_leaks': '0'},
+            )
         if self._caps.tsan:
-            env['TSAN_OPTIONS'] = f'log_path={self._san_prefix}'
+            env['TSAN_OPTIONS'] = merge_sanitizer_options(
+                env.get('TSAN_OPTIONS', ''),
+                overrides={'log_path': self._san_prefix},
+            )
 
         cmd = [
             sys.executable,

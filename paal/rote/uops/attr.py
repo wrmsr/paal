@@ -265,7 +265,7 @@ def _check_attr_class(s: Site, type_version: Temp) -> None:
     owner_o = s.obj(s.peek())
     flags = s.b.load(s.b.add(s.type_of(owner_o), L.type_flags_offset), ty=Ty.L)
     s.exit_if(s.b.cmp('ceql', s.b.and_(flags, L.tpflags_type_subclass), 0, ty=Ty.W))
-    version = s.b.load_u32(s.b.add(owner_o, L.type_version_offset))
+    version = s.b.load_u32(s.b.add(owner_o, L.type_version_offset), atomic='relaxed')
     s.exit_if(s.b.cmp('cnel', version, type_version, ty=Ty.W))
 
 
