@@ -175,6 +175,46 @@ def test_get_code_bytes_matches_co_code() -> None:
         t_run.join()
 
 
+def test_tsan_concurrent_get_bytecode_copies() -> None:
+    """
+    Regression test for `py_get_bytecode_copies` synchronizing with CPython's `create_tlbc_lock_held` (which writes
+    `tlbc->entries[idx] = bc` non-atomically under `Py_BEGIN_CRITICAL_SECTION(co)` when new threads first execute a
+    code object).
+    """
+
+    rounds = 12 if _TSAN else 24
+    for r in range(rounds):
+        ns: dict[str, ta.Any] = {}
+        exec(compile(f'def f(x):\n    return (x + {r}) * 2 + 1\n', '<tsan-tlbc>', 'exec'), ns)  # noqa: S102
+        fn = ns['f']
+        co = fn.__code__
+        stop = threading.Event()
+        errors: list[BaseException] = []
+
+        def reader() -> None:
+            try:
+                while not stop.is_set():
+                    copies = _rt.get_bytecode_copies(co)
+                    assert len(copies) >= 1
+            except BaseException as e:  # noqa: BLE001
+                errors.append(e)
+
+        t_read = threading.Thread(target=reader)
+        t_read.start()
+        try:
+            def caller(tid: int) -> None:
+                for i in range(40):
+                    assert fn(i + tid) == (i + tid + r) * 2 + 1
+
+            _run_threads(4, caller)
+        finally:
+            stop.set()
+            t_read.join()
+        assert not errors, errors[:3]
+        # Once worker threads have quiesced, `include_caches=True` is also safe to inspect raw TLBC copies.
+        assert len(_rt.get_bytecode_copies(co, True)) >= 1
+
+
 def test_tsan_concurrent_tierup_and_profiling() -> None:
     def poly_add(a: ta.Any, b: ta.Any) -> ta.Any:
         return a + b

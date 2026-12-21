@@ -1373,10 +1373,12 @@ py_get_bytecode_copies(PyObject *module, PyObject *const *args, Py_ssize_t nargs
     // (sized before anything is read of them: no allocation, so no pause, between loading the array and its entries)
     Py_ssize_t n = 1;
 #ifdef Py_GIL_DISABLED
-    _PyCodeArray *tlbc = static_cast<_PyCodeArray *>(_Py_atomic_load_ptr_acquire(&co->co_tlbc));
+    Py_BEGIN_CRITICAL_SECTION(co);
+    _PyCodeArray *tlbc = co->co_tlbc;
     if (tlbc != nullptr) {
         n = tlbc->size;
     }
+    Py_END_CRITICAL_SECTION();
 #endif
     for (Py_ssize_t i = 0; i < n; i++) {
         PyRef b = PyRef::steal(PyBytes_FromStringAndSize(nullptr, nbytes));
@@ -1392,11 +1394,14 @@ py_get_bytecode_copies(PyObject *module, PyObject *const *args, Py_ssize_t nargs
         copy_opcodes_atomic(co, dst0, co->co_code_adaptive, len);
     }
 #ifdef Py_GIL_DISABLED
-    // (the array as it is now: replaced, not grown in place - the old one freed only once every thread has passed a
-    // quiescent state, which this one does not between here and the last copy)
-    tlbc = static_cast<_PyCodeArray *>(_Py_atomic_load_ptr_acquire(&co->co_tlbc));
+    // CPython's `create_tlbc_lock_held` publishes `tlbc->entries[idx] = bc` non-atomically while holding `co`'s
+    // critical section (`Objects/codeobject.c`); acquire `Py_BEGIN_CRITICAL_SECTION(co)` here (all output `bytes`
+    // buffers are pre-allocated outside so the critical section cannot suspend) to synchronize `co_tlbc` and
+    // `tlbc->entries[i]` cleanly against concurrent thread-local bytecode creation.
+    Py_BEGIN_CRITICAL_SECTION(co);
+    _PyCodeArray *tlbc = co->co_tlbc;
     for (Py_ssize_t i = 1; tlbc != nullptr && i < tlbc->size && filled < n; i++) {
-        char *entry = static_cast<char *>(_Py_atomic_load_ptr_acquire(&tlbc->entries[i]));
+        char *entry = tlbc->entries[i];
         if (entry != nullptr) {
             char *dst = PyBytes_AS_STRING(PyList_GET_ITEM(copies.get(), filled++));
             if (include_caches) {
@@ -1406,6 +1411,7 @@ py_get_bytecode_copies(PyObject *module, PyObject *const *args, Py_ssize_t nargs
             }
         }
     }
+    Py_END_CRITICAL_SECTION();
 #endif
     if (PyList_SetSlice(copies.get(), filled, n, nullptr) < 0) {  // (the copies not there, or not there any more)
         return nullptr;
