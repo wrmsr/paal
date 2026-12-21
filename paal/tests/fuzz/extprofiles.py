@@ -1187,6 +1187,269 @@ class LlpyContainersStressProfile(SourceProfile):
         return '\n'.join(lines) + '\n'
 
 
+##
+# Profile 16: PEP 649 `__conditional_annotations__` SET_ADD + Concurrent-GC Set/Cycle Stress
+
+
+class Pep649AndConcurrentGcProfile(SourceProfile):
+    """Hammers PEP 649 conditional-annotation SET_ADD scopes, set/frozenset/subclasses, cycles, and weakrefs."""
+
+    @property
+    def name(self) -> str:
+        return 'pep649_and_concurrent_gc'
+
+    def generate(self, rng: random.Random, seed: int) -> str:
+        n_ann = rng.randint(10, 22)
+        ann_lines = ', '.join(f'"v{i}: int = {i}"' for i in range(n_ann))
+        lines = [
+            'import gc',
+            'import weakref',
+            '',
+            'class SubSet(set):',
+            '    pass',
+            '',
+            'class CycleBox:',
+            '    def __init__(self, tag):',
+            '        self.tag = tag',
+            '        self.other = None',
+            '        self.bag = {tag, tag + 1, tag + 2}',
+            '',
+            'def build_pep649_scope(salt):',
+            f'    parts = ["if True:"] + ["    " + s for s in ({ann_lines},)]',
+            '    src = "\\n".join(parts) + f"\\nRES = v0 + v{n_ann - 1} + {{salt}}\\n"',
+            '    ns = {}',
+            '    exec(compile(src, "<pep649-fuzz>", "exec"), ns)',
+            '    ca = ns.get("__conditional_annotations__")',
+            '    return (ns["RES"], len(ca) if isinstance(ca, set) else -1)',
+            '',
+            'def cycle_and_set_stress(n, salt):',
+            '    roots = []',
+            '    wrs = []',
+            '    for i in range(n):',
+            '        a = CycleBox(i + salt)',
+            '        b = CycleBox(i * 2 + salt)',
+            '        a.other = b',
+            '        b.other = a',
+            '        roots.append((a, b))',
+            '        wrs.append(weakref.ref(a))',
+            '    s_exact = {i + salt for i in range(n)}',
+            '    s_sub = SubSet(range(salt, salt + max(1, n)))',
+            '    fs = frozenset(s_exact | s_sub)',
+            '    tot = len(fs) + len(s_exact & s_sub) + sum(r[0].tag for r in roots)',
+            '    roots.clear()',
+            '    if (salt & 3) == 0:',
+            '        gc.collect(0)',
+            '    alive_after = sum(1 for w in wrs if w() is not None)',
+            '    return (tot, len(s_exact), alive_after >= 0)',
+            '',
+            'TARGETS = ("build_pep649_scope", "cycle_and_set_stress")',
+            'TYPICAL_STEPS = 4',
+            'ADVERSARIAL_STEPS = 2',
+            'MUTATE_PHASES = 0',
+            '',
+            'def run_typical(step):',
+            '    return (build_pep649_scope(step), cycle_and_set_stress(6, step))',
+            '',
+            'def run_adversarial(step):',
+            '    if step == 0:',
+            '        return (build_pep649_scope(-1), cycle_and_set_stress(0, 0))',
+            '    return (build_pep649_scope(100), cycle_and_set_stress(12, 5))',
+            '',
+            'def refcount_probe(sentinels):',
+            '    s = {sentinels[0], sentinels[1]}',
+            '    ss = SubSet([sentinels[0]])',
+            '    fs = frozenset(s)',
+            '    n = len(fs) + len(ss)',
+            '    s.clear()',
+            '    ss.clear()',
+            '    return n',
+        ]
+        return '\n'.join(lines) + '\n'
+
+
+##
+# Profile 17: Diamond MRO, Descriptors, `super()`, & Class-Attribute Vault Stress
+
+
+class VaultMroAndDescriptorsProfile(SourceProfile):
+    """Hammers class-level MRO lookups, super(), properties, classmethods, staticmethods, and post-compile swaps."""
+
+    @property
+    def name(self) -> str:
+        return 'vault_mro_and_descriptors'
+
+    def generate(self, rng: random.Random, seed: int) -> str:
+        base_k = rng.randint(3, 19)
+        big_k = rng.randint(10_000, 30_000)
+        lines = [
+            'class Base:',
+            f'    k = {base_k}',
+            f'    big_k = {big_k}',
+            '    def calc(self, x):',
+            '        return x + self.k',
+            '    @classmethod',
+            '    def tag(cls, x):',
+            '        return x * 2 + cls.k',
+            '    @staticmethod',
+            '    def mix(x, y):',
+            '        return (x ^ y) + 1',
+            '',
+            'class Mixin(Base):',
+            '    @property',
+            '    def val(self):',
+            '        return self.x + self.k',
+            '',
+            'class Child(Mixin):',
+            '    __slots__ = ("x",)',
+            '    def __init__(self, x):',
+            '        self.x = x',
+            '    def calc(self, x):',
+            '        return super().calc(x) + self.x',
+            '    def __len__(self):',
+            '        return abs(self.x) + 1',
+            '',
+            'def _alt_calc(self, x):',
+            '    return x * 3 + self.x',
+            '',
+            'def _alt_prop(self):',
+            '    return self.x * 2 + 7',
+            '',
+            'def mro_dispatch_loop(n, bias):',
+            '    acc = 0',
+            '    for i in range(n):',
+            '        c = Child(i + bias)',
+            '        acc += c.calc(i) + c.val + Child.tag(i) + Child.mix(i, bias)',
+            '        acc += Child.k + (Child.big_k & 255) + len(c)',
+            '    return acc',
+            '',
+            'TARGETS = ("mro_dispatch_loop",)',
+            'TYPICAL_STEPS = 4',
+            'ADVERSARIAL_STEPS = 2',
+            'MUTATE_PHASES = 2',
+            '',
+            'def run_typical(step):',
+            '    return mro_dispatch_loop(8, step)',
+            '',
+            'def run_adversarial(step):',
+            '    return mro_dispatch_loop(0 if step == 0 else 16, -step * 3)',
+            '',
+            'def mutate_state(phase):',
+            '    if phase == 0:',
+            f'        Base.k = {base_k + 5}',
+            f'        Base.big_k = {big_k + 4096}',
+            '        Mixin.val = property(_alt_prop)',
+            '    else:',
+            '        Child.calc = _alt_calc',
+            '',
+            'def refcount_probe(sentinels):',
+            '    c = Child(len(sentinels))',
+            '    return c.calc(1) + c.val + len(c)',
+        ]
+        return '\n'.join(lines) + '\n'
+
+
+##
+# Profile 18: `array.array` `ArrayCache` + `struct.Struct` + `memoryview` Clobber & Resize Stress
+
+
+class SoaAndArrayCacheProfile(SourceProfile):
+    """Hammers ArrayCache/ArrayBuf hoisting, cold-call mid-loop resize, OOB/neg indices, and struct pack/unpack."""
+
+    @property
+    def name(self) -> str:
+        return 'soa_and_array_cache_stress'
+
+    def generate(self, rng: random.Random, seed: int) -> str:
+        n_len = rng.randint(12, 24)
+        lines = [
+            'import array',
+            'import struct',
+            '',
+            '_ST = struct.Struct("<iiqd")',
+            '',
+            'class ArrHolder:',
+            '    __slots__ = ("a", "d")',
+            '    def __init__(self, a, d):',
+            '        self.a = a',
+            '        self.d = d',
+            '    def get_i(self, idx):',
+            '        return self.a[idx]',
+            '    def set_i(self, idx, v):',
+            '        self.a[idx] = v',
+            '',
+            'def _bump_a(v):',
+            '    return v + 1',
+            '',
+            'def _bump_b(v):',
+            '    return v + 3',
+            '',
+            'def array_cache_clobber_and_resize(n, salt, do_grow):',
+            '    a = array.array("i", [(i * 3 + salt) for i in range(max(1, n))])',
+            '    d = array.array("d", [float(i) + 0.5 for i in range(max(1, n))])',
+            '    h = ArrHolder(a, d)',
+            '    def _grow(v):',
+            '        a.extend([7, 8, 9, 10])',
+            '        return v + 2',
+            '    cb = _grow if do_grow else (_bump_a if (salt & 1) == 0 else _bump_b)',
+            '    tot = 0',
+            '    for i in range(n):',
+            '        v = h.get_i(i) + int(d[i])',
+            '        if (i & 7) == 4:',
+            '            v = cb(v)',
+            '        h.set_i(i, v)',
+            '        tot += h.get_i(i)',
+            '    # Negative indexing and OOB IndexError recovery.',
+            '    neg_sum = a[-1] + a[-len(a)]',
+            '    oob_caught = 0',
+            '    try:',
+            '        _ = a[len(a) + 5]',
+            '    except IndexError:',
+            '        oob_caught = 1',
+            '    return (tot, neg_sum, len(a), oob_caught)',
+            '',
+            'def struct_and_bytearray_pack_loop(n, salt):',
+            '    stride = _ST.size',
+            '    buf = bytearray(stride * max(1, n))',
+            '    for i in range(n):',
+            '        _ST.pack_into(buf, i * stride, i + salt, -i, (i * 17) + salt, float(i) * 1.25)',
+            '    acc_i = 0',
+            '    acc_f = 0.0',
+            '    for i in range(n):',
+            '        a, b, q, f = _ST.unpack_from(buf, i * stride)',
+            '        acc_i += a + b + q',
+            '        acc_f += f',
+            '    mv = memoryview(buf)',
+            '    head = bytes(mv[:min(8, len(buf))])',
+            '    mv.release()',
+            '    return (acc_i, round(acc_f, 4), len(head), sum(head))',
+            '',
+            'TARGETS = ("array_cache_clobber_and_resize", "struct_and_bytearray_pack_loop")',
+            'TYPICAL_STEPS = 4',
+            'ADVERSARIAL_STEPS = 3',
+            'MUTATE_PHASES = 0',
+            '',
+            'def run_typical(step):',
+            '    return (',
+            f'        array_cache_clobber_and_resize({n_len}, step, step == 2),',
+            f'        struct_and_bytearray_pack_loop({n_len}, step),',
+            '    )',
+            '',
+            'def run_adversarial(step):',
+            '    if step == 0:',
+            '        return (array_cache_clobber_and_resize(0, 0, False), struct_and_bytearray_pack_loop(0, 0))',
+            '    if step == 1:',
+            '        return (array_cache_clobber_and_resize(1, -5, True), struct_and_bytearray_pack_loop(1, -5))',
+            '    return (array_cache_clobber_and_resize(32, 11, True), struct_and_bytearray_pack_loop(24, 11))',
+            '',
+            'def refcount_probe(sentinels):',
+            '    a = array.array("i", [1, 2, 3, 4])',
+            '    b = bytearray(32)',
+            '    _ST.pack_into(b, 0, 1, 2, 3, 4.5)',
+            '    return len(a) + len(b) + len(sentinels)',
+        ]
+        return '\n'.join(lines) + '\n'
+
+
 EXTRA_SOURCE_PROFILES: tuple[tuple[SourceProfile, float], ...] = (
     (RefcountsPeaProfile(), 1.6),
     (DeoptVmProfile(), 1.5),
@@ -1197,4 +1460,7 @@ EXTRA_SOURCE_PROFILES: tuple[tuple[SourceProfile, float], ...] = (
     (BytesAndBigIntsProfile(), 1.6),
     (PackedDataclassesProfile(), 1.5),
     (LlpyContainersStressProfile(), 1.5),
+    (Pep649AndConcurrentGcProfile(), 1.5),
+    (VaultMroAndDescriptorsProfile(), 1.6),
+    (SoaAndArrayCacheProfile(), 1.6),
 )

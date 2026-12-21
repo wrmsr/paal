@@ -1889,3 +1889,95 @@ def test_inline_refcounts_large_nonloop_and_splice_budget() -> None:
         assert 1 <= ck_cnt < 16, (ck_cnt, g_wide)
 
     check(wide_straight_caller, [(1,), (42,)], [(-7,), (1000,)], leaves=False)
+
+
+def test_analyze_int_ranges_preserves_spliced_resumed_edge() -> None:
+    """
+    Regression: `AnalyzeIntRanges` must never treat synthetic `Branch(ConstBool(True), spliced, resumed)` edges as dead.
+    Otherwise, when a spliced callee's non-negative hot return joins with its `Resumed` block (reached after a callee
+    cold-branch deopt returns `-1` or an out-of-range int), `AnalyzeIntRanges` drops the `Resumed` incoming edge from
+    `live_in` and folds caller guards like `if fi != -1:` to `True` (silent wrong code, caught in `_Amd64Isel._seljmp`).
+    """
+
+    # 1. Direct spliced callee with cold-branch `return -1` and caller `if x != -1:` check.
+    def callee_cold_neg(n: int) -> int:
+        if n > 0:
+            return n - 1
+        return -1
+
+    def caller_cold_neg(n: int, xs: list[int]) -> tuple[str, int]:
+        x = callee_cold_neg(n)
+        if x != -1:
+            return ('hit', xs[x])
+        return ('miss', x)
+
+    # 2. Loop-based `_flagi` / `_seljmp` shape where empty-list exit is cold during warmup.
+    def find_last_nz(xs: list[int], i: int) -> int:
+        while i > 0:
+            i -= 1
+            if xs[i] != 0:
+                return i
+        return -1
+
+    def use_last_nz(xs: list[int]) -> int:
+        fi = find_last_nz(xs, len(xs))
+        if fi != -1 and xs[fi] > 0:
+            return xs[fi]
+        return -99
+
+    # 3. Nested spliced callee (`outer -> mid -> leaf`) where leaf cold-branch returns `-1`.
+    def leaf_neg(n: int) -> int:
+        if n > 0:
+            return n - 1
+        return -1
+
+    def mid_neg(n: int) -> int:
+        return leaf_neg(n)
+
+    def outer_neg(n: int) -> tuple[str, int]:
+        x = mid_neg(n)
+        if x != -1:
+            return ('nonneg', x)
+        return ('neg', x)
+
+    # 4. Callee bounded `[0, 3]` on hot arm must not suppress caller bounds check on `Resumed` return.
+    def clamp_or_fallback(k: int) -> int:
+        if k >= 0:
+            return k & 3
+        return 99
+
+    def caller_sym_bound(xs: list[int], k: int) -> int:
+        idx = clamp_or_fallback(k)
+        if 0 <= idx < 4:
+            return xs[idx]
+        return -1
+
+    hot_xs = [10, 20, 30, 40]
+    with hir_session(threshold=2):
+        # Warm strictly on the hot arm (> _COLD_BRANCH_MIN = 16) so the `-1` / fallback arm is pruned to `Leave`.
+        for i in range(40):
+            assert caller_cold_neg(1 + (i % 4), hot_xs) == ('hit', hot_xs[i % 4])
+            assert use_last_nz(hot_xs) == 40
+            assert outer_neg(i + 1) == ('nonneg', i)
+            assert caller_sym_bound(hot_xs, i) == hot_xs[i & 3]
+        assert wait_jit_idle()
+
+        # Drive each caller until its optimizing-tier spliced compile lands (deterministic under TSan / hookless).
+        for fn, args in (
+                (caller_cold_neg, [(1, hot_xs), (2, hot_xs), (3, hot_xs), (4, hot_xs)]),
+                (use_last_nz, [(hot_xs,)]),
+                (outer_neg, [(1,), (2,), (3,), (4,)]),
+                (caller_sym_bound, [(hot_xs, 0), (hot_xs, 1), (hot_xs, 2), (hot_xs, 3)]),
+        ):
+            md = drive(fn, args)
+            assert md['tier'] == 'optimizing', (fn.__name__, md)
+            assert md['spliced_sites'], (fn.__name__, md)
+
+        # Now hit the cold branch in each spliced callee -> callee deopts -> returns via `Resumed`!
+        assert caller_cold_neg(0, []) == ('miss', -1)
+        assert caller_cold_neg(-5, []) == ('miss', -1)
+        assert use_last_nz([]) == -99
+        assert use_last_nz([0, 0]) == -99
+        assert outer_neg(0) == ('neg', -1)
+        assert caller_sym_bound(hot_xs, -1) == -1
+        assert caller_sym_bound([], -1) == -1

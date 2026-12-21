@@ -692,6 +692,13 @@ def execute_case(
             # Phase 8: Optional multi-threaded + chaos stress run.
             if tap.mode.threads and tap.is_jit:
                 chaos_mod = importlib.import_module('paal.tests.fuzz.chaos')
+                exp_excs: frozenset[str] = frozenset()
+                if expected is not None:
+                    exp_excs = frozenset(
+                        o.exc_type
+                        for o in (*expected.typical, *expected.adversarial, *expected.post_adversarial)
+                        if o.exc_type is not None
+                    )
                 ch_err = chaos_mod.run_module_chaos(
                     mod,
                     seed=case.seed,
@@ -706,6 +713,7 @@ def execute_case(
                         if tap.mode.concurrent_gc
                         else None
                     ),
+                    expected_exc_names=exp_excs,
                 )
                 if ch_err is not None:
                     return EngineResult(

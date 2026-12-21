@@ -14,7 +14,9 @@ import typing as ta
 
 from ..ir.graphs import Block
 from ..ir.graphs import Branch
+from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
+from ..ir.graphs import Leave
 from ..ir.graphs import dominates
 from ..ir.graphs import dominators
 from ..ir.ops import BoolNot
@@ -300,6 +302,22 @@ def _get_r(
     return def_range.get(v, TOP_RANGE)
 
 
+def _resumed_blocks(order: ta.Sequence[Block]) -> set[Block]:
+    kept: set[Block] = set()
+    for b in order:
+        for op in b.ops:
+            if op.state is not None and op.state.callee is not None:
+                for cf in op.state.callee.chain():
+                    kept.add(cf.resumed)
+
+        term = b.term
+        if isinstance(term, (Leave, ForIter)) and term.state is not None and term.state.callee is not None:
+            for cf in term.state.callee.chain():
+                kept.add(cf.resumed)
+
+    return kept
+
+
 class AnalyzeIntRanges(Pass):
     def __init__(
             self,
@@ -346,6 +364,7 @@ class AnalyzeIntRanges(Pass):
         sym_gt: dict[Value, set[Value]] = {}
         sym_le: dict[Value, set[Value]] = {}
         dead_edges: set[tuple[Block, Block]] = set()
+        resumed = _resumed_blocks(order)
         repl: dict[Value, Value] = {}
 
         table = self._matcher.table
@@ -460,7 +479,9 @@ class AnalyzeIntRanges(Pass):
                     neg = not neg
                 if isinstance(cv, ConstBool):
                     eff_true = (not cv.value) if neg else cv.value
-                    dead_edges.add((block, bterm.orelse if eff_true else bterm.then))
+                    dead_target = bterm.orelse if eff_true else bterm.then
+                    if dead_target not in resumed:
+                        dead_edges.add((block, dead_target))
 
             ch_list = children[block]
             if ch_list:

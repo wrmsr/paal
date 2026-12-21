@@ -1,6 +1,6 @@
 """
 Unit and end-to-end tests for advanced fuzzer subsystems:
-- Targeted AST transformation library (all 15 transforms)
+- Targeted AST transformation library (all 16 transforms)
 - PAAL-native JIT introspection & instability scoring
 - Decaying-score adaptive mutation learning engine
 - Multi-factor intelligent corpus scheduler
@@ -83,6 +83,7 @@ def test_all_ast_transforms_parse_compile_and_match_ceval():
         'frame_introspection_probe',
         'traceback_deopt_probe',
         'pea_escape_split',
+        'spliced_cold_resumed_range_trap',
     ):
         res = apply_ast_transform(base.source, tx_name, random.Random(42))
         assert res is not None
@@ -223,7 +224,14 @@ def test_new_dec20_profiles_and_combo_modes():
     if not native_backend():
         pytest.skip('no native backend for this arch')
 
-    for prof in ('bytes_and_bigints', 'packed_dataclasses', 'llpy_containers_stress'):
+    for prof in (
+        'bytes_and_bigints',
+        'packed_dataclasses',
+        'llpy_containers_stress',
+        'pep649_and_concurrent_gc',
+        'vault_mro_and_descriptors',
+        'soa_and_array_cache_stress',
+    ):
         case = generate_source_case(31, profile=prof)
         ref, ref_err = run_standalone(case, CEVAL_MODE, refcount_calls=4)
         assert ref.ok and ref.phases is not None, (prof, ref, ref_err)
@@ -345,3 +353,24 @@ def test_merge_sanitizer_options_preserves_parent_flags():
         )
         == 'detect_leaks=1:suppressions=rules/a.supp:log_path=logs/asan'
     )
+
+
+def test_chaos_allows_ceval_expected_recursion_error():
+    import types as _types
+
+    from ..chaos import run_module_chaos
+
+    mod = _types.ModuleType('_chaos_rec_test')
+
+    def _boom(_step):
+        raise RecursionError('expected by ceval')
+
+    mod.run_typical = _boom  # type: ignore[attr-defined]
+    mod.TYPICAL_STEPS = 1  # type: ignore[attr-defined]
+    assert run_module_chaos(mod, duration_s=0.05, n_threads=2) is not None
+    assert run_module_chaos(
+        mod,
+        duration_s=0.05,
+        n_threads=2,
+        expected_exc_names=frozenset({'RecursionError'}),
+    ) is None

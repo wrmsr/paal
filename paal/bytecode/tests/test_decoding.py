@@ -204,3 +204,27 @@ def test_malformed_opargs_fail_closed() -> None:
     with pytest.raises(UnsupportedError) as ei2:
         decode(bad_special_code, refuse_instrumented=False)
     assert ei2.value.reason == 'bad_bytecode'
+
+    # 3. Negative-sized oparg stack slots (SWAP 0/1 -> unused[oparg-2], COPY/LIST_APPEND/SET_ADD/MAP_ADD 0 ->
+    #    unused[oparg-1]): must fail closed as UnsupportedError('bad_bytecode') rather than crashing HIR lifting with
+    #    IndexError (caught by malformed-bytecode fuzzing on 8-byte co_code 7400b505c20e9002).
+    bad_slot_cases = [
+        bytes([opcode.opmap['SWAP'], 0, opcode.opmap['LOAD_SMALL_INT'], 0, opcode.opmap['RETURN_VALUE'], 0]),
+        bytes([opcode.opmap['LOAD_SMALL_INT'], 1, opcode.opmap['SWAP'], 1, opcode.opmap['RETURN_VALUE'], 0]),
+        bytes([opcode.opmap['COPY'], 0, opcode.opmap['RETURN_VALUE'], 0]),
+        bytes([opcode.opmap['LOAD_SMALL_INT'], 1, opcode.opmap['LIST_APPEND'], 0, opcode.opmap['RETURN_VALUE'], 0]),
+        bytes([opcode.opmap['LOAD_SMALL_INT'], 1, opcode.opmap['SET_ADD'], 0, opcode.opmap['RETURN_VALUE'], 0]),
+        bytes([
+            opcode.opmap['LOAD_SMALL_INT'], 1,
+            opcode.opmap['LOAD_SMALL_INT'], 2,
+            opcode.opmap['MAP_ADD'], 0,
+            opcode.opmap['RETURN_VALUE'], 0,
+        ]),
+        bytes.fromhex('7400b505c20e9002'),
+    ]
+    for raw_code in bad_slot_cases:
+        bad_code = base.replace(co_code=raw_code, co_exceptiontable=b'')
+        assert isinstance(bad_code, types.CodeType)
+        with pytest.raises(UnsupportedError) as ei_slot:
+            decode(bad_code, refuse_instrumented=False)
+        assert ei_slot.value.reason == 'bad_bytecode'

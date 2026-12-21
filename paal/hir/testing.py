@@ -13,6 +13,7 @@ from .. import get_compile_failure
 from .. import get_compiled_metadata
 from ..engines import get_engine
 from ..runtime import _RUNTIME
+from ..runtime import flush_runtime_swaps
 from ..runtime import shutdown_runtime
 from ..testing import jit_session
 from ..testing import wait_jit_idle
@@ -115,6 +116,8 @@ def drive(
                 fn(*_args(args))
         md = get_compiled_metadata(target)
         if md is not None and md.get('kind') == KIND:
+            # Flush pending hookless vectorcall swaps so immediate post-drive calls enter native code.
+            flush_runtime_swaps()
             return md
         if get_compile_failure(target) is not None:
             break  # (refused: it stays where it is)

@@ -26,7 +26,7 @@
 namespace rt {
 
 
-static PyThread_type_lock rt_lock = nullptr;
+static PyMutex rt_lock = {0};
 RtState *active_states = nullptr;
 static PyMutex fast_list_mutex;
 static CodeState *fast_states_head = nullptr;
@@ -50,13 +50,6 @@ int sync_mode = 0;
 int
 ensure_lock()
 {
-    if (rt_lock == nullptr) {
-        rt_lock = PyThread_allocate_lock();
-        if (rt_lock == nullptr) {
-            PyErr_SetString(PyExc_RuntimeError, "failed to allocate paal runtime lock");
-            return -1;
-        }
-    }
     return 0;
 }
 
@@ -64,14 +57,18 @@ ensure_lock()
 void
 lock_runtime()
 {
-    PyThread_acquire_lock(rt_lock, WAIT_LOCK);
+    // Detaching `PyMutex_Lock` (NOT `PyThread_acquire_lock` / `_Py_LOCK_DONT_DETACH`): holders inside
+    // `RuntimeLockGuard` call CPython APIs such as `PyUnstable_Code_SetExtra` (`Py_BEGIN_CRITICAL_SECTION(co)`) and
+    // `Py_CLEAR` that may detach and park on `_PyEval_StopTheWorld` (`gc.collect()`, `sys.monitoring.set_events()`).
+    // Waiters MUST detach on contention so they cannot deadlock a stop-the-world waiting for the holder.
+    PyMutex_Lock(&rt_lock);
 }
 
 
 void
 unlock_runtime()
 {
-    PyThread_release_lock(rt_lock);
+    PyMutex_Unlock(&rt_lock);
 }
 
 

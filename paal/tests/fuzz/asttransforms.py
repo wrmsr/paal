@@ -47,6 +47,7 @@ AST_TRANSFORM_NAMES: tuple[str, ...] = (
     'rare_monitoring_pulse',
     'exception_landing_stress',
     'pea_escape_split',
+    'spliced_cold_resumed_range_trap',
 )
 
 
@@ -630,6 +631,55 @@ def _at_pea_step_{tag}(n):
     return True
 
 
+def _tx_spliced_cold_resumed_range_trap(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """
+    Inject a spliced callee whose out-of-range `-1` arm is pruned as a cold branch during warmup, then triggered via
+    callee deopt (`Resumed`) into a caller `if fi != -1: xs[fi]` guard (probes `AnalyzeIntRanges` `Resumed` edges).
+    """
+
+    tag = _unique_tag(rng)
+    helper_src = f"""
+_AT_SR_CTR_{tag} = 0
+
+def _at_sr_find_{tag}(xs, i):
+    while i > 0:
+        i -= 1
+        if xs[i] != 0:
+            return i
+    return -1
+
+def _at_sr_clamp_{tag}(n):
+    if n > 0:
+        return n - 1
+    return -1
+
+def _at_sr_probe_{tag}(xs, n):
+    fi = _at_sr_find_{tag}(xs, len(xs))
+    a = xs[fi] if fi != -1 else -99
+    ci = _at_sr_clamp_{tag}(n)
+    b = xs[ci] if ci != -1 and ci < len(xs) else -77
+    return a + b
+
+def _at_sr_drive_{tag}():
+    global _AT_SR_CTR_{tag}
+    _AT_SR_CTR_{tag} += 1
+    hot = [3, 5, 7, 11]
+    if _AT_SR_CTR_{tag} <= 24:
+        acc = 0
+        for _k in range(4):
+            acc += _at_sr_probe_{tag}(hot, _k + 1)
+        return acc
+    res_empty = _at_sr_probe_{tag}([], 0)
+    if res_empty != -176:
+        raise RuntimeError(f'spliced_resumed_range_mismatch:{{res_empty}}')
+    return res_empty
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_srv_{tag} = _at_sr_drive_{tag}()\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
 _TRANSFORM_TABLE: ta.Mapping[str, ta.Callable[[ast.Module, ast.FunctionDef, random.Random], bool]] = frozendict({
     'type_spec_polymorph': _tx_type_spec_polymorph,
     'big_int_mask_cliff': _tx_big_int_mask_cliff,
@@ -646,6 +696,7 @@ _TRANSFORM_TABLE: ta.Mapping[str, ta.Callable[[ast.Module, ast.FunctionDef, rand
     'rare_monitoring_pulse': _tx_rare_monitoring_pulse,
     'exception_landing_stress': _tx_exception_landing_stress,
     'pea_escape_split': _tx_pea_escape_split,
+    'spliced_cold_resumed_range_trap': _tx_spliced_cold_resumed_range_trap,
 })
 
 

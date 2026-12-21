@@ -53,6 +53,8 @@ _IDLE_SETTLED_POLL_S = 0.05
 # so CPython 3.15t's `_PyMem_mi_thread_fini()` immediately returns 100% of temporary compiler 4 MB mimalloc segments
 # to the OS before stop-the-world GC scans.
 _SCRATCH_IDLE_RETIRE = 15
+_BUILD_INFO = _rt.get_build_info()
+_SHUTDOWN_JOIN_TIMEOUT_S = 120.0 if (_BUILD_INFO['asan'] or _BUILD_INFO['tsan']) else 30.0
 _WORKER_TLS = threading.local()
 
 
@@ -999,7 +1001,7 @@ class JitRuntime:
             if not threads:
                 break
             for thread in threads:
-                thread.join(timeout=30.0)
+                thread.join(timeout=_SHUTDOWN_JOIN_TIMEOUT_S)
                 if thread.is_alive():
                     raise RuntimeError('JIT worker thread did not stop')
 

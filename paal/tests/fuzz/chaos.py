@@ -42,6 +42,7 @@ def run_module_chaos(
         disable_chaos_thread: ta.Callable[[], None] | None = None,
         reclaim_fn: ta.Callable[[], None] | None = None,
         concurrent_gc_fn: ta.Callable[[bool], str | None] | None = None,
+        expected_exc_names: frozenset[str] = frozenset(),
 ) -> str | None:
     """
     Exercise `mod` concurrently under `n_threads` worker threads + 1 chaos perturbation thread for `duration_s`.
@@ -73,6 +74,8 @@ def run_module_chaos(
             except _EXPECTED_RACY_EXCS:
                 pass
             except Exception as e:  # noqa: BLE001
+                if type(e).__name__ in expected_exc_names or type(e).__qualname__ in expected_exc_names:
+                    continue
                 with err_lock:
                     if len(unexpected) < 8:
                         unexpected.append(f'worker-{tid}: {type(e).__qualname__}: {e}')

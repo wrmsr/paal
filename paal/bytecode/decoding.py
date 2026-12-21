@@ -15,6 +15,7 @@ import types
 from ..marks import marks_of
 from ..opinfo import OP_INFO_BY_NAME
 from ..opinfo import OpInfo
+from ..opinfo import StackSlot
 from ..opinfo import eval_size
 from ..utils import dataclasses as dc
 from .codeattrs import code_bytes
@@ -149,6 +150,14 @@ def _decode_raw(code: types.CodeType) -> list[_Raw]:
             raise UnsupportedError('unsupported_op', f'unsupported opcode {op}')
 
         oparg = ins.arg or 0
+        # Every oparg-sized stack slot (e.g. SWAP's `unused[oparg-2]`, COPY/LIST_APPEND's `unused[oparg-1]`) must have
+        # a non-negative size; negative sizes indicate an illegal oparg such as `SWAP 0`/`SWAP 1` or `COPY 0`.
+        for slot in opinfo.inputs:
+            if isinstance(slot, StackSlot) and eval_size(slot.size, oparg) < 0:
+                raise UnsupportedError('bad_bytecode', f'{op} has invalid oparg={oparg}')
+        for slot in opinfo.outputs:
+            if isinstance(slot, StackSlot) and eval_size(slot.size, oparg) < 0:
+                raise UnsupportedError('bad_bytecode', f'{op} has invalid oparg={oparg}')
         # An op whose recipe omits a conditional slot only supports oparg values where that slot is absent (e.g. the
         # method-load form of LOAD_ATTR); refuse the ones that would need it.
         for size_expr in opinfo.refuse_when_present:

@@ -70,11 +70,13 @@ def _resumed_blocks(order: ta.Sequence[Block]) -> set[Block]:
     for b in order:
         for op in b.ops:
             if op.state is not None and op.state.callee is not None:
-                kept.add(op.state.callee.resumed)
+                for cf in op.state.callee.chain():
+                    kept.add(cf.resumed)
 
         term = b.term
         if isinstance(term, (Leave, ForIter)) and term.state is not None and term.state.callee is not None:
-            kept.add(term.state.callee.resumed)
+            for cf in term.state.callee.chain():
+                kept.add(cf.resumed)
 
     return kept
 
