@@ -509,6 +509,16 @@ if mode == 'vault':
     tmpdir = tempfile.TemporaryDirectory()
     eng = register_engine(CacheConfig(cache_dir=tmpdir.name, single_pass=True), name='hir-cached-leak-test')
     paal.install(threshold=5, engine='hir-cached-leak-test')
+elif mode == 'hookless-vault':
+    from paal.hir.vault import VaultConfig
+    tmpdir = tempfile.TemporaryDirectory()
+    paal.install(
+        threshold=5,
+        hookless=True,
+        compile_workers=2,
+        vault=VaultConfig(cache_dir=tmpdir.name),
+    )
+    eng = prt._RUNTIME._engine
 elif mode == 'hir-workers':
     eng = None
     paal.install(threshold=5, compile_workers=4)
@@ -825,7 +835,7 @@ print(json.dumps(out))
 """
 
 
-@pytest.mark.parametrize('mode', ['hir', 'hir-workers', 'vault'])
+@pytest.mark.parametrize('mode', ['hir', 'hir-workers', 'vault', 'hookless-vault'])
 def test_zero_scratch_segment_leaks_and_zero_freelist_contamination(mode: str) -> None:
     if not native_backend():
         pytest.skip('no native backend for this arch')
@@ -840,7 +850,7 @@ def test_zero_scratch_segment_leaks_and_zero_freelist_contamination(mode: str) -
     out = json.loads(res.stdout.strip().splitlines()[-1])
     assert out['compiles'] >= 20, out
     assert out['optimized'] >= 10, out
-    if mode == 'vault':
+    if mode in ('vault', 'hookless-vault'):
         assert out['saved'] >= 1, out
     assert out['fl_hits'] == [], f'cross-thread freelist contamination on paal-jit: {out["fl_hits"]}'
     assert out['leak_count'] == 0, f'GC-heap objects leaked in paal-scratch segments: {out["leaks"]}'

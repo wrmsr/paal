@@ -595,6 +595,7 @@ class ArithLifter:
             return False
 
         ctx.pin(lt)
+        ctx.record_class_assumption('dunder', lt, dunder_name, dunder.func)
         if guard_other is not None:
             ctx.pin(rt)
         return True

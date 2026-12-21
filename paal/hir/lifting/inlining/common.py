@@ -416,6 +416,7 @@ class LifterSnapshot:
     start: Block = dc.field() | dc.field_options(repr_fn='short')
     ops_mark: int
     pins_mark: int
+    assumptions_mark: int
     blocks_mark: int
     taken_mark: set[tuple[int, int]] = dc.field() | dc.field_options(repr_fn='short')
 
@@ -429,6 +430,7 @@ class SplitSnapshot:
     base_inline: Inline | None = dc.field() | dc.field_options(repr_fn='short')
     ops_mark: int
     pins_mark: int
+    assumptions_mark: int
     blocks_mark: int
     saved_null_done: tuple[int, int] | None = dc.field() | dc.field_options(repr_fn='or_none')
     saved_taken: set[tuple[int, int]] = dc.field() | dc.field_options(repr_fn='short')
@@ -647,6 +649,7 @@ def save_lifter_state(ctx: LiftContext) -> LifterSnapshot:
         start=start,
         ops_mark=len(start.ops),
         pins_mark=len(ctx.graph.pins),
+        assumptions_mark=len(ctx.graph.class_assumptions),
         blocks_mark=len(ctx.graph.blocks),
         taken_mark=set(ctx.taken),
     )
@@ -675,6 +678,7 @@ def rollback_lifter(ctx: LiftContext, snap: LifterSnapshot) -> None:
     snap.start.term = None
     del snap.start.ops[snap.ops_mark:]
     del ctx.graph.pins[snap.pins_mark:]
+    del ctx.graph.class_assumptions[snap.assumptions_mark:]
     ctx.graph.truncate_blocks(snap.blocks_mark)
     ctx.taken = snap.taken_mark
     ctx.state = snap.state
@@ -715,6 +719,7 @@ def save_split_state(ctx: LiftContext) -> SplitSnapshot:
         base_inline=ctx.inline,
         ops_mark=len(start.ops),
         pins_mark=len(ctx.graph.pins),
+        assumptions_mark=len(ctx.graph.class_assumptions),
         blocks_mark=len(ctx.graph.blocks),
         saved_null_done=ctx.null_done,
         saved_taken=set(ctx.taken),
@@ -730,6 +735,7 @@ def rollback_split(ctx: LiftContext, snap: SplitSnapshot) -> bool:
     snap.start.term = None
     del snap.start.ops[snap.ops_mark:]
     del ctx.graph.pins[snap.pins_mark:]
+    del ctx.graph.class_assumptions[snap.assumptions_mark:]
     ctx.graph.truncate_blocks(snap.blocks_mark)
     ctx.null_done = snap.saved_null_done
     ctx.taken = snap.saved_taken

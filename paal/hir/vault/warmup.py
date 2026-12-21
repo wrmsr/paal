@@ -23,8 +23,13 @@ def warm_vault(*, run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | No
             return
 
         def _do_warm() -> None:
+            from ...llpy import compiler as _llpy_compiler  # noqa: F401, PLC0415
+            from ...llpy.lib import typechecks as _llpy_typechecks  # noqa: F401, PLC0415
+            from . import compact as _compact  # noqa: F401, PLC0415
             from . import loader as _loader  # noqa: PLC0415
+            from . import profiles as _profiles  # noqa: F401, PLC0415
             from . import refs as _refs  # noqa: PLC0415
+            from . import stubs_cache as _stubs_cache  # noqa: F401, PLC0415
             from . import validation as _validation  # noqa: PLC0415
             from .analyzerules import default_analyze_op_matcher  # noqa: PLC0415
             from .flowtypes import default_flow_type_matcher  # noqa: PLC0415

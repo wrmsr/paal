@@ -286,6 +286,7 @@ def ensure_cached_entry_stubs(
         read_only: bool = False,
         disable_hook: bool = False,
         run_scratch: ta.Callable[..., ta.Any] | None = None,
+        run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
 ) -> tuple[_entries.Stubs, bool]:
     """
     Populate `paal.hir.lowering.entries._STUBS` from the vault pack store if present (or build relocatable stubs and
@@ -293,17 +294,23 @@ def ensure_cached_entry_stubs(
     Pass `disable_hook=True` when calling from an application thread while `paal.install()` is active.
     When `run_scratch` is provided, a cache-miss build runs on the ephemeral scratch thread and returns encoded bytes
     so temporary QBE/ASM allocations never fragment the clean coordinator heap.
+    When `run_clean` is provided, `Stubs` materialization and global `_STUBS` / `PackStore` publication run on the
+    clean coordinator thread so ephemeral scratch threads never pin mimalloc segments.
     """
 
     tgt = target or get_native_target()
-    ps = _resolve_pack_store(store)
+    ps = run_clean(lambda: _resolve_pack_store(store)) if run_clean is not None else _resolve_pack_store(store)
     if disable_hook:
         _rt.set_thread_disabled(True)
 
     try:
         lay = _entries.layout()
         if lay.code_extra_index >= (1 << 63) or ps is None:
-            return _entries.stubs(SymbolTable(_rt.get_helper_addrs()), tgt), False
+            def _fallback_stubs() -> _entries.Stubs:
+                return _entries.stubs(SymbolTable(_rt.get_helper_addrs()), tgt)
+
+            st_fb = run_clean(_fallback_stubs) if run_clean is not None else _fallback_stubs()
+            return st_fb, False
         with _entries._STUBS_LOCK:  # noqa: SLF001
             if _entries._STUBS:  # noqa: SLF001
                 return _entries._STUBS[0], False  # noqa: SLF001
@@ -316,9 +323,13 @@ def ensure_cached_entry_stubs(
             raw = ps.load_entry_stubs(lay.code_extra_index)
             if raw is not None:
                 try:
-                    bundle = decode_stub_bundle(raw)
-                    st = materialize_stub_bundle(bundle, helpers, tgt, expected_epoch=ps.epoch)
-                    _entries._STUBS.append(st)  # noqa: SLF001
+                    def _load_hit() -> _entries.Stubs:
+                        bundle = decode_stub_bundle(raw)
+                        st_hit = materialize_stub_bundle(bundle, helpers, tgt, expected_epoch=ps.epoch)
+                        _entries._STUBS.append(st_hit)  # noqa: SLF001
+                        return st_hit
+
+                    st = run_clean(_load_hit) if run_clean is not None else _load_hit()
                     return st, True
                 except LoadError:
                     pass
@@ -329,15 +340,19 @@ def ensure_cached_entry_stubs(
                     return encode_stub_bundle(build_relocatable_stubs(helpers, tgt, epoch=ps.epoch))
 
                 encoded_raw: bytes = run_scratch(_build_encoded)
-                bundle = decode_stub_bundle(encoded_raw)
             else:
-                bundle = build_relocatable_stubs(helpers, tgt, epoch=ps.epoch)
-                encoded_raw = encode_stub_bundle(bundle)
-            st = materialize_stub_bundle(bundle, helpers, tgt, expected_epoch=ps.epoch)
-            _entries._STUBS.append(st)  # noqa: SLF001
-            if not eff_ro:
-                ps.save_entry_stubs(lay.code_extra_index, encoded_raw)
+                encoded_raw = encode_stub_bundle(build_relocatable_stubs(helpers, tgt, epoch=ps.epoch))
 
+            def _install_miss() -> _entries.Stubs:
+                bundle = decode_stub_bundle(encoded_raw)
+                st_miss = materialize_stub_bundle(bundle, helpers, tgt, expected_epoch=ps.epoch)
+                _entries._STUBS.append(st_miss)  # noqa: SLF001
+                if not eff_ro:
+                    clean_raw = bytes(bytearray(encoded_raw)) if run_scratch is not None else encoded_raw
+                    ps.save_entry_stubs(lay.code_extra_index, clean_raw)
+                return st_miss
+
+            st = run_clean(_install_miss) if run_clean is not None else _install_miss()
             return st, False
     finally:
         if disable_hook:

@@ -209,6 +209,7 @@ def _splice_profiled_call(
     start = lf.cur
     ops_mark = len(start.ops)
     pins_mark = len(lf.graph.pins)
+    assumptions_mark = len(lf.graph.class_assumptions)
     blocks_mark = len(lf.graph.blocks)
     saved_types = dict(st.types)
     if cal.kind == 'function':
@@ -257,6 +258,7 @@ def _splice_profiled_call(
 
     del start.ops[ops_mark:]
     del lf.graph.pins[pins_mark:]
+    del lf.graph.class_assumptions[assumptions_mark:]
     lf.graph.truncate_blocks(blocks_mark)
     st.types = saved_types
     return False
@@ -804,7 +806,7 @@ def call_ctor(
             break
 
     if init is object.__init__ and not kwnames and nargs == 0:
-        return _call_ctor_zero_arg(
+        if _call_ctor_zero_arg(
             lf,
             instr,
             callee,
@@ -813,7 +815,10 @@ def call_ctor(
             meta_ver,
             window,
             release_operands=True,
-        )
+        ):
+            lf.record_class_assumption('ctor_init', cls, '__init__', object.__init__)
+            return True
+        return False
 
     if (lf.inline is not None and lf.inline.resumed is None) or type(init) is not types.FunctionType:
         return False
@@ -823,6 +828,7 @@ def call_ctor(
         start = lf.cur
         ops_mark = len(start.ops)
         pins_mark = len(lf.graph.pins)
+        assumptions_mark = len(lf.graph.class_assumptions)
         blocks_mark = len(lf.graph.blocks)
         saved_types = dict(st.types)
         inst = _emit_ctor_guards_and_alloc(lf, instr, callee, cls, ver, meta_ver)
@@ -838,16 +844,18 @@ def call_ctor(
             bound_self_val=inst,
             ctor_inst=inst,
         ):
+            lf.record_class_assumption('ctor_init', cls, '__init__', init)
             return True
 
         del start.ops[ops_mark:]
         del lf.graph.pins[pins_mark:]
+        del lf.graph.class_assumptions[assumptions_mark:]
         lf.graph.truncate_blocks(blocks_mark)
         st.types = saved_types
 
     if explicit_args is not None and any(a.rep in NUMBERS for a in explicit_args):
         return False
-    return call_bound(
+    if call_bound(
         lf,
         instr,
         init,
@@ -859,7 +867,10 @@ def call_ctor(
         ctor_ver=ver,
         ctor_meta_ver=meta_ver,
         ctor_callee=callee,
-    )
+    ):
+        lf.record_class_assumption('ctor_init', cls, '__init__', init)
+        return True
+    return False
 
 
 ##

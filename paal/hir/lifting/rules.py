@@ -226,6 +226,22 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def record_class_assumption(
+            self,
+            kind: str,
+            cls: type,
+            attr: str,
+            expected: object = None,
+            *,
+            flag: bool = False,
+            extra_obj: object = None,
+            extra_str: str = '',
+    ) -> None:
+        """Record a class-level MRO lookup baked behind a type-version guard for vault load-time validation."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def pin_synth_tuple(self, tup: tuple[ta.Any, ...]) -> None:
         """
         Pin a compile-synthesized tuple (e.g. `isinstance(x, (A, B))`) without retaining a scratch-allocated tuple

@@ -9149,6 +9149,168 @@ def _process_dataclass__c1f309e9005b4cd6767150e2028c1cff709f1593():
 
 
 @_register(
+    installer_sha1='48339b5a2f5fb191d1b4ca0fc75cdb462016718b',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
+            ", False, False), ((('kind', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('attr', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('expected', True, True,"
+            " None, True, False, None, False, None), 'instance', 'value', False), (('by_value', True, True, None, True,"
+            " False, None, False, None), 'instance', 'value', False), (('flag', True, True, None, True, False, None, Fa"
+            "lse, None), 'instance', 'value', False), (('extra_ref', True, True, None, True, False, None, False, None),"
+            " 'instance', 'value', False), (('extra_str', True, True, None, True, False, None, False, None), 'instance'"
+            ", 'value', False), (('expected_code_digest', True, True, None, True, False, None, False, None), 'instance'"
+            ", 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,),"
+            " (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.vault.validation', 'ClassAttrCheck'),
+    ),
+)
+def _process_dataclass__48339b5a2f5fb191d1b4ca0fc75cdb462016718b():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__by_value__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__expected__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__expected_code_digest__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__extra_ref__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__extra_str__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__flag__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.kind == other.kind and
+                    self.cls == other.cls and
+                    self.attr == other.attr and
+                    self.expected == other.expected and
+                    self.by_value == other.by_value and
+                    self.flag == other.flag and
+                    self.extra_ref == other.extra_ref and
+                    self.extra_str == other.extra_str and
+                    self.expected_code_digest == other.expected_code_digest
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('kind', 'cls', 'attr', 'expected', 'by_value', 'flag', 'extra_ref', 'extra_str', 'expected_code_digest'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.kind,
+                self.cls,
+                self.attr,
+                self.expected,
+                self.by_value,
+                self.flag,
+                self.extra_ref,
+                self.extra_str,
+                self.expected_code_digest,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            kind,
+            cls,
+            attr,
+            expected=__dc_gen__init__default__expected__,
+            by_value=__dc_gen__init__default__by_value__,
+            flag=__dc_gen__init__default__flag__,
+            extra_ref=__dc_gen__init__default__extra_ref__,
+            extra_str=__dc_gen__init__default__extra_str__,
+            expected_code_digest=__dc_gen__init__default__expected_code_digest__,
+        ):
+            __dc_gen__object_setattr__(self, 'kind', kind)
+            __dc_gen__object_setattr__(self, 'cls', cls)
+            __dc_gen__object_setattr__(self, 'attr', attr)
+            __dc_gen__object_setattr__(self, 'expected', expected)
+            __dc_gen__object_setattr__(self, 'by_value', by_value)
+            __dc_gen__object_setattr__(self, 'flag', flag)
+            __dc_gen__object_setattr__(self, 'extra_ref', extra_ref)
+            __dc_gen__object_setattr__(self, 'extra_str', extra_str)
+            __dc_gen__object_setattr__(self, 'expected_code_digest', expected_code_digest)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'kind',
+                'cls',
+                'attr',
+                'expected',
+                'by_value',
+                'flag',
+                'extra_ref',
+                'extra_str',
+                'expected_code_digest',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"kind={self.kind!r}, "
+                f"cls={self.cls!r}, "
+                f"attr={self.attr!r}, "
+                f"expected={self.expected!r}, "
+                f"by_value={self.by_value!r}, "
+                f"flag={self.flag!r}, "
+                f"extra_ref={self.extra_ref!r}, "
+                f"extra_str={self.extra_str!r}, "
+                f"expected_code_digest={self.expected_code_digest!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
     installer_sha1='56d1c70bf2a9b5159e8de4ed89c1ca8b8a9de351',
     spec_keys=(
         (

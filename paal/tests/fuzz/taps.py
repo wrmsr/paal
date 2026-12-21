@@ -13,6 +13,9 @@ import threading
 import types
 import typing as ta
 
+from .introspect import ArenaSnapshot
+from .introspect import collect_introspection
+from .introspect import snapshot_arena
 from .models import CoverageSample
 from .models import EngineMode
 
@@ -155,6 +158,7 @@ class EngineTap:
         self._vault_errors_baseline: int = 0
         self._vault_hits_baseline: int = 0
         self._vault_saves_baseline: int = 0
+        self._arena_baseline: ArenaSnapshot = ArenaSnapshot()
 
     @property
     def mode(self) -> EngineMode:
@@ -185,23 +189,29 @@ class EngineTap:
     def install(self) -> None:
         if not self.is_jit:
             return
+        from ... import _rt
         from ... import install as paal_install
         from ...config import CodeReclaimConfig
         from ...config import DebugConfig
+        from ...config import VaultConfig
         from ...engines import get_engine
+        from ...runtime import _RUNTIME
 
         eng_name = self._mode.engine
         if eng_name is None:
             return
 
+        vault_cfg: VaultConfig | None = None
         if self._mode.vault:
             if not self._vault_dir:
                 raise ValueError('vault mode requires a vault_dir')
-            vault_mod = importlib.import_module('paal.hir.vault')
-            cfg = vault_mod.CacheConfig(cache_dir=self._vault_dir, single_pass=True, use_profiles=True)
-            eng_name = f'hir-fuzz-vault-{abs(hash(self._vault_dir)) % 100000}'
-            vault_mod.register_engine(cfg, name=eng_name)
-            self._registered_engine_name = eng_name
+            vault_cfg = VaultConfig(
+                cache_dir=self._vault_dir,
+                single_pass=True,
+                use_profiles=True,
+                flush_entries=8,
+                compact_threshold=4,
+            )
 
         reclaim_cfg: CodeReclaimConfig | None = None
         if self._mode.reclaim_code:
@@ -229,22 +239,32 @@ class EngineTap:
             self_accel=self._mode.self_accel,
             reclaim=reclaim_cfg,
             debug=debug_cfg,
+            vault=vault_cfg,
         )
         self._installed = True
+        # Disable JIT on this thread BEFORE resolving the lazily-loaded engine so `import paal.hir` never
+        # JIT-compiles itself on the harness thread (fixes lazy-engine import timeouts).
+        _rt.set_thread_disabled(True)
         try:
-            self._engine_obj = get_engine(eng_name)
-            if hasattr(self._engine_obj, 'on_compile'):
-                self._prev_on_compile = self._engine_obj.on_compile
-                self._engine_obj.on_compile = self._on_compile
+            rt_eng = _RUNTIME._engine  # noqa: SLF001
+            self._engine_obj = rt_eng if rt_eng is not None else get_engine(eng_name)
+            inner = getattr(self._engine_obj, '_inner', self._engine_obj)
+            if hasattr(inner, 'on_compile'):
+                self._prev_on_compile = inner.on_compile
+                inner.on_compile = self._on_compile
         except Exception:  # noqa: BLE001
             self._engine_obj = None
+        finally:
+            _rt.set_thread_disabled(False)
 
     def shutdown(self) -> None:
         if not self._installed:
             return
         try:
-            if self._engine_obj is not None and hasattr(self._engine_obj, 'on_compile'):
-                self._engine_obj.on_compile = self._prev_on_compile
+            if self._engine_obj is not None:
+                inner = getattr(self._engine_obj, '_inner', self._engine_obj)
+                if hasattr(inner, 'on_compile'):
+                    inner.on_compile = self._prev_on_compile
             close_fn = getattr(self._engine_obj, 'close', None)
             if callable(close_fn):
                 close_fn()
@@ -263,8 +283,10 @@ class EngineTap:
             self._hir_tiers.clear()
             self._frameless_count = 0
             self._graph_dumps.clear()
+        self._arena_baseline = snapshot_arena() if self._installed else ArenaSnapshot()
         if self._engine_obj is not None:
-            errs = getattr(self._engine_obj, 'errors', None)
+            inner = getattr(self._engine_obj, '_inner', self._engine_obj)
+            errs = getattr(inner, 'errors', None)
             if isinstance(errs, list):
                 errs.clear()
                 self._errors_baseline = 0
@@ -286,7 +308,7 @@ class EngineTap:
 
     def wait_targets_or_idle(self, targets: ta.Sequence[ta.Any], *, timeout: float = 15.0) -> bool:
         """
-        Wait until either every target is compiled/refused OR the JIT queue becomes idle.
+        Wait until either every target is compiled/refused OR the user JIT queue becomes idle.
         Avoids stalling on background `self_compile_queue` work under `self_accel=True`.
         """
 
@@ -294,6 +316,7 @@ class EngineTap:
             return True
         import time
 
+        from ... import _rt
         from ...runtime import is_runtime_idle
 
         deadline = time.monotonic() + timeout
@@ -301,9 +324,18 @@ class EngineTap:
         while time.monotonic() < deadline:
             if targets and all(self.is_target_settled(t) for t in targets):
                 return True
-            calm = calm + 1 if is_runtime_idle() else 0
-            if calm >= 2:
-                return True
+            if self._mode.self_accel:
+                qs = _rt.get_queue_stats()
+                user_idle = int(qs.get('user_compile', 0)) == 0 and int(qs.get('user_tier_up', 0)) == 0
+                calm = calm + 1 if user_idle else 0
+                if calm >= 4:
+                    return True
+            else:
+                calm = calm + 1 if is_runtime_idle() else 0
+                if calm >= 2:
+                    return True
+            if self._mode.reclaim_code and self._mode.max_code_bytes > 0:
+                self.trigger_reclaim(force_evict=False)
             time.sleep(0.02)
         return False
 
@@ -368,9 +400,22 @@ class EngineTap:
     def is_target_settled(self, fn: ta.Any) -> bool:
         if not self._installed:
             return True
+        import inspect
+
         from ... import get_compile_failure
         from ... import get_compiled_metadata
 
+        code = fn if isinstance(fn, types.CodeType) else getattr(fn, '__code__', None)
+        if self._mode.hookless and isinstance(code, types.CodeType):
+            # Hookless mode leaves generators/coroutines in the interpreter (CAVEATS.md).
+            gen_flags = (
+                inspect.CO_GENERATOR |
+                inspect.CO_COROUTINE |
+                inspect.CO_ASYNC_GENERATOR |
+                inspect.CO_ITERABLE_COROUTINE
+            )
+            if code.co_flags & gen_flags:
+                return True
         if get_compile_failure(fn) is not None:
             return True
         md = get_compiled_metadata(fn)
@@ -387,7 +432,8 @@ class EngineTap:
         if not self._installed or self._engine_obj is None:
             return ()
         out: list[str] = []
-        errs = getattr(self._engine_obj, 'errors', None)
+        inner = getattr(self._engine_obj, '_inner', self._engine_obj)
+        errs = getattr(inner, 'errors', None)
         if isinstance(errs, list):
             for e in errs[self._errors_baseline:]:
                 qn = getattr(e, 'qualname', '')
@@ -457,6 +503,7 @@ class EngineTap:
             hir_tiers = tuple(sorted(self._hir_tiers))
             frameless_count = self._frameless_count
 
+        intro = collect_introspection(targets, arena_before=self._arena_baseline) if self._installed else None
         return CoverageSample(
             hir_ops=hir_ops,
             hir_op_pairs=hir_pairs,
@@ -470,6 +517,7 @@ class EngineTap:
             bytecodes=tuple(sorted(bytecodes)),
             vault_hits=vault_hits,
             vault_saves=vault_saves,
+            introspection=intro if intro is not None else collect_introspection(()),
         )
 
     def graph_dump(self) -> str:

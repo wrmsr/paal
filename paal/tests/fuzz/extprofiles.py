@@ -923,6 +923,270 @@ class Py315ModernProfile(SourceProfile):
         return '\n'.join(lines) + '\n'
 
 
+##
+# Profile 13: Bytes/ByteArray new ops, IntMask / narrow big_ints, ClassMethodDescriptorType, loop tuple unpacks
+
+
+class BytesAndBigIntsProfile(SourceProfile):
+    """Exercises ByteArrayNew, BytesNew, ByteArrayExtendZero, IntMask, ClassMethodDescriptorType, and loop unpacks."""
+
+    @property
+    def name(self) -> str:
+        return 'bytes_and_bigints'
+
+    def generate(self, rng: random.Random, seed: int) -> str:
+        n_rounds = rng.randint(6, 14)
+        shift = rng.choice((29, 30, 31))
+        buf_sz = rng.choice((8, 16, 24, 32))
+        ext_sz = rng.choice((4, 8, 12))
+        lines = [
+            'M32 = 0xFFFFFFFF',
+            'M59 = 0x07FFFFFFFFFFFFFF',
+            '',
+            'class IntSub(int):',
+            '    pass',
+            '',
+            'def sha_like_rotate(seed_v, n):',
+            '    mask = 0xFFFFFFFF',
+            '    a = (seed_v + 0x6A09E667) & mask',
+            '    b = (seed_v + 0xBB67AE85) & mask',
+            '    c = (seed_v + 0x3C6EF372) & mask',
+            '    d = (seed_v + 0xA54FF53A) & mask',
+            '    for i in range(n):',
+            f'        wide = ((a << {shift}) | (a >> 2))',
+            '        s0 = (wide ^ (b << 13)) & mask',
+            '        neg_m = (-wide) & mask',
+            '        d, c, b, a = c, b, a, (d + s0 + (neg_m & 0xFF) + i) & mask',
+            '    return (a, b, c, d)',
+            '',
+            'def byte_ops_and_classmethods(n, tag):',
+            f'    ba = bytearray({buf_sz})',
+            f'    z = bytes({ext_sz})',
+            '    ba.extend(z)',
+            '    for i in range(min(n, len(ba))):',
+            '        ba[i] = (i * 17 + tag) & 0xFF',
+            '    w0 = int.from_bytes(ba[0:4], "big")',
+            '    w1 = int.from_bytes(ba[4:8], "little")',
+            '    w2 = IntSub.from_bytes(ba[0:2], "big")',
+            '    hx = bytes.fromhex("deadbeef")',
+            '    fl = float.fromhex("0x1.8p+1")',
+            '    dk = dict.fromkeys(("x", "y", "z"), tag)',
+            '    comp = [((k << 2) ^ tag) for k in range(min(n, 10))]',
+            '    dcomp = {k: (k + tag) for k in range(min(n, 6))}',
+            '    return (len(ba), w0, w1, type(w2).__name__, int(w2), hx, fl, len(dk), sum(comp), len(dcomp))',
+            '',
+            'TARGETS = ("sha_like_rotate", "byte_ops_and_classmethods")',
+            'TYPICAL_STEPS = 4',
+            'ADVERSARIAL_STEPS = 3',
+            'MUTATE_PHASES = 1',
+            '',
+            'def run_typical(step):',
+            f'    return (sha_like_rotate(step * 13 + 7, {n_rounds}), byte_ops_and_classmethods(8 + step, step + 1))',
+            '',
+            'def run_adversarial(step):',
+            '    if step == 0:',
+            '        return sha_like_rotate(1 << 61, 4)',
+            '    if step == 1:',
+            '        return byte_ops_and_classmethods(0, -1)',
+            '    return (sha_like_rotate(-99999999999999999999, 3), byte_ops_and_classmethods(2, 255))',
+            '',
+            'def mutate_state(phase):',
+            '    global M32',
+            '    M32 = 0x7FFFFFFF + phase',
+            '',
+            'def refcount_probe(sentinels):',
+            '    dk = dict.fromkeys(("a", "b"), sentinels[0])',
+            '    res = len(dk) + len(bytearray(4))',
+            '    dk.clear()',
+            '    return res',
+        ]
+        return '\n'.join(lines) + '\n'
+
+
+##
+# Profile 14: Packed, SoA, Inline, & Unboxed Dataclasses (`paal.utils.dataclasses`)
+
+
+class PackedDataclassesProfile(SourceProfile):
+    """Exercises `paal.utils.dataclasses` `packed=True`, `soa=True`, `inline=True`, `no_gc=True`, `unboxed=True`."""
+
+    @property
+    def name(self) -> str:
+        return 'packed_dataclasses'
+
+    def generate(self, rng: random.Random, seed: int) -> str:
+        n_rows = rng.randint(6, 14)
+        lines = [
+            'from paal.utils import dataclasses as pdc',
+            '',
+            '@pdc.dataclass(frozen=True, slots=True)',
+            '@pdc.class_options(no_gc=True, unboxed=True)',
+            'class Sym:',
+            '    kind: int = pdc.field(default=0) | pdc.field_options(unboxed="i32")',
+            '    ident: int = pdc.field(default=0) | pdc.field_options(unboxed="i32")',
+            '',
+            'SYM0 = Sym()',
+            '',
+            '@pdc.dataclass(slots=True)',
+            '@pdc.class_options(unboxed=True, packed=True)',
+            'class RowPacked:',
+            '    op: int = pdc.field(default=0) | pdc.field_options(unboxed="i32")',
+            '    arg0: int = pdc.field(default=0) | pdc.field_options(unboxed="u32")',
+            '    arg1: int = pdc.field(default=0) | pdc.field_options(unboxed="i32")',
+            '    tag: str = ""',
+            '    sym: Sym = pdc.field(default=SYM0) | pdc.field_options(inline=True)',
+            '    opt: Sym | None = pdc.field(default=None) | pdc.field_options(inline=True)',
+            '',
+            '@pdc.dataclass(slots=True)',
+            '@pdc.class_options(unboxed=True, soa=True)',
+            'class RowSoa:',
+            '    k: int = pdc.field(default=0) | pdc.field_options(unboxed="i32")',
+            '    v: int = pdc.field(default=0) | pdc.field_options(unboxed="i32")',
+            '    label: str = ""',
+            '',
+            'def build_and_mutate_packed(n, bias):',
+            '    p = pdc.Packed(RowPacked)',
+            '    for i in range(n):',
+            '        opt = Sym(i & 7, i + bias) if (i & 1) == 0 else None',
+            '        p.append(RowPacked(i + bias, i * 2, -i, f"r{i}", Sym(1, i), opt))',
+            '    tot = 0',
+            '    for idx in range(len(p)):',
+            '        row = p[idx]',
+            '        row.op = row.op + 1',
+            '        row.arg1 = row.arg1 - 1',
+            '        s = row.sym',
+            '        o = row.opt',
+            '        tot += row.op + row.arg0 + row.arg1 + s.ident + (o.ident if o is not None else -1)',
+            '    if len(p) >= 2:',
+            '        p[0] = RowPacked(99, 1, -2, "swapped", Sym(2, 3), Sym(4, 5))',
+            '        tot += p[0].op + len(p[0].tag)',
+            '    return (len(p), tot)',
+            '',
+            'def build_and_sum_soa(n, bias):',
+            '    s = pdc.Soa(RowSoa)',
+            '    for i in range(n):',
+            '        s.append(RowSoa(i, i * 3 + bias, f"s{i}"))',
+            '    acc = 0',
+            '    for i in range(len(s)):',
+            '        v = s[i]',
+            '        v.v = v.v + 2',
+            '        acc += v.k + v.v + len(v.label)',
+            '    return (len(s), acc)',
+            '',
+            'TARGETS = ("build_and_mutate_packed", "build_and_sum_soa")',
+            'TYPICAL_STEPS = 4',
+            'ADVERSARIAL_STEPS = 3',
+            'MUTATE_PHASES = 0',
+            '',
+            'def run_typical(step):',
+            f'    return (build_and_mutate_packed({n_rows}, step), build_and_sum_soa({n_rows}, step))',
+            '',
+            'def run_adversarial(step):',
+            '    if step == 0:',
+            '        return (build_and_mutate_packed(0, 0), build_and_sum_soa(0, 0))',
+            '    if step == 1:',
+            '        return (build_and_mutate_packed(1, -50), build_and_sum_soa(1, -50))',
+            '    return (build_and_mutate_packed(20, 1000), build_and_sum_soa(20, 1000))',
+            '',
+            'def refcount_probe(sentinels):',
+            '    p = pdc.Packed(RowPacked)',
+            '    p.append(RowPacked(1, 2, 3, "x", SYM0, None))',
+            '    n = len(p) + len(sentinels)',
+            '    del p',
+            '    return n',
+        ]
+        return '\n'.join(lines) + '\n'
+
+
+##
+# Profile 15: `paal/llpy/lib/` Containers, Dict/List/Set/Attr Stress
+
+
+class LlpyContainersStressProfile(SourceProfile):
+    """Hammers llpy dict/list/set/attr fast paths: split tables, tombstones, tuple2 keys, slices, sorts."""
+
+    @property
+    def name(self) -> str:
+        return 'llpy_containers_stress'
+
+    def generate(self, rng: random.Random, seed: int) -> str:
+        n_items = rng.randint(8, 16)
+        lines = [
+            'class Holder:',
+            '    shared_def = 42',
+            '    def __init__(self, a, b):',
+            '        self.a = a',
+            '        self.b = b',
+            '',
+            'def dict_tombstone_and_split(n, salt):',
+            '    d = {}',
+            '    t2 = {}',
+            '    for i in range(n):',
+            '        d[f"k{i}"] = i + salt',
+            '        t2[(i, i & 3)] = i * 5 + salt',
+            '    # Delete half to create tombstones, then reinsert & pop.',
+            '    removed = 0',
+            '    for i in range(0, n, 2):',
+            '        removed += d.pop(f"k{i}", 0)',
+            '    sd = d.setdefault("missing_sd", salt + 99)',
+            '    for i in range(0, n, 2):',
+            '        d[f"k{i}"] = i * 2 + salt',
+            '    # Split-table frozendict from instance __dict__.',
+            '    h = Holder(salt, salt + 1)',
+            '    fd = frozendict(h.__dict__)',
+            '    got_t2 = t2.get((1, 1), -1) + t2.get((999, 0), -2)',
+            '    return (removed, sd, len(d), fd["a"], fd.get("z", -1), got_t2)',
+            '',
+            'def list_set_and_attr_stress(n, salt):',
+            '    xs = [((i * 7 + salt) % 19) for i in range(n)]',
+            '    sl = xs[1:n:2]',
+            '    rev = xs[::-1]',
+            '    xs.sort()',
+            '    xs.extend(sl)',
+            '    s1 = set(xs)',
+            '    s2 = {0, 1, 2, salt % 19}',
+            '    u = len(s1 | s2)',
+            '    inter = len(s1 & s2)',
+            '    disj = s1.isdisjoint({999, 1000})',
+            '    h = Holder(salt, salt + 3)',
+            '    a0 = h.a + h.shared_def',
+            '    h.c = salt * 2',
+            '    a1 = getattr(h, "c", -1)',
+            '    del h.b',
+            '    a2 = getattr(h, "b", -7)',
+            '    xs.clear()',
+            '    return (len(rev), len(xs), u, inter, disj, a0, a1, a2)',
+            '',
+            'TARGETS = ("dict_tombstone_and_split", "list_set_and_attr_stress")',
+            'TYPICAL_STEPS = 4',
+            'ADVERSARIAL_STEPS = 3',
+            'MUTATE_PHASES = 1',
+            '',
+            'def run_typical(step):',
+            f'    return (dict_tombstone_and_split({n_items}, step), list_set_and_attr_stress({n_items}, step))',
+            '',
+            'def run_adversarial(step):',
+            '    if step == 0:',
+            '        return (dict_tombstone_and_split(0, 0), list_set_and_attr_stress(0, 0))',
+            '    if step == 1:',
+            '        return (dict_tombstone_and_split(1, -5), list_set_and_attr_stress(1, -5))',
+            '    return (dict_tombstone_and_split(32, 100), list_set_and_attr_stress(32, 100))',
+            '',
+            'def mutate_state(phase):',
+            '    Holder.shared_def = 100 + phase * 13',
+            '',
+            'def refcount_probe(sentinels):',
+            '    d = {"a": sentinels[0], "b": sentinels[1]}',
+            '    h = Holder(sentinels[0], sentinels[1])',
+            '    fd = frozendict(h.__dict__)',
+            '    xs = [sentinels[0], sentinels[1]]',
+            '    xs.clear()',
+            '    d.clear()',
+            '    return len(fd)',
+        ]
+        return '\n'.join(lines) + '\n'
+
+
 EXTRA_SOURCE_PROFILES: tuple[tuple[SourceProfile, float], ...] = (
     (RefcountsPeaProfile(), 1.6),
     (DeoptVmProfile(), 1.5),
@@ -930,4 +1194,7 @@ EXTRA_SOURCE_PROFILES: tuple[tuple[SourceProfile, float], ...] = (
     (GcCyclesProfile(), 1.1),
     (CodeChurnProfile(), 1.2),
     (Py315ModernProfile(), 1.5),
+    (BytesAndBigIntsProfile(), 1.6),
+    (PackedDataclassesProfile(), 1.5),
+    (LlpyContainersStressProfile(), 1.5),
 )

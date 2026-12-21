@@ -19,6 +19,7 @@ from .refs import ObjRef
 from .refs import ObjTypeRef
 from .refs import RefSymbolizer
 from .refs import SymbolizeError
+from .refs import TypeAttrRef
 from .reloccommon import _CONST_VALUE_TYPES
 from .reloccommon import _DYNAMIC_SLOT_REFS
 from .reloccommon import _IMMUTABLE_SELF_VALID_REFS
@@ -119,7 +120,7 @@ class AnalyzeCtx:
             if eval_ref is None:
                 raise UncacheableError(err_tag, type(obj).__name__)
             self.add_val(ValueEqualCheck(ref, eval_ref))
-        elif isinstance(ref, _DYNAMIC_SLOT_REFS):
+        elif isinstance(ref, (*_DYNAMIC_SLOT_REFS, TypeAttrRef)):
             self.add_val(ValueEqualCheck(ObjTypeRef(ref), self.register_obj(type(obj))))
 
 

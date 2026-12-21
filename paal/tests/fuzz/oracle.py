@@ -452,8 +452,11 @@ def execute_case(
                         tap.set_thread_disabled(True)
                     tap.wait_idle(timeout=15.0)
                 else:
-                    # HIR: run until primary targets reach Tier-2 or budget exhausted.
+                    # HIR: run until primary targets reach Tier-2 or warmup wall budget exhausted.
+                    warm_deadline = time.monotonic() + (10.0 if tap.mode.self_accel else 15.0)
                     for rnd in range(40):
+                        if time.monotonic() >= warm_deadline:
+                            break
                         tap.set_thread_disabled(False)
                         try:
                             for _ in range(4):
@@ -461,7 +464,8 @@ def execute_case(
                                     _call_raw(run_typical, s)
                         finally:
                             tap.set_thread_disabled(True)
-                        tap.wait_targets_or_idle(primary_targets, timeout=15.0)
+                        rem_w = max(0.5, min(6.0, warm_deadline - time.monotonic()))
+                        tap.wait_targets_or_idle(primary_targets, timeout=rem_w)
                         if rnd >= 1 and all(tap.is_target_settled(t) for t in primary_targets):
                             break
                 if tap.mode.reclaim_code:

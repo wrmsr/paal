@@ -304,6 +304,12 @@ class Graph:
     # detached/dead phis) so `dispose()` breaks 100% of non-GC IR cycles immediately by refcounting.
     _all_blocks: list[Block] = dc.field(default_factory=list, repr=False, compare=False)
     _all_phis: list[Phi] = dc.field(default_factory=list, repr=False, compare=False)
+    # Class-level attribute/method/property/dunder/super/ctor assumptions baked behind type-version guards:
+    # `(kind, cls, attr, expected_obj, flag, extra_obj, extra_str)`. Consumed by `paal/hir/vault` to emit
+    # `ClassAttrCheck` validation records so Process 2 rejects stale artifacts after Process-1 class mutations.
+    class_assumptions: list[tuple[str, type, str, ta.Any, bool, ta.Any, str]] = (
+        dc.field(default_factory=list) | dc.field_options(repr_fn='short')
+    )
 
     def __post_init__(self) -> None:
         if self.blocks:
@@ -420,6 +426,7 @@ class Graph:
         self._all_blocks.clear()
         self._all_phis.clear()
         self.pins.clear()
+        self.class_assumptions.clear()
 
     def __del__(self) -> None:
         if self._all_blocks or self._all_phis or self.blocks:

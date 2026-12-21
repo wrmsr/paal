@@ -31,14 +31,18 @@ from .analyzerules import default_analyze_op_matcher
 from .flowtypes import FlowTypeCtx
 from .flowtypes import compute_flow_types
 from .flowtypes import default_flow_type_matcher
+from .keys import code_digest
 from .refs import ObjRef
 from .refs import RefSymbolizer
 from .refs import SymbolizeError
 from .refs import TypeAttrRef
+from .reloccommon import _CONST_VALUE_TYPES
 from .reloccommon import _OBJ
 from .reloccommon import UncacheableError
 from .reloccommon import _Analysis
 from .reloccommon import _build_runtime_addr_map
+from .reloccommon import _encode_const_value
+from .validation import ClassAttrCheck
 from .validation import DeletePlanCheck
 from .validation import FieldPlanCheck
 from .validation import InlineKeysPreseed
@@ -65,6 +69,17 @@ def _seed_reloc_pins_and_hints(
         pins_by_id[id(p)] = p
         if issubclass(type(p), type) and p not in pins_types:
             pins_types.append(ta.cast(type, p))
+
+    for _, a_cls, _, a_exp, _, a_extra, _ in graph.class_assumptions:
+        pins_by_id.setdefault(id(a_cls), a_cls)
+        if a_cls not in pins_types:
+            pins_types.append(a_cls)
+        if a_extra is not None and issubclass(type(a_extra), type):
+            pins_by_id.setdefault(id(a_extra), a_extra)
+            if a_extra not in pins_types:
+                pins_types.append(ta.cast(type, a_extra))
+        if type(a_exp) is types.FunctionType:
+            pins_by_id.setdefault(id(a_exp), a_exp)
 
     for blk in order:
         for op in blk.ops:
@@ -155,7 +170,7 @@ def _seed_class_and_global_hints(
         for aname, aval in td.copy().items():
             if type(aname) is not str:
                 continue
-            sym.add_hint(aval, TypeAttrRef(cls_ref, aname))
+            sym.add_fallback_hint(aval, TypeAttrRef(cls_ref, aname))
             if type(aval) is types.FunctionType:
                 sym.hint_function(aval)
             elif type(aval) is classmethod:
@@ -245,6 +260,61 @@ def _collect_candidate_names_and_vsets(
     return graph_candidate_names, vset_specs, vset_slot_specs
 
 
+def _analyze_class_assumptions(ctx: AnalyzeCtx, graph: Graph) -> None:
+    """Emit `ClassAttrCheck` validation records for every class-level MRO lookup recorded during lifting."""
+
+    seen: set[tuple[str, int, str, int, bool, int, str]] = set()
+    for kind, cls, attr, expected, flag, extra_obj, extra_str in graph.class_assumptions:
+        key = (kind, id(cls), attr, id(expected), flag, id(extra_obj), extra_str)
+        if key in seen:
+            continue
+        seen.add(key)
+
+        cls_ref = ctx.register_obj(cls)
+        ctx.add_pin(cls_ref)
+        extra_ref: ObjRef | None = None
+        if extra_obj is not None:
+            extra_ref = ctx.register_obj(extra_obj)
+            ctx.add_pin(extra_ref)
+
+        if kind == 'object_class':
+            ctx.add_val(ClassAttrCheck(kind, cls_ref, attr))
+            continue
+
+        if type(expected) in _CONST_VALUE_TYPES:
+            exp_ref = _encode_const_value(expected, ctx.sym)
+            if exp_ref is None:
+                raise UncacheableError('unvalidatable_class_attr', f'{kind}:{cls}.{attr}')
+            ctx.add_val(ClassAttrCheck(
+                kind,
+                cls_ref,
+                attr,
+                expected=exp_ref,
+                by_value=True,
+                flag=flag,
+                extra_ref=extra_ref,
+                extra_str=extra_str,
+            ))
+        else:
+            if type(expected) is types.FunctionType:
+                ctx.sym.hint_function(expected)
+            exp_ref = ctx.register_obj(expected)
+            ctx.add_pin(exp_ref)
+            ctx.validate_const_or_dynamic_slot(expected, exp_ref, 'unvalidatable_class_attr')
+            cdig = code_digest(expected.__code__) if type(expected) is types.FunctionType else b''
+            ctx.add_val(ClassAttrCheck(
+                kind,
+                cls_ref,
+                attr,
+                expected=exp_ref,
+                by_value=False,
+                flag=flag,
+                extra_ref=extra_ref,
+                extra_str=extra_str,
+                expected_code_digest=cdig,
+            ))
+
+
 def _prepend_inline_keys_preseeds(
         validations: list[ValidationRecord],
         cls_by_ref: ta.Mapping[ObjRef, type],
@@ -258,6 +328,8 @@ def _prepend_inline_keys_preseeds(
         elif isinstance(vrec, StorePlanCheck) and not vrec.slot:
             p_cref = vrec.cls
         elif isinstance(vrec, (DeletePlanCheck, UnshadowedCheck)):
+            p_cref = vrec.cls
+        elif isinstance(vrec, ClassAttrCheck) and vrec.kind in ('class_value', 'method'):
             p_cref = vrec.cls
         if p_cref is not None and p_cref not in seen_preseed_cls:
             seen_preseed_cls.add(p_cref)
@@ -354,6 +426,7 @@ def analyze_graph(
         if isinstance(blk.term, (Leave, ForIter)) and blk.term.state.callee is not None:
             ctx.register_callee_frames(blk.term.state.callee)
 
+    _analyze_class_assumptions(ctx, graph)
     validations = _prepend_inline_keys_preseeds(ctx.validations, ctx.cls_by_ref)
     return _Analysis(
         sym=sym,

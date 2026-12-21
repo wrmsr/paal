@@ -44,6 +44,9 @@ from .refs import resolve_ref
 ##
 
 
+_MISSING: object = object()
+
+
 def _r_code_self(ctx: ResolveContext, _ref: CodeSelfRef) -> object:
     return ctx.code
 
@@ -87,13 +90,11 @@ def _r_own_builtins(ctx: ResolveContext, _ref: OwnBuiltinsDictRef) -> object:
 
 def _r_own_global_attr(ctx: ResolveContext, ref: OwnGlobalAttrRef) -> object:
     d = ctx.own_builtins if ref.from_builtins else ctx.own_globals
-    if (
-            d is None or
-            type(d) is not dict or
-            ref.name not in d
-    ):
+    if d is None or type(d) is not dict:
         raise ResolveError(f'own global {ref.name!r} missing')
-    val = d[ref.name]
+    val = d.get(ref.name, _MISSING)
+    if val is _MISSING:
+        raise ResolveError(f'own global {ref.name!r} missing')
     if type(val) is types.LazyImportType:
         raise ResolveError(f'own global {ref.name!r} is a lazy import')
     return val
@@ -121,9 +122,11 @@ def _r_module_attr(_ctx: ResolveContext, ref: ModuleAttrRef) -> object:
     if type(mod) is not types.ModuleType:
         raise ResolveError(f'module {ref.module!r} not loaded')
     md = mod.__dict__
-    if type(md) is not dict or ref.name not in md:
+    if type(md) is not dict:
         raise ResolveError(f'module attr {ref.module}.{ref.name} missing')
-    val = md[ref.name]
+    val = md.get(ref.name, _MISSING)
+    if val is _MISSING:
+        raise ResolveError(f'module attr {ref.module}.{ref.name} missing')
     if type(val) is types.LazyImportType:
         raise ResolveError(f'module attr {ref.module}.{ref.name} is a lazy import')
     return val
@@ -135,18 +138,20 @@ def _r_qualname(_ctx: ResolveContext, ref: QualnameRef) -> object:
         raise ResolveError(f'module {ref.module!r} not loaded')
     parts = ref.qualname.split('.')
     md = mod.__dict__
-    if type(md) is not dict or parts[0] not in md:
+    if type(md) is not dict:
         raise ResolveError(f'qualname root {ref.module}.{parts[0]} missing')
-    cur: object = md[parts[0]]
+    cur: object = md.get(parts[0], _MISSING)
+    if cur is _MISSING:
+        raise ResolveError(f'qualname root {ref.module}.{parts[0]} missing')
     if type(cur) is types.LazyImportType:
         raise ResolveError(f'qualname root {ref.module}.{parts[0]} is a lazy import')
     for part in parts[1:]:
         if not issubclass(type(cur), type):
             raise ResolveError(f'non-type intermediate in {ref.module}.{ref.qualname}')
         td = _safe_type_dict(ta.cast(type, cur))
-        if part not in td:
+        cur = td.get(part, _MISSING)
+        if cur is _MISSING:
             raise ResolveError(f'qualname part {part!r} missing on {ref.module}.{ref.qualname}')
-        cur = td[part]
         if type(cur) is types.LazyImportType:
             raise ResolveError(f'qualname part {part!r} on {ref.module}.{ref.qualname} is a lazy import')
     return _unwrap_descriptor(cur, ref.unwrap)
@@ -157,9 +162,9 @@ def _r_type_attr(ctx: ResolveContext, ref: TypeAttrRef) -> object:
     if not issubclass(type(owner), type):
         raise ResolveError(f'TypeAttrRef owner is not a type: {type(owner)}')
     td = _safe_type_dict(ta.cast(type, owner))
-    if ref.attr not in td:
+    val = td.get(ref.attr, _MISSING)
+    if val is _MISSING:
         raise ResolveError(f'attr {ref.attr!r} missing in type dict')
-    val = td[ref.attr]
     if type(val) is types.LazyImportType:
         raise ResolveError(f'attr {ref.attr!r} in type dict is a lazy import')
     return _unwrap_descriptor(val, ref.unwrap)
@@ -228,9 +233,12 @@ def _r_tuple_item(ctx: ResolveContext, ref: TupleItemRef) -> object:
 
 def _r_dict_item(ctx: ResolveContext, ref: DictItemRef) -> object:
     dobj = resolve_ref(ref.owner, ctx)
-    if type(dobj) is not dict or ref.key not in dobj:
+    if type(dobj) is not dict:
         raise ResolveError(f'dict key {ref.key!r} missing')
-    return dobj[ref.key]
+    val = dobj.get(ref.key, _MISSING)
+    if val is _MISSING:
+        raise ResolveError(f'dict key {ref.key!r} missing')
+    return val
 
 
 def _r_instance_slot_attr(ctx: ResolveContext, ref: InstanceSlotAttrRef) -> object:
@@ -269,9 +277,12 @@ def _r_instance_slot_attr(ctx: ResolveContext, ref: InstanceSlotAttrRef) -> obje
     except AttributeError:
         raise ResolveError(f'cannot safely read {ref.attr!r} on {tp}') from None
 
-    if type(od) is not dict or ref.attr not in od:
+    if type(od) is not dict:
         raise ResolveError(f'instance dict attr {ref.attr!r} missing')
-    return od[ref.attr]
+    val = od.get(ref.attr, _MISSING)
+    if val is _MISSING:
+        raise ResolveError(f'instance dict attr {ref.attr!r} missing')
+    return val
 
 
 def _prim_int(_ctx: ResolveContext, data: ta.Any) -> object:

@@ -39,15 +39,21 @@ from ..profiles import deserialize_profile
 from ..profiles import serialize_profile
 from ..refs import ModuleAttrRef
 from ..refs import ObjTypeRef
+from ..refs import OwnBuiltinsDictRef
+from ..refs import OwnGlobalAttrRef
+from ..refs import OwnGlobalsDictRef
 from ..refs import PrimitiveRef
 from ..refs import QualnameRef
 from ..refs import RefSymbolizer
 from ..refs import ResolveContext
+from ..refs import ResolveError
 from ..refs import SingletonRef
 from ..refs import SymbolizeError
 from ..refs import TypeAttrRef
 from ..refs import resolve_ref
 from ..store import DiskCacheStore
+from ..validation import ClassAttrCheck
+from ..validation import GlobalValueCheck
 from ..validation import ValidationError
 from ..validation import ValueEqualCheck
 from ..validation import validate_record
@@ -606,15 +612,104 @@ def test_seed_hints_and_symbolizer_tolerate_concurrent_dict_mutations() -> None:
     try:
         bdict = builtins.__dict__
         code = DynCls.keep.__code__
-        for _ in range(150):
+        cls_ref = ModuleAttrRef(mod_name, 'DynCls')
+        for idx in range(150):
             sym = RefSymbolizer(code, own_globals=mod.__dict__, own_builtins=bdict)
             _seed_class_and_global_hints((DynCls,), mod.__dict__, (code,), sym)
             sym._find_in_dict(mod.__dict__, DynCls.keep)  # noqa: SLF001
             sym._symbolize_code(code)  # noqa: SLF001
             assert _super_owner(DynCls, code, None) is DynCls
+
+            ctx = ResolveContext(code=code, own_globals=mod.__dict__, own_builtins=bdict)
+            k = idx % 64
+            for ref in (
+                    TypeAttrRef(cls_ref, f'a_{k}'),
+                    ModuleAttrRef(mod_name, f'g_{k}'),
+                    OwnGlobalAttrRef(f'g_{k}', False),
+                    QualnameRef(mod_name, f'DynCls.a_{k}'),
+            ):
+                try:
+                    resolve_ref(ref, ctx)
+                except ResolveError:
+                    pass
+
+            try:
+                validate_record(
+                    GlobalValueCheck(
+                        globals_dict=OwnGlobalsDictRef(),
+                        builtins_dict=OwnBuiltinsDictRef(),
+                        name=f'g_{k}',
+                        expected=PrimitiveRef('int', k),
+                    ),
+                    ctx,
+                )
+            except ValidationError:
+                pass
     finally:
         stop.set()
         t.join(timeout=10.0)
         sys.modules.pop(mod_name, None)
 
     assert not errors, errors
+
+
+def test_class_attr_check_unit_validation_and_codec() -> None:
+    """Unit test `ClassAttrCheck` binary codec round-trip and rejection of mutated class defaults/methods."""
+
+    import sys
+
+    from ..artifact import _from_tree
+    from ..artifact import _to_tree
+
+    mod_name = '_paal_vault_test_class_attr_unit'
+    mod = types.ModuleType(mod_name)
+    mod.__file__ = '<paal_vault_test_class_attr_unit>'
+
+    class Box:
+        shared_def = 42
+        big_def = 10_000
+
+        def __init__(self, a: int) -> None:
+            self.a = a
+
+        def calc(self, x: int) -> int:
+            return self.a + x
+
+    Box.__module__ = mod_name
+    Box.calc.__module__ = mod_name
+    mod.__dict__['Box'] = Box
+    sys.modules[mod_name] = mod
+
+    try:
+        _ = Box(1)  # seed split inline keys (`a`, not `shared_def`)
+        cls_ref = QualnameRef(mod_name, 'Box')
+        fn_ref = QualnameRef(mod_name, 'Box.calc')
+        ctx = ResolveContext(Box.calc.__code__, own_globals=mod.__dict__)
+
+        rec_cv = ClassAttrCheck('class_value', cls_ref, 'shared_def', PrimitiveRef('int', 42), by_value=True)
+        rec_ca = ClassAttrCheck('class_attr', cls_ref, 'big_def', PrimitiveRef('int', 10_000), by_value=True)
+        rec_m = ClassAttrCheck(
+            'method',
+            cls_ref,
+            'calc',
+            fn_ref,
+            by_value=False,
+            expected_code_digest=code_digest(Box.calc.__code__),
+        )
+        for rec in (rec_cv, rec_ca, rec_m):
+            assert _from_tree(_to_tree(rec)) == rec
+            validate_record(rec, ctx)
+
+        Box.shared_def = 100
+        Box.big_def = 20_000
+
+        def alt_calc(self: Box, x: int) -> int:
+            return self.a + x + 99
+
+        Box.calc = alt_calc  # type: ignore[method-assign]
+        ctx2 = ResolveContext(Box.calc.__code__, own_globals=mod.__dict__)
+        for rec in (rec_cv, rec_ca, rec_m):
+            with pytest.raises(ValidationError):
+                validate_record(rec, ctx2)
+    finally:
+        sys.modules.pop(mod_name, None)

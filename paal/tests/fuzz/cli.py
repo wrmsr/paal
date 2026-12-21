@@ -25,6 +25,8 @@ from .models import CEVAL_MODE
 from .models import FuzzCase
 from .models import RunConfig
 from .models import resolve_mode
+from .session import SessionConfig
+from .session import SessionFuzzer
 from .sourcegen import DEFAULT_REGISTRY
 from .sourcegen import generate_source_case
 from .workers import run_standalone
@@ -56,6 +58,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
             'hir-reclaim',
             'hir-sync',
             'hir-gc',
+            'hir-selfaccel-vault',
+            'hir-hookless-selfaccel',
+            'hir-hookless-vault',
+            'hir-full-combo',
         ]
     else:
         for raw in args.modes.split(','):
@@ -76,6 +82,14 @@ def _cmd_run(args: argparse.Namespace) -> int:
             modes.append('hir-gc')
         if args.reclaim_vault and 'hir-reclaim-vault' not in modes:
             modes.append('hir-reclaim-vault')
+        if args.self_accel_vault and 'hir-selfaccel-vault' not in modes:
+            modes.append('hir-selfaccel-vault')
+        if args.hookless_self_accel and 'hir-hookless-selfaccel' not in modes:
+            modes.append('hir-hookless-selfaccel')
+        if args.hookless_vault and 'hir-hookless-vault' not in modes:
+            modes.append('hir-hookless-vault')
+        if args.full_combo and 'hir-full-combo' not in modes:
+            modes.append('hir-full-combo')
 
     profiles = tuple(p.strip() for p in args.profiles.split(',') if p.strip()) if args.profiles else ()
     cfg = RunConfig(
@@ -102,10 +116,37 @@ def _cmd_run(args: argparse.Namespace) -> int:
         threads=bool(args.threads or args.all_modes),
         malformed=bool(args.malformed or args.all_modes),
         vault=bool(args.vault or args.all_modes),
+        adaptive=not args.no_adaptive,
+        ast_transform_rate=float(args.ast_transform_rate),
     )
 
     coord = FuzzCoordinator(cfg, quiet=bool(args.quiet))
     stats = coord.run()
+    return 1 if stats.unique_findings > 0 else 0
+
+
+def _cmd_session(args: argparse.Namespace) -> int:
+    modes = tuple(tok.strip() for tok in args.modes.split(',') if tok.strip())
+    profiles = tuple(p.strip() for p in args.profiles.split(',') if p.strip()) if args.profiles else ()
+    cfg = SessionConfig(
+        out_dir=os.path.abspath(args.out),
+        modes=modes,
+        profiles=profiles,
+        jobs=int(args.jobs),
+        sessions=args.sessions,
+        max_seconds=args.seconds,
+        steps_per_session=int(args.steps),
+        polluter_rate=float(args.polluter_rate),
+        ast_transform_rate=float(args.ast_transform_rate),
+        seed=int(args.seed),
+        case_timeout_s=float(args.timeout),
+        refcount_calls=int(args.refcount_calls),
+        threads=bool(args.threads),
+        forcing=bool(args.forcing),
+        status_interval_s=float(args.status_interval),
+    )
+    fuzzer = SessionFuzzer(cfg, quiet=bool(args.quiet))
+    stats = fuzzer.run()
     return 1 if stats.unique_findings > 0 else 0
 
 
@@ -284,7 +325,13 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument('--sync-debug', action='store_true', help='add hir-sync mode (DebugConfig(sync=True))')
     r.add_argument('--concurrent-gc', action='store_true', help='add hir-gc mode (interleaved paal.gc.collect)')
     r.add_argument('--reclaim-vault', action='store_true', help='add hir-reclaim-vault 2-process mode')
+    r.add_argument('--self-accel-vault', action='store_true', help='add hir-selfaccel-vault 2-process mode')
+    r.add_argument('--hookless-self-accel', action='store_true', help='add hir-hookless-selfaccel mode')
+    r.add_argument('--hookless-vault', action='store_true', help='add hir-hookless-vault 2-process mode')
+    r.add_argument('--full-combo', action='store_true', help='add hir-full-combo (reclaim+gc+selfaccel) mode')
     r.add_argument('--vault', action='store_true', help='add 2-process hir-vault cross-ASLR reload mode')
+    r.add_argument('--no-adaptive', action='store_true', help='disable decaying-score adaptive mutation learning')
+    r.add_argument('--ast-transform-rate', type=float, default=0.50, help='AST transform share on fallback mutations')
     r.add_argument('--forcing', action='store_true', help='run Forcing(leave/side) + observed sweep on all HIR cases')
     r.add_argument('--cross-arch', action='store_true', help='also assemble HIR targets for arm64')
     r.add_argument('--threads', action='store_true', help='run multi-threaded chaos stress after parity checks')
@@ -312,6 +359,25 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument('--status-interval', type=float, default=5.0, help='status print interval in seconds')
     r.add_argument('--quiet', action='store_true', help='suppress periodic status output')
     r.set_defaults(func=_cmd_run)
+
+    ss = sub.add_parser('session', help='run long-lived shared-process session fuzzing with polluters')
+    ss.add_argument('--out', required=True, help='output directory for findings and session transcripts')
+    ss.add_argument('--modes', default='hir,hir-reclaim', help='comma-separated modes (default: hir,hir-reclaim)')
+    ss.add_argument('--profiles', default='', help='comma-separated source profile filter')
+    ss.add_argument('--jobs', type=int, default=2, help='parallel session worker slots (default: 2)')
+    ss.add_argument('--sessions', type=int, default=None, help='stop after N sessions')
+    ss.add_argument('--seconds', type=float, default=None, help='stop after S seconds')
+    ss.add_argument('--steps', type=int, default=24, help='interleaved polluter+target steps per session')
+    ss.add_argument('--polluter-rate', type=float, default=0.35, help='fraction of steps running polluter scripts')
+    ss.add_argument('--ast-transform-rate', type=float, default=0.40, help='AST transform probability on targets')
+    ss.add_argument('--seed', type=int, default=0, help='base RNG seed')
+    ss.add_argument('--timeout', type=float, default=60.0, help='per-step timeout in seconds')
+    ss.add_argument('--refcount-calls', type=int, default=4, help='refcount probe repeat calls')
+    ss.add_argument('--threads', action='store_true', help='enable MT chaos inside session steps')
+    ss.add_argument('--forcing', action='store_true', help='enable forced-deopt checks inside session steps')
+    ss.add_argument('--status-interval', type=float, default=5.0)
+    ss.add_argument('--quiet', action='store_true')
+    ss.set_defaults(func=_cmd_session)
 
     rp = sub.add_parser('replay', help='replay a saved case.json or finding directory')
     rp.add_argument('target', help='path to finding directory or case.json')

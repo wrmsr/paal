@@ -17,6 +17,7 @@ import threading
 import time
 import typing as ta
 
+from .adaptive import AdaptiveMutatorEngine
 from .corpus import Corpus
 from .corpus import CoverageTracker
 from .corpus import FindingStore
@@ -49,9 +50,14 @@ class CampaignStats:
     by_kind: dict[str, int] = dc.field(default_factory=dict)
     by_mode_failures: dict[str, int] = dc.field(default_factory=dict)
 
-    def to_dict(self, coverage: CoverageTracker, corpus_size: int) -> dict[str, ta.Any]:
+    def to_dict(
+            self,
+            coverage: CoverageTracker,
+            corpus_size: int,
+            adaptive: AdaptiveMutatorEngine | None = None,
+    ) -> dict[str, ta.Any]:
         elapsed = max(0.001, time.monotonic() - self.started_monotonic) if self.started_monotonic else 0.0
-        return {
+        out: dict[str, ta.Any] = {
             'elapsed_s': round(elapsed, 2),
             'cases_executed': self.cases_executed,
             'cases_per_sec': round(self.cases_executed / elapsed, 3) if elapsed > 0 else 0.0,
@@ -65,6 +71,9 @@ class CampaignStats:
             'by_mode_failures': dict(self.by_mode_failures),
             'coverage': coverage.summary_dict(),
         }
+        if adaptive is not None:
+            out['adaptive'] = adaptive.summary_dict()
+        return out
 
 
 def _try_import(mod_name: str) -> ta.Any:
@@ -113,10 +122,19 @@ class FuzzCoordinator:
         self._bc_mod = _try_import('paal.tests.fuzz.bytecodegen')
         self._mut_mod = _try_import('paal.tests.fuzz.mutators')
         self._shrink_mod = _try_import('paal.tests.fuzz.shrinker')
+        self._adaptive: AdaptiveMutatorEngine | None = None
+        if config.adaptive and self._mut_mod is not None:
+            arms = getattr(self._mut_mod, 'ALL_MUTATION_ARMS', ())
+            if arms:
+                self._adaptive = AdaptiveMutatorEngine(arms)
 
     @property
     def store(self) -> FindingStore:
         return self._store
+
+    @property
+    def adaptive(self) -> AdaptiveMutatorEngine | None:
+        return self._adaptive
 
     @property
     def coverage(self) -> CoverageTracker:
@@ -168,21 +186,45 @@ class FuzzCoordinator:
             roll_bc = self._rng.random()
             roll_mal = self._rng.random()
             parent = (
-                self._corpus.pick(self._rng)
+                self._corpus.pick(self._rng, coverage=self._coverage)
                 if (len(self._corpus) > 0 and roll_mut < self._cfg.mutation_rate and self._mut_mod is not None)
                 else None
             )
+            chosen_arm: str | None = None
+            if parent is not None and self._adaptive is not None:
+                allowed = (
+                    getattr(self._mut_mod, 'BYTECODE_ONLY_ARMS', None)
+                    if parent.kind == 'bytecode' else
+                    getattr(self._mut_mod, 'SOURCE_MUTATION_ARMS', None)
+                )
+                chosen_arm = self._adaptive.select(self._rng, allowed=allowed)
 
         # Malformed decode-only lane (when enabled, ~10% of cases or 100% if only malformed mode requested).
         only_malformed = len(self._modes) == 1 and self._modes[0].malformed_only
         if self._bc_mod is not None and (only_malformed or (self._cfg.malformed and roll_mal < 0.10)):
             return self._bc_mod.generate_malformed_case(case_seed)
 
-        # Mutate an interesting corpus seed when available.
+        # Mutate an interesting corpus seed when available (driven by adaptive learner if enabled).
         if parent is not None and self._mut_mod is not None:
-            mutated = self._mut_mod.mutate_case(parent, case_seed)
+            mutated = self._mut_mod.mutate_case(
+                parent,
+                case_seed,
+                strategy=chosen_arm,
+                ast_transform_rate=self._cfg.ast_transform_rate,
+            )
             if mutated is not None:
                 return mutated
+            if chosen_arm is not None and self._adaptive is not None:
+                with self._lock:
+                    self._adaptive.record_outcome(chosen_arm, applicable=False)
+                # Fall back once to a random mutator so the mutation slot is still productive.
+                fallback = self._mut_mod.mutate_case(
+                    parent,
+                    case_seed + 17,
+                    ast_transform_rate=self._cfg.ast_transform_rate,
+                )
+                if fallback is not None:
+                    return fallback
 
         # Bizarre bytecode / bytecode-mutated source lane (when Slice 2 is present).
         explicit_bc = bool(self._cfg.profiles) and all(p.startswith('bc_') for p in self._cfg.profiles)
@@ -211,7 +253,7 @@ class FuzzCoordinator:
             if not force and (now - self._last_status_ts) < self._cfg.status_interval_s:
                 return
             self._last_status_ts = now
-            snap = self._stats.to_dict(self._coverage, len(self._corpus))
+            snap = self._stats.to_dict(self._coverage, len(self._corpus), self._adaptive)
 
         try:
             tmp_path = os.path.join(self._cfg.out_dir, 'stats.json.tmp')
@@ -232,7 +274,8 @@ class FuzzCoordinator:
             f'findings={snap["unique_findings"]}u/{snap["total_findings"]}t | '
             f'cov: hir_ops={cov["hir_ops"]} pairs={cov["hir_op_pairs"]} '
             f'rote={cov["rote_forms"]} bc={cov["bytecodes"]} '
-            f'fl={cov["frameless_cases"]} ub={cov["unboxed_cases"]} deopts={cov["total_deopts"]} | '
+            f'fl={cov["frameless_cases"]} ub={cov["unboxed_cases"]} '
+            f'deopts={cov["total_deopts"]} instab={cov["max_instability"]:.1f} | '
             f'corpus={snap["corpus_size"]}',
             flush=True,
         )
@@ -391,6 +434,9 @@ class FuzzCoordinator:
                 expected = ref_res.phases
                 any_failed = False
                 novelty = 0
+                best_instab = 0.0
+                total_elapsed_ms = 0.0
+                all_feats: list[str] = []
 
                 # Step 2: Execute on every configured JIT engine mode.
                 for mode in self._modes:
@@ -431,8 +477,14 @@ class FuzzCoordinator:
                         if not res.ok and res.failure_kind == 'forcing_mismatch' and not mode.forcing:
                             mode = dc.replace(mode, forcing=True)
 
+                    total_elapsed_ms += res.elapsed_ms
+                    instab = res.coverage.introspection.instability_score
+                    if instab > best_instab:
+                        best_instab = instab
+
                     with self._lock:
                         novelty += self._coverage.observe(res.coverage)
+                        all_feats.extend(self._coverage.extract_features(res.coverage))
 
                     if not res.ok:
                         any_failed = True
@@ -452,8 +504,29 @@ class FuzzCoordinator:
                         self._stats.cases_failed += 1
                     else:
                         self._stats.cases_ok += 1
-                    if novelty > 0 and not any_failed:
-                        self._corpus.add(case, novelty_score=novelty)
+                    if case.mutation_arm and self._adaptive is not None:
+                        self._adaptive.record_outcome(
+                            case.mutation_arm,
+                            novelty=novelty,
+                            instability_score=best_instab,
+                            found_bug=any_failed,
+                        )
+                    if case.parent_id is not None:
+                        self._corpus.record_child_outcome(
+                            case.parent_id,
+                            novelty=novelty,
+                            instability_score=best_instab,
+                            found_bug=any_failed,
+                        )
+                    if not any_failed and (novelty > 0 or best_instab >= 4.0):
+                        self._corpus.add(
+                            case,
+                            novelty_score=novelty,
+                            elapsed_ms=total_elapsed_ms,
+                            instability_score=best_instab,
+                            features=tuple(dict.fromkeys(all_feats)),
+                            coverage=self._coverage,
+                        )
 
                 self._emit_status()
         finally:

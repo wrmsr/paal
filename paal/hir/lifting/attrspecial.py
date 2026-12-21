@@ -94,6 +94,7 @@ class SpecialAttrRules:
         st = lf.state
         state = lf.frame_state(instr)
         lf.guard_type(owner.value, cls, plan.version, state)
+        lf.record_class_assumption('special', cls, name, plan.member, extra_str=plan.receiver)
         lf.pin(plan.member)
         st.stack[-1] = Entry(lf.emit(Const(obj=plan.member, type=fixed_type(plan.member))))
         if plan.receiver == 'self':
@@ -199,10 +200,11 @@ class SpecialAttrRules:
         lf = self._l
         st = lf.state
         cls, me = st.stack[-2], st.stack[-1]
+        name = lf.code.co_names[instr.oparg >> 2]
         plan = plan_super_attr(
             of,
             lf.code,
-            lf.code.co_names[instr.oparg >> 2],
+            name,
             explicit_owner=explicit_owner,
         )
         if plan is None:
@@ -224,6 +226,7 @@ class SpecialAttrRules:
             ):
                 lf.pin(of)
                 lf.pin(plan.owner)
+                lf.record_class_assumption('super_attr', of, name, plan.getter, flag=True, extra_obj=plan.owner)
                 return True
             return False
 
@@ -231,6 +234,7 @@ class SpecialAttrRules:
         if need_cls_guard:
             lf.emit(GuardIs(args=[cls.value], obj=plan.owner, state=state))
         lf.guard_type(me.value, of, plan.version, state)
+        lf.record_class_assumption('super_attr', of, name, plan.found, flag=False, extra_obj=plan.owner)
         lf.pin(plan.owner)
         lf.pin(plan.found)
         del st.stack[-3:]
@@ -250,10 +254,11 @@ class SpecialAttrRules:
         lf = self._l
         st = lf.state
         cls, me = st.stack[-2], st.stack[-1]
+        name = lf.code.co_names[instr.oparg >> 2]
         plan = plan_super(
             of,
             lf.code,
-            lf.code.co_names[instr.oparg >> 2],
+            name,
             explicit_owner=explicit_owner,
         )
         if plan is None:
@@ -263,6 +268,7 @@ class SpecialAttrRules:
         if not (isinstance(cls.value, Const) and cls.value.obj is plan.owner):
             lf.emit(GuardIs(args=[cls.value], obj=plan.owner, state=state))
         lf.guard_type(me.value, of, plan.version, state)
+        lf.record_class_assumption('super', of, name, plan.found, extra_obj=plan.owner)
         lf.pin(plan.owner)
         lf.pin(plan.found)
         del st.stack[-3:]

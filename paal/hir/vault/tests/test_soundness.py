@@ -660,3 +660,194 @@ def test_mutated_globals_reject_stale_vault_artifacts_cross_process() -> None:
         assert rl['out'] == [4, 10_001, 2.5, 'alpha', 11, 101, 5, 2], rl
         lfr = rl['stats'].get('load_failure_reasons', {})
         assert 'resolve failed for FieldPlanCheck' not in lfr, lfr
+
+
+def test_mutated_class_attrs_and_methods_reject_stale_vault_artifacts_cross_process() -> None:
+    """
+    Regression test for `ClassAttrCheck`: Process 1 mutates class attributes (`plan_class_value`, `plan_class_attr`,
+    PEA-folded class defaults, managed-dict fallback defaults, non-small ints) and monkey-patches methods,
+    classmethods, properties, dunders, and `super()` targets before saving recompiled artifacts.
+    Process 2 MUST:
+      1. Achieve genuine Vault cache hits on unmutated artifacts (no false rejections).
+      2. Reject every stale artifact trained after Process-1 class mutations, returning exact fresh results.
+    """
+
+    mod_src = textwrap.dedent("""
+        class Base:
+            base_val = 10
+            def super_m(self, x):
+                return x + 5
+
+        class Holder(Base):
+            shared_def = 42
+            big_def = 10_000
+
+            def __init__(self, a, b):
+                self.a = a
+                self.b = b
+
+            def calc(self, x):
+                return self.a + x + 1
+
+            @classmethod
+            def tag(cls, x):
+                return x + 100
+
+            @property
+            def prop(self):
+                return self.a * 2
+
+            def __len__(self):
+                return 3
+
+            def call_super(self, x):
+                return super().super_m(x) + super().base_val
+
+        def alt_calc(self, x):
+            return self.a + x + 900
+
+        @classmethod
+        def alt_tag(cls, x):
+            return x + 9000
+
+        def alt_prop(self):
+            return self.a * 20
+
+        def alt_len(self):
+            return 99
+
+        def alt_super_m(self, x):
+            return x + 500
+
+        def read_pea_default(salt):
+            h = Holder(salt, salt + 1)
+            return h.a + h.shared_def + h.big_def
+
+        def read_class_attr(salt):
+            return salt + Holder.shared_def + Holder.big_def
+
+        def call_method_and_cls(h, x):
+            return h.calc(x) + Holder.tag(x) + h.prop + len(h) + h.call_super(x)
+    """)
+
+    runner = textwrap.dedent("""
+        import json, sys
+        import paal
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import mut_cls_mod as m
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
+        eng = register_engine(cfg, name='hir_mut_cls')
+        paal.install(threshold=2, engine='hir_mut_cls', direct_entries=True)
+        try:
+            if phase == 'train_clean':
+                for _ in range(16):
+                    for _ in range(8):
+                        h = m.Holder(3, 4)
+                        out = (
+                            m.read_pea_default(3),
+                            m.read_class_attr(3),
+                            m.call_method_and_cls(h, 3),
+                        )
+                    wait_jit_idle(timeout=30.0)
+            elif phase == 'train_mutated':
+                for _ in range(8):
+                    for _ in range(8):
+                        h = m.Holder(3, 4)
+                        m.read_pea_default(3)
+                        m.read_class_attr(3)
+                        m.call_method_and_cls(h, 3)
+                    wait_jit_idle(timeout=30.0)
+                m.Holder.shared_def = 100
+                m.Holder.big_def = 20_000
+                m.Base.base_val = 777
+                m.Base.super_m = m.alt_super_m
+                m.Holder.calc = m.alt_calc
+                m.Holder.tag = m.alt_tag
+                m.Holder.prop = property(m.alt_prop)
+                m.Holder.__len__ = m.alt_len
+                for _ in range(20):
+                    for _ in range(8):
+                        h = m.Holder(3, 4)
+                        out = (
+                            m.read_pea_default(3),
+                            m.read_class_attr(3),
+                            m.call_method_and_cls(h, 3),
+                        )
+                    wait_jit_idle(timeout=30.0)
+            else:
+                for _ in range(12):
+                    for _ in range(8):
+                        h = m.Holder(3, 4)
+                        out = (
+                            m.read_pea_default(3),
+                            m.read_class_attr(3),
+                            m.call_method_and_cls(h, 3),
+                        )
+                    wait_jit_idle(timeout=30.0)
+
+            from_cache = {
+                fn.__name__: bool((paal.get_compiled_metadata(fn.__code__) or {}).get('from_disk_cache'))
+                for fn in (m.read_pea_default, m.read_class_attr, m.call_method_and_cls)
+            }
+            print('JSON_RESULT:' + json.dumps({
+                'out': list(out),
+                'from_cache': from_cache,
+                'stats': eng.stats.snapshot(),
+                'errors': eng._cache_errors,
+            }))
+        finally:
+            paal.shutdown()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = os.path.join(d, 'mod')
+        clean_cache = os.path.join(d, 'cache_clean')
+        mut_cache = os.path.join(d, 'cache_mut')
+        os.makedirs(mod_dir)
+        with open(os.path.join(mod_dir, 'mut_cls_mod.py'), 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+
+        phases = Phases()
+
+        def run(cache_dir: str, phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        expected_clean = [
+            3 + 42 + 10_000,
+            3 + 42 + 10_000,
+            (3 + 3 + 1) + (3 + 100) + (3 * 2) + 3 + ((3 + 5) + 10),
+        ]
+        expected_mut = [
+            3 + 100 + 20_000,
+            3 + 100 + 20_000,
+            (3 + 3 + 900) + (3 + 9000) + (3 * 20) + 99 + ((3 + 500) + 777),
+        ]
+
+        # 1. Clean train -> clean reload MUST hit disk cache cleanly!
+        tr_clean = run(clean_cache, 'train_clean')
+        assert not tr_clean['errors'], tr_clean
+        assert tr_clean['out'] == expected_clean, tr_clean
+        rl_clean = run(clean_cache, 'reload')
+        assert not rl_clean['errors'], rl_clean
+        assert rl_clean['out'] == expected_clean, rl_clean
+        assert all(rl_clean['from_cache'].values()), rl_clean
+
+        # 2. Mutated train -> fresh reload MUST reject stale class-attr/method artifacts!
+        tr_mut = run(mut_cache, 'train_mutated')
+        assert not tr_mut['errors'], tr_mut
+        assert tr_mut['out'] == expected_mut, tr_mut
+        rl_mut = run(mut_cache, 'reload')
+        assert not rl_mut['errors'], rl_mut
+        assert rl_mut['out'] == expected_clean, rl_mut
+        assert not any(rl_mut['from_cache'].values()), rl_mut
+        assert rl_mut['stats']['load_failures'] >= 3, rl_mut

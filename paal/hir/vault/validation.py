@@ -52,6 +52,8 @@ _IMMUTABLETYPE = 1 << 8
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
 
+_MISSING: object = object()
+
 _PRESEED_LOCK = threading.Lock()
 
 
@@ -90,7 +92,8 @@ def _maybe_preseed_inline_keys(cls: type, keys: tuple[str, ...]) -> None:
             is_descr = False
             for base in mro[:-1]:
                 btd = type.__dict__['__dict__'].__get__(base)
-                if fname in btd and hasattr(type(btd[fname]), '__set__'):
+                bval = btd.get(fname, _MISSING)
+                if bval is not _MISSING and hasattr(type(bval), '__set__'):
                     is_descr = True
                     break
             if not is_descr:
@@ -294,6 +297,24 @@ class ValueEqualCheck(ValidationRecord):
 
     target: ObjRef
     expected: ObjRef
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ClassAttrCheck(ValidationRecord):
+    """
+    Verify a class-level MRO attribute/method/property/dunder/ctor/super lookup baked behind a type-version guard
+    still resolves to the exact same object/value in Process 2.
+    """
+
+    kind: str
+    cls: ObjRef
+    attr: str
+    expected: ObjRef | None = None
+    by_value: bool = False
+    flag: bool = False
+    extra_ref: ObjRef | None = None
+    extra_str: str = ''
+    expected_code_digest: bytes = b''
 
 
 ##

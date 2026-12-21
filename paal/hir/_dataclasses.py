@@ -758,7 +758,7 @@ def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
 
 
 @_register(
-    installer_sha1='6ad74cccc24a3173a9d9608e2fb4fc8d98712604',
+    installer_sha1='29b5ce5d75a9e50a2b371a83118a8816cc9a5fb2',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
@@ -775,17 +775,18 @@ def _process_dataclass__411c97f5df08c0199bd9f35c1096158a5feb14c2():
             ", None), 'instance', 'missing', 'short'), (('start', True, True, None, True, False, None, False, None), 'i"
             "nstance', 'missing', 'short'), (('ops_mark', True, True, None, True, False, None, False, None), 'instance'"
             ", 'missing', False), (('pins_mark', True, True, None, True, False, None, False, None), 'instance', 'missin"
-            "g', False), (('blocks_mark', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
-            "se), (('taken_mark', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), "
-            "False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (Non"
-            "e,), (None,)))"
+            "g', False), (('assumptions_mark', True, True, None, True, False, None, False, None), 'instance', 'missing'"
+            ", False), (('blocks_mark', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
+            "), (('taken_mark', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), Fa"
+            "lse), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,"
+            "), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.lifting.inlining.common', 'LifterSnapshot'),
     ),
 )
-def _process_dataclass__6ad74cccc24a3173a9d9608e2fb4fc8d98712604():
+def _process_dataclass__29b5ce5d75a9e50a2b371a83118a8816cc9a5fb2():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -818,6 +819,7 @@ def _process_dataclass__6ad74cccc24a3173a9d9608e2fb4fc8d98712604():
                     self.start == other.start and
                     self.ops_mark == other.ops_mark and
                     self.pins_mark == other.pins_mark and
+                    self.assumptions_mark == other.assumptions_mark and
                     self.blocks_mark == other.blocks_mark and
                     self.taken_mark == other.taken_mark
                 )
@@ -843,6 +845,7 @@ def _process_dataclass__6ad74cccc24a3173a9d9608e2fb4fc8d98712604():
             start,
             ops_mark,
             pins_mark,
+            assumptions_mark,
             blocks_mark,
             taken_mark,
         ):
@@ -860,6 +863,7 @@ def _process_dataclass__6ad74cccc24a3173a9d9608e2fb4fc8d98712604():
             self.start = start
             self.ops_mark = ops_mark
             self.pins_mark = pins_mark
+            self.assumptions_mark = assumptions_mark
             self.blocks_mark = blocks_mark
             self.taken_mark = taken_mark
 
@@ -884,6 +888,7 @@ def _process_dataclass__6ad74cccc24a3173a9d9608e2fb4fc8d98712604():
                 'start',
                 'ops_mark',
                 'pins_mark',
+                'assumptions_mark',
                 'blocks_mark',
                 'taken_mark',
             ),
@@ -918,6 +923,7 @@ def _process_dataclass__6ad74cccc24a3173a9d9608e2fb4fc8d98712604():
                 parts.append(f"start={s}")
             parts.append(f"ops_mark={self.ops_mark!r}")
             parts.append(f"pins_mark={self.pins_mark!r}")
+            parts.append(f"assumptions_mark={self.assumptions_mark!r}")
             parts.append(f"blocks_mark={self.blocks_mark!r}")
             if (s := __dc_gen__short_repr__(self.taken_mark)) is not None:
                 parts.append(f"taken_mark={s}")
@@ -1005,7 +1011,7 @@ def _process_dataclass__011e321de1718eb29ff240a607f82da973dd8118():
 
 
 @_register(
-    installer_sha1='15203d726263e7c3770b4b74f4b0b786369df45a',
+    installer_sha1='f710dcc1f1e96b365f0df3d496dc691f4e167f34',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
@@ -1013,20 +1019,21 @@ def _process_dataclass__011e321de1718eb29ff240a607f82da973dd8118():
             "hort'), (('base_state', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')"
             ", (('base_inline', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('"
             "ops_mark', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('pins_mark'"
-            ", True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('blocks_mark', True,"
-            " True, None, True, False, None, False, None), 'instance', 'missing', False), (('saved_null_done', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'missing', 'or_none'), (('saved_taken', True, True,"
-            " None, True, False, None, False, None), 'instance', 'missing', 'short'), (('saved_spliced', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'missing', 'short'), (('saved_held_back', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), "
-            "(False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            ", True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('assumptions_mark', "
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('blocks_mark', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'missing', False), (('saved_null_done', True, True"
+            ", None, True, False, None, False, None), 'instance', 'missing', 'or_none'), (('saved_taken', True, True, N"
+            "one, True, False, None, False, None), 'instance', 'missing', 'short'), (('saved_spliced', True, True, None"
+            ", True, False, None, False, None), 'instance', 'missing', 'short'), (('saved_held_back', True, True, None,"
+            " True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('set_none',), (F"
+            "alse, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.lifting.inlining.common', 'SplitSnapshot'),
     ),
 )
-def _process_dataclass__15203d726263e7c3770b4b74f4b0b786369df45a():
+def _process_dataclass__f710dcc1f1e96b365f0df3d496dc691f4e167f34():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1050,6 +1057,7 @@ def _process_dataclass__15203d726263e7c3770b4b74f4b0b786369df45a():
                     self.base_inline == other.base_inline and
                     self.ops_mark == other.ops_mark and
                     self.pins_mark == other.pins_mark and
+                    self.assumptions_mark == other.assumptions_mark and
                     self.blocks_mark == other.blocks_mark and
                     self.saved_null_done == other.saved_null_done and
                     self.saved_taken == other.saved_taken and
@@ -1069,6 +1077,7 @@ def _process_dataclass__15203d726263e7c3770b4b74f4b0b786369df45a():
             base_inline,
             ops_mark,
             pins_mark,
+            assumptions_mark,
             blocks_mark,
             saved_null_done,
             saved_taken,
@@ -1080,6 +1089,7 @@ def _process_dataclass__15203d726263e7c3770b4b74f4b0b786369df45a():
             self.base_inline = base_inline
             self.ops_mark = ops_mark
             self.pins_mark = pins_mark
+            self.assumptions_mark = assumptions_mark
             self.blocks_mark = blocks_mark
             self.saved_null_done = saved_null_done
             self.saved_taken = saved_taken
@@ -1098,6 +1108,7 @@ def _process_dataclass__15203d726263e7c3770b4b74f4b0b786369df45a():
                 'base_inline',
                 'ops_mark',
                 'pins_mark',
+                'assumptions_mark',
                 'blocks_mark',
                 'saved_null_done',
                 'saved_taken',
@@ -1118,6 +1129,7 @@ def _process_dataclass__15203d726263e7c3770b4b74f4b0b786369df45a():
                 parts.append(f"base_inline={s}")
             parts.append(f"ops_mark={self.ops_mark!r}")
             parts.append(f"pins_mark={self.pins_mark!r}")
+            parts.append(f"assumptions_mark={self.assumptions_mark!r}")
             parts.append(f"blocks_mark={self.blocks_mark!r}")
             if (v := self.saved_null_done) is not None:
                 parts.append(f"saved_null_done={v!r}")

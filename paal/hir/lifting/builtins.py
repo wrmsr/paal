@@ -514,6 +514,7 @@ class BuiltinRules:
         state = lf.frame_state(instr)
 
         lf.guard_type(v, cls, spec.version, state)
+        lf.record_class_assumption('special', cls, '__iter__', spec.member, extra_str=spec.receiver)
         lf.emit(GuardFunction(
             func=fn,
             version=fver,
@@ -928,6 +929,7 @@ class BuiltinRules:
                 guard_other=guard_other,
             ):
                 lf.pin(kind)
+                lf.record_class_assumption('dunder', kind, '__getitem__', dunder.func)
                 return True
 
         if (
@@ -1530,6 +1532,7 @@ class BuiltinRules:
                 )
             ):
                 lf.pin(kind)
+                lf.record_class_assumption('dunder', kind, '__setitem__', dunder.func)
                 return True
 
         if kind is not list or lf.taken_for(index, seen[2]) is not int:

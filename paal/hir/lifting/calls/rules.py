@@ -916,6 +916,7 @@ class CallRules:
         if dunder is not None and isinstance(receiver, Null):
             cls, version, func = dunder
             lf.guard_type(callee, cls, version, lf.frame_state(instr))
+            lf.record_class_assumption('dunder', cls, '__call__', func)
             lf.pin(cls)
             lf.pin(func)
             st.stack[-n_in + 1] = st.stack[-n_in]

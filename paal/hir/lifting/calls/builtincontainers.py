@@ -612,6 +612,7 @@ class BuiltinContainerEmitters:
                         require_nonneg_int=True,
                     ):
                         lf.pin(target_cls)
+                        lf.record_class_assumption('dunder', target_cls, '__len__', dunder.func)
                         return True
 
         if kind is None and lf.inline is None:

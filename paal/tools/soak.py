@@ -21,6 +21,7 @@ tests run, a process that died.
     --compile-workers N   compile threads with a worker process each (docs/54): the queue empties that many times
                           sooner. Unless said, as many as there are spare cores per module, up to 4 - and none, which
                           is install()'s own one compile thread in process, when there are no spare cores (--full)
+    --vault-dir PATH      ... enable the persistent LSM code vault rooted at PATH (run twice for cold + warm reload)
 
 A round's tests run while earlier compiles land; between rounds the queue is given time to empty, so that the next
 round runs what the last one made hot. Nothing is waited for after the last round but the compile in flight - however
@@ -276,6 +277,7 @@ class Settings(ta.NamedTuple):
     max_code_bytes: int = 0  # ... opt-in Stage 3 code cache budget cap in bytes (0: unlimited)
     self_accel: bool = False  # ... opt-in live self-acceleration on scratch threads
     sync_debug: bool = False  # ... interactive single-threaded DebugConfig(sync=True) mode
+    vault_dir: str = ''  # ... opt-in persistent LSM code vault directory (empty: disabled)
 
 
 QUICK = Settings()
@@ -359,6 +361,11 @@ def _run_rounds(module: str, jit: bool, settings: Settings = Settings()) -> dict
                 evict_idle_s=0.1 if max_b > 0 else None,
             )
         debug_cfg = DebugConfig(sync=True) if settings.sync_debug else None
+        vault_cfg: ta.Any = None
+        if settings.vault_dir:
+            from ..hir.vault import VaultConfig  # noqa: PLC0415
+
+            vault_cfg = VaultConfig(cache_dir=settings.vault_dir)
 
         install(
             threshold=settings.threshold,
@@ -369,6 +376,7 @@ def _run_rounds(module: str, jit: bool, settings: Settings = Settings()) -> dict
             self_accel=settings.self_accel,
             reclaim=reclaim_cfg,
             debug=debug_cfg,
+            vault=vault_cfg,
         )
         if settings.hookless:
             # With no hook the interpreter's frames are counted by sys.monitoring, and CPython instruments a code
@@ -400,6 +408,12 @@ def _run_rounds(module: str, jit: bool, settings: Settings = Settings()) -> dict
     if jit:
         out['compiles'] = _RUNTIME.compiles
         out['optimized'] = _RUNTIME.optimized_compiles
+        if settings.vault_dir:
+            eng = _RUNTIME._engine  # noqa: SLF001
+            vst = getattr(eng, 'stats', None)
+            if vst is not None:
+                out['vault_hits'] = getattr(vst, 'hits', 0)
+                out['vault_saves'] = getattr(vst, 'saved', 0)
         started = time.monotonic()
         try:
             shutdown()
@@ -483,9 +497,14 @@ def _compare(module: str, plain: dict[str, ta.Any], jit: dict[str, ta.Any]) -> C
             notes.extend('      | ' + d.replace('\n', '\n      | ')[-600:] for d in rj['detail'][:2])
         if rp['run'] != rj['run']:
             notes.append(f'    round {i + 1}: {rj["run"]} tests ran under the JIT, {rp["run"]} plainly')
+    vinfo = (
+        f', vault {jit["vault_hits"]}h/{jit["vault_saves"]}s'
+        if 'vault_hits' in jit else ''
+    )
     head = (
         f'{module}: {jit["rounds"][-1]["run"]} tests x{len(jit["rounds"])}, {jit.get("compiles")} compiles '
-        f'({jit.get("optimized")} optimizing), {jit.get("seconds")} s: ' + ('DIFFERS' if notes else 'the same as plain')
+        f'({jit.get("optimized")} optimizing){vinfo}, {jit.get("seconds")} s: ' +
+        ('DIFFERS' if notes else 'the same as plain')
     )
     if 'shutdown_s' in jit:
         head += f' (shutdown waited {jit["shutdown_s"]} s for the compile in flight)'
@@ -534,6 +553,8 @@ def soak(
         how += ', self-accel'
     if settings.sync_debug:
         how += ', sync'
+    if settings.vault_dir:
+        how += ', vault'
     print(
         f'{len(modules)} modules, {differing} differing' + (f' ({known} known)' if known else '') +
         f', {minutes:.1f} min ({how})',
@@ -578,6 +599,8 @@ def _main(argv: list[str]) -> None:
             opts['self_accel'] = True
         elif a == '--sync':
             opts['sync_debug'] = True
+        elif a == '--vault-dir':
+            opts['vault_dir'] = os.path.abspath(next(it))
         elif a.startswith('-'):
             raise SystemExit(__doc__)
         else:

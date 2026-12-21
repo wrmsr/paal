@@ -360,8 +360,6 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
 
 
 def _asan_shadow_offset() -> int | None:
-    if not _rt.get_build_info()['asan']:
-        return None
     fn = getattr(ct.CDLL(None), '__asan_get_shadow_mapping', None)
     if fn is None:
         return None
@@ -372,7 +370,12 @@ def _asan_shadow_offset() -> int | None:
     return int(offset.value)
 
 
+def _has_tsan_runtime() -> bool:
+    return bool(_rt.get_build_info()['tsan']) or hasattr(ct.CDLL(None), '__tsan_init')
+
+
 _ASAN_SHADOW_OFFSET = _asan_shadow_offset()
+_HAS_SANITIZER_SHADOW = _ASAN_SHADOW_OFFSET is not None or _has_tsan_runtime()
 
 
 def _read_proc_maps() -> tuple[tuple[int, int], ...]:
@@ -380,6 +383,7 @@ def _read_proc_maps() -> tuple[tuple[int, int], ...]:
 
     ranges: list[tuple[int, int]] = []
     shadow_off = _ASAN_SHADOW_OFFSET
+    has_san = _HAS_SANITIZER_SHADOW
     try:
         with open('/proc/self/maps', encoding='ascii') as f:
             for line in f:
@@ -389,13 +393,14 @@ def _read_proc_maps() -> tuple[tuple[int, int], ...]:
                 lo_s, hi_s = parts[0].split('-')
                 lo = int(lo_s, 16)
                 hi = int(hi_s, 16)
-                # Exclude ASan shadow mappings (low shadow containing `shadow_off` and multi-TB anonymous high shadow)
-                # so process-independent bitmasks (`1 << 31`, `1 << 40`, etc.) are not misclassified as leaked pointers.
+                # Exclude ASan/TSan shadow mappings (ASan low shadow containing `shadow_off` and multi-TB anonymous
+                # high/TSan shadow regions) so process-independent bitmasks (`1 << 31`, `1 << 40`, `1 << 45`, etc.)
+                # are not misclassified as leaked pointers.
                 if (
-                        shadow_off is not None and
+                        has_san and
                         len(parts) < 6 and
                         (
-                            (lo <= shadow_off < hi) or
+                            (shadow_off is not None and lo <= shadow_off < hi) or
                             (hi - lo) >= (1 << 36)
                         )
                 ):

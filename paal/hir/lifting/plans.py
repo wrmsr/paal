@@ -290,6 +290,20 @@ def plan_property_setter(cls: type, name: str) -> PropertySetterPlan | None:
 
 _ENUM_PROP_GET = enum.property.__get__
 _HEAPTYPE = 1 << 9
+_OBJECT_CLASS_DESCR = object.__dict__['__class__']
+
+
+def uses_object_class(cls: type) -> bool:
+    """Whether `obj.__class__` on an exact instance of `cls` resolves directly to `object.__class__` (i.e. `cls`)."""
+
+    for k in cls.__mro__:
+        d = k.__dict__
+        if k is not object and ('__getattribute__' in d or '__getattr__' in d):
+            return False
+        if '__class__' in d:
+            return d['__class__'] is _OBJECT_CLASS_DESCR
+
+    return False
 
 
 class SpecialMethodPlan(ta.NamedTuple):
@@ -445,6 +459,23 @@ def _super_owner(cls: type, code: types.CodeType, explicit_owner: type | None) -
     return next((k for k in mro if any(_owns_code(v, code) for v in k.__dict__.copy().values())), None)
 
 
+def plan_super_for_owner(cls: type, owner: type, name: str) -> SuperPlan | None:
+    """Resolve method-form `super(owner, self).name` for exact receiver type `cls`."""
+
+    if issubclass(cls, type) or cls.__getattribute__ is not object.__getattribute__:
+        return None
+    mro = cls.__mro__
+    if owner not in mro:
+        return None
+    found = next((k.__dict__[name] for k in mro[mro.index(owner) + 1:] if name in k.__dict__), None)
+    if found is None or not (type(found).__flags__ & _METHOD_DESCRIPTOR):
+        return None
+    version = _rt.type_version(cls)
+    if not version:
+        return None
+    return SuperPlan(owner, version, found)
+
+
 def plan_super(
         cls: type,
         code: types.CodeType,
@@ -462,14 +493,31 @@ def plan_super(
     owner = _super_owner(cls, code, explicit_owner)
     if owner is None:
         return None
+    return plan_super_for_owner(cls, owner, name)
+
+
+def plan_super_attr_for_owner(cls: type, owner: type, name: str) -> SuperAttrPlan | None:
+    """Resolve non-method `super(owner, self).name` for exact receiver type `cls`."""
+
+    if issubclass(cls, type) or cls.__getattribute__ is not object.__getattribute__:
+        return None
     mro = cls.__mro__
+    if owner not in mro:
+        return None
     found = next((k.__dict__[name] for k in mro[mro.index(owner) + 1:] if name in k.__dict__), None)
-    if found is None or not (type(found).__flags__ & _METHOD_DESCRIPTOR):
+    if found is None:
         return None
     version = _rt.type_version(cls)
     if not version:
         return None
-    return SuperPlan(owner, version, found)
+    if type(found) is property:
+        getter = found.fget
+        if type(getter) is not types.FunctionType:
+            return None
+        return SuperAttrPlan(owner, version, found, getter=getter)
+    if not hasattr(type(found), '__get__'):
+        return SuperAttrPlan(owner, version, found)
+    return None
 
 
 def plan_super_attr(
@@ -489,21 +537,7 @@ def plan_super_attr(
     owner = _super_owner(cls, code, explicit_owner)
     if owner is None:
         return None
-    mro = cls.__mro__
-    found = next((k.__dict__[name] for k in mro[mro.index(owner) + 1:] if name in k.__dict__), None)
-    if found is None:
-        return None
-    version = _rt.type_version(cls)
-    if not version:
-        return None
-    if type(found) is property:
-        getter = found.fget
-        if type(getter) is not types.FunctionType:
-            return None
-        return SuperAttrPlan(owner, version, found, getter=getter)
-    if not hasattr(type(found), '__get__'):
-        return SuperAttrPlan(owner, version, found)
-    return None
+    return plan_super_attr_for_owner(cls, owner, name)
 
 
 class StorePlan(ta.NamedTuple):

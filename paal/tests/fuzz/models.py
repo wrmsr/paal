@@ -7,6 +7,8 @@ remain stable as the JIT implementation evolves.
 import dataclasses as dc
 import typing as ta
 
+from .introspect import IntrospectionSample
+
 
 ##
 
@@ -83,6 +85,40 @@ HIR_GC_MODE = EngineMode(
     concurrent_gc=True,
     threshold=2,
 )
+HIR_SELFACCEL_VAULT_MODE = EngineMode(
+    name='hir-selfaccel-vault',
+    engine='hir',
+    direct_entries=True,
+    self_accel=True,
+    vault=True,
+    threshold=2,
+)
+HIR_HOOKLESS_SELFACCEL_MODE = EngineMode(
+    name='hir-hookless-selfaccel',
+    engine='hir',
+    direct_entries=True,
+    hookless=True,
+    self_accel=True,
+    threshold=2,
+)
+HIR_HOOKLESS_VAULT_MODE = EngineMode(
+    name='hir-hookless-vault',
+    engine='hir',
+    direct_entries=True,
+    hookless=True,
+    vault=True,
+    threshold=2,
+)
+HIR_FULL_COMBO_MODE = EngineMode(
+    name='hir-full-combo',
+    engine='hir',
+    direct_entries=True,
+    reclaim_code=True,
+    max_code_bytes=2 * 1024 * 1024,
+    concurrent_gc=True,
+    self_accel=True,
+    threshold=2,
+)
 # rote relies on CPython's adaptive specialization warming inline caches before compilation; threshold=25 gives each
 # fresh code object ~24 interpreted runs before rote compiles it.
 ROTE_MODE = EngineMode(name='rote', engine='rote', direct_entries=False, threshold=25)
@@ -107,6 +143,10 @@ BUILTIN_MODES: ta.Mapping[str, EngineMode] = frozendict({
         HIR_RECLAIM_VAULT_MODE,
         HIR_SYNC_MODE,
         HIR_GC_MODE,
+        HIR_SELFACCEL_VAULT_MODE,
+        HIR_HOOKLESS_SELFACCEL_MODE,
+        HIR_HOOKLESS_VAULT_MODE,
+        HIR_FULL_COMBO_MODE,
         ROTE_MODE,
         MALFORMED_MODE,
     )
@@ -169,6 +209,7 @@ class FuzzCase:
     bytecode_spec: dict[str, ta.Any] | None = None
     bytecode_mutations: tuple[BytecodeMutationSpec, ...] = ()
     parent_id: str | None = None
+    mutation_arm: str = ''
 
     def to_dict(self) -> dict[str, ta.Any]:
         return {
@@ -181,6 +222,7 @@ class FuzzCase:
             'bytecode_spec': self.bytecode_spec,
             'bytecode_mutations': [m.to_dict() for m in self.bytecode_mutations],
             'parent_id': self.parent_id,
+            'mutation_arm': self.mutation_arm,
         }
 
     @classmethod
@@ -196,6 +238,7 @@ class FuzzCase:
             bytecode_spec=dict(data['bytecode_spec']) if data.get('bytecode_spec') is not None else None,
             bytecode_mutations=tuple(BytecodeMutationSpec.from_dict(m) for m in raw_muts),
             parent_id=str(data['parent_id']) if data.get('parent_id') is not None else None,
+            mutation_arm=str(data.get('mutation_arm', '')),
         )
 
 
@@ -278,12 +321,28 @@ class CoverageSample:
     bytecodes: tuple[str, ...] = ()
     vault_hits: int = 0
     vault_saves: int = 0
+    introspection: IntrospectionSample = dc.field(default_factory=IntrospectionSample)
 
     def to_dict(self) -> dict[str, ta.Any]:
-        return dc.asdict(self)
+        return {
+            'hir_ops': list(self.hir_ops),
+            'hir_op_pairs': list(self.hir_op_pairs),
+            'hir_tiers': list(self.hir_tiers),
+            'frameless_count': self.frameless_count,
+            'unboxed_count': self.unboxed_count,
+            'compiled_count': self.compiled_count,
+            'refused_reasons': list(self.refused_reasons),
+            'deopt_total': self.deopt_total,
+            'rote_forms': list(self.rote_forms),
+            'bytecodes': list(self.bytecodes),
+            'vault_hits': self.vault_hits,
+            'vault_saves': self.vault_saves,
+            'introspection': self.introspection.to_dict(),
+        }
 
     @classmethod
     def from_dict(cls, data: ta.Mapping[str, ta.Any]) -> CoverageSample:
+        raw_intro = data.get('introspection')
         return cls(
             hir_ops=tuple(str(x) for x in data.get('hir_ops', ())),
             hir_op_pairs=tuple(str(x) for x in data.get('hir_op_pairs', ())),
@@ -297,6 +356,11 @@ class CoverageSample:
             bytecodes=tuple(str(x) for x in data.get('bytecodes', ())),
             vault_hits=int(data.get('vault_hits', 0)),
             vault_saves=int(data.get('vault_saves', 0)),
+            introspection=(
+                IntrospectionSample.from_dict(raw_intro)
+                if isinstance(raw_intro, ta.Mapping) else
+                IntrospectionSample()
+            ),
         )
 
 
@@ -427,3 +491,5 @@ class RunConfig:
     threads: bool = False
     malformed: bool = False
     vault: bool = False
+    adaptive: bool = True
+    ast_transform_rate: float = 0.50

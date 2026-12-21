@@ -418,6 +418,9 @@ class ResolveContext:
     cache: dict[ObjRef, object] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
 
 
+_MISSING: object = object()
+
+
 def _unwrap_descriptor(val: object, unwrap: str) -> object:
     if not unwrap:
         return val
@@ -457,8 +460,10 @@ def _unwrap_descriptor(val: object, unwrap: str) -> object:
             except AttributeError:
                 raise ResolveError('cached_property has no __dict__') from None
 
-            if type(od) is dict and 'func' in od:
-                return od['func']
+            if type(od) is dict:
+                fn = od.get('func', _MISSING)
+                if fn is not _MISSING:
+                    return fn
             raise ResolveError('cached_property has no func')
 
         raise ResolveError(f'expected cached_property, got {tp}')

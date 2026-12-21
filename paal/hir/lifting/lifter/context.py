@@ -822,6 +822,19 @@ class LiftContext(Lifting):
     def pin(self, obj: object) -> None:
         self._st.graph.pins.append(obj)
 
+    def record_class_assumption(
+            self,
+            kind: str,
+            cls: type,
+            attr: str,
+            expected: object = None,
+            *,
+            flag: bool = False,
+            extra_obj: object = None,
+            extra_str: str = '',
+    ) -> None:
+        self._st.graph.class_assumptions.append((kind, cls, attr, expected, flag, extra_obj, extra_str))
+
     def pin_synth_tuple(self, tup: tuple[ta.Any, ...]) -> None:
         graph = self._st.graph
         if is_scratch_thread():

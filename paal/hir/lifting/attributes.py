@@ -61,6 +61,7 @@ from .plans import plan_method
 from .plans import plan_method_behind_dict
 from .plans import plan_own_value
 from .plans import plan_property
+from .plans import uses_object_class
 from .rules import Lifting
 from .subtypes import plan_subtype_load
 from .tracking import Entry
@@ -78,7 +79,6 @@ if ta.TYPE_CHECKING:
 
 # BINARY_OP's oparg for `x[i]` (NB_SUBSCR)
 _SUBSCR = 26
-_OBJECT_CLASS_DESCR = object.__dict__['__class__']
 _METHOD_DESCRIPTOR_FLAG = 1 << 17  # Py_TPFLAGS_METHOD_DESCRIPTOR
 
 
@@ -96,19 +96,6 @@ def _member_py_type(kind: str) -> type:
     if kind in MEMBER_FLOAT_KINDS:
         return float
     return bool
-
-
-def _uses_object_class(cls: type) -> bool:
-    """Whether `obj.__class__` on an exact instance of `cls` resolves directly to `object.__class__` (i.e. `cls`)."""
-
-    for k in cls.__mro__:
-        d = k.__dict__
-        if k is not object and ('__getattribute__' in d or '__getattr__' in d):
-            return False
-        if '__class__' in d:
-            return d['__class__'] is _OBJECT_CLASS_DESCR
-
-    return False
 
 
 def _one_parameter(code: types.CodeType) -> bool:
@@ -508,6 +495,7 @@ class AttributeRules:
             member = plan_class_member(cls, name)
             if member is not None:
                 self._guard_class(owner.value, cls, member.version, member.meta_version, state, known=known)
+                lf.record_class_assumption('class_member', cls, name, member.member, flag=member.bound)
                 lf.pin(member.member)
                 func = lf.emit(Const(obj=member.member, type=fixed_type(member.member)))
                 st.stack[-1] = Entry(func)
@@ -531,6 +519,7 @@ class AttributeRules:
                         break
                 if found_new is object.__new__:
                     self._guard_class(owner.value, cls, ver, 0, state, known=known)
+                    lf.record_class_assumption('ctor_new', cls, '__new__', object.__new__)
                     lf.pin(object.__new__)
                     func = lf.emit(Const(obj=object.__new__, type=fixed_type(object.__new__)))
                     st.stack[-1] = Entry(func)
@@ -548,6 +537,7 @@ class AttributeRules:
         if attr is None:
             return False
         self._guard_class(owner.value, cls, attr.version, attr.meta_version, state, known=known)
+        lf.record_class_assumption('class_attr', cls, name, attr.value)
         lf.pin(attr.value)
         if attr.value_version:
             # (the value's own type, where that can change: given a `__get__`, the read would be its to answer)
@@ -641,6 +631,7 @@ class AttributeRules:
         method = plan_method(cls, name)
         if method is not None:
             lf.guard_type(owner.value, cls, method.version, state)
+            lf.record_class_assumption('method', cls, name, method.member, extra_obj=method.bound_cls)
             if method.keys_version:
                 use_md = lf.use_managed_dict(instr, cls)
                 if use_md:
@@ -678,6 +669,7 @@ class AttributeRules:
             # (a type whose instances get a dict on first use - `io.StringIO`: the type's method, while the
             # instance has none)
             lf.guard_type(owner.value, cls, lazy.version, state)
+            lf.record_class_assumption('method_lazy', cls, name, lazy.member)
             lf.emit(GuardNoDict(args=[owner.value], offset=lazy.dict_offset, state=state))
             lf.pin(lazy.member)
             st.stack[-1] = Entry(lf.emit(Const(obj=lazy.member, type=fixed_type(lazy.member))))
@@ -717,6 +709,13 @@ class AttributeRules:
             guard_prop=guard_prop,
         ):
             lf.pin(cls)
+            lf.record_class_assumption(
+                'property',
+                cls,
+                lf.code.co_names[instr.oparg >> 1],
+                prop.getter,
+                extra_obj=prop.prop_obj,
+            )
             if method_form:
                 lf.state.stack.append(Entry(lf.emit(Null())))
             return True
@@ -734,6 +733,13 @@ class AttributeRules:
         if not entered:
             return False
         lf.guard_type(owner.value, cls, prop.version, state)
+        lf.record_class_assumption(
+            'property',
+            cls,
+            lf.code.co_names[instr.oparg >> 1],
+            prop.getter,
+            extra_obj=prop.prop_obj,
+        )
         lf.call_out()
         st = lf.state
         owner_entry = st.stack[-1]
@@ -852,6 +858,7 @@ class AttributeRules:
         st = lf.state
         # a plain value the class has, which no instance has one of its own over: `self.LIMIT`, `self.Nested(...)`
         lf.guard_type(owner.value, cls, shared.version, state)
+        lf.record_class_assumption('class_value', cls, name, shared.value)
         lf.pin(shared.value)
         if shared.value_version:
             held = lf.emit(Const(obj=shared.value))
@@ -920,10 +927,11 @@ class AttributeRules:
         null = None if (method_form or not allow_paired_null) else lf.paired_null(instr)
         state = lf.frame_state(instr)
 
-        if name == '__class__' and not method_form and null is None and _uses_object_class(cls):
+        if name == '__class__' and not method_form and null is None and uses_object_class(cls):
             ver = _rt.type_version(cls)
             if ver:
                 lf.guard_type(owner.value, cls, ver, state)
+                lf.record_class_assumption('object_class', cls, '__class__')
                 lf.pin(cls)
                 st.stack[-1] = Entry(lf.emit(Const(obj=cls, type=fixed_type(cls))))
                 if owner.owned:
@@ -985,6 +993,7 @@ class AttributeRules:
             method = plan_method(cls, name)
             if method is not None and type(method.member) is types.FunctionType:
                 lf.guard_type(owner.value, cls, method.version, state)
+                lf.record_class_assumption('method', cls, name, method.member, extra_obj=method.bound_cls)
                 if method.keys_version:
                     use_md = lf.use_managed_dict(instr, cls)
                     if use_md:

@@ -331,6 +331,7 @@ class AttributeStoreRules:
                     guard_self=(owner.value, cls, setter.version),
                 ):
                     lf.pin(cls)
+                    lf.record_class_assumption('property_setter', cls, name, setter.setter)
                     return True
 
             return False

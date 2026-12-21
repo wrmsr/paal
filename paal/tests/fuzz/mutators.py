@@ -15,6 +15,8 @@ import random
 import types
 import typing as ta
 
+from .asttransforms import AST_TRANSFORM_NAMES
+from .asttransforms import apply_ast_transform
 from .bytecodeasm import AsmExcEntry
 from .bytecodeasm import AsmFuncSpec
 from .bytecodeasm import AsmInstr
@@ -40,6 +42,26 @@ BYTECODE_MUTATION_KINDS: tuple[str, ...] = (
     'exc_wrap',
     'irreducible_edge',
 )
+
+LEGACY_AST_MUTATION_KINDS: tuple[str, ...] = (
+    'wrap_try_finally',
+    'wrap_try_except',
+    'wrap_diamond',
+    'wrap_return_list',
+    'wrap_return_dict',
+    'inject_cold_branch',
+    'perturb_int_const',
+    'inject_alias',
+)
+
+ALL_MUTATION_ARMS: tuple[str, ...] = (
+    *(f'asttx:{name}' for name in AST_TRANSFORM_NAMES),
+    *(f'ast:{name}' for name in LEGACY_AST_MUTATION_KINDS),
+    *(f'bc:{name}' for name in BYTECODE_MUTATION_KINDS),
+)
+
+SOURCE_MUTATION_ARMS: frozenset[str] = frozenset(ALL_MUTATION_ARMS)
+BYTECODE_ONLY_ARMS: frozenset[str] = frozenset(f'bc:{name}' for name in BYTECODE_MUTATION_KINDS)
 
 _HAS_JREL: frozenset[int] = frozenset(opcode.hasjrel)
 _PROTECTED_FUNC_NAMES: frozenset[str] = frozenset({
@@ -465,7 +487,12 @@ def apply_bytecode_mutations(
     return applied
 
 
-def mutate_source_bytecode(case: FuzzCase, seed: int) -> FuzzCase | None:
+def mutate_source_bytecode(
+        case: FuzzCase,
+        seed: int,
+        *,
+        kind: str | None = None,
+) -> FuzzCase | None:
     """Wrap a `'source'` case into a `'mutated_bytecode'` case with 1..3 deterministic bytecode mutations."""
 
     if case.kind not in ('source', 'mutated_bytecode') or not case.source:
@@ -482,14 +509,17 @@ def mutate_source_bytecode(case: FuzzCase, seed: int) -> FuzzCase | None:
         return None
 
     rng = random.Random(seed)
-    n_muts = rng.randint(1, min(3, len(func_names) + 1))
+    n_muts = 1 if kind is not None else rng.randint(1, min(3, len(func_names) + 1))
     muts = list(case.bytecode_mutations)
+    chosen_kind = kind if kind is not None else rng.choice(BYTECODE_MUTATION_KINDS)
     for k in range(n_muts):
+        mk = chosen_kind if (k == 0 and kind is not None) else rng.choice(BYTECODE_MUTATION_KINDS)
         muts.append(BytecodeMutationSpec(
             target_name=rng.choice(func_names),
-            kind=rng.choice(BYTECODE_MUTATION_KINDS),
+            kind=mk,
             seed=seed + k * 31 + 7,
         ))
+    arm_name = f'bc:{muts[-1].kind}'
     return FuzzCase(
         case_id=f'mbc_{case.profile}_{seed}',
         seed=seed,
@@ -499,6 +529,7 @@ def mutate_source_bytecode(case: FuzzCase, seed: int) -> FuzzCase | None:
         source=case.source,
         bytecode_mutations=tuple(muts[:6]),
         parent_id=case.case_id,
+        mutation_arm=arm_name,
     )
 
 
@@ -506,7 +537,12 @@ def mutate_source_bytecode(case: FuzzCase, seed: int) -> FuzzCase | None:
 # Source AST Mutator (coverage-guided evolution)
 
 
-def _mutate_source_ast(source: str, rng: random.Random) -> tuple[str, str] | None:
+def _mutate_source_ast(
+        source: str,
+        rng: random.Random,
+        *,
+        mut_kind: str | None = None,
+) -> tuple[str, str] | None:
     try:
         tree = ast.parse(source)
     except SyntaxError:
@@ -520,16 +556,8 @@ def _mutate_source_ast(source: str, rng: random.Random) -> tuple[str, str] | Non
         return None
 
     fn = rng.choice(candidates)
-    mut_kind = rng.choice((
-        'wrap_try_finally',
-        'wrap_try_except',
-        'wrap_diamond',
-        'wrap_return_list',
-        'wrap_return_dict',
-        'inject_cold_branch',
-        'perturb_int_const',
-        'inject_alias',
-    ))
+    if mut_kind is None:
+        mut_kind = rng.choice(LEGACY_AST_MUTATION_KINDS)
 
     if mut_kind == 'wrap_try_finally':
         idx = rng.randrange(len(fn.body))
@@ -650,7 +678,12 @@ def _mutate_source_ast(source: str, rng: random.Random) -> tuple[str, str] | Non
     return new_src, mut_kind
 
 
-def mutate_bytecode_case(case: FuzzCase, seed: int) -> FuzzCase | None:
+def mutate_bytecode_case(
+        case: FuzzCase,
+        seed: int,
+        *,
+        kind: str | None = None,
+) -> FuzzCase | None:
     """Apply a validity-preserving mutation to an existing `'bytecode'` `FuzzCase`."""
 
     if case.kind != 'bytecode' or case.bytecode_spec is None:
@@ -662,8 +695,8 @@ def mutate_bytecode_case(case: FuzzCase, seed: int) -> FuzzCase | None:
     idx = rng.randrange(len(funcs))
     try:
         spec = AsmFuncSpec.from_dict(funcs[idx])
-        kind = rng.choice(BYTECODE_MUTATION_KINDS)
-        mutated = _mutate_asm_spec(spec, kind, rng)
+        chosen = kind if kind is not None else rng.choice(BYTECODE_MUTATION_KINDS)
+        mutated = _mutate_asm_spec(spec, chosen, rng)
         assemble_function(mutated, verify=True)
     except (BytecodeAssemblyError, ValueError):
         return None
@@ -676,20 +709,85 @@ def mutate_bytecode_case(case: FuzzCase, seed: int) -> FuzzCase | None:
         seed=seed,
         kind='bytecode',
         profile=case.profile,
-        origin=f'mut:asm({kind})',
+        origin=f'mut:asm({chosen})',
         bytecode_spec=new_spec,
         parent_id=case.case_id,
+        mutation_arm=f'bc:{chosen}',
     )
 
 
-def mutate_case(case: FuzzCase, seed: int) -> FuzzCase | None:
+def mutate_case(
+        case: FuzzCase,
+        seed: int,
+        *,
+        strategy: str | None = None,
+        ast_transform_rate: float = 0.50,
+) -> FuzzCase | None:
     """Top-level evolutionary mutator dispatched by `FuzzCoordinator` on corpus seeds."""
 
     rng = random.Random(seed)
     if case.kind == 'bytecode':
-        return mutate_bytecode_case(case, seed)
+        bc_kind = strategy[3:] if (strategy is not None and strategy.startswith('bc:')) else None
+        return mutate_bytecode_case(case, seed, kind=bc_kind)
+
     if case.kind in ('source', 'mutated_bytecode'):
-        if rng.random() < 0.40:
+        # Explicit strategy selected by the adaptive learning engine.
+        if strategy is not None:
+            if strategy.startswith('asttx:'):
+                tx_name = strategy[6:]
+                res_tx = apply_ast_transform(case.source, tx_name, rng)
+                if res_tx is not None:
+                    new_src, applied_name = res_tx
+                    return FuzzCase(
+                        case_id=f'muttx_{case.profile}_{seed}',
+                        seed=seed,
+                        kind=case.kind,
+                        profile=case.profile,
+                        origin=f'mut:asttx({applied_name})',
+                        source=new_src,
+                        bytecode_mutations=case.bytecode_mutations,
+                        parent_id=case.case_id,
+                        mutation_arm=strategy,
+                    )
+                return None
+            if strategy.startswith('ast:'):
+                res_ast = _mutate_source_ast(case.source, rng, mut_kind=strategy[4:])
+                if res_ast is not None:
+                    new_src, mkind = res_ast
+                    return FuzzCase(
+                        case_id=f'mutsrc_{case.profile}_{seed}',
+                        seed=seed,
+                        kind=case.kind,
+                        profile=case.profile,
+                        origin=f'mut:ast({mkind})',
+                        source=new_src,
+                        bytecode_mutations=case.bytecode_mutations,
+                        parent_id=case.case_id,
+                        mutation_arm=strategy,
+                    )
+                return None
+            if strategy.startswith('bc:'):
+                return mutate_source_bytecode(case, seed, kind=strategy[3:])
+
+        # Fallback random dispatch when no explicit strategy is supplied.
+        roll = rng.random()
+        if roll < ast_transform_rate:
+            tx_name = rng.choice(AST_TRANSFORM_NAMES)
+            res_tx = apply_ast_transform(case.source, tx_name, rng)
+            if res_tx is not None:
+                new_src, applied_name = res_tx
+                return FuzzCase(
+                    case_id=f'muttx_{case.profile}_{seed}',
+                    seed=seed,
+                    kind=case.kind,
+                    profile=case.profile,
+                    origin=f'mut:asttx({applied_name})',
+                    source=new_src,
+                    bytecode_mutations=case.bytecode_mutations,
+                    parent_id=case.case_id,
+                    mutation_arm=f'asttx:{applied_name}',
+                )
+        if roll < ast_transform_rate + 0.25:
             return mutate_source_bytecode(case, seed)
         res = _mutate_source_ast(case.source, rng)
         if res is None:
@@ -704,5 +802,6 @@ def mutate_case(case: FuzzCase, seed: int) -> FuzzCase | None:
             source=new_src,
             bytecode_mutations=case.bytecode_mutations,
             parent_id=case.case_id,
+            mutation_arm=f'ast:{mkind}',
         )
     return None

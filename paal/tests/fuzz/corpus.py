@@ -87,10 +87,15 @@ class CorpusEntry:
     weight: float = 1.0
     hits_found: int = 0
     mutations_spawned: int = 0
+    elapsed_ms: float = 100.0
+    size_bytes: int = 1024
+    instability_score: float = 0.0
+    child_novelty: int = 0
+    features: tuple[str, ...] = ()
 
 
 class CoverageTracker:
-    """Maintains global JIT-domain coverage sets across all cases and modes."""
+    """Maintains global JIT-domain coverage sets, feature frequencies, and instability metrics."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -101,22 +106,57 @@ class CoverageTracker:
         self.rote_forms: set[str] = set()
         self.bytecodes: set[str] = set()
         self.refused_reasons: set[str] = set()
+        self.feature_freq: dict[str, int] = {}
         self.frameless_cases: int = 0
         self.unboxed_cases: int = 0
         self.total_compiled: int = 0
         self.total_deopts: int = 0
         self.vault_hits: int = 0
         self.vault_saves: int = 0
+        self.max_instability: float = 0.0
+        self.total_retired: int = 0
+        self.total_despecialized: int = 0
+        self.observed_cases: int = 0
+        self.arena_reclaimed: int = 0
+
+    def extract_features(self, sample: CoverageSample) -> tuple[str, ...]:
+        feats: list[str] = []
+        feats.extend(f'op:{op}' for op in sample.hir_ops)
+        feats.extend(f'pair:{p}' for p in sample.hir_op_pairs[:64])
+        feats.extend(f'rote:{f}' for f in sample.rote_forms)
+        feats.extend(f'bc:{bc}' for bc in sample.bytecodes)
+        feats.extend(f'ref:{r}' for r in sample.refused_reasons)
+        return tuple(feats)
+
+    def rarity_bonus(self, features: ta.Sequence[str]) -> float:
+        """Higher score for seeds touching globally rare coverage features."""
+
+        if not features:
+            return 0.0
+        best = 0.0
+        rare_hits = 0
+        for feat in features:
+            freq = self.feature_freq.get(feat, 1)
+            inv = 1.0 / (1.0 + 0.35 * freq)
+            if inv > best:
+                best = inv
+            if freq <= 3:
+                rare_hits += 1
+        return min(6.0, best * 3.0 + min(3.0, rare_hits * 0.25))
 
     def observe(self, sample: CoverageSample) -> int:
         """Record `sample` and return the count of newly discovered coverage features."""
 
         new_features = 0
         for op in sample.hir_ops:
+            fk = f'op:{op}'
+            self.feature_freq[fk] = self.feature_freq.get(fk, 0) + 1
             if op not in self.hir_ops:
                 self.hir_ops.add(op)
                 new_features += 3
         for pair in sample.hir_op_pairs:
+            fk = f'pair:{pair}'
+            self.feature_freq[fk] = self.feature_freq.get(fk, 0) + 1
             if pair not in self.hir_op_pairs:
                 self.hir_op_pairs.add(pair)
                 new_features += 1
@@ -125,14 +165,20 @@ class CoverageTracker:
                 self.hir_tiers.add(tier)
                 new_features += 2
         for form in sample.rote_forms:
+            fk = f'rote:{form}'
+            self.feature_freq[fk] = self.feature_freq.get(fk, 0) + 1
             if form not in self.rote_forms:
                 self.rote_forms.add(form)
                 new_features += 3
         for bc in sample.bytecodes:
+            fk = f'bc:{bc}'
+            self.feature_freq[fk] = self.feature_freq.get(fk, 0) + 1
             if bc not in self.bytecodes:
                 self.bytecodes.add(bc)
                 new_features += 2
         for reason in sample.refused_reasons:
+            fk = f'ref:{reason}'
+            self.feature_freq[fk] = self.feature_freq.get(fk, 0) + 1
             if reason not in self.refused_reasons:
                 self.refused_reasons.add(reason)
                 new_features += 1
@@ -145,6 +191,19 @@ class CoverageTracker:
             if self.unboxed_cases == 0:
                 new_features += 2
             self.unboxed_cases += 1
+
+        intro = sample.introspection
+        if intro.instability_score > self.max_instability:
+            if intro.instability_score >= self.max_instability + 1.0:
+                new_features += 2
+            self.max_instability = intro.instability_score
+        if intro.observed_count > 0:
+            if self.observed_cases == 0:
+                new_features += 2
+            self.observed_cases += 1
+        self.total_retired += intro.retired_compiles
+        self.total_despecialized += intro.despecialized_sites
+        self.arena_reclaimed += intro.arena_reclaimed_delta
 
         self.total_compiled += sample.compiled_count
         self.total_deopts += sample.deopt_total
@@ -166,11 +225,24 @@ class CoverageTracker:
             'total_deopts': self.total_deopts,
             'vault_hits': self.vault_hits,
             'vault_saves': self.vault_saves,
+            'max_instability': round(self.max_instability, 2),
+            'total_retired': self.total_retired,
+            'total_despecialized': self.total_despecialized,
+            'observed_cases': self.observed_cases,
+            'arena_reclaimed': self.arena_reclaimed,
         }
 
 
+def _case_size_bytes(case: FuzzCase) -> int:
+    if case.source:
+        return len(case.source)
+    if case.bytecode_spec is not None:
+        return len(json.dumps(case.bytecode_spec))
+    return 256
+
+
 class Corpus:
-    """Bounded coverage-guided seed corpus with optional on-disk persistence."""
+    """Bounded intelligent-scheduled seed corpus with multi-factor priority and optional on-disk persistence."""
 
     def __init__(self, *, max_entries: int = 512, corpus_dir: str | None = None) -> None:
         super().__init__()
@@ -178,6 +250,7 @@ class Corpus:
         self._max_entries = max_entries
         self._corpus_dir = corpus_dir
         self._entries: list[CorpusEntry] = []
+        self._by_id: dict[str, CorpusEntry] = {}
         self._seen_ids: set[str] = set()
         if corpus_dir is not None:
             os.makedirs(corpus_dir, exist_ok=True)
@@ -194,31 +267,69 @@ class Corpus:
                 case = FuzzCase.from_dict(data)
                 if case.case_id not in self._seen_ids:
                     self._seen_ids.add(case.case_id)
-                    self._entries.append(CorpusEntry(case=case, weight=1.0))
+                    entry = CorpusEntry(case=case, weight=1.0, size_bytes=_case_size_bytes(case))
+                    self._entries.append(entry)
+                    self._by_id[case.case_id] = entry
             except Exception:  # noqa: BLE001, S112
                 continue
         if len(self._entries) > self._max_entries:
             self._entries = self._entries[-self._max_entries:]
+            self._by_id = {e.case.case_id: e for e in self._entries}
 
     def __len__(self) -> int:
         return len(self._entries)
 
-    def add(self, case: FuzzCase, *, novelty_score: int) -> bool:
-        if novelty_score <= 0 or case.case_id in self._seen_ids:
+    def _entry_priority(
+            self,
+            entry: CorpusEntry,
+            *,
+            coverage: CoverageTracker | None = None,
+    ) -> float:
+        """Multi-factor seed priority: speed, compactness, rarity, JIT instability, fertility, and decay."""
+
+        speed_f = 1.0 / (1.0 + max(0.0, entry.elapsed_ms) / 350.0)
+        compact_f = 1.0 / (1.0 + max(0, entry.size_bytes) / 5120.0)
+        instab_f = 1.0 + min(4.0, entry.instability_score * 0.35)
+        fertile_f = 1.0 + min(3.0, entry.child_novelty * 0.25)
+        rarity_f = 1.0 + (coverage.rarity_bonus(entry.features) * 0.35 if coverage is not None else 0.0)
+        decay_f = 1.0 / (1.0 + 0.30 * entry.mutations_spawned)
+        return max(0.05, entry.weight * speed_f * compact_f * instab_f * fertile_f * rarity_f * decay_f)
+
+    def add(
+            self,
+            case: FuzzCase,
+            *,
+            novelty_score: int,
+            elapsed_ms: float = 100.0,
+            instability_score: float = 0.0,
+            features: tuple[str, ...] = (),
+            coverage: CoverageTracker | None = None,
+    ) -> bool:
+        if (novelty_score <= 0 and instability_score < 4.0) or case.case_id in self._seen_ids:
             return False
         self._seen_ids.add(case.case_id)
-        entry = CorpusEntry(case=case, weight=min(10.0, 1.0 + 0.5 * novelty_score), hits_found=novelty_score)
+        base_w = min(10.0, 1.0 + 0.5 * max(0, novelty_score) + 0.25 * instability_score)
+        entry = CorpusEntry(
+            case=case,
+            weight=base_w,
+            hits_found=max(0, novelty_score),
+            elapsed_ms=max(1.0, elapsed_ms),
+            size_bytes=_case_size_bytes(case),
+            instability_score=instability_score,
+            features=features,
+        )
         if len(self._entries) >= self._max_entries:
-            # Evict the lowest-energy entry (most mutated / lowest novelty).
             worst_idx = min(
                 range(len(self._entries)),
-                key=lambda i: self._entries[i].weight / (1.0 + self._entries[i].mutations_spawned),
+                key=lambda i: self._entry_priority(self._entries[i], coverage=coverage),
             )
             evicted = self._entries[worst_idx]
             self._seen_ids.discard(evicted.case.case_id)
+            self._by_id.pop(evicted.case.case_id, None)
             self._entries[worst_idx] = entry
         else:
             self._entries.append(entry)
+        self._by_id[case.case_id] = entry
         if self._corpus_dir is not None:
             path = os.path.join(self._corpus_dir, f'{case.case_id}.json')
             try:
@@ -228,11 +339,39 @@ class Corpus:
                 pass
         return True
 
-    def pick(self, rng: random.Random, *, kinds: ta.AbstractSet[str] | None = None) -> FuzzCase | None:
+    def record_child_outcome(
+            self,
+            parent_id: str | None,
+            *,
+            novelty: int = 0,
+            instability_score: float = 0.0,
+            found_bug: bool = False,
+    ) -> None:
+        """Credit a parent seed when its mutated child discovers new coverage, high instability, or a finding."""
+
+        if parent_id is None:
+            return
+        entry = self._by_id.get(parent_id)
+        if entry is None:
+            return
+        if novelty > 0:
+            entry.child_novelty += novelty
+        if found_bug:
+            entry.child_novelty += 8
+        if instability_score > entry.instability_score:
+            entry.instability_score = (entry.instability_score * 0.5) + (instability_score * 0.5)
+
+    def pick(
+            self,
+            rng: random.Random,
+            *,
+            kinds: ta.AbstractSet[str] | None = None,
+            coverage: CoverageTracker | None = None,
+    ) -> FuzzCase | None:
         pool = [e for e in self._entries if kinds is None or e.case.kind in kinds]
         if not pool:
             return None
-        weights = [e.weight / (1.0 + 0.25 * e.mutations_spawned) for e in pool]
+        weights = [self._entry_priority(e, coverage=coverage) for e in pool]
         chosen = rng.choices(pool, weights=weights, k=1)[0]
         chosen.mutations_spawned += 1
         return chosen.case

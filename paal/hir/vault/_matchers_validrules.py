@@ -2,11 +2,12 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'validate_vault_record' (fingerprint=d4e8fc146dde05d7)."""
+"""Prebuilt compiled matcher for 'validate_vault_record' (fingerprint=62b2e292d06bf12f)."""
 import typing as ta
 
 from .validation import CTargetCheck as _T_CTargetCheck
 from .validation import CellValueCheck as _T_CellValueCheck
+from .validation import ClassAttrCheck as _T_ClassAttrCheck
 from .validation import DeletePlanCheck as _T_DeletePlanCheck
 from .validation import FieldPlanCheck as _T_FieldPlanCheck
 from .validation import FuncCheck as _T_FuncCheck
@@ -25,6 +26,7 @@ from .validation import UnshadowedCheck as _T_UnshadowedCheck
 from .validation import ValueEqualCheck as _T_ValueEqualCheck
 from .validrules import _v_c_target as _h__v_c_target
 from .validrules import _v_cell_value as _h__v_cell_value
+from .validrules import _v_class_attr as _h__v_class_attr
 from .validrules import _v_delete_plan as _h__v_delete_plan
 from .validrules import _v_field_plan as _h__v_field_plan
 from .validrules import _v_func as _h__v_func
@@ -48,7 +50,7 @@ from .validrules import _v_value_equal as _h__v_value_equal
 
 MATCHER_NAME: str = 'validate_vault_record'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = 'd4e8fc146dde05d77bd9eacf02390a792d5376594d92937d957a199b1d2346b6'
+FINGERPRINT: str = '62b2e292d06bf12f0f14cc5234e776187757ddd8d82f2dc6a70b799930f53446'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_v_runtime_setup',
@@ -69,6 +71,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_v_immortal',
     '_v_immutable_vectorcall',
     '_v_value_equal',
+    '_v_class_attr',
 )
 
 
@@ -91,5 +94,6 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_ImmortalCheck: _h__v_immortal,
     _T_ImmutableVectorcallCheck: _h__v_immutable_vectorcall,
     _T_ValueEqualCheck: _h__v_value_equal,
+    _T_ClassAttrCheck: _h__v_class_attr,
 })
 FALLBACK = None

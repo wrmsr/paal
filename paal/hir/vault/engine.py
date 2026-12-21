@@ -331,7 +331,11 @@ class CachingHirEngine(HirEngine):
             return False
 
         t0 = time.perf_counter()
-        target_store, _ = self.router.store_for_code(code, dicts, for_write=False)
+        if runtime is not None:
+            warm_vault(run_clean=runtime.run_clean)
+            target_store, _ = runtime.run_clean(lambda: self.router.store_for_code(code, dicts, for_write=False))
+        else:
+            target_store, _ = self.router.store_for_code(code, dicts, for_write=False)
         if target_store is None:
             if not is_preload:
                 with self._stats_lock:
@@ -363,6 +367,7 @@ class CachingHirEngine(HirEngine):
                 target=tgt,
                 read_only=self.config.read_only,
                 run_scratch=runtime.run_scratch if runtime is not None else None,
+                run_clean=runtime.run_clean if runtime is not None else None,
             )
             known_stub = st_obj.known
         else:
@@ -515,9 +520,10 @@ class CachingHirEngine(HirEngine):
             code: types.CodeType,
             dicts: tuple[dict, dict] | None,
     ) -> bool:
+        warm_vault(run_clean=runtime.run_clean)
         from .profiles import deserialize_profile  # noqa: PLC0415
 
-        target_store, _ = self.router.store_for_code(code, dicts, for_write=False)
+        target_store, _ = runtime.run_clean(lambda: self.router.store_for_code(code, dicts, for_write=False))
         if target_store is None:
             return False
         key = code_key_hex(code)
@@ -847,6 +853,7 @@ class CachingHirEngine(HirEngine):
                 self.router,
                 read_only=self.config.read_only,
                 run_scratch=runtime.run_scratch if runtime is not None else None,
+                run_clean=runtime.run_clean if runtime is not None else None,
             )
 
         spliced = SplicedSites(plan.quiet)
@@ -1020,6 +1027,9 @@ def register_engine(config: CacheConfig | VaultConfig | None = None, *, name: st
 _HEAPTYPE_FLAG = 1 << 9
 
 
+_MISSING_ATTR: object = object()
+
+
 def _try_preseed_dataclass_keys(cls: type) -> bool:
     """
     Safely pre-seed CPython 3.15's split-table `_ht_cached_keys` for a pure Python `@dataclass` at boot time
@@ -1057,7 +1067,8 @@ def _try_preseed_dataclass_keys(cls: type) -> bool:
         is_descr = False
         for base in mro[:-1]:
             btd = type.__dict__['__dict__'].__get__(base)
-            if fname in btd and hasattr(type(btd[fname]), '__set__'):
+            bval = btd.get(fname, _MISSING_ATTR)
+            if bval is not _MISSING_ATTR and hasattr(type(bval), '__set__'):
                 is_descr = True
                 break
 

@@ -5,20 +5,32 @@ import types
 import typing as ta
 
 from ... import _rt
+from ..lifting.plans import plan_class_attr
+from ..lifting.plans import plan_class_member
+from ..lifting.plans import plan_class_value
 from ..lifting.plans import plan_delete
 from ..lifting.plans import plan_delete_via_object
+from ..lifting.plans import plan_method
 from ..lifting.plans import plan_method_behind_dict
+from ..lifting.plans import plan_property
+from ..lifting.plans import plan_property_setter
+from ..lifting.plans import plan_special_method
+from ..lifting.plans import plan_super_attr_for_owner
+from ..lifting.plans import plan_super_for_owner
+from ..lifting.plans import uses_object_class
 from ..lowering.entries import layout as entry_layout
 from ..matching import CompiledMatcher
 from ..matching import RuleBuilder
 from ..matching import RuleSet
 from ..matching import define_matcher
 from .keys import code_digest
+from .refs import PrimitiveRef
 from .refs import ResolveContext
 from .refs import resolve_ref
 from .validation import _IMMUTABLETYPE
 from .validation import _OBJ
 from .validation import CellValueCheck
+from .validation import ClassAttrCheck
 from .validation import CTargetCheck
 from .validation import DeletePlanCheck
 from .validation import FieldPlanCheck
@@ -48,6 +60,9 @@ from .validation import replan_single_record_ctor
 
 
 ##
+
+
+_MISSING: object = object()
 
 
 def _v_runtime_setup(_ctx: ResolveContext, rec: RuntimeSetupCheck) -> None:
@@ -91,7 +106,10 @@ def _fp_instance(ctx: ResolveContext, rec: FieldPlanCheck, tcls: type, iname: st
         if rec.has_default:
             if not fallback or rec.default is None:
                 raise ValidationError(f'fallback mismatch for {tcls}.{iname}')
-            if resolve_ref(rec.default, ctx) is not def_obj:
+            if isinstance(rec.default, PrimitiveRef):
+                if not _value_matches(def_obj, rec.default, ctx):
+                    raise ValidationError(f'default value mismatch for {tcls}.{iname}')
+            elif resolve_ref(rec.default, ctx) is not def_obj:
                 raise ValidationError(f'default object mismatch for {tcls}.{iname}')
 
     if off != rec.offset or voff != rec.valid_offset:
@@ -288,12 +306,11 @@ def _v_global_value(ctx: ResolveContext, rec: GlobalValueCheck) -> None:
     if type(g) is not dict or type(b) is not dict:
         raise ValidationError('GlobalValueCheck dict is not dict')
 
-    if rec.name in g:
-        found = g[rec.name]
-    elif rec.name in b:
-        found = b[rec.name]
-    else:
-        raise ValidationError(f'global {rec.name!r} missing')
+    found = g.get(rec.name, _MISSING)
+    if found is _MISSING:
+        found = b.get(rec.name, _MISSING)
+        if found is _MISSING:
+            raise ValidationError(f'global {rec.name!r} missing')
 
     if type(found) is types.LazyImportType:
         raise ValidationError(f'global {rec.name!r} is a lazy import')
@@ -371,6 +388,144 @@ def _v_value_equal(ctx: ResolveContext, rec: ValueEqualCheck) -> None:
         raise ValidationError(f'ValueEqualCheck mismatch for {rec.target!r}')
 
 
+def _check_class_expected(got: object, rec: ClassAttrCheck, ctx: ResolveContext, tcls: type) -> None:
+    if rec.expected is None:
+        raise ValidationError(f'ClassAttrCheck({rec.kind}) missing expected for {tcls}.{rec.attr}')
+    if rec.by_value:
+        if not _value_matches(got, rec.expected, ctx):
+            raise ValidationError(f'ClassAttrCheck({rec.kind}) value mismatch for {tcls}.{rec.attr}')
+    elif got is not resolve_ref(rec.expected, ctx):
+        raise ValidationError(f'ClassAttrCheck({rec.kind}) object mismatch for {tcls}.{rec.attr}')
+
+    if rec.expected_code_digest:
+        if type(got) is not types.FunctionType or code_digest(got.__code__) != rec.expected_code_digest:
+            raise ValidationError(f'ClassAttrCheck({rec.kind}) code digest mismatch for {tcls}.{rec.attr}')
+
+
+def _v_class_attr(ctx: ResolveContext, rec: ClassAttrCheck) -> None:  # noqa: C901, PLR0911, PLR0912
+    cls = resolve_ref(rec.cls, ctx)
+    if not issubclass(type(cls), type):
+        raise ValidationError(f'ClassAttrCheck cls is not type: {type(cls)}')
+    tcls = ta.cast(type, cls)
+    k = rec.kind
+    if k == 'object_class':
+        if not uses_object_class(tcls):
+            raise ValidationError(f'object.__class__ mismatch for {tcls}')
+        return
+
+    iname = sys.intern(rec.attr)
+    if k == 'class_value':
+        cv = plan_class_value(tcls, iname)
+        if cv is None:
+            raise ValidationError(f'plan_class_value failed for {tcls}.{iname}')
+        _check_class_expected(cv.value, rec, ctx, tcls)
+        return
+
+    if k == 'class_attr':
+        ca = plan_class_attr(tcls, iname)
+        if ca is None:
+            raise ValidationError(f'plan_class_attr failed for {tcls}.{iname}')
+        _check_class_expected(ca.value, rec, ctx, tcls)
+        return
+
+    if k == 'class_member':
+        cm = plan_class_member(tcls, iname)
+        if cm is None or cm.bound != rec.flag:
+            raise ValidationError(f'plan_class_member mismatch for {tcls}.{iname}')
+        _check_class_expected(cm.member, rec, ctx, tcls)
+        return
+
+    if k == 'method':
+        pm = plan_method(tcls, iname)
+        if pm is None:
+            raise ValidationError(f'plan_method failed for {tcls}.{iname}')
+        if rec.extra_ref is not None:
+            if pm.bound_cls is not resolve_ref(rec.extra_ref, ctx):
+                raise ValidationError(f'plan_method bound_cls mismatch for {tcls}.{iname}')
+        elif pm.bound_cls is not None:
+            raise ValidationError(f'plan_method unexpected bound_cls for {tcls}.{iname}')
+        _check_class_expected(pm.member, rec, ctx, tcls)
+        return
+
+    if k == 'method_lazy':
+        pl = plan_method_behind_dict(tcls, iname)
+        if pl is None:
+            raise ValidationError(f'plan_method_behind_dict failed for {tcls}.{iname}')
+        _check_class_expected(pl.member, rec, ctx, tcls)
+        return
+
+    if k == 'property':
+        pp = plan_property(tcls, iname)
+        if pp is None:
+            raise ValidationError(f'plan_property failed for {tcls}.{iname}')
+        if rec.extra_ref is not None:
+            if pp.prop_obj is not resolve_ref(rec.extra_ref, ctx):
+                raise ValidationError(f'plan_property prop_obj mismatch for {tcls}.{iname}')
+        elif pp.prop_obj is not None:
+            raise ValidationError(f'plan_property unexpected prop_obj for {tcls}.{iname}')
+        _check_class_expected(pp.getter, rec, ctx, tcls)
+        return
+
+    if k == 'property_setter':
+        ps = plan_property_setter(tcls, iname)
+        if ps is None:
+            raise ValidationError(f'plan_property_setter failed for {tcls}.{iname}')
+        _check_class_expected(ps.setter, rec, ctx, tcls)
+        return
+
+    if k == 'special':
+        sp = plan_special_method(tcls, iname)
+        if sp is None or sp.receiver != rec.extra_str:
+            raise ValidationError(f'plan_special_method mismatch for {tcls}.{iname}')
+        _check_class_expected(sp.member, rec, ctx, tcls)
+        return
+
+    if k == 'dunder':
+        found_d = next((c.__dict__[iname] for c in tcls.__mro__ if iname in c.__dict__), None)
+        if type(found_d) is not types.FunctionType or not _rt.type_version(tcls):
+            raise ValidationError(f'dunder lookup failed for {tcls}.{iname}')
+        _check_class_expected(found_d, rec, ctx, tcls)
+        return
+
+    if k == 'super':
+        owner_s = resolve_ref(rec.extra_ref, ctx) if rec.extra_ref is not None else None
+        if not issubclass(type(owner_s), type):
+            raise ValidationError(f'super owner is not type for {tcls}.{iname}')
+        psup = plan_super_for_owner(tcls, ta.cast(type, owner_s), iname)
+        if psup is None:
+            raise ValidationError(f'plan_super_for_owner failed for {tcls}.{iname}')
+        _check_class_expected(psup.found, rec, ctx, tcls)
+        return
+
+    if k == 'super_attr':
+        owner_sa = resolve_ref(rec.extra_ref, ctx) if rec.extra_ref is not None else None
+        if not issubclass(type(owner_sa), type):
+            raise ValidationError(f'super_attr owner is not type for {tcls}.{iname}')
+        psupa = plan_super_attr_for_owner(tcls, ta.cast(type, owner_sa), iname)
+        if psupa is None or (psupa.getter is not None) != rec.flag:
+            raise ValidationError(f'plan_super_attr_for_owner mismatch for {tcls}.{iname}')
+        _check_class_expected(psupa.getter if rec.flag else psupa.found, rec, ctx, tcls)
+        return
+
+    if k == 'ctor_init':
+        found_init = next((c.__dict__['__init__'] for c in tcls.__mro__ if '__init__' in c.__dict__), None)
+        if found_init is None:
+            raise ValidationError(f'ctor __init__ missing for {tcls}')
+        _check_class_expected(found_init, rec, ctx, tcls)
+        return
+
+    if k == 'ctor_new':
+        if type(tcls) is not type or not _rt.type_version(tcls):
+            raise ValidationError(f'ctor __new__ metaclass/version mismatch for {tcls}')
+        found_new = next((c.__dict__['__new__'] for c in tcls.__mro__ if '__new__' in c.__dict__), None)
+        if found_new is None:
+            raise ValidationError(f'ctor __new__ missing for {tcls}')
+        _check_class_expected(found_new, rec, ctx, tcls)
+        return
+
+    raise ValidationError(f'unknown ClassAttrCheck kind {k!r}')
+
+
 ##
 
 
@@ -394,6 +549,7 @@ def build_validation_ruleset() -> RuleSet[ResolveContext, None]:
     rb.dispatch(ImmortalCheck, _v_immortal)
     rb.dispatch(ImmutableVectorcallCheck, _v_immutable_vectorcall)
     rb.dispatch(ValueEqualCheck, _v_value_equal)
+    rb.dispatch(ClassAttrCheck, _v_class_attr)
     return rb.build()
 
 

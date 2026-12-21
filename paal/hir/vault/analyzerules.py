@@ -267,6 +267,7 @@ def _an_load_field(ctx: AnalyzeCtx, op: LoadField) -> None:
     if op.has_default:
         def_ref = ctx.register_obj(op.default, allow_value=True)
         ctx.add_pin(def_ref)
+        ctx.validate_const_or_dynamic_slot(op.default, def_ref, 'unvalidatable_field_default')
 
     if op.keys_version and op.cls is not None:
         cls_ref = ctx.register_obj(op.cls, extra_offsets=(_OBJ.heaptype_cached_keys_offset,))

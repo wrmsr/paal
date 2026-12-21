@@ -47,6 +47,7 @@ from .refs import SingletonRef
 from .refs import TupleItemRef
 from .refs import TypeAttrRef
 from .validation import CellValueCheck
+from .validation import ClassAttrCheck
 from .validation import CTargetCheck
 from .validation import DeletePlanCheck
 from .validation import FieldPlanCheck
@@ -465,6 +466,7 @@ _DC_CLASSES: tuple[type, ...] = (
     ImmutableVectorcallCheck,
     InlineKeysPreseed,
     ValueEqualCheck,
+    ClassAttrCheck,
 )
 
 _DC_TO_TAG: ta.Mapping[type, int] = frozendict({cls: i for i, cls in enumerate(_DC_CLASSES)})
