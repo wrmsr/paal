@@ -83,6 +83,22 @@ def _walk_code_digests(root_code: types.CodeType) -> frozenset[bytes]:
     return frozenset(out)
 
 
+def _read_file_bytes(path: str) -> bytes:
+    """Read a file via raw `os.open`/`os.read` so background compaction never hits a patched `builtins.open`."""
+
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b''.join(chunks)
+    finally:
+        os.close(fd)
+
+
 def _load_pyc_code(
         pyc_path: str,
         *,
@@ -91,8 +107,7 @@ def _load_pyc_code(
         read_src: ta.Callable[[], bytes] | None,
 ) -> types.CodeType | None:
     try:
-        with open(pyc_path, 'rb') as f:
-            data = f.read()
+        data = _read_file_bytes(pyc_path)
     except OSError:
         return None
 
@@ -144,8 +159,7 @@ def live_code_digests_for_source(src_path: str) -> tuple[str, frozenset[bytes] |
 
         def _read_src() -> bytes:
             if not src_cache:
-                with open(src_path, 'rb') as f:
-                    src_cache.append(f.read())
+                src_cache.append(_read_file_bytes(src_path))
             return src_cache[0]
 
         try:

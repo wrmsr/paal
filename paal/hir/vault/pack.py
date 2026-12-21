@@ -399,11 +399,21 @@ def write_pack(
     dest = os.path.join(dest_dir, final_name)
     tmp = os.path.join(dest_dir, f'.tmp.{os.getpid()}.{threading.get_ident()}.{_next_tmp_seq()}{PACK_EXT}')
     try:
-        with open(tmp, 'wb') as f:
-            f.write(data)
-            f.flush()
+        # Use raw `os.open`/`os.write` so background vault saves never trip a patched `builtins.open`.
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
+        try:
+            view = memoryview(data)
+            written = 0
+            total = len(view)
+            while written < total:
+                n = os.write(fd, view[written:])
+                if n <= 0:
+                    raise OSError('short write while writing pack file')
+                written += n
             if fsync:
-                os.fsync(f.fileno())
+                os.fsync(fd)
+        finally:
+            os.close(fd)
         os.replace(tmp, dest)
     except BaseException:
         try:

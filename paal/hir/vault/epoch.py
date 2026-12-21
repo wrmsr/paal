@@ -92,8 +92,17 @@ def _digest_struct_fields(obj: ta.Any) -> str:
 
 
 def _digest_file(path: str) -> str:
-    with open(path, 'rb') as f:
-        return _digest(f.read())
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        h = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            h.update(chunk)
+        return h.hexdigest()
+    finally:
+        os.close(fd)
 
 
 def _stat_fingerprint(path: str) -> str:

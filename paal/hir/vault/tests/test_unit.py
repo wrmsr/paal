@@ -4,6 +4,7 @@ import struct
 import tempfile
 import types
 import typing as ta
+import unittest.mock
 
 import pytest
 
@@ -713,3 +714,50 @@ def test_class_attr_check_unit_validation_and_codec() -> None:
                 validate_record(rec, ctx2)
     finally:
         sys.modules.pop(mod_name, None)
+
+
+def test_vault_io_does_not_call_builtins_open(tmp_path) -> None:
+    """
+    Background vault saves, `/proc/self/maps` audits, packfile writes, compaction source/pyc scans, and epoch hashing
+    must use raw `os.open` so they never observe or pollute user code patching `builtins.open` (e.g.
+    `unittest.mock.patch('builtins.open')` in CPython's `test_argparse.TestFileTypeOpenArgs.test_open_args`).
+    """
+
+    from ..compact import live_code_digests_for_source
+    from ..epoch import _digest_file
+    from ..pack import EntryKind
+    from ..pack import PackWriteItem
+    from ..pack import write_pack
+    from ..reloccommon import _read_proc_maps
+
+    src_file = tmp_path / 'sample_mod.py'
+    src_file.write_text('def f(x):\n    return x + 1\n', encoding='utf-8')
+    pack_dir = tmp_path / 'packs'
+    pack_dir.mkdir()
+
+    def _forbid_open(*args: ta.Any, **kwargs: ta.Any) -> ta.Any:
+        raise AssertionError(f'vault background I/O unexpectedly called builtins.open({args!r}, {kwargs!r})')
+
+    with unittest.mock.patch('builtins.open', side_effect=_forbid_open):
+        _read_proc_maps()
+        digest = _digest_file(str(src_file))
+        assert len(digest) == 64
+        status, live, _mtime, _size = live_code_digests_for_source(str(src_file))
+        assert status == 'live' and live is not None and len(live) >= 2
+        pack_path = write_pack(
+            str(pack_dir),
+            arch='amd64',
+            epoch='0' * 32,
+            level=0,
+            items=(
+                PackWriteItem(
+                    kind=EntryKind.ARTIFACT,
+                    key=b'\x01' * 16,
+                    subkey=b'sub',
+                    raw_bytes=b'hello',
+                    source_relpath=str(src_file),
+                    flags=0,
+                ),
+            ),
+        )
+        assert pack_path.endswith('.pvpack')

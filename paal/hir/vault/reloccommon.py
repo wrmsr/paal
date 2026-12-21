@@ -1,5 +1,6 @@
 """Shared low-level relocation types, runtime address mapping, and memory-range constants for `paal/hir/vault`."""
 import ctypes as ct
+import os
 import struct
 import sys
 import typing as ta
@@ -385,29 +386,42 @@ def _read_proc_maps() -> tuple[tuple[int, int], ...]:
     shadow_off = _ASAN_SHADOW_OFFSET
     has_san = _HAS_SANITIZER_SHADOW
     try:
-        with open('/proc/self/maps', encoding='ascii') as f:
-            for line in f:
-                parts = line.split(None, 5)
-                if len(parts) < 2 or parts[1].startswith('---'):
-                    continue
-                lo_s, hi_s = parts[0].split('-')
-                lo = int(lo_s, 16)
-                hi = int(hi_s, 16)
-                # Exclude ASan/TSan shadow mappings (ASan low shadow containing `shadow_off` and multi-TB anonymous
-                # high/TSan shadow regions) so process-independent bitmasks (`1 << 31`, `1 << 40`, `1 << 45`, etc.)
-                # are not misclassified as leaked pointers.
-                if (
-                        has_san and
-                        len(parts) < 6 and
-                        (
-                            (shadow_off is not None and lo <= shadow_off < hi) or
-                            (hi - lo) >= (1 << 36)
-                        )
-                ):
-                    continue
-                ranges.append((lo, hi))
+        # Use raw `os.open`/`os.read` instead of `builtins.open` so background vault saves never interfere with user
+        # code or tests that monkey-patch `builtins.open` (e.g. `unittest.mock.patch('builtins.open')`).
+        fd = os.open('/proc/self/maps', os.O_RDONLY)
+        try:
+            chunks: list[bytes] = []
+            while True:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        finally:
+            os.close(fd)
+        raw = b''.join(chunks).decode('ascii')
     except OSError:
         return ()
+
+    for line in raw.splitlines():
+        parts = line.split(None, 5)
+        if len(parts) < 2 or parts[1].startswith('---'):
+            continue
+        lo_s, hi_s = parts[0].split('-')
+        lo = int(lo_s, 16)
+        hi = int(hi_s, 16)
+        # Exclude ASan/TSan shadow mappings (ASan low shadow containing `shadow_off` and multi-TB anonymous
+        # high/TSan shadow regions) so process-independent bitmasks (`1 << 31`, `1 << 40`, `1 << 45`, etc.)
+        # are not misclassified as leaked pointers.
+        if (
+                has_san and
+                len(parts) < 6 and
+                (
+                    (shadow_off is not None and lo <= shadow_off < hi) or
+                    (hi - lo) >= (1 << 36)
+                )
+        ):
+            continue
+        ranges.append((lo, hi))
 
     return tuple(ranges)
 
