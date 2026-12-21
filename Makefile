@@ -396,8 +396,5 @@ publish: dist test-install
 
 .PHONY: _post-publish
 _post-publish:
-	# FIXME: enable *after* nuking big files from history
-	# git tag -a "v${LOCAL_VERSION}" -m "v${LOCAL_VERSION}"
-
 	${PYTHON} -m paal.tools.bumpversion -w paal/__about__.py
 	${MAKE} gen
