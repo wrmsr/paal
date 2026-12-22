@@ -367,6 +367,17 @@ stamp-dist: venv
 		-d dist \
 		'paal.__about__:__revision__=$$REV'
 
+.PHONY: test-install
+test-install: venv
+	# FIXME: re-enable for '.whl'
+	for EXT in '.tar.gz' ; do \
+		D=$$(mktemp -d) ; \
+		echo "$$D" ; \
+		${PYTHON} -m venv "$$D/venv" ; \
+		find dist -name "*$$EXT" | xargs "$$D/venv/bin/python3" -m pip install --no-cache-dir || exit 1 ; \
+		rm -rf "$$D" ; \
+	done
+
 
 ### Publish
 
