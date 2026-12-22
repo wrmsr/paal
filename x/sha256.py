@@ -1,4 +1,13 @@
-k = (
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = "==3.15.3+freethreaded"
+# dependencies = [
+# ]
+# ///
+##
+
+
+SHA256_K = (
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,
     0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
@@ -50,7 +59,7 @@ def sha256(data: bytes) -> str:
         for i in range(64):
             s1 = ((e >> 6) | (e << 26)) ^ ((e >> 11) | (e << 21)) ^ ((e >> 25) | (e << 7))
             ch = (e & f) ^ (~e & g)
-            t1 = (hh + s1 + ch + k[i] + w[i]) & mask
+            t1 = (hh + s1 + ch + SHA256_K[i] + w[i]) & mask
 
             s0 = ((a >> 2) | (a << 30)) ^ ((a >> 13) | (a << 19)) ^ ((a >> 22) | (a << 10))
             maj = (a & b) ^ (a & c) ^ (b & c)
