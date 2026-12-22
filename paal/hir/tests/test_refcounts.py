@@ -872,3 +872,246 @@ def test_release_float_freelist_hint_for_overwritten_containers_and_finalizers()
         [lambda: ([1.5], 0.25, 6), lambda: ([2.0], 0.5, 4)],
         [lambda: ([123], 0.5, 3), lambda: (['abc'], 0.25, 3), lambda: ([None], 0.5, 2)],
     )
+
+
+def test_close_unique_if_nofin_soundness_and_frame_visibility() -> None:
+    """
+    Soundness and frame-visibility tests for expanded `ll_close_sr_if_nofin` / `ll_close_unique_if_nofin`:
+    - Uniquely owned containers, iterators, exhausted generators, slices, bound methods, `re.Match`, and pure-Python
+      slotted / inline-dict instances without finalizers or weakrefs release without leaking.
+    - Adversarial aliasing (`(x, x)`, `[x, x]`, `{'a': x, 'b': x}`, `{x}`, `S(x, x)`, `D(x, x)`), weakref callbacks
+      on `set`/method/exhausted generator/instances, live suspended generators with `finally`, custom `str` subclasses
+      with `__del__`, and classes with `__del__` MUST still flush the caller's frame before running Python callbacks.
+    """
+
+    import re  # noqa: PLC0415
+    import weakref  # noqa: PLC0415
+
+    observed_locals: list[int] = []
+
+    class _Spy:
+        def __init__(self, tag: int) -> None:
+            self.tag = tag
+
+        def __del__(self) -> None:
+            f = sys._getframe(1)
+            observed_locals.append(int(f.f_locals.get('acc', -999)))
+
+        def meth(self) -> int:
+            return self.tag
+
+    class _MyStr(str):
+        __slots__ = ()
+
+        def __del__(self) -> None:
+            f = sys._getframe(1)
+            observed_locals.append(int(f.f_locals.get('acc', -999)))
+
+    class _Slotted:
+        __slots__ = ('a', 'b')
+
+        def __init__(self, a: ta.Any, b: ta.Any) -> None:
+            self.a = a
+            self.b = b
+
+    class _SlottedWeak:
+        __slots__ = ('__weakref__', 'a')
+
+        def __init__(self, a: ta.Any) -> None:
+            self.a = a
+
+    class _InlineDict:
+        def __init__(self, a: ta.Any, b: ta.Any) -> None:
+            self.a = a
+            self.b = b
+
+        def ping(self) -> int:
+            return 1
+
+    class _SlotBaseDictSub(_Slotted):
+        def __init__(self, a: ta.Any, b: ta.Any, c: ta.Any) -> None:
+            super().__init__(a, b)
+            self.c = c
+
+    pat = re.compile('a+')
+
+    def _done_gen(n: int):
+        yield n
+
+    def _live_gen(n: int):
+        try:
+            yield n
+        finally:
+            f = sys._getframe(1)
+            observed_locals.append(int(f.f_locals.get('acc', -999)))
+
+    def drop_box(box: list[ta.Any], n: int) -> int:
+        acc = 0
+        for i in range(n):
+            acc += i + 1
+            box[0] = None
+        return acc
+
+    def exercise_safe(n: int) -> int:
+        acc = 0
+        for i in range(n):
+            t = (i, i + 1, 'ok')
+            lst = [i, i + 2]
+            d = {'k': i, 'm': 'v'}
+            s = {i, i + 1}
+            sl = slice(i, i + 2, 1)
+            inst1 = _Slotted(i, 'x')
+            inst2 = _InlineDict(i, float(i))
+            inst3 = _SlotBaseDictSub(i, 'y', i + 3)
+            m = pat.match('aaa')
+            g = _done_gen(i)
+            acc += next(g)
+            for _ in g:
+                pass
+            for x in t:
+                if isinstance(x, int):
+                    acc += x
+            for x in lst:
+                acc += x
+            for k, v in d.items():
+                if isinstance(v, int):
+                    acc += len(k) + v
+            for v in d.values():
+                if isinstance(v, int):
+                    acc += v
+            for ch in 'ab':
+                acc += len(ch)
+            acc += len(s) + (sl.stop - sl.start) + inst1.a + inst2.a + inst3.c + (1 if m is not None else 0)
+            bm = inst2.ping
+            acc += 1 if bm is not None else 0
+            del t, lst, d, s, sl, inst1, inst2, inst3, m, g, bm
+        return acc
+
+    with hir_session():
+        drive(exercise_safe, [(5,), (6,)])
+        expected = exercise_safe.__wrapped__(10) if hasattr(exercise_safe, '__wrapped__') else None
+        _ = expected
+        r1 = exercise_safe(10)
+
+        def run_safe_batch() -> None:
+            for _ in range(40):
+                assert exercise_safe(6) > 0
+
+        n_leaked, sample = _count_leaked((_Slotted, _InlineDict, _SlotBaseDictSub), run_safe_batch)
+        assert n_leaked == 0, f'leaked safe instances: {n_leaked} {sample}'
+        assert r1 > 0
+
+        drive(drop_box, [([None], 3), ([(1, 2)], 3)])
+        wr_refs: list[ta.Any] = []
+
+        def wr_cb(_ref: ta.Any) -> None:
+            f = sys._getframe(1)
+            observed_locals.append(int(f.f_locals.get('acc', -999)))
+
+        # 1. Aliased finalizers in tuple, list, dict (unicode + general), set, slice, slotted, inline-dict, method.
+        def mk_cases() -> list[tuple[str, ta.Callable[[], ta.Any]]]:
+            def _aliased_tuple() -> ta.Any:
+                x = _Spy(1)
+                return (x, x)
+
+            def _aliased_list() -> ta.Any:
+                x = _Spy(2)
+                return [x, x]
+
+            def _aliased_dict_u() -> ta.Any:
+                x = _Spy(3)
+                return {'a': x, 'b': x}
+
+            def _aliased_dict_g() -> ta.Any:
+                x = _Spy(4)
+                return {1: x, 2: x}
+
+            def _set_fin() -> ta.Any:
+                return {_Spy(5)}
+
+            def _slice_fin() -> ta.Any:
+                x = _Spy(6)
+                return slice(x, x, x)
+
+            def _method_fin() -> ta.Any:
+                return _Spy(7).meth
+
+            def _slotted_aliased() -> ta.Any:
+                x = _Spy(8)
+                return _Slotted(x, x)
+
+            def _inline_aliased() -> ta.Any:
+                x = _Spy(9)
+                return _InlineDict(x, x)
+
+            def _slotbase_aliased() -> ta.Any:
+                x = _Spy(10)
+                return _SlotBaseDictSub(x, x, x)
+
+            def _live_generator() -> ta.Any:
+                g = _live_gen(11)
+                next(g)
+                return g
+
+            def _str_sub_iter() -> ta.Any:
+                return iter(_MyStr('abc'))
+
+            def _match_str_sub() -> ta.Any:
+                return pat.match(_MyStr('aaa'))
+
+            def _set_weakref() -> ta.Any:
+                s = {1, 2}
+                wr_refs.append(weakref.ref(s, wr_cb))
+                return s
+
+            def _method_weakref() -> ta.Any:
+                inst = _InlineDict(1, 2)
+                bm = inst.ping
+                wr_refs.append(weakref.ref(bm, wr_cb))
+                return bm
+
+            def _gen_weakref() -> ta.Any:
+                g = _done_gen(12)
+                for _ in g:
+                    pass
+                wr_refs.append(weakref.ref(g, wr_cb))
+                return g
+
+            def _inst_weakref() -> ta.Any:
+                inst = _InlineDict(1, 2)
+                wr_refs.append(weakref.ref(inst, wr_cb))
+                return inst
+
+            def _slot_weakref() -> ta.Any:
+                inst = _SlottedWeak(1)
+                wr_refs.append(weakref.ref(inst, wr_cb))
+                return inst
+
+            return [
+                ('aliased_tuple', _aliased_tuple),
+                ('aliased_list', _aliased_list),
+                ('aliased_dict_u', _aliased_dict_u),
+                ('aliased_dict_g', _aliased_dict_g),
+                ('set_fin', _set_fin),
+                ('slice_fin', _slice_fin),
+                ('method_fin', _method_fin),
+                ('slotted_aliased', _slotted_aliased),
+                ('inline_aliased', _inline_aliased),
+                ('slotbase_aliased', _slotbase_aliased),
+                ('live_generator', _live_generator),
+                ('str_sub_iter', _str_sub_iter),
+                ('match_str_sub', _match_str_sub),
+                ('set_weakref', _set_weakref),
+                ('method_weakref', _method_weakref),
+                ('gen_weakref', _gen_weakref),
+                ('inst_weakref', _inst_weakref),
+                ('slot_weakref', _slot_weakref),
+            ]
+
+        for label, mk in mk_cases():
+            observed_locals.clear()
+            box = [mk()]
+            res = drop_box(box, 1)
+            assert res == 1
+            assert observed_locals == [1], f'{label}: frame local acc not visible on release: {observed_locals}'
+            wr_refs.clear()

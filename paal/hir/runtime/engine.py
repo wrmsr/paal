@@ -241,6 +241,14 @@ class _ScratchCalleeState:
                         self.waited.add(callee)
                     return None
 
+            if cmd is not None and cmd.get('reprofile_sites'):
+                # Do not splice a callee while it is actively re-profiling sites: callers must invoke the
+                # callee's own recording entry so it reaches `reprofile_for` calls and finishes re-profiling
+                # instead of starving under stale spliced copies.
+                if callee is not caller_code:
+                    self.waited.add(callee)
+                return None
+
             self.callees[callee] = theirs
             c_miss = cmd.get('miss_store') if cmd is not None else None
             if isinstance(c_miss, ProfileStore):
@@ -956,6 +964,7 @@ class HirEngine:
             ) or
             (plan.managed_dict - frozenset(prev.get('managed_dict_sites', ()) if prev is not None else ())) or
             (prev is not None and plan.instant_reprofiles > int(prev.get('instant_reprofiles', 0))) or
+            (now_reprof - prev_reprof) or
             (prev is not None and bool(prev_reprof) and not now_reprof),
         )
         prev_rev = int(prev.get('splice_rev', 0)) if prev is not None else 0
@@ -985,18 +994,29 @@ class HirEngine:
             for spliced_callee in clean.callees:
                 if spliced_callee is not code:
                     _add_weak(self._splicers, spliced_callee)
+                    callee_md = runtime.get_compiled_metadata(spliced_callee)
+                    if (
+                        callee_md is not None and
+                        int(callee_md.get('splice_rev', 0)) > clean.callee_splice_rev.get(spliced_callee, 0)
+                    ):
+                        wake_self = True
 
             if md.get('held_back') and plan.retiers < max_retiers and clean.waited_for:
                 for callee in clean.waited_for:
                     callee_md = runtime.get_compiled_metadata(callee)
-                    if callee_md is not None and callee_md.get('kind') == tier.kind:
+                    if (
+                        callee_md is not None and
+                        callee_md.get('kind') == tier.kind and
+                        not callee_md.get('reprofile_sites')
+                    ):
                         wake_self = True
                         break
                     _add_weak(self._waiting, callee)
 
-            for ref in self._waiting.pop(code) or ():
-                if (caller := ref()) is not None:
-                    to_wake.append(caller)
+            if not now_reprof:
+                for ref in self._waiting.pop(code) or ():
+                    if (caller := ref()) is not None:
+                        to_wake.append(caller)
 
             if gained_splice_guard:
                 for ref in self._splicers.get(code) or ():

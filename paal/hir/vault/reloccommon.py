@@ -291,10 +291,12 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
     if abc_addr:
         m[abc_addr] = RuntimeAddrSlot('abc_counter')
 
+    from ...llpy.lib.containers import SRE_MATCH_TYPE_ADDR  # noqa: PLC0415
     from ...llpy.lib.typechecks import INST_NO_ADDR  # noqa: PLC0415
     from ...llpy.lib.typechecks import INST_YES_ADDR  # noqa: PLC0415
     from ...llpy.lib.typechecks import PLAIN_CLASS_CACHE_ADDR  # noqa: PLC0415
 
+    m[SRE_MATCH_TYPE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.containers:SRE_MATCH_TYPE_ADDR')
     m[PLAIN_CLASS_CACHE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.typechecks:PLAIN_CLASS_CACHE_ADDR')
     m[INST_YES_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.typechecks:INST_YES_ADDR')
     m[INST_NO_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.typechecks:INST_NO_ADDR')

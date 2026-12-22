@@ -1111,10 +1111,8 @@ class CalleeResumer:
         cont = lo.cont()
         if leave or lo.sides == lo.force_side:
             b.jmp(slow)
-        elif op.quiet:
-            lo.emit_close_if_nofin(ref, slow, cont, val_type=release_val_type(op.args[0]))
         else:
-            b.jnz(b.sr_close_fast(ref), slow, cont)
+            lo.emit_close_if_nofin(ref, slow, cont, val_type=release_val_type(op.args[0]))
 
         lo.sides += 1
 

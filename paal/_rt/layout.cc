@@ -104,6 +104,47 @@ supports_execmem()
 }
 
 
+static uintptr_t
+probe_subtype_dealloc_addr()
+{
+    static const uintptr_t addr = []() -> uintptr_t {
+        PyRef ns = PyRef::steal(PyDict_New());
+        if (!ns) {
+            PyErr_Clear();
+            return 0;
+        }
+        PyRef cls = PyRef::steal(PyObject_CallFunction(
+            reinterpret_cast<PyObject *>(&PyType_Type), "s()O", "_paal_sub_probe", ns.get()));
+        if (!cls) {
+            PyErr_Clear();
+            return 0;
+        }
+        return reinterpret_cast<uintptr_t>(reinterpret_cast<PyTypeObject *>(cls.get())->tp_dealloc);
+    }();
+    return addr;
+}
+
+
+static uintptr_t
+probe_unicode_ascii_iter_type_addr()
+{
+    static const uintptr_t addr = []() -> uintptr_t {
+        PyRef s = PyRef::steal(PyUnicode_FromString("a"));
+        if (!s) {
+            PyErr_Clear();
+            return 0;
+        }
+        PyRef it = PyRef::steal(PyObject_GetIter(s.get()));
+        if (!it) {
+            PyErr_Clear();
+            return 0;
+        }
+        return reinterpret_cast<uintptr_t>(Py_TYPE(it.get()));
+    }();
+    return addr;
+}
+
+
 static PyObject *
 py_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
 {
@@ -634,14 +675,19 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("reversed_type_addr", reinterpret_cast<uintptr_t>(&PyReversed_Type));
     RT_LL("memoryview_type_addr", reinterpret_cast<uintptr_t>(&PyMemoryView_Type));
     // PyTypeObject / slot tables
+    RT_LL("object_size", sizeof(PyObject));
     RT_LL("type_flags_offset", offsetof(PyTypeObject, tp_flags));
     RT_LL("type_as_number_offset", offsetof(PyTypeObject, tp_as_number));
     RT_LL("type_as_sequence_offset", offsetof(PyTypeObject, tp_as_sequence));
     RT_LL("type_alloc_offset", offsetof(PyTypeObject, tp_alloc));
     RT_LL("type_dealloc_offset", offsetof(PyTypeObject, tp_dealloc));
     RT_LL("type_finalize_offset", offsetof(PyTypeObject, tp_finalize));
+    RT_LL("type_del_offset", offsetof(PyTypeObject, tp_del));
+    RT_LL("type_weaklistoffset_offset", offsetof(PyTypeObject, tp_weaklistoffset));
     RT_LL("type_base_offset", offsetof(PyTypeObject, tp_base));
     RT_LL("struct_dealloc_pod_addr", struct_dealloc_pod_addr());
+    RT_LL("baseobject_tp_dealloc_addr", reinterpret_cast<uintptr_t>(PyBaseObject_Type.tp_dealloc));
+    RT_LL("subtype_dealloc_addr", probe_subtype_dealloc_addr());
     RT_LL("type_basicsize_offset", offsetof(PyTypeObject, tp_basicsize));
     RT_LL("type_hash_offset", offsetof(PyTypeObject, tp_hash));
     RT_LL("type_richcompare_offset", offsetof(PyTypeObject, tp_richcompare));
@@ -737,13 +783,36 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("dict_unicode_entry_value_offset", offsetof(PyDictUnicodeEntry, me_value));
     RT_LL("dictvalues_capacity_offset", offsetof(PyDictValues, capacity));
     RT_LL("dictvalues_size_offset", offsetof(PyDictValues, size));
+    RT_LL("dictvalues_embedded_offset", offsetof(PyDictValues, embedded));
     RT_LL("dictvalues_valid_offset", offsetof(PyDictValues, valid));
     RT_LL("dictvalues_values_offset", offsetof(PyDictValues, values));
     RT_LL_S("managed_dict_offset", MANAGED_DICT_OFFSET);
+    RT_LL("dictview_dict_offset", offsetof(_PyDictViewObject, dv_dict));
+    RT_LL("dict_keys_type_addr", reinterpret_cast<uintptr_t>(&PyDictKeys_Type));
+    RT_LL("dict_items_type_addr", reinterpret_cast<uintptr_t>(&PyDictItems_Type));
+    RT_LL("dict_values_type_addr", reinterpret_cast<uintptr_t>(&PyDictValues_Type));
+    RT_LL("dict_keyiter_type_addr", reinterpret_cast<uintptr_t>(&PyDictIterKey_Type));
+    RT_LL("dict_valueiter_type_addr", reinterpret_cast<uintptr_t>(&PyDictIterValue_Type));
+    RT_LL("dict_itemiter_type_addr", reinterpret_cast<uintptr_t>(&PyDictIterItem_Type));
+    RT_LL("unicodeiter_type_addr", reinterpret_cast<uintptr_t>(&PyUnicodeIter_Type));
+    RT_LL("unicode_ascii_iter_type_addr", probe_unicode_ascii_iter_type_addr());
     // PySetObject / setentry
     RT_LL("set_fill_offset", offsetof(PySetObject, fill));
     RT_LL("set_mask_offset", offsetof(PySetObject, mask));
     RT_LL("set_table_offset", offsetof(PySetObject, table));
+    RT_LL("set_weakreflist_offset", offsetof(PySetObject, weakreflist));
+    // PyMethodObject / PySliceObject / PyGenObject
+    RT_LL("method_weakreflist_offset", offsetof(PyMethodObject, im_weakreflist));
+    RT_LL("slice_start_offset", offsetof(PySliceObject, start));
+    RT_LL("slice_stop_offset", offsetof(PySliceObject, stop));
+    RT_LL("slice_step_offset", offsetof(PySliceObject, step));
+    RT_LL("gen_weakreflist_offset", offsetof(PyGenObject, gi_weakreflist));
+    RT_LL("gen_name_offset", offsetof(PyGenObject, gi_name));
+    RT_LL("gen_qualname_offset", offsetof(PyGenObject, gi_qualname));
+    RT_LL("gen_frame_state_offset", offsetof(PyGenObject, gi_frame_state));
+    RT_LL("gen_iframe_offset", offsetof(PyGenObject, gi_iframe));
+    RT_LL("gen_exc_state_offset", offsetof(PyGenObject, gi_exc_state));
+    RT_LL("frame_cleared", static_cast<uint8_t>(FRAME_CLEARED));
     RT_LL("setentry_size", sizeof(setentry));
     RT_LL("setentry_key_offset", offsetof(setentry, key));
     RT_LL("setentry_hash_offset", offsetof(setentry, hash));

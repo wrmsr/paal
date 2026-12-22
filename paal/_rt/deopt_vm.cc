@@ -548,7 +548,7 @@ hir_deopt_vm(
     _Py_CODEUNIT *bytecode = nullptr;
     int32_t nlp = 0;
 
-    auto eval_val = [&](uint16_t vr) -> uint64_t {
+    auto eval_val = [&](uint16_t vr) __attribute__((always_inline)) -> uint64_t {
         uint16_t tag = vr >> 13;
         uint16_t idx = vr & 0x1FFFU;
 

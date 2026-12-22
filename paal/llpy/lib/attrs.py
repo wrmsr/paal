@@ -3,8 +3,10 @@ import ctypes as ct
 
 from ...symbols import cpython_symbol_addr
 from ..compiler import StubRegistry
+from ..layouts import LL
 from ..layouts import OBJ
 from ..layouts import ROTE
+from ..layouts import PyDict
 from ..layouts import PyDictKeys
 from ..layouts import PyDictValues
 from ..layouts import PyObj
@@ -53,6 +55,7 @@ from .mappingcommon import DICT_KEYS_SPLIT
 from .mappingcommon import DICT_TYPE_ADDR
 from .mappingcommon import DICT_UNICODE_ENTRY_KEY_OFF
 from .mappingcommon import DICT_UNICODE_ENTRY_SIZE
+from .mappingcommon import DICT_WATCHER_MASK
 from .mappingcommon import DICTVALUES_SIZE_OFF
 from .mappingcommon import DICTVALUES_VALUES_OFF
 from .mappingcommon import DKIX_EMPTY
@@ -78,6 +81,7 @@ TPFLAGS_MANAGED_DICT: int = ROTE['tpflags_managed_dict']
 TPFLAGS_INLINE_VALUES: int = ROTE['tpflags_inline_values']
 TPFLAGS_HEAPTYPE: int = ROTE['tpflags_heaptype']
 HEAPTYPE_CACHED_KEYS_OFF: int = ROTE['heaptype_cached_keys_offset']
+DICT_WATCHER_TAG_OFF: int = LL['dict_watcher_tag_offset']
 GENERIC_GETATTR_ADDR: int = cpython_symbol_addr('PyObject_GenericGetAttr')
 GC_BITS_DEFERRED: int = OBJ.gc_bits_deferred
 
@@ -381,6 +385,45 @@ def ll_store_attr_slot_keep(
     return 1
 
 
+# cpy: Objects/dictobject.c:store_instance_attr_dict, Objects/dictobject.c:store_instance_attr_lock_held
+@mir_inline
+def _store_attr_split_mdict_locked(
+        owner: ptr,
+        mdict: ptr,
+        values: ptr,
+        value_bits: sr,
+        version: u32,
+        offset: i64,
+        tid: u64,
+) -> sr:
+    if unlikely(not mutex_trylock(mdict)):
+        decref(mdict, tid)
+        return sr(0)
+
+    if (
+            unlikely(PyType(PyObj(owner).ob_type).tp_version_tag != version) or
+            unlikely(get_managed_dict(owner) != mdict) or
+            unlikely(PyDict(mdict).ma_values != values) or
+            unlikely(PyDictValues(values).valid == 0) or
+            unlikely((atomic_load_u64_acquire(mdict + DICT_WATCHER_TAG_OFF) & u64(DICT_WATCHER_MASK)) != u64(0))
+    ):
+        mutex_unlock(mdict)
+        decref(mdict, tid)
+        return sr(0)
+
+    slot: ptr = owner + offset
+    old_val: ptr = load_ptr(slot)
+    atomic_store_ptr_release(slot, sr_as_obj_steal(value_bits, tid))
+    if old_val == NULL:
+        ix: i64 = (slot - (values + DICTVALUES_VALUES_OFF)) >> 3
+        dictvalues_add_to_insertion_order(values, ix)
+        PyDict(mdict).ma_used = PyDict(mdict).ma_used + 1
+
+    mutex_unlock(mdict)
+    decref(mdict, tid)
+    return sr_steal(old_val) if old_val != NULL else sr(STACKREF_NULL)
+
+
 # cpy: Python/bytecodes.c:_STORE_ATTR_INSTANCE_VALUE, Objects/dictobject.c:_PyObject_StoreInstanceAttribute
 @mir_fn
 def ll_store_attr_values_named(
@@ -408,6 +451,26 @@ def ll_store_attr_values_named(
 
             return 1
 
+        if (
+                md0 != NULL and
+                PyObj(md0).ob_type == DICT_TYPE_ADDR and
+                is_unique_unlocked(md0, tid) and
+                PyDict(md0).ma_values == vals0 and
+                PyDictValues(vals0).valid != 0 and
+                (atomic_load_u64_acquire(md0 + DICT_WATCHER_TAG_OFF) & u64(DICT_WATCHER_MASK)) == u64(0)
+        ):
+            slot_s: ptr = owner + offset
+            old_s: ptr = load_ptr(slot_s)
+            store_ptr(slot_s, sr_as_obj_steal(value_bits, tid))
+            if old_s == NULL:
+                ix_s: i64 = (slot_s - (vals0 + DICTVALUES_VALUES_OFF)) >> 3
+                dictvalues_add_to_insertion_order(vals0, ix_s)
+                PyDict(md0).ma_used = PyDict(md0).ma_used + 1
+            else:
+                decref(old_s, tid)
+
+            return 1
+
     if unlikely(not mutex_trylock(owner)):
         return 0
 
@@ -429,6 +492,16 @@ def ll_store_attr_values_named(
         mutex_unlock(owner)
         if old_val != NULL:
             decref(old_val, tid)
+        return 1
+
+    if mdict != NULL and valid != 0 and PyObj(mdict).ob_type == DICT_TYPE_ADDR:
+        incref(mdict, tid)
+        mutex_unlock(owner)
+        old_split: sr = _store_attr_split_mdict_locked(owner, mdict, values, value_bits, version, offset, tid)
+        if u64(old_split) == u64(0):
+            return 0
+        if old_split != STACKREF_NULL:
+            sr_close(old_split, tid)
         return 1
 
     if (
@@ -483,6 +556,25 @@ def ll_store_attr_values_keep_named(
             store_sr(old_out, sr_steal(old0) if old0 != NULL else STACKREF_NULL)
             return 1
 
+        if (
+                md0 != NULL and
+                PyObj(md0).ob_type == DICT_TYPE_ADDR and
+                is_unique_unlocked(md0, tid) and
+                PyDict(md0).ma_values == vals0 and
+                PyDictValues(vals0).valid != 0 and
+                (atomic_load_u64_acquire(md0 + DICT_WATCHER_TAG_OFF) & u64(DICT_WATCHER_MASK)) == u64(0)
+        ):
+            slot_s: ptr = owner + offset
+            old_s: ptr = load_ptr(slot_s)
+            store_ptr(slot_s, sr_as_obj_steal(value_bits, tid))
+            if old_s == NULL:
+                ix_s: i64 = (slot_s - (vals0 + DICTVALUES_VALUES_OFF)) >> 3
+                dictvalues_add_to_insertion_order(vals0, ix_s)
+                PyDict(md0).ma_used = PyDict(md0).ma_used + 1
+
+            store_sr(old_out, sr_steal(old_s) if old_s != NULL else STACKREF_NULL)
+            return 1
+
     if unlikely(not mutex_trylock(owner)):
         return 0
 
@@ -503,6 +595,15 @@ def ll_store_attr_values_keep_named(
 
         mutex_unlock(owner)
         store_sr(old_out, sr_steal(old_val) if old_val != NULL else STACKREF_NULL)
+        return 1
+
+    if mdict != NULL and valid != 0 and PyObj(mdict).ob_type == DICT_TYPE_ADDR:
+        incref(mdict, tid)
+        mutex_unlock(owner)
+        old_split: sr = _store_attr_split_mdict_locked(owner, mdict, values, value_bits, version, offset, tid)
+        if u64(old_split) == u64(0):
+            return 0
+        store_sr(old_out, old_split)
         return 1
 
     if (

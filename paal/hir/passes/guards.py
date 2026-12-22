@@ -536,14 +536,15 @@ def _invalidate_store_field(
     ]
     for fk in stale:
         facts.discard(fk)
-    owner_v = strip_dup(op.args[0])
-    if owner_v in fresh_unshadowed:
-        old_fu = fresh_unshadowed.pop(owner_v)
-        facts.discard(('fresh_unshadowed', owner_v, old_fu[0], old_fu[1]))
-        if op.attr:
-            new_fields = old_fu[1] | {op.attr}
-            fresh_unshadowed[owner_v] = (old_fu[0], new_fields)
-            facts.add(('fresh_unshadowed', owner_v, old_fu[0], new_fields))
+    if not op.slot:
+        owner_v = strip_dup(op.args[0])
+        if owner_v in fresh_unshadowed:
+            old_fu = fresh_unshadowed.pop(owner_v)
+            facts.discard(('fresh_unshadowed', owner_v, old_fu[0], old_fu[1]))
+            if op.attr:
+                new_fields = old_fu[1] | {op.attr}
+                fresh_unshadowed[owner_v] = (old_fu[0], new_fields)
+                facts.add(('fresh_unshadowed', owner_v, old_fu[0], new_fields))
 
 
 def _record_alloc_facts(

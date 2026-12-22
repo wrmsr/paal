@@ -843,6 +843,7 @@ class BuiltinContainerEmitters:
             instr=instr,
             version=version,
             offset=offset,
+            attr='' if slot else iname,
             slot=slot,
             keeps=True,
             owned=steal,

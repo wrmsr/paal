@@ -654,3 +654,88 @@ def test_max_opt_compiles_caps_total_optimizing_compiles() -> None:
     }
     plan = rev.review(sample.__code__, prev_storm)
     assert plan is not None and plan.tier is ENTRY and plan.settled is True, plan
+
+
+def test_spliced_callee_entering_reprofile_wakes_splicer_and_converges_without_starvation() -> None:
+    """
+    When a spliced callee enters `reprofile_sites` (because a new receiver type arrives only through its spliced
+    caller), its `splice_rev` increments and wakes `_splicers`. The caller drops the stale splice and calls the
+    callee's own recording entry so the callee collects `reprofile_for` samples, finishes reprofiling, and wakes
+    the caller back to re-splice with zero settled deopts.
+    """
+
+    src = """
+class Left:
+    def __init__(self, v):
+        self.v = v
+
+
+class Right:
+    def __init__(self, v):
+        self.pad = 0
+        self.v = v
+
+
+def step(obj, k):
+    return obj.v + k
+
+
+def run_many(objs, k):
+    s = 0
+    for o in objs:
+        s += step(o, k)
+    return s
+"""
+    ns: dict = {'__name__': 'paal_hir_storms_splice_reprofile'}
+    exec(compile(src, '<hir-storms-splice-reprofile>', 'exec'), ns)  # noqa: S102
+    left_cls = ns['Left']
+    right_cls = ns['Right']
+    step = ns['step']
+    run_many = ns['run_many']
+
+    lefts = [left_cls(i) for i in range(8)]
+    rights = [right_cls(i) for i in range(8)]
+    mixed = [left_cls(i) if i % 2 == 0 else right_cls(i) for i in range(10)]
+    want_left = sum(range(8)) + 8 * 3
+    want_right = sum(range(8)) + 8 * 3
+    want_mixed = sum(range(10)) + 10 * 3
+
+    with hir_session():
+        # Warm `step` and `run_many` strictly on `Left` so `run_many` splices `step`.
+        drive(step, [(lefts[0], 3), (lefts[1], 3)])
+        drive(run_many, [(lefts, 3)])
+        md_caller = dict(get_compiled_metadata(run_many) or {})
+        assert md_caller.get('kind') == 'hir', md_caller
+        assert step.__code__ in md_caller.get('callee_profiles', {}), md_caller
+
+        # Now feed `Right` ONLY through `run_many` (never calling `step` directly from Python).
+        for _ in range(40):
+            for _ in range(12):
+                assert run_many(rights, 3) == want_right
+            assert wait_jit_idle()
+            md_callee = dict(get_compiled_metadata(step) or {})
+            md_caller = dict(get_compiled_metadata(run_many) or {})
+            if (
+                md_callee.get('kind') == 'hir' and
+                not md_callee.get('reprofile_sites') and
+                md_callee.get('reprofiles', 0) >= 1 and
+                md_caller.get('kind') == 'hir' and
+                not md_caller.get('held_back') and
+                step.__code__ in md_caller.get('callee_profiles', {})
+            ):
+                break
+
+        md_callee = dict(get_compiled_metadata(step) or {})
+        md_caller = dict(get_compiled_metadata(run_many) or {})
+        assert md_callee.get('kind') == 'hir' and not md_callee.get('reprofile_sites'), md_callee
+        assert md_caller.get('kind') == 'hir' and not md_caller.get('held_back'), md_caller
+        assert step.__code__ in md_caller.get('callee_profiles', {}), md_caller
+
+        d_callee = get_code_state(step)['deopts']
+        d_caller = get_code_state(run_many)['deopts']
+        for _ in range(100):
+            assert run_many(lefts, 3) == want_left
+            assert run_many(rights, 3) == want_right
+            assert run_many(mixed, 3) == want_mixed
+        assert get_code_state(step)['deopts'] == d_callee
+        assert get_code_state(run_many)['deopts'] == d_caller

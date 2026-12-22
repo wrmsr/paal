@@ -1418,6 +1418,94 @@ def test_borrowed_ref_virtual_record_and_fresh_unshadowed_elision() -> None:
         assert isinstance(b, Box) and b.x == 10 and res == 15
 
 
+def test_virtual_alloc_and_fresh_slot_object_setattr_elide_guard_unshadowed() -> None:
+    """
+    - `object.__setattr__` records `StoreField.attr` so `guards.py` keeps `fresh_unshadowed` and elides
+      `GuardUnshadowed` on escaping instances.
+    - `__slots__` stores (`op.slot=True`) do not invalidate `fresh_unshadowed` on hybrid slotted+dict subclasses.
+    - PEA folds `GuardUnshadowed` on unescaped virtual `AllocInstance` even across a clobbering call that clears
+      `guards.py`'s `fresh_unshadowed`, allowing full allocation elimination when the method is spliced.
+    """
+
+    class DictBox:
+        K: int = 100
+        x: int
+        y: int
+
+        def __init__(self, x: int) -> None:
+            object.__setattr__(self, 'x', x)
+
+        def bump(self, v: int) -> int:
+            return self.x + v
+
+    class PlainBox:
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+        def bump(self, v: int) -> int:
+            return self.x + v
+
+    class SlotBase:
+        __slots__ = ('a',)
+
+    class HybridSub(SlotBase):
+        def __init__(self, a: int, b: int) -> None:
+            self.a = a
+            self.b = b
+
+        def total(self) -> int:
+            return self.a + self.b
+
+    ns: dict[str, ta.Any] = {'DictBox': DictBox, 'PlainBox': PlainBox, 'HybridSub': HybridSub}
+    exec(
+        'def use_virtual_across_append(xs, x):\n'
+        '    x1 = x + 1\n'
+        '    n = len(xs)\n'
+        '    b = DictBox(x1)\n'
+        '    xs.append(n)\n'
+        '    return b.x + b.K\n'
+        'def use_escaping_setattr(x, y):\n'
+        '    b = PlainBox(x)\n'
+        '    object.__setattr__(b, "x", x + 1)\n'
+        '    return b, b.bump(y)\n'
+        'def use_hybrid_escaping(a, b):\n'
+        '    h = HybridSub(a, b)\n'
+        '    h.a = a + 1\n'
+        '    return h, h.total()\n',
+        ns,
+    )
+    use_virtual_across_append = ns['use_virtual_across_append']
+    use_escaping_setattr = ns['use_escaping_setattr']
+    use_hybrid_escaping = ns['use_hybrid_escaping']
+
+    check(use_virtual_across_append, [lambda: ([], 10), lambda: ([1], 3)], [lambda: ([], 10.5)])
+
+    with hir_session():
+        drive(DictBox.__init__, [(DictBox(1), 2)])
+        drive(DictBox.bump, [(DictBox(1), 2)])
+        drive(PlainBox.bump, [(PlainBox(1), 2)])
+        drive(HybridSub.total, [(HybridSub(1, 2),)])
+
+        drive(use_virtual_across_append, [([], 10), ([1], 3)])
+        g_virt = graph_of(use_virtual_across_append)
+        assert 'GuardUnshadowed' not in g_virt, g_virt
+        assert 'AllocInstance' not in g_virt, g_virt
+        xs_check: list[int] = [9]
+        assert use_virtual_across_append(xs_check, 10) == 111 and xs_check == [9, 1]
+
+        drive(use_escaping_setattr, [(10, 5), (3, 7)])
+        g_esc = graph_of(use_escaping_setattr)
+        assert 'GuardUnshadowed' not in g_esc, g_esc
+        obj, val = use_escaping_setattr(10, 5)
+        assert isinstance(obj, PlainBox) and obj.x == 11 and val == 16
+
+        drive(use_hybrid_escaping, [(4, 6), (1, 9)])
+        g_hyb = graph_of(use_hybrid_escaping)
+        assert 'GuardUnshadowed' not in g_hyb, g_hyb
+        hobj, hval = use_hybrid_escaping(4, 6)
+        assert isinstance(hobj, HybridSub) and hobj.a == 5 and hobj.b == 6 and hval == 11
+
+
 def test_wave2_virtual_list_slice_and_loop_field_caching(monkeypatch) -> None:
     """
     Wave 2:

@@ -400,7 +400,7 @@ class StormReviewer:
         )
 
         if self._callee_invalidated(prev, runtime):
-            return rs.make_plan(counted=(), keep_deopt_base=True)
+            return rs.make_plan(counted=())
 
         self._review_reprofile_and_counts(rs)
 
@@ -913,6 +913,14 @@ class StormReviewer:
             rs.despecialize |= sites
             if frame or not (sites or promote_md_direct or direct_md or promoted_big or mega_recv):
                 rs.observed = True
+
+        elif (
+            rs.reprofiling and
+            not (rs.counted or rs.decided or promote_md_direct or direct_md or promoted_big or mega_recv)
+        ):
+            # Stormed site(s) are already actively reprofiling and no other site changed: keep the attached
+            # recording entry running instead of burning an identical no-op recompile.
+            return None
 
         return rs.make_plan(preserve_reprofile=True)
 

@@ -56,6 +56,8 @@ class PyType(CStruct):
     tp_alloc = Field(LL['type_alloc_offset'], ptr)
     tp_dealloc = Field(LL['type_dealloc_offset'], ptr)
     tp_finalize = Field(LL['type_finalize_offset'], ptr)
+    tp_del = Field(LL['type_del_offset'], ptr)
+    tp_weaklistoffset = Field(LL['type_weaklistoffset_offset'], i64)
     tp_base = Field(LL['type_base_offset'], ptr)
     tp_hash = Field(LL['type_hash_offset'], ptr)
     tp_richcompare = Field(LL['type_richcompare_offset'], ptr)
@@ -164,6 +166,7 @@ class PyDictKeys(CStruct):
 class PyDictValues(CStruct):
     capacity = Field(LL['dictvalues_capacity_offset'], u8)
     size = Field(LL['dictvalues_size_offset'], u8)
+    embedded = Field(LL['dictvalues_embedded_offset'], u8)
     valid = Field(LL['dictvalues_valid_offset'], u8, atomic='relaxed')
     values = ArrayField(LL['dictvalues_values_offset'], ptr, 8)
 
@@ -176,6 +179,7 @@ class PySet(CStruct):
     used = Field(OBJ.set_used_offset, i64, atomic='relaxed')
     mask = Field(LL['set_mask_offset'], i64)
     table = Field(LL['set_table_offset'], ptr)
+    weakreflist = Field(LL['set_weakreflist_offset'], ptr)
 
 
 class PyBuffer(CStruct):

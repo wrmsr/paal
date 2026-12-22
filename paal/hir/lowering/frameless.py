@@ -333,9 +333,9 @@ class FramelessHelper:
 
         # 3. Local code monitoring inactive
         mon = b.load(b.copy(id(lo.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
-        mon_ok, has_mon = lo.cont(), lo.cont(cold=True)
+        mon_ok, has_mon = lo.cont(), lo.cont()
         b.jnz(b.cmp('ceql', mon, 0, ty=Ty.W), mon_ok, has_mon)
-        b.block(has_mon, cold=True)
+        b.block(has_mon)
         tools = b.add(mon, _OBJ.monitoring_local_tools_offset)
         b.jnz(b.cmp('ceql', b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 8), ty=Ty.L)), 0, ty=Ty.W), mon_ok, miss)
         b.block(mon_ok)

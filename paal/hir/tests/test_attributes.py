@@ -921,6 +921,70 @@ def test_managed_dict_overflow_attrs_and_methods_no_deopt() -> None:
         assert get_code_state(r_call)['deopts'] > d_cn
 
 
+def test_split_table_managed_dict_store_no_deopt() -> None:
+    """
+    Instances whose managed `__dict__` has been materialized while still keeping valid inline values (`mdict != NULL`
+    and `values->valid != 0`, e.g. after reading `obj.__dict__` / `vars(obj)`) stay on the native fast path for both
+    `StoreField` updates and initial shared-key slot fills, keeping `ma_used` and insertion order accurate with zero
+    deopts.
+    """
+
+    class SplitBox:
+        def __init__(self, x: int, *, set_z: bool = False) -> None:
+            self.x = x
+            self.y = [x]
+            if set_z:
+                self.z = x + 1
+
+    def update_split(o: SplitBox, v: int, items: list[int]) -> int:
+        o.x = v
+        o.y = items
+        o.z = v + 10
+        return o.x + len(o.y) + o.z
+
+    def make_split_box(x: int, *, set_z: bool = False) -> SplitBox:
+        o = SplitBox(x, set_z=set_z)
+        # Materialize the split-table managed dict while preserving `values->valid == 1`.
+        _ = o.__dict__
+        return o
+
+    # Warm shared keys on SplitBox so `z` is in `CACHED_KEYS(SplitBox)`.
+    _ = SplitBox(0, set_z=True)
+
+    check(
+        update_split,
+        [lambda: (SplitBox(1, set_z=True), 5, [1, 2])],
+        [
+            lambda: (make_split_box(2, set_z=True), 9, [3, 4, 5]),
+            lambda: (make_split_box(3, set_z=False), 11, [7]),
+        ],
+    )
+
+    with hir_session():
+        fn = types.FunctionType(update_split.__code__.replace(), update_split.__globals__, 'update_split')
+        drive(fn, [(SplitBox(1, set_z=True), 5, [1, 2]), (SplitBox(2, set_z=True), 6, [3])])
+        d_before = get_code_state(fn)['deopts']
+
+        # Non-unique aliased split-table instance (held in `holder` and `d` -> locked split-mdict path), both
+        # updating existing `x`/`y` and inserting previously-empty inline slot `z`.
+        holder: list[SplitBox] = []
+        for i in range(40):
+            b = make_split_box(i, set_z=(i % 2 == 0))
+            d = b.__dict__
+            holder.append(b)
+            assert fn(b, i + 10, [i, i + 1]) == (i + 10) + 2 + (i + 20)
+            assert d is b.__dict__
+            assert len(d) == 3
+            assert d['x'] == i + 10 and d['y'] == [i, i + 1] and d['z'] == i + 20
+            assert list(d.keys()) == ['x', 'y', 'z']
+
+        # Unique unaliased split-table instance (unique fast path inside `ll_store_attr_values_*_named`).
+        for i in range(40):
+            assert fn(make_split_box(i, set_z=False), i + 5, [i]) == (i + 5) + 1 + (i + 15)
+
+        assert get_code_state(fn)['deopts'] == d_before
+
+
 def test_primitive_member_stdlib_reads_writes_forwarding_hoisting_and_errors() -> None:
     """
     Primitive C `PyMemberDef` fields (`LoadMember` / `StoreMember`) on real CPython stdlib types:

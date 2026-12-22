@@ -27,6 +27,7 @@ from .model import AllocDesc
 from .model import DictDesc
 from .model import ListDesc
 from .model import LocalBinding
+from .model import ObjState
 from .model import RecordDesc
 from .model import TupleDesc
 from .model import canon_dict_key
@@ -135,6 +136,26 @@ def _step_guard_no_dict(ctx: PeaStepCtx, op: GuardNoDict) -> PeaStepResult | Non
     return None
 
 
+def _alloc_attr_unshadowed(ost: ObjState, attr: str) -> bool:
+    """True when virtual `AllocDesc` `ost` has never escaped and no stored field can shadow `attr`."""
+
+    if ost.kind != 'virtual' or ost.fields is None:
+        return False
+    for fk, slot in ost.fields.items():
+        if fk[0] == 'f':
+            if not isinstance(slot.meta, tuple):
+                return False
+            f_attr, is_slot = slot.meta
+            if not is_slot and (not f_attr or f_attr == attr):
+                return False
+        elif fk[0] == 'm':
+            if not slot.meta or slot.meta == attr:
+                return False
+        else:
+            return False
+    return True
+
+
 @_guards.on(group='guards')
 def _step_guard_unshadowed(ctx: PeaStepCtx, op: GuardUnshadowed) -> PeaStepResult | None:
     st = ctx.st
@@ -144,7 +165,10 @@ def _step_guard_unshadowed(ctx: PeaStepCtx, op: GuardUnshadowed) -> PeaStepResul
         if ost is not None and ost.kind in ('virtual', 'half_virtual') and op.cls is ost.desc.cls and op.attr:
             if (
                     (isinstance(ost.desc, RecordDesc) and op.attr not in ost.desc.ctor.field_names) or
-                    (isinstance(ost.desc, AllocDesc) and ost.desc.cls.__dictoffset__ == 0)
+                    (
+                        isinstance(ost.desc, AllocDesc) and
+                        (ost.desc.cls.__dictoffset__ == 0 or _alloc_attr_unshadowed(ost, op.attr))
+                    )
             ):
                 ctx.analyzer.block_folds[ctx.blk].append(FoldOp(block=ctx.blk, op=op, kind='delete', vid=vid))
                 ctx.analyzer.folded_vids.add(vid)
