@@ -14,6 +14,7 @@ from ...bytecode.decoding import decode as decode_bytecode
 from ...clean import EMPTY_DICT
 from ...runtime import JitRuntime
 from ...utils import dataclasses as dc
+from ..profiling.emitting import SEVERAL
 from ..profiling.kinds.callees import Callees
 from ..profiling.kinds.executions import Executions
 from ..profiling.kinds.operand_types import OperandTypes
@@ -70,6 +71,16 @@ LARGE_MAX_RETIERS = 0
 LARGE_MAX_REPROFILES = 0
 LARGE_MAX_INSTANT_REPROFILES = 1
 
+# Hard per-code ceiling on total optimizing compiles (across storms, instant/probe reprofiles, retiers, and dep
+# invalidations) so pathological factories (e.g. per-call local classes sharing one PyCodeObject) always settle rapidly.
+MAX_OPT_COMPILES = 12
+LARGE_MAX_OPT_COMPILES = 4
+
+_LOAD_FAST_SINGLE: frozenset[str] = frozenset(('LOAD_FAST', 'LOAD_FAST_BORROW', 'LOAD_FAST_CHECK'))
+_LOAD_FAST_PAIR: frozenset[str] = frozenset(('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'))
+_RECEIVER_OPS: frozenset[str] = frozenset(('LOAD_ATTR', 'STORE_ATTR', 'LOAD_SPECIAL', 'TO_BOOL'))
+_CONTROL_FLOW_PREFIXES: tuple[str, ...] = ('JUMP_', 'POP_JUMP_', 'FOR_ITER', 'END_FOR', 'RETURN_', 'RAISE_')
+
 
 ##
 
@@ -89,6 +100,7 @@ class StormPolicy:
     counted_enough: int = COUNTED_ENOUGH
     count_for: int = COUNT_FOR
     large_code_bytes: int = LARGE_CODE_BYTES
+    max_opt_compiles: int = MAX_OPT_COMPILES
 
 
 DEFAULT_STORM_POLICY = StormPolicy()
@@ -158,6 +170,7 @@ class _ReviewState:
     retiers: int
     reprofiles: int
     instant_reprofiles: int
+    opt_compiles: int
     quiet: frozenset[int] = dc.field() | dc.field_options(repr_fn='short')
     use_deps: bool
     dep_invalidations: int
@@ -200,6 +213,7 @@ class _ReviewState:
             retiers=prev.get('retiers', 0),
             reprofiles=int(prev.get('reprofiles', 0)),
             instant_reprofiles=int(prev.get('instant_reprofiles', 0)),
+            opt_compiles=int(prev.get('opt_compiles', 0)),
             quiet=frozenset(prev.get('quiet_sites', ())),
             use_deps=bool(prev.get('use_deps', True)),
             dep_invalidations=int(prev.get('dep_invalidations', 0)),
@@ -407,7 +421,7 @@ class StormReviewer:
                 bool(finding.sites & (rs.int_binary_sites - rs.big_ints))
             )
         ):
-            return self._review_storm(rs, finding)
+            return self._review_storm(code, rs, finding)
 
         if (
             (rs.counts is not None and (rs.decided or rs.delta_calls >= self._policy.count_for)) or
@@ -624,7 +638,145 @@ class StormReviewer:
             self._policy.max_instant_reprofiles
         )
 
-    def _review_storm(self, rs: _ReviewState, finding: _StormFinding) -> Plan | None:
+    def _max_opt_compiles(self, rs: _ReviewState) -> int:
+        return (
+            min(self._policy.max_opt_compiles, LARGE_MAX_OPT_COMPILES)
+            if rs.is_large else
+            self._policy.max_opt_compiles
+        )
+
+    @staticmethod
+    def _is_receiver_several(store: ta.Any, off: int) -> bool:
+        if not isinstance(store, ProfileStore):
+            return False
+        words = store.read(Receivers.name, off)
+        return bool(words and words[-1] == SEVERAL)
+
+    @staticmethod
+    def _is_megamorphic_without_common_base(store: ta.Any, off: int) -> bool:
+        """
+        True when a `Receivers` site has already overflowed to `SEVERAL` and its recorded sample types share no
+        common non-`object` base class (e.g. independent per-call local classes), so subtype specialization cannot
+        cover it and further PIC/reprofile rounds will only churn.
+        """
+
+        if not isinstance(store, ProfileStore):
+            return False
+        words = store.read(Receivers.name, off)
+        if not words or words[-1] != SEVERAL:
+            return False
+        samples = RecordedProfile(store).receiver_sample_types(off)
+        if samples is None or len(samples) < 2:
+            return True
+        common = set(samples[0].__mro__)
+        for cls in samples[1:]:
+            common &= set(cls.__mro__)
+        common.discard(object)
+        return not common
+
+    @staticmethod
+    def _has_receiver_type_miss(
+            rs: _ReviewState,
+            off: int,
+            reprof_map: ta.Mapping[int, str],
+            miss_store: ta.Any,
+    ) -> bool:
+        if reprof_map.get(off) != Receivers.name:
+            return False
+        if (
+            isinstance(miss_store, ProfileStore) and
+            miss_store.address_and_count(Receivers.name, off)[0] != 0 and
+            any(miss_store.read(Receivers.name, off) or ())
+        ):
+            return True
+        return StormReviewer._is_receiver_several(rs.store, off)
+
+    @staticmethod
+    def _is_poly_receiver_site(
+            rs: _ReviewState,
+            off: int,
+            reprof_map: ta.Mapping[int, str],
+            miss_store: ta.Any,
+    ) -> bool:
+        if reprof_map.get(off) != Receivers.name:
+            return False
+        if StormReviewer._has_receiver_type_miss(rs, off, reprof_map, miss_store):
+            return True
+        if isinstance(rs.store, ProfileStore):
+            words = rs.store.read(Receivers.name, off)
+            if words and sum(1 for w in words if w != 0) >= 2:
+                return True
+        return False
+
+    @staticmethod
+    def _load_fast_tos_slot(instr: ta.Any) -> int | None:
+        name = instr.opinfo.name
+        if name in _LOAD_FAST_SINGLE:
+            return int(instr.oparg)
+        if name in _LOAD_FAST_PAIR:
+            return int(instr.oparg & 0xF)
+        return None
+
+    @staticmethod
+    def _same_local_receiver_siblings(
+            code: types.CodeType,
+            trigger_sites: frozenset[int],
+            reprof_map: ta.Mapping[int, str],
+    ) -> frozenset[int]:
+        """
+        Find non-despecialized `Receivers` sites in `code` whose receiver object comes from the exact same `LOAD_FAST*`
+        local slot as any site in `trigger_sites` (e.g. sibling `self.*` accesses in a per-call local-class method).
+        """
+
+        if not trigger_sites:
+            return frozenset()
+        decoded = decode_bytecode(code, refuse_instrumented=False)
+        instrs = decoded.instrs
+        slot_by_off: dict[int, int] = {}
+        for i, ins in enumerate(instrs):
+            opname = ins.opinfo.name
+            if opname not in _RECEIVER_OPS or i == 0:
+                continue
+            prev = instrs[i - 1]
+            slot = StormReviewer._load_fast_tos_slot(prev)
+            if slot is not None:
+                slot_by_off[ins.offset] = slot
+            elif prev.opinfo.name == 'COPY' and prev.oparg == 1 and i >= 2:
+                slot2 = StormReviewer._load_fast_tos_slot(instrs[i - 2])
+                if slot2 is not None:
+                    slot_by_off[ins.offset] = slot2
+            elif opname == 'STORE_ATTR' and prev.opinfo.name == 'SWAP' and prev.oparg == 2:
+                # Augmented attribute assignment (`self.x += expr`): `LOAD_FAST_BORROW; COPY 1; LOAD_ATTR x; ...;
+                # SWAP 2; STORE_ATTR x`.
+                want_name = ins.oparg
+                lo = max(1, i - 10)
+                for j in range(i - 2, lo - 1, -1):
+                    cand = instrs[j]
+                    cname = cand.opinfo.name
+                    if cname.startswith(_CONTROL_FLOW_PREFIXES):
+                        break
+                    if (
+                        cname == 'COPY' and
+                        cand.oparg == 1 and
+                        j + 1 < i and
+                        instrs[j + 1].opinfo.name == 'LOAD_ATTR' and
+                        (instrs[j + 1].oparg >> 1) == want_name
+                    ):
+                        slot3 = StormReviewer._load_fast_tos_slot(instrs[j - 1])
+                        if slot3 is not None:
+                            slot_by_off[ins.offset] = slot3
+                        break
+
+        trigger_slots = {slot_by_off[off] for off in trigger_sites if off in slot_by_off}
+        if not trigger_slots:
+            return frozenset()
+        return frozenset(
+            off
+            for off, pname in reprof_map.items()
+            if pname == Receivers.name and slot_by_off.get(off) in trigger_slots
+        )
+
+    def _review_storm(self, code: types.CodeType, rs: _ReviewState, finding: _StormFinding) -> Plan | None:
         sites = finding.sites
         frame = finding.frame
         regular_storm = finding.regular_storm
@@ -633,6 +785,7 @@ class StormReviewer:
         miss_store = rs.prev.get('miss_store')
         spliced_set = frozenset(rs.prev.get('spliced_sites', ()))
         max_inst_reprof = self._max_instant_reprofiles(rs)
+        max_opt = self._max_opt_compiles(rs)
 
         if regular_storm and rs.counts is None:
             # If a spliced dynamic call site recorded a callee miss in `miss_store` (`GuardIs` missed because a
@@ -647,6 +800,7 @@ class StormReviewer:
                         isinstance(rs.store, ProfileStore) and
                         isinstance(miss_store, ProfileStore) and
                         rs.instant_reprofiles < max_inst_reprof and
+                        rs.opt_compiles < max_opt and
                         miss_store.address_and_count(Callees.name, off)[0] != 0 and
                         any(miss_store.read(Callees.name, off) or ())
                     )
@@ -687,11 +841,37 @@ class StormReviewer:
         if direct_md and not sites and not frame and not rs.counted:
             return rs.make_plan()
 
-        reprof_plan = self._maybe_reprofile(rs, sites, frame, reprof_candidates, reprof_map)
+        # If any storming `Receivers` site just overflowed to `SEVERAL` with unrelated receiver classes (no common
+        # non-`object` base, e.g. per-call local classes), despecialize it and all sibling `Receivers` sites on the
+        # same local variable in one shot instead of churning through PIC upgrades and one-site-at-a-time storms.
+        mega_recv = frozenset(
+            off
+            for off in reprof_candidates
+            if (
+                reprof_map.get(off) == Receivers.name and
+                self._is_megamorphic_without_common_base(rs.store, off)
+            )
+        )
+        if mega_recv:
+            cascade = mega_recv | self._same_local_receiver_siblings(code, mega_recv, reprof_map)
+            rs.despecialize |= cascade
+            sites = sites - cascade
+            reprof_candidates = reprof_candidates - cascade
+            if not sites and not frame and not rs.counted:
+                rs.storms += 1
+                if rs.storms > self._max_storms(rs) or rs.opt_compiles >= max_opt:
+                    return Plan(tiers.ENTRY, settled=True, observed=True, storms=rs.storms)
+                return rs.make_plan(preserve_reprofile=True)
+
+        reprof_plan = self._maybe_reprofile(code, rs, sites, frame, reprof_candidates, reprof_map, miss_store)
         if reprof_plan is not None:
             return reprof_plan
 
-        promote_md_direct = sites & rs.inline_attr_sites - rs.managed_dict
+        promote_md_direct = frozenset(
+            off
+            for off in (sites & rs.inline_attr_sites - rs.managed_dict)
+            if not self._has_receiver_type_miss(rs, off, reprof_map, miss_store)
+        )
         if promote_md_direct:
             rs.managed_dict |= promote_md_direct
             sites = sites - promote_md_direct
@@ -705,21 +885,33 @@ class StormReviewer:
                 rs.reprofiling or
                 promote_md_direct or
                 direct_md or
-                promoted_big
+                promoted_big or
+                mega_recv
             )
         ):
             rs.storms += 1
-            if rs.storms > self._max_storms(rs) or (not sites and rs.observed):
+            if rs.storms > self._max_storms(rs) or rs.opt_compiles >= max_opt or (not sites and rs.observed):
                 # nothing more a compile from a profile can do: the first tier, with nothing asked of the
                 # frame either (what it kept leaving at may have been just that)
                 return Plan(tiers.ENTRY, settled=True, observed=True, storms=rs.storms)
+
+            # When a polymorphic/megamorphic receiver site gives up and despecializes (not monomorphic `_SubDict`),
+            # cascade to sibling `Receivers` sites reading the exact same local slot so multi-attribute methods on
+            # per-call local classes settle in one compile instead of cascading one site per storm.
+            poly_despec = frozenset(
+                off
+                for off in sites
+                if self._is_poly_receiver_site(rs, off, reprof_map, miss_store)
+            )
+            if poly_despec:
+                sites = sites | self._same_local_receiver_siblings(code, poly_despec, reprof_map)
 
             # An instruction named is lifted as itself from now on. And where the guard after a call is
             # what left - or nothing was named at all - the wager every call is followed by is taken back:
             # that nothing looked at the frame meanwhile (the lifter's `observed`). A frame an exception
             # passes through, or one something walks the stack past, loses it every time.
             rs.despecialize |= sites
-            if frame or not (sites or promote_md_direct or direct_md or promoted_big):
+            if frame or not (sites or promote_md_direct or direct_md or promoted_big or mega_recv):
                 rs.observed = True
 
         return rs.make_plan(preserve_reprofile=True)
@@ -787,13 +979,19 @@ class StormReviewer:
 
     def _maybe_reprofile(
             self,
+            code: types.CodeType,
             rs: _ReviewState,
             sites: frozenset[int],
             frame: bool,
             reprof_candidates: frozenset[int],
             reprof_map: ta.Mapping[int, str],
+            miss_store: ta.Any,
     ) -> Plan | None:
         if not reprof_candidates or not isinstance(rs.store, ProfileStore):
+            return None
+
+        max_opt = self._max_opt_compiles(rs)
+        if rs.opt_compiles >= max_opt:
             return None
 
         raw_snaps = rs.prev.get('compile_snaps')
@@ -818,16 +1016,25 @@ class StormReviewer:
         if already_updated and already_updated == reprof_candidates:
             # Cold-path miss recording (or concurrent execution) already populated new type(s) into ProfileStore:
             # recompile OPTIMIZING immediately with zero probe round.
-            demote = self._apply_remaining_give_up(rs, sites - already_updated, frame)
+            demote = self._apply_remaining_give_up(code, rs, sites - already_updated, frame, reprof_map, miss_store)
             if demote is not None:
                 return demote
             return rs.make_plan(instant_reprofiles=rs.instant_reprofiles + 1)
 
-        if rs.reprofiles >= self._max_reprofiles(rs):
+        # Once instant reprofiles are already exhausted (6+ type widenings) or all candidates are already at `SEVERAL`,
+        # don't burn 2-compile probe-reprofile rounds that can only widen further or churn.
+        if rs.instant_reprofiles >= max_inst_reprof or rs.reprofiles >= self._max_reprofiles(rs):
             return None
 
-        can_reprofile = reprof_candidates
-        demote = self._apply_remaining_give_up(rs, sites - can_reprofile, frame)
+        can_reprofile = frozenset(
+            off
+            for off in reprof_candidates
+            if not (reprof_map.get(off) == Receivers.name and self._is_receiver_several(rs.store, off))
+        )
+        if not can_reprofile:
+            return None
+
+        demote = self._apply_remaining_give_up(code, rs, sites - can_reprofile, frame, reprof_map, miss_store)
         if demote is not None:
             return demote
 
@@ -856,19 +1063,33 @@ class StormReviewer:
 
     def _apply_remaining_give_up(
             self,
+            code: types.CodeType,
             rs: _ReviewState,
             give_up: frozenset[int],
             frame: bool,
+            reprof_map: ta.Mapping[int, str],
+            miss_store: ta.Any,
     ) -> Plan | None:
-        promote_md = give_up & rs.inline_attr_sites - rs.managed_dict
+        promote_md = frozenset(
+            off
+            for off in (give_up & rs.inline_attr_sites - rs.managed_dict)
+            if not self._has_receiver_type_miss(rs, off, reprof_map, miss_store)
+        )
         if promote_md:
             rs.managed_dict |= promote_md
             give_up = give_up - promote_md
 
         if give_up or frame:
             rs.storms += 1
-            if rs.storms > self._max_storms(rs):
+            if rs.storms > self._max_storms(rs) or rs.opt_compiles >= self._max_opt_compiles(rs):
                 return Plan(tiers.ENTRY, settled=True, observed=True, storms=rs.storms)
+            poly_give_up = frozenset(
+                off
+                for off in give_up
+                if self._is_poly_receiver_site(rs, off, reprof_map, miss_store)
+            )
+            if poly_give_up:
+                give_up = give_up | self._same_local_receiver_siblings(code, poly_give_up, reprof_map)
             rs.despecialize |= give_up
             if frame:
                 rs.observed = True
@@ -877,7 +1098,7 @@ class StormReviewer:
 
     def _try_retier(self, rs: _ReviewState) -> Plan | None:
         max_retiers = self._max_retiers(rs)
-        if max_retiers <= 0:
+        if max_retiers <= 0 or rs.opt_compiles >= self._max_opt_compiles(rs):
             return None
         if rs.prev.get('held_back') and rs.retiers < max_retiers:
             rs.retiers += 1  # (compiled again: its callees may have profiles by now)

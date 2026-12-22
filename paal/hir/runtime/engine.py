@@ -33,6 +33,7 @@ from ...compiler import format_instructions
 from ...runtime import CodeMap
 from ...runtime import JitRuntime
 from ...symbols import SymbolTable
+from ...targets import Target
 from ...targets import get_native_target
 from ...utils import dataclasses as dc
 from ..lifting.errors import HirUnsupportedError
@@ -65,6 +66,7 @@ from .storms import COUNTED_ENOUGH
 from .storms import DEFAULT_STORM_POLICY
 from .storms import KEEP_ONE_IN
 from .storms import MAX_INSTANT_REPROFILES
+from .storms import MAX_OPT_COMPILES
 from .storms import MAX_REPROFILES
 from .storms import MAX_RETIERS
 from .storms import MAX_STORMS
@@ -96,6 +98,7 @@ __all__ = (
     'KEEP_ONE_IN',
     'MAX_ERRORS_KEPT',
     'MAX_INSTANT_REPROFILES',
+    'MAX_OPT_COMPILES',
     'MAX_REPROFILES',
     'MAX_RETIERS',
     'MAX_SITES_GIVEN_UP',
@@ -413,6 +416,9 @@ class HirEngine:
     def policy(self) -> StormPolicy:
         return self._policy
 
+    def _make_helpers(self, target: Target) -> SymbolTable:
+        return SymbolTable(_rt.get_helper_addrs())
+
     # Entry point and tier review
 
     def compile_one(
@@ -615,6 +621,7 @@ class HirEngine:
                 _rt.set_thread_self_accel(True, enqueue=not is_self)
                 _rt.set_thread_disabled(False)
             try:
+                helpers = self._make_helpers(get_native_target())
                 while True:
                     if tier.speculates:
                         cur_made = dc.replace(
@@ -637,6 +644,7 @@ class HirEngine:
                             direct_entries=self.direct_entries and tier.speculates,
                             check_stop=lambda: runtime.is_stopping,
                             report_out=rep_out,
+                            helpers=helpers,
                         )
                         s_report = rep_out[0] if rep_out else None
                         return 'ok', _ScratchCompileData(
@@ -772,6 +780,8 @@ class HirEngine:
         )
         md['reprofiles'] = plan.reprofiles
         md['instant_reprofiles'] = plan.instant_reprofiles
+        prev_opt = int(prev.get('opt_compiles', 0)) if prev is not None else 0
+        md['opt_compiles'] = prev_opt + 1 if plan.tier.speculates else prev_opt
         md['reprofile_snap'] = (
             clone_clean(tuple(
                 (off, pn, tuple(old) if old is not None else None)
@@ -886,7 +896,8 @@ class HirEngine:
 
         if self.direct_entries and tier.speculates and not again and not watched:
             if has_direct_entry(code):
-                _rt.set_direct_entry(code, stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
+                tgt = get_native_target()
+                _rt.set_direct_entry(code, stubs(self._make_helpers(tgt), tgt).known)
             if (fl_off := md.get('frameless_offset')) is not None:
                 _rt.set_frameless_entry(code, compiled_mem.addr + fl_off)
             if (ub_off := md.get('unboxed_offset')) is not None and (ub_sig := md.get('unboxed_sig')):

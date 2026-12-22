@@ -521,3 +521,186 @@ export function l $fast_diamond_and_const_cmp(l %base, w %flag, w %x) {
     drv = driver.Driver(ctx, out)
     drv.parse(_io.StringIO(il), '<test>')
     assert 'fast_diamond_and_const_cmp' in out.getvalue()
+
+
+def test_cfg_reaches_and_simpl_jmp_deep_chain_under_default_recursion_limit() -> None:
+    """
+    `cfg.reaches` / `cfg.reachesnotvia` (called by `gvn._branchdom`) and `cfg.simpl_jmp` (`_uffind`) must handle
+    CFGs deeper than Python's default recursion limit (1,000) without raising `RecursionError`.
+    """
+
+    import io as _io
+
+    from ...testing import recursion_limit
+    from .. import cfg
+    from .. import driver
+    from .. import util
+    from ..amd64.targ import t_amd64_sysv
+    from ..arm64.targ import t_arm64
+
+    n = 1400
+    fn = types.Fn()
+    blks = [cfg.new_blk(fn) for _ in range(n)]
+    for i, b in enumerate(blks):
+        b.id = i
+        if i + 1 < n:
+            b.link = blks[i + 1]
+            b.jmp.type = J.jmp
+            b.s1 = blks[i + 1]
+        else:
+            b.jmp.type = J.ret0
+    fn.start = blks[0]
+    fn.nblk = n
+
+    # Add a side branch halfway down that bypasses blks[700] to reach the tail via s2.
+    blks[500].jmp.type = J.jnz
+    blks[500].s2 = blks[900]
+
+    with recursion_limit(1000):
+        assert cfg.reaches(fn, blks[0], blks[-1]) is True
+        assert cfg.reaches(fn, blks[-1], blks[0]) is False
+        assert cfg.reaches(fn, blks[0], blks[0]) is True
+        assert cfg.reachesnotvia(fn, blks[0], blks[-1], blks[700]) is True
+        assert cfg.reachesnotvia(fn, blks[0], blks[-1], blks[400]) is False
+        assert cfg.reachesnotvia(fn, blks[700], blks[700], blks[700]) is True
+        assert all(b.visit == 0 for b in blks)
+
+    # Empty jump chain of 1,400 blocks through simpl_jmp (_uffind).
+    fn2 = types.Fn()
+    blks2 = [cfg.new_blk(fn2) for _ in range(n)]
+    for i, b in enumerate(blks2):
+        b.id = i
+        if i + 1 < n:
+            b.link = blks2[i + 1]
+            b.jmp.type = J.jmp
+            b.s1 = blks2[i + 1]
+        else:
+            b.jmp.type = J.ret0
+    fn2.start = blks2[0]
+    fn2.nblk = n
+    fn2.rpo = list(blks2)
+
+    with recursion_limit(1000):
+        cfg.simpl_jmp(fn2)
+    assert fn2.start is not None
+    assert fn2.start.s1 is not None
+    assert fn2.start.s1.jmp.type == J.ret0
+
+    # End-to-end QBE compile exercising gvn._branchdom -> cfg.reachesnotvia on a >1,000-block chain.
+    n_chain = 1150
+    lines = [
+        'export function l $deep_gvn_chain(l %x, w %c) {',
+        '@b0',
+        '    jnz %c, @b1, @alt',
+    ]
+    for i in range(1, n_chain):
+        lines.append(f'@b{i}')
+        lines.append(f'    %t{i} =l add %x, {i}')
+        lines.append(f'    jnz %c, @b{i + 1}, @cold{i}')
+        lines.append(f'@cold{i}')
+        lines.append('    ret 0')
+    lines.extend([
+        f'@b{n_chain}',
+        f'    ret %t{n_chain - 1}',
+        '@alt',
+        '    ret 1',
+        '}',
+    ])
+    il = '\n'.join(lines) + '\n'
+
+    for mk_targ in (t_amd64_sysv, t_arm64):
+        with recursion_limit(1000):
+            ctx = util.Context()
+            ctx.T = mk_targ()
+            out = _io.StringIO()
+            driver.Driver(ctx, out).parse(_io.StringIO(il), '<test>')
+        assert 'deep_gvn_chain' in out.getvalue()
+
+
+def test_gcm_copy_and_load_deep_chains_under_default_recursion_limit() -> None:
+    """
+    `gcm` (`_schedlate`/`_schedins`), `copy` (`_uwl`/`_dwl`), and `load` (`_def` across single-pred and diamond
+    chains) must compile >1,000-deep chains cleanly at Python's default recursion limit (1,000).
+    """
+
+    import io as _io
+
+    from ...testing import recursion_limit
+    from .. import driver
+    from .. import util
+    from ..amd64.targ import t_amd64_sysv
+    from ..arm64.targ import t_arm64
+
+    n = 1150
+
+    # 1. Deep single-block SSA & bitwise chain (exercises gcm._schedlate, gcm._schedins, copy._uwl, copy._dwl).
+    ssa_lines = [
+        'export function l $deep_ssa_and_copy(l %x) {',
+        '@start',
+        '    %v0 =l and %x, 255',
+    ]
+    for i in range(1, n):
+        if i % 3 == 0:
+            ssa_lines.append(f'    %v{i} =l copy %v{i - 1}')
+        elif i % 3 == 1:
+            ssa_lines.append(f'    %v{i} =l or %v{i - 1}, 1')
+        else:
+            ssa_lines.append(f'    %v{i} =l add %v{i - 1}, 1')
+    ssa_lines.extend([
+        f'    %r =l and %v{n - 1}, 255',
+        '    ret %r',
+        '}',
+    ])
+
+    # 2. Deep single-predecessor block chain for load._def tail walk.
+    ld_lines = [
+        'export function l $deep_load_single_pred(l %p, l %v) {',
+        '@b0',
+        '    storel %v, %p',
+        '    jmp @b1',
+    ]
+    for i in range(1, n):
+        ld_lines.append(f'@b{i}')
+        ld_lines.append(f'    jmp @b{i + 1}')
+    ld_lines.extend([
+        f'@b{n}',
+        '    %r =l loadl %p',
+        '    ret %r',
+        '}',
+    ])
+
+    # 3. Deep multi-predecessor diamond chain for load._def phi-stack walk.
+    n_dia = 550
+    dia_lines = [
+        'export function l $deep_load_diamonds(l %p, l %v, w %c) {',
+        '@j0',
+        '    storel %v, %p',
+        '    jnz %c, @l0, @r0',
+    ]
+    for i in range(n_dia):
+        dia_lines.extend([
+            f'@l{i}',
+            f'    jmp @j{i + 1}',
+            f'@r{i}',
+            f'    jmp @j{i + 1}',
+            f'@j{i + 1}',
+        ])
+        if i + 1 < n_dia:
+            dia_lines.append(f'    jnz %c, @l{i + 1}, @r{i + 1}')
+    dia_lines.extend([
+        '    %r =l loadl %p',
+        '    ret %r',
+        '}',
+    ])
+
+    il = '\n'.join([*ssa_lines, '', *ld_lines, '', *dia_lines]) + '\n'
+    for mk_targ in (t_amd64_sysv, t_arm64):
+        with recursion_limit(1000):
+            ctx = util.Context()
+            ctx.T = mk_targ()
+            out = _io.StringIO()
+            driver.Driver(ctx, out).parse(_io.StringIO(il), '<test>')
+        asm = out.getvalue()
+        assert 'deep_ssa_and_copy' in asm
+        assert 'deep_load_single_pred' in asm
+        assert 'deep_load_diamonds' in asm

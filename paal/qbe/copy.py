@@ -84,52 +84,57 @@ def _visit(fn: Fn, r: Ref, w: int, f: ta.Callable[[Fn, Ref, int, list[Phi]], boo
 
 
 def _uwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
-    check(rtype(r) == RTMP)
-    t = fn.tmp[ref_val(r)]
     use_tag = fn.use_tag
     use_obj = fn.use_obj
-    uoff = t.use_off
-    for uidx in range(uoff, uoff + t.nuse):
-        utype = use_tag[uidx] >> USE_TY_SHIFT
-        if utype == UPHI:
-            p = ta.cast(Phi, nn(use_obj[uidx]))
+    tmp = fn.tmp
+    stk: list[Ref] = [r]
+    while stk:
+        cur = stk.pop()
+        check(rtype(cur) == RTMP)
+        t = tmp[ref_val(cur)]
+        uoff = t.use_off
+        for uidx in range(uoff, uoff + t.nuse):
+            utype = use_tag[uidx] >> USE_TY_SHIFT
+            if utype == UPHI:
+                p = ta.cast(Phi, nn(use_obj[uidx]))
 
-            # during gvn, phi nodes may be replaced by other temps; in this case, the replaced phi uses are added to the
-            # replacement temp uses and Phi.to is set to R
-            if p.visit or req(p.to, R):
+                # during gvn, phi nodes may be replaced by other temps; in this case, the replaced phi uses are added to
+                # the replacement temp uses and Phi.to is set to R
+                if p.visit or req(p.to, R):
+                    continue
+                p.visit = 1
+                seen.append(p)
+                stk.append(p.to)
                 continue
-            p.visit = 1
-            seen.append(p)
-            if _uwl(fn, p.to, w, seen):
-                continue
 
-        elif utype == UINS:
-            i = ta.cast(Ins, nn(use_obj[uidx]))
-            if i.op == O.copy and _uwl(fn, i.to, w, seen):
-                continue
-
-            if (e := _EXT_OF[i.op]) is not None:
-                if e.usew <= w:
-                    continue
-                if _uwl(fn, i.to, w, seen):
+            if utype == UINS:
+                i = ta.cast(Ins, nn(use_obj[uidx]))
+                if i.op == O.copy:
+                    stk.append(i.to)
                     continue
 
-            if i.op == O.and_:
-                if req(r, i.arg0):
-                    rc = i.arg1
-                else:
-                    check(req(r, i.arg1))
-                    rc = i.arg0
-
-                if (v := is_con_bits(fn, rc)) is not None and bitwidth(v) <= w:
+                if (e := _EXT_OF[i.op]) is not None:
+                    if e.usew <= w:
+                        continue
+                    stk.append(i.to)
                     continue
 
-            if i.op in (O.storeb, O.storeh, O.storew) and req(r, i.arg0) and not req(r, i.arg1):
-                sw = 8 if i.op == O.storeb else 16 if i.op == O.storeh else 32
-                if sw <= w:
-                    continue
+                if i.op == O.and_:
+                    if req(cur, i.arg0):
+                        rc = i.arg1
+                    else:
+                        check(req(cur, i.arg1))
+                        rc = i.arg0
 
-        return False
+                    if (v := is_con_bits(fn, rc)) is not None and bitwidth(v) <= w:
+                        continue
+
+                if i.op in (O.storeb, O.storeh, O.storew) and req(cur, i.arg0) and not req(cur, i.arg1):
+                    sw = 8 if i.op == O.storeb else 16 if i.op == O.storeh else 32
+                    if sw <= w:
+                        continue
+
+            return False
 
     return True
 
@@ -141,136 +146,307 @@ def usewidthle(fn: Fn, r: Ref, w: int) -> bool:
 
 
 _DWL_INF = 1 << 30
+_DWL_PHI = 0
+_DWL_UNARY = 1
+_DWL_AND = 2
+_DWL_OR_XOR = 3
 
 
-def _dwl(
-        fn: Fn,
-        r: Ref,
-        w: int,
-        depth: int,
-        active_depth: dict[int, int],
-        pass_w: dict[int, int],
-        fail_w: dict[int, int],
-) -> int:
-    if (v := is_con_bits(fn, r)) is not None and bitwidth(v) <= w:
-        return _DWL_INF
-    if w <= 0:
-        return 0
-    if rtype(r) != RTMP:
-        return 0
-    rv = ref_val(r)
-    pw = pass_w.get(rv)
-    if pw is not None and pw <= w:
-        return _DWL_INF
-    fw = fail_w.get(rv)
-    if fw is not None and fw >= w:
-        return 0
-    t = fn.tmp[rv]
-    if t.cls not in (KW, KL):
-        return 0
-    bits = 64 if t.cls == KL else 32
+def _dwl_iter(fn: Fn, root_r: Ref, root_w: int) -> int:
+    """Iterative cycle-aware defwidthle() walk safe under Python's default recursion limit."""
 
-    if t.def_ is None:
-        # phi def
-        p = fn.rpo[t.bid].phi
-        while p is not None:
-            if req(p.to, r):
-                break
-            p = p.link
+    active_depth: dict[int, int] = {}
+    pass_w: dict[int, int] = {}
+    fail_w: dict[int, int] = {}
 
-        check(p is not None)
-        p = nn(p)
-        if p.visit and p.visit <= w:
-            return active_depth[rv]
-        prev_visit = p.visit
-        prev_depth = active_depth.get(rv, 0)
-        my_depth = depth + 1
-        p.visit = w
-        active_depth[rv] = my_depth
-        min_d = _DWL_INF
-        ok = True
-        for n in range(p.narg):
-            d = _dwl(fn, p.arg[n], w, my_depth, active_depth, pass_w, fail_w)
-            if not d:
+    tmp = fn.tmp
+    rpo = fn.rpo
+
+    # Parallel frame stacks.
+    stk_kind: list[int] = []
+    stk_rv: list[int] = []
+    stk_w: list[int] = []
+    stk_depth: list[int] = []
+    stk_phi: list[Phi | None] = []
+    stk_pvisit: list[int] = []
+    stk_pdepth: list[int] = []
+    stk_idx: list[int] = []
+    stk_mind: list[int] = []
+    stk_arg1: list[Ref] = []
+
+    def _enter(r: Ref, w: int, depth: int) -> int | None:
+        """Evaluate leaf immediately (returning int) or push a frame and return None."""
+
+        while True:
+            if (v := is_con_bits(fn, r)) is not None and bitwidth(v) <= w:
+                return _DWL_INF
+            if w <= 0 or rtype(r) != RTMP:
+                return 0
+            rv = ref_val(r)
+            pw = pass_w.get(rv)
+            if pw is not None and pw <= w:
+                return _DWL_INF
+            fw = fail_w.get(rv)
+            if fw is not None and fw >= w:
+                return 0
+            t = tmp[rv]
+            if t.cls not in (KW, KL):
+                return 0
+            bits = 64 if t.cls == KL else 32
+
+            if t.def_ is None:
+                p = rpo[t.bid].phi
+                while p is not None:
+                    if req(p.to, r):
+                        break
+                    p = p.link
+
+                check(p is not None)
+                p = nn(p)
+                if p.visit and p.visit <= w:
+                    return active_depth[rv]
+                prev_visit = p.visit
+                prev_depth = active_depth.get(rv, 0)
+                my_depth = depth + 1
+                p.visit = w
+                active_depth[rv] = my_depth
+                if p.narg == 0:
+                    p.visit = prev_visit
+                    if prev_depth:
+                        active_depth[rv] = prev_depth
+                    else:
+                        del active_depth[rv]
+                    if pw is None or w < pw:
+                        pass_w[rv] = w
+                    return _DWL_INF
+                stk_kind.append(_DWL_PHI)
+                stk_rv.append(rv)
+                stk_w.append(w)
+                stk_depth.append(depth)
+                stk_phi.append(p)
+                stk_pvisit.append(prev_visit)
+                stk_pdepth.append(prev_depth)
+                stk_idx.append(0)
+                stk_mind.append(_DWL_INF)
+                stk_arg1.append(R)
+                r = p.arg[0]
+                depth = my_depth
+                continue
+
+            i = t.def_
+            if i.op == O.copy:
+                stk_kind.append(_DWL_UNARY)
+                stk_rv.append(rv)
+                stk_w.append(w)
+                stk_depth.append(depth)
+                stk_phi.append(None)
+                stk_pvisit.append(0)
+                stk_pdepth.append(0)
+                stk_idx.append(0)
+                stk_mind.append(_DWL_INF)
+                stk_arg1.append(R)
+                r = i.arg0
+                continue
+
+            if i.op in (O.shr, O.sar):
+                nw = w
+                if (v := is_con_bits(fn, i.arg1)) is not None and 0 < v < bits:
+                    if i.op == O.shr and w + v >= bits:
+                        if pw is None or w < pw:
+                            pass_w[rv] = w
+                        return _DWL_INF
+                    if nw < bits:
+                        if i.op == O.sar:
+                            nw = min(bits - 1, nw + v)
+                        else:
+                            nw = min(bits, nw + v)
+                stk_kind.append(_DWL_UNARY)
+                stk_rv.append(rv)
+                stk_w.append(w)
+                stk_depth.append(depth)
+                stk_phi.append(None)
+                stk_pvisit.append(0)
+                stk_pdepth.append(0)
+                stk_idx.append(0)
+                stk_mind.append(_DWL_INF)
+                stk_arg1.append(R)
+                r = i.arg0
+                w = nw
+                continue
+
+            if ISCMP[i.op][0]:
+                res = _DWL_INF if w >= 1 else 0
+            elif i.op == O.loadub:
+                res = _DWL_INF if w >= 8 else 0
+            elif i.op == O.loaduh:
+                res = _DWL_INF if w >= 16 else 0
+            elif i.op == O.loaduw:
+                res = _DWL_INF if w >= 32 else 0
+            elif i.op == O.and_:
+                stk_kind.append(_DWL_AND)
+                stk_rv.append(rv)
+                stk_w.append(w)
+                stk_depth.append(depth)
+                stk_phi.append(None)
+                stk_pvisit.append(0)
+                stk_pdepth.append(0)
+                stk_idx.append(0)
+                stk_mind.append(_DWL_INF)
+                stk_arg1.append(i.arg1)
+                r = i.arg0
+                continue
+            elif i.op in (O.or_, O.xor):
+                stk_kind.append(_DWL_OR_XOR)
+                stk_rv.append(rv)
+                stk_w.append(w)
+                stk_depth.append(depth)
+                stk_phi.append(None)
+                stk_pvisit.append(0)
+                stk_pdepth.append(0)
+                stk_idx.append(0)
+                stk_mind.append(_DWL_INF)
+                stk_arg1.append(i.arg1)
+                r = i.arg0
+                continue
+            elif (e := _EXT_OF[i.op]) is not None:
+                if e.zext and e.usew <= w:
+                    res = _DWL_INF
+                else:
+                    stk_kind.append(_DWL_UNARY)
+                    stk_rv.append(rv)
+                    stk_w.append(w)
+                    stk_depth.append(depth)
+                    stk_phi.append(None)
+                    stk_pvisit.append(0)
+                    stk_pdepth.append(0)
+                    stk_idx.append(0)
+                    stk_mind.append(_DWL_INF)
+                    stk_arg1.append(R)
+                    r = i.arg0
+                    w = min(w, e.nopw)
+                    continue
+            else:
+                res = 0
+
+            if not res:
+                if fw is None or w > fw:
+                    fail_w[rv] = w
+                return 0
+            if res > depth:
+                if pw is None or w < pw:
+                    pass_w[rv] = w
+                return _DWL_INF
+            return res
+
+    res = _enter(root_r, root_w, 0)
+    check(res is not None)
+    val = nn(res)
+
+    while stk_kind:
+        kind = stk_kind[-1]
+        rv = stk_rv[-1]
+        w = stk_w[-1]
+        depth = stk_depth[-1]
+
+        if kind == _DWL_PHI:
+            p = nn(stk_phi[-1])
+            if not val:
                 ok = False
-                break
-            if d < min_d:
-                min_d = d
-        p.visit = prev_visit
-        if prev_depth:
-            active_depth[rv] = prev_depth
-        else:
-            del active_depth[rv]
-        if not ok:
+                final_d = 0
+            else:
+                mind = stk_mind[-1]
+                if val < mind:
+                    mind = val
+                    stk_mind[-1] = mind
+                nxt_idx = stk_idx[-1] + 1
+                if nxt_idx < p.narg:
+                    stk_idx[-1] = nxt_idx
+                    child_res = _enter(p.arg[nxt_idx], w, depth + 1)
+                    check(child_res is not None)
+                    val = nn(child_res)
+                    continue
+                ok = True
+                final_d = mind
+
+            p.visit = stk_pvisit.pop()
+            prev_depth = stk_pdepth.pop()
+            if prev_depth:
+                active_depth[rv] = prev_depth
+            else:
+                del active_depth[rv]
+            stk_kind.pop()
+            stk_rv.pop()
+            stk_w.pop()
+            stk_depth.pop()
+            stk_phi.pop()
+            stk_idx.pop()
+            stk_mind.pop()
+            stk_arg1.pop()
+
+            if not ok:
+                fw = fail_w.get(rv)
+                if fw is None or w > fw:
+                    fail_w[rv] = w
+                val = 0
+            elif final_d > depth:
+                pw = pass_w.get(rv)
+                if pw is None or w < pw:
+                    pass_w[rv] = w
+                val = _DWL_INF
+            else:
+                val = final_d
+            continue
+
+        if kind == _DWL_AND:
+            if stk_idx[-1] == 0 and not val:
+                stk_idx[-1] = 1
+                child_res = _enter(stk_arg1[-1], w, depth)
+                check(child_res is not None)
+                val = nn(child_res)
+                continue
+        elif kind == _DWL_OR_XOR:
+            if stk_idx[-1] == 0:
+                if val:
+                    stk_idx[-1] = 1
+                    stk_mind[-1] = val
+                    child_res = _enter(stk_arg1[-1], w, depth)
+                    check(child_res is not None)
+                    val = nn(child_res)
+                    continue
+            else:
+                if val:
+                    d0 = stk_mind[-1]
+                    val = d0 if d0 < val else val
+
+        stk_kind.pop()
+        stk_rv.pop()
+        stk_w.pop()
+        stk_depth.pop()
+        stk_phi.pop()
+        stk_pvisit.pop()
+        stk_pdepth.pop()
+        stk_idx.pop()
+        stk_mind.pop()
+        stk_arg1.pop()
+
+        if not val:
+            fw = fail_w.get(rv)
             if fw is None or w > fw:
                 fail_w[rv] = w
-            return 0
-        if min_d > depth:
+            val = 0
+        elif val > depth:
+            pw = pass_w.get(rv)
             if pw is None or w < pw:
                 pass_w[rv] = w
-            return _DWL_INF
-        return min_d
+            val = _DWL_INF
 
-    i = t.def_
-    res = 0
-    if i.op == O.copy:
-        res = _dwl(fn, i.arg0, w, depth, active_depth, pass_w, fail_w)
-    elif i.op in (O.shr, O.sar):
-        nw = w
-        if (v := is_con_bits(fn, i.arg1)) is not None and 0 < v < bits:
-            if i.op == O.shr and w + v >= bits:
-                res = _DWL_INF
-            else:
-                if nw < bits:
-                    if i.op == O.sar:
-                        nw = min(bits - 1, nw + v)
-                    else:
-                        nw = min(bits, nw + v)
-                res = _dwl(fn, i.arg0, nw, depth, active_depth, pass_w, fail_w)
-        else:
-            res = _dwl(fn, i.arg0, nw, depth, active_depth, pass_w, fail_w)
-    elif ISCMP[i.op][0]:
-        res = _DWL_INF if w >= 1 else 0
-    elif i.op == O.loadub:
-        res = _DWL_INF if w >= 8 else 0
-    elif i.op == O.loaduh:
-        res = _DWL_INF if w >= 16 else 0
-    elif i.op == O.loaduw:
-        res = _DWL_INF if w >= 32 else 0
-    elif i.op == O.and_:
-        d0 = _dwl(fn, i.arg0, w, depth, active_depth, pass_w, fail_w)
-        if d0:
-            res = d0
-        else:
-            res = _dwl(fn, i.arg1, w, depth, active_depth, pass_w, fail_w)
-    elif i.op in (O.or_, O.xor):
-        d0 = _dwl(fn, i.arg0, w, depth, active_depth, pass_w, fail_w)
-        if d0:
-            d1 = _dwl(fn, i.arg1, w, depth, active_depth, pass_w, fail_w)
-            if d1:
-                res = d0 if d0 < d1 else d1
-    elif (e := _EXT_OF[i.op]) is not None:
-        if e.zext and e.usew <= w:
-            res = _DWL_INF
-        else:
-            nw = min(w, e.nopw)
-            res = _dwl(fn, i.arg0, nw, depth, active_depth, pass_w, fail_w)
-
-    if not res:
-        if fw is None or w > fw:
-            fail_w[rv] = w
-        return 0
-    if res > depth:
-        if pw is None or w < pw:
-            pass_w[rv] = w
-        return _DWL_INF
-    return res
+    return val
 
 
 def defwidthle(fn: Fn, r: Ref, w: int) -> bool:
     """Is the ref narrower than w bits."""
 
-    return bool(_dwl(fn, r, w, 0, {}, {}, {}))
+    return bool(_dwl_iter(fn, r, w))
 
 
 def _isw1(fn: Fn, r: Ref) -> bool:

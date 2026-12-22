@@ -132,33 +132,92 @@ class _Gcm:
         if ref_type(r) != RTMP or ref_val(r) == 0:
             return 0
 
-        t = fn.tmp[ref_val(r)]
-        if t.gcmbid != NOBID:
-            return t.gcmbid
+        tmp = fn.tmp
+        t0 = tmp[ref_val(r)]
+        if t0.gcmbid != NOBID:
+            return t0.gcmbid
 
-        b = fn.rpo[t.bid]
-        d = t.def_
-        if d is not None:
-            if not 0 <= d.iid < len(b.ins):
-                check(False)
-            t.gcmbid = 0  # mark as visiting
-            t.gcmbid = self._earlyins(fn, b, d)
-        else:
+        rpo = fn.rpo
+        d0 = t0.def_
+        if d0 is None:
             # phis do not move
-            t.gcmbid = t.bid
+            t0.gcmbid = t0.bid
+            return t0.gcmbid
 
-        return t.gcmbid
+        b0 = rpo[t0.bid]
+        if not 0 <= d0.iid < len(b0.ins):
+            check(False)
+        t0.gcmbid = 0  # mark as visiting
 
-    def _earlyins(self, fn: Fn, b: Blk, i: Ins) -> int:
-        b0 = self._schedearly(fn, i.arg0)
-        check(b0 != NOBID)
-        b1 = self._schedearly(fn, i.arg1)
-        check(b1 != NOBID)
-        if fn.rpo[b0].depth < fn.rpo[b1].depth:
-            check(dom(fn.rpo[b0], fn.rpo[b1]))
-            b0 = b1
+        # Explicit DFS frames: (tmp, blk, def_ins, phase 0=arg0/1=arg1/2=done, b0_bid).
+        stk_t: list[Tmp] = [t0]
+        stk_b: list[Blk] = [b0]
+        stk_d: list[Ins] = [d0]
+        stk_ph: list[int] = [0]
+        stk_b0: list[int] = [0]
 
-        return b.id if pinned(i) else b0
+        while stk_t:
+            ph = stk_ph[-1]
+            d = stk_d[-1]
+            if ph == 0:
+                cr = d.arg0
+                stk_ph[-1] = 1
+            elif ph == 1:
+                cr = d.arg1
+                stk_ph[-1] = 2
+            else:
+                cur_t = stk_t.pop()
+                cur_b = stk_b.pop()
+                cur_d = stk_d.pop()
+                stk_ph.pop()
+                eb = stk_b0.pop()
+                res = cur_b.id if pinned(cur_d) else eb
+                cur_t.gcmbid = res
+                if not stk_t:
+                    return res
+                pph = stk_ph[-1]
+                check(res != NOBID)
+                if pph == 1:
+                    stk_b0[-1] = res
+                else:
+                    pb0 = stk_b0[-1]
+                    if rpo[pb0].depth < rpo[res].depth:
+                        check(dom(rpo[pb0], rpo[res]))
+                        stk_b0[-1] = res
+                continue
+
+            if ref_type(cr) != RTMP or ref_val(cr) == 0:
+                cres = 0
+            else:
+                ct = tmp[ref_val(cr)]
+                if ct.gcmbid != NOBID:
+                    cres = ct.gcmbid
+                elif ct.def_ is None:
+                    ct.gcmbid = ct.bid
+                    cres = ct.gcmbid
+                else:
+                    cd = ct.def_
+                    cb = rpo[ct.bid]
+                    if not 0 <= cd.iid < len(cb.ins):
+                        check(False)
+                    ct.gcmbid = 0  # mark as visiting
+                    stk_t.append(ct)
+                    stk_b.append(cb)
+                    stk_d.append(cd)
+                    stk_ph.append(0)
+                    stk_b0.append(0)
+                    continue
+
+            check(cres != NOBID)
+            if ph == 0:
+                stk_b0[-1] = cres
+            else:
+                pb0 = stk_b0[-1]
+                if rpo[pb0].depth < rpo[cres].depth:
+                    check(dom(rpo[pb0], rpo[cres]))
+                    stk_b0[-1] = cres
+
+        return die('unreachable')
 
     def _earlyblk(self, fn: Fn, bid: int) -> None:
         tmp = fn.tmp
@@ -235,31 +294,48 @@ class _Gcm:
         return bestb.id
 
     def _schedlate(self, fn: Fn, r: Ref) -> int:
-        """Return lca bid of ref uses."""
+        """Return lca bid of ref uses (iterative postorder DFS to stay safe under default recursion limits)."""
 
         if ref_type(r) != RTMP or ref_val(r) == 0:
             return NOBID
 
-        t = fn.tmp[ref_val(r)]
-        if t.visit:
-            return t.gcmbid
+        tmp = fn.tmp
+        t0 = tmp[ref_val(r)]
+        if t0.visit:
+            return t0.gcmbid
 
-        t.visit = 1
-        earlybid = t.gcmbid
-        if earlybid == NOBID:
+        t0.visit = 1
+        early0 = t0.gcmbid
+        if early0 == NOBID:
             return NOBID  # not used
 
         # reuse gcmbid for late bid
-        t.gcmbid = t.bid
-        latebid = NOBID
-        nuse = t.nuse
-        if nuse:
-            rpo = fn.rpo
-            nblk = fn.nblk
-            use_tag = fn.use_tag
-            use_obj = fn.use_obj
-            uoff = t.use_off
-            for uidx in range(uoff, uoff + nuse):
+        t0.gcmbid = t0.bid
+
+        rpo = fn.rpo
+        nblk = fn.nblk
+        use_tag = fn.use_tag
+        use_obj = fn.use_obj
+
+        # Explicit DFS frames as parallel stacks (zero per-frame wrapper allocations).
+        stk_r: list[Ref] = [r]
+        stk_t: list[Tmp] = [t0]
+        stk_early: list[int] = [early0]
+        stk_late: list[int] = [NOBID]
+        stk_uidx: list[int] = [t0.use_off]
+        stk_uend: list[int] = [t0.use_off + t0.nuse]
+        stk_pins: list[Ins | None] = [None]
+        stk_pbid: list[int] = [NOBID]
+
+        while stk_t:
+            cur_r = stk_r[-1]
+            cur_t = stk_t[-1]
+            uidx = stk_uidx[-1]
+            uend = stk_uend[-1]
+            latebid = stk_late[-1]
+
+            pushed = False
+            while uidx < uend:
                 tag = use_tag[uidx]
                 ubid = tag & USE_BID_MASK
                 if ubid >= nblk:
@@ -270,13 +346,41 @@ class _Gcm:
                     ins = ta.cast(Ins, nn(use_obj[uidx]))
                     if not 0 <= ins.iid < len(b.ins):
                         check(False)
+                    if ins.op != O.coldmap and ins.arg0 != cur_r and ins.arg1 != cur_r:
+                        check(False)
+
+                    cr = ins.to
+                    if ref_type(cr) == RTMP and ref_val(cr) != 0:
+                        ct = tmp[ref_val(cr)]
+                        if not ct.visit:
+                            ct.visit = 1
+                            cearly = ct.gcmbid
+                            if cearly == NOBID:
+                                ins_lb = NOBID
+                            else:
+                                ct.gcmbid = ct.bid
+                                stk_late[-1] = latebid
+                                stk_uidx[-1] = uidx
+                                stk_pins[-1] = ins
+                                stk_pbid[-1] = b.id
+                                stk_r.append(cr)
+                                stk_t.append(ct)
+                                stk_early.append(cearly)
+                                stk_late.append(NOBID)
+                                stk_uidx.append(ct.use_off)
+                                stk_uend.append(ct.use_off + ct.nuse)
+                                stk_pins.append(None)
+                                stk_pbid.append(NOBID)
+                                pushed = True
+                                break
+                        else:
+                            ins_lb = ct.gcmbid
+                    else:
+                        ins_lb = NOBID
+
                     if ins.op == O.coldmap:
-                        self._schedlate(fn, ins.to)
                         uselatebid = b.id
                     else:
-                        if ins.arg0 != r and ins.arg1 != r:
-                            check(False)
-                        ins_lb = self._schedlate(fn, ins.to)
                         pin = PIN[ins.op]
                         if pin == 1 or (pin == 2 and ins.cls >> 1 == 0):
                             uselatebid = NOBID if (ins_lb == NOBID and _canelim(ins)) else b.id
@@ -290,7 +394,7 @@ class _Gcm:
                     else:
                         phi_lb = NOBID
                         for n in range(p.narg):
-                            if req(p.arg[n], r):
+                            if req(p.arg[n], cur_r):
                                 phi_lb = self._lcabid(fn, phi_lb, p.blk[n].id)
                         check(phi_lb != NOBID)
                         uselatebid = phi_lb
@@ -299,7 +403,7 @@ class _Gcm:
                     if req(b.jmp.arg, R):
                         uselatebid = NOBID
                     else:
-                        check(req(b.jmp.arg, r))
+                        check(req(b.jmp.arg, cur_r))
                         uselatebid = b.id
 
                 else:
@@ -307,19 +411,56 @@ class _Gcm:
 
                 if latebid == NOBID:
                     latebid = uselatebid
-
                 elif uselatebid != latebid:
                     latebid = self._lcabid(fn, latebid, uselatebid)
-        # latebid may be NOBID if the temp is used in fixed instructions that may be eliminated and are themselves
-        # unused transitively
 
-        d = t.def_
-        if d is not None and not pinned(d):
-            t.gcmbid = self._bestbid(fn, earlybid, latebid)
-        # else, keep the early one
+                uidx += 1
 
-        # now, gcmbid is the best bid
-        return t.gcmbid
+            if pushed:
+                continue
+
+            # latebid may be NOBID if the temp is used in fixed instructions that may be eliminated and are themselves
+            # unused transitively
+            earlybid = stk_early.pop()
+            stk_r.pop()
+            stk_t.pop()
+            stk_late.pop()
+            stk_uidx.pop()
+            stk_uend.pop()
+            stk_pins.pop()
+            stk_pbid.pop()
+
+            d = cur_t.def_
+            if d is not None and not pinned(d):
+                cur_t.gcmbid = self._bestbid(fn, earlybid, latebid)
+            # else, keep the early one
+
+            # now, gcmbid is the best bid
+            res = cur_t.gcmbid
+            if not stk_t:
+                return res
+
+            # Resume parent frame from the pending UINS child.
+            pins = nn(stk_pins[-1])
+            pbid = stk_pbid[-1]
+            stk_pins[-1] = None
+            if pins.op == O.coldmap:
+                uselatebid = pbid
+            else:
+                pin = PIN[pins.op]
+                if pin == 1 or (pin == 2 and pins.cls >> 1 == 0):
+                    uselatebid = NOBID if (res == NOBID and _canelim(pins)) else pbid
+                else:
+                    uselatebid = res
+
+            plate = stk_late[-1]
+            if plate == NOBID:
+                stk_late[-1] = uselatebid
+            elif uselatebid != plate:
+                stk_late[-1] = self._lcabid(fn, plate, uselatebid)
+            stk_uidx[-1] += 1
+
+        return die('unreachable')
 
     def _lateblk(self, fn: Fn, bid: int) -> bool:
         b = fn.rpo[bid]
@@ -394,80 +535,144 @@ class _Gcm:
 
     def _schedins(self, fn: Fn, tmp: list[Tmp], b: Blk, done: bytearray, n: int, vins: list[Ins]) -> int:
         """
-        Dfs ordering; returns the index past the scheduled group. An instruction that igroup groups with its neighbours
-        (GROUPED) is scheduled as qbe does it - a copy goes to vins and the instruction is made a nop, which is how
-        igroup sees its group is gone. Any other is scheduled as it is and marked in `done`, which stands for the nop
-        it would be.
+        Iterative DFS ordering; returns the index past the scheduled group. An instruction that igroup groups with its
+        neighbours (GROUPED) is scheduled as qbe does it - a copy goes to vins and the instruction is made a nop, which
+        is how igroup sees its group is gone. Any other is scheduled as it is and marked in `done`, which stands for
+        the nop it would be.
         """
 
         ins = b.ins
-        i = ins[n]
-        if not GROUPED[i.op]:
+        bid = b.id
+        i0_top = ins[n]
+
+        # Fast path for the common case: non-grouped single instruction whose same-block operands are already scheduled.
+        if not GROUPED[i0_top.op]:
             if done[n]:
                 return n + 1
-            bid = b.id
-            if i.op == O.coldmap:
-                for vr in fn.cold_sites[rsval(i.arg0)].vals:
-                    if ref_type(vr) == RTMP and ref_val(vr) != 0:
-                        t = tmp[ref_val(vr)]
+            if i0_top.op != O.coldmap:
+                r, r1 = i0_top.arg0, i0_top.arg1
+                need0 = False
+                if ref_type(r) == RTMP and ref_val(r) != 0:
+                    t = tmp[ref_val(r)]
+                    d = t.def_
+                    need0 = t.bid == bid and d is not None and not done[d.iid]
+                need1 = False
+                if not need0 and ref_type(r1) == RTMP and ref_val(r1) != 0:
+                    t = tmp[ref_val(r1)]
+                    d = t.def_
+                    need1 = t.bid == bid and d is not None and not done[d.iid]
+                if not need0 and not need1:
+                    done[n] = 1
+                    if i0_top.op != _ONOP:
+                        vins.append(i0_top)
+                    return n + 1
+            ret_next = n + 1
+        else:
+            _, ret_next = igroup(b, n)
+
+        # Parallel stacks for DFS frames: (grouped, lo, hi, deps, dep_pos).
+        stk_grp: list[bool] = []
+        stk_lo: list[int] = []
+        stk_hi: list[int] = []
+        stk_deps: list[list[int]] = []
+        stk_pos: list[int] = []
+
+        def _push(idx_in: int) -> None:
+            ii = ins[idx_in]
+            if not GROUPED[ii.op]:
+                if done[idx_in]:
+                    return
+                deps: list[int] = []
+                if ii.op == O.coldmap:
+                    for vr in fn.cold_sites[rsval(ii.arg0)].vals:
+                        if ref_type(vr) == RTMP and ref_val(vr) != 0:
+                            t = tmp[ref_val(vr)]
+                            d = t.def_
+                            if t.bid == bid and d is not None and not done[d.iid]:
+                                deps.append(d.iid)
+                else:
+                    r, r1 = ii.arg0, ii.arg1
+                    if ref_type(r) == RTMP and ref_val(r) != 0:
+                        t = tmp[ref_val(r)]
                         d = t.def_
                         if t.bid == bid and d is not None and not done[d.iid]:
-                            self._schedins(fn, tmp, b, done, d.iid, vins)
-                done[n] = 1
-                vins.append(i)
-                return n + 1
+                            deps.append(d.iid)
+                    if ref_type(r1) == RTMP and ref_val(r1) != 0:
+                        t = tmp[ref_val(r1)]
+                        d = t.def_
+                        if t.bid == bid and d is not None and not done[d.iid]:
+                            deps.append(d.iid)
+                stk_grp.append(False)
+                stk_lo.append(idx_in)
+                stk_hi.append(idx_in + 1)
+                stk_deps.append(deps)
+                stk_pos.append(0)
+            else:
+                g0, g1 = igroup(b, idx_in)
+                deps = []
+                for gidx in range(g0, g1):
+                    if done[gidx]:
+                        continue
+                    gi = ins[gidx]
+                    r = gi.arg0
+                    if ref_type(r) == RTMP and ref_val(r) != 0:
+                        t = tmp[ref_val(r)]
+                        d = t.def_
+                        if t.bid == bid and d is not None and not done[d.iid]:
+                            deps.append(d.iid)
+                    r = gi.arg1
+                    if ref_type(r) == RTMP and ref_val(r) != 0:
+                        t = tmp[ref_val(r)]
+                        d = t.def_
+                        if t.bid == bid and d is not None and not done[d.iid]:
+                            deps.append(d.iid)
+                stk_grp.append(True)
+                stk_lo.append(g0)
+                stk_hi.append(g1)
+                stk_deps.append(deps)
+                stk_pos.append(0)
 
-            r, r1 = i.arg0, i.arg1
-            if ref_type(r) == RTMP and ref_val(r) != 0:
-                t = tmp[ref_val(r)]
-                d = t.def_
-                if t.bid == bid and d is not None and not done[d.iid]:
-                    self._schedins(fn, tmp, b, done, d.iid, vins)
-
-            if ref_type(r1) == RTMP and ref_val(r1) != 0:
-                t = tmp[ref_val(r1)]
-                d = t.def_
-                if t.bid == bid and d is not None and not done[d.iid]:
-                    self._schedins(fn, tmp, b, done, d.iid, vins)
-
-            done[n] = 1
-            if i.op != _ONOP:
-                vins.append(i)
-            return n + 1
-
-        i0, i1 = igroup(b, n)
-        bid = b.id
-        for idx in range(i0, i1):
-            if done[idx]:
+        _push(n)
+        while stk_lo:
+            deps = stk_deps[-1]
+            pos = stk_pos[-1]
+            pushed = False
+            while pos < len(deps):
+                dep_iid = deps[pos]
+                pos += 1
+                if not done[dep_iid]:
+                    stk_pos[-1] = pos
+                    _push(dep_iid)
+                    pushed = True
+                    break
+            if pushed:
                 continue
 
-            ii = ins[idx]
-            r = ii.arg0
-            if ref_type(r) == RTMP and ref_val(r) != 0:
-                t = tmp[ref_val(r)]
-                d = t.def_
-                if t.bid == bid and d is not None and not done[d.iid]:
-                    self._schedins(fn, tmp, b, done, d.iid, vins)
-            r = ii.arg1
-            if ref_type(r) == RTMP and ref_val(r) != 0:
-                t = tmp[ref_val(r)]
-                d = t.def_
-                if t.bid == bid and d is not None and not done[d.iid]:
-                    self._schedins(fn, tmp, b, done, d.iid, vins)
+            is_grp = stk_grp.pop()
+            lo = stk_lo.pop()
+            hi = stk_hi.pop()
+            stk_deps.pop()
+            stk_pos.pop()
 
-        for idx in range(i0, i1):
-            if done[idx]:
-                continue
-            done[idx] = 1
-            i = ins[idx]
-            if GROUPED[i.op]:
-                add_ins(vins, i)
-                nopify(i)
+            if not is_grp:
+                if not done[lo]:
+                    done[lo] = 1
+                    ii = ins[lo]
+                    if ii.op != _ONOP:
+                        vins.append(ii)
+            else:
+                for gidx in range(lo, hi):
+                    if done[gidx]:
+                        continue
+                    done[gidx] = 1
+                    ii = ins[gidx]
+                    if GROUPED[ii.op]:
+                        add_ins(vins, ii)
+                        nopify(ii)
+                    elif ii.op != _ONOP:
+                        vins.append(ii)
 
-            elif i.op != _ONOP:
-                vins.append(i)
-
-        return i1
+        return ret_next
 
     def _schedblk(self, fn: Fn) -> None:
         """Order ins within a block."""

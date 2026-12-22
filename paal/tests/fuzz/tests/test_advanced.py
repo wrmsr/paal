@@ -382,3 +382,45 @@ def test_chaos_allows_ceval_expected_recursion_error():
         n_threads=2,
         expected_exc_names=frozenset({'RecursionError'}),
     ) is None
+
+
+def test_stress_profiles_differential_parity_and_recursion_limit():
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+
+    from ....bytecode.codeattrs import code_bytes
+    from ....hir.runtime.engine import DEFAULT_MAX_BYTECODE_BYTES
+    from ....testing import recursion_limit
+
+    for prof in ('deep_cfg_ssa', 'local_class_storm', 'hostile_protocols'):
+        case = generate_source_case(23, profile=prof)
+        if prof == 'deep_cfg_ssa':
+            ns: dict = {}
+            exec(compile(case.source, '<deep-check>', 'exec'), ns)  # noqa: S102
+            for name in ns['TARGETS']:
+                assert len(code_bytes(ns[name].__code__)) < DEFAULT_MAX_BYTECODE_BYTES, name
+        with recursion_limit(1000):
+            ref, ref_err = run_standalone(case, CEVAL_MODE, refcount_calls=4)
+            assert ref.ok and ref.phases is not None, (prof, ref, ref_err)
+            got, got_err = run_standalone(case, HIR_MODE, expected=ref.phases, refcount_calls=4, timeout_s=90.0)
+            assert got.ok, (prof, got.failure_kind, got.failure_detail, got_err)
+            assert got.coverage.hir_ops, (prof, got.coverage)
+
+
+def test_chaos_aggressive_gc_monitoring_callbacks_and_type_mutations():
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+
+    import gc as _gc
+    import sys as _sys
+
+    orig_thresh = _gc.get_threshold()
+    case = generate_source_case(19, profile='hostile_protocols')
+    ref, ref_err = run_standalone(case, CEVAL_MODE, refcount_calls=2)
+    assert ref.ok and ref.phases is not None, (ref, ref_err)
+
+    mt_mode = dc.replace(HIR_MODE, threads=True)
+    got, got_err = run_standalone(case, mt_mode, expected=ref.phases, refcount_calls=2, timeout_s=90.0)
+    assert got.ok, (got.failure_kind, got.failure_detail, got_err)
+    assert _gc.get_threshold() == orig_thresh
+    assert _sys.monitoring.get_tool(4) is None

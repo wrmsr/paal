@@ -234,3 +234,35 @@ def test_autoload_does_not_import_cli(tmp_path: pathlib.Path) -> None:
             'cli': False,
             'argparse': False,
         }
+
+
+def test_autoload_skips_subinterpreters_cleanly(tmp_path: pathlib.Path) -> None:
+    snippet = (
+        'import concurrent.interpreters as ci, json, paal\n'
+        'interp = ci.create()\n'
+        'try:\n'
+        '    sub_ok = interp.call(\n'
+        '        lambda: (\n'
+        '            "paal._rt" not in __import__("sys").modules,\n'
+        '            sum(i * i for i in range(10)),\n'
+        '        )\n'
+        '    )\n'
+        'finally:\n'
+        '    interp.close()\n'
+        'print(json.dumps({"main_installed": paal.is_installed(), "sub_no_rt": sub_ok[0], "sub_sum": sub_ok[1]}))\n'
+    )
+    res = subprocess.run(
+        [sys.executable, '-c', snippet],
+        env=_make_autoload_env(tmp_path),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    assert res.stderr == '', res.stderr
+    assert json.loads(res.stdout.strip()) == {
+        'main_installed': True,
+        'sub_no_rt': True,
+        'sub_sum': sum(i * i for i in range(10)),
+    }

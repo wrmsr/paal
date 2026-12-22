@@ -462,13 +462,23 @@ def fill_loop(fn: Fn) -> None:
 
 
 def _uffind(b: Blk, uf: list[Blk | None]) -> Blk:
-    b1 = uf[b.id]
-    if b1 is not None:
-        b1 = _uffind(b1, uf)
-        uf[b.id] = b1
-        return b1
+    nxt = uf[b.id]
+    if nxt is None:
+        return b
 
-    return b
+    while True:
+        nnxt = uf[nxt.id]
+        if nnxt is None:
+            root = nxt
+            break
+        nxt = nnxt
+
+    cur = b
+    while cur is not root:
+        parent = nn(uf[cur.id])
+        uf[cur.id] = root
+        cur = parent
+    return root
 
 
 def simpl_jmp(fn: Fn) -> None:
@@ -552,23 +562,50 @@ def simpl_jmp(fn: Fn) -> None:
         a = a.link
 
 
-def _reachrec(b: Blk | None, to: Blk) -> bool:
+def _reach(b: Blk | None, to: Blk) -> bool:
+    """Iterative DFS for reaches(): a linear chain of >1000 blocks must not overflow Python's recursion limit."""
+
     if b is to:
         return True
     if b is None or b.visit:
         return False
 
     b.visit = 1
-    if _reachrec(b.s1, to):
-        return True
-    return _reachrec(b.s2, to)
+    stk: list[Blk] | None = None
+    cur: Blk | None = b
+    while cur is not None:
+        s1 = cur.s1
+        s2 = cur.s2
+        if s1 is to or s2 is to:
+            return True
+
+        next_b: Blk | None = None
+        if s1 is not None and not s1.visit:
+            s1.visit = 1
+            next_b = s1
+        if s2 is not None and not s2.visit:
+            s2.visit = 1
+            if next_b is None:
+                next_b = s2
+            elif stk is None:
+                stk = [s2]
+            else:
+                stk.append(s2)
+
+        if next_b is not None:
+            cur = next_b
+        elif stk:
+            cur = stk.pop()
+        else:
+            return False
+    return False
 
 
 def reaches(fn: Fn, b: Blk, to: Blk) -> bool:
     """Blk.visit needs to be clear at entry."""
 
     check(to is not None)
-    r = _reachrec(b, to)
+    r = _reach(b, to)
     b1 = fn.start
     while b1 is not None:
         b1.visit = 0

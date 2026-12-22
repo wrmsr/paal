@@ -523,3 +523,134 @@ def test_large_code_bytes_dampens_retier_and_probe_reprofile() -> None:
     p_large = large_rev.review(sample.__code__, prev_retier)
     assert p_small is not None and p_small.retiers == 1, p_small
     assert p_large is None, p_large
+
+
+def test_local_class_factory_cascades_same_local_receiver_and_bounds_compiles(monkeypatch) -> None:
+    """
+    A factory defining a fresh `class` per call shares one `PyCodeObject` across unbounded receiver types. Once a
+    `self.*` site overflows to `SEVERAL` (no common user base), `StormReviewer` must cascade despecialization across
+    sibling `self.*` sites in one compile, avoid bogus `managed_dict` detours and wasted probe reprofiles, and leave
+    unrelated monomorphic parameters (`cfg.scale`) specialized.
+    """
+
+    src = """
+class Cfg:
+    def __init__(self, scale):
+        self.scale = scale
+
+
+def make_runner(cfg):
+    class Counter:
+        def __init__(self, limit):
+            self.limit = limit
+            self.cur = 0
+            self.acc = 0
+
+        def run(self, c):
+            if self.cur >= self.limit:
+                return self.acc
+            self.cur += 1
+            self.acc += self.cur * c.scale
+            return self.acc
+
+    return Counter
+"""
+    ns: dict = {'__name__': 'paal_hir_storms_local_cls'}
+    exec(compile(src, '<hir-storms-local-cls>', 'exec'), ns)  # noqa: S102
+    cfg_cls, make_runner = ns['Cfg'], ns['make_runner']
+    cfg = cfg_cls(3)
+
+    opt_counts: dict[types.CodeType, int] = {}
+    orig_compile = engine_module.HirEngine._compile
+
+    def count_compile(self, runtime, code, dicts, prev, plan):  # noqa: ANN001, ANN202
+        if plan.tier.speculates:
+            opt_counts[code] = opt_counts.get(code, 0) + 1
+        return orig_compile(self, runtime, code, dicts, prev, plan)
+
+    monkeypatch.setattr(engine_module.HirEngine, '_compile', count_compile)
+
+    with hir_session():
+        run_code: types.CodeType | None = None
+        init_code: types.CodeType | None = None
+        for _ in range(30):
+            cls = make_runner(cfg)
+            run_code = cls.run.__code__
+            init_code = cls.__init__.__code__
+            for _ in range(35):
+                obj = cls(3)
+                assert obj.run(cfg) == 3
+                assert obj.run(cfg) == 9
+                assert obj.run(cfg) == 18
+                assert obj.run(cfg) == 18
+            assert wait_jit_idle()
+
+        assert run_code is not None and init_code is not None
+        md_run = dict(get_compiled_metadata(run_code) or {})
+        md_init = dict(get_compiled_metadata(init_code) or {})
+        assert md_run.get('kind') == 'hir', md_run
+        assert md_init.get('kind') == 'hir', md_init
+        # Bounded optimizing compiles (no 20-compile cascade), no wasted probe reprofiles or bogus managed_dict.
+        assert opt_counts.get(run_code, 0) <= 8, (opt_counts.get(run_code), md_run)
+        assert opt_counts.get(init_code, 0) <= 8, (opt_counts.get(init_code), md_init)
+        assert md_run.get('reprofiles', 0) == 0, md_run
+        assert md_run.get('managed_dict_sites', ()) == (), md_run
+        # Sibling `self.*` sites despecialized together, while monomorphic `c.scale` stayed specialized.
+        g_run = graph_of(cls.run)
+        assert 'LoadField' in g_run, g_run
+
+        # 20 more brand-new local classes must execute with zero further deopts or recompiles.
+        deopts_before = get_code_state(run_code)['deopts']
+        init_deopts_before = get_code_state(init_code)['deopts']
+        compiles_before = opt_counts.get(run_code, 0)
+        for _ in range(20):
+            cls2 = make_runner(cfg)
+            obj2 = cls2(3)
+            assert obj2.run(cfg) == 3
+            assert obj2.run(cfg) == 9
+            assert obj2.run(cfg) == 18
+        assert wait_jit_idle()
+        assert get_code_state(run_code)['deopts'] == deopts_before
+        assert get_code_state(init_code)['deopts'] == init_deopts_before
+        assert opt_counts.get(run_code, 0) == compiles_before
+
+
+def test_max_opt_compiles_caps_total_optimizing_compiles() -> None:
+    """
+    `StormPolicy.max_opt_compiles` provides a hard per-code ceiling across retiers, reprofiles, and storms so
+    pathological functions settle to `hir_first` instead of recompiling indefinitely.
+    """
+
+    from ..runtime.storms import StormPolicy  # noqa: PLC0415
+    from ..runtime.storms import StormReviewer  # noqa: PLC0415
+    from ..runtime.tiers import ENTRY  # noqa: PLC0415
+
+    def sample(x: int) -> int:
+        return x + 1
+
+    rev = StormReviewer(StormPolicy(max_opt_compiles=4))
+
+    # Retier suppressed once opt_compiles reaches cap.
+    prev_retier = {
+        'kind': 'hir',
+        'held_back': 2,
+        'retiers': 0,
+        'opt_compiles': 4,
+        'deopts_at_compile': 0,
+        'deopt_sites_at_compile': {},
+        'native_calls_at_compile': 0,
+    }
+    assert rev.review(sample.__code__, prev_retier) is None
+
+    # Regular storm at cap settles to ENTRY instead of continuing to recompile optimizing.
+    prev_storm = {
+        'kind': 'hir',
+        'storms': 0,
+        'opt_compiles': 4,
+        'deopts_at_compile': -100,
+        'deopt_sites_at_compile': {},
+        'native_calls_at_compile': 0,
+        'site_leaves': (2,),
+    }
+    plan = rev.review(sample.__code__, prev_storm)
+    assert plan is not None and plan.tier is ENTRY and plan.settled is True, plan

@@ -573,6 +573,7 @@ def generate(
         direct_entries: bool = False,
         with_text: bool = True,
         check_stop: ta.Callable[[], bool] | None = None,
+        helpers: SymbolTable | None = None,
 ) -> Generated:
     """
     The machine code for `code` on `target` (the native one unless said - the code only runs there). Raises
@@ -602,13 +603,13 @@ def generate(
     try:
         if abort_cb is not None:
             abort_cb()
-        helpers = SymbolTable(_rt.get_helper_addrs())
+        helpers = SymbolTable(_rt.get_helper_addrs()) if helpers is None else helpers
 
         if direct_entries and target is None:
             # a loop's step over a generator goes through this engine's stub (lowering.entries), which resumes
             # compiled code directly and is the runtime's function for everything else (native code only: the stub is
             # this process's, and runs in it)
-            entries = stubs(SymbolTable(_rt.get_helper_addrs()), tgt)
+            entries = stubs(helpers, tgt)
             helpers[CALL_KNOWN] = entries.known
             helpers[CALL_FOUND] = entries.found
             helpers[CALL_BOUND] = entries.bound
@@ -1190,6 +1191,7 @@ def compile_code(
         direct_entries: bool = False,
         check_stop: ta.Callable[[], bool] | None = None,
         report_out: list[CompileReport] | None = None,
+        helpers: SymbolTable | None = None,
 ) -> CompiledCode:
     """`generate` for the native target, as executable memory and the metadata the runtime keeps with it."""
 
@@ -1201,6 +1203,7 @@ def compile_code(
         direct_entries=direct_entries,
         with_text=False,
         check_stop=check_stop,
+        helpers=helpers,
     )
 
     frame_guards, site_leaves, int_binary_sites, bitop_int_sites, inline_attr_sites = _collect_leave_sites(gen.graph)

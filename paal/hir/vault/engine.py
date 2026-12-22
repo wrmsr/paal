@@ -38,6 +38,8 @@ from ...clean import format_exc_clean
 from ...clean import is_scratch_thread
 from ...config import VaultConfig
 from ...runtime import JitRuntime
+from ...symbols import SymbolTable
+from ...targets import Target
 from ...targets import get_native_target
 from ...utils import dataclasses as dc
 from ..lowering.entries import has_direct_entry
@@ -62,6 +64,7 @@ from .loader import materialize_artifact
 from .reloc import UncacheableError
 from .reloc import compile_relocatable
 from .routing import VaultRouter
+from .stubs_cache import CachingSymbolTable
 from .stubs_cache import ensure_cached_entry_stubs
 from .warmup import warm_vault
 
@@ -284,6 +287,14 @@ class CachingHirEngine(HirEngine):
     @property
     def name(self) -> str:
         return 'hir-cached'
+
+    def _make_helpers(self, target: Target) -> SymbolTable:
+        return CachingSymbolTable(
+            _rt.get_helper_addrs(),
+            store=self.router,
+            target=target,
+            read_only=self.config.read_only,
+        )
 
     def _module_allowed(self, dicts: tuple[dict, dict] | None) -> bool:
         inc = self.config.include_modules
@@ -571,11 +582,17 @@ class CachingHirEngine(HirEngine):
             if self._compile_and_cache_single_pass(runtime, code, dicts, prev, plan):
                 return
 
+        # Warm vault modules and pack readers on the clean thread so tier-1, read-only, and fallback compiles resolve
+        # `paal/llpy` stubs straight from disk via `CachingSymbolTable` without touching the scratch heap.
+        warm_vault(run_clean=runtime.run_clean)
+        runtime.run_clean(self.router.warm_readers)
+
         if self.direct_entries and plan.tier.speculates:
             ensure_cached_entry_stubs(
                 self.router,
                 read_only=self.config.read_only,
-                run_scratch=runtime.run_scratch if runtime is not None else None,
+                run_scratch=runtime.run_scratch,
+                run_clean=runtime.run_clean,
             )
 
         # Standard HirEngine compilation (tier-1, recording, or fallback when single-pass refused/uncacheable).
@@ -791,6 +808,8 @@ class CachingHirEngine(HirEngine):
         md['retiers'] = plan.retiers
         md['storms'] = plan.storms
         md['dep_invalidations'] = plan.dep_invalidations
+        prev_opt = int(prev.get('opt_compiles', 0)) if prev is not None else 0
+        md['opt_compiles'] = prev_opt + 1
         md['counts_at_compile'] = EMPTY_DICT
 
         self.by_tier[tier.name] = self.by_tier.get(tier.name, 0) + 1

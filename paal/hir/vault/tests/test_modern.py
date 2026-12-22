@@ -2397,3 +2397,129 @@ def test_packed_and_bytearray_ops_cross_process_vault() -> None:
         assert rl['hot_deopts'] == 0, rl
         assert rl['out_buf'] == tr['out_buf'], (rl, tr)
         assert rl['out_pk'] == tr['out_pk'], (rl, tr)
+
+
+def test_tier1_and_read_only_compiles_reuse_cached_llpy_and_entry_stubs() -> None:
+    """
+    Tier-1 (`first`) and `read_only=True` optimizing compiles under `CachingHirEngine` must resolve `paal/llpy`
+    stubs and direct-entry stubs from the Vault pack store instead of cold-compiling them through QBE.
+    """
+
+    mod_src = textwrap.dedent("""
+        def train_fn(xs):
+            tot = sum(xs, 1)
+            lo = min(xs)
+            hi = max(xs)
+            ys = sorted(xs, reverse=True)
+            return tot + lo + hi + ys[0]
+
+        def uncached_ro_fn(xs):
+            tot = sum(xs, 2)
+            lo = min(xs)
+            hi = max(xs)
+            ys = sorted(xs, reverse=True)
+            return tot + lo + hi + ys[0] + 1
+    """)
+
+    runner = textwrap.dedent("""
+        import json, sys
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import paal
+        from paal.hir.lowering import entries as _entries
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.hir.vault import stubs_cache as _sc
+        from paal.llpy import compiler as _llcomp
+        from paal.llpy import stubs as _llstubs
+        from paal.testing import wait_jit_idle
+        import ro_stubs_mod as m
+
+        cold_ll = []
+        cold_entry = []
+        if phase == 'reload_ro':
+            orig_compile_stub = _llcomp.compile_stub
+            orig_build_ll = _sc._build_ll_stub_part
+            orig_build_entry_reloc = _sc.build_relocatable_stubs
+            orig_build_entry_uninst = _entries.build_stubs_uninstalled
+
+            def _wrap_compile_stub(*a, **kw):
+                cold_ll.append(('compile_stub', kw.get('name')))
+                return orig_compile_stub(*a, **kw)
+
+            def _wrap_build_ll(name, *a, **kw):
+                cold_ll.append(('build_ll_part', name))
+                return orig_build_ll(name, *a, **kw)
+
+            def _wrap_entry_reloc(*a, **kw):
+                cold_entry.append('reloc')
+                return orig_build_entry_reloc(*a, **kw)
+
+            def _wrap_entry_uninst(*a, **kw):
+                cold_entry.append('uninst')
+                return orig_build_entry_uninst(*a, **kw)
+
+            _llcomp.compile_stub = _wrap_compile_stub
+            _sc._build_ll_stub_part = _wrap_build_ll
+            _sc.build_relocatable_stubs = _wrap_entry_reloc
+            _entries.build_stubs_uninstalled = _wrap_entry_uninst
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload_ro'))
+        eng = register_engine(cfg, name='hir_cache_ro_stubs')
+        paal.install(threshold=2, engine='hir_cache_ro_stubs', direct_entries=True)
+        try:
+            xs = [5, 2, 9, 1, 7]
+            fn = m.train_fn if phase == 'train' else m.uncached_ro_fn
+            out = 0
+            for _ in range(20):
+                out = fn(xs)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+            out = fn(xs)
+            md = paal.get_compiled_metadata(fn.__code__) or {}
+            compiled_ll = sorted(_llstubs.STUBS._compiled_mems.keys())
+            errs = list(eng._cache_errors)
+            by_tier = dict(eng.by_tier)
+        finally:
+            paal.shutdown()
+
+        print('JSON_RESULT:' + json.dumps({
+            'out': out,
+            'tier': md.get('tier'),
+            'from_cache': bool(md.get('from_disk_cache')),
+            'by_tier': by_tier,
+            'compiled_ll_count': len(compiled_ll),
+            'cold_ll': cold_ll,
+            'cold_entry': cold_entry,
+            'errors': errs,
+        }))
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        with open(f'{mod_dir}/ro_stubs_mod.py', 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['tier'] == 'optimizing', tr
+        assert tr['out'] == sum([5, 2, 9, 1, 7], 1) + 1 + 9 + 9, tr
+
+        rl = run('reload_ro')
+        assert not rl['errors'], rl
+        assert rl['out'] == sum([5, 2, 9, 1, 7], 2) + 1 + 9 + 9 + 1, rl
+        assert rl['tier'] == 'optimizing', rl
+        assert rl['from_cache'] is False, rl
+        assert rl['by_tier'].get('first', 0) >= 1, rl
+        assert rl['compiled_ll_count'] >= 4, rl
+        assert rl['cold_ll'] == [], rl
+        assert rl['cold_entry'] == [], rl

@@ -52,7 +52,8 @@ def _resolve_pack_store(store: PackStore | VaultRouter | None) -> PackStore | No
         return None
     fn = getattr(store, 'stubs_store', None)
     if callable(fn):
-        return ta.cast('PackStore | None', fn())
+        st = fn()
+        return st if isinstance(st, PackStore) else None
     if isinstance(store, PackStore):
         return store
     return None
@@ -197,8 +198,14 @@ def build_relocatable_stubs(
     extra_imms = {lay.code_extra_index, lay.code_extra_entries_offset + lay.code_extra_index * 8}
     parts: list[CachedStubPart] = []
     for name, mir_fn in captured:
-        rw_fn, slots = _rewrite_mir_with_patch_table(mir_fn, addr_map, extra_imms)
-        text, pt_off, relocs = _assemble_relocatable(rw_fn, len(slots), target.arch)
+        try:
+            rw_fn, slots = _rewrite_mir_with_patch_table(mir_fn, addr_map, extra_imms)
+            try:
+                text, pt_off, relocs = _assemble_relocatable(rw_fn, len(slots), target.arch)
+            finally:
+                rw_fn.dispose()
+        finally:
+            mir_fn.dispose()
         parts.append(CachedStubPart(
             name=name,
             text=text,
@@ -463,47 +470,53 @@ def _build_ll_stub_part(
         stub_resolver: ta.Callable[[types.FunctionType], int],
 ) -> CachedStubPart:
     mir_fn = compile_ast(fn, helpers, name=name, spec=spec, arch=arch, stub_resolver=stub_resolver)
-    addr_map = _build_runtime_addr_map(dict(helpers.items()))
-    ll_comp = sys.modules.get(f'{__name__.partition(".")[0]}.llpy.compiler')
-    if ll_comp is not None:
-        for cname, caddr in list(getattr(ll_comp, '_RESOLVED_C_SYMS', {}).items()):
-            addr_map.setdefault(caddr, HelperSlot(cname))
-        for bits, fobj in list(getattr(ll_comp, '_PINNED_FLOATS', {}).items()):
-            addr_map.setdefault(id(fobj) + _FLOAT_FVAL_OFF, FloatBitsSlot(bits))
-        bytes_sval_off = _rt.get_ll_layout()['bytes_sval_offset']
-        for text, cbuf in list(getattr(ll_comp, '_PINNED_CSTRS', {}).items()):
-            cstr_addr = id(cbuf) + bytes_sval_off if isinstance(cbuf, bytes) else ct.addressof(cbuf)
-            addr_map.setdefault(cstr_addr, CStrSlot(text))
+    try:
+        addr_map = _build_runtime_addr_map(dict(helpers.items()))
+        ll_comp = sys.modules.get(f'{__name__.partition(".")[0]}.llpy.compiler')
+        if ll_comp is not None:
+            for cname, caddr in list(getattr(ll_comp, '_RESOLVED_C_SYMS', {}).items()):
+                addr_map.setdefault(caddr, HelperSlot(cname))
+            for bits, fobj in list(getattr(ll_comp, '_PINNED_FLOATS', {}).items()):
+                addr_map.setdefault(id(fobj) + _FLOAT_FVAL_OFF, FloatBitsSlot(bits))
+            bytes_sval_off = _rt.get_ll_layout()['bytes_sval_offset']
+            for text, cbuf in list(getattr(ll_comp, '_PINNED_CSTRS', {}).items()):
+                cstr_addr = id(cbuf) + bytes_sval_off if isinstance(cbuf, bytes) else ct.addressof(cbuf)
+                addr_map.setdefault(cstr_addr, CStrSlot(text))
 
-    # Relocate EVERY large non-bitmask int or `*_HASH` global in `fn.__globals__` without consulting `/proc/self/maps`
-    # (which does not exist on Darwin/BSD): any process-specific pointer (`*_ADDR`, heap tables, interned strings,
-    # exception classes) is always routed through `$__pt` and NEVER whitelisted as a literal immediate.
-    mod_name = fn.__module__
-    for gname, gval in dict.copy(fn.__globals__).items():
-        if type(gval) is int:
-            if gname.endswith('_HASH') or (abs(gval) > 0x10000 and gval not in _KNOWN_SAFE_IMMS):
-                addr_map.setdefault(gval, RuntimeAddrSlot(f'mod_const:{mod_name}:{gname}', tag_or=0))
-                if gval < 0:
-                    addr_map.setdefault(
-                        gval & 0xFFFF_FFFF_FFFF_FFFF,
-                        RuntimeAddrSlot(f'mod_const:{mod_name}:{gname}', tag_or=0),
-                    )
+        # Relocate EVERY large non-bitmask int or `*_HASH` global in `fn.__globals__` without consulting
+        # `/proc/self/maps` (which does not exist on Darwin/BSD): any process-specific pointer (`*_ADDR`, heap tables,
+        # interned strings, exception classes) is always routed through `$__pt` and NEVER whitelisted as a literal.
+        mod_name = fn.__module__
+        for gname, gval in dict.copy(fn.__globals__).items():
+            if type(gval) is int:
+                if gname.endswith('_HASH') or (abs(gval) > 0x10000 and gval not in _KNOWN_SAFE_IMMS):
+                    addr_map.setdefault(gval, RuntimeAddrSlot(f'mod_const:{mod_name}:{gname}', tag_or=0))
+                    if gval < 0:
+                        addr_map.setdefault(
+                            gval & 0xFFFF_FFFF_FFFF_FFFF,
+                            RuntimeAddrSlot(f'mod_const:{mod_name}:{gname}', tag_or=0),
+                        )
 
-                elif not gname.endswith('_HASH'):
-                    addr_map.setdefault(gval | 1, RuntimeAddrSlot(f'mod_const:{mod_name}:{gname}', tag_or=1))
+                    elif not gname.endswith('_HASH'):
+                        addr_map.setdefault(gval | 1, RuntimeAddrSlot(f'mod_const:{mod_name}:{gname}', tag_or=1))
 
-    # Surgically register known constant-folded struct field addresses on `long_tp_as_number_addr` and
-    # `abc_sga_state_addr` (never spray arbitrary `base + off` guesses that could alias adjacent symbols!).
-    ll_lay = _rt.get_ll_layout()
-    for base_key, pref in (('long_tp_as_number_addr', 'nb_'), ('abc_sga_state_addr', 'abc_sga_')):
-        base_addr = ll_lay.get(base_key, 0)
-        if base_addr:
-            for k, off in ll_lay.items():
-                if k.startswith(pref) and k.endswith('_offset') and isinstance(off, int) and off > 0:
-                    addr_map.setdefault(base_addr + off, RuntimeAddrSlot(f'll_layout:{base_key}', arg=off))
+        # Surgically register known constant-folded struct field addresses on `long_tp_as_number_addr` and
+        # `abc_sga_state_addr` (never spray arbitrary `base + off` guesses that could alias adjacent symbols!).
+        ll_lay = _rt.get_ll_layout()
+        for base_key, pref in (('long_tp_as_number_addr', 'nb_'), ('abc_sga_state_addr', 'abc_sga_')):
+            base_addr = ll_lay.get(base_key, 0)
+            if base_addr:
+                for k, off in ll_lay.items():
+                    if k.startswith(pref) and k.endswith('_offset') and isinstance(off, int) and off > 0:
+                        addr_map.setdefault(base_addr + off, RuntimeAddrSlot(f'll_layout:{base_key}', arg=off))
 
-    rw_fn, slots = _rewrite_mir_with_patch_table(mir_fn, addr_map, frozenset())
-    text, pt_off, relocs = _assemble_relocatable(rw_fn, len(slots), arch)
+        rw_fn, slots = _rewrite_mir_with_patch_table(mir_fn, addr_map, frozenset())
+        try:
+            text, pt_off, relocs = _assemble_relocatable(rw_fn, len(slots), arch)
+        finally:
+            rw_fn.dispose()
+    finally:
+        mir_fn.dispose()
     return CachedStubPart(name=name, text=text, pt_offset=pt_off, patch_slots=slots, arm64_relocs=relocs)
 
 

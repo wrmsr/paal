@@ -276,9 +276,9 @@ class _LoadOpt:
 
     def _def(self, sl: _Slice, msk: int, b: Blk, iidx: int | None, il: _Loc) -> Ref:  # noqa: C901
         """
-        Returns a ref containing the contents of the slice passed as argument; all the bits set to 0 in the mask
-        argument are zeroed in the result. The returned ref has an integer class when the mask does not cover all the
-        bits of the slice, otherwise it has class sl.cls. Returns R on failure.
+        Iterative search returning a ref containing the contents of the slice passed as argument; all the bits set to 0
+        in the mask argument are zeroed in the result. The returned ref has an integer class when the mask does not
+        cover all the bits of the slice, otherwise it has class sl.cls. Returns R on failure.
         """
 
         # invariants:
@@ -291,198 +291,319 @@ class _LoadOpt:
         # at every step of it.)
         curf = self._curf
         ilog = self._ilog
-        oldl = len(ilog)
-        oldt = len(curf.tmp)
 
-        bins = b.ins
-        if iidx is None:
-            iidx = len(bins)
-        cls = KL if sl.sz > 4 else KW
-        msks = _mask(sl.sz)
-        # the two things asked of every instruction on the way are the same for all of them: found out at the first
-        kb = _NOT_YET  # _killbase(sl)
-        esc: bool | None = None  # escapes(sl.ref)
+        # Frame kinds for the explicit call stack (0 = blit0, 1 = partial mask remainder, 2 = multi-pred phi).
+        # Single-predecessor walks (`b.npred == 1`) run as an inner loop in the same frame without pushing.
+        stk: list[tuple[ta.Any, ...]] = []
 
-        i = iidx
-        while i > 0:
-            i -= 1
-            ins = bins[i]
-            op = ins.op
-            if kb == _NOT_YET:
-                kb = self._killbase(sl)
-            to = ins.to
-            if ref_val(to) == kb and ref_type(to) == RTMP:
-                return self._bail(sl, msk, il, oldl, oldt)
-            kind = _MEMKIND[op]
-            if kind == _MXXX:
-                continue
+        def _finish_must_alias(
+                f_sl: _Slice,
+                f_msk: int,
+                f_b: Blk,
+                f_i: int,
+                f_orig_il: _Loc,
+                f_cur_l: _Loc,
+                f_oldl: int,
+                f_oldt: int,
+                f_cls: int,
+                f_msks: int,
+                f_off: int,
+                f_op: int,
+                f_msk1: int,
+                r_val: Ref,
+        ) -> tuple[Ref | None, tuple[_Slice, int, Blk, int | None, _Loc] | None]:
+            r = r_val
+            if f_off:
+                cls1 = f_cls
+                if f_op == O.shr and f_off + f_sl.sz > 4:
+                    cls1 = KL
+                r = self._cast(r, cls1, f_cur_l)
+                r1 = get_con(8 * f_off, curf)
+                r = self._iins(cls1, f_op, r, r1, f_cur_l)
 
-            if kind == _MBARRIER:
-                if esc is None:
-                    esc = escapes(sl.ref, curf)
-                if esc:
-                    return self._bail(sl, msk, il, oldl, oldt)
-                continue
+            # (qbe masks only where `off + sz < sl.sz`: a supplier that begins inside the slice and ends short of
+            # its end. One that begins *before* the slice and ends inside it - shifted right - leaves what was
+            # above its own bytes in the slice's upper ones just the same: a sign-extending load's sign bits, or
+            # whatever the stored temporary had above the bytes stored. So: wherever it does not supply the
+            # slice whole.)
+            if (f_msk1 & f_msk) != f_msk1 or f_msk1 != f_msks:
+                r = self._maskref(f_cls, r, f_msk1 & f_msk, f_cur_l)
 
-            ld = kind == _MLOAD
-            r = R
-            if ld:
-                sz = _LOADSZ[op]
-                if sz < 0:
-                    sz = 8 if ins.cls & 1 else 4
-                r1 = ins.arg0
-                r = to
+            rem = f_msk & (f_msk1 ^ MASK64)
+            if rem != 0:
+                stk.append((1, f_sl, f_msk, f_orig_il, f_cur_l, f_oldl, f_oldt, f_cls, f_msks, r))
+                return None, (f_sl, rem, f_b, f_i, f_cur_l)
 
-            elif kind == _MSTORE:
-                sz = STORESZ[op]
-                r1 = ins.arg1
-                r = ins.arg0
+            if f_msk == f_msks:
+                r = self._cast(r, f_sl.cls, f_cur_l)
+            return r, None
 
-            else:
-                check(rtype(ins.arg0) == RINT)
-                sz = abs(rsval(ins.arg0))
-                check(i > 0)
-                i -= 1
-                ins = bins[i]
-                check(ins.op == O.blit0)
-                r1 = ins.arg1
+        call_sl: _Slice = sl
+        call_msk: int = msk
+        call_b: Blk = b
+        call_iidx: int | None = iidx
+        call_il: _Loc = il
 
-            res, off = alias(sl.ref, sl.off, sl.sz, r1, sz, curf)
-            if res == MUST_ALIAS:
-                sl1 = _Slice(sl.ref, sl.off, sl.sz, sl.cls)
-                if ins.op == O.blit0:
-                    sl1.ref = ins.arg0
-                    if off >= 0:
-                        check(off < sz)
-                        sl1.off = off
-                        sz -= off
-                        off = 0
+        while True:
+            # Enter a fresh `_def(call_sl, call_msk, call_b, call_iidx, call_il)` invocation.
+            cur_sl = call_sl
+            cur_msk = call_msk
+            cur_b = call_b
+            cur_iidx = call_iidx
+            orig_il = call_il
+            cur_l = call_il
+            oldl = len(ilog)
+            oldt = len(curf.tmp)
+            cls = KL if cur_sl.sz > 4 else KW
+            msks = _mask(cur_sl.sz)
+            kb = _NOT_YET
+            esc: bool | None = None
+
+            ret: Ref | None = None
+            next_call: tuple[_Slice, int, Blk, int | None, _Loc] | None = None
+
+            # Inner tail-loop for single-predecessor (`npred == 1`) chains.
+            while True:
+                bins = cur_b.ins
+                i = len(bins) if cur_iidx is None else cur_iidx
+                cur_iidx = None
+
+                found_action = False
+                while i > 0:
+                    i -= 1
+                    ins = bins[i]
+                    op = ins.op
+                    if kb == _NOT_YET:
+                        kb = self._killbase(cur_sl)
+                    to = ins.to
+                    if ref_val(to) == kb and ref_type(to) == RTMP:
+                        ret = self._bail(cur_sl, cur_msk, orig_il, oldl, oldt)
+                        found_action = True
+                        break
+                    kind = _MEMKIND[op]
+                    if kind == _MXXX:
+                        continue
+
+                    if kind == _MBARRIER:
+                        if esc is None:
+                            esc = escapes(cur_sl.ref, curf)
+                        if esc:
+                            ret = self._bail(cur_sl, cur_msk, orig_il, oldl, oldt)
+                            found_action = True
+                            break
+                        continue
+
+                    ld = kind == _MLOAD
+                    r = R
+                    if ld:
+                        sz = _LOADSZ[op]
+                        if sz < 0:
+                            sz = 8 if ins.cls & 1 else 4
+                        r1 = ins.arg0
+                        r = to
+
+                    elif kind == _MSTORE:
+                        sz = STORESZ[op]
+                        r1 = ins.arg1
+                        r = ins.arg0
+
                     else:
-                        sl1.off = 0
-                        sl1.sz += off
+                        check(rtype(ins.arg0) == RINT)
+                        sz = abs(rsval(ins.arg0))
+                        check(i > 0)
+                        i -= 1
+                        ins = bins[i]
+                        check(ins.op == O.blit0)
+                        r1 = ins.arg1
 
-                    if sz > sl1.sz:
-                        sz = sl1.sz
-                    check(sz <= 8)
-                    sl1.sz = sz
+                    res, off = alias(cur_sl.ref, cur_sl.off, cur_sl.sz, r1, sz, curf)
+                    if res == MUST_ALIAS:
+                        sl1 = _Slice(cur_sl.ref, cur_sl.off, cur_sl.sz, cur_sl.cls)
+                        if ins.op == O.blit0:
+                            sl1.ref = ins.arg0
+                            if off >= 0:
+                                check(off < sz)
+                                sl1.off = off
+                                sz -= off
+                                off = 0
+                            else:
+                                sl1.off = 0
+                                sl1.sz += off
 
-                if off < 0:
-                    off = -off
-                    msk1 = (_mask(sz) << (8 * off)) & MASK64 & msks
-                    op = O.shl
-                else:
-                    msk1 = (_mask(sz) >> (8 * off)) & msks
-                    op = O.shr
+                            if sz > sl1.sz:
+                                sz = sl1.sz
+                            check(sz <= 8)
+                            sl1.sz = sz
 
-                if (msk1 & msk) == 0:
+                        if off < 0:
+                            off = -off
+                            msk1 = (_mask(sz) << (8 * off)) & MASK64 & msks
+                            sh_op = O.shl
+                        else:
+                            msk1 = (_mask(sz) >> (8 * off)) & msks
+                            sh_op = O.shr
+
+                        if (msk1 & cur_msk) == 0:
+                            continue
+
+                        if ins.op == O.blit0:
+                            stk.append((
+                                0, cur_sl, cur_msk, cur_b, i, orig_il, cur_l, oldl, oldt, cls, msks, off, sh_op, msk1,
+                            ))
+                            next_call = (sl1, _mask(sz), cur_b, i, cur_l)
+                            found_action = True
+                            break
+
+                        ret, next_call = _finish_must_alias(
+                            cur_sl, cur_msk, cur_b, i, orig_il, cur_l, oldl, oldt, cls, msks, off, sh_op, msk1, r,
+                        )
+                        found_action = True
+                        break
+
+                    if res == MAY_ALIAS:
+                        if ld:
+                            continue
+                        ret = self._bail(cur_sl, cur_msk, orig_il, oldl, oldt)
+                        found_action = True
+                        break
+
+                    check(res == NO_ALIAS)
+
+                if found_action:
+                    break
+
+                phi_hit = False
+                for ist in ilog:
+                    if (
+                            ist.isphi and
+                            ist.bid == cur_b.id and
+                            req(nn(ist.phi_m).ref, cur_sl.ref) and
+                            nn(ist.phi_m).off == cur_sl.off and
+                            nn(ist.phi_m).sz == cur_sl.sz
+                    ):
+                        r = nn(ist.phi_p).to
+                        if cur_msk != msks:
+                            r = self._maskref(cls, r, cur_msk, cur_l)
+                        else:
+                            r = self._cast(r, cur_sl.cls, cur_l)
+                        ret = r
+                        phi_hit = True
+                        break
+                if phi_hit:
+                    break
+
+                killed = False
+                p = cur_b.phi
+                while p is not None:
+                    if kb == _NOT_YET:
+                        kb = self._killbase(cur_sl)
+
+                    if ref_val(p.to) == kb and ref_type(p.to) == RTMP:
+                        # scanning predecessors in that case would be unsafe
+                        ret = self._bail(cur_sl, cur_msk, orig_il, oldl, oldt)
+                        killed = True
+                        break
+
+                    p = p.link
+                if killed:
+                    break
+
+                if cur_b.npred == 0:
+                    ret = self._bail(cur_sl, cur_msk, orig_il, oldl, oldt)
+                    break
+
+                if cur_b.npred == 1:
+                    bp = cur_b.pred[0]
+                    check(bp.loop >= nn(cur_l.blk).loop)
+                    if bp.s2 is not None and cur_l.type != LNOLOAD:
+                        cur_l = _Loc(LNOLOAD, cur_l.off, cur_l.blk)
+                    cur_b = bp
                     continue
 
-                if ins.op == O.blit0:
-                    r = self._def(sl1, _mask(sz), b, i, il)
-                    if req(r, R):
-                        return self._bail(sl, msk, il, oldl, oldt)
-
-                if off:
-                    cls1 = cls
-                    if op == O.shr and off + sl.sz > 4:
-                        cls1 = KL
-                    r = self._cast(r, cls1, il)
-                    r1 = get_con(8 * off, curf)
-                    r = self._iins(cls1, op, r, r1, il)
-
-                # (qbe masks only where `off + sz < sl.sz`: a supplier that begins inside the slice and ends short of
-                # its end. One that begins *before* the slice and ends inside it - shifted right - leaves what was
-                # above its own bytes in the slice's upper ones just the same: a sign-extending load's sign bits, or
-                # whatever the stored temporary had above the bytes stored. So: wherever it does not supply the
-                # slice whole.)
-                if (msk1 & msk) != msk1 or msk1 != msks:
-                    r = self._maskref(cls, r, msk1 & msk, il)
-
-                if (msk & (msk1 ^ MASK64)) != 0:
-                    r1 = self._def(sl, msk & (msk1 ^ MASK64), b, i, il)
-                    if req(r1, R):
-                        return self._bail(sl, msk, il, oldl, oldt)
-                    r = self._iins(cls, O.or_, r, r1, il)
-
-                if msk == msks:
-                    r = self._cast(r, sl.cls, il)
-                return r
-
-            if res == MAY_ALIAS:
-                if ld:
-                    continue
-                return self._bail(sl, msk, il, oldl, oldt)
-
-            check(res == NO_ALIAS)
-
-        for ist in ilog:
-            if (
-                    ist.isphi and
-                    ist.bid == b.id and
-                    req(nn(ist.phi_m).ref, sl.ref) and
-                    nn(ist.phi_m).off == sl.off and
-                    nn(ist.phi_m).sz == sl.sz
-            ):
-                r = nn(ist.phi_p).to
-                if msk != msks:
-                    r = self._maskref(cls, r, msk, il)
+                # cur_b.npred >= 2: insert phi and traverse predecessors iteratively via stack.
+                r = new_tmp(self._ctx, 'ld', cur_sl.cls, curf)
+                p = new_phi(curf, to=r, cls=cur_sl.cls)
+                ist = _Insert(
+                    isphi=True,
+                    bid=cur_b.id,
+                    phi_m=_Slice(cur_sl.ref, cur_sl.off, cur_sl.sz, cur_sl.cls),
+                    phi_p=p,
+                )
+                ilog.append(ist)
+                bp0 = cur_b.pred[0]
+                if bp0.s2 is None and cur_l.type != LNOLOAD and bp0.loop < nn(cur_l.blk).loop:
+                    ltype = LLOAD
                 else:
-                    r = self._cast(r, sl.cls, il)
+                    ltype = LNOLOAD
+                stk.append((2, cur_sl, cur_msk, cur_b, orig_il, cur_l, oldl, oldt, cls, msks, r, p, 0))
+                next_call = (cur_sl, msks, bp0, None, _Loc(ltype, bp0.nins, bp0))
+                break
 
-                return r
+            if next_call is not None:
+                call_sl, call_msk, call_b, call_iidx, call_il = next_call
+                continue
 
-        p = b.phi
-        while p is not None:
-            if kb == _NOT_YET:
-                kb = self._killbase(sl)
+            # Unwind completed `ret` through waiting stack frames.
+            check(ret is not None)
+            val = nn(ret)
+            resumed_call: tuple[_Slice, int, Blk, int | None, _Loc] | None = None
+            while stk:
+                frame = stk.pop()
+                fkind = frame[0]
+                if fkind == 0:
+                    _, f_sl, f_msk, f_b, f_i, f_orig_il, f_cur_l, f_oldl, f_oldt, f_cls, f_msks, f_off, f_op, f_msk1 = (
+                        frame
+                    )
+                    if req(val, R):
+                        val = self._bail(f_sl, f_msk, f_orig_il, f_oldl, f_oldt)
+                        continue
+                    r_fin, nc = _finish_must_alias(
+                        f_sl, f_msk, f_b, f_i, f_orig_il, f_cur_l, f_oldl, f_oldt, f_cls, f_msks, f_off, f_op, f_msk1,
+                        val,
+                    )
+                    if nc is not None:
+                        resumed_call = nc
+                        break
+                    check(r_fin is not None)
+                    val = nn(r_fin)
+                elif fkind == 1:
+                    _, f_sl, f_msk, f_orig_il, f_cur_l, f_oldl, f_oldt, f_cls, f_msks, f_r = frame
+                    if req(val, R):
+                        val = self._bail(f_sl, f_msk, f_orig_il, f_oldl, f_oldt)
+                        continue
+                    r_comb = self._iins(f_cls, O.or_, f_r, val, f_cur_l)
+                    if f_msk == f_msks:
+                        r_comb = self._cast(r_comb, f_sl.cls, f_cur_l)
+                    val = r_comb
+                else:
+                    _, f_sl, f_msk, f_b, f_orig_il, f_cur_l, f_oldl, f_oldt, f_cls, f_msks, f_r, f_p, f_np = frame
+                    if req(val, R):
+                        val = self._bail(f_sl, f_msk, f_orig_il, f_oldl, f_oldt)
+                        continue
+                    f_p.arg.append(val)
+                    f_p.blk.append(f_b.pred[f_np])
+                    nxt_np = f_np + 1
+                    if nxt_np < f_b.npred:
+                        bp = f_b.pred[nxt_np]
+                        if bp.s2 is None and f_cur_l.type != LNOLOAD and bp.loop < nn(f_cur_l.blk).loop:
+                            ltype = LLOAD
+                        else:
+                            ltype = LNOLOAD
+                        stk.append((
+                            2, f_sl, f_msk, f_b, f_orig_il, f_cur_l, f_oldl, f_oldt, f_cls, f_msks, f_r, f_p, nxt_np,
+                        ))
+                        resumed_call = (f_sl, f_msks, bp, None, _Loc(ltype, bp.nins, bp))
+                        break
+                    if f_msk != f_msks:
+                        val = self._maskref(f_cls, f_r, f_msk, f_cur_l)
+                    else:
+                        val = f_r
 
-            if ref_val(p.to) == kb and ref_type(p.to) == RTMP:
-                # scanning predecessors in that case would be unsafe
-                return self._bail(sl, msk, il, oldl, oldt)
+            if resumed_call is not None:
+                call_sl, call_msk, call_b, call_iidx, call_il = resumed_call
+                continue
 
-            p = p.link
-
-        if b.npred == 0:
-            return self._bail(sl, msk, il, oldl, oldt)
-
-        if b.npred == 1:
-            bp = b.pred[0]
-            check(bp.loop >= nn(il.blk).loop)
-            l = _Loc(il.type, il.off, il.blk)
-            if bp.s2 is not None:
-                l.type = LNOLOAD
-            r1 = self._def(sl, msk, bp, None, l)
-            if req(r1, R):
-                return self._bail(sl, msk, il, oldl, oldt)
-            return r1
-
-        r = new_tmp(self._ctx, 'ld', sl.cls, curf)
-        p = new_phi(curf, to=r, cls=sl.cls)
-        ist = _Insert(
-            isphi=True,
-            bid=b.id,
-            phi_m=_Slice(sl.ref, sl.off, sl.sz, sl.cls),
-            phi_p=p,
-        )
-        ilog.append(ist)
-        for np in range(b.npred):
-            bp = b.pred[np]
-            if bp.s2 is None and il.type != LNOLOAD and bp.loop < nn(il.blk).loop:
-                ltype = LLOAD
-            else:
-                ltype = LNOLOAD
-
-            l = _Loc(ltype, bp.nins, bp)
-            r1 = self._def(sl, msks, bp, None, l)
-            if req(r1, R):
-                return self._bail(sl, msk, il, oldl, oldt)
-            p.arg.append(r1)
-            p.blk.append(bp)
-            # XXX - multiplicity in predecessors!!!
-
-        if msk != msks:
-            r = self._maskref(cls, r, msk, il)
-        return r
+            return val
 
     def load_opt(self, fn: Fn) -> bool:
         """Require rpo ssa alias."""

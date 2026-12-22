@@ -359,6 +359,9 @@ try:
                     for fn in _fixtures.ALL_WORKLOAD_FUNCS
                 )
             ):
+                dl = time.perf_counter() + 20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
+                while not paal.runtime.is_runtime_idle() and time.perf_counter() < dl:
+                    time.sleep(0.01)
                 break
         gc.collect()
         rc_point_before = sys.getrefcount(_fixtures.Point)

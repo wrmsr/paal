@@ -10,9 +10,9 @@ import os
 import sys
 import typing as ta
 
-from .. import api
 from ..config import CONFIG_ENV_VAR
 from ..config import Config
+lazy from .. import api
 lazy from ..utils import marshal as msh
 
 
@@ -86,7 +86,18 @@ def _shutdown_at_exit() -> None:
         pass
 
 
+def _is_subinterpreter() -> bool:
+    try:
+        import _interpreters  # noqa: PLC0415
+
+        return bool(_interpreters.get_current() != _interpreters.get_main())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def do_autoload() -> None:
+    if _is_subinterpreter():
+        return
     if _invoked_module(sys.orig_argv) in _SKIP_MODULES:
         return
     cfg = read_config()
