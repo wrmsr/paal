@@ -180,8 +180,7 @@ Everything lives under the `paal/` package:
 - **`paal/_rt/`** — Modular C++20 runtime extension compiled into a single `paal._rt` shared library (`setup.py` /
   `CMakeLists.txt`):
   - `rt.cc` / `rt.hh` — Module lifecycle, session install/uninstall, code-state & compile-queue Python API, diagnostics.
-  - `codestate.{hh,cc}` — Per-code `co_extra` state, runtime lock, fast-entry list, compile/tier-up queues,
-    single-threaded fast-path head.
+  - `codestate.{hh,cc}` — Per-code `co_extra` state, runtime lock, fast-entry list, and compile/tier-up queues.
   - `eval.{hh,cc}` — PEP 523 eval-frame hook, hookless vectorcall & `sys.monitoring` entry, monitoring checks, deopt
     handoff.
   - `calls.{hh,cc}` — Direct native call dispatch, callable-instance `__call__` probe, fused `ctor(map(...))`, direct

@@ -17,7 +17,6 @@ from ..layouts import ROTE
 from ..layouts import PyBytes
 from ..layouts import PyCode
 from ..layouts import PyDict
-from ..layouts import PyDictKeys
 from ..layouts import PyFloat
 from ..layouts import PyFunction
 from ..layouts import PyList
@@ -127,7 +126,6 @@ FALSE_ADDR: int = id(False)
 NONE_ADDR: int = LL['none_addr']
 VALUE_ERROR_ADDR: int = id(ValueError)
 INDEX_ERROR_ADDR: int = id(IndexError)
-RUNTIME_ERROR_ADDR: int = id(RuntimeError)
 STOP_ITER_ADDR: int = id(StopIteration)
 BUILTIN_SUM_ADDR: int = id(builtins.sum)
 LIST_SORT_ADDR: int = id(list.sort)
@@ -139,7 +137,6 @@ KW_REV_ADDR: int = id(_KW_REV)
 KW_KEY_REV_ADDR: int = id(_KW_KEY_REV)
 ERR_MIN_EMPTY_ADDR: int = _pin_cstr(b'min() iterable argument is empty')
 ERR_MAX_EMPTY_ADDR: int = _pin_cstr(b'max() iterable argument is empty')
-ERR_DICT_CHANGED_ADDR: int = _pin_cstr(b'dictionary changed size during iteration')
 ERR_LIST_MODIFIED_ADDR: int = _pin_cstr(b'list modified during sort')
 INT_TYPE_ADDR: int = LONG['int_type_addr']
 BOOL_TYPE_ADDR: int = OBJ.bool_type_addr
@@ -200,15 +197,6 @@ CFUNCTION_SELF_OFF: int = OBJ.cfunction_self_offset
 METHODDEF_METH_OFF: int = OBJ.methoddef_meth_offset
 METHODDEF_FLAGS_OFF: int = OBJ.methoddef_flags_offset
 METH_O: int = OBJ.meth_o
-DICTKEYS_INDICES_OFF: int = LL['dictkeys_indices_offset']
-DICT_KEYS_GENERAL: int = LL['dict_keys_general']
-DICT_KEYS_UNICODE: int = LL['dict_keys_unicode']
-DICT_KEY_ENTRY_SIZE: int = LL['dict_key_entry_size']
-DICT_KEY_ENTRY_KEY_OFF: int = LL['dict_key_entry_key_offset']
-DICT_KEY_ENTRY_VAL_OFF: int = LL['dict_key_entry_value_offset']
-DICT_UNICODE_ENTRY_SIZE: int = LL['dict_unicode_entry_size']
-DICT_UNICODE_ENTRY_KEY_OFF: int = LL['dict_unicode_entry_key_offset']
-DICT_UNICODE_ENTRY_VAL_OFF: int = LL['dict_unicode_entry_value_offset']
 RT_GEN_RESUME_ADDR: int = LL['rt_gen_resume_addr']
 GEN_NOT_TAKEN: int = LL['gen_not_taken']
 FRAMELESS_DEOPT: int = 2
@@ -289,12 +277,6 @@ def _fast_list_append_steal(res: ptr, item: ptr, tid: u64) -> i32:
         return i32(0)
 
     return cpy.PyList_AppendTakeRefListResize(res, item)
-
-
-# cpy: Include/internal/pycore_dict.h:_DK_ENTRIES, Include/internal/pycore_dict.h:DK_ENTRIES
-@mir_inline
-def _dictkeys_entries(keys: ptr) -> ptr:
-    return (keys + DICTKEYS_INDICES_OFF) + i64(u64(1) << u64(PyDictKeys(keys).dk_log2_index_bytes))
 
 
 ##
@@ -1192,107 +1174,12 @@ def _fast_better(cand: ptr, best: ptr, is_max: bool_) -> i32:
     return cpy.PyObject_RichCompareBool(cand, best, i32(PY_GT) if is_max else i32(PY_LT))
 
 
-# cpy: Python/bltinmodule.c:min_max, Objects/dictobject.c:dictiter_iternextkey_lock_held
+# cpy: Python/bltinmodule.c:min_max
 @mir_fn
 def _ll_builtin_minmax(tstate: ptr, iterable: ptr, key: ptr, is_max: bool_) -> ptr:
     tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
-    tp: ptr = PyObj(iterable).ob_type
     best_item: ptr = NULL
     best_key: ptr = NULL
-
-    if tp == DICT_TYPE_ADDR and key != NULL and key != NONE_ADDR:
-        d = PyDict(iterable)
-        d_hdr = PyObj(iterable)
-        if likely(
-                d_hdr.ob_tid == tid and
-                d_hdr.ob_ref_local == u32(1) and
-                d_hdr.ob_ref_shared == 0 and
-                (d_hdr.ob_gc_bits & u8(GC_BITS_SHARED)) == u8(0) and
-                d.ma_values == NULL and
-                atomic_load_u8_relaxed(iterable, OB_MUTEX_OFF) == u8(0),
-        ):
-            dk: ptr = d.ma_keys
-            kind: u8 = PyDictKeys(dk).dk_kind
-            if likely(kind == u8(DICT_KEYS_GENERAL) or kind == u8(DICT_KEYS_UNICODE)):
-                used0: i64 = d.ma_used
-                if used0 == 0:
-                    cpy.PyErr_SetString(
-                        ptr(VALUE_ERROR_ADDR),
-                        ptr(ERR_MAX_EMPTY_ADDR) if is_max else ptr(ERR_MIN_EMPTY_ADDR),
-                    )
-                    return NULL
-
-                nentries: i64 = PyDictKeys(dk).dk_nentries
-                entries: ptr = _dictkeys_entries(dk)
-                stride: i64 = DICT_KEY_ENTRY_SIZE if kind == u8(DICT_KEYS_GENERAL) else DICT_UNICODE_ENTRY_SIZE
-                koff: i64 = DICT_KEY_ENTRY_KEY_OFF if kind == u8(DICT_KEYS_GENERAL) else DICT_UNICODE_ENTRY_KEY_OFF
-                voff: i64 = DICT_KEY_ENTRY_VAL_OFF if kind == u8(DICT_KEYS_GENERAL) else DICT_UNICODE_ENTRY_VAL_OFF
-                di: i64 = 0
-                while di < nentries:
-                    if unlikely(d.ma_keys != dk or d.ma_used != used0 or PyDictKeys(dk).dk_nentries != nentries):
-                        if best_item != NULL:
-                            decref(best_item, tid)
-                            decref(best_key, tid)
-
-                        cpy.PyErr_SetString(ptr(RUNTIME_ERROR_ADDR), ptr(ERR_DICT_CHANGED_ADDR))
-                        return NULL
-
-                    ep: ptr = entries + di * stride
-                    di += 1
-                    dk_k: ptr = load_ptr(ep, koff)
-                    if dk_k == NULL:
-                        continue
-                    dk_v: ptr = load_ptr(ep, voff)
-                    if dk_v == NULL:
-                        continue
-                    incref(dk_k, tid)
-                    cand_k: ptr = _ll_call1_fast(tstate, key, tid, dk_k)
-                    if unlikely(cand_k == NULL):
-                        decref(dk_k, tid)
-                        if best_item != NULL:
-                            decref(best_item, tid)
-                            decref(best_key, tid)
-
-                        return NULL
-
-                    if best_item == NULL:
-                        best_item = dk_k
-                        best_key = cand_k
-                    else:
-                        better_d: i32 = _fast_better(cand_k, best_key, is_max)
-                        if unlikely(better_d < i32(0)):
-                            decref(dk_k, tid)
-                            decref(cand_k, tid)
-                            decref(best_item, tid)
-                            decref(best_key, tid)
-                            return NULL
-
-                        if better_d != i32(0):
-                            decref(best_item, tid)
-                            decref(best_key, tid)
-                            best_item = dk_k
-                            best_key = cand_k
-                        else:
-                            decref(dk_k, tid)
-                            decref(cand_k, tid)
-
-                if unlikely(d.ma_keys != dk or d.ma_used != used0 or PyDictKeys(dk).dk_nentries != nentries):
-                    if best_item != NULL:
-                        decref(best_item, tid)
-                        decref(best_key, tid)
-
-                    cpy.PyErr_SetString(ptr(RUNTIME_ERROR_ADDR), ptr(ERR_DICT_CHANGED_ADDR))
-                    return NULL
-
-                if best_item != NULL:
-                    decref(best_key, tid)
-                    return best_item
-
-                cpy.PyErr_SetString(
-                    ptr(VALUE_ERROR_ADDR),
-                    ptr(ERR_MAX_EMPTY_ADDR) if is_max else ptr(ERR_MIN_EMPTY_ADDR),
-                )
-                return NULL
 
     has_key: bool_ = key != NULL and key != NONE_ADDR
     it: ptr = cpy.PyObject_GetIter(iterable)

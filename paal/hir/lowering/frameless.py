@@ -333,11 +333,12 @@ class FramelessHelper:
 
         # 3. Local code monitoring inactive
         mon = b.load(b.copy(id(lo.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
-        mon_ok, has_mon = lo.cont(), lo.cont()
+        mon_ok, has_mon = lo.cont(), lo.cont(cold=True)
         b.jnz(b.cmp('ceql', mon, 0, ty=Ty.W), mon_ok, has_mon)
-        b.block(has_mon)
-        tools = b.add(mon, _OBJ.monitoring_local_tools_offset)
-        b.jnz(b.cmp('ceql', b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 8), ty=Ty.L)), 0, ty=Ty.W), mon_ok, miss)
+        b.block(has_mon, cold=True)
+        mon_active = check.not_none(b.call(
+            lo.helper('ll_code_local_monitors_active'), [(Ty.L, b.copy(id(lo.code)))], ty=Ty.W))
+        b.jnz(b.cmp('ceqw', mon_active, 0, ty=Ty.W), mon_ok, miss)
         b.block(mon_ok)
 
         # 4. Watched globals/builtins match (checked on `func` directly, no `_PyInterpreterFrame`)

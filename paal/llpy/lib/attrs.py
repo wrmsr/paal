@@ -508,7 +508,6 @@ def ll_store_attr_values_named(
             name != NULL and
             mdict != NULL and
             PyObj(mdict).ob_type == DICT_TYPE_ADDR and
-            PyObj(owner).ob_tid == tid and
             valid == 0
     ):
         incref(mdict, tid)
@@ -610,7 +609,6 @@ def ll_store_attr_values_keep_named(
             name != NULL and
             mdict != NULL and
             PyObj(mdict).ob_type == DICT_TYPE_ADDR and
-            PyObj(owner).ob_tid == tid and
             valid == 0
     ):
         incref(mdict, tid)

@@ -795,7 +795,7 @@ def test_contains_set_empty_fastpath_and_ft_lockfree_dict_reads() -> None:
             in_set_any(([1],), set())
 
         # Multithreaded free-threaded test: each thread creates its own non-shared dict (`refcnt >= 2`,
-        # `ob_tid == tid`, `GC_BITS_SHARED == 0`) while other threads run concurrently (`st_head == 0`).
+        # `ob_tid == tid`, `GC_BITS_SHARED == 0`) while other threads run concurrently.
         keys = ('alpha', 'beta', 'gamma', 'delta', 'missing')
         drive(lookup_owned_dict, [({'alpha': 1, 'beta': 2, 'gamma': 3}, keys)])
 

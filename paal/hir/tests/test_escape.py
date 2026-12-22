@@ -1235,7 +1235,7 @@ def test_wave4_sqrt_frozenset_str_list_contains_slices_and_bitops() -> None:
     Wave 4 fast paths: `FloatSqrt` & `** p` strength reduction, `Const(frozenset)` 128-bit ASCII bitmask,
     compact 1/2/4-byte `str[i]`, `ContainsListInt` / `list` containment, `array.array` B/b/H/h/I stores,
     `ListSliceStep` / `StoreListSlice` / fused `ListReversePrefix`, mixed signed/unsigned 64-bit `&`,
-    and lock-free single-threaded mutable `LOAD_GLOBAL`.
+    and lock-free QSBR mutable `LOAD_GLOBAL`.
     """
 
     import array
@@ -1357,7 +1357,7 @@ def test_wave4_sqrt_frozenset_str_list_contains_slices_and_bitops() -> None:
 
     check(mask_signed, [(-8,), (-1,), (0x123456789ABCDEF0,)], [(-(1 << 70),), (1 << 70,)])
 
-    # Mutable global counter (lock-free single-threaded ll_load_global).
+    # Mutable global counter (lock-free QSBR ll_load_global).
     ns: dict[str, ta.Any] = {'COUNTER': 0}
     exec(
         'def bump_global(n):\n'

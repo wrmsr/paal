@@ -1753,7 +1753,7 @@ def test_layer5_array_buf_mt_slots_range_elision_and_cold_join() -> None:
         assert merge_u32(au, au) == sum(au)
         assert _mutex_byte(au) == 0 and _mutex_byte(bu) == 0
 
-        # Active MT check: busy background thread forces `st_head == 0` -> inline `casb` lock path!
+        # Active MT check: busy background thread exercises inline `casb` lock path!
         stop = threading.Event()
         ready = threading.Event()
 

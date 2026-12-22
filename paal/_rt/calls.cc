@@ -261,6 +261,7 @@ try_direct_call_ready(
 }
 
 
+template <bool BorrowFunc>
 static inline PyGenObject *
 make_gen_alloc_and_init_header(
     PyThreadState *tstate,
@@ -284,11 +285,13 @@ make_gen_alloc_and_init_header(
     _PyInterpreterFrame *gf = &gen->gi_iframe;
     gf->f_executable = PyStackRef_MakeHeapSafe(PyStackRef_FromPyObjectNew(reinterpret_cast<PyObject *>(code)));
     gf->previous = nullptr;
-    gf->f_funcobj = PyStackRef_MakeHeapSafe(
-        PyStackRef_IsNull(func_sr)
-            ? PyStackRef_FromPyObjectNew(reinterpret_cast<PyObject *>(func_obj))
-            : func_sr
-    );
+    if constexpr (BorrowFunc) {
+        (void)func_sr;
+        gf->f_funcobj = PyStackRef_MakeHeapSafe(PyStackRef_FromPyObjectNew(reinterpret_cast<PyObject *>(func_obj)));
+    }
+    else {
+        gf->f_funcobj = PyStackRef_MakeHeapSafe(func_sr);
+    }
     gf->f_globals = func_obj->func_globals;
     gf->f_builtins = func_obj->func_builtins;
     gf->f_locals = nullptr;
@@ -325,7 +328,7 @@ make_gen_in_place_window(
     int nlocalsplus
 ) {
     PyFunctionObject *func_obj = reinterpret_cast<PyFunctionObject *>(PyStackRef_AsPyObjectBorrow(window[0]));
-    PyGenObject *gen = make_gen_alloc_and_init_header(tstate, func_obj, code, nlocalsplus, window[0]);
+    PyGenObject *gen = make_gen_alloc_and_init_header<false>(tstate, func_obj, code, nlocalsplus, window[0]);
     if (gen == nullptr) {
         return nullptr;
     }
@@ -362,7 +365,7 @@ make_gen_in_place_borrowed(
     int nlocalsplus
 ) {
     PyFunctionObject *func_obj = reinterpret_cast<PyFunctionObject *>(func);
-    PyGenObject *gen = make_gen_alloc_and_init_header(
+    PyGenObject *gen = make_gen_alloc_and_init_header<true>(
         tstate,
         func_obj,
         code,
@@ -1537,31 +1540,49 @@ call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
     PyObject *kwargs = PyStackRef_IsNull(window[3]) ? nullptr : PyStackRef_AsPyObjectBorrow(window[3]);
     PyObject *const *items = nullptr;
     int nargs = -1;
+    PyObject *list_copy[8];
+    struct ListCopyGuard {
+        PyObject **arr;
+        int n = 0;
+        void clear() {
+            int count = n;
+            n = 0;
+            for (int i = 0; i < count; i++) {
+                Py_DECREF(arr[i]);
+            }
+        }
+        ~ListCopyGuard() {
+            clear();
+        }
+    } list_guard{list_copy, 0};
 
+    bool empty_kwargs = kwargs == nullptr || (PyDict_CheckExact(kwargs) && PyDict_GET_SIZE(kwargs) == 0);
     bool is_exact_tuple = PyTuple_CheckExact(callargs);
-    if (is_exact_tuple) {
-        Py_ssize_t sz = PyTuple_GET_SIZE(callargs);
-        if (sz <= 8) {
-            items = _PyTuple_ITEMS(callargs);
-            nargs = static_cast<int>(sz);
+    if (empty_kwargs) {
+        if (is_exact_tuple) {
+            Py_ssize_t sz = PyTuple_GET_SIZE(callargs);
+            if (sz <= 8) {
+                items = _PyTuple_ITEMS(callargs);
+                nargs = static_cast<int>(sz);
+            }
         }
-    }
-    else if (
-        PyList_CheckExact(callargs) &&
-        _Py_IsOwnedByCurrentThread(callargs) &&
-        !_PyObject_GC_IS_SHARED(callargs)
-    ) {
-        Py_ssize_t sz = PyList_GET_SIZE(callargs);
-        if (sz <= 8) {
-            items = _PyList_ITEMS(callargs);
-            nargs = static_cast<int>(sz);
+        else if (PyList_CheckExact(callargs)) {
+            Py_BEGIN_CRITICAL_SECTION(callargs);
+            Py_ssize_t sz = PyList_GET_SIZE(callargs);
+            if (sz <= 8) {
+                PyObject *const *src = _PyList_ITEMS(callargs);
+                for (Py_ssize_t i = 0; i < sz; i++) {
+                    list_copy[i] = Py_NewRef(src[i]);
+                }
+                list_guard.n = static_cast<int>(sz);
+                items = list_copy;
+                nargs = static_cast<int>(sz);
+            }
+            Py_END_CRITICAL_SECTION();
         }
     }
 
-    if (
-        nargs >= 0 &&
-        (kwargs == nullptr || (PyDict_CheckExact(kwargs) && PyDict_GET_SIZE(kwargs) == 0))
-    ) {
+    if (nargs >= 0) {
         PyObject *target = func;
         PyObject *self = bound_self;
         PyObject *dunder_ref = nullptr;
@@ -1685,6 +1706,7 @@ call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
                         total_args,
                         reuse_callargs
                     );
+                    list_guard.clear();
 
                     if (plan.fast_varargs || plan.fast_varkw) {
                         int vargs_slot = (plan.fast_varargs && !reuse_callargs) ? argcount : -1;
@@ -1716,6 +1738,8 @@ call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window)
         }
         Py_XDECREF(dunder_ref);
     }
+
+    list_guard.clear();
 
     if (bound_self != nullptr) {
         PyRef method = PyRef::steal(PyMethod_New(func, bound_self));

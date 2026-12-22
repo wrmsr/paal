@@ -518,13 +518,13 @@ def _lower_guard_function(lo: Lowerer, op: GuardFunction) -> LowerResult | None:
             lo.must(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), state)
 
         monitoring = b.load(b.copy(id(op.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
-        watched_lbl = lo.cont()
+        watched_lbl = lo.cont(cold=True)
         quiet = lo.cont()
         b.jnz_nonnull(monitoring, watched_lbl, quiet)
-        b.block(watched_lbl)
-        tools = b.add(monitoring, _OBJ.monitoring_local_tools_offset)
-        any_tool = b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 8), ty=Ty.L))
-        lo.must(b.cmp('ceql', any_tool, 0, ty=Ty.W), state)
+        b.block(watched_lbl, cold=True)
+        mon_active = check.not_none(b.call(
+            lo.helper('ll_code_local_monitors_active'), [(Ty.L, b.copy(id(op.code)))], ty=Ty.W))
+        lo.must(b.cmp('ceqw', mon_active, 0, ty=Ty.W), state)
         b.jmp(quiet)
         b.block(quiet)
         return SKIP_OUT
@@ -553,13 +553,13 @@ def _lower_guard_function(lo: Lowerer, op: GuardFunction) -> LowerResult | None:
         b.block(ours)
 
     monitoring = b.load(b.copy(id(op.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
-    watched = lo.cont()
+    watched = lo.cont(cold=True)
     quiet = lo.cont()
     b.jnz_nonnull(monitoring, watched, quiet)
-    b.block(watched)
-    tools = b.add(monitoring, _OBJ.monitoring_local_tools_offset)
-    any_tool = b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 8), ty=Ty.L))
-    lo.must(b.cmp('ceql', any_tool, 0, ty=Ty.W), state)
+    b.block(watched, cold=True)
+    mon_active = check.not_none(b.call(
+        lo.helper('ll_code_local_monitors_active'), [(Ty.L, b.copy(id(op.code)))], ty=Ty.W))
+    lo.must(b.cmp('ceqw', mon_active, 0, ty=Ty.W), state)
     b.jmp(quiet)
     b.block(quiet)
     return None

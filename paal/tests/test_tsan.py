@@ -586,8 +586,8 @@ def test_tsan_concurrent_array_locks_and_inline_ops() -> None:
         assert find_in_pair(alias_arr, alias_arr, 4, 4) == 4
 
         # Note: CPython 3.15t `Modules/arraymodule.c` has no internal locking on `array_item`/`array_buffer_getbuf`,
-        # so under TSan we test multi-threaded `st_head == 0` execution with `ob_ref_local >= 2` per-thread mutable
-        # arrays + shared read-only arrays (exercising every inline `ob_mutex` `casb` lock/unlock & aliasing path).
+        # so under TSan we test multi-threaded execution with `ob_ref_local >= 2` per-thread mutable arrays +
+        # shared read-only arrays (exercising every inline `ob_mutex` `casb` lock/unlock & aliasing path).
         long_a = array.array('I', range(2048))
         long_b = array.array('I', range(2048))
         _pin_long = (long_a, long_b)
@@ -686,7 +686,7 @@ def test_tsan_concurrent_array_cache() -> None:
     """
     TSan stress for clobber-aware `ArrayCache`: exercises `ll_array_cache_load_batch`, `ll_array_cache_clear`,
     `ll_array_cache_slow_*` (negative index + OOB `IndexError`), cold-call array resize, and nested outer
-    `ArrayCache` + inner `ArrayBuf` under 4 concurrent threads (`st_head == 0`).
+    `ArrayCache` + inner `ArrayBuf` under 4 concurrent threads.
     """
 
     class Holder:

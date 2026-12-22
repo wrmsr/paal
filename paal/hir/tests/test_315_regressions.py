@@ -10,7 +10,9 @@ Regression tests for bugs surfaced during the CPython 3.15.2t full-stdlib soak:
    `for_iter_virtual_dict` under concurrent mutation (`test_weakref.test_threaded_weak_value_dict_copy`).
 """
 import enum
+import sys
 import threading
+import typing as ta
 import weakref
 
 import pytest
@@ -213,9 +215,8 @@ def test_threaded_weak_value_dict_copy_and_mutations() -> None:
 
 def test_freethreaded_dict_pop_set_binops_and_virtual_dict_iter_zero_deopt() -> None:
     """
-    When extra threads exist (e.g. background compile workers or user threads so `paal_st_head != interp_threads_head`)
-    and containers have `refcount > 1`, `DictPop`, `set` binops, `set.isdisjoint`, and `VirtualDictIter` must take
-    their free-threaded `mutex_trylock` path with ZERO deopts and exact results.
+    When containers have `refcount > 1` under concurrent threads, `DictPop`, `set` binops, `set.isdisjoint`, and
+    `VirtualDictIter` must take their free-threaded `mutex_trylock` path with ZERO deopts and exact results.
     """
 
     from ... import _rt
@@ -440,3 +441,193 @@ def test_tuple_item_backed_locals_and_spliced_inline_comp_after_if_join() -> Non
             (False, [5, 6], {6, 7, 8}),
         ],
     )
+
+
+def test_freethreaded_call_ex_list_materialized_attr_namedtuple_and_local_monitors() -> None:
+    """
+    Regression coverage for free-threaded Section-2 audit fixes:
+    1. `rt_call_ex` / `rt_call_function_ex` must snapshot `list` `callargs` under `Py_BEGIN_CRITICAL_SECTION`
+       so concurrent resize/clear from another thread never races or use-after-frees `ob_item`.
+    2. `ll_store_attr_values_named` / `ll_store_attr_values_keep_named` must handle materialized managed dicts
+       (`valid == 0`) from non-owner threads with zero deopts.
+    3. `ll_new_tuple_record` (uniform QSBR version cache) and `max(dict, key=...)` work cleanly across threads.
+    4. `ll_code_local_monitors_active` (`mutex_trylock` on `code->ob_mutex`) safely synchronizes with concurrent
+       `sys.monitoring.set_local_events` toggling across direct entries, `GuardFunction`, and frameless loops.
+    """
+
+    from ... import _rt
+
+    def sum3(*args):
+        return sum(args)
+
+    class Adder:
+        def __call__(self, *args):
+            return sum(args)
+
+    adder = Adder()
+
+    def call_list_ex(fn, xs):
+        return fn(*xs)
+
+    class Box:
+        def __init__(self, x):
+            self.x = x
+
+    def set_box_x(obj, v):
+        obj.x = v
+        return obj.x
+
+    class Pt(ta.NamedTuple):
+        x: int
+        y: int
+
+    def make_pt(a, b):
+        return Pt(a, b)
+
+    def max_dict(d):
+        return max(d, key=d.get)
+
+    def fl_loop(n):
+        s = 0
+        for i in range(n):
+            s += i
+        return s
+
+    def call_fl(n):
+        return fl_loop(n)
+
+    def gen_seq(n):
+        for i in range(n):
+            yield i + 1
+
+    def sum_gen(n):
+        s = 0
+        for x in gen_seq(n):
+            s += x
+        return s
+
+    with hir_session():
+        # Warm all targets on the main thread first.
+        drive(sum3, [(1, 2, 3), (4, 5)])
+        drive(call_list_ex, [(sum3, [1, 2, 3]), (adder, [1, 2, 3])])
+        b_warm = Box(1)
+        b_warm.__dict__['extra'] = 0  # materialize combined managed dict (`valid == 0`)
+        del b_warm.x
+        b_warm.x = 1
+        drive(set_box_x, [(b_warm, 2), (b_warm, 3)])
+        drive(make_pt, [(1, 2), (3, 4)])
+        d_shared = {'a': 1, 'b': 5, 'c': 3}
+        drive(max_dict, [(d_shared,)])
+        drive(fl_loop, [(50,)])
+        drive(call_fl, [(50,)])
+        drive(sum_gen, [(20,)])
+
+        # 1. Concurrent `call_ex` / `call_function_ex` against a concurrently mutated shared list.
+        shared_list: list[int] = [1, 2, 3]
+        stop = threading.Event()
+        errors: list[BaseException] = []
+
+        def mutator() -> None:
+            try:
+                i = 0
+                while not stop.is_set():
+                    i += 1
+                    shared_list.clear()
+                    shared_list.extend(range(i % 7))
+                    if (i & 3) == 0:
+                        shared_list.extend([10, 20, 30, 40, 50, 60, 70, 80, 90])
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        t_mut = threading.Thread(target=mutator)
+        t_mut.start()
+        try:
+            for _ in range(400):
+                res1 = call_list_ex(sum3, shared_list)
+                res2 = call_list_ex(adder, shared_list)
+                assert isinstance(res1, int) and isinstance(res2, int)
+        finally:
+            stop.set()
+            t_mut.join()
+        assert not errors, errors
+
+        # 2. Non-owner thread writes to materialized managed-dict instances owned by main thread (zero deopts).
+        owned_boxes = []
+        for _ in range(4):
+            bx = Box(0)
+            bx.__dict__['extra'] = 1
+            del bx.x
+            bx.x = 0
+            owned_boxes.append(bx)
+
+        # Warm the materialized-dict path once so deopt count settles.
+        set_box_x(owned_boxes[0], 1)
+        deopts_before = _rt.get_code_state(set_box_x.__code__)['deopts']
+
+        barrier = threading.Barrier(4)
+
+        def attr_and_record_worker(wid: int) -> None:
+            try:
+                bx = owned_boxes[wid]
+                barrier.wait(timeout=10.0)
+                for j in range(100):
+                    assert set_box_x(bx, wid * 1000 + j) == wid * 1000 + j
+                    pt = make_pt(wid, j)
+                    assert pt == (wid, j)
+                    assert max_dict(d_shared) == 'b'
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        workers = [threading.Thread(target=attr_and_record_worker, args=(w,)) for w in range(4)]
+        for w in workers:
+            w.start()
+        for w in workers:
+            w.join()
+        assert not errors, errors
+        assert _rt.get_code_state(set_box_x.__code__)['deopts'] == deopts_before
+
+        # 3. Concurrent `sys.monitoring.set_local_events` toggling across direct entries, frameless, & generators.
+        tool_id = 3
+        mon_stop = threading.Event()
+        mon_ready = threading.Event()
+        sys.monitoring.use_tool_id(tool_id, 'paal_test_local_mon')
+        try:
+            sys.monitoring.register_callback(tool_id, sys.monitoring.events.PY_START, lambda code, off: None)
+
+            def mon_toggler() -> None:
+                try:
+                    mon_ready.set()
+                    codes = (fl_loop.__code__, call_fl.__code__, gen_seq.__code__)
+                    k = 0
+                    while not mon_stop.is_set():
+                        ev = sys.monitoring.events.PY_START if (k & 1) == 0 else 0
+                        for co in codes:
+                            sys.monitoring.set_local_events(tool_id, co, ev)
+                        k += 1
+                except BaseException as exc:  # noqa: BLE001
+                    errors.append(exc)
+
+            def mon_runner() -> None:
+                try:
+                    mon_ready.wait(timeout=10.0)
+                    for _ in range(120):
+                        assert call_fl(50) == 1225
+                        assert fl_loop(50) == 1225
+                        assert sum_gen(20) == 210
+                except BaseException as exc:  # noqa: BLE001
+                    errors.append(exc)
+
+            t_tog = threading.Thread(target=mon_toggler)
+            t_runs = [threading.Thread(target=mon_runner) for _ in range(3)]
+            t_tog.start()
+            for tr in t_runs:
+                tr.start()
+            for tr in t_runs:
+                tr.join()
+            mon_stop.set()
+            t_tog.join()
+        finally:
+            for co in (fl_loop.__code__, call_fl.__code__, gen_seq.__code__):
+                sys.monitoring.set_local_events(tool_id, co, 0)
+            sys.monitoring.free_tool_id(tool_id)
+        assert not errors, errors

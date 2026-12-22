@@ -948,28 +948,47 @@ call_function_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef
 
     PyObject *const *items = nullptr;
     Py_ssize_t nargs = -1;
-    if (PyTuple_CheckExact(callargs)) {
-        Py_ssize_t sz = PyTuple_GET_SIZE(callargs);
-        if (sz <= EX_ARGS) {
-            items = _PyTuple_ITEMS(callargs);
-            nargs = sz;
+    PyObject *list_copy[EX_ARGS];
+    struct ListCopyGuard {
+        PyObject **arr;
+        Py_ssize_t n = 0;
+        void clear() {
+            Py_ssize_t count = n;
+            n = 0;
+            for (Py_ssize_t i = 0; i < count; i++) {
+                Py_DECREF(arr[i]);
+            }
+        }
+        ~ListCopyGuard() {
+            clear();
+        }
+    } list_guard{list_copy, 0};
+
+    bool empty_kwargs = kwargs == nullptr || (PyDict_CheckExact(kwargs) && PyDict_GET_SIZE(kwargs) == 0);
+    if (empty_kwargs) {
+        if (PyTuple_CheckExact(callargs)) {
+            Py_ssize_t sz = PyTuple_GET_SIZE(callargs);
+            if (sz <= EX_ARGS) {
+                items = _PyTuple_ITEMS(callargs);
+                nargs = sz;
+            }
+        }
+        else if (PyList_CheckExact(callargs)) {
+            Py_BEGIN_CRITICAL_SECTION(callargs);
+            Py_ssize_t sz = PyList_GET_SIZE(callargs);
+            if (sz <= EX_ARGS) {
+                PyObject *const *src = _PyList_ITEMS(callargs);
+                for (Py_ssize_t i = 0; i < sz; i++) {
+                    list_copy[i] = Py_NewRef(src[i]);
+                }
+                list_guard.n = sz;
+                items = list_copy;
+                nargs = sz;
+            }
+            Py_END_CRITICAL_SECTION();
         }
     }
-    else if (
-        PyList_CheckExact(callargs) &&
-        _Py_IsOwnedByCurrentThread(callargs) &&
-        !_PyObject_GC_IS_SHARED(callargs)
-    ) {
-        Py_ssize_t sz = PyList_GET_SIZE(callargs);
-        if (sz <= EX_ARGS) {
-            items = _PyList_ITEMS(callargs);
-            nargs = sz;
-        }
-    }
-    if (
-        nargs >= 0 &&
-        (kwargs == nullptr || (PyDict_CheckExact(kwargs) && PyDict_GET_SIZE(kwargs) == 0))
-    ) {
+    if (nargs >= 0) {
         PyObject *target = func;
         PyObject *self = nullptr;
         if (Py_TYPE(func) == &PyMethod_Type) {
@@ -988,6 +1007,7 @@ call_function_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef
                 for (Py_ssize_t i = 0; i < nargs; i++) {
                     args[n++] = PyStackRef_FromPyObjectNew(items[i]);
                 }
+                list_guard.clear();
                 if (
                     (code->co_flags & (CO_VARARGS | CO_VARKEYWORDS)) == 0 &&
                     code->co_kwonlyargcount == 0 &&
@@ -1024,6 +1044,8 @@ call_function_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef
             }
         }
     }
+
+    list_guard.clear();
 
     PyObject *tuple = nullptr;
     if (!PyTuple_CheckExact(callargs)) {

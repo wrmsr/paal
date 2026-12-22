@@ -59,6 +59,8 @@ from ..types import load_u8
 from ..types import load_u64
 from ..types import mir_fn
 from ..types import mir_inline
+from ..types import mutex_trylock
+from ..types import mutex_unlock
 from ..types import ptr
 from ..types import rt
 from ..types import sr
@@ -161,7 +163,6 @@ TYPE_TP_CALL_ADDR: int = LL['type_tp_call_addr']
 
 TSTATE_TID_OFF: int = ENTRY['tstate_tid_offset']
 DICT_VALUES_OFF: int = LL['dict_values_offset']
-OB_MUTEX_OFF: int = LL['ob_mutex_offset']
 
 
 TSTATE_TLBC_INDEX_OFF: int = LL['tstate_tlbc_index_offset']
@@ -1585,15 +1586,18 @@ def _is_plain_function(func: ptr) -> bool_:
 # cpy: Python/instrumentation.c:update_instrumentation_data
 @mir_fn
 def ll_code_local_monitors_active(code: ptr) -> i32:
-    cs: ptr = stack_alloc(CS_SIZE)
-    cpy.PyCriticalSection_Begin(cs, code)
+    # Non-blocking acquire on `code->ob_mutex`: synchronizes with CPython's `LOCK_CODE(code)` in
+    # `update_instrumentation_data` without detaching or risking STW GC / critical-section nesting; on contention,
+    # conservatively report active (1) so callers fall back to the runtime/interpreter path.
+    if unlikely(not mutex_trylock(code)):
+        return 1
     mon: ptr = atomic_load_ptr_acquire(code + CODE_MONITORING_OFF)
     active: i32 = 0
     if mon != NULL:
         tools: ptr = mon + MONITORING_LOCAL_TOOLS_OFF
         if (load_u64(tools, 0) | load_u64(tools, 8)) != u64(0):
             active = 1
-    cpy.PyCriticalSection_End(cs)
+    mutex_unlock(code)
     return active
 
 
@@ -1679,86 +1683,61 @@ def ll_new_tuple_record(
 
     tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
     d = PyDict(ns)
-    d_hdr = PyObj(ns)
     ok_ns: bool_ = False
-    if (
-            d_hdr.ob_tid == tid and
-            d_hdr.ob_ref_local == u32(1) and
-            d_hdr.ob_ref_shared == 0 and
-            (d_hdr.ob_gc_bits & u8(GC_BITS_SHARED)) == u8(0) and
-            atomic_load_u8_relaxed(ns, OB_MUTEX_OFF) == u8(0) and
-            d.ma_values == NULL
-    ):
-        keys0: ptr = d.ma_keys
-        if PyDictKeys(keys0).dk_kind == u8(DICT_KEYS_UNICODE):
-            mask: u64 = (u64(1) << u64(PyDictKeys(keys0).dk_log2_size)) - u64(1)
-            perturb: u64 = u64(STR_TUPLE_NEW_HASH)
-            idx: u64 = perturb & mask
-            entries: ptr = _rt_dictkeys_entries(keys0)
-            while True:
-                ix: i64 = _rt_dictkeys_get_index(keys0, idx)
-                if ix >= 0:
-                    ep: ptr = entries + ix * DICT_UNICODE_ENTRY_SIZE
-                    ek: ptr = load_ptr(ep, DICT_UNICODE_ENTRY_KEY_OFF)
-                    if ek == STR_TUPLE_NEW_ADDR or (ek != NULL and cpy.PyUnicode_Equal(ek, STR_TUPLE_NEW_ADDR) != 0):
-                        ok_ns = load_ptr(ep, DICT_UNICODE_ENTRY_VAL_OFF) == TUPLE_NEW_ADDR
+    fast_hit: bool_ = False
+    can_qsbr: bool_ = d.ob_tid == tid or (d.ob_gc_bits & u8(GC_BITS_SHARED)) != u8(0)
+    if can_qsbr and atomic_load_ptr_relaxed(ns, DICT_VALUES_OFF) == NULL:
+        keys_s: ptr = atomic_load_ptr_acquire(ns + DICT_KEYS_OFF)
+        ver: u64 = u64(PyDictKeys(keys_s).dk_version)
+        guard: u64 = atomic_load_u64_acquire(cell)
+        entry: u64 = atomic_load_u64_relaxed(cell, 8)
+        if (
+                guard != u64(0) and
+                (guard >> u64(32)) == ver and
+                (entry >> u64(32)) == ver and
+                (guard & u64(0xFFFFFFFF)) == u64(0)
+        ):
+            ok_ns = atomic_load_ptr_acquire(keys_s + i64(entry & u64(0xFFFFFFFF))) == TUPLE_NEW_ADDR
+            fast_hit = True
+    if not fast_hit:
+        cs: ptr = stack_alloc(CS_SIZE)
+        vbuf: ptr = stack_alloc(8)
+        store_ptr(vbuf, NULL)
+        cpy.PyCriticalSection_Begin(cs, ns)
+        rc: i32 = 0
+        keys_l: ptr = d.ma_keys
+        if PyDictKeys(keys_l).dk_kind == u8(DICT_KEYS_UNICODE):
+            rc = cpy.PyDict_GetItemRef_KnownHash_LockHeld(ns, STR_TUPLE_NEW_ADDR, STR_TUPLE_NEW_HASH, vbuf)
+            ver_l: u64 = u64(PyDictKeys(keys_l).dk_version)
+            if (
+                    rc == 1 and
+                    ver_l != u64(0) and
+                    (d.ob_tid == tid or (d.ob_gc_bits & u8(GC_BITS_SHARED)) != u8(0))
+            ):
+                nents: i64 = PyDictKeys(keys_l).dk_nentries
+                ents_l: ptr = _rt_dictkeys_entries(keys_l)
+                k: i64 = 0
+                while k < nents:
+                    ep_l: ptr = ents_l + k * DICT_UNICODE_ENTRY_SIZE
+                    ek_l: ptr = load_ptr(ep_l, DICT_UNICODE_ENTRY_KEY_OFF)
+                    if ek_l == STR_TUPLE_NEW_ADDR or (
+                            ek_l != NULL and cpy.PyUnicode_Equal(ek_l, STR_TUPLE_NEW_ADDR) != 0
+                    ):
+                        voff: u64 = u64((ep_l + DICT_UNICODE_ENTRY_VAL_OFF) - keys_l)
+                        atomic_store_u64_relaxed(cell, 8, (ver_l << u64(32)) | voff)
+                        atomic_store_u64_release(cell, ver_l << u64(32))
                         break
 
-                elif ix == DKIX_EMPTY:
-                    break
+                    k += 1
 
-                perturb >>= 5
-                idx = mask & (idx * 5 + perturb + 1)
-    else:
-        fast_hit: bool_ = False
-        if (d.ob_gc_bits & u8(GC_BITS_SHARED)) != u8(0):
-            keys_s: ptr = atomic_load_ptr_acquire(ns + DICT_KEYS_OFF)
-            ver: u64 = u64(PyDictKeys(keys_s).dk_version)
-            guard: u64 = atomic_load_u64_acquire(cell)
-            entry: u64 = atomic_load_u64_relaxed(cell, 8)
-            if (
-                    guard != u64(0) and
-                    (guard >> u64(32)) == ver and
-                    (entry >> u64(32)) == ver and
-                    (guard & u64(0xFFFFFFFF)) == u64(0)
-            ):
-                ok_ns = atomic_load_ptr_acquire(keys_s + i64(entry & u64(0xFFFFFFFF))) == TUPLE_NEW_ADDR
-                fast_hit = True
-        if not fast_hit:
-            cs: ptr = stack_alloc(CS_SIZE)
-            vbuf: ptr = stack_alloc(8)
-            store_ptr(vbuf, NULL)
-            cpy.PyCriticalSection_Begin(cs, ns)
-            rc: i32 = 0
-            keys_l: ptr = d.ma_keys
-            if PyDictKeys(keys_l).dk_kind == u8(DICT_KEYS_UNICODE):
-                rc = cpy.PyDict_GetItemRef_KnownHash_LockHeld(ns, STR_TUPLE_NEW_ADDR, STR_TUPLE_NEW_HASH, vbuf)
-                ver_l: u64 = u64(PyDictKeys(keys_l).dk_version)
-                if rc == 1 and ver_l != u64(0) and (d.ob_gc_bits & u8(GC_BITS_SHARED)) != u8(0):
-                    nents: i64 = PyDictKeys(keys_l).dk_nentries
-                    ents_l: ptr = _rt_dictkeys_entries(keys_l)
-                    k: i64 = 0
-                    while k < nents:
-                        ep_l: ptr = ents_l + k * DICT_UNICODE_ENTRY_SIZE
-                        ek_l: ptr = load_ptr(ep_l, DICT_UNICODE_ENTRY_KEY_OFF)
-                        if ek_l == STR_TUPLE_NEW_ADDR or (
-                                ek_l != NULL and cpy.PyUnicode_Equal(ek_l, STR_TUPLE_NEW_ADDR) != 0
-                        ):
-                            voff: u64 = u64((ep_l + DICT_UNICODE_ENTRY_VAL_OFF) - keys_l)
-                            atomic_store_u64_relaxed(cell, 8, (ver_l << u64(32)) | voff)
-                            atomic_store_u64_release(cell, ver_l << u64(32))
-                            break
+        cpy.PyCriticalSection_End(cs)
+        if rc < 0:
+            cpy.PyErr_Clear()
 
-                        k += 1
-
-            cpy.PyCriticalSection_End(cs)
-            if rc < 0:
-                cpy.PyErr_Clear()
-
-            elif rc == 1:
-                got_v: ptr = load_ptr(vbuf)
-                ok_ns = got_v == TUPLE_NEW_ADDR
-                decref(got_v, tid)
+        elif rc == 1:
+            got_v: ptr = load_ptr(vbuf)
+            ok_ns = got_v == TUPLE_NEW_ADDR
+            decref(got_v, tid)
 
     if unlikely(not ok_ns):
         return ptr(1)

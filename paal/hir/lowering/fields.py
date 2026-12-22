@@ -331,7 +331,7 @@ def emit_read_global(lo: Lowerer, op: ReadGlobal) -> MirValue:
     b.jnz(b.cmp('cnel', kind, 3, ty=Ty.W), other, deferred)
     b.block(deferred)
     obj = b.sub(word, 3)
-    bits = b.load(b.add(obj, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub')
+    bits = b.load(b.add(obj, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub', atomic='relaxed')
     b.jnz(b.and_(bits, _OBJ.gc_bits_deferred, ty=Ty.W), still, miss)
     b.block(still)
     b.incref(obj)

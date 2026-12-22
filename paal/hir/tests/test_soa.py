@@ -1070,7 +1070,7 @@ def test_clobber_array_cache_ir_semantics_and_edge_cases() -> None:
         with pytest.raises(TypeError):
             _acache_holder_loop(h_none, 4, _cb_swap_none, 1)
 
-        # 4. Multi-threaded contention on cached loops (`st_head == 0` -> MT `ll_array_cache_load_batch` / `clear`).
+        # 4. Multi-threaded contention on cached loops (`ll_array_cache_load_batch` / `clear`).
         errs_mt: list[BaseException] = []
         barrier = threading.Barrier(4)
 

@@ -1394,7 +1394,7 @@ def test_wave6_ft_set_dict_bit_unfold_and_isinstance_pair_cache() -> None:
        unrelated types, dynamic `__bases__` mutation invalidation, and dynamic `__class__` property override.
     2. Stack-buffered single-pass `ll_set_ior_sub` (incl. `dst == b` shortcut & resize-and-resume) and
        `ll_set_binop_ior` (incl. empty-target fast path & resize-and-resume), plus inline `set_iter_step_inline`
-       and locked thread-local direct dict insert under 4 concurrent threads (`st_head == 0`).
+       and locked thread-local direct dict insert under 4 concurrent threads.
     3. `FoldConstants` unfolding `BoxInt` into `IntBitLength`/`IntBitCount`.
     """
 

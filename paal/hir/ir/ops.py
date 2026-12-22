@@ -1889,9 +1889,9 @@ class TupleSplice(Op):
 class ArrayBuf(Op):
     """
     Raw C buffer pointer (`ob_item` / `ob_start`) of a guarded `array.array` or `bytearray` `args[0]` when
-    single-threaded (or locked via `lock_slot >= 0`) and matching `typecode` (`'d'`, `'i'`, or `'ba'`), else `0`.
-    Pure within a non-clobbering loop that cannot resize the container. When `check_type` is True, also verifies
-    exact type (returning `0` on mismatch with zero deopt).
+    uncontended/thread-unique (or locked via `lock_slot >= 0`) and matching `typecode` (`'d'`, `'i'`, or `'ba'`),
+    else `0`. Pure within a non-clobbering loop that cannot resize the container. When `check_type` is True, also
+    verifies exact type (returning `0` on mismatch with zero deopt).
     """
 
     typecode: str
@@ -1982,8 +1982,8 @@ class ArrayLen(Op):
 class ArrayDoubleItem(Op):
     """
     `args[0][args[1]]` for `array.array('d')` and a machine int: returns the element as an unboxed `Rep.FLOAT` via an
-    inline single-threaded fast path (or loop-hoisted `args[2]=buf, args[3]=eff_len`, or reloadable `cache_slot`),
-    falling back to `ll_array_get_double` on multi-threaded access, non-'d' format, negative index, or out-of-bounds.
+    inline uncontended/locked fast path (or loop-hoisted `args[2]=buf, args[3]=eff_len`, or reloadable `cache_slot`),
+    falling back to `ll_array_get_double` on contention, non-'d' format, negative index, or out-of-bounds.
     Runs no Python.
     """
 
@@ -2010,8 +2010,8 @@ class ArrayDoubleItem(Op):
 class StoreArrayDouble(Op):
     """
     `args[0][args[1]] = args[2]` for `array.array('d')`, a machine int, and an unboxed `Rep.FLOAT`: writes via an
-    inline single-threaded fast path (or loop-hoisted `args[3]=buf, args[4]=eff_len`, or reloadable `cache_slot`),
-    falling back to `ll_array_set_double` on multi-threaded access, non-'d' format, negative index, or out-of-bounds.
+    inline uncontended/locked fast path (or loop-hoisted `args[3]=buf, args[4]=eff_len`, or reloadable `cache_slot`),
+    falling back to `ll_array_set_double` on contention, non-'d' format, negative index, or out-of-bounds.
     """
 
     check_type: bool = False
@@ -2035,8 +2035,8 @@ class StoreArrayDouble(Op):
 class ArrayIntItem(Op):
     """
     `args[0][args[1]]` for integer `array.array` and a machine int: returns the element as an unboxed compact
-    `Rep.INT` via an inline single-threaded fast path (or loop-hoisted `args[2]=buf, args[3]=eff_len`, or reloadable
-    `cache_slot`), falling back to `ll_array_get_int` on multi-threaded access, other formats, overflow, or OOB.
+    `Rep.INT` via an inline uncontended/locked fast path (or loop-hoisted `args[2]=buf, args[3]=eff_len`, or
+    reloadable `cache_slot`), falling back to `ll_array_get_int` on contention, other formats, overflow, or OOB.
     """
 
     fmt: str = ''
@@ -2065,8 +2065,8 @@ class ArrayIntItem(Op):
 class StoreArrayInt(Op):
     """
     `args[0][args[1]] = args[2]` for integer (or `'d'`) `array.array`, a machine int, and a machine int: writes via an
-    inline single-threaded fast path (or loop-hoisted `args[3]=buf, args[4]=eff_len`, or reloadable `cache_slot`),
-    falling back to `ll_array_set_int` on multi-threaded access, other formats, range overflow, or out-of-bounds.
+    inline uncontended/locked fast path (or loop-hoisted `args[3]=buf, args[4]=eff_len`, or reloadable `cache_slot`),
+    falling back to `ll_array_set_int` on contention, other formats, range overflow, or out-of-bounds.
     `val_fits` bitmask (set by `AnalyzeIntRanges`): 1 = fits u8, 2 = fits u32, 4 = fits i32.
     """
 
@@ -2127,7 +2127,8 @@ class ArrayPopInt(Op):
 class ContainsListInt(Op):
     """
     `args[0] in args[1]` (`negate`: `not in`) where `args[0]` is a machine int and `args[1]` is an exact `list`.
-    Runs lock-free when single-threaded; leaves through `state` on non-compact ints, floats, or custom `__eq__`.
+    Runs lock-free when thread-unique and under `mutex_trylock` otherwise; leaves through `state` on non-compact ints,
+    floats, or custom `__eq__`.
     """
 
     negate: bool = False

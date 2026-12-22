@@ -300,7 +300,7 @@ def _contains_set(
         home_s = e.meet_w
         probe_s, done_s = e.cont(), e.cont()
         b.store(MirConst(1 if op.negate else 0), home_s, ty=Ty.W)
-        used_s = b.load(b.add(haystack, OBJ.set_used_offset), ty=Ty.L)
+        used_s = b.load(b.add(haystack, OBJ.set_used_offset), ty=Ty.L, atomic='relaxed')
         b.jnz(b.cmp('cnel', used_s, 0, ty=Ty.W), probe_s, done_s)
         b.block(probe_s)
         rc_p = call_keyed_helper(e, 'll_set_probe_pure', haystack, needle_v, needle, op.key_type, ty=Ty.W, kh=kh_s)

@@ -888,7 +888,7 @@ def for_iter_virtual_set(
 ) -> None:
     """
     Zero-allocation FOR_ITER for an escape-analyzed `VirtualSetIter` on exact `set` (`frozen=False`) or `frozenset`
-    (`frozen=True`): walks `PySetObject.table` directly (lock-free for `frozenset` or thread-unique/ST `set`,
+    (`frozen=True`): walks `PySetObject.table` directly (lock-free for `frozenset` or thread-unique `set`,
     free-threaded `ll_set_iter_step` fallback with `mutex_trylock` for shared `set`), matching CPython's
     `setiter_iternext` semantics identically and leaving to the interpreter only on size mutation or contention.
     """
@@ -978,13 +978,19 @@ def for_iter_virtual_set(
 
 
 def _unique(e: Emitter, it: MirValue, miss: str) -> None:
-    """The iterator is this thread's alone - owned by it, one local reference, no shared ones - or `miss`."""
+    """The iterator is this thread's alone - unlocked, owned by it, one local ref, no shared ones - or `miss`."""
 
     b = e.b
     for flag in (
-            lambda: b.cmp('ceql', b.load(b.add(it, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W),
-            lambda: b.cmp('ceql', b.load_u32(b.add(it, _OBJ.ob_ref_local_offset)), 1, ty=Ty.W),
-            lambda: b.cmp('ceql', b.load(b.add(it, _OBJ.ob_ref_shared_offset), ty=Ty.L), 0, ty=Ty.W),
+            lambda: b.cmp(
+                'ceqw',
+                b.load(b.add(it, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub', atomic='relaxed'),
+                0,
+                ty=Ty.W,
+            ),
+            lambda: b.cmp('ceql', b.load(b.add(it, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed'), b.tid, ty=Ty.W),
+            lambda: b.cmp('ceql', b.load_u32(b.add(it, _OBJ.ob_ref_local_offset), atomic='relaxed'), 1, ty=Ty.W),
+            lambda: b.cmp('ceql', b.load(b.add(it, _OBJ.ob_ref_shared_offset), ty=Ty.L, atomic='relaxed'), 0, ty=Ty.W),
     ):
         ok = e.cont()
         b.jnz(flag(), ok, miss)
@@ -1125,12 +1131,9 @@ def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
         mon = b.load(b.copy(id(e.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
         b.jnz(b.cmp('ceql', mon, 0, ty=Ty.W), mon_ok, mon_chk)
         b.block(mon_chk, cold=True)
-        tools = b.add(mon, _OBJ.monitoring_local_tools_offset)
-        b.jnz(
-            b.cmp('ceql', b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 8), ty=Ty.L)), 0, ty=Ty.W),
-            mon_ok,
-            leave_lbl,
-        )
+        mon_active = check.not_none(b.call(
+            e.helper('ll_code_local_monitors_active'), [(Ty.L, b.copy(id(e.code)))], ty=Ty.W))
+        b.jnz(b.cmp('ceqw', mon_active, 0, ty=Ty.W), mon_ok, leave_lbl)
         b.block(mon_ok, cold=True)
         e.emit_deps_cold_check(leave_lbl)
         b.jmp(cont)

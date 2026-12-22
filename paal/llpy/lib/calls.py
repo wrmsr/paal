@@ -235,7 +235,7 @@ def _frame_code(frame: ptr) -> ptr:
 @mir_inline
 def _frame_bytecode(frame: ptr, code: ptr) -> ptr:
     tidx: i32 = PyFrame(frame).tlbc_index
-    if likely(tidx == 0):
+    if tidx == 0:
         return code + CODE_CODE_ADAPTIVE_OFF
     arr: ptr = atomic_load_ptr_acquire(code + CODE_TLBC_OFF)
     return load_ptr(arr + CODEARRAY_ENTRIES_OFF, i64(tidx) * 8)
@@ -286,7 +286,7 @@ def _ll_frame_push(
     f.stackpointer = locals_base + i64(nlocalsplus) * 8
     f.frame_obj = NULL
     ts_tlbc: i32 = load_i32(tstate, TSTATE_TLBC_INDEX_OFF)
-    if likely(ts_tlbc == 0):
+    if ts_tlbc == 0:
         f.instr_ptr = code + CODE_CODE_ADAPTIVE_OFF
         f.tlbc_index = 0
     else:

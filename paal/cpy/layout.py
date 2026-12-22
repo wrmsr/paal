@@ -193,7 +193,7 @@ def object_layout() -> ObjectLayout:
 class ArrayLayout:
     """
     Runtime-probed memory layout of CPython's `array.array` object (`arrayobject`) and `struct arraydescr`, for
-    direct single-threaded element access without per-element `PyObject_GetBuffer`/`PyBuffer_Release`. `valid` is
+    direct locked/uncontended element access without per-element `PyObject_GetBuffer`/`PyBuffer_Release`. `valid` is
     False if any invariant does not verify on this interpreter build (callers fall back to the buffer protocol).
     """
 
@@ -385,7 +385,7 @@ def array_layout() -> ArrayLayout:
 class ByteArrayLayout:
     """
     Runtime-probed memory layout of CPython's `bytearray` object (`PyByteArrayObject`), for fast in-place
-    single-threaded / lock-held appends when capacity permits (`ob_exports == 0` and room before `ob_alloc`).
+    uncontended / lock-held appends when capacity permits (`ob_exports == 0` and room before `ob_alloc`).
     """
 
     valid: bool

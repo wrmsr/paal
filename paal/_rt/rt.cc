@@ -4,7 +4,7 @@
 // The runtime implementation is organized across sibling translation units in `paal/_rt/` (all compiled into this
 // single extension with hidden internal visibility, inside `namespace rt`):
 //   - registry.hh:       footer-macro auto-registration for module methods (RT_METHOD) and native helpers (RT_HELPER)
-//   - codestate.{hh,cc}: co_extra per-code state, runtime lock, fast-entry list, compile/tier-up queues, ST fast head
+//   - codestate.{hh,cc}: co_extra per-code state, runtime lock, fast-entry list, compile/tier-up queues
 //   - eval.{hh,cc}:      eval-frame hook, hookless vectorcall & PY_START, monitoring checks, deopt handoff
 //   - calls.{hh,cc}:     direct native call dispatch, __call__ probe, fused map ctor, direct gen creation/resume
 //   - hir_frames.cc:     HIR spliced-callee lazy frame push/leave/finish, frameless deopt stack, gen/send endings

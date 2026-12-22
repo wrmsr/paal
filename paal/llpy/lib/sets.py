@@ -1732,7 +1732,7 @@ def set_iter_step_inline(
 ) -> i32:
     """
     Inline free-threaded step for `VirtualSetIter` on mutable `set` (`1`=hit, `0`=exhausted, `-1`=deopt).
-    Lock-free when uniquely owned/ST; inline `mutex_trylock`/`mutex_unlock` otherwise (zero stub-call overhead).
+    Lock-free when uniquely owned; inline `mutex_trylock`/`mutex_unlock` otherwise (zero stub-call overhead).
     """
 
     so = PySet(set_obj)

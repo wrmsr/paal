@@ -579,15 +579,15 @@ class _DirectEntryBuilder:
         b, lay, obj = self.b, self.lay, self.obj
         code = b.load(b.add(state, lay.code_state_code_offset))
 
-        # Nothing watches this code's own events (sys.monitoring.set_local_events). A code that has ever started under
-        # monitoring has the table - every one has, in a session with no hook, whose interpreted frames paal counts
-        # by its own tool's events - so the table is read where there is one: eleven bytes of tools by event, as two
-        # words (paal_rt_local_monitors_active).
+        # Nothing watches this code's own events (`sys.monitoring.set_local_events`). When `_co_monitoring` is
+        # allocated, synchronize via `ll_code_local_monitors_active(code)` (`mutex_trylock` on `code->ob_mutex`) so
+        # we never race with CPython's `update_instrumentation_data` (`LOCK_CODE(code)`).
         monitoring = b.load(b.add(code, obj.code_monitoring_offset), op='ldarl')
         b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'no_table', 'has_table')
-        b.block('has_table')
-        tools = b.add(monitoring, obj.monitoring_local_tools_offset)
-        self._must(b.cmp('ceql', b.or_(b.load(tools), b.load(b.add(tools, 8))), 0, ty=Ty.W))
+        b.block('has_table', cold=True)
+        mon_active = check.not_none(b.call(
+            b.copy(self.helpers['ll_code_local_monitors_active']), [(Ty.L, code)], ty=Ty.W))
+        self._must(b.cmp('ceqw', mon_active, 0, ty=Ty.W))
         b.jmp('no_table')
         b.block('no_table')
         # Global monitoring clean and no pending eval-breaker events in one compare against `paal_rt_clean_ivers`.
@@ -597,16 +597,15 @@ class _DirectEntryBuilder:
             b.load(lay.clean_ivers_addr, atomic='relaxed'),
             ty=Ty.W))
 
-        # This thread's copy of the bytecode. The main thread's is the code's own; another thread's is in the code's
-        # table, if it has been made (the runtime's call makes it). The table is read as the interpreter reads it but
-        # for the acquire: what is read through the pointer is at least as new as the pointer, on both machines.
+        # This thread's copy of the bytecode. Index 0 uses the code's inline `co_code_adaptive`; worker threads read
+        # their entry from `co_tlbc` with an acquire load matching `_PyCode_GetTLBCArray`.
         index = b.load(b.add(self.tstate, lay.tstate_tlbc_index_offset), ty=Ty.L, op='loadsw')
         b.jnz(index, 'other_thread', 'main_thread')
         b.block('main_thread')
         b.store(b.add(code, lay.code_bytecode_offset), self.bytecode_home)
         b.jmp('have_bytecode')
-        b.block('other_thread', cold=True)
-        table = b.load(b.add(code, lay.code_tlbc_offset))
+        b.block('other_thread')
+        table = b.load(b.add(code, lay.code_tlbc_offset), op='ldarl')
         self._must(b.cmp('csltl', index, b.load(b.add(table, lay.tlbc_size_offset)), ty=Ty.W))
         copy = b.load(b.add(b.add(table, lay.tlbc_entries_offset), b.mul(index, 8)))
         self._must(b.cmp('cnel', copy, 0, ty=Ty.W))
@@ -1111,6 +1110,7 @@ class _ResumeChecks(ta.NamedTuple):
 
 def _gen_resume_checks(
         stub: _Stub,
+        helpers: ta.Mapping[str, int],
         tstate: ta.Any,
         gen: ta.Any,
         here: ta.Any,
@@ -1130,9 +1130,10 @@ def _gen_resume_checks(
     stub.must(b.cmp('cnel', body, 0, ty=Ty.W))
     monitoring = b.load(b.add(code, obj.code_monitoring_offset), op='ldarl')
     b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'no_table', 'has_table')
-    b.block('has_table')
-    tools = b.add(monitoring, obj.monitoring_local_tools_offset)
-    stub.must(b.cmp('ceql', b.or_(b.load(tools), b.load(b.add(tools, 8))), 0, ty=Ty.W))
+    b.block('has_table', cold=True)
+    mon_active = check.not_none(b.call(
+        b.copy(helpers['ll_code_local_monitors_active']), [(Ty.L, code)], ty=Ty.W))
+    stub.must(b.cmp('ceqw', mon_active, 0, ty=Ty.W))
     b.jmp('no_table')
     b.block('no_table')
     # Global monitoring clean AND zero pending eval-breaker events in a single compare against `paal_rt_clean_ivers`.
@@ -1153,9 +1154,9 @@ def _gen_resume_checks(
     b.block('main_thread')
     b.store(b.add(code, lay.code_bytecode_offset), bytecode_home)
     b.jmp('have_bytecode')
-    b.block('other_thread', cold=True)
+    b.block('other_thread')
     # (the frame is on this thread's copy: the copy is there)
-    table = b.load(b.add(code, lay.code_tlbc_offset))
+    table = b.load(b.add(code, lay.code_tlbc_offset), op='ldarl')
     b.store(b.load(b.add(b.add(table, lay.tlbc_entries_offset), b.mul(index, 8))), bytecode_home)
     b.jmp('have_bytecode')
     b.block('have_bytecode')
@@ -1311,7 +1312,8 @@ def _for_iter_stub_mir(helpers: ta.Mapping[str, int]) -> ta.Any:
         b.ret(0)
         b.block('not_yf')
 
-    frame, state, body, depth_at, depth, index, bytecode = _gen_resume_checks(stub, tstate, gen, here, bytecode_home)
+    frame, state, body, depth_at, depth, index, bytecode = _gen_resume_checks(
+        stub, helpers, tstate, gen, here, bytecode_home)
     _claim_gen_executing(stub, state_at, fstate)
 
     # gen_send_ex2: None pushed onto the generator's stack
@@ -1408,7 +1410,7 @@ def _send_stub_mir(helpers: ta.Mapping[str, int]) -> ta.Any:
         depth,
         index,
         bytecode,
-    ) = _gen_resume_checks(stub, tstate, gen, here, bytecode_home)
+    ) = _gen_resume_checks(stub, helpers, tstate, gen, here, bytecode_home)
     _claim_gen_executing(stub, state_at, fstate)
 
     # gen_send_ex2: push `v` onto the generator's stack (None is immortal -> zero refcount work)

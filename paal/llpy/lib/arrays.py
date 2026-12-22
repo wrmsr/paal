@@ -10,6 +10,7 @@ from ..layouts import PyBuffer
 from ..layouts import PyObj
 from ..types import NULL
 from ..types import atomic_load_ptr_acquire
+from ..types import atomic_load_u8_relaxed
 from ..types import atomic_load_u32_relaxed
 from ..types import atomic_load_u64_relaxed
 from ..types import atomic_store_i64_relaxed
@@ -577,6 +578,7 @@ def ll_lock_array_slot(
     """
 
     if (
+            atomic_load_u8_relaxed(arr, OB_MUTEX_OFF) == u8(0) and
             atomic_load_u64_relaxed(arr, OB_TID_OFF) == tid and
             atomic_load_u32_relaxed(arr, OB_REF_LOCAL_OFF) == u32(1) and
             atomic_load_u64_relaxed(arr, OB_REF_SHARED_OFF) == u64(0)
@@ -617,6 +619,7 @@ def ll_acquire_array_inline(
     """
 
     if (
+            atomic_load_u8_relaxed(arr, OB_MUTEX_OFF) == u8(0) and
             atomic_load_u64_relaxed(arr, OB_TID_OFF) == tid and
             atomic_load_u32_relaxed(arr, OB_REF_LOCAL_OFF) == u32(1) and
             atomic_load_u64_relaxed(arr, OB_REF_SHARED_OFF) == u64(0)

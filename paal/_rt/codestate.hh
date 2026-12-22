@@ -1,7 +1,7 @@
 #pragma once
 
-// Per-code runtime state (co_extra), runtime lock, active session list, fast-entry registry, single-threaded
-// fast-path head, and compile/tier-up request queues.
+// Per-code runtime state (co_extra), runtime lock, active session list, fast-entry registry, and compile/tier-up
+// request queues.
 
 #include <stdint.h>
 
