@@ -290,9 +290,6 @@ py_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
         _Py_atomic_store_uintptr_release(&clean_ivers, UINTPTR_MAX);
         _Py_atomic_store_uintptr_release(&monitored_ivers, UINTPTR_MAX);
         _Py_atomic_store_ptr_release(&hot_state, nullptr);
-        _Py_atomic_store_ssize_relaxed(&st_worker_count, 0);
-        _Py_atomic_store_uintptr_release(&st_expected_head, 0);
-        _Py_atomic_store_uintptr_release(&st_head, 0);
     }
 
     if (!was_hookless) {
@@ -475,23 +472,30 @@ RT_METHOD(
 
 
 static PyObject *
-py_set_thread_self_accel(PyObject *module, PyObject *arg)
+py_set_thread_self_accel(PyObject *module, PyObject *args, PyObject *kwargs)
 {
     if (get_state(module) == nullptr) {
         return nullptr;
     }
-    int enabled = PyObject_IsTrue(arg);
-    if (enabled < 0) {
+    static char *kwlist[] = {
+        const_cast<char *>("enabled"),
+        const_cast<char *>("enqueue"),
+        nullptr,
+    };
+    int enabled = 0;
+    int enqueue = 1;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "p|$p:set_thread_self_accel", kwlist, &enabled, &enqueue)) {
         return nullptr;
     }
     tls_self = enabled != 0;
+    tls_self_no_enqueue = (enabled != 0) && (enqueue == 0);
     Py_RETURN_NONE;
 }
 RT_METHOD(
     set_thread_self_accel,
     py_set_thread_self_accel,
-    METH_O,
-    PyDoc_STR("Enable or disable live self-acceleration mode for this thread.")
+    METH_VARARGS | METH_KEYWORDS,
+    PyDoc_STR("Enable or disable live self-acceleration mode for this thread (enqueue=False suppresses new self-enqueues).")
 );
 
 
@@ -1098,31 +1102,37 @@ RT_METHOD(
 );
 
 
-// The number of code objects waiting in the compile queues (user + self) (observability: waiting for JIT to go idle).
+// The number of code objects waiting in the compile queues (user + self, or user only when user_only=True).
 static PyObject *
-py_get_compile_queue_length(PyObject *module, PyObject *Py_UNUSED(args))
+py_get_compile_queue_length(PyObject *module, PyObject *args, PyObject *kwargs)
 {
     RtState *state = get_state(module);
     if (state == nullptr) {
         return nullptr;
     }
+    static char *kwlist[] = {
+        const_cast<char *>("user_only"),
+        nullptr,
+    };
+    int user_only = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|$p:get_compile_queue_length", kwlist, &user_only)) {
+        return nullptr;
+    }
     Py_ssize_t n = 0;
     {
         RuntimeLockGuard guard;
-        n = (
-            state->compile_queue.len +
-            state->tier_up_queue.len +
-            state->self_compile_queue.len +
-            state->self_tier_up_queue.len
-        );
+        n = state->compile_queue.len + state->tier_up_queue.len;
+        if (!user_only) {
+            n += state->self_compile_queue.len + state->self_tier_up_queue.len;
+        }
     }
     return PyLong_FromSsize_t(n);
 }
 RT_METHOD(
     get_compile_queue_length,
     py_get_compile_queue_length,
-    METH_NOARGS,
-    PyDoc_STR("The number of code objects waiting in the compile queue.")
+    METH_VARARGS | METH_KEYWORDS,
+    PyDoc_STR("The number of code objects waiting in the compile queue (optionally user_only=True).")
 );
 
 
@@ -1341,16 +1351,17 @@ py_take_compile_request_for_worker(PyObject *module, PyObject *Py_UNUSED(args))
         return nullptr;
     }
 
-    PyRef result = PyRef::steal(PyTuple_New(5));
+    PyRef result = PyRef::steal(PyTuple_New(6));
     if (!result) {
         return nullptr;
     }
 
     bool was_tier_up = false;
+    bool was_self = false;
     CompileRequest request;
     {
         RuntimeLockGuard guard;
-        request = take_compile_request_locked(state, true, &was_tier_up);
+        request = take_compile_request_locked(state, true, &was_tier_up, &was_self);
     }
 
     if (request.code == nullptr) {
@@ -1365,14 +1376,15 @@ py_take_compile_request_for_worker(PyObject *module, PyObject *Py_UNUSED(args))
         Py_CLEAR(builtins_addr);
         origin_clear(&request.origin);
     }
-    PyObject *items[5] = {
+    PyObject *items[6] = {
         reinterpret_cast<PyObject *>(request.code),
         request.origin.function_ref,
         globals_addr != nullptr ? globals_addr : PyLong_FromLong(0),
         builtins_addr != nullptr ? builtins_addr : PyLong_FromLong(0),
         Py_NewRef(was_tier_up ? Py_True : Py_False),
+        Py_NewRef(was_self ? Py_True : Py_False),
     };
-    for (Py_ssize_t i = 0; i < 5; i++) {
+    for (Py_ssize_t i = 0; i < 6; i++) {
         PyTuple_SET_ITEM(result.get(), i, items[i] != nullptr ? items[i] : Py_NewRef(Py_None));
     }
     return result.release();

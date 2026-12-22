@@ -420,10 +420,10 @@ def _emit_loop_array_unlocks(
 def attach_array_locks(graph: Graph) -> bool:
     """
     Assign loop-scoped inline `ob_mutex` lock slots to hoisted `ArrayBuf` ops in strictly non-clobbering loops
-    (and insert paired `ArrayUnlock` ops on every normal loop exit and in-body `Return`). On single-threaded runs
-    (`paal_st_head == interp->threads.head`), `ArrayBuf` takes the zero-lock path and leaves `lock_slot == 0`; when
-    multi-threaded (or while `paal-jit` workers are active), `ArrayBuf` acquires `arr->ob_mutex` once in the loop
-    preheader via non-blocking `casb` instead of falling back to out-of-line helpers per item.
+    (and insert paired `ArrayUnlock` ops on every normal loop exit and in-body `Return`). When `arr` is thread-unique
+    (`ob_tid == tid`, `ob_ref_local == 1`, `ob_ref_shared == 0`), `ArrayBuf` takes the zero-lock path and leaves
+    `lock_slot == 0`; otherwise `ArrayBuf` acquires `arr->ob_mutex` once in the loop preheader via non-blocking `casb`
+    instead of falling back to out-of-line helpers per item.
     """
 
     if graph.observed or not (ARR.valid or BA.valid):

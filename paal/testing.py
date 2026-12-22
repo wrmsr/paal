@@ -61,11 +61,12 @@ def wait_compiled(fn: ta.Any, *, timeout: float | None = None) -> str:
     return state['state']
 
 
-def wait_jit_idle(*, timeout: float | None = None) -> bool:
+def wait_jit_idle(*, timeout: float | None = None, user_only: bool = False) -> bool:
     """
     Wait until the JIT thread has nothing queued and nothing in progress (seen twice in a row, so a request queued by
-    the poll loop's own first run is caught). For measurements: a compile running concurrently allocates heavily, and
-    under free threading the GC it drives stops every thread - timing taken meanwhile is skewed. True if idle in time.
+    the poll loop's own first run is caught). When `user_only=True`, ignore queued or in-flight `self_accel` compiler
+    compiles (and self vectorcall swaps). For measurements: a compile running concurrently allocates heavily, and under
+    free threading the GC it drives stops every thread - timing taken meanwhile is skewed. True if idle in time.
     """
 
     from .runtime import flush_runtime_swaps  # deferred: the runtime module imports the compiler stack
@@ -74,8 +75,9 @@ def wait_jit_idle(*, timeout: float | None = None) -> bool:
     deadline = time.monotonic() + _default_timeout(timeout)
     calm = 0
     while time.monotonic() < deadline:
-        flush_runtime_swaps()
-        calm = calm + 1 if is_runtime_idle() else 0
+        if not user_only or _rt.pending_swaps(user_only=True):
+            flush_runtime_swaps()
+        calm = calm + 1 if is_runtime_idle(user_only=user_only) else 0
         if calm >= 2:
             return True
         time.sleep(0.02)

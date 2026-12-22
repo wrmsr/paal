@@ -362,7 +362,7 @@ def _contains(e: Emitter, op: Contains) -> MirValue | None:
     if op.kind is list:
         rc = check.not_none(b.call(
             e.helper('ll_contains_list_pure'),
-            [(Ty.L, haystack), (Ty.L, needle), (Ty.L, e.tstate)],
+            [(Ty.L, haystack), (Ty.L, needle), (Ty.L, e.tid)],
             ty=Ty.W,
         ))
         e.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
@@ -384,7 +384,7 @@ def _contains_list_int(e: Emitter, op: ContainsListInt) -> MirValue | None:
     b = e.b
     rc = check.not_none(b.call(
         e.helper('ll_contains_list_int'),
-        [(Ty.L, e.obj(op.args[1])), (Ty.L, e.val(op.args[0])), (Ty.L, e.tstate)],
+        [(Ty.L, e.obj(op.args[1])), (Ty.L, e.val(op.args[0])), (Ty.L, e.tid)],
         ty=Ty.W,
     ))
     e.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))

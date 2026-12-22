@@ -17,8 +17,6 @@ from ..types import atomic_load_i8_relaxed
 from ..types import atomic_load_i16_relaxed
 from ..types import atomic_load_i32_relaxed
 from ..types import atomic_load_i64_relaxed
-from ..types import atomic_load_ptr_acquire
-from ..types import atomic_load_ptr_relaxed
 from ..types import atomic_load_u8_relaxed
 from ..types import atomic_store_i8_relaxed
 from ..types import atomic_store_i16_relaxed
@@ -33,7 +31,6 @@ from ..types import i32
 from ..types import i64
 from ..types import likely
 from ..types import load_i64
-from ..types import load_ptr
 from ..types import load_u64
 from ..types import mir_fn
 from ..types import mir_inline
@@ -140,10 +137,6 @@ SETENTRY_HASH_OFF: int = LL['setentry_hash_offset']
 
 U64_MAX: int = (1 << 64) - 1
 
-TSTATE_INTERP_OFF: int = LL['tstate_interp_offset']
-INTERP_THREADS_HEAD_OFF: int = LL['interp_threads_head_offset']
-INTERP_THREADS_HEAD_ADDR: int = LL['interp_threads_head_addr']
-ST_HEAD_ADDR: int = LL['st_head_addr']
 DICTVALUES_SIZE_OFF: int = LL['dictvalues_size_offset']
 
 
@@ -189,28 +182,12 @@ def dictkeys_entries(keys: ptr) -> ptr:
     return (keys + DICTKEYS_INDICES_OFF) + i64(u64(1) << u64(PyDictKeys(keys).dk_log2_index_bytes))
 
 
-# cpy: none (PAAL ST gate; reads PyInterpreterState.threads)
-@mir_inline
-def _st_fast_global() -> bool_:
-    st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
-    return st != NULL and atomic_load_ptr_relaxed(INTERP_THREADS_HEAD_ADDR) == st
-
-
-# cpy: none (PAAL ST gate; reads PyThreadState.interp)
-@mir_inline
-def _st_fast_ts(tstate: ptr) -> bool_:
-    st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
-    return st != NULL and atomic_load_ptr_relaxed(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == st
-
-
 # cpy: Include/internal/pycore_object.h:_PyObject_IsUniquelyReferenced
 # cpy: Include/cpython/pylock.h:_PyMutex_IsLocked
 @mir_inline
 def is_unique_unlocked(obj: ptr, tid: u64) -> bool_:
     if unlikely(atomic_load_u8_relaxed(obj, OB_MUTEX_OFF) != u8(0)):
         return False
-    if _st_fast_global():
-        return True
     o = PyObj(obj)
     return o.ob_ref_local == u32(1) and o.ob_tid == tid and o.ob_ref_shared == 0
 
@@ -219,8 +196,6 @@ def is_unique_unlocked(obj: ptr, tid: u64) -> bool_:
 # cpy: Include/internal/pycore_gc.h:_PyObject_GC_IS_SHARED
 @mir_inline
 def is_thread_local_obj(obj: ptr, tid: u64) -> bool_:
-    if _st_fast_global():
-        return True
     o = PyObj(obj)
     return (
         o.ob_ref_local == u32(1) and
@@ -236,8 +211,6 @@ def is_dict_unshared_locked(dict_obj: ptr, tid: u64) -> bool_:
     # Caller already holds `dict_obj`'s mutex: no non-owning thread can acquire the lock or set `GC_BITS_SHARED`
     # (`ensure_shared_on_read`) concurrently, so `ob_tid == tid && !SHARED && ob_ref_shared == 0` guarantees zero
     # concurrent lock-free readers even when `ob_ref_local > 1`.
-    if _st_fast_global():
-        return True
     o = PyObj(dict_obj)
     return o.ob_tid == tid and (o.ob_gc_bits & GC_BITS_SHARED) == 0 and o.ob_ref_shared == 0
 

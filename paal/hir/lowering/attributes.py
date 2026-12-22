@@ -256,7 +256,6 @@ def _store_field_keep(
                 (val_sr, _LL_MTYPES['sr']),
                 (MirConst(op.version), _LL_MTYPES['u32']),
                 (MirConst(op.offset), _LL_MTYPES['i64']),
-                (e.tstate, _LL_MTYPES['ptr']),
                 (e.tid, _LL_MTYPES['u64']),
             ],
             arch=e.arch,

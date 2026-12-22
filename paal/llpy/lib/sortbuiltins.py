@@ -10,7 +10,6 @@ from ..layouts import PyLong
 from ..layouts import PyObj
 from ..layouts import PyTuple
 from ..types import NULL
-from ..types import atomic_load_u8_relaxed
 from ..types import atomic_store_ptr_release
 from ..types import bool_
 from ..types import cpy
@@ -26,7 +25,6 @@ from ..types import mir_inline
 from ..types import ptr
 from ..types import stack_alloc
 from ..types import store_ptr
-from ..types import u8
 from ..types import u64
 from ..types import unlikely
 from .builtins import ERR_LIST_MODIFIED_ADDR
@@ -36,7 +34,6 @@ from .builtins import KW_REV_ADDR
 from .builtins import LIST_SORT_ADDR
 from .builtins import _fast_is_true
 from .builtins import _ll_call1_fast
-from .builtins import _st_fast_ts
 from .builtins import ll_builtin_list
 
 
@@ -344,12 +341,6 @@ def ll_builtin_list_sort(tstate: ptr, lst: ptr, key: ptr, reverse: ptr) -> i32:
     if unlikely(PyObj(lst).ob_type != LIST_TYPE_ADDR):
         return _ll_list_sort_delegate(lst, key, reverse)
     l_obj = PyList(lst)
-    if unlikely(
-            l_obj.ob_tid != tid or
-            atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) != u8(0) or
-            not _st_fast_ts(tstate),
-    ):
-        return _ll_list_sort_delegate(lst, key, reverse)
 
     # Hold a critical section on `lst` (suspends across Python key/comparison callbacks, matching CPython).
     cs: ptr = stack_alloc(CS_SIZE)

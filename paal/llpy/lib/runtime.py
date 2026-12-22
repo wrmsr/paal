@@ -160,17 +160,8 @@ INTERP_COMMON_CONSTS_OFF: int = LL['interp_common_consts_offset']
 TYPE_TP_CALL_ADDR: int = LL['type_tp_call_addr']
 
 TSTATE_TID_OFF: int = ENTRY['tstate_tid_offset']
-TSTATE_INTERP_OFF: int = LL['tstate_interp_offset']
-INTERP_THREADS_HEAD_OFF: int = LL['interp_threads_head_offset']
-ST_HEAD_ADDR: int = LL['st_head_addr']
+DICT_VALUES_OFF: int = LL['dict_values_offset']
 OB_MUTEX_OFF: int = LL['ob_mutex_offset']
-
-
-# cpy: none (PAAL single-threaded fast-path gate; reads PyInterpreterState.threads)
-@mir_inline
-def _st_fast_ts(tstate: ptr) -> bool_:
-    st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
-    return st != NULL and atomic_load_ptr_relaxed(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == st
 
 
 TSTATE_TLBC_INDEX_OFF: int = LL['tstate_tlbc_index_offset']
@@ -783,13 +774,9 @@ def ll_load_global(tstate: ptr, frame: ptr, oparg: u32) -> u64:
     tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
     if (
             (PyObj(globs).ob_type == DICT_TYPE_ADDR or PyObj(globs).ob_type == FROZENDICT_TYPE_ADDR) and
-            PyDict(globs).ob_tid == tid and
-            (PyDict(globs).ob_gc_bits & u8(GC_BITS_SHARED)) == u8(0) and
-            atomic_load_u8_relaxed(globs, OB_MUTEX_OFF) == u8(0) and
-            _st_fast_ts(tstate)
+            (PyDict(globs).ob_tid == tid or (PyDict(globs).ob_gc_bits & u8(GC_BITS_SHARED)) != u8(0))
     ):
-        gd = PyDict(globs)
-        if gd.ma_values == NULL:
+        if atomic_load_ptr_relaxed(globs, DICT_VALUES_OFF) == NULL:
             keys: ptr = atomic_load_ptr_acquire(globs + DICT_KEYS_OFF)
             k = PyDictKeys(keys)
             if k.dk_kind == u8(DICT_KEYS_UNICODE):
@@ -806,11 +793,15 @@ def ll_load_global(tstate: ptr, frame: ptr, oparg: u32) -> u64:
 
                         if ix >= 0:
                             ent: ptr = entries + ix * DICT_UNICODE_ENTRY_SIZE
-                            if load_ptr(ent, DICT_UNICODE_ENTRY_KEY_OFF) == name:
-                                val: ptr = atomic_load_ptr_acquire(ent + DICT_UNICODE_ENTRY_VAL_OFF)
-                                if val != NULL and PyObj(val).ob_type != LAZY_IMPORT_TYPE_ADDR:
-                                    incref(val, tid)
-                                    return u64(val)
+                            if atomic_load_ptr_acquire(ent + DICT_UNICODE_ENTRY_KEY_OFF) == name:
+                                val_slot: ptr = ent + DICT_UNICODE_ENTRY_VAL_OFF
+                                val: ptr = atomic_load_ptr_acquire(val_slot)
+                                if val != NULL:
+                                    got: ptr = sr_try_new_compare_strong(val_slot, val, tid)
+                                    if got != NULL:
+                                        if PyObj(got).ob_type != LAZY_IMPORT_TYPE_ADDR:
+                                            return u64(got)
+                                        decref(got, tid)
 
                                 break
 
@@ -1688,12 +1679,15 @@ def ll_new_tuple_record(
 
     tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
     d = PyDict(ns)
+    d_hdr = PyObj(ns)
     ok_ns: bool_ = False
     if (
-            d.ob_tid == tid and
-            (d.ob_gc_bits & u8(GC_BITS_SHARED)) == u8(0) and
+            d_hdr.ob_tid == tid and
+            d_hdr.ob_ref_local == u32(1) and
+            d_hdr.ob_ref_shared == 0 and
+            (d_hdr.ob_gc_bits & u8(GC_BITS_SHARED)) == u8(0) and
             atomic_load_u8_relaxed(ns, OB_MUTEX_OFF) == u8(0) and
-            _st_fast_ts(tstate)
+            d.ma_values == NULL
     ):
         keys0: ptr = d.ma_keys
         if PyDictKeys(keys0).dk_kind == u8(DICT_KEYS_UNICODE):

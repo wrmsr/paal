@@ -10,7 +10,6 @@ from ..layouts import PyBuffer
 from ..layouts import PyObj
 from ..types import NULL
 from ..types import atomic_load_ptr_acquire
-from ..types import atomic_load_ptr_relaxed
 from ..types import atomic_load_u32_relaxed
 from ..types import atomic_load_u64_relaxed
 from ..types import atomic_store_i64_relaxed
@@ -55,9 +54,6 @@ from ..types import u16
 from ..types import u32
 from ..types import u64
 from ..types import unlikely
-from .mappingcommon import INTERP_THREADS_HEAD_OFF
-from .mappingcommon import ST_HEAD_ADDR
-from .mappingcommon import TSTATE_INTERP_OFF
 
 
 ##
@@ -693,19 +689,18 @@ def ll_array_cache_load_batch(
         total_slots: i64,
         specs_buf: ptr,
         n_specs: i64,
-        tstate: ptr,
         tid: u64,
 ) -> None:
     """
     Populate `n_specs` reloadable `ArrayCache` entries in `cache_buf` from `specs_buf` (`[owner, owner_cls, packed]`
     per 24-byte entry where `packed = slot | (tc << 8) | (field_off << 16)`). Never raises or deopts; sets
-    `(buf=NULL, eff_len=0)` on any mismatch or MT contention so consumers take their cold fallback cleanly.
+    `(buf=NULL, eff_len=0)` on any mismatch or contention so consumers take their cold fallback cleanly.
     """
 
     if ARR_VALID == 0 or n_specs <= 0:
         return
 
-    # Defensive: if any target slot still holds a locked/owned MT ref, clear the target slot span first.
+    # Defensive: if any target slot still holds a locked/owned ref, clear the target slot span first.
     if unlikely(load_i64(cache_buf, 0) != 0):
         min_s: i64 = total_slots
         max_s: i64 = -1
@@ -724,46 +719,7 @@ def ll_array_cache_load_batch(
         if has_stale != 0 and max_s >= min_s:
             stub_call(ll_array_cache_clear, cache_buf, min_s, max_s - min_s + 1, tid)
 
-    st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
-    is_st: bool_ = (
-        st != NULL and
-        atomic_load_ptr_relaxed(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == st
-    )
-
-    if likely(is_st):
-        i: i64 = 0
-        while i < n_specs:
-            ent: ptr = specs_buf + i * 24
-            owner: ptr = load_ptr(ent, 0)
-            owner_cls: ptr = load_ptr(ent, 8)
-            packed: i64 = load_i64(ent, 16)
-            slot: i64 = packed & 0xFF
-            want_tc: u8 = u8((packed >> 8) & 0xFF)
-            field_off: i64 = packed >> 16
-            dst: ptr = cache_buf + 8 + slot * 24
-            arr: ptr = owner
-            if field_off >= 0:
-                if unlikely(owner == NULL or PyObj(owner).ob_type != owner_cls):
-                    store_ptr(dst, 0, NULL)
-                    store_i64(dst, 8, 0)
-                    i += 1
-                    continue
-                arr = load_ptr(owner, field_off)
-            if likely(arr != NULL) and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR):
-                tc: u8 = load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF)
-                if likely(tc == want_tc or (SIZEOF_LONG == 8 and want_tc == u8(CH_q) and tc == u8(CH_l))):
-                    buf: ptr = load_ptr(arr, ARR_ITEM_OFF)
-                    if likely(buf != NULL):
-                        store_ptr(dst, 0, buf)
-                        store_i64(dst, 8, load_i64(arr, ARR_SIZE_OFF))
-                        i += 1
-                        continue
-            store_ptr(dst, 0, NULL)
-            store_i64(dst, 8, 0)
-            i += 1
-        return
-
-    # Multi-threaded path: acquire owned ref + deduplicated `ob_mutex` per target `array.array`.
+    # Free-threaded path: acquire owned ref + deduplicated `ob_mutex` per target `array.array`.
     mi: i64 = 0
     while mi < n_specs:
         ment: ptr = specs_buf + mi * 24

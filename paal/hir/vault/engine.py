@@ -1268,7 +1268,7 @@ def preload_modules(
             loaded, skipped, missing = load_chunk(pair_stores, disable_thread=False)
         else:
             # Spawn raw `_thread` workers so no `threading.Thread` bootstrap/Condition/Event Python frames run
-            # before `_worker_entry` sets `paal_rt_tls_disabled = True` (avoiding spurious compiles & st_head churn).
+            # before `_worker_entry` sets `paal_rt_tls_disabled = True` (avoiding spurious compiles).
             import _thread  # noqa: PLC0415
 
             step = (len(pair_stores) + n_workers - 1) // n_workers
@@ -1304,9 +1304,6 @@ def preload_modules(
             loaded = sum(r[0] for r in results if r is not None)
             skipped = sum(r[1] for r in results if r is not None)
             missing = sum(r[2] for r in results if r is not None)
-            # Re-snapshot `paal_st_head` after the temporary preload threads exit so preloaded
-            # functions keep single-threaded lock-free fast paths instead of seeing a stale `st_head == 0`.
-            runtime.refresh_st_head()
 
         return {
             'total_codes': len(pairs),

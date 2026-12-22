@@ -813,12 +813,16 @@ All three out-of-tree toolchains built and updated to post-Vault-fix HEAD (`1ea6
 
 ### 8.2 Non-Trivial Bugs / Design Issues for Owner Discussion
 
-1. **Self-amplifying `self_accel=True` + `VaultConfig` compile cascade:**
-   - When `self_accel=True` and `VaultConfig` are active together, compiling even a handful of user functions triggers
-     ~200–400+ cascading `self_compile` jobs (compiling HIR/QBE/ASM/Vault functions causes more compiler/Vault helpers
-     to cross `self_threshold`), so `is_idle()` can take minutes to drain even after all user queues are empty (causing
-     `test_clean` 6-round `while not is_idle():` loops to time out at 180s even at `self_threshold=30_000`). Consider
-     gating new `self_compile` enqueues when user queues are empty or capping total self-compile wave depth.
+1. **Self-amplifying `self_accel=True` + `VaultConfig` compile cascade (MITIGATED):**
+   - When `self_accel=True` and `VaultConfig` are active together, compiling even a handful of user functions triggered
+     ~200–400+ cascading `self_compile` jobs (compiling HIR/QBE/ASM/Vault functions caused more compiler/Vault helpers
+     to cross `self_threshold`), so `is_idle()` could take minutes to drain even after all user queues were empty
+     (causing `test_clean` 6-round `while not is_idle():` loops to time out at 180s even at `self_threshold=30_000`).
+   - **Mitigation:** (a) `_rt.take_compile_request_for_worker()` now tags dequeued jobs with `was_self`, and
+     `HirEngine._run_scratch_compile()` calls `_rt.set_thread_self_accel(True, enqueue=not is_self)` so self-compiles
+     still execute already-compiled compiler native code without counting/enqueuing secondary `self_compile` or
+     `self_tier_up` waves; (b) `user_only=True` added to `_rt.get_compile_queue_length()`, `_rt.pending_swaps()`,
+     `JitRuntime.is_idle()`, `is_runtime_idle()`, and `wait_jit_idle()` (backed by `JitRuntime._user_busy`).
 2. **`CodeReclaimConfig` + `self_accel=True` small-budget starvation:**
    - With a tight `CodeReclaimConfig(max_code_bytes=524_288)` combined with `self_accel=True`, hot self-compiled
      compiler functions (`paal/hir`, `paal/qbe`, `paal/asm`) consume the 512 KiB budget and continuously re-trigger
@@ -866,16 +870,21 @@ All three out-of-tree toolchains built and updated to post-Vault-fix HEAD (`1ea6
      release builds and gating `ll_code_local_monitors_active` on `tsan` (or `not hookless` for per-code lowering), or
      (c) upstreaming `FT_ATOMIC_STORE_UINT8_RELAXED` in CPython's `instrumentation.c` so PAAL can use lock-free
      `atomic='relaxed'` loads everywhere.
-7. **LIVE 3-Layer TSan Data Race — `ST_HEAD_ADDR` lock-free `interp->threads.head` read vs CPython `add_threadstate`:**
+7. **LIVE 3-Layer TSan Data Race — `ST_HEAD_ADDR` lock-free `interp->threads.head` read vs CPython `add_threadstate`
+   (RESOLVED):**
    - **Caught 3 times** across `p7_tsan_multi` (2x) and `p7_tsan_sess` (1x, `bc_gen` profile under `--threads`).
    - **Exact race:** Main thread spawns a new thread (`ThreadHandle_start` -> `_PyThreadState_New` ->
      `add_threadstate` at `Python/pystate.c:1709`, non-atomic `interp->threads.head = tstate` under
      `interpreters.mutex`) while an already-started worker thread runs PAAL JIT code reading
      `atomic_load_ptr_relaxed(&interp->threads.head)` because `st_head` is still stale non-zero from before user
      threads spawned (`arrays.py`, `seqs.py`, `loops.py`, `llpy/lib/{arrays,builtins,lists,mappingcommon,runtime}.py`).
-   - **Owner discussion needed:** Reinforces removing the remaining `ST_HEAD_ADDR` single-threaded fast paths in favor
-     of thread-unique / lock-free paths (or disabling `compute_st_head` under TSan / invalidating `st_head` via a
-     thread-start hook if `ST_HEAD_ADDR` is kept).
+   - **Resolution:** Completely removed `ST_HEAD_ADDR` / `st_head` / `interp_threads_head` / `refresh_st_head` /
+     `set_workers_busy` across `paal/_rt/`, `paal/runtime.py`, `paal/api.py`, `paal/hir/vault/engine.py`,
+     `paal/hir/lowering/`, and `paal/llpy/lib/`, replacing all remaining single-threaded fast paths with sound
+     free-threaded thread-unique, QSBR (`sr_try_new_compare_strong`), `mutex_trylock`, or `PyCriticalSection` paths.
+     Verified with `make build`, Darwin `-U__linux__` (`clang++` + `g++`), `make fgc`, 397/397 release + `--hir-refs 8`
+     + `--hookless` tests, **12/12 zero-suppression 3-Layer TSan**, and idle-host `x/hirbench.py real` (**`0.5086x`**
+     `hir`, **`0.4964x`** `hir direct`, **`0.5374x`** `hir no hook` — faster across all three columns).
 8. **Upstream CPython 3.15.3t TSan races observed under live fuzzing (not PAAL bugs):**
    - `monitoring_use_tool_id_impl` (`Python/instrumentation.c:2205/2209`) & `monitoring_free_tool_id_impl` (`:2263`) on
      global `_PyRuntime` (5x in `p7_tsan_sess` from concurrent `sys.monitoring` tool-ID calls; mitigated in fuzzer via

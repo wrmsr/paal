@@ -239,6 +239,7 @@ class _SlotDispatcher:
         if stage is not None:
             set_text_stage(stage)
         code: types.CodeType = taken[0]
+        _WORKER_TLS.compiling_self = bool(taken[5])
         try:
             req_dicts = self._rt.run_clean(lambda: _settle_and_dicts(self._rt.code_dicts, taken))
             self._rt._compile_one(code, req_dicts)  # noqa: SLF001
@@ -248,6 +249,7 @@ class _SlotDispatcher:
             except Exception:  # noqa: BLE001, S110
                 pass
         finally:
+            _WORKER_TLS.compiling_self = False
             if stage is not None:
                 set_text_stage(None)
 
@@ -302,6 +304,7 @@ class JitRuntime:
         self._thread: threading.Thread | None = None
 
         self._busy = 0  # compile threads with a compile in flight (docs/54: there may be several)
+        self._user_busy = 0  # compile threads currently serving a user (non-self_accel) compile request
         self._swaps = 0  # stop-the-worlds made to give functions the vectorcall entry (paal.hookless)
         self._swapped = 0  # ... and the functions given it
         self._compiles = 0  # every compile attempted, for observing that a workload has settled (bench)
@@ -363,14 +366,29 @@ class JitRuntime:
         return self._optimized
 
     @property
+    def compiling_self(self) -> bool:
+        """Whether the current compile thread is serving a `self_accel` compile request."""
+
+        return bool(getattr(_WORKER_TLS, 'compiling_self', False))
+
+    @property
     def is_stopping(self) -> bool:
         """True on a background compile/scratch thread once `shutdown()` has signaled it to exit."""
 
         return bool(getattr(_WORKER_TLS, 'in_worker', False) or is_scratch_thread()) and self._stop_event.is_set()
 
-    def is_idle(self) -> bool:
-        """No compile in progress and none queued - nothing is compiling concurrently with the caller."""
+    def is_idle(self, *, user_only: bool = False) -> bool:
+        """
+        No compile in progress and none queued - nothing is compiling concurrently with the caller.
+        When `user_only=True`, ignore queued or in-flight `self_accel` compiler compiles and self swaps.
+        """
 
+        if user_only:
+            return (
+                self._user_busy == 0 and
+                _rt.get_compile_queue_length(user_only=True) == 0 and
+                not (self.hookless_session.is_active() and _rt.pending_swaps(user_only=True))
+            )
         return (
             self._busy == 0 and
             _rt.get_compile_queue_length() == 0 and
@@ -400,32 +418,6 @@ class JitRuntime:
                 self._swapped += n
                 self._swaps += 1
         return n
-
-    def _live_thread_count_locked(self) -> int:
-        return (
-            len(self._threads)
-            + sum(1 for r in self._runners if r.alive)
-            + (1 if self._clean_runner is not None and self._clean_runner.alive else 0)
-        )
-
-    def _refresh_st_head_if_idle(self) -> bool:
-        with self._lock:
-            if self._threads and not self._stop_event.is_set() and self._busy == 0:
-                return _rt.refresh_st_head(self._live_thread_count_locked())
-            return True
-
-    def refresh_st_head(self, *, retries: int = 10) -> bool:
-        """
-        Re-snapshot the single-threaded fast-path head after temporary helper threads (e.g. parallel vault preload)
-        have joined. Retries briefly while CPython's `PyThreadState_DeleteCurrent()` finishes unlinking exited threads.
-        """
-
-        for i in range(max(1, retries)):
-            if self._refresh_st_head_if_idle():
-                return True
-            if i + 1 < retries:
-                time.sleep(0.001 * (i + 1))
-        return False
 
     def run_clean(self, fn: ta.Callable[[], T]) -> T:
         """
@@ -511,8 +503,6 @@ class JitRuntime:
         ready.set()
         first = slot == 0
         idle = 0
-        need_st_refresh = False
-        st_refresh_at = 0
         swapped_at = 0.0
         reclaimed_at = 0.0
         last_reclaim_compiles = 0
@@ -584,18 +574,7 @@ class JitRuntime:
                             not stop.is_set() and
                             self._busy == 0
                     ):
-                        if runner.retire():
-                            self._refresh_st_head_if_idle()
-                            need_st_refresh = True
-                            st_refresh_at = idle
-
-                    if need_st_refresh and (idle - st_refresh_at) in (2, 5, 10, 20, 40):
-                        # `thread.join()` returns once Python's `_tstate_lock` is released, which can race slightly
-                        # ahead of CPython's `PyThreadState_DeleteCurrent()` unlinking `interp->threads.head`.
-                        if self._refresh_st_head_if_idle() and idle - st_refresh_at >= 5:
-                            need_st_refresh = False
-                        elif idle - st_refresh_at >= 40:
-                            need_st_refresh = False
+                        runner.retire()
 
                     has_pending_swaps = first and self.hookless_session.is_active() and _rt.pending_swaps() > 0
                     stop.wait(
@@ -605,14 +584,16 @@ class JitRuntime:
 
                 idle = 0
 
+                code = taken[0]
+                is_tier_up = bool(taken[4])
+                is_self = bool(taken[5])
+
                 with self._lock:
-                    if self._busy == 0:
-                        _rt.set_workers_busy(True)
                     self._busy += 1
+                    if not is_self:
+                        self._user_busy += 1
                     self._compiles += 1
 
-                code = taken[0]
-                is_tier_up = taken[4]
                 try:
                     if dispatcher is not None:
                         if stage is not None and not stage.alive:
@@ -623,10 +604,14 @@ class JitRuntime:
                         finally:
                             dispatcher.taken = None
                     else:
-                        self._compile_one(
-                            code,
-                            _dicts_of(self.code_dicts, CompileRequest(taken[0], taken[1], taken[2], taken[3])),
-                        )
+                        _WORKER_TLS.compiling_self = is_self
+                        try:
+                            self._compile_one(
+                                code,
+                                _dicts_of(self.code_dicts, CompileRequest(taken[0], taken[1], taken[2], taken[3])),
+                            )
+                        finally:
+                            _WORKER_TLS.compiling_self = False
                 except Exception:  # noqa: BLE001
                     try:
                         self._record_internal_failure(code)
@@ -641,12 +626,8 @@ class JitRuntime:
                     del taken, code  # (an idle compile thread holds no code object)
                     with self._lock:
                         self._busy -= 1
-                        if self._busy == 0:
-                            _rt.set_workers_busy(False)
-                            if self._threads and not self._stop_event.is_set():
-                                if not _rt.refresh_st_head(self._live_thread_count_locked()):
-                                    need_st_refresh = True
-                                    st_refresh_at = 0
+                        if not is_self:
+                            self._user_busy -= 1
         finally:
             _WORKER_TLS.in_worker = False
             _WORKER_TLS.scratch = None
@@ -775,9 +756,13 @@ class JitRuntime:
 
             code: types.CodeType = taken[0]
             is_tier_up = bool(taken[4])
+            is_self = bool(taken[5])
             with self._lock:
                 self._busy += 1
+                if not is_self:
+                    self._user_busy += 1
                 self._compiles += 1
+            _WORKER_TLS.compiling_self = is_self
             try:
                 self._compile_one(
                     code,
@@ -791,6 +776,7 @@ class JitRuntime:
                 if self.raise_on_error:
                     raise
             finally:
+                _WORKER_TLS.compiling_self = False
                 if is_tier_up:
                     try:
                         _rt.finish_compile_request(code)
@@ -799,6 +785,8 @@ class JitRuntime:
                 del taken, code
                 with self._lock:
                     self._busy -= 1
+                    if not is_self:
+                        self._user_busy -= 1
 
         self.flush_swaps()
         self.notify_engine_idle()
@@ -974,7 +962,6 @@ class JitRuntime:
                     restore_signal_mask(old_mask)
                 for ev in ready_events:
                     ev.wait(timeout=5.0)
-                _rt.refresh_st_head(n)
             finally:
                 _rt.set_thread_disabled(False)
 
@@ -988,7 +975,6 @@ class JitRuntime:
             pass
 
     def shutdown(self) -> None:
-        _rt.refresh_st_head(0)
         with self._lock:
             self._stop_event.set()
 
@@ -1041,8 +1027,8 @@ def shutdown_runtime() -> None:
     _RUNTIME.shutdown()
 
 
-def is_runtime_idle() -> bool:
-    return _RUNTIME.is_idle()
+def is_runtime_idle(*, user_only: bool = False) -> bool:
+    return _RUNTIME.is_idle(user_only=user_only)
 
 
 def flush_runtime_swaps() -> int:

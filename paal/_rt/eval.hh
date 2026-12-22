@@ -56,6 +56,7 @@ inline constexpr uint64_t OWN_MONITORS = static_cast<uint64_t>(1) << PY_MONITORI
 extern RtState *hot_state;
 extern constinit thread_local bool tls_disabled RT_TLS_FAST;
 extern constinit thread_local bool tls_self RT_TLS_FAST;
+extern constinit thread_local bool tls_self_no_enqueue RT_TLS_FAST;
 extern uintptr_t clean_ivers;
 extern uintptr_t monitored_ivers;
 
@@ -382,10 +383,11 @@ enter_ready(
         reclaim_touch_code_state(code_state);
     }
     uint64_t at = _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at);
-    if (at != 0 || _Py_atomic_load_int_relaxed(&state->call_stats)) {
+    if ((at != 0 && !tls_self_no_enqueue) || _Py_atomic_load_int_relaxed(&state->call_stats)) {
         uint64_t calls = cs_bump(&code_state->native_calls);
         if (
             at != 0 &&
+            !tls_self_no_enqueue &&
             calls >= at &&
             !budget_compile_paused() &&
             _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)

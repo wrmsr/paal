@@ -32,10 +32,6 @@ static PyMutex fast_list_mutex;
 static CodeState *fast_states_head = nullptr;
 uint64_t live_generation = 0;
 
-uintptr_t st_head = 0;
-uintptr_t st_expected_head = 0;
-Py_ssize_t st_worker_count = 0;
-
 // A per-code-object slot (co_extra) holds this code's RtCodeState - the PEP 523 companion mechanism for hanging JIT
 // data off a code object with no co_consts pollution and no side registry. The index is registered once per process;
 // the freefunc below reaps the state when the code object is collected. `generation` distinguishes install sessions.
@@ -923,7 +919,7 @@ take_tier_up_locked(
 
 
 CompileRequest
-take_compile_request_locked(RtState *state, bool mark_in_flight, bool *was_tier_up)
+take_compile_request_locked(RtState *state, bool mark_in_flight, bool *was_tier_up, bool *was_self)
 {
     bool has_user = (state->tier_up_queue.len != 0 || state->compile_queue.len != 0);
     bool has_self = (state->self_tier_up_queue.len != 0 || state->self_compile_queue.len != 0);
@@ -933,6 +929,9 @@ take_compile_request_locked(RtState *state, bool mark_in_flight, bool *was_tier_
     );
 
     if (take_self) {
+        if (was_self != nullptr) {
+            *was_self = true;
+        }
         state->self_user_streak = 0;
         if (
             state->self_tier_up_queue.len != 0 &&
@@ -947,6 +946,10 @@ take_compile_request_locked(RtState *state, bool mark_in_flight, bool *was_tier_
             *was_tier_up = false;
         }
         return queue_take(&state->self_compile_queue);
+    }
+
+    if (was_self != nullptr) {
+        *was_self = false;
     }
 
     if (has_user && has_self) {
@@ -1255,73 +1258,6 @@ note_deopt(
         allow_sync
     );
 }
-
-
-// === Single-threaded fast-path head ===
-
-
-static inline uintptr_t
-compute_st_head(Py_ssize_t worker_count)
-{
-    if (worker_count <= 0) {
-        return 0;
-    }
-    PyInterpreterState *interp = PyInterpreterState_Get();
-    PyMutex_Lock(&interp->runtime->interpreters.mutex);
-    Py_ssize_t n = 0;
-    PyThreadState *head = interp->threads.head;
-    for (PyThreadState *ts = head; ts != nullptr && n <= worker_count + 2; ts = ts->next) {
-        n++;
-    }
-    PyMutex_Unlock(&interp->runtime->interpreters.mutex);
-    return (n == 1 + worker_count) ? reinterpret_cast<uintptr_t>(head) : 0;
-}
-
-
-static PyObject *
-py_refresh_st_head(PyObject *Py_UNUSED(module), PyObject *arg)
-{
-    Py_ssize_t worker_count = PyLong_AsSsize_t(arg);
-    if (worker_count < 0 && PyErr_Occurred()) {
-        return nullptr;
-    }
-    _Py_atomic_store_ssize_relaxed(&st_worker_count, worker_count);
-    uintptr_t expected = compute_st_head(worker_count);
-    _Py_atomic_store_uintptr_release(&st_expected_head, expected);
-    _Py_atomic_store_uintptr_release(&st_head, expected);
-    return PyBool_FromLong(expected != 0);
-}
-RT_METHOD(
-    refresh_st_head,
-    py_refresh_st_head,
-    METH_O,
-    PyDoc_STR("Snapshot interp->threads.head for lock-free single-threaded fast paths when no user threads exist.")
-);
-
-
-static PyObject *
-py_set_workers_busy(PyObject *Py_UNUSED(module), PyObject *arg)
-{
-    int busy = PyObject_IsTrue(arg);
-    if (busy < 0) {
-        return nullptr;
-    }
-    if (busy) {
-        _Py_atomic_store_uintptr_release(&st_head, 0);
-        Py_RETURN_NONE;
-    }
-    Py_ssize_t wc = _Py_atomic_load_ssize_relaxed(&st_worker_count);
-    uintptr_t val = (wc > 0) ? compute_st_head(wc) : 0;
-    _Py_atomic_store_uintptr_release(&st_expected_head, val);
-    _Py_atomic_store_uintptr_release(&st_head, val);
-    Py_RETURN_NONE;
-}
-RT_METHOD(
-    set_workers_busy,
-    py_set_workers_busy,
-    METH_O,
-    PyDoc_STR("Disable/enable single-threaded fast-path head while compile workers are active.")
-);
 
 
 }  // namespace rt

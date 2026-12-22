@@ -45,14 +45,6 @@ extern Py_ssize_t extra_index;
 extern uint64_t generation_counter;
 extern int sync_mode;
 
-// Non-zero (`== interp->threads.head`) only when the current interpreter has zero user background threads
-// besides the main thread and zero compile workers are currently running Python. Checked in llpy inline fast paths
-// alongside `ob_tid == tid && ob_ref_shared == 0 && ob_mutex == 0` to elide per-object LOCK CMPXCHG
-// mutex_trylock/unlock while remaining 100% safe under CPython 3.15t free-threading.
-extern uintptr_t st_head;
-extern uintptr_t st_expected_head;
-extern Py_ssize_t st_worker_count;
-
 
 // === Runtime lock ===
 
@@ -222,7 +214,12 @@ enqueue_code_locked(
 );
 
 CompileRequest
-take_compile_request_locked(RtState *state, bool mark_in_flight = false, bool *was_tier_up = nullptr);
+take_compile_request_locked(
+    RtState *state,
+    bool mark_in_flight = false,
+    bool *was_tier_up = nullptr,
+    bool *was_self = nullptr
+);
 
 void
 detach_compile_queues(RtState *state, CodeQueue detached[4]);

@@ -35,6 +35,9 @@ RtState *hot_state = nullptr;
 constinit thread_local bool tls_disabled RT_TLS_FAST = false;
 // Per-thread "live self-acceleration mode" (enabled on ephemeral scratch threads during compiler execution).
 constinit thread_local bool tls_self RT_TLS_FAST = false;
+// Suppress counting/enqueuing new self-compiles and self-tier-ups while serving a self-compile job (still runs
+// already-compiled compiler native code).
+constinit thread_local bool tls_self_no_enqueue RT_TLS_FAST = false;
 
 uint64_t own_monitors = 0;
 
@@ -374,10 +377,11 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
                     // Tier-up: a feedback-compiled function that has now run hot is re-queued for a specialized
                     // recompile. We keep running the (correct) baseline native code meanwhile.
                     uint64_t at = _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at);
-                    if (at != 0 || _Py_atomic_load_int_relaxed(&state->call_stats)) {
+                    if ((at != 0 && !tls_self_no_enqueue) || _Py_atomic_load_int_relaxed(&state->call_stats)) {
                         uint64_t calls = cs_bump(&code_state->native_calls);
                         if (
                             at != 0 &&
+                            !tls_self_no_enqueue &&
                             calls >= at &&
                             !budget_compile_paused() &&
                             _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)
@@ -393,7 +397,7 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
             }
             else if (status == CODE_COUNTING) {
                 if (__builtin_expect(tls_self, 0)) {
-                    if (cs_is_self_eligible_locked(state, code_state, code)) {
+                    if (!tls_self_no_enqueue && cs_is_self_eligible_locked(state, code_state, code)) {
                         uint64_t n = cs_bump(&code_state->counter);
                         if (
                             n >= _Py_atomic_load_uint64_relaxed(&state->self_threshold) &&
@@ -416,7 +420,7 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
                 }
             }
             else if (status == CODE_QUEUED) {
-                if (!tls_self || cs_is_self_eligible_locked(state, code_state, code)) {
+                if (!tls_self || (!tls_self_no_enqueue && cs_is_self_eligible_locked(state, code_state, code))) {
                     cs_bump(&code_state->counter);  // its place in the queue (docs/54)
                 }
             }
@@ -515,7 +519,7 @@ eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
     }
     else if (status == CODE_COUNTING) {
         if (__builtin_expect(tls_self, 0)) {
-            if (cs_is_self_eligible(state, code_state, code)) {
+            if (!tls_self_no_enqueue && cs_is_self_eligible(state, code_state, code)) {
                 uint64_t n = cs_bump(&code_state->counter);
                 if (
                     n >= _Py_atomic_load_uint64_relaxed(&state->self_threshold) &&
@@ -546,7 +550,7 @@ eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
         }
     }
     else if (status == CODE_QUEUED) {
-        if (!tls_self || cs_is_self_eligible(state, code_state, code)) {
+        if (!tls_self || (!tls_self_no_enqueue && cs_is_self_eligible(state, code_state, code))) {
             cs_bump(&code_state->counter);  // its place in the queue (docs/54)
         }
     }
@@ -769,7 +773,7 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
     int status = cs_status(code_state);
     if (status == CODE_COUNTING) {
         if (__builtin_expect(tls_self, 0)) {
-            if (cs_is_self_eligible(state, code_state, code)) {
+            if (!tls_self_no_enqueue && cs_is_self_eligible(state, code_state, code)) {
                 uint64_t n = cs_bump(&code_state->counter);
                 if (
                     n >= _Py_atomic_load_uint64_relaxed(&state->self_threshold) &&
@@ -787,8 +791,8 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
                 }
             }
             else {
-                // Ineligible code seen on `paal-scratch`: leave COUNTING untouched and never return
-                // `monitoring_disable` (user threads still need PY_START on stdlib functions).
+                // Ineligible or enqueue-suppressed code seen on `paal-scratch`: leave COUNTING untouched and never
+                // return `monitoring_disable` (user threads still need PY_START on stdlib functions).
                 Py_RETURN_NONE;
             }
         }
@@ -824,7 +828,7 @@ py_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t
         }
     }
     else if (status == CODE_QUEUED) {
-        if (!tls_self || cs_is_self_eligible(state, code_state, code)) {
+        if (!tls_self || (!tls_self_no_enqueue && cs_is_self_eligible(state, code_state, code))) {
             cs_bump(&code_state->counter);
         }
     }
@@ -1018,25 +1022,35 @@ RT_METHOD(
 
 
 static PyObject *
-py_pending_swaps(PyObject *module, PyObject *Py_UNUSED(args))
+py_pending_swaps(PyObject *module, PyObject *args, PyObject *kwargs)
 {
     RtState *state = get_state(module);
     if (state == nullptr) {
         return nullptr;
     }
+    static char *kwlist[] = {
+        const_cast<char *>("user_only"),
+        nullptr,
+    };
+    int user_only = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|$p:pending_swaps", kwlist, &user_only)) {
+        return nullptr;
+    }
     PyMutexGuard guard(&state->swap_mutex);
     Py_ssize_t n = state->swap_pending != nullptr ? PySet_GET_SIZE(state->swap_pending) : 0;
-    auto *self_vec = static_cast<SelfSwapVec *>(state->self_swap_pending);
-    if (self_vec != nullptr) {
-        n += static_cast<Py_ssize_t>(self_vec->size());
+    if (!user_only) {
+        auto *self_vec = static_cast<SelfSwapVec *>(state->self_swap_pending);
+        if (self_vec != nullptr) {
+            n += static_cast<Py_ssize_t>(self_vec->size());
+        }
     }
     return PyLong_FromSsize_t(n);
 }
 RT_METHOD(
     pending_swaps,
     py_pending_swaps,
-    METH_NOARGS,
-    PyDoc_STR("How many functions are waiting for swap_vectorcalls.")
+    METH_VARARGS | METH_KEYWORDS,
+    PyDoc_STR("How many functions are waiting for swap_vectorcalls (optionally user_only=True).")
 );
 
 

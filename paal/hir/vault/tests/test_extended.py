@@ -631,14 +631,13 @@ def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
         assert rl['stats']['load_failures'] == 0
 
 
-def test_inline_keys_preseed_st_head_and_worker_lease() -> None:
+def test_inline_keys_preseed_and_worker_lease() -> None:
     """
     Verify:
       1. `InlineKeysPreseed` pre-seeds uninstantiated plain subclasses (`ht_cached_keys is None`) AND extends
          classes with trailing attributes set outside `__init__` (`ht_cached_keys` strict prefix), while refusing
          classes with `__del__` and failing closed on diverging prefixes.
-      2. `preload_modules(..., workers=4)` restores `paal_st_head == interp_threads_head` upon return and hydrates
-         saved `ProfileStore` on preloaded artifacts.
+      2. `preload_modules(..., workers=4)` hydrates saved `ProfileStore` on preloaded artifacts.
       3. `RelocWorkerPool.lease()` reuses subprocesses across distinct threads (never leaking 1 worker per thread).
     """
 
@@ -685,7 +684,7 @@ def test_inline_keys_preseed_st_head_and_worker_lease() -> None:
         api.shutdown()
 
     # Part B: Cross-process InlineKeysPreseed (plain inherited subclass + trailing attr + __del__ safety + shift)
-    # plus `paal_st_head` preservation after `preload_modules(..., workers=4)` and hydrated `md['profile']`.
+    # plus `preload_modules(..., workers=4)` and hydrated `md['profile']`.
     mod_src = textwrap.dedent("""
         class BasePlain:
             def __init__(self, x: int) -> None:
@@ -731,7 +730,7 @@ def test_inline_keys_preseed_st_head_and_worker_lease() -> None:
     """)
 
     runner = textwrap.dedent("""
-        import ctypes as ct, json, sys, time
+        import json, sys, time
         import paal, paal.runtime
         from paal import _rt
         from paal.hir.vault import CacheConfig, code_key_hex, register_engine, preload_modules
@@ -771,9 +770,6 @@ def test_inline_keys_preseed_st_head_and_worker_lease() -> None:
                 tr_keys_before = _rt.type_inline_keys(ik_mod.TrailingAttr)
                 del_calls_before = ik_mod.DEL_CALLS
                 preload = preload_modules(eng, ('ik_mod',), workers=4, warm_dataclasses=True)
-                ll = _rt.get_ll_layout()
-                ih = ct.c_uint64.from_address(ll['interp_threads_head_addr']).value
-                sh = ct.c_uint64.from_address(ll['st_head_addr']).value
                 md_sub = paal.get_compiled_metadata(ik_mod.drive_sub.__code__) or {}
                 md_tr = paal.get_compiled_metadata(ik_mod.drive_trailing.__code__) or {}
                 md_del = paal.get_compiled_metadata(ik_mod.drive_del.__code__) or {}
@@ -794,7 +790,6 @@ def test_inline_keys_preseed_st_head_and_worker_lease() -> None:
                     'tr_preloaded': bool(md_tr.get('from_disk_cache')),
                     'del_preloaded': bool(md_del.get('from_disk_cache')),
                     'del_calls_during_preload': del_calls_after_preload - del_calls_before,
-                    'st_head_ok': ih == sh and sh != 0,
                     'prof_nonempty': prof_nonempty,
                     'preload': preload,
                     'errors': eng._cache_errors,
@@ -831,7 +826,6 @@ def test_inline_keys_preseed_st_head_and_worker_lease() -> None:
         assert rl['sub_preloaded'] is True
         assert rl['tr_preloaded'] is True
         assert rl['del_calls_during_preload'] == 0
-        assert rl['st_head_ok'] is True
         assert rl['prof_nonempty'] is True
 
         sh = run('reload_shift')

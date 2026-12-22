@@ -585,6 +585,8 @@ class HirEngine:
             dicts: tuple[dict, dict] | None,
             tier: Tier,
             prep: _CompilePrep,
+            *,
+            is_self: bool = False,
     ) -> tuple[str, ta.Any]:
         # Keep `s_profile` (`RecordedProfile._answers`), `cur_made`, `callee_state`, and any caught
         # exceptions/tracebacks strictly local to `jit-scratch` so zero scratch objects ever drop to refcount 0
@@ -610,7 +612,7 @@ class HirEngine:
         try:
             enable_self = runtime.self_accel and is_scratch_thread()
             if enable_self:
-                _rt.set_thread_self_accel(True)
+                _rt.set_thread_self_accel(True, enqueue=not is_self)
                 _rt.set_thread_disabled(False)
             try:
                 while True:
@@ -679,8 +681,9 @@ class HirEngine:
             return
         eff_dicts = dicts if tier.speculates else None
 
+        is_self = runtime.compiling_self
         status, payload = runtime.run_scratch(
-            lambda: self._run_scratch_compile(runtime, code, eff_dicts, tier, prep),
+            lambda: self._run_scratch_compile(runtime, code, eff_dicts, tier, prep, is_self=is_self),
             commit=_commit_compile_result,
         )
         if status == 'unsupported':

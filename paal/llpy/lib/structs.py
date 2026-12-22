@@ -2,7 +2,7 @@
 Pure-Python MIR intrinsics for constant-format `struct` operations (`pack`, `pack_into`, `unpack`, `unpack_from`).
 
 All `bytearray` paths are aggressively free-threaded (thread-unique fast path -> `mutex_trylock` -> cold
-`PyCriticalSection` fallback; zero `ST_HEAD_ADDR` single-threaded crutches).
+`PyCriticalSection` fallback).
 """
 from ...cpy.layout import bytearray_layout
 from ..compiler import StubRegistry

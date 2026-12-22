@@ -32,7 +32,6 @@ from ..layouts import PyUnicode
 from ..layouts import PyVarObj
 from ..types import NULL
 from ..types import atomic_load_ptr_acquire
-from ..types import atomic_load_ptr_relaxed
 from ..types import atomic_load_u8_relaxed
 from ..types import atomic_load_u64_relaxed
 from ..types import bool_
@@ -52,11 +51,15 @@ from ..types import load_u8
 from ..types import load_u64
 from ..types import mir_fn
 from ..types import mir_inline
+from ..types import mutex_trylock
+from ..types import mutex_unlock
 from ..types import ptr
 from ..types import rt
+from ..types import sr_try_new_compare_strong
 from ..types import stack_alloc
 from ..types import store_ptr
 from ..types import u8
+from ..types import u32
 from ..types import u64
 from ..types import unlikely
 from .runtime import ll_tcs_fl_enter
@@ -174,9 +177,8 @@ TSTATE_TID_OFF: int = ENTRY['tstate_tid_offset']
 TSTATE_CURRENT_FRAME_OFF: int = LL['tstate_current_frame_offset']
 TSTATE_EVAL_BREAKER_OFF: int = LL['tstate_eval_breaker_offset']
 TSTATE_C_STACK_SOFT_LIMIT_OFF: int = ENTRY['tstate_c_stack_soft_limit_offset']
-TSTATE_INTERP_OFF: int = LL['tstate_interp_offset']
-INTERP_THREADS_HEAD_OFF: int = LL['interp_threads_head_offset']
-ST_HEAD_ADDR: int = LL['st_head_addr']
+LIST_ITEMS_OFF: int = OBJ.list_items_offset
+GC_BITS_SHARED: int = OBJ.gc_bits_shared
 OB_MUTEX_OFF: int = LL['ob_mutex_offset']
 _BA_LAY = bytearray_layout()
 BA_VALID: int = 1 if _BA_LAY.valid else 0
@@ -219,13 +221,6 @@ F64_INF_BITS: int = 0x7FF0_0000_0000_0000
 
 ##
 # Inline building blocks & builtin stubs
-
-
-# cpy: none (PAAL single-threaded gate; reads PyInterpreterState.threads)
-@mir_inline
-def _st_fast_ts(tstate: ptr) -> bool_:
-    st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
-    return st != NULL and atomic_load_ptr_relaxed(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == st
 
 
 # cpy: none (PAAL eval_breaker guard; reads PyThreadState.eval_breaker)
@@ -413,35 +408,46 @@ def _ll_iter_next_leaf(tstate: ptr, it: ptr, tid: u64) -> ptr:
         if unlikely(seq == NULL):
             return NULL
 
-        if likely(_st_fast_ts(tstate)):
+        li_hdr = PyObj(it)
+        l_seq = PyList(seq)
+        if likely(
+                li_hdr.ob_tid == tid and
+                li_hdr.ob_ref_local == u32(1) and
+                li_hdr.ob_ref_shared == 0 and
+                (l_seq.ob_tid == tid or (l_seq.ob_gc_bits & u8(GC_BITS_SHARED)) != u8(0)),
+        ):
             idx: i64 = li.it_index
-            l_seq = PyList(seq)
             if likely(u64(idx) < u64(l_seq.ob_size)):
-                li.it_index = idx + 1
-                item: ptr = load_ptr(l_seq.ob_item, idx * 8)
-                incref(item, tid)
-                return item
-
-            li.it_index = -1
-            return NULL
+                items_l: ptr = atomic_load_ptr_acquire(seq + LIST_ITEMS_OFF)
+                if likely(items_l != NULL and u64(idx) < u64(load_i64(items_l, -8))):
+                    slot_l: ptr = items_l + idx * 8
+                    item_l: ptr = atomic_load_ptr_acquire(slot_l)
+                    if likely(item_l != NULL):
+                        got_l: ptr = sr_try_new_compare_strong(slot_l, item_l, tid)
+                        if likely(got_l != NULL):
+                            li.it_index = idx + 1
+                            return got_l
 
     elif tp == TUPLEITER_TYPE_ADDR:
         ti = PyTupleIter(it)
         tseq: ptr = ti.it_seq
         if unlikely(tseq == NULL):
             return NULL
-        tidx: i64 = ti.it_index
-        t_obj = PyTuple(tseq)
-        if likely(u64(tidx) < u64(t_obj.ob_size)):
-            ti.it_index = tidx + 1
-            titem: ptr = t_obj.ob_item[tidx]
-            incref(titem, tid)
-            return titem
+        ti_hdr = PyObj(it)
+        if likely(ti_hdr.ob_tid == tid and ti_hdr.ob_ref_local == u32(1) and ti_hdr.ob_ref_shared == 0):
+            tidx: i64 = ti.it_index
+            t_obj = PyTuple(tseq)
+            if likely(u64(tidx) < u64(t_obj.ob_size)):
+                ti.it_index = tidx + 1
+                titem: ptr = t_obj.ob_item[tidx]
+                incref(titem, tid)
+                return titem
 
-        return NULL
+            return NULL
 
     elif tp == RANGEITER_TYPE_ADDR:
-        if likely(_st_fast_ts(tstate)):
+        ri_hdr = PyObj(it)
+        if likely(ri_hdr.ob_tid == tid and ri_hdr.ob_ref_local == u32(1) and ri_hdr.ob_ref_shared == 0):
             ri = PyRangeIter(it)
             rem: i64 = ri.len
             if likely(rem > 0):
@@ -541,59 +547,43 @@ def _ll_builtin_all_any(tstate: ptr, iterable: ptr, is_any: bool_) -> i32:
     tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
     tp: ptr = PyObj(iterable).ob_type
     if tp == LIST_TYPE_ADDR:
-        if likely(_st_fast_ts(tstate)):
-            i: i64 = 0
-            while True:
-                if unlikely(not _st_fast_ts(tstate)):
-                    # Multi-threading became active mid-iteration (custom __bool__ spawned a thread): finish safely.
-                    while True:
-                        el_s: ptr = cpy.PyList_GetItemRef(iterable, i)
-                        if el_s == NULL:
-                            if cpy.PyErr_ExceptionMatches(ptr(INDEX_ERROR_ADDR)) != i32(0):
-                                cpy.PyErr_Clear()
-                                return i32(0) if is_any else i32(1)
-
-                            return i32(-1)
-
-                        i += 1
-                        ts: i32 = _fast_is_true(el_s)
-                        decref(el_s, tid)
-                        if unlikely(ts < i32(0)):
-                            return i32(-1)
-
-                        if is_any:
-                            if ts != i32(0):
-                                return i32(1)
-                        else:
-                            if ts == i32(0):
-                                return i32(0)
-
-                sz: i64 = PyList(iterable).ob_size
-                if i >= sz:
+        l_aa = PyList(iterable)
+        i: i64 = 0
+        while True:
+            el_aa: ptr = NULL
+            if likely(l_aa.ob_tid == tid or (l_aa.ob_gc_bits & u8(GC_BITS_SHARED)) != u8(0)):
+                sz_aa: i64 = l_aa.ob_size
+                if i >= sz_aa:
                     return i32(0) if is_any else i32(1)
-                item: ptr = load_ptr(PyList(iterable).ob_item, i * 8)
-                i += 1
-                t_pure: i32 = _fast_is_true_pure(item)
-                if likely(t_pure != i32(2)):
-                    if is_any:
-                        if t_pure != i32(0):
-                            return i32(1)
-                    else:
-                        if t_pure == i32(0):
-                            return i32(0)
-                else:
-                    incref(item, tid)
-                    t_c: i32 = cpy.PyObject_IsTrue(item)
-                    decref(item, tid)
-                    if unlikely(t_c < i32(0)):
-                        return i32(-1)
+                items_aa: ptr = atomic_load_ptr_acquire(iterable + LIST_ITEMS_OFF)
+                if likely(items_aa != NULL and u64(i) < u64(load_i64(items_aa, -8))):
+                    slot_aa: ptr = items_aa + i * 8
+                    raw_aa: ptr = atomic_load_ptr_acquire(slot_aa)
+                    if likely(raw_aa != NULL):
+                        el_aa = sr_try_new_compare_strong(slot_aa, raw_aa, tid)
+            if unlikely(el_aa == NULL):
+                el_aa = cpy.PyList_GetItemRef(iterable, i)
+                if el_aa == NULL:
+                    if cpy.PyErr_ExceptionMatches(ptr(INDEX_ERROR_ADDR)) != i32(0):
+                        cpy.PyErr_Clear()
+                        return i32(0) if is_any else i32(1)
 
-                    if is_any:
-                        if t_c != i32(0):
-                            return i32(1)
-                    else:
-                        if t_c == i32(0):
-                            return i32(0)
+                    return i32(-1)
+
+            i += 1
+            t_pure: i32 = _fast_is_true_pure(el_aa)
+            if unlikely(t_pure == i32(2)):
+                t_pure = cpy.PyObject_IsTrue(el_aa)
+            decref(el_aa, tid)
+            if unlikely(t_pure < i32(0)):
+                return i32(-1)
+
+            if is_any:
+                if t_pure != i32(0):
+                    return i32(1)
+            else:
+                if t_pure == i32(0):
+                    return i32(0)
 
     elif tp == TUPLE_TYPE_ADDR:
         t_obj = PyTuple(iterable)
@@ -800,8 +790,15 @@ def ll_builtin_sum(tstate: ptr, iterable: ptr, start: ptr) -> ptr:
 
     tp: ptr = PyObj(iterable).ob_type
     if tp == LIST_TYPE_ADDR:
-        if likely(_st_fast_ts(tstate)):
-            l_obj = PyList(iterable)
+        l_obj = PyList(iterable)
+        sum_uniq: bool_ = (
+            atomic_load_u8_relaxed(iterable, OB_MUTEX_OFF) == u8(0) and
+            l_obj.ob_ref_local == u32(1) and
+            l_obj.ob_tid == tid and
+            l_obj.ob_ref_shared == 0
+        )
+        sum_ok: bool_ = sum_uniq or mutex_trylock(iterable)
+        if likely(sum_ok):
             sz: i64 = l_obj.ob_size
             items: ptr = l_obj.ob_item
             i: i64 = 0
@@ -809,13 +806,19 @@ def ll_builtin_sum(tstate: ptr, iterable: ptr, start: ptr) -> ptr:
                 el: ptr = load_ptr(items, i * 8)
                 v: i64 = _unbox_compact_int(el, ok_slot)
                 if unlikely(load_ptr(ok_slot, 0) == NULL):
+                    if not sum_uniq:
+                        mutex_unlock(iterable)
                     return _ll_sum_delegate(iterable, start)
                 nxt_acc: i64 = acc + v
                 if unlikely(((nxt_acc << 4) >> 4) != nxt_acc):
+                    if not sum_uniq:
+                        mutex_unlock(iterable)
                     return _ll_sum_delegate(iterable, start)
                 acc = nxt_acc
                 i += 1
 
+            if not sum_uniq:
+                mutex_unlock(iterable)
             return _box_i64_inline(acc)
 
     elif tp == TUPLE_TYPE_ADDR:
@@ -959,11 +962,19 @@ def ll_builtin_list(tstate: ptr, iterable: ptr) -> ptr:
     tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
     tp: ptr = PyObj(iterable).ob_type
     if tp == LIST_TYPE_ADDR:
-        if likely(_st_fast_ts(tstate)):
-            l_in = PyList(iterable)
+        l_in = PyList(iterable)
+        lst_uniq: bool_ = (
+            atomic_load_u8_relaxed(iterable, OB_MUTEX_OFF) == u8(0) and
+            l_in.ob_ref_local == u32(1) and
+            l_in.ob_tid == tid and
+            l_in.ob_ref_shared == 0
+        )
+        if likely(lst_uniq or mutex_trylock(iterable)):
             sz: i64 = l_in.ob_size
             res_l: ptr = cpy.PyList_New(sz)
             if unlikely(res_l == NULL):
+                if not lst_uniq:
+                    mutex_unlock(iterable)
                 return NULL
             src: ptr = l_in.ob_item
             dst: ptr = PyList(res_l).ob_item
@@ -974,6 +985,8 @@ def ll_builtin_list(tstate: ptr, iterable: ptr) -> ptr:
                 store_ptr(dst, i * 8, el)
                 i += 1
 
+            if not lst_uniq:
+                mutex_unlock(iterable)
             return res_l
 
     elif tp == TUPLE_TYPE_ADDR:
@@ -1025,11 +1038,19 @@ def ll_builtin_tuple(tstate: ptr, iterable: ptr) -> ptr:
         return iterable
 
     if tp == LIST_TYPE_ADDR:
-        if likely(_st_fast_ts(tstate)):
-            l_in = PyList(iterable)
+        l_in = PyList(iterable)
+        tup_uniq: bool_ = (
+            atomic_load_u8_relaxed(iterable, OB_MUTEX_OFF) == u8(0) and
+            l_in.ob_ref_local == u32(1) and
+            l_in.ob_tid == tid and
+            l_in.ob_ref_shared == 0
+        )
+        if likely(tup_uniq or mutex_trylock(iterable)):
             sz: i64 = l_in.ob_size
             tup_l: ptr = cpy.PyTuple_New(sz)
             if unlikely(tup_l == NULL):
+                if not tup_uniq:
+                    mutex_unlock(iterable)
                 return NULL
             src: ptr = l_in.ob_item
             i: i64 = 0
@@ -1039,6 +1060,8 @@ def ll_builtin_tuple(tstate: ptr, iterable: ptr) -> ptr:
                 store_ptr(tup_l, TUPLE_ITEMS_OFF + i * 8, el)
                 i += 1
 
+            if not tup_uniq:
+                mutex_unlock(iterable)
             return tup_l
 
     elif tp in (GEN_TYPE_ADDR, MAP_TYPE_ADDR, FILTER_TYPE_ADDR):
@@ -1179,11 +1202,14 @@ def _ll_builtin_minmax(tstate: ptr, iterable: ptr, key: ptr, is_max: bool_) -> p
 
     if tp == DICT_TYPE_ADDR and key != NULL and key != NONE_ADDR:
         d = PyDict(iterable)
+        d_hdr = PyObj(iterable)
         if likely(
-                d.ob_tid == tid and
+                d_hdr.ob_tid == tid and
+                d_hdr.ob_ref_local == u32(1) and
+                d_hdr.ob_ref_shared == 0 and
+                (d_hdr.ob_gc_bits & u8(GC_BITS_SHARED)) == u8(0) and
                 d.ma_values == NULL and
-                atomic_load_u8_relaxed(iterable, OB_MUTEX_OFF) == u8(0) and
-                _st_fast_ts(tstate),
+                atomic_load_u8_relaxed(iterable, OB_MUTEX_OFF) == u8(0),
         ):
             dk: ptr = d.ma_keys
             kind: u8 = PyDictKeys(dk).dk_kind

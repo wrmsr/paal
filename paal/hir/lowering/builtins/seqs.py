@@ -338,7 +338,6 @@ def _list_slice(e: Emitter, op: ListSlice) -> MirValue | None:
             (Ty.L, e.val(op.args[1])),
             (Ty.L, e.val(op.args[2])),
             (Ty.W, MirConst(op.none_mask)),
-            (Ty.L, e.tstate),
             (Ty.L, e.tid),
         ],
         ty=Ty.L,
@@ -360,7 +359,6 @@ def _list_slice_step(e: Emitter, op: ListSliceStep) -> MirValue | None:
             (Ty.L, e.val(op.args[2])),
             (Ty.L, e.val(op.args[3])),
             (Ty.W, MirConst(op.none_mask)),
-            (Ty.L, e.tstate),
             (Ty.L, e.tid),
         ],
         ty=Ty.L,
@@ -380,7 +378,6 @@ def _store_list_slice(e: Emitter, op: StoreListSlice) -> MirValue | None:
             (Ty.L, e.val(op.args[2])),
             (Ty.W, MirConst(op.none_mask)),
             (Ty.L, e.obj(op.args[3])),
-            (Ty.L, e.tstate),
             (Ty.L, e.tid),
         ],
         ty=Ty.W,
@@ -394,7 +391,7 @@ def _list_reverse_prefix(e: Emitter, op: ListReversePrefix) -> MirValue | None:
     b = e.b
     ok = check.not_none(b.call(
         e.helper('ll_list_reverse_prefix'),
-        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1])), (Ty.L, e.tstate)],
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1])), (Ty.L, e.tid)],
         ty=Ty.W,
     ))
     e.must(ok, check.not_none(op.state))
@@ -459,24 +456,18 @@ def _emit_list_unlocked_guard(
         try_lock: str,
 ) -> None:
     b = e.b
-    chk_u, chk_tid, chk_sh, chk_st, chk_hd = e.cont(), e.cont(), e.cont(), e.cont(), e.cont()
+    chk_u, chk_tid, chk_sh = e.cont(), e.cont(), e.cont()
     mtx = b.load(mtx_addr, ty=Ty.W, op='loadub', atomic='relaxed')
     b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), chk_u, try_lock)
     b.block(chk_u)
     loc = b.load_u32(b.add(lst_o, OBJ.ob_ref_local_offset), atomic='relaxed')
-    b.jnz(b.cmp('ceqw', loc, 1, ty=Ty.W), chk_tid, chk_st)
+    b.jnz(b.cmp('ceqw', loc, 1, ty=Ty.W), chk_tid, try_lock)
     b.block(chk_tid)
     otid = b.load(b.add(lst_o, OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed')
-    b.jnz(b.cmp('ceql', otid, e.tid, ty=Ty.W), chk_sh, chk_st)
+    b.jnz(b.cmp('ceql', otid, e.tid, ty=Ty.W), chk_sh, try_lock)
     b.block(chk_sh)
     sh = b.load(b.add(lst_o, OBJ.ob_ref_shared_offset), ty=Ty.L, atomic='relaxed')
-    b.jnz(b.cmp('ceql', sh, 0, ty=Ty.W), fast_unlocked, chk_st)
-    b.block(chk_st)
-    st = b.load(MirConst(LL['st_head_addr']), ty=Ty.L, op='ldarl')
-    b.jnz(b.cmp('cnel', st, 0, ty=Ty.W), chk_hd, try_lock)
-    b.block(chk_hd)
-    hd = b.load(MirConst(LL['interp_threads_head_addr']), ty=Ty.L, atomic='relaxed')
-    b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), fast_unlocked, try_lock)
+    b.jnz(b.cmp('ceql', sh, 0, ty=Ty.W), fast_unlocked, try_lock)
 
 
 def _emit_list_append_locked(
@@ -605,7 +596,6 @@ def _store_list_int(e: Emitter, op: StoreListInt) -> MirValue | None:
             (lst_o, LL_MTYPES['ptr']),
             (idx_v, LL_MTYPES['i64']),
             (val_sr, LL_MTYPES['sr']),
-            (e.tstate, LL_MTYPES['ptr']),
             (e.tid, LL_MTYPES['u64']),
         ],
         syms={'PyMutex_Unlock': e.address('PyMutex_Unlock')},
@@ -645,15 +635,8 @@ def _unpack_list(e: Emitter, op: UnpackList) -> MirValue | None:
         return None
 
     miss = e.leave(state)
-    chk_st, chk_hd, fast, slow, done = e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont()
-    mtx = b.load(b.add(lst, LL['ob_mutex_offset']), ty=Ty.W, op='loadub', atomic='relaxed')
-    b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), chk_st, slow)
-    b.block(chk_st)
-    st = b.load(MirConst(LL['st_head_addr']), ty=Ty.L, op='ldarl')
-    b.jnz(b.cmp('cnel', st, 0, ty=Ty.W), chk_hd, slow)
-    b.block(chk_hd)
-    hd = b.load(MirConst(LL['interp_threads_head_addr']), ty=Ty.L, atomic='relaxed')
-    b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), fast, slow)
+    fast, slow, done = e.cont(), e.cont(cold=True), e.cont()
+    _emit_list_unlocked_guard(e, lst, b.add(lst, LL['ob_mutex_offset']), fast, slow)
     b.block(fast)
     sz = b.load(b.add(lst, OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
     sz_ok = e.cont()

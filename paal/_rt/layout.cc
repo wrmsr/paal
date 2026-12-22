@@ -801,12 +801,9 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL_S("int_max", INT_MAX);
     RT_LL_S("long_min", LONG_MIN);
     RT_LL_S("long_max", LONG_MAX);
-    // Single-threaded lock-free fast path + per-thread freelists + ref_tracer
+    // Per-thread freelists + ref_tracer
     PyInterpreterState *interp_ll = PyInterpreterState_Get();
     RT_LL("tstate_interp_offset", offsetof(PyThreadState, interp));
-    RT_LL("interp_threads_head_offset", offsetof(PyInterpreterState, threads.head));
-    RT_LL("interp_threads_head_addr", reinterpret_cast<uintptr_t>(&interp_ll->threads.head));
-    RT_LL("st_head_addr", reinterpret_cast<uintptr_t>(&st_head));
     RT_LL("tstate_freelists_floats_offset", offsetof(_PyThreadStateImpl, freelists.floats));
     RT_LL("tstate_freelists_ints_offset", offsetof(_PyThreadStateImpl, freelists.ints));
     RT_LL("tstate_freelists_tuples_offset", offsetof(_PyThreadStateImpl, freelists.tuples));

@@ -39,21 +39,14 @@ def _emit_array_uncontended(
         fail_lbl: str,
 ) -> None:
     """
-    Free-threaded uncontended check for `array.array`: unlocked AND either single-threaded
-    (`interp->threads.head == paal_st_head`) OR thread-unique (`ob_tid == tid`, `ob_ref_local == 1`,
-    `ob_ref_shared == 0`).
+    Free-threaded uncontended check for `array.array`: unlocked AND thread-unique
+    (`ob_tid == tid`, `ob_ref_local == 1`, `ob_ref_shared == 0`).
     """
 
     b = e.b
-    chk_st, chk_hd, chk_uniq, chk_loc, chk_sh = e.cont(), e.cont(), e.cont(), e.cont(), e.cont()
+    chk_uniq, chk_loc, chk_sh = e.cont(), e.cont(), e.cont()
     mtx = b.load(b.add(arr, LL['ob_mutex_offset']), ty=Ty.W, op='loadub', atomic='relaxed')
-    b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), chk_st, fail_lbl)
-    b.block(chk_st)
-    st = b.load(MirConst(LL['st_head_addr']), ty=Ty.L, op='ldarl')
-    b.jnz(b.cmp('cnel', st, 0, ty=Ty.W), chk_hd, chk_uniq)
-    b.block(chk_hd)
-    hd = b.load(MirConst(LL['interp_threads_head_addr']), ty=Ty.L, atomic='relaxed')
-    b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), ok_lbl, chk_uniq)
+    b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), chk_uniq, fail_lbl)
     b.block(chk_uniq)
     tid = b.load(b.add(arr, OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed')
     b.jnz(b.cmp('ceql', tid, e.tid, ty=Ty.W), chk_loc, fail_lbl)
@@ -128,14 +121,10 @@ def _emit_array_acquire_inline(
         b.block(body_lbl)
         return None
 
-    if e.can_resolve_helper('ll_acquire_array_inline'):
-        chk_hd, try_lock, unlocked_ok, body_lbl = e.cont(), e.cont(cold=True), e.cont(), e.cont()
-        st = b.load(MirConst(LL['st_head_addr']), ty=Ty.L, op='ldarl')
-        b.jnz(b.cmp('cnel', st, 0, ty=Ty.W), chk_hd, try_lock)
-        b.block(chk_hd)
-        hd = b.load(MirConst(LL['interp_threads_head_addr']), ty=Ty.L, atomic='relaxed')
-        b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), unlocked_ok, try_lock)
-        b.block(try_lock, cold=True)
+    if (e.array_lock_count > 0 or e.array_cache_count > 0) and e.can_resolve_helper('ll_acquire_array_inline'):
+        try_lock, unlocked_ok, body_lbl = e.cont(), e.cont(), e.cont()
+        _emit_array_uncontended(e, arr, unlocked_ok, try_lock)
+        b.block(try_lock)
         slots_ptr = e.array_lock_slot(0) if e.array_lock_count > 0 else MirConst(0)
         cbuf_ptr: MirValue = e.array_cache_buf if e.array_cache_count > 0 else MirConst(0)
         rc = check.not_none(b.call(
@@ -216,13 +205,9 @@ def _emit_array_buf_guard(
         return False
 
     if e.can_resolve_helper('ll_lock_array_slot'):
-        chk_hd, try_lock = e.cont(), e.cont(cold=True)
-        st = b.load(MirConst(LL['st_head_addr']), ty=Ty.L, op='ldarl')
-        b.jnz(b.cmp('cnel', st, 0, ty=Ty.W), chk_hd, try_lock)
-        b.block(chk_hd)
-        hd = b.load(MirConst(LL['interp_threads_head_addr']), ty=Ty.L, atomic='relaxed')
-        b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), ok_lbl, try_lock)
-        b.block(try_lock, cold=True)
+        try_lock = e.cont()
+        _emit_array_uncontended(e, arr, ok_lbl, try_lock)
+        b.block(try_lock)
         cbuf_ptr: MirValue = e.array_cache_buf if e.array_cache_count > 0 else MirConst(0)
         got = check.not_none(b.call(
             e.helper('ll_lock_array_slot'),
@@ -406,7 +391,6 @@ def _array_cache_load(e: Emitter, op: ArrayCacheLoad) -> MirValue | None:
             (Ty.L, MirConst(e.array_cache_count)),
             (Ty.L, scratch),
             (Ty.L, MirConst(len(op.specs))),
-            (Ty.L, e.tstate),
             (Ty.L, e.tid),
         ],
         ty=None,

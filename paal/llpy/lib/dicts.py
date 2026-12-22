@@ -90,7 +90,6 @@ from .mappingcommon import TUPLE_TYPE_ADDR
 from .mappingcommon import U64_MAX
 from .mappingcommon import UNICODE_TYPE_ADDR
 from .mappingcommon import _box_s59_for_set
-from .mappingcommon import _st_fast_global
 from .mappingcommon import compact_int_hash_fast
 from .mappingcommon import dictkeys_entries
 from .mappingcommon import dictkeys_get_index
@@ -463,11 +462,6 @@ def dict_probe_dispatch(
         if kind == DICT_KEYS_SPLIT:
             if is_str == 0:
                 return 0
-
-            if mp.ob_type != FROZENDICT_TYPE_ADDR and _st_fast_global():
-                vals: ptr = mp.ma_values
-                if vals != NULL:
-                    return dict_probe_unicode_owned(keys, vals, key, h, out_val, tid)
 
         elif kind == DICT_KEYS_GENERAL:
             return dict_probe_general_owned(key_kind, keys, key, h, out_val, tid)
@@ -2033,18 +2027,24 @@ def ll_dict_copy(d_obj: ptr) -> ptr:
     merge sparse/non-compact dicts into a fresh dict via `PyDict_Merge` without an outer critical section.
     """
 
+    if unlikely(not mutex_trylock(d_obj)):
+        return cpy.PyDict_Copy(d_obj)
     mp = PyDict(d_obj)
-    if unlikely(not _st_fast_global() and (mp.ob_gc_bits & GC_BITS_SHARED) == 0):
+    vals: ptr = mp.ma_values
+    if vals != NULL:
+        mutex_unlock(d_obj)
         return cpy.PyDict_Copy(d_obj)
     used: i64 = mp.ma_used
-    vals: ptr = mp.ma_values
     keys: ptr = atomic_load_ptr_acquire(d_obj + OBJ.dict_keys_offset)
     dk = PyDictKeys(keys)
-    if vals != NULL or used * 3 >= dk.dk_nentries * 2:
+    nentries: i64 = dk.dk_nentries
+    kind: u8 = dk.dk_kind
+    mutex_unlock(d_obj)
+    if used * 3 >= nentries * 2:
         return cpy.PyDict_Copy(d_obj)
     out: ptr = (
         cpy.PyDict_New()
-        if dk.dk_kind == u8(DICT_KEYS_UNICODE)
+        if kind == u8(DICT_KEYS_UNICODE)
         else cpy._PyDict_NewPresized(used)  # noqa: SLF001
     )
     if unlikely(out == NULL):
@@ -2056,7 +2056,7 @@ def ll_dict_copy(d_obj: ptr) -> ptr:
 
 
 ##
-# Specialized inline 2-tuple dict lookup & unbounded `@functools.cache` hit path (free-threaded, zero ST_HEAD_ADDR)
+# Specialized inline 2-tuple dict lookup & unbounded `@functools.cache` hit path (free-threaded)
 
 
 # cpy: none (PAAL 2-tuple scalar key predicate)

@@ -63,7 +63,6 @@ from .mappingcommon import MANAGED_DICT_OFF
 from .mappingcommon import OB_MUTEX_OFF
 from .mappingcommon import STACKREF_NULL
 from .mappingcommon import UNICODE_TYPE_ADDR
-from .mappingcommon import _st_fast_ts
 from .mappingcommon import dictkeys_entries
 from .mappingcommon import dictkeys_get_index
 from .mappingcommon import is_unique_unlocked
@@ -295,14 +294,13 @@ def store_attr_slot_keep_fast_inline(
         value_bits: sr,
         version: u32,
         offset: i64,
-        tstate: ptr,
         tid: u64,
 ) -> sr:
     if version != u32(0) and unlikely(PyType(PyObj(owner).ob_type).tp_version_tag != version):
         return sr(0)
     if unlikely(atomic_load_u8_relaxed(owner, OB_MUTEX_OFF) != u8(0)):
         return sr(0)
-    if _st_fast_ts(tstate) or is_unique_unlocked(owner, tid):
+    if is_unique_unlocked(owner, tid):
         slot0: ptr = owner + offset
         old0: ptr = load_ptr(slot0)
         store_ptr(slot0, sr_as_obj_steal(value_bits, tid))
@@ -319,14 +317,14 @@ def store_attr_slot_keep_fast_inline(
 # cpy: Python/bytecodes.c:_STORE_ATTR_INSTANCE_VALUE, Objects/dictobject.c:store_instance_attr_lock_held
 @mir_inline
 def store_attr_values_keep_fast_inline(
-        owner: ptr, value_bits: sr, version: u32, offset: i64, tstate: ptr, tid: u64,
+        owner: ptr, value_bits: sr, version: u32, offset: i64, tid: u64,
 ) -> sr:
     tp: ptr = PyObj(owner).ob_type
     if unlikely(PyType(tp).tp_version_tag != version):
         return sr(0)
     if unlikely(atomic_load_u8_relaxed(owner, OB_MUTEX_OFF) != u8(0)):
         return sr(0)
-    if _st_fast_ts(tstate) or is_unique_unlocked(owner, tid):
+    if is_unique_unlocked(owner, tid):
         if unlikely(load_ptr(owner, MANAGED_DICT_OFF) != NULL):
             return sr(0)
         vals: ptr = owner + PyType(tp).tp_basicsize

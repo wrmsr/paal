@@ -301,7 +301,7 @@ def install(
     start_runtime(compile_workers, self_accel=self_accel, debug=debug)
     sync_cb = _RUNTIME._drain_sync if dbg_sync else None  # noqa: SLF001
     # Keep the eval-frame hook disabled on the installing thread while completing install teardown/setup so
-    # internal setup helpers (`disable_scratch_runner_code`, `_refresh_st_head_if_idle`) never enqueue themselves.
+    # internal setup helpers (`disable_scratch_runner_code`, `_disable_api_code`) never enqueue themselves.
     _rt.set_thread_disabled(True)
     try:
         try:
@@ -358,7 +358,6 @@ def install(
         disable_runtime_control_code()
         disable_scratch_runner_code()
         _disable_api_code()
-        _RUNTIME._refresh_st_head_if_idle()  # noqa: SLF001
     finally:
         _rt.set_thread_disabled(False)
 

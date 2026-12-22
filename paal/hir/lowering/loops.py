@@ -426,7 +426,6 @@ def _viter_array_int_step(
 ) -> None:
     b = e.b
     (
-        chk_st,
         chk_uniq,
         chk_loc,
         chk_sh,
@@ -437,7 +436,6 @@ def _viter_array_int_step(
         chk_u8,
         chk_i,
     ) = (
-        e.cont(),
         e.cont(),
         e.cont(),
         e.cont(),
@@ -469,18 +467,9 @@ def _viter_array_int_step(
         e.cont(cold=True),
         e.cont(),
     )
-    # Uncontended fast path (matching `_emit_array_uncontended` in `builtins.py`)
-    chk_hd = e.cont()
+    # Uncontended fast path (matching `_emit_array_uncontended` in `builtins/arrays.py`)
     mtx = b.load(b.add(seq_obj, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub', atomic='relaxed')
-    b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), chk_st, slow)
-
-    b.block(chk_st)
-    st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L, op='ldarl')
-    b.jnz(b.cmp('cnel', st, 0, ty=Ty.W), chk_hd, chk_uniq)
-
-    b.block(chk_hd)
-    hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L, atomic='relaxed')
-    b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), chk_sz, chk_uniq)
+    b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), chk_uniq, slow)
 
     b.block(chk_uniq)
     tid = b.load(b.add(seq_obj, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed')
@@ -760,21 +749,7 @@ def for_iter_virtual_dict(
 
     b = e.b
     if not frozen:
-        (
-            tid_ok,
-            mtx_ok,
-            chk_hd,
-            uniq_chk,
-            uniq_sh,
-            fast_ok,
-        ) = (
-            e.cont(),
-            e.cont(),
-            e.cont(),
-            e.cont(),
-            e.cont(),
-            e.cont(),
-        )
+        tid_ok, uniq_chk, uniq_sh, fast_ok = e.cont(), e.cont(), e.cont(), e.cont()
         locked = e.cont(cold=True)
         b.jnz(
             b.cmp('ceql', b.load(b.add(dict_obj, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed'), b.tid, ty=Ty.W),
@@ -782,13 +757,7 @@ def for_iter_virtual_dict(
         )
         b.block(tid_ok)
         mtx = b.load(b.add(dict_obj, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub', atomic='relaxed')
-        b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), mtx_ok, locked)
-        b.block(mtx_ok)
-        st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L, op='ldarl')
-        b.jnz(b.cmp('cnel', st, 0, ty=Ty.W), chk_hd, uniq_chk)
-        b.block(chk_hd)
-        hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L, atomic='relaxed')
-        b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), fast_ok, uniq_chk)
+        b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), uniq_chk, locked)
         b.block(uniq_chk)
         ref_loc = b.load_u32(b.add(dict_obj, _OBJ.ob_ref_local_offset), atomic='relaxed')
         b.jnz(b.cmp('ceql', ref_loc, 1, ty=Ty.W), uniq_sh, locked)

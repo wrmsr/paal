@@ -100,6 +100,7 @@ def test_rt_self_accel_filtering_and_queue_isolation() -> None:
         qs = _rt.get_queue_stats()
         assert qs == {'user_compile': 0, 'user_tier_up': 0, 'self_compile': 1, 'self_tier_up': 0}, qs
         assert _rt.get_compile_queue_length() == 1
+        assert _rt.get_compile_queue_length(user_only=True) == 0
         assert _rt.get_code_state(eligible.__code__)['state'] == 'QUEUED'
         # Non-matching prefix, generator, and oversized code remain COUNTING (never DISABLED) for user code.
         assert _rt.get_code_state(ineligible.__code__)['state'] == 'COUNTING'
@@ -113,6 +114,8 @@ def test_rt_self_accel_filtering_and_queue_isolation() -> None:
             assert user_fn(i) == i + 1
         qs2 = _rt.get_queue_stats()
         assert qs2 == {'user_compile': 2, 'user_tier_up': 0, 'self_compile': 1, 'self_tier_up': 0}, qs2
+        assert _rt.get_compile_queue_length() == 3
+        assert _rt.get_compile_queue_length(user_only=True) == 2
 
         # Strict user-first (`self_interleave=0`): both user requests dequeue before the self request!
         taken1 = _rt.take_compile_request_for_worker()
@@ -120,12 +123,15 @@ def test_rt_self_accel_filtering_and_queue_isolation() -> None:
         taken3 = _rt.take_compile_request_for_worker()
         assert taken1 is not None and taken2 is not None and taken3 is not None
         assert {taken1[0], taken2[0]} == {ineligible.__code__, user_fn.__code__}
-        # User requests capture weakref origin; self request skips PyWeakref_NewRef (docs/106 Blocker 3).
+        # User requests capture weakref origin (`was_self=False`); self skips PyWeakref_NewRef (`was_self=True`).
         assert taken1[1] is not None and taken2[1] is not None
+        assert taken1[5] is False and taken2[5] is False
         assert taken3[0] is eligible.__code__
         assert taken3[1] is None
         assert taken3[2] == id(eligible.__globals__)
+        assert taken3[5] is True
         assert _rt.get_compile_queue_length() == 0
+        assert _rt.get_compile_queue_length(user_only=True) == 0
     finally:
         _rt.uninstall()
 
@@ -253,6 +259,183 @@ def test_rt_is_thread_disabled_roundtrip() -> None:
         assert _rt.is_thread_disabled() is False
     finally:
         _rt.set_thread_disabled(orig)
+
+
+@pytest.mark.parametrize('hookless', [False, True])
+def test_rt_self_accel_no_enqueue_and_user_only_idle(hookless: bool) -> None:
+    """
+    Verify both self-compile queue mitigators at the `_rt` + `JitRuntime` layer:
+      1. `set_thread_self_accel(True, enqueue=False)` runs already-compiled compiler functions natively while
+         suppressing new `self_compile` counting/enqueues, queued counter bumps, and `self_tier_up` triggers.
+      2. `get_compile_queue_length(user_only=True)`, `pending_swaps(user_only=True)`, and `is_idle(user_only=True)`
+         ignore self-compile queues, in-flight self compiles, and self swaps while still reporting user activity.
+    """
+
+    from ..hir.runtime.engine import HirEngine
+    from ..hookless import HooklessSession
+    from ..runtime import JitRuntime
+
+    prefix = f'/virtual/paal_no_cascade_{int(hookless)}/'
+    cold_self = _make_exec_fn('cold_self', prefix + 'cold.py')
+    queued_self = _make_exec_fn('queued_self', prefix + 'queued.py')
+    ready_self = _make_exec_fn('ready_self', prefix + 'ready.py')
+    user_fn = _make_exec_fn('user_fn', f'/virtual/app_no_cascade_{int(hookless)}/u.py')
+
+    hl = HooklessSession() if hookless else None
+    rt_probe = JitRuntime()
+    if hl is not None:
+        rt_probe.hookless_session = hl
+    eng = HirEngine() if native_backend() else None
+
+    _rt.install(
+        threshold=2,
+        call_stats=True,
+        fresh=True,
+        hookless=hookless,
+        monitoring_disable=sys.monitoring.DISABLE if hookless else None,
+        self_threshold=3,
+        self_prefixes=(prefix,),
+        self_interleave=0,
+        self_max_bytecode=0,
+    )
+    if hl is not None:
+        hl.begin()
+    try:
+        # 1. With `enqueue=False`, calling `cold_self` never bumps counter or enqueues it (and never disables PY_START).
+        _rt.set_thread_self_accel(True, enqueue=False)
+        try:
+            for i in range(10):
+                assert cold_self(i) == i + 1
+        finally:
+            _rt.set_thread_self_accel(False)
+
+        assert _rt.get_code_state(cold_self.__code__)['state'] == 'COUNTING'
+        assert _rt.get_code_state(cold_self.__code__)['counter'] == 0
+        assert _rt.get_queue_stats() == {'user_compile': 0, 'user_tier_up': 0, 'self_compile': 0, 'self_tier_up': 0}
+
+        # 2. Switching to `enqueue=True` (user-compile mode) counts & enqueues normally, and `enqueue=False` does not
+        #    inflate the counter of an already-queued self function.
+        _rt.set_thread_self_accel(True, enqueue=True)
+        try:
+            for i in range(3):
+                assert queued_self(i) == i + 1
+        finally:
+            _rt.set_thread_self_accel(False)
+
+        assert _rt.get_code_state(queued_self.__code__)['state'] == 'QUEUED'
+        cnt_before = _rt.get_code_state(queued_self.__code__)['counter']
+        _rt.set_thread_self_accel(True, enqueue=False)
+        try:
+            for i in range(5):
+                assert queued_self(i) == i + 1
+        finally:
+            _rt.set_thread_self_accel(False)
+        assert _rt.get_code_state(queued_self.__code__)['counter'] == cnt_before
+
+        # 3. `user_only=True` queue length and `JitRuntime.is_idle(user_only=True)` ignore self-only backlog/in-flight.
+        _rt.set_thread_disabled(True)
+        try:
+            assert _rt.get_compile_queue_length() == 1
+            assert _rt.get_compile_queue_length(user_only=True) == 0
+            assert rt_probe.is_idle() is False
+            assert rt_probe.is_idle(user_only=True) is True
+
+            # Simulate an in-flight self compile (`_busy=1, _user_busy=0`) vs user compile (`_user_busy=1`).
+            rt_probe._busy = 1  # noqa: SLF001
+            assert rt_probe.is_idle() is False
+            assert rt_probe.is_idle(user_only=True) is True
+            rt_probe._user_busy = 1  # noqa: SLF001
+            assert rt_probe.is_idle(user_only=True) is False
+            rt_probe._busy = 0  # noqa: SLF001
+            rt_probe._user_busy = 0  # noqa: SLF001
+        finally:
+            _rt.set_thread_disabled(False)
+
+        # Enqueue a user compile -> now `user_only=True` reports busy until user queue drains.
+        assert user_fn(1) == 2
+        assert user_fn(2) == 3
+        _rt.set_thread_disabled(True)
+        try:
+            assert _rt.get_compile_queue_length() == 2
+            assert _rt.get_compile_queue_length(user_only=True) == 1
+            assert rt_probe.is_idle(user_only=True) is False
+            taken_u = _rt.take_compile_request_for_worker()
+            assert taken_u is not None and taken_u[0] is user_fn.__code__ and taken_u[5] is False
+            assert _rt.get_compile_queue_length(user_only=True) == 0
+            assert rt_probe.is_idle(user_only=True) is True
+            taken_s = _rt.take_compile_request_for_worker()
+            assert taken_s is not None and taken_s[0] is queued_self.__code__ and taken_s[5] is True
+        finally:
+            _rt.set_thread_disabled(False)
+
+        # 4. Already-READY compiler code STILL runs natively under `enqueue=False` without triggering `tier_up_at`!
+        if eng is not None:
+            _rt.set_thread_self_accel(True, enqueue=True)
+            try:
+                for i in range(3):
+                    assert ready_self(i) == i + 1
+            finally:
+                _rt.set_thread_self_accel(False)
+            _rt.set_thread_disabled(True)
+            try:
+                req_r = _rt.take_compile_request_for_worker()
+                assert req_r is not None and req_r[0] is ready_self.__code__ and req_r[5] is True
+                eng.compile_one(
+                    rt_probe,
+                    ready_self.__code__,
+                    (ready_self.__globals__, __import__('builtins').__dict__),
+                )
+                assert _rt.get_code_state(ready_self.__code__)['state'] == 'READY'
+                assert _rt.arm_tier_up(ready_self.__code__, 2) is True
+            finally:
+                _rt.set_thread_disabled(False)
+
+            if hookless:
+                # First call under `enqueue=False` queues `ready_self` into `self_swap_pending` (ignored by user_only).
+                _rt.set_thread_self_accel(True, enqueue=False)
+                try:
+                    assert ready_self(10) == 11
+                finally:
+                    _rt.set_thread_self_accel(False)
+                _rt.set_thread_disabled(True)
+                try:
+                    assert _rt.pending_swaps() >= 1
+                    assert _rt.pending_swaps(user_only=True) == 0
+                    assert rt_probe.is_idle() is False
+                    assert rt_probe.is_idle(user_only=True) is True
+                    _rt.swap_vectorcalls()
+                    assert _rt.has_vectorcall_entry(ready_self)
+                finally:
+                    _rt.set_thread_disabled(False)
+
+            # Call 5 times under `enqueue=False`: native code runs (`native_calls` increments via `call_stats`),
+            # yet `self_tier_up` is NOT enqueued!
+            nc_before = _rt.get_code_state(ready_self.__code__)['native_calls']
+            _rt.set_thread_self_accel(True, enqueue=False)
+            try:
+                for i in range(5):
+                    assert ready_self(i) == i + 1
+            finally:
+                _rt.set_thread_self_accel(False)
+            assert _rt.get_code_state(ready_self.__code__)['native_calls'] >= nc_before + 5
+            assert _rt.get_queue_stats()['self_tier_up'] == 0
+
+            # Switching back to `enqueue=True` (user compile) lets the armed `tier_up_at` fire into `self_tier_up`!
+            _rt.set_thread_self_accel(True, enqueue=True)
+            try:
+                assert ready_self(42) == 43
+            finally:
+                _rt.set_thread_self_accel(False)
+            assert _rt.get_queue_stats()['self_tier_up'] == 1
+            assert _rt.get_compile_queue_length(user_only=True) == 0
+            req_tu = _rt.take_compile_request_for_worker()
+            assert req_tu is not None and req_tu[0] is ready_self.__code__
+            assert req_tu[4] is True and req_tu[5] is True
+            _rt.finish_compile_request(ready_self.__code__)
+    finally:
+        if hl is not None:
+            hl.end()
+        _rt.uninstall()
 
 
 ##
@@ -692,3 +875,71 @@ def test_live_self_accel_zero_scratch_segment_leaks(hookless: bool, workers: int
     assert out['untracked_leaks'] == [], f'untracked GC-heap objects leaked: {out["untracked_leaks"]}'
     assert out['live_scratch_after_idle'] == [], f'paal-scratch did not retire when idle: {out}'
     assert out['threading_scratch'] == [], f'paal-scratch should not spawn threading.Thread: {out}'
+
+
+def test_live_self_accel_no_tail_cascade_and_user_only_wait() -> None:
+    """
+    Live end-to-end verification of both mitigators:
+      1. `wait_jit_idle(user_only=True)` returns promptly once user compiles finish even while `self_compile` jobs are
+         still draining.
+      2. Once user queues are empty and only self-compiles are executing, the `self_compile` queue drains monotonically
+         without enqueuing new waves of secondary self-compiles.
+    """
+
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+    script = (
+        'import json, os, time\n'
+        'import paal\n'
+        'from paal import _rt, api, runtime as prt\n'
+        'from paal.testing import wait_jit_idle\n'
+        'root = os.path.dirname(api._as_code(paal.install).co_filename)\n'
+        'api._self_accel_prefixes = lambda: (\n'
+        '    os.path.join(root, "qbe"),\n'
+        '    os.path.join(root, "asm"),\n'
+        '    os.path.join(root, "hir"),\n'
+        ')\n'
+        'paal.install(\n'
+        '    engine="hir", threshold=2, compile_workers=0,\n'
+        '    self_accel=True, self_threshold=32, self_interleave=0, self_max_bytecode=2048,\n'
+        ')\n'
+        'try:\n'
+        '    fns = []\n'
+        '    for i in range(16):\n'
+        '        ns = {}\n'
+        '        exec(f"def u_{i}(n):\\n    s = 0\\n    for k in range(n): s += k * {i + 1}\\n    return s\\n", ns)\n'
+        '        fns.append(ns[f"u_{i}"])\n'
+        '    for _ in range(4):\n'
+        '        for f in fns:\n'
+        '            f(10)\n'
+        '    assert wait_jit_idle(timeout=60.0, user_only=True)\n'
+        '    qs_after_user = _rt.get_queue_stats()\n'
+        '    assert qs_after_user["user_compile"] == 0 and qs_after_user["user_tier_up"] == 0\n'
+        '    # While draining only self_compile (zero user activity), self_compile must never grow!\n'
+        '    prev_sc = qs_after_user["self_compile"]\n'
+        '    max_growth = 0\n'
+        '    samples = 0\n'
+        '    dl = time.monotonic() + 120.0\n'
+        '    while not prt.is_runtime_idle() and time.monotonic() < dl:\n'
+        '        cur_sc = _rt.get_queue_stats()["self_compile"]\n'
+        '        if cur_sc > prev_sc:\n'
+        '            max_growth = max(max_growth, cur_sc - prev_sc)\n'
+        '        prev_sc = cur_sc\n'
+        '        samples += 1\n'
+        '        time.sleep(0.01)\n'
+        '    assert wait_jit_idle(timeout=30.0)\n'
+        '    print(json.dumps({\n'
+        '        "self_after_user": qs_after_user["self_compile"],\n'
+        '        "max_growth": max_growth,\n'
+        '        "samples": samples,\n'
+        '        "errors": len(prt._RUNTIME._engine.errors),\n'
+        '    }))\n'
+        'finally:\n'
+        '    paal.shutdown()\n'
+    )
+    res = _run_py(script, timeout=180)
+    assert res.returncode == 0, (res.returncode, res.stdout[-1000:], res.stderr[-2000:])
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out['self_after_user'] >= 5, f'expected non-empty self queue right after user_only idle: {out}'
+    assert out['max_growth'] == 0, f'self_compile queue grew during self-only drain (cascade!): {out}'
+    assert out['errors'] == 0, out
