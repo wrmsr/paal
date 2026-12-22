@@ -401,7 +401,7 @@ publish: dist test-install
 	${MAKE} versions
 	read -p "Press enter to publish"
 
-	find dist -maxdepth 1 -type f -print0 | xargs -n1 -P4 -0 ${PYTHON} -m twine upload
+	find dist -maxdepth 1 -type f -print0 | xargs -n1 -P4 -0 uv run twine upload
 
 	${MAKE} _post-publish
 
