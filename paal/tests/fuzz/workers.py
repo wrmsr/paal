@@ -105,6 +105,7 @@ def _worker_main(argv: ta.Sequence[str]) -> int:
         'pid': os.getpid(),
         'asan': caps.asan,
         'tsan': caps.tsan,
+        'ubsan': caps.ubsan,
     }) + '\n')
     proto_out.flush()
 
@@ -321,6 +322,12 @@ class WorkerHandle:
                 env.get('TSAN_OPTIONS', ''),
                 overrides={'log_path': self._san_prefix},
             )
+        if self._caps.ubsan:
+            env['UBSAN_OPTIONS'] = merge_sanitizer_options(
+                env.get('UBSAN_OPTIONS', ''),
+                overrides={'log_path': self._san_prefix},
+                defaults={'print_stacktrace': '1', 'halt_on_error': '1'},
+            )
 
         cmd = [
             sys.executable,
@@ -338,7 +345,7 @@ class WorkerHandle:
             env=env,
         )
 
-        scale = 4.0 if (self._caps.asan or self._caps.tsan) else 1.0
+        scale = 4.0 if (self._caps.asan or self._caps.tsan or self._caps.ubsan) else 1.0
         line, timed_out = self._read_line(self._startup_timeout_s * scale)
         if timed_out or line is None:
             err = self._read_stderr_since(0)
@@ -439,7 +446,7 @@ class WorkerHandle:
                 stderr,
             )
 
-        scale = 4.0 if (self._caps.asan or self._caps.tsan) else 1.0
+        scale = 4.0 if (self._caps.asan or self._caps.tsan or self._caps.ubsan) else 1.0
         line, timed_out = self._read_line(timeout_s * scale)
         elapsed_ms = (time.monotonic() - started) * 1000.0
 
@@ -475,7 +482,7 @@ class WorkerHandle:
             stderr = self._read_stderr_since(stderr_pos)
             san = self._read_san_reports()
             self.close()
-            if san or rc == 66:
+            if san or rc == 66 or ': runtime error: ' in stderr:
                 full_err = (san + '\n' + stderr).strip()
                 return (
                     EngineResult(
@@ -507,7 +514,7 @@ class WorkerHandle:
 
         stderr = self._read_stderr_since(stderr_pos)
         san = self._read_san_reports()
-        if san:
+        if san or ': runtime error: ' in stderr:
             self.close()
             return (
                 EngineResult(

@@ -25,7 +25,7 @@ from ..testing import native_backend
 
 def _patience_scale() -> int:
     bi = _rt.get_build_info()
-    scale = 4 if (bi.get('asan') or bi.get('tsan')) else 1
+    scale = 4 if (bi.get('asan') or bi.get('tsan') or bi.get('ubsan')) else 1
     if os.environ.get('A64_PROGRESS') or os.environ.get('A64_PATIENCE'):
         scale = max(scale, int(float(os.environ.get('A64_PATIENCE', '8'))))
     return min(scale, 12)
@@ -35,6 +35,8 @@ def _run_child(code: str, *args: str, cwd: str | None = None, timeout: int = 120
     env = dict(os.environ)
     if _rt.get_build_info().get('asan'):
         env.setdefault('ASAN_OPTIONS', 'detect_leaks=0')
+    if _rt.get_build_info().get('ubsan'):
+        env.setdefault('UBSAN_OPTIONS', 'print_stacktrace=1:halt_on_error=1')
     return subprocess.run(  # noqa: S603
         [sys.executable, '-W', 'ignore', '-c', code, *args],
         capture_output=True,

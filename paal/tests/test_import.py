@@ -32,6 +32,9 @@ def test_import() -> None:
     assert info['platform'] in {'darwin', 'linux', 'unknown'}
     assert info['machine'] in {'arm64', 'amd64', 'unknown'}
     assert info['internal_api'] == 'cpython-3.15'
+    assert isinstance(info['tsan'], bool)
+    assert isinstance(info['asan'], bool)
+    assert isinstance(info['ubsan'], bool)
 
 
 def test_install_delegates() -> None:

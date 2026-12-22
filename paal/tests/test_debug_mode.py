@@ -23,7 +23,7 @@ from ..utils import marshal as msh
 
 
 _BUILD_INFO = _rt.get_build_info()
-_SUBPROC_TIMEOUT = 300 if (_BUILD_INFO['tsan'] or _BUILD_INFO['asan']) else 60
+_SUBPROC_TIMEOUT = 300 if (_BUILD_INFO['tsan'] or _BUILD_INFO['asan'] or _BUILD_INFO.get('ubsan')) else 60
 
 
 def _run_py(code: str) -> dict[str, ta.Any]:

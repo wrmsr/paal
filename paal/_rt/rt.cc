@@ -1689,7 +1689,7 @@ RT_METHOD(
 // === Low-level testing helpers ===
 
 
-static PyObject *
+static PyObject * _Py_NO_SANITIZE_FUNCTION
 py_call_u64_func(PyObject *module, PyObject *arg)
 {
     if (get_state(module) == nullptr) {

@@ -35,6 +35,7 @@ from ..utils import dataclasses as dc
 
 _TSAN = bool(_rt.get_build_info()['tsan'])
 _ASAN = bool(_rt.get_build_info()['asan'])
+_UBSAN = bool(_rt.get_build_info().get('ubsan'))
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -127,7 +128,7 @@ def _expected_work(idx: int, n: int, box: ta.Any, tbl: dict[tuple[int, int], int
 @pytest.mark.parametrize('hookless', [False, True])
 def test_mt_jit_reclaim_and_paal_gc_concurrent(hookless: bool) -> None:
     _require_native()
-    n_fns = 6 if (_TSAN or _ASAN) else 10
+    n_fns = 6 if (_TSAN or _ASAN or _UBSAN) else 10
     n_threads = 3 if _TSAN else 4
     n_iters = 16 if _TSAN else 40
     fns = _make_workload_family(n_fns)

@@ -402,7 +402,8 @@ flush_slot_float(_PyStackRef *slot, uint64_t f64_bits)
 }
 
 
-static inline uint64_t
+// _Py_NO_SANITIZE_FUNCTION: invokes JIT llpy stubs (no Clang signature prologue) and type-erased C helpers.
+static inline uint64_t _Py_NO_SANITIZE_FUNCTION
 call_helper_raw(uintptr_t fn_addr, uint8_t nargs, const uint64_t *a)
 {
     switch (nargs) {
@@ -439,6 +440,61 @@ call_helper_raw(uintptr_t fn_addr, uint8_t nargs, const uint64_t *a)
         default:
             Py_FatalError("paal: deopt VM OP_CALL_HELPER nargs > 6");
     }
+}
+
+
+static inline PyObject * _Py_NO_SANITIZE_FUNCTION
+call_mat_record_ctor(
+    uintptr_t fn_addr,
+    PyThreadState *tstate,
+    PyObject *callee,
+    _PyStackRef *fbuf,
+    int64_t n_fields,
+    uintptr_t stores_addr
+) {
+    auto fn = reinterpret_cast<PyObject *(*)(
+        PyThreadState *, PyObject *, _PyStackRef *, int64_t, uintptr_t
+    )>(fn_addr);
+    return fn(tstate, callee, fbuf, n_fields, stores_addr);
+}
+
+
+static inline void _Py_NO_SANITIZE_FUNCTION
+call_array_cache_clear(uintptr_t fn_addr, void *cbuf, int64_t start, int64_t count, uint64_t tid)
+{
+    auto clear_fn = reinterpret_cast<void (*)(void *, int64_t, int64_t, uint64_t)>(fn_addr);
+    clear_fn(cbuf, start, count, tid);
+}
+
+
+static inline PyObject * _Py_NO_SANITIZE_FUNCTION
+call_rerun_attr_getter(
+    uintptr_t fn_addr,
+    PyThreadState *tstate,
+    _PyInterpreterFrame *frame,
+    _PyStackRef *win,
+    PyObject *e1,
+    void *e2
+) {
+    auto fn = reinterpret_cast<PyObject *(*)(
+        PyThreadState *, _PyInterpreterFrame *, _PyStackRef *, PyObject *, void *
+    )>(fn_addr);
+    return fn(tstate, frame, win, e1, e2);
+}
+
+
+static inline PyObject * _Py_NO_SANITIZE_FUNCTION
+call_rerun_attr_generic(
+    uintptr_t fn_addr,
+    PyThreadState *tstate,
+    _PyInterpreterFrame *frame,
+    PyObject *owner,
+    uint32_t oparg
+) {
+    auto fn = reinterpret_cast<PyObject *(*)(
+        PyThreadState *, _PyInterpreterFrame *, PyObject *, uint32_t
+    )>(fn_addr);
+    return fn(tstate, frame, owner, oparg);
 }
 
 
@@ -1008,13 +1064,17 @@ hir_deopt_vm(
                     uint16_t va = rd_u16(pc);
                     fbuf[i] = sr_borrow_safe(_PyStackRef{static_cast<uintptr_t>(eval_val(va))});
                 }
-                auto fn = reinterpret_cast<PyObject *(*)(
-                    PyThreadState *, PyObject *, _PyStackRef *, int64_t, uintptr_t
-                )>(static_cast<uintptr_t>(eval_val(v_helper)));
                 PyObject *callee = PyStackRef_AsPyObjectBorrow(
                     _PyStackRef{static_cast<uintptr_t>(eval_val(v_callee))});
                 uintptr_t stores_addr = static_cast<uintptr_t>(eval_val(v_stores));
-                PyObject *made = fn(tstate, callee, fbuf, static_cast<int64_t>(n_fields), stores_addr);
+                PyObject *made = call_mat_record_ctor(
+                    static_cast<uintptr_t>(eval_val(v_helper)),
+                    tstate,
+                    callee,
+                    fbuf,
+                    static_cast<int64_t>(n_fields),
+                    stores_addr
+                );
                 if (made == nullptr) {
                     deopt_oom();
                 }
@@ -1065,9 +1125,13 @@ hir_deopt_vm(
                 if (n_caches > 0) {
                     auto *cbuf = reinterpret_cast<uint64_t *>(static_cast<uintptr_t>(eval_val(v_cache_buf)));
                     if (cbuf[0] != 0ULL) {
-                        auto clear_fn = reinterpret_cast<void (*)(void *, int64_t, int64_t, uint64_t)>(
-                            static_cast<uintptr_t>(eval_val(v_clear_fn)));
-                        clear_fn(cbuf, 0, static_cast<int64_t>(n_caches), static_cast<uint64_t>(_Py_ThreadId()));
+                        call_array_cache_clear(
+                            static_cast<uintptr_t>(eval_val(v_clear_fn)),
+                            cbuf,
+                            0,
+                            static_cast<int64_t>(n_caches),
+                            static_cast<uint64_t>(_Py_ThreadId())
+                        );
                     }
                 }
                 break;
@@ -1276,10 +1340,8 @@ hir_deopt_vm(
                             win[0] = win[2];
                             win[2] = PyStackRef_NULL;
                         }
-                        auto fn = reinterpret_cast<PyObject *(*)(
-                            PyThreadState *, _PyInterpreterFrame *, _PyStackRef *, PyObject *, void *
-                        )>(static_cast<uintptr_t>(eval_val(v_e0)));
-                        res = fn(
+                        res = call_rerun_attr_getter(
+                            static_cast<uintptr_t>(eval_val(v_e0)),
                             tstate,
                             frame,
                             win,
@@ -1290,12 +1352,15 @@ hir_deopt_vm(
                     }
 
                     case RERUN_LOAD_ATTR_GENERIC: {
-                        auto fn = reinterpret_cast<PyObject *(*)(
-                            PyThreadState *, _PyInterpreterFrame *, PyObject *, uint32_t
-                        )>(static_cast<uintptr_t>(eval_val(v_e0)));
                         PyObject *owner = PyStackRef_AsPyObjectBorrow(
                             _PyStackRef{static_cast<uintptr_t>(eval_val(v_e1))});
-                        res = fn(tstate, frame, owner, oparg);
+                        res = call_rerun_attr_generic(
+                            static_cast<uintptr_t>(eval_val(v_e0)),
+                            tstate,
+                            frame,
+                            owner,
+                            oparg
+                        );
                         _PyStackRef saved = win[0];
                         win[0] = PyStackRef_NULL;
                         frame->stackpointer = win;

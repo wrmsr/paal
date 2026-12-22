@@ -353,6 +353,14 @@ def test_merge_sanitizer_options_preserves_parent_flags():
         )
         == 'detect_leaks=1:suppressions=rules/a.supp:log_path=logs/asan'
     )
+    assert (
+        merge_sanitizer_options(
+            'suppressions=rules/u.supp',
+            overrides={'log_path': 'logs/san_ubsan'},
+            defaults={'print_stacktrace': '1', 'halt_on_error': '1'},
+        )
+        == 'suppressions=rules/u.supp:print_stacktrace=1:halt_on_error=1:log_path=logs/san_ubsan'
+    )
 
 
 def test_chaos_allows_ceval_expected_recursion_error():

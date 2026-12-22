@@ -33,6 +33,7 @@ class BuildCapabilities:
     asan: bool
     tsan: bool
     native_backend: bool
+    ubsan: bool = False
 
 
 def get_build_capabilities() -> BuildCapabilities:
@@ -46,6 +47,7 @@ def get_build_capabilities() -> BuildCapabilities:
             platform=str(info.get('platform', 'unknown')),
             asan=bool(info.get('asan', False)),
             tsan=bool(info.get('tsan', False)),
+            ubsan=bool(info.get('ubsan', False)),
             native_backend=machine in ('amd64', 'arm64'),
         )
     except Exception:  # noqa: BLE001
@@ -54,6 +56,7 @@ def get_build_capabilities() -> BuildCapabilities:
             platform='unknown',
             asan=False,
             tsan=False,
+            ubsan=False,
             native_backend=False,
         )
 

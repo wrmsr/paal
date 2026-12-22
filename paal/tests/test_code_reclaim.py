@@ -29,7 +29,7 @@ from ..testing import wait_jit_idle
 
 
 _BUILD_INFO = _rt.get_build_info()
-_SAN = bool(_BUILD_INFO['tsan'] or _BUILD_INFO['asan'])
+_SAN = bool(_BUILD_INFO['tsan'] or _BUILD_INFO['asan'] or _BUILD_INFO.get('ubsan'))
 _WAIT_S = 180.0 if _SAN else 30.0
 
 

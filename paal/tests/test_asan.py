@@ -13,11 +13,16 @@ Runs cleanly on both regular and ASan-instrumented builds, exercising:
 import array
 import asyncio
 import bisect
+import ctypes as ct
 import functools
 import gc
+import glob
 import os
+import shlex
+import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import threading
 import time
@@ -36,7 +41,10 @@ from ..utils import dataclasses as dc
 ##
 
 
-_ASAN = bool(_rt.get_build_info()['asan'])
+_BUILD_INFO = _rt.get_build_info()
+_ASAN = bool(_BUILD_INFO['asan'])
+_UBSAN = bool(_BUILD_INFO['ubsan'])
+_SAN = _ASAN or _UBSAN
 _G_BIAS = 3
 
 
@@ -66,7 +74,7 @@ class _WeakStructRec:
 
 def _wait_ready(fn: ta.Any, timeout: float | None = None) -> dict[str, ta.Any] | None:
     if timeout is None:
-        timeout = 180.0 if _ASAN else 90.0
+        timeout = 180.0 if _SAN else 90.0
     co = fn.__code__
     _rt.set_thread_disabled(True)
     try:
@@ -87,7 +95,7 @@ def _drive_tier2(
         timeout: float | None = None,
 ) -> ta.Mapping[str, ta.Any] | None:
     if timeout is None:
-        timeout = 240.0 if _ASAN else 90.0
+        timeout = 240.0 if _SAN else 90.0
     deadline = time.monotonic() + timeout
     idx = 0
     while time.monotonic() < deadline:
@@ -140,6 +148,7 @@ def _native() -> None:
 def test_asan_build_info_and_code_memory() -> None:
     info = _rt.get_build_info()
     assert isinstance(info['asan'], bool)
+    assert isinstance(info['ubsan'], bool)
     if info['asan']:
         assert _rt.get_asan_addrs() is not None
         mem = _rt.CodeMemory(64)
@@ -149,6 +158,21 @@ def test_asan_build_info_and_code_memory() -> None:
         del mem
     else:
         assert _rt.get_asan_addrs() is None
+
+    rt_path = _rt.__file__
+    assert rt_path is not None
+    with open(rt_path, 'rb') as f:
+        rt_bytes = f.read()
+    if info['ubsan']:
+        assert hasattr(ct.CDLL(None), '__ubsan_handle_add_overflow')
+        assert b'__ubsan_handle_' in rt_bytes
+    else:
+        assert b'__ubsan_handle_' not in rt_bytes
+
+    # Regression: zero-length buffer with a NULL data pointer must not pass nullptr to memcpy/memcmp (UBSan nonnull).
+    empty_mem = _rt.CodeMemory(64)
+    empty_mem.write(0, (ct.c_ubyte * 0).from_address(0))
+    del empty_mem
 
 
 def test_asan_hir_tiers_splicing_frameless_and_deopts() -> None:
@@ -447,6 +471,10 @@ def test_asan_vault_relocatable_roundtrip() -> None:
     pkg_root = os.path.dirname(os.path.dirname(os.path.abspath(_rt.__file__)))
     env = dict(os.environ)
     env['PYTHONPATH'] = pkg_root
+    if _ASAN:
+        env.setdefault('ASAN_OPTIONS', 'detect_leaks=0')
+    if _UBSAN:
+        env.setdefault('UBSAN_OPTIONS', 'print_stacktrace=1:halt_on_error=1')
 
     with tempfile.TemporaryDirectory() as td:
         for phase, marker in (('train', 'TRAIN_OK'), ('reload', 'RELOAD_OK')):
@@ -461,3 +489,81 @@ def test_asan_vault_relocatable_roundtrip() -> None:
             )
             assert res.returncode == 0, (phase, res.returncode, res.stdout[-500:], res.stderr[-1500:])
             assert marker in res.stdout, (phase, res.stdout[-500:], res.stderr[-1500:])
+
+
+_UBSAN_PROBE_C = r"""
+#include <limits.h>
+int paal_ubsan_trigger_add_overflow(int x) {
+    return x + 1;
+}
+"""
+
+
+def test_ubsan_runtime_proof_of_life() -> None:
+    """
+    Verify UBSan actively catches C/C++ UB in a loaded extension under this interpreter and that `paal._rt`'s
+    `_Py_NO_SANITIZE_FUNCTION` indirect JIT call path (`call_u64_func`) runs cleanly under Clang `-fsanitize=function`.
+    """
+
+    if not _UBSAN:
+        pytest.skip('requires UBSan build')
+
+    # Verify `_rt.call_u64_func` executes raw machine code without tripping Clang `-fsanitize=function`.
+    stub = (
+        b'\x48\xc7\xc0\x2a\x00\x00\x00\xc3'
+        if _BUILD_INFO['machine'] == 'amd64' else
+        b'\x40\x05\x80\xd2\xc0\x03\x5f\xd6'
+    )
+    mem = _rt.CodeMemory(len(stub))
+    mem.write(0, stub)
+    mem.make_executable()
+    assert _rt.call_u64_func(mem.addr) == 42
+
+    cc_raw = sysconfig.get_config_var('CC') or 'cc'
+    cc_cmd = shlex.split(cc_raw)
+    if shutil.which(cc_cmd[0]) is None:
+        pytest.skip(f'C compiler not available: {cc_cmd[0]}')
+
+    with tempfile.TemporaryDirectory(prefix='paal-ubsan-pol-') as td:
+        src = os.path.join(td, 'probe.c')
+        so = os.path.join(td, 'probe.so')
+        with open(src, 'w', encoding='utf-8') as f:
+            f.write(_UBSAN_PROBE_C)
+        compile_flags = [*cc_cmd, '-O1', '-g', '-fPIC', '-shared', '-fsanitize=undefined']
+        if _ASAN:
+            compile_flags.append('-fsanitize=address')
+        compile_flags.extend([src, '-o', so])
+        comp = subprocess.run(compile_flags, capture_output=True, text=True, timeout=60, check=False)  # noqa: S603
+        assert comp.returncode == 0, (comp.returncode, comp.stdout, comp.stderr)
+
+        driver = (
+            'import ctypes as ct, sys\n'
+            'lib = ct.CDLL(sys.argv[1])\n'
+            'lib.paal_ubsan_trigger_add_overflow.argtypes = [ct.c_int]\n'
+            'lib.paal_ubsan_trigger_add_overflow.restype = ct.c_int\n'
+            'print("VAL", lib.paal_ubsan_trigger_add_overflow(0x7fffffff))\n'
+        )
+        for halt in (1, 0):
+            log_prefix = os.path.join(td, f'ubsan_h{halt}')
+            env = dict(os.environ)
+            if _ASAN:
+                env['ASAN_OPTIONS'] = f'detect_leaks=0:symbolize=0:log_path={log_prefix}'
+            env['UBSAN_OPTIONS'] = f'print_stacktrace=1:symbolize=0:halt_on_error={halt}:log_path={log_prefix}'
+            res = subprocess.run(  # noqa: S603
+                [sys.executable, '-W', 'ignore', '-c', driver, so],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            logs: list[str] = [res.stderr]
+            for lp in sorted(glob.glob(log_prefix + '*')):
+                with open(lp, encoding='utf-8', errors='replace') as f:
+                    logs.append(f.read())
+            combined = '\n'.join(logs)
+            assert 'runtime error: signed integer overflow' in combined, (halt, res.returncode, combined)
+            if halt:
+                assert res.returncode != 0, (res.returncode, combined)
+            else:
+                assert res.returncode == 0, (res.returncode, combined)

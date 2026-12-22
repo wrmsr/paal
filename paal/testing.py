@@ -22,7 +22,11 @@ from . import get_code_state
 
 
 _BUILD_INFO = _rt.get_build_info()
-_SANITIZER_TIMEOUT_SCALE = 4.0 if (_BUILD_INFO['asan'] or _BUILD_INFO['tsan']) else 1.0
+_SANITIZER_TIMEOUT_SCALE = (
+    4.0
+    if (_BUILD_INFO['asan'] or _BUILD_INFO['tsan'] or _BUILD_INFO.get('ubsan'))
+    else 1.0
+)
 
 
 def _default_timeout(timeout: float | None, base: float = 60.0) -> float:

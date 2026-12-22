@@ -56,6 +56,7 @@ def _has_sanitizer(name: str) -> bool:
 
 _TSAN = _has_sanitizer('thread')
 _ASAN = _has_sanitizer('address')
+_UBSAN = _has_sanitizer('undefined')
 
 
 ##
@@ -149,6 +150,7 @@ class BuildConfig:
 
         *(['-fsanitize=thread'] if _TSAN else []),
         *(['-fsanitize=address'] if _ASAN else []),
+        *(['-fsanitize=undefined', '-DPAAL_UBSAN=1'] if _UBSAN else []),
 
         *(
             [
@@ -171,6 +173,7 @@ class BuildConfig:
 
         *(['-fsanitize=thread'] if _TSAN else []),
         *(['-fsanitize=address'] if _ASAN else []),
+        *(['-fsanitize=undefined'] if _UBSAN else []),
 
         *(['-Wl,-z,noexecstack'] if _IS_LINUX else []),
     ]

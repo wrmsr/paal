@@ -260,8 +260,9 @@ hot_code_state(PyThreadState *tstate, PyCodeObject *code, RtState **state_out)
 
 
 // Run a frame on its native code. Owns the frame's lifecycle from here (teardown, or the deopt hand-off to ceval).
-// (always inlined: the hook and the direct-call entry each run it on every native call - one call layer less, docs/45)
-__attribute__((always_inline)) inline PyObject *
+// (always inlined: the hook and the direct-call entry each run it on every native call - one call layer less, docs/45;
+// _Py_NO_SANITIZE_FUNCTION: JIT-emitted entry points have no Clang -fsanitize=function type signature prologue.)
+__attribute__((always_inline)) _Py_NO_SANITIZE_FUNCTION inline PyObject *
 run_native(
     PyThreadState *tstate,
     _PyInterpreterFrame *frame,

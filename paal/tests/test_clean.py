@@ -371,7 +371,7 @@ def test_scratch_runner_lifecycle_deferred_and_retirement() -> None:
 
 
 _BUILD_INFO = _rt.get_build_info()
-_SAN = bool(_BUILD_INFO['tsan'] or _BUILD_INFO['asan'])
+_SAN = bool(_BUILD_INFO['tsan'] or _BUILD_INFO['asan'] or _BUILD_INFO.get('ubsan'))
 
 
 def test_import_paal_spawns_no_background_threads() -> None:

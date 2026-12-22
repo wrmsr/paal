@@ -78,8 +78,10 @@ Read **every line** of the diff for:
      > `HAVE_COMPUTED_GOTOS` undefined). Wrap `conftest` (excluding `BIGenDianSyS`/`LiTTleEnDian`/`noonsees` probes),
      > `FREEZE_MODULE_BOOTSTRAP`, and `HOSTRUNNER` in an ASLR-retry exec wrapper, and verify `grep -c "FATAL:
      > ThreadSanitizer" config.log == 0` before running `make`.
-   - [ ] ASan `~/.pyenv/versions/X.Y.Zt-asan` + `.venv-asan` + `/tmp/paal-asan-run` overlay (see
-     [`docs/110-asan-support.md`](docs/110-asan-support.md)).
+   - [ ] ASan+UBSan `~/.pyenv/versions/X.Y.Zt-asan` + `.venv-asan` + `/tmp/paal-asan-run` overlay (built with Clang
+     `--disable-gil --with-address-sanitizer --with-undefined-behavior-sanitizer --with-assertions`; see
+     [`docs/110-asan-support.md`](docs/110-asan-support.md) and
+     [`docs/128-ubsan-support.md`](docs/128-ubsan-support.md)).
    - [ ] On minor upgrades (or when cross-testing arm64): update `x/a64/` cross-compiled CPython.
 
 4. Recreate `.venv` from `X.Y.Zt-pgo-lto`:
@@ -335,14 +337,15 @@ upgrade done:
     paal/mir/tests/test_tsan.py paal/tests/test_tsan.py paal/utils/tests/test_arena.py
   ls -la /tmp/tsan_report* 2>/dev/null || echo "ZERO TSAN REPORTS"
   ```
-- [ ] **ASan verification** (using `X.Y.Zt-asan` + `/tmp/paal-asan-run`, 0 ASan reports):
+- [ ] **ASan+UBSan verification** (using `X.Y.Zt-asan` + `/tmp/paal-asan-run`, 0 ASan/UBSan reports):
   ```bash
   cd /tmp/paal-asan-run
   rm -f /tmp/asan_report*
   ASAN_OPTIONS="detect_leaks=0:log_path=/tmp/asan_report" \
+  UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1:log_path=/tmp/asan_report" \
     /work/git/.venv-asan/bin/python -m pytest -n 4 \
-    paal/mir/tests/test_asan.py paal/tests/test_asan.py paal/utils/tests/test_arena.py
-  ls -la /tmp/asan_report* 2>/dev/null || echo "ZERO ASAN REPORTS"
+    paal/mir/tests/test_asan.py paal/tests/test_asan.py
+  ls -la /tmp/asan_report* 2>/dev/null || echo "ZERO ASAN/UBSAN REPORTS"
   ```
 - [ ] **Stdlib soak & cross-arch check:**
   ```bash
@@ -350,4 +353,4 @@ upgrade done:
   ./python x/selfcompile.py --arch both --jobs 8  # cross-arch amd64 + arm64 sanity
   ```
 - [ ] **Confirm main `_rt` is clean non-sanitizer** (`get_build_info()['tsan'] is False and get_build_info()['asan'] is
-  False`) and `ref/cpython` has a clean working tree (`git -C ref/cpython status -s` empty).
+  False and get_build_info()['ubsan'] is False`) and `ref/cpython` has a clean working tree (`git -C ref/cpython status -s` empty).

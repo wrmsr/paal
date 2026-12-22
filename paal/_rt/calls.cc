@@ -539,7 +539,8 @@ fill_defaults(
 }
 
 
-__attribute__((always_inline)) static inline PyObject *
+// _Py_NO_SANITIZE_FUNCTION: JIT-emitted entry points have no Clang -fsanitize=function type signature prologue.
+__attribute__((always_inline)) _Py_NO_SANITIZE_FUNCTION static inline PyObject *
 exec_direct_frame_var(
     PyThreadState *tstate,
     _PyInterpreterFrame *frame,
@@ -622,7 +623,7 @@ exec_direct_frame_var(
 }
 
 
-__attribute__((always_inline)) static inline PyObject *
+__attribute__((always_inline)) _Py_NO_SANITIZE_FUNCTION static inline PyObject *
 exec_direct_frame(
     PyThreadState *tstate,
     _PyInterpreterFrame *frame,
@@ -1064,7 +1065,7 @@ RT_HELPER("rt_call_kw_py", call_kw_py);
 // Helper to invoke a callee's frameless register-passing entry (`fast_frameless_entry`) from C direct-call paths
 // (`rt_call_vec` / `rt_call_ex`) with exact positional arguments (`0..7`), zero `_PyInterpreterFrame`,
 // and zero argument refcount churn (borrowed `self` + `items` remain alive in caller until return).
-__attribute__((always_inline)) static inline bool
+__attribute__((always_inline)) _Py_NO_SANITIZE_FUNCTION static inline bool
 try_call_frameless(
     PyThreadState *tstate,
     _PyInterpreterFrame *caller,
@@ -2080,7 +2081,7 @@ RT_HELPER("rt_call_map_ctor", call_map_ctor);
 // `arg` is borrowed: the value sent, or nullptr for a plain __next__ (None is pushed, as gen_send_ex2 pushes it).
 // 0: the generator yielded *out. 1: it returned *out - None when it simply ended. -1: it raised. *out is a new
 // reference in the first two. The caller holds the generator, as tp_iternext's caller does.
-int
+_Py_NO_SANITIZE_FUNCTION int
 gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **out)
 {
     int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);

@@ -322,6 +322,9 @@ fill_trap_bytes(char *dst, size_t len)
 static bool
 code_forced_write(void *addr, const void *data, size_t len)
 {
+    if (len == 0) {
+        return true;
+    }
     int fd;
     do {
         fd = open("/proc/self/mem", O_RDWR | O_CLOEXEC);
@@ -392,7 +395,7 @@ poison_code_range(void *addr, size_t len, bool is_map_jit, bool is_forced)
 
 
 #if RT_CODE_FORCED_WRITES
-static bool
+static bool _Py_NO_SANITIZE_FUNCTION
 code_probe_call(char *at, uint32_t value)
 {
 #if defined(__x86_64__)
@@ -455,7 +458,7 @@ code_forced_probe(char *base, const unsigned char *nonce, size_t nonce_len)
 
 
 #if RT_CODE_MAP_JIT
-static bool
+static bool _Py_NO_SANITIZE_FUNCTION
 code_map_jit_probe_chunk(char *base)
 {
     uint32_t val1 = 17;
@@ -1160,12 +1163,17 @@ code_memory_write(PyObject *obj, PyObject *args)
     }
     if (
         offset < 0 ||
+        data.len < 0 ||
         static_cast<size_t>(offset) > self->size ||
         static_cast<size_t>(data.len) > self->size - static_cast<size_t>(offset)
     ) {
         PyBuffer_Release(&data);
         PyErr_SetString(PyExc_ValueError, "write exceeds CodeMemory bounds");
         return nullptr;
+    }
+    if (data.len == 0) {
+        PyBuffer_Release(&data);
+        Py_RETURN_NONE;
     }
 
     if (self->is_map_jit) {

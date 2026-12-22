@@ -317,8 +317,11 @@ def test_asan_runtime_proof_of_life() -> None:
 
     def run_mode(mode: str, asan_opts: str) -> subprocess.CompletedProcess[str]:
         env = dict(base_env)
-        # Isolate subprocess ASAN_OPTIONS from any outer log_path so reports write cleanly to stderr.
+        # Isolate subprocess ASAN_OPTIONS and UBSAN_OPTIONS from any outer log_path (in combined ASan+UBSan builds
+        # both share sanitizer_common's log_path) so reports write cleanly to stderr.
         env['ASAN_OPTIONS'] = asan_opts
+        if _rt.get_build_info().get('ubsan'):
+            env['UBSAN_OPTIONS'] = 'print_stacktrace=0:halt_on_error=1'
         return subprocess.run(  # noqa: S603
             [sys.executable, '-c', _PROOF_OF_LIFE_SRC, mode],
             cwd=pkg_root,
