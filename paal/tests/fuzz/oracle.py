@@ -34,6 +34,10 @@ _MAX_CANON_DEPTH = 12
 _MAX_CANON_ITEMS = 256
 _MAX_STR_LEN = 2048
 _BIG_INT_BITS = 53
+_HARNESS_FN_NAMES = frozenset({'run_typical', 'run_adversarial', 'mutate_state', 'refcount_probe'})
+_DEPTH_SWEEP_ORDER: tuple[int, ...] = (*range(80, 175), *range(40, 80))
+_DEPTH_SWEEP_MAX_DIFFS = 8
+_DEPTH_SWEEP_BUDGET_S = 2.5
 
 
 class _RefSentinel:
@@ -330,6 +334,159 @@ def _measure_refcounts(
     return deltas, alive
 
 
+def _collect_watched_module_objects(mod: types.ModuleType) -> list[tuple[str, ta.Any]]:
+    """
+    Collect non-immortal module-level objects whose reference counts must remain stable across steady calls:
+    explicit `REFCOUNT_WATCH` names, module-defined functions, and their non-immortal `__defaults__` /
+    `__kwdefaults__` values (catching leaks like `RT-B2` generator-func leaks and `RT-B5` kw-default leaks).
+    """
+
+    items: list[tuple[str, ta.Any]] = []
+    seen_ids: set[int] = set()
+
+    def _add(label: str, obj: ta.Any) -> None:
+        if obj is None or isinstance(obj, (bool, int, float, str, bytes)):
+            return
+        oid = id(obj)
+        if oid in seen_ids:
+            return
+        seen_ids.add(oid)
+        items.append((label, obj))
+
+    watch_names = getattr(mod, 'REFCOUNT_WATCH', ())
+    for name in watch_names:
+        if isinstance(name, str) and name in mod.__dict__:
+            _add(f'watch:{name}', mod.__dict__[name])
+
+    for name in sorted(mod.__dict__):
+        if name.startswith('__') or name in _HARNESS_FN_NAMES:
+            continue
+        val = mod.__dict__[name]
+        if isinstance(val, types.FunctionType) and val.__module__ == mod.__name__:
+            _add(f'fn:{name}', val)
+            defs = val.__defaults__
+            if defs:
+                for idx, dv in enumerate(defs):
+                    _add(f'def:{name}[{idx}]', dv)
+            kwdefs = val.__kwdefaults__
+            if kwdefs:
+                for k in sorted(kwdefs):
+                    _add(f'kwdef:{name}.{k}', kwdefs[k])
+
+    return items
+
+
+def _measure_module_refcounts(
+        mod: types.ModuleType,
+        run_typical: ta.Callable[[int], ta.Any],
+        refcount_probe: ta.Callable[[list[ta.Any]], ta.Any] | None,
+        calls: int,
+        *,
+        tap: EngineTap | None = None,
+        depth_sweep: bool = False,
+) -> tuple[tuple[str, int], ...]:
+    """Snapshot refcounts of watched module objects across repeated steady (and optional depth-swept) calls."""
+
+    if calls <= 0:
+        return ()
+    watched = _collect_watched_module_objects(mod)
+    if not watched:
+        return ()
+
+    sentinels = [_RefSentinel(200 + i) for i in range(4)]
+
+    def _run_one() -> None:
+        if tap is not None:
+            tap.set_thread_disabled(False)
+        try:
+            if callable(refcount_probe):
+                _call_raw(refcount_probe, sentinels)
+            else:
+                _call_raw(run_typical, 0)
+        finally:
+            if tap is not None:
+                tap.set_thread_disabled(True)
+
+    def _measure_once() -> list[tuple[str, int]]:
+        if tap is not None:
+            tap.wait_idle()
+        gc.collect()
+        before = [sys.getrefcount(obj) for _, obj in watched]
+        for _ in range(calls):
+            _run_one()
+        if depth_sweep:
+            # Cross datastack chunk boundaries twice to catch slow-path default/kwargs leaks (RT-B5).
+            deadline = time.monotonic() + 1.5
+            for _rep in range(2):
+                for d in range(85, 165):
+                    if time.monotonic() >= deadline:
+                        break
+                    _call_at_depth(d, run_typical, 0, tap=tap)
+        if tap is not None:
+            tap.wait_idle()
+        gc.collect()
+        after = [sys.getrefcount(obj) for _, obj in watched]
+        return [
+            (label, a - b)
+            for (label, _obj), b, a in zip(watched, before, after)
+            if a != b
+        ]
+
+    # Warm one call to absorb lazy caches before snapshotting.
+    _run_one()
+    nonzero = _measure_once()
+    # A tier-up or deopt-storm recompile landing during the first measurement window pins referenced functions/objects
+    # in CodeMemory metadata once; confirm with up to two settled re-measurements so only persistent per-call leaks
+    # are reported.
+    if nonzero and tap is not None and tap.is_jit:
+        for _confirm in range(2):
+            nonzero = _measure_once()
+            if not nonzero:
+                break
+    return tuple(nonzero)
+
+
+def _call_at_depth(
+        depth: int,
+        fn: ta.Callable[[int], ta.Any],
+        step: int,
+        *,
+        tap: EngineTap | None = None,
+) -> CanonicalOutcome:
+    """
+    Push `depth` real interpreted CPython frames onto `tstate->datastack_chunk` (with JIT disabled on this
+    thread so the padding frames stay interpreted) before invoking `fn(step)` at the target datastack offset.
+    """
+
+    if depth > 0:
+        return _call_at_depth(depth - 1, fn, step, tap=tap)
+    return call_outcome(fn, step, tap=tap)
+
+
+def _run_depth_sweep(
+        fn: ta.Callable[[int], ta.Any],
+        *,
+        tap: EngineTap | None = None,
+) -> tuple[tuple[int, CanonicalOutcome], ...]:
+    """
+    Invoke `fn(0)` across a full datastack chunk span (`_DEPTH_SWEEP_ORDER`), returning any depths whose
+    outcome diverges from depth 0 (catching chunk-boundary frame-push slow-path bugs like `RT-B5`).
+    """
+
+    base = call_outcome(fn, 0, tap=tap)
+    diffs: list[tuple[int, CanonicalOutcome]] = []
+    deadline = time.monotonic() + _DEPTH_SWEEP_BUDGET_S
+    for d in _DEPTH_SWEEP_ORDER:
+        if time.monotonic() >= deadline:
+            break
+        out = _call_at_depth(d, fn, 0, tap=tap)
+        if out != base:
+            diffs.append((d, out))
+            if len(diffs) >= _DEPTH_SWEEP_MAX_DIFFS:
+                break
+    return tuple(diffs)
+
+
 def compare_phases(
         got: PhaseRun,
         want: PhaseRun,
@@ -358,6 +515,16 @@ def compare_phases(
             if g != w:
                 return 'mismatch', f'invalidation[{p_idx}][{idx}]:\n  got:  {g}\n  want: {w}'
 
+    if got.depth_sweep_diffs != want.depth_sweep_diffs:
+        return (
+            'mismatch',
+            (
+                f'depth_sweep: datastack chunk-boundary divergence:\n'
+                f'  got:  {got.depth_sweep_diffs[:4]}\n'
+                f'  want: {want.depth_sweep_diffs[:4]}'
+            ),
+        )
+
     if want.refcount_deltas and got.refcount_deltas:
         slack = max(2, refcount_calls // 2)
         if len(got.refcount_deltas) != len(want.refcount_deltas):
@@ -376,6 +543,22 @@ def compare_phases(
                 'refcount_drift',
                 f'leaked temporary sentinel(s): weakrefs_alive got={got.weakrefs_alive} want={want.weakrefs_alive}',
             )
+
+    if got.module_rc_deltas or want.module_rc_deltas:
+        mod_slack = max(2, refcount_calls // 2) if refcount_calls > 0 else 2
+        g_map = dict(got.module_rc_deltas)
+        w_map = dict(want.module_rc_deltas)
+        for key in sorted(set(g_map) | set(w_map)):
+            gd = g_map.get(key, 0)
+            wd = w_map.get(key, 0)
+            if abs(gd - wd) >= mod_slack:
+                return (
+                    'refcount_drift',
+                    (
+                        f'module object {key!r} refcount drift over {refcount_calls} calls: '
+                        f'got={gd:+d} want={wd:+d} (slack={mod_slack})'
+                    ),
+                )
 
     return None, ''
 
@@ -397,6 +580,8 @@ def execute_case(
         refcount_calls: int = 8,
         run_forcing: bool | None = None,
         forcing_max_sites: int = 4,
+        depth_sweep: bool | None = None,
+        run_pass_oracle: bool | None = None,
         deterministic_mod_name: bool = False,
 ) -> EngineResult:
     """Run one `FuzzCase` against an `EngineTap`, returning full phase results, coverage, and any failure."""
@@ -529,23 +714,53 @@ def execute_case(
                         step_res.extend(_run_all_steps(run_adversarial, adversarial_steps, tap=tap))
                     inval_outs.append(tuple(step_res))
 
-            # Phase 5: Reference-count & weakref leak check.
+            # Phase 5: Reference-count & weakref leak check (sentinels + whole-module objects).
+            do_depth_sweep = tap.mode.depth_sweep if depth_sweep is None else depth_sweep
             rc_deltas: tuple[int, ...] = ()
             wr_alive = 0
-            if callable(refcount_probe) and refcount_calls > 0:
+            mod_rc_deltas: tuple[tuple[str, int], ...] = ()
+            if refcount_calls > 0:
                 if tap.is_jit and not tap.mode.self_accel:
                     tap.wait_idle(timeout=15.0)
-                rc_deltas, wr_alive = _measure_refcounts(refcount_probe, refcount_calls, tap=tap)
-                # Re-measure once after waiting for idle if drift looks off (a compile may have landed mid-window).
-                if expected is not None and tap.is_jit and expected.refcount_deltas:
-                    slack = max(2, refcount_calls // 2)
-                    bad_rc = (
-                        any(abs(g - w) >= slack for g, w in zip(rc_deltas, expected.refcount_deltas)) or
-                        wr_alive > expected.weakrefs_alive
-                    )
-                    if bad_rc:
+                if callable(refcount_probe):
+                    rc_deltas, wr_alive = _measure_refcounts(refcount_probe, refcount_calls, tap=tap)
+                    # Re-measure once after waiting for idle if drift looks off (a compile may have landed mid-window).
+                    if expected is not None and tap.is_jit and expected.refcount_deltas:
+                        slack = max(2, refcount_calls // 2)
+                        bad_rc = (
+                            any(abs(g - w) >= slack for g, w in zip(rc_deltas, expected.refcount_deltas)) or
+                            wr_alive > expected.weakrefs_alive
+                        )
+                        if bad_rc:
+                            tap.wait_targets_or_idle(primary_targets, timeout=15.0)
+                            rc_deltas, wr_alive = _measure_refcounts(refcount_probe, refcount_calls, tap=tap)
+
+                mod_rc_deltas = _measure_module_refcounts(
+                    mod,
+                    run_typical,
+                    refcount_probe if callable(refcount_probe) else None,
+                    refcount_calls,
+                    tap=tap,
+                    depth_sweep=do_depth_sweep,
+                )
+                if expected is not None and tap.is_jit and mod_rc_deltas:
+                    mod_slack = max(2, refcount_calls // 2)
+                    w_map = dict(expected.module_rc_deltas)
+                    if any(abs(d - w_map.get(k, 0)) >= mod_slack for k, d in mod_rc_deltas):
                         tap.wait_targets_or_idle(primary_targets, timeout=15.0)
-                        rc_deltas, wr_alive = _measure_refcounts(refcount_probe, refcount_calls, tap=tap)
+                        mod_rc_deltas = _measure_module_refcounts(
+                            mod,
+                            run_typical,
+                            refcount_probe if callable(refcount_probe) else None,
+                            refcount_calls,
+                            tap=tap,
+                            depth_sweep=do_depth_sweep,
+                        )
+
+            # Phase 5b: Optional datastack chunk-boundary depth sweep (`RT-B5` class).
+            depth_diffs: tuple[tuple[int, CanonicalOutcome], ...] = ()
+            if do_depth_sweep:
+                depth_diffs = _run_depth_sweep(run_typical, tap=tap)
 
             phases = PhaseRun(
                 typical=typical_out,
@@ -554,6 +769,8 @@ def execute_case(
                 invalidations=tuple(inval_outs),
                 refcount_deltas=rc_deltas,
                 weakrefs_alive=wr_alive,
+                module_rc_deltas=mod_rc_deltas,
+                depth_sweep_diffs=depth_diffs,
             )
 
             if tap.is_jit and tap.mode.reclaim_code:
@@ -623,28 +840,37 @@ def execute_case(
                         elapsed_ms=(time.monotonic() - started) * 1000.0,
                     )
 
+            # Helper shared by forcing sweep and white-box pass-bisection oracle.
+            def _check_recompiled(label: str) -> str | None:
+                if expected is None:
+                    return None
+                got_typ = _run_all_steps(run_typical, typical_steps, tap=tap)
+                if mutate_phases == 0:
+                    if got_typ != expected.typical:
+                        return f'({label}) typical mismatch:\n  got:  {got_typ}\n  want: {expected.typical}'
+                    if callable(run_adversarial) and adversarial_steps > 0:
+                        got_adv = _run_all_steps(run_adversarial, adversarial_steps, tap=tap)
+                        if got_adv != expected.adversarial:
+                            return (
+                                f'({label}) adversarial mismatch:\n'
+                                f'  got:  {got_adv}\n  want: {expected.adversarial}'
+                            )
+                elif expected.invalidations:
+                    want_last_typ = expected.invalidations[-1][:typical_steps]
+                    if got_typ != want_last_typ:
+                        return (
+                            f'({label}) post-inval typical mismatch:\n'
+                            f'  got:  {got_typ}\n  want: {want_last_typ}'
+                        )
+                return None
+
             # Phase 6: Optional sampled Forcing(leave/side) + observed=True sweep (HIR only).
             do_forcing = tap.mode.forcing if run_forcing is None else run_forcing
             if do_forcing and expected is not None:
                 def _check_forced(label: str) -> str | None:
-                    got_typ = _run_all_steps(run_typical, typical_steps, tap=tap)
-                    if mutate_phases == 0:
-                        if got_typ != expected.typical:
-                            return f'forced ({label}) typical mismatch:\n  got:  {got_typ}\n  want: {expected.typical}'
-                        if callable(run_adversarial) and adversarial_steps > 0:
-                            got_adv = _run_all_steps(run_adversarial, adversarial_steps, tap=tap)
-                            if got_adv != expected.adversarial:
-                                return (
-                                    f'forced ({label}) adversarial mismatch:\n'
-                                    f'  got:  {got_adv}\n  want: {expected.adversarial}'
-                                )
-                    elif expected.invalidations:
-                        want_last_typ = expected.invalidations[-1][:typical_steps]
-                        if got_typ != want_last_typ:
-                            return (
-                                f'forced ({label}) post-inval typical mismatch:\n'
-                                f'  got:  {got_typ}\n  want: {want_last_typ}'
-                            )
+                    base_err = _check_recompiled(label)
+                    if base_err is not None:
+                        return f'forced {base_err}'
                     if callable(refcount_probe) and refcount_calls > 0 and expected.refcount_deltas:
                         frc, fwr = _measure_refcounts(refcount_probe, max(4, refcount_calls // 2), tap=tap)
                         slack = max(2, max(4, refcount_calls // 2) // 2)
@@ -667,6 +893,23 @@ def execute_case(
                         ok=False,
                         failure_kind='forcing_mismatch',
                         failure_detail=ferr,
+                        phases=phases,
+                        coverage=coverage,
+                        graph_dump=gdump,
+                        elapsed_ms=(time.monotonic() - started) * 1000.0,
+                    )
+
+            # Phase 6b: Optional white-box HIR pass-bisection oracle (0-pass vs full pipeline).
+            do_pass_oracle = tap.mode.pass_oracle if run_pass_oracle is None else run_pass_oracle
+            if do_pass_oracle and expected is not None:
+                perr = tap.run_pass_bisect_check(primary_targets, _check_recompiled)
+                if perr is not None:
+                    return EngineResult(
+                        case_id=case.case_id,
+                        mode=tap.mode.name,
+                        ok=False,
+                        failure_kind='pass_oracle_mismatch',
+                        failure_detail=perr,
                         phases=phases,
                         coverage=coverage,
                         graph_dump=gdump,

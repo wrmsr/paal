@@ -240,10 +240,10 @@ def test_graph_shapes() -> None:
         g_tok = graph_of(ns['check_token_and_str'])
         assert g_tok.count('GuardType TagBox') == 1 and ' pure' in g_tok, g_tok
 
-        # 5. re.Pattern.match + re.Match.end -> CallC pure.
+        # 5. re.Pattern.match (non-pure CallC because _sre polls PyErr_CheckSignals) + re.Match.end (pure CallC).
         drive(ns['match_ws_len'], [('   abc',)])
         g_ws = graph_of(ns['match_ws_len'])
-        assert g_ws.count(' pure') >= 2, g_ws
+        assert g_ws.count('CallC') >= 2 and g_ws.count(' pure') >= 1, g_ws
 
         # 6. (*args, **kwargs) wrapper forwarding via CALL_FUNCTION_EX: BOTH wrapper & target spliced,
         # ZERO BuildTuple, ZERO BuildEmptyDict, ZERO Call, ZERO Generic CALL_FUNCTION_EX!

@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'hoist_entry_facts' (fingerprint=ddea406f69d5cc19)."""
+"""Prebuilt compiled matcher for 'hoist_entry_facts' (fingerprint=38853f93855a7da3)."""
 import typing as ta
 
 from ...ir.ops import AllocInstance as _T_AllocInstance
@@ -105,6 +105,7 @@ from .factrules import _f_guard_tuple_len as _h__f_guard_tuple_len
 from .factrules import _f_guard_type as _h__f_guard_type
 from .factrules import _f_guard_version_set as _h__f_guard_version_set
 from .factrules import _f_load_local as _h__f_load_local
+from .factrules import _f_load_stack as _h__f_load_stack
 from .factrules import _f_non_null_def as _h__f_non_null_def
 from .factrules import _f_proves_arg0 as _h__f_proves_arg0
 from .factrules import _f_unbox as _h__f_unbox
@@ -115,12 +116,13 @@ from .factrules import _f_unbox as _h__f_unbox
 
 MATCHER_NAME: str = 'hoist_entry_facts'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = 'ddea406f69d5cc199a338f677989d40216bf3bdecc915a682b81ca4a19f557e6'
+FINGERPRINT: str = '38853f93855a7da30e5ab66de34e224a98351377260a1ed5f2b887c316098897'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_f_non_null_def',
     '_f_build_tuple',
     '_f_load_local',
+    '_f_load_stack',
     '_f_bind_local',
     '_f_generic',
     '_f_dup',
@@ -168,7 +170,6 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_ListToTuple: _h__f_non_null_def,
     _T_LoadField: _h__f_non_null_def,
     _T_LoadGetSet: _h__f_non_null_def,
-    _T_LoadStack: _h__f_non_null_def,
     _T_LoadTupleItem: _h__f_non_null_def,
     _T_MakeBoundMethod: _h__f_non_null_def,
     _T_ReadGlobal: _h__f_non_null_def,
@@ -198,6 +199,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_WeakrefNew: _h__f_non_null_def,
     _T_BuildTuple: _h__f_build_tuple,
     _T_LoadLocal: _h__f_load_local,
+    _T_LoadStack: _h__f_load_stack,
     _T_StoreLocal: _h__f_bind_local,
     _T_SwapLocal: _h__f_bind_local,
     _T_MaterializeLocal: _h__f_bind_local,

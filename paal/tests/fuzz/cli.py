@@ -114,6 +114,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
         forcing=bool(args.forcing or args.all_modes),
         cross_arch=bool(args.cross_arch or args.all_modes),
         threads=bool(args.threads or args.all_modes),
+        depth_sweep=bool(args.depth_sweep or args.all_modes),
+        pass_oracle=bool(args.pass_oracle),
         malformed=bool(args.malformed or args.all_modes),
         vault=bool(args.vault or args.all_modes),
         adaptive=not args.no_adaptive,
@@ -168,6 +170,22 @@ def _load_case_and_mode(path: str, mode_override: str | None) -> tuple[FuzzCase,
     return case, mode_name or 'hir'
 
 
+def _cmd_oom(args: argparse.Namespace) -> int:
+    from .oom import run_oom_campaign
+
+    scenarios = tuple(s.strip() for s in args.scenarios.split(',') if s.strip()) if args.scenarios else ()
+    results = run_oom_campaign(
+        out_dir=os.path.abspath(args.out) if args.out else None,
+        scenarios=scenarios,
+        max_k=args.max_k,
+        jobs=int(args.jobs),
+        timeout_s=float(args.timeout),
+        watchdog_s=float(args.watchdog),
+        quiet=bool(args.quiet),
+    )
+    return 1 if any(not r.ok for r in results) else 0
+
+
 def _cmd_replay(args: argparse.Namespace) -> int:
     case, mode_name = _load_case_and_mode(args.target, args.mode)
     mode = resolve_mode(
@@ -175,6 +193,8 @@ def _cmd_replay(args: argparse.Namespace) -> int:
         forcing=bool(args.forcing),
         cross_arch=bool(args.cross_arch),
         threads=bool(args.threads),
+        depth_sweep=bool(args.depth_sweep),
+        pass_oracle=bool(args.pass_oracle),
     )
     if case.kind == 'malformed':
         res, err = run_standalone(case, mode, timeout_s=float(args.timeout))
@@ -191,6 +211,7 @@ def _cmd_replay(args: argparse.Namespace) -> int:
         CEVAL_MODE,
         timeout_s=float(args.timeout),
         refcount_calls=int(args.refcount_calls),
+        depth_sweep=mode.depth_sweep,
     )
     if not ref.ok or ref.phases is None:
         print(f'CEVAL FAILED [{ref.failure_kind}]: {ref.failure_detail}')
@@ -234,7 +255,13 @@ def _cmd_shrink(args: argparse.Namespace) -> int:
         return 2
 
     case, mode_name = _load_case_and_mode(args.target, args.mode)
-    mode = resolve_mode(mode_name, forcing=bool(args.forcing), cross_arch=bool(args.cross_arch))
+    mode = resolve_mode(
+        mode_name,
+        forcing=bool(args.forcing),
+        cross_arch=bool(args.cross_arch),
+        depth_sweep=bool(args.depth_sweep),
+        pass_oracle=bool(args.pass_oracle),
+    )
     minimized = shrink_mod.shrink_case(
         case,
         mode,
@@ -305,8 +332,11 @@ def _cmd_stats(args: argparse.Namespace) -> int:
 
 
 def _cmd_list(_args: argparse.Namespace) -> int:
+    from .oom import BUILTIN_OOM_SCENARIO_MAP
+
     print('Engine modes:', ', '.join(sorted(BUILTIN_MODES)))
     print('Profiles:', ', '.join(_all_profile_names()))
+    print('OOM scenarios:', ', '.join(sorted(BUILTIN_OOM_SCENARIO_MAP)))
     return 0
 
 
@@ -335,6 +365,12 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument('--forcing', action='store_true', help='run Forcing(leave/side) + observed sweep on all HIR cases')
     r.add_argument('--cross-arch', action='store_true', help='also assemble HIR targets for arm64')
     r.add_argument('--threads', action='store_true', help='run multi-threaded chaos stress after parity checks')
+    r.add_argument(
+        '--depth-sweep',
+        action='store_true',
+        help='sweep recursion depths across datastack chunk boundaries',
+    )
+    r.add_argument('--pass-oracle', action='store_true', help='run white-box 0-pass vs full HIR pass-bisection oracle')
     r.add_argument('--malformed', action='store_true', help='include compile-only malformed bytecode decode lane')
     r.add_argument('--profiles', default='', help='comma-separated source/bytecode profile filter (default: all)')
     r.add_argument('--jobs', type=int, default=4, help='number of parallel worker slots (default: 4)')
@@ -379,12 +415,24 @@ def build_parser() -> argparse.ArgumentParser:
     ss.add_argument('--quiet', action='store_true')
     ss.set_defaults(func=_cmd_session)
 
+    om = sub.add_parser('oom', help='run _testcapi.set_nomemory allocation-failure fault-injection scenarios')
+    om.add_argument('--out', default=None, help='optional output directory for OOM findings')
+    om.add_argument('--scenarios', default='', help='comma-separated OOM scenario names (default: all)')
+    om.add_argument('--max-k', type=int, default=None, help='override max allocation index k per scenario')
+    om.add_argument('--jobs', type=int, default=4, help='parallel subprocesses (default: 4)')
+    om.add_argument('--timeout', type=float, default=8.0, help='per-probe subprocess timeout in seconds')
+    om.add_argument('--watchdog', type=float, default=4.0, help='in-process faulthandler watchdog seconds')
+    om.add_argument('--quiet', action='store_true')
+    om.set_defaults(func=_cmd_oom)
+
     rp = sub.add_parser('replay', help='replay a saved case.json or finding directory')
     rp.add_argument('target', help='path to finding directory or case.json')
     rp.add_argument('--mode', default=None, help='override engine mode (default: from meta.json or hir)')
     rp.add_argument('--forcing', action='store_true')
     rp.add_argument('--cross-arch', action='store_true')
     rp.add_argument('--threads', action='store_true')
+    rp.add_argument('--depth-sweep', action='store_true')
+    rp.add_argument('--pass-oracle', action='store_true')
     rp.add_argument('--timeout', type=float, default=45.0)
     rp.add_argument('--refcount-calls', type=int, default=8)
     rp.set_defaults(func=_cmd_replay)
@@ -394,6 +442,8 @@ def build_parser() -> argparse.ArgumentParser:
     sk.add_argument('--mode', default=None, help='override engine mode')
     sk.add_argument('--forcing', action='store_true')
     sk.add_argument('--cross-arch', action='store_true')
+    sk.add_argument('--depth-sweep', action='store_true')
+    sk.add_argument('--pass-oracle', action='store_true')
     sk.add_argument('--out', default=None, help='output path for minimized.py')
     sk.add_argument('--timeout', type=float, default=120.0, help='total shrink budget in seconds')
     sk.add_argument('--case-timeout', type=float, default=30.0)

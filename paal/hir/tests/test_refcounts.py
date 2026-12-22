@@ -1115,3 +1115,46 @@ def test_close_unique_if_nofin_soundness_and_frame_visibility() -> None:
             assert res == 1
             assert observed_locals == [1], f'{label}: frame local acc not visible on release: {observed_locals}'
             wr_refs.clear()
+
+
+def test_borrowed_tuple_item_not_chained_across_parent_release() -> None:
+    """
+    Regression (`HIR-B4`): `classify_src` must not classify a `borrowed=True` tuple item as owned `'ssa'`.
+    Otherwise a chained `Item(tuple)` on a borrowed `Item(tuple)` is also marked `borrowed=True` and survives
+    `SwapLocal` + `Release` of the parent tuple, leaving a dangling reference.
+    """
+
+    class Marker:
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+    def chained_walrus_drop(t: ta.Any, cb: ta.Callable[[], ta.Any]) -> bool:
+        return t[0][1] is (cb(), (t := None))[1]
+
+    def chained_walrus_attr(t: ta.Any) -> int:
+        return (t[0][1], (t := None))[0].v
+
+    def _noop() -> None:
+        return None
+
+    with hir_session(threshold=2):
+        drive(chained_walrus_drop, [(((1, Marker(7)),), _noop)])
+        g_drop = graph_of(chained_walrus_drop)
+        borrowed_items = [ln for ln in g_drop.splitlines() if 'Item tuple borrowed' in ln]
+        # Outer `t[0]` may be borrowed (only live until inner `t[0][1]`), but inner `t[0][1]` MUST be owned!
+        assert len(borrowed_items) <= 1, g_drop
+
+        for i in range(10):
+            fresh = ((1, Marker(i)),)
+            assert chained_walrus_drop(fresh, gc.collect) is False
+
+        drive(chained_walrus_attr, [(((1, Marker(10)),),), (((2, Marker(20)),),)])
+        for i in range(50, 60):
+            assert chained_walrus_attr(((1, Marker(i)),)) == i
+
+    check(
+        chained_walrus_drop,
+        [lambda: (((1, Marker(1)),), _noop)],
+        [lambda: (((1, Marker(2)),), gc.collect), lambda: (((1, None),), gc.collect)],
+    )
+    check(chained_walrus_attr, [lambda: (((1, Marker(3)),),)], [lambda: (((1, Marker(99)),),)])

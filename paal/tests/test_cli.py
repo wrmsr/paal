@@ -54,6 +54,19 @@ def test_cli_help_and_validation() -> None:
     assert res_vault_rote.returncode == 2
     assert '--vault' in res_vault_rote.stderr
 
+    res_mm_rote = _run_cli('--rote', '--memory-model', 'relaxed', '-c', 'pass')
+    assert res_mm_rote.returncode == 2
+    assert '--memory-model' in res_mm_rote.stderr
+
+    res_mm_bad = _run_cli('--memory-model', 'bogus', '-c', 'pass')
+    assert res_mm_bad.returncode == 2
+
+    parsed_mm = cli.parse_args(['--memory-model', 'relaxed', '-c', 'pass'])
+    assert parsed_mm.config.memory_model == 'relaxed'
+
+    parsed_mm_s = cli.parse_args(['--memory-model', 'strict', '-c', 'pass'])
+    assert parsed_mm_s.config.memory_model == 'strict'
+
     parsed_vault = cli.parse_args([
         '--vault-dir', 'var/paal_v', '--vault-read-only', '--vault-no-compact', '-c', 'pass',
     ])
@@ -270,3 +283,27 @@ def test_cli_vault_dir_train_and_reload(tmp_path: pathlib.Path) -> None:
     o2 = json.loads(r2.stdout.strip())
     assert o2['val'] == o1['val']
     assert o2['from_cache'] is True
+
+
+def test_cli_memory_model_flag() -> None:
+    snippet = (
+        'import json, paal\n'
+        'from paal.engines import get_engine\n'
+        'from paal.runtime import _RUNTIME\n'
+        'print(json.dumps({\n'
+        '    "installed": paal.is_installed(),\n'
+        '    "session_mm": _RUNTIME.last_session_memory_model,\n'
+        '    "eng_mm": getattr(get_engine("hir"), "memory_model", None),\n'
+        '}))\n'
+    )
+    res_def = _run_cli('-c', snippet)
+    assert res_def.returncode == 0, res_def.stderr
+    assert json.loads(res_def.stdout.strip()) == {'installed': True, 'session_mm': 'strict', 'eng_mm': 'strict'}
+
+    res_rel = _run_cli('--memory-model', 'relaxed', '-c', snippet)
+    assert res_rel.returncode == 0, res_rel.stderr
+    assert json.loads(res_rel.stdout.strip()) == {'installed': True, 'session_mm': 'relaxed', 'eng_mm': 'relaxed'}
+
+    res_str = _run_cli('--memory-model', 'strict', '-c', snippet)
+    assert res_str.returncode == 0, res_str.stderr
+    assert json.loads(res_str.stdout.strip()) == {'installed': True, 'session_mm': 'strict', 'eng_mm': 'strict'}

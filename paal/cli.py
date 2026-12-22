@@ -31,7 +31,7 @@ TargetKind: ta.TypeAlias = ta.Literal['script', 'module', 'command']
 
 _ROOT_PKG = __name__.partition('.')[0]
 
-_VALUE_OPTS = frozenset({'--threshold', '--compile-workers', '--max-code-bytes', '--vault-dir'})
+_VALUE_OPTS = frozenset({'--memory-model', '--threshold', '--compile-workers', '--max-code-bytes', '--vault-dir'})
 
 
 @dc.dataclass(frozen=True, kw_only=True)
@@ -75,6 +75,16 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
         action=argparse.BooleanOptionalAction,
         default=None,
         help='enable/disable direct native entries (only supported with --hir)',
+    )
+    parser.add_argument(
+        '--memory-model',
+        dest='memory_model',
+        choices=('strict', 'relaxed'),
+        default=None,
+        help=(
+            'cross-object memory visibility model for HIR optimizations '
+            f'(default: {api.DEFAULT_MEMORY_MODEL})'
+        ),
     )
     parser.add_argument(
         '--threshold',
@@ -219,6 +229,7 @@ def _config_from_namespace(args: argparse.Namespace) -> InstallConfig:
         engine=args.engine,
         hookless=args.hookless,
         direct_entries=args.direct_entries,
+        memory_model=args.memory_model,
         threshold=args.threshold,
         compile_workers=args.compile_workers,
         self_accel=args.self_accel,
@@ -234,6 +245,8 @@ def _validate_config(cfg: InstallConfig, parser: argparse.ArgumentParser) -> Non
         parser.error('--hookless is only supported with --hir')
     if cfg.direct_entries and engine != 'hir':
         parser.error('--direct-entries is only supported with --hir')
+    if cfg.memory_model == 'relaxed' and engine != 'hir':
+        parser.error('--memory-model=relaxed is only supported with --hir')
     if cfg.self_accel and engine != 'hir':
         parser.error('--self-accel is only supported with --hir')
     if cfg.vault is not None and cfg.vault.enabled and engine != 'hir':

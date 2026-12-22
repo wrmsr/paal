@@ -15,6 +15,7 @@ class OpTraits(enum.IntFlag):
     NON_ESCAPING_USE = 1 << 2
     CAN_LEAVE = 1 << 3
     INIT_PURE = 1 << 19
+    HEAP_FREE = 1 << 26
 
     # Container mutation markers
     LIST_MUT = 1 << 4

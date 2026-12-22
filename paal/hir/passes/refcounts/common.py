@@ -163,6 +163,9 @@ def state_has_live_stack_use(op: Op, v: Value) -> bool:
 def op_kills_src(op: Op, src: Value, src_kind: str | tuple[str, int]) -> bool:
     """Whether `op` could drop/steal/overwrite what keeps `src` alive."""
 
+    if src_kind == 'borrowed':
+        return True
+
     if isinstance(op, Close):
         return op.args[0] is src
 
@@ -216,6 +219,9 @@ def classify_src(b: Block, i_def: int, src: Value) -> str | tuple[str, int]:
 
     if isinstance(src, (Const, Null, BoxBool)):
         return 'const'
+
+    if getattr(src, 'borrowed', False):
+        return 'borrowed'
 
     if isinstance(src, (LoadLocal, MaterializeLocal)):
         return ('local', src.index)

@@ -4658,7 +4658,7 @@ def _process_dataclass__311f20d7395d6de0c8e723d92e38c75a9f47e696():
 
 
 @_register(
-    installer_sha1='480b2bfb13c534188c2ecaad75c5addba5550162',
+    installer_sha1='128f45ea7458d39b631d608c27ac74776e7e07dd',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
@@ -4668,19 +4668,20 @@ def _process_dataclass__311f20d7395d6de0c8e723d92e38c75a9f47e696():
             "ue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('callee_big_ints', Tru"
             "e, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('callee_despecialized',"
             " True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('callee_managed_dic"
-            "t', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('waited_for', Tr"
-            "ue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('elapsed', True, True,"
-            " None, True, False, None, False, None), 'instance', 'missing', False), (('saved_ok', True, True, None, Tru"
-            "e, False, None, False, None), 'instance', 'missing', False), (('save_dt', True, True, None, True, False, N"
-            "one, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), ("
-            "), False, False), (), (False,), (False,), (None,), (None,)))"
+            "t', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('callee_splice_r"
+            "ev', True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('waited_for', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('elapsed', True, True"
+            ", None, True, False, None, False, None), 'instance', 'missing', False), (('saved_ok', True, True, None, Tr"
+            "ue, False, None, False, None), 'instance', 'missing', False), (('save_dt', True, True, None, True, False, "
+            "None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), "
+            "(), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.engine', '_CleanRelocData'),
     ),
 )
-def _process_dataclass__480b2bfb13c534188c2ecaad75c5addba5550162():
+def _process_dataclass__128f45ea7458d39b631d608c27ac74776e7e07dd():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4708,6 +4709,7 @@ def _process_dataclass__480b2bfb13c534188c2ecaad75c5addba5550162():
                     self.callee_big_ints == other.callee_big_ints and
                     self.callee_despecialized == other.callee_despecialized and
                     self.callee_managed_dict == other.callee_managed_dict and
+                    self.callee_splice_rev == other.callee_splice_rev and
                     self.waited_for == other.waited_for and
                     self.elapsed == other.elapsed and
                     self.saved_ok == other.saved_ok and
@@ -4717,7 +4719,7 @@ def _process_dataclass__480b2bfb13c534188c2ecaad75c5addba5550162():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('mem', 'md', 'site_plans', 'callees', 'callee_big_ints', 'callee_despecialized', 'callee_managed_dict', 'waited_for', 'elapsed', 'saved_ok', 'save_dt'))
+        __dc_gen__frozen_field_names__ = frozenset(('mem', 'md', 'site_plans', 'callees', 'callee_big_ints', 'callee_despecialized', 'callee_managed_dict', 'callee_splice_rev', 'waited_for', 'elapsed', 'saved_ok', 'save_dt'))
 
         def __setattr__(
             self,
@@ -4749,6 +4751,7 @@ def _process_dataclass__480b2bfb13c534188c2ecaad75c5addba5550162():
                 self.callee_big_ints,
                 self.callee_despecialized,
                 self.callee_managed_dict,
+                self.callee_splice_rev,
                 self.waited_for,
                 self.elapsed,
                 self.saved_ok,
@@ -4766,6 +4769,7 @@ def _process_dataclass__480b2bfb13c534188c2ecaad75c5addba5550162():
             callee_big_ints,
             callee_despecialized,
             callee_managed_dict,
+            callee_splice_rev,
             waited_for,
             elapsed,
             saved_ok,
@@ -4778,6 +4782,7 @@ def _process_dataclass__480b2bfb13c534188c2ecaad75c5addba5550162():
             __dc_gen__object_setattr__(self, 'callee_big_ints', callee_big_ints)
             __dc_gen__object_setattr__(self, 'callee_despecialized', callee_despecialized)
             __dc_gen__object_setattr__(self, 'callee_managed_dict', callee_managed_dict)
+            __dc_gen__object_setattr__(self, 'callee_splice_rev', callee_splice_rev)
             __dc_gen__object_setattr__(self, 'waited_for', waited_for)
             __dc_gen__object_setattr__(self, 'elapsed', elapsed)
             __dc_gen__object_setattr__(self, 'saved_ok', saved_ok)
@@ -4797,6 +4802,7 @@ def _process_dataclass__480b2bfb13c534188c2ecaad75c5addba5550162():
                 'callee_big_ints',
                 'callee_despecialized',
                 'callee_managed_dict',
+                'callee_splice_rev',
                 'waited_for',
                 'elapsed',
                 'saved_ok',
@@ -4822,6 +4828,8 @@ def _process_dataclass__480b2bfb13c534188c2ecaad75c5addba5550162():
                 parts.append(f"callee_despecialized={s}")
             if (s := __dc_gen__short_repr__(self.callee_managed_dict)) is not None:
                 parts.append(f"callee_managed_dict={s}")
+            if (s := __dc_gen__short_repr__(self.callee_splice_rev)) is not None:
+                parts.append(f"callee_splice_rev={s}")
             if (s := __dc_gen__short_repr__(self.waited_for)) is not None:
                 parts.append(f"waited_for={s}")
             parts.append(f"elapsed={self.elapsed!r}")
@@ -4839,7 +4847,7 @@ def _process_dataclass__480b2bfb13c534188c2ecaad75c5addba5550162():
 
 
 @_register(
-    installer_sha1='0e5ae1c3bcbf843225a27a514329a37f8d3f7012',
+    installer_sha1='44f298bfc744806d9e198050f1e187406a338e81',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
@@ -4848,16 +4856,17 @@ def _process_dataclass__480b2bfb13c534188c2ecaad75c5addba5550162():
             "(('callees', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_b"
             "ig_ints', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_desp"
             "ecialized', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_ma"
-            "naged_dict', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('waited_f"
-            "or', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), 'short'), ((False,"
-            "), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "naged_dict', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('callee_s"
+            "plice_rev', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('waited_fo"
+            "r', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), 'short'), ((False,)"
+            ", (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.engine', '_ScratchRelocData'),
     ),
 )
-def _process_dataclass__0e5ae1c3bcbf843225a27a514329a37f8d3f7012():
+def _process_dataclass__44f298bfc744806d9e198050f1e187406a338e81():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4884,13 +4893,14 @@ def _process_dataclass__0e5ae1c3bcbf843225a27a514329a37f8d3f7012():
                     self.callee_big_ints == other.callee_big_ints and
                     self.callee_despecialized == other.callee_despecialized and
                     self.callee_managed_dict == other.callee_managed_dict and
+                    self.callee_splice_rev == other.callee_splice_rev and
                     self.waited_for == other.waited_for
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('artifact', 'site_plans', 'callees', 'callee_big_ints', 'callee_despecialized', 'callee_managed_dict', 'waited_for'))
+        __dc_gen__frozen_field_names__ = frozenset(('artifact', 'site_plans', 'callees', 'callee_big_ints', 'callee_despecialized', 'callee_managed_dict', 'callee_splice_rev', 'waited_for'))
 
         def __setattr__(
             self,
@@ -4921,6 +4931,7 @@ def _process_dataclass__0e5ae1c3bcbf843225a27a514329a37f8d3f7012():
                 self.callee_big_ints,
                 self.callee_despecialized,
                 self.callee_managed_dict,
+                self.callee_splice_rev,
                 self.waited_for,
             ))
 
@@ -4934,6 +4945,7 @@ def _process_dataclass__0e5ae1c3bcbf843225a27a514329a37f8d3f7012():
             callee_big_ints,
             callee_despecialized,
             callee_managed_dict,
+            callee_splice_rev,
             waited_for,
         ):
             __dc_gen__object_setattr__(self, 'artifact', artifact)
@@ -4942,6 +4954,7 @@ def _process_dataclass__0e5ae1c3bcbf843225a27a514329a37f8d3f7012():
             __dc_gen__object_setattr__(self, 'callee_big_ints', callee_big_ints)
             __dc_gen__object_setattr__(self, 'callee_despecialized', callee_despecialized)
             __dc_gen__object_setattr__(self, 'callee_managed_dict', callee_managed_dict)
+            __dc_gen__object_setattr__(self, 'callee_splice_rev', callee_splice_rev)
             __dc_gen__object_setattr__(self, 'waited_for', waited_for)
 
         __dc_gen__set_cls_attr__(
@@ -4957,6 +4970,7 @@ def _process_dataclass__0e5ae1c3bcbf843225a27a514329a37f8d3f7012():
                 'callee_big_ints',
                 'callee_despecialized',
                 'callee_managed_dict',
+                'callee_splice_rev',
                 'waited_for',
             ),
             return_type=None,
@@ -4977,6 +4991,8 @@ def _process_dataclass__0e5ae1c3bcbf843225a27a514329a37f8d3f7012():
                 parts.append(f"callee_despecialized={s}")
             if (s := __dc_gen__short_repr__(self.callee_managed_dict)) is not None:
                 parts.append(f"callee_managed_dict={s}")
+            if (s := __dc_gen__short_repr__(self.callee_splice_rev)) is not None:
+                parts.append(f"callee_splice_rev={s}")
             if (s := __dc_gen__short_repr__(self.waited_for)) is not None:
                 parts.append(f"waited_for={s}")
             return (
@@ -5081,7 +5097,7 @@ def _process_dataclass__71abd06f8610ac786d69230ccef7b2b372e8a7fb():
 
 
 @_register(
-    installer_sha1='a2e51683f55f142b79a23d05ab16bff11f0eca1e',
+    installer_sha1='f7579474fb2ccd6d293158cc7c968c6c08ef18f8',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
@@ -5090,21 +5106,23 @@ def _process_dataclass__71abd06f8610ac786d69230ccef7b2b372e8a7fb():
             "ode', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('direct_entries'"
             ", True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('observed', True, Tr"
             "ue, None, True, False, None, False, None), 'instance', 'missing', False), (('watched_dicts', True, True, N"
-            "one, True, False, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (Fa"
-            "lse, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "one, True, False, None, False, None), 'instance', 'missing', False), (('memory_model', True, True, None, T"
+            "rue, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, Fal"
+            "se), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.keys', 'VariantSpec'),
     ),
 )
-def _process_dataclass__a2e51683f55f142b79a23d05ab16bff11f0eca1e():
+def _process_dataclass__f7579474fb2ccd6d293158cc7c968c6c08ef18f8():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__memory_model__ = __dc_gen__spec__.fields[6].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -5123,13 +5141,14 @@ def _process_dataclass__a2e51683f55f142b79a23d05ab16bff11f0eca1e():
                     self.entry_mode == other.entry_mode and
                     self.direct_entries == other.direct_entries and
                     self.observed == other.observed and
-                    self.watched_dicts == other.watched_dicts
+                    self.watched_dicts == other.watched_dicts and
+                    self.memory_model == other.memory_model
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('arch', 'kind', 'entry_mode', 'direct_entries', 'observed', 'watched_dicts'))
+        __dc_gen__frozen_field_names__ = frozenset(('arch', 'kind', 'entry_mode', 'direct_entries', 'observed', 'watched_dicts', 'memory_model'))
 
         def __setattr__(
             self,
@@ -5160,6 +5179,7 @@ def _process_dataclass__a2e51683f55f142b79a23d05ab16bff11f0eca1e():
                 self.direct_entries,
                 self.observed,
                 self.watched_dicts,
+                self.memory_model,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -5172,6 +5192,7 @@ def _process_dataclass__a2e51683f55f142b79a23d05ab16bff11f0eca1e():
             direct_entries,
             observed,
             watched_dicts,
+            memory_model=__dc_gen__init__default__memory_model__,
         ):
             __dc_gen__object_setattr__(self, 'arch', arch)
             __dc_gen__object_setattr__(self, 'kind', kind)
@@ -5179,6 +5200,7 @@ def _process_dataclass__a2e51683f55f142b79a23d05ab16bff11f0eca1e():
             __dc_gen__object_setattr__(self, 'direct_entries', direct_entries)
             __dc_gen__object_setattr__(self, 'observed', observed)
             __dc_gen__object_setattr__(self, 'watched_dicts', watched_dicts)
+            __dc_gen__object_setattr__(self, 'memory_model', memory_model)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -5193,6 +5215,7 @@ def _process_dataclass__a2e51683f55f142b79a23d05ab16bff11f0eca1e():
                 'direct_entries',
                 'observed',
                 'watched_dicts',
+                'memory_model',
             ),
             return_type=None,
         )
@@ -5206,7 +5229,8 @@ def _process_dataclass__a2e51683f55f142b79a23d05ab16bff11f0eca1e():
                 f"entry_mode={self.entry_mode!r}, "
                 f"direct_entries={self.direct_entries!r}, "
                 f"observed={self.observed!r}, "
-                f"watched_dicts={self.watched_dicts!r}"
+                f"watched_dicts={self.watched_dicts!r}, "
+                f"memory_model={self.memory_model!r}"
                 ")"
             )
 

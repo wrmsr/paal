@@ -84,6 +84,10 @@ def test_all_ast_transforms_parse_compile_and_match_ceval():
         'traceback_deopt_probe',
         'pea_escape_split',
         'spliced_cold_resumed_range_trap',
+        'cross_field_alias_loop',
+        'side_arm_class_clobber',
+        'three_path_guard_stitch',
+        'nested_tuple_walrus_drop',
     ):
         res = apply_ast_transform(base.source, tx_name, random.Random(42))
         assert res is not None

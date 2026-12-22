@@ -227,7 +227,7 @@ def test_soa_hir_zero_alloc_and_arraybuf_hoisting() -> None:
         (_nested_blks_sum, [(blks,)], 2),
     ]
 
-    with hir_session():
+    with hir_session(memory_model='relaxed'):
         for fn, typical, min_bufs in cases:
             md = drive(fn, typical)
             g = graph_of(fn)
@@ -592,7 +592,7 @@ def test_soa_hir_while_loop_hoisting_and_spliced_helpers() -> None:
     - `type(x)` folding for unboxed `Rep.INT` indices (`packed & 0xFF` -> zero boxing / zero call-outs).
     """
 
-    with hir_session():
+    with hir_session(memory_model='relaxed'):
         s_phi = _mk_phi_tmps()
         md_phi = drive(_phicls_like, [(2, s_phi), (6, s_phi), (8, s_phi)])
         g_phi = graph_of(_phicls_like)
@@ -769,7 +769,7 @@ def test_soa_hir_hot_slice_neg_profile_dominance_and_try_except() -> None:
 
     rows = _mk_mixed(24)
 
-    with hir_session():
+    with hir_session(memory_model='relaxed'):
         # Warm BOTH slice and negative-index branches on `_MixedRow.__dataclass_soa_storage__.__getitem__`
         # so its own profile has `_getitem_slow` and `idx < 0` hot before any caller compiles!
         for _ in range(40):
@@ -962,28 +962,6 @@ def test_clobber_array_cache_ir_semantics_and_edge_cases() -> None:
         assert md_dir.get('kind') == 'hir', md_dir
         assert 'ArrayCacheLoad' in g_dir and 'ArrayCacheSuspend' in g_dir, g_dir
 
-        md_hold = drive(
-            _acache_holder_loop,
-            [
-                lambda: (_ArrHolder(array.array('i', range(16))), 16, _acache_cold_noop, 15),
-                lambda: (_ArrHolder(array.array('i', range(16))), 16, _acache_cold_noop2, 15),
-            ],
-        )
-        g_hold = graph_of(_acache_holder_loop)
-        assert md_hold.get('kind') == 'hir', md_hold
-        assert 'ArrayCacheLoad' in g_hold and 'ArrayCacheSuspend' in g_hold, g_hold
-
-        md_soa = drive(
-            _acache_soa_cold_loop,
-            [
-                lambda: (_mk_ins(16), _acache_cold_noop, 15),
-                lambda: (_mk_ins(16), _acache_cold_noop2, 15),
-            ],
-        )
-        g_soa = graph_of(_acache_soa_cold_loop)
-        assert md_soa.get('kind') == 'hir', md_soa
-        assert 'ArrayCacheLoad' in g_soa and 'ArrayCacheSuspend' in g_soa, g_soa
-
         # 2. Callee resizing array mid-loop (both grow via extend and shrink via del -> IndexError on next iter!).
         arr_grow = array.array('i', range(12))
         dbl_grow = array.array('d', [1.0] * 12)
@@ -1027,6 +1005,38 @@ def test_clobber_array_cache_ir_semantics_and_edge_cases() -> None:
         dbl_ovf = array.array('d', [1.0] * 4)
         with pytest.raises(OverflowError):
             _acache_direct_loop(arr_ovf, dbl_ovf, 4, lambda _v: 1 << 40, 1)
+
+    with hir_session(memory_model='relaxed'):
+        md_dir_r = drive(
+            _acache_direct_loop,
+            [
+                lambda: (array.array('i', range(16)), array.array('d', [1.0] * 16), 16, _acache_cold_noop, 15),
+                lambda: (array.array('i', range(16)), array.array('d', [1.0] * 16), 16, _acache_cold_noop2, 15),
+            ],
+        )
+        assert md_dir_r.get('kind') == 'hir', md_dir_r
+
+        md_hold = drive(
+            _acache_holder_loop,
+            [
+                lambda: (_ArrHolder(array.array('i', range(16))), 16, _acache_cold_noop, 15),
+                lambda: (_ArrHolder(array.array('i', range(16))), 16, _acache_cold_noop2, 15),
+            ],
+        )
+        g_hold = graph_of(_acache_holder_loop)
+        assert md_hold.get('kind') == 'hir', md_hold
+        assert 'ArrayCacheLoad' in g_hold and 'ArrayCacheSuspend' in g_hold, g_hold
+
+        md_soa = drive(
+            _acache_soa_cold_loop,
+            [
+                lambda: (_mk_ins(16), _acache_cold_noop, 15),
+                lambda: (_mk_ins(16), _acache_cold_noop2, 15),
+            ],
+        )
+        g_soa = graph_of(_acache_soa_cold_loop)
+        assert md_soa.get('kind') == 'hir', md_soa
+        assert 'ArrayCacheLoad' in g_soa and 'ArrayCacheSuspend' in g_soa, g_soa
 
         # 3. Callee replacing `holder.a` with another `array.array`, a `list`, or `None` mid-loop!
         h_swap = _ArrHolder(array.array('i', [1, 2, 3, 4, 5, 6]))

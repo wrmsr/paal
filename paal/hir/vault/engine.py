@@ -180,6 +180,7 @@ class _ScratchRelocData:
     callee_big_ints: dict[types.CodeType, tuple[int, ...]]
     callee_despecialized: dict[types.CodeType, tuple[int, ...]]
     callee_managed_dict: dict[types.CodeType, tuple[int, ...]]
+    callee_splice_rev: dict[types.CodeType, int]
     waited_for: set[types.CodeType]
 
 
@@ -194,6 +195,7 @@ class _CleanRelocData:
     callee_big_ints: ta.Mapping[types.CodeType, tuple[int, ...]] = dc.field() | dc.field_options(repr_fn='short')
     callee_despecialized: ta.Mapping[types.CodeType, tuple[int, ...]] = dc.field() | dc.field_options(repr_fn='short')
     callee_managed_dict: ta.Mapping[types.CodeType, tuple[int, ...]] = dc.field() | dc.field_options(repr_fn='short')
+    callee_splice_rev: ta.Mapping[types.CodeType, int] = dc.field() | dc.field_options(repr_fn='short')
     waited_for: tuple[types.CodeType, ...] = dc.field() | dc.field_options(repr_fn='short')
     elapsed: float
     saved_ok: bool
@@ -370,8 +372,9 @@ class CachingHirEngine(HirEngine):
         own_g = dicts[0] if dicts is not None else None
         own_b = dicts[1] if dicts is not None else None
 
-        # Prefer variants matching direct_entries & watched_dicts.
+        # Prefer variants matching direct_entries, memory_model, & watched_dicts.
         want_de = self.direct_entries
+        want_mm = self.memory_model
         if want_de:
             st_obj, _ = ensure_cached_entry_stubs(
                 self.router,
@@ -389,6 +392,7 @@ class CachingHirEngine(HirEngine):
             key=lambda v: (
                 v.variant.arch != tgt.arch,
                 v.variant.entry_mode != live_mode,
+                v.variant.memory_model != want_mm,
                 v.variant.direct_entries != want_de,
                 v.hir_meta.held_back,
                 v.variant.observed,
@@ -400,6 +404,8 @@ class CachingHirEngine(HirEngine):
         for art in ordered:
             if art.variant.arch != tgt.arch or art.variant.entry_mode != live_mode:
                 continue
+            if art.variant.memory_model != want_mm:
+                continue
             if art.variant.direct_entries and not want_de:
                 continue
 
@@ -410,6 +416,7 @@ class CachingHirEngine(HirEngine):
                     own_globals=own_g,
                     own_builtins=own_b,
                     direct_entries=want_de,
+                    memory_model=want_mm,
                     target=tgt,
                     verify_epoch=(self.config.epoch is None),
                     expected_digest=digest,
@@ -619,12 +626,18 @@ class CachingHirEngine(HirEngine):
         s_callee_big: dict[types.CodeType, tuple[int, ...]] = {}
         s_callee_despec: dict[types.CodeType, tuple[int, ...]] = {}
         s_callee_md: dict[types.CodeType, tuple[int, ...]] = {}
+        s_callee_rev: dict[types.CodeType, int] = {}
         s_waited: set[types.CodeType] = set()
 
         def spliced_profile(callee: types.CodeType) -> ta.Any:
             cmd = runtime.get_compiled_metadata(callee)
             theirs = cmd.get('profile') if cmd is not None else None
             if not isinstance(theirs, ProfileStore):
+                if callee is not code:
+                    s_waited.add(callee)
+                return None
+
+            if cmd is not None and cmd.get('reprofile_sites'):
                 if callee is not code:
                     s_waited.add(callee)
                 return None
@@ -646,6 +659,10 @@ class CachingHirEngine(HirEngine):
             c_md = frozenset(cmd.get('managed_dict_sites', ())) if cmd is not None else frozenset()
             if c_md:
                 s_callee_md[callee] = tuple(sorted(c_md))
+
+            c_rev = int(cmd.get('splice_rev', 0)) if cmd is not None else 0
+            if c_rev:
+                s_callee_rev[callee] = c_rev
 
             return RecordedProfile(
                 theirs,
@@ -680,6 +697,7 @@ class CachingHirEngine(HirEngine):
                 code,
                 made,
                 direct_entries=self.direct_entries,
+                memory_model=self.memory_model,
                 settled=plan.settled,
                 use_deps=plan.use_deps,
                 reloc_worker=self._worker_pool,
@@ -696,6 +714,7 @@ class CachingHirEngine(HirEngine):
                 callee_big_ints=s_callee_big,
                 callee_despecialized=s_callee_despec,
                 callee_managed_dict=s_callee_md,
+                callee_splice_rev=s_callee_rev,
                 waited_for=s_waited,
             )
 
@@ -731,6 +750,7 @@ class CachingHirEngine(HirEngine):
                 own_globals=dicts[0] if dicts is not None else None,
                 own_builtins=dicts[1] if dicts is not None else None,
                 direct_entries=self.direct_entries,
+                memory_model=self.memory_model,
                 profile_store=store,
                 verify_epoch=(self.config.epoch is None),
                 cache_store=self.router,
@@ -781,6 +801,10 @@ class CachingHirEngine(HirEngine):
                 {k: clone_clean(v) for k, v in data.callee_managed_dict.items()}
                 if data.callee_managed_dict else EMPTY_DICT
             ),
+            callee_splice_rev=(
+                {k: clone_clean(v) for k, v in data.callee_splice_rev.items()}
+                if data.callee_splice_rev else EMPTY_DICT
+            ),
             waited_for=tuple(data.waited_for) if data.waited_for else (),
             elapsed=elapsed_local,
             saved_ok=saved_ok,
@@ -804,6 +828,7 @@ class CachingHirEngine(HirEngine):
         md['callee_big_ints'] = clean.callee_big_ints or EMPTY_DICT
         md['callee_despecialized'] = clean.callee_despecialized or EMPTY_DICT
         md['callee_managed_dict'] = clean.callee_managed_dict or EMPTY_DICT
+        md['callee_splice_rev'] = clean.callee_splice_rev or EMPTY_DICT
         md['site_plans'] = clean.site_plans
         md['retiers'] = plan.retiers
         md['storms'] = plan.storms
@@ -830,7 +855,7 @@ class CachingHirEngine(HirEngine):
             callee_big_ints=clean.callee_big_ints,
             callee_despecialized=clean.callee_despecialized,
             callee_managed_dict=clean.callee_managed_dict,
-            callee_splice_rev=EMPTY_DICT,
+            callee_splice_rev=clean.callee_splice_rev,
             waited_for=clean.waited_for,
             report=None,
         )
@@ -946,6 +971,7 @@ class CachingHirEngine(HirEngine):
                     code,
                     made,
                     direct_entries=self.direct_entries,
+                    memory_model=self.memory_model,
                     settled=bool(md.get('settled', True)),
                     use_deps=bool(md.get('use_deps', True)),
                     reloc_worker=self._worker_pool,

@@ -12,6 +12,7 @@ from ...ir.ops import GuardTupleLen
 from ...ir.ops import GuardType
 from ...ir.ops import GuardVersionSet
 from ...ir.ops import LoadLocal
+from ...ir.ops import LoadStack
 from ...ir.ops import MaterializeLocal
 from ...ir.ops import Op
 from ...ir.ops import StoreLocal
@@ -28,6 +29,7 @@ from ...matching import RuleBuilder
 from ...matching import RuleSet
 from ...matching import define_matcher
 from ..guards import is_non_clobbering
+from .common import IMMUTABLE_OB_TYPE_CLASSES
 
 
 ##
@@ -96,6 +98,11 @@ def _f_load_local(ctx: EntryFactCtx, op: LoadLocal) -> None:
         ctx.non_null.add(op)
 
 
+def _f_load_stack(ctx: EntryFactCtx, op: LoadStack) -> None:
+    if op.non_null:
+        ctx.non_null.add(op)
+
+
 def _f_bind_local(ctx: EntryFactCtx, op: StoreLocal | SwapLocal | MaterializeLocal) -> None:
     if op.index not in ctx.deleted_locals:
         ctx.bound_locals.add(op.index)
@@ -154,6 +161,7 @@ def _entry_fact_rules() -> RuleSet[EntryFactCtx, None]:
     rb.dispatch(_NON_NULL_ONLY_OPS, _f_non_null_def)
     rb.dispatch(BuildTuple, _f_build_tuple)
     rb.dispatch(LoadLocal, _f_load_local)
+    rb.dispatch(LoadStack, _f_load_stack)
     rb.dispatch((StoreLocal, SwapLocal, MaterializeLocal), _f_bind_local)
     rb.dispatch(Generic, _f_generic)
     rb.dispatch(Dup, _f_dup)
@@ -171,6 +179,51 @@ default_entry_fact_matcher = define_matcher(_entry_fact_rules, module=__name__)
 ##
 
 
+def _paths_clobber_free(
+        idom: dict[Block, Block | None],
+        parent: Block,
+        child: Block,
+) -> bool:
+    """
+    True iff NO path from the end of dominator `parent` to the entry of `child` (without re-entering `parent`)
+    executes a clobbering op or clobbering terminator. Catches side-arm and cold `Resumed` clobbers missed by
+    walking `idom` alone (`HIR-B2`).
+    """
+
+    if type(parent.term) not in NON_CLOBBERING_TERM_SET:
+        return False
+
+    seen: set[Block] = set()
+    work: list[Block] = [p for p in child.preds if p in idom]
+    while work:
+        u = work.pop()
+        if u is parent or u in seen:
+            continue
+        seen.add(u)
+        if type(u.term) not in NON_CLOBBERING_TERM_SET:
+            return False
+        for op in u.ops:
+            if not is_non_clobbering(op):
+                return False
+        for p in u.preds:
+            if p in idom and p is not parent and p not in seen:
+                work.append(p)
+    return True
+
+
+def _clear_mutable_guards(
+        guarded_types: dict[Value, tuple[type, int]],
+        guarded_vsets: set[Value],
+) -> None:
+    # Built-in C types in `IMMUTABLE_OB_TYPE_CLASSES` (e.g. `array.array`, `list`, `dict`, `bytearray`) have
+    # immutable `ob_type` and `tp_version_tag`, so calls cannot invalidate their `GuardType`.
+    if guarded_types:
+        stale = [k for k, (cls, _) in guarded_types.items() if cls not in IMMUTABLE_OB_TYPE_CLASSES]
+        for k in stale:
+            del guarded_types[k]
+    guarded_vsets.clear()
+
+
 def entry_facts(
         graph: Graph,
         idom: dict[Block, Block | None],
@@ -180,12 +233,10 @@ def entry_facts(
         matcher: CompiledMatcher | None = None,
 ) -> EntryFacts:
     """
-    Facts proven at the end of `block` along its dominator chain:
-    - `non_null`: values guaranteed non-null
-    - `imm_types`: exact immutable types proven
-    - `tuple_lens`: known exact tuple lengths
-    - `guarded_types`: values guarded with `GuardType(cls, version)` without intervening clobber
-    - `guarded_vsets`: values guarded with `GuardVersionSet` without intervening clobber
+    Facts proven at the end of `block`:
+    - `non_null`, `imm_types`, `tuple_lens`: monotonic/immutable facts proven along `block`'s dominator chain.
+    - `guarded_types`, `guarded_vsets`: mutable type/version-set guards proven with no intervening clobber on ANY
+      reachable path from the guarding dominator to `block` (immutable-`ob_type` builtin C classes survive clobbers).
     """
 
     chain: list[Block] = []
@@ -200,25 +251,25 @@ def entry_facts(
     guarded_vsets = ctx.guarded_vsets
     dispatch = (matcher or default_entry_fact_matcher()).table
 
-    for b in reversed(chain):
+    fwd = list(reversed(chain))
+    for idx, b in enumerate(fwd):
+        if idx > 0 and (guarded_types or guarded_vsets):
+            if not _paths_clobber_free(idom, fwd[idx - 1], b):
+                _clear_mutable_guards(guarded_types, guarded_vsets)
+
         for phi in b.phis:
             if phi.type is not None and phi.type in IMMUTABLE_TYPES:
                 imm_types[phi] = phi.type
 
         for op in b.ops:
             if not is_non_clobbering(op):
-                guarded_types.clear()
-                guarded_vsets.clear()
+                _clear_mutable_guards(guarded_types, guarded_vsets)
             if op.type is not None and op.type in IMMUTABLE_TYPES:
                 imm_types[op] = op.type
 
             fn = dispatch.get(type(op))
             if fn is not None:
                 fn(ctx, op)
-
-        if b is not block and type(b.term) not in NON_CLOBBERING_TERM_SET:
-            guarded_types.clear()
-            guarded_vsets.clear()
 
     return EntryFacts(
         ctx.non_null,

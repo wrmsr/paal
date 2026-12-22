@@ -51,6 +51,7 @@ virt_pool_get_slow(PyThreadState *tstate)
 {
     PyObject *tdict = PyThreadState_GetDict();
     if (tdict == nullptr) {
+        PyErr_Clear();
         return nullptr;
     }
     PyObject *cap = PyDict_GetItemString(tdict, "_rt_virt_pool");

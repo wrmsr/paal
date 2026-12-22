@@ -48,6 +48,10 @@ AST_TRANSFORM_NAMES: tuple[str, ...] = (
     'exception_landing_stress',
     'pea_escape_split',
     'spliced_cold_resumed_range_trap',
+    'cross_field_alias_loop',
+    'side_arm_class_clobber',
+    'three_path_guard_stitch',
+    'nested_tuple_walrus_drop',
 )
 
 
@@ -680,6 +684,157 @@ def _at_sr_drive_{tag}():
     return True
 
 
+def _tx_cross_field_alias_loop(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """
+    Inject a 2-field slotted class loop copying `s.x = o.y` around a conditional update to `o.y`
+    (stresses scalar-field unboxing reuse across distinct offsets, `HIR-B1` class).
+    """
+
+    tag = _unique_tag(rng)
+    helper_src = f"""
+class _AtAliasRec_{tag}:
+    __slots__ = ('x', 'y')
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+def _at_alias_loop_{tag}(s, o, n):
+    acc = 0.0
+    for i in range(n):
+        acc += s.x + o.y
+        if (i & 1) == 0:
+            o.y = acc
+        s.x = o.y
+    return acc
+
+def _at_alias_step_{tag}():
+    s = _AtAliasRec_{tag}(1.0, 2.0)
+    o = _AtAliasRec_{tag}(3.0, 4.0)
+    return _at_alias_loop_{tag}(s, o, 10)
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_al_{tag} = _at_alias_step_{tag}()\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
+def _tx_side_arm_class_clobber(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """
+    Inject a pre-loop diamond whose non-dominating side arm mutates `o.__class__` after a dominating
+    field load (stresses `entry_facts` dominator-chain clobber propagation, `HIR-B2` class).
+    """
+
+    tag = _unique_tag(rng)
+    helper_src = f"""
+_AT_SC_CTR_{tag} = 0
+
+class _AtScBase_{tag}:
+    def __init__(self, a):
+        self.a = a
+
+class _AtScSub_{tag}(_AtScBase_{tag}):
+    @property
+    def a(self):
+        return self.__dict__.get('a', 0) * 10 + 3
+    @a.setter
+    def a(self, v):
+        self.__dict__['a'] = v
+
+def _at_sc_mut_{tag}(o, do_swap):
+    if do_swap:
+        o.__class__ = _AtScSub_{tag}
+
+def _at_sc_loop_{tag}(o, mode):
+    acc = o.a
+    if mode != 0:
+        _at_sc_mut_{tag}(o, mode == 2)
+    for i in range(6):
+        acc += o.a + i
+    return acc
+
+def _at_sc_step_{tag}():
+    global _AT_SC_CTR_{tag}
+    _AT_SC_CTR_{tag} += 1
+    o = _AtScBase_{tag}(4)
+    mode = (_AT_SC_CTR_{tag} & 1) if _AT_SC_CTR_{tag} <= 18 else 2
+    return _at_sc_loop_{tag}(o, mode)
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_scv_{tag} = _at_sc_step_{tag}()\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
+def _tx_three_path_guard_stitch(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """
+    Inject a 3-path spliced `*args/**kw` wrapper that warms empty `kw` and an early-return mutator arm
+    before stitching both paths together on later calls (stresses `GuardEmptyDict` invalidation, `HIR-B3`).
+    """
+
+    tag = _unique_tag(rng)
+    helper_src = f"""
+_AT_TP_CTR_{tag} = 0
+
+def _at_tp_inner_{tag}(*args):
+    return len(args) + 1
+
+def _at_tp_outer_{tag}(mode, *args, **kw):
+    r1 = _at_tp_inner_{tag}(*args, **kw)
+    if mode >= 1:
+        kw['k'] = mode
+    if mode == 1:
+        return (r1, -1)
+    r2 = _at_tp_inner_{tag}(*args, **kw)
+    return (r1, r2)
+
+def _at_tp_step_{tag}():
+    global _AT_TP_CTR_{tag}
+    _AT_TP_CTR_{tag} += 1
+    if _AT_TP_CTR_{tag} <= 20:
+        return _at_tp_outer_{tag}(_AT_TP_CTR_{tag} & 1, 1, 2)
+    try:
+        _at_tp_outer_{tag}(2, 1, 2)
+    except TypeError:
+        return (3, -99)
+    raise RuntimeError('three_path_guard_missed_typeerror')
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_tpv_{tag} = _at_tp_step_{tag}()\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
+def _tx_nested_tuple_walrus_drop(tree: ast.Module, fn: ast.FunctionDef, rng: random.Random) -> bool:
+    """
+    Inject a spliced nested-tuple factory paired with chained indexing and mid-expression walrus container
+    drop `(t[0][1], (t := None))[0]` plus churn allocations (stresses `HIR-B4` & PEA `VirtualTuple` lifetime).
+    """
+
+    tag = _unique_tag(rng)
+    helper_src = f"""
+class _AtWalBox_{tag}:
+    def __init__(self, v):
+        if v < -999999:
+            v = 0
+        self.v = v
+
+def _at_wal_make_{tag}(n):
+    b = _AtWalBox_{tag}(n)
+    return ((1, b),)
+
+def _at_wal_step_{tag}(n):
+    t = _at_wal_make_{tag}(n)
+    return (t[0][1], (t := None))[0]
+
+def _at_wal_call_{tag}(n):
+    return _at_wal_step_{tag}(n).v
+"""
+    tree.body.extend(_parse_stmts(helper_src))
+    inject = _parse_stmts(f'_at_walv_{tag} = _at_wal_call_{tag}(7)\n')
+    _insert_after_docstring(fn.body, inject)
+    return True
+
+
 _TRANSFORM_TABLE: ta.Mapping[str, ta.Callable[[ast.Module, ast.FunctionDef, random.Random], bool]] = frozendict({
     'type_spec_polymorph': _tx_type_spec_polymorph,
     'big_int_mask_cliff': _tx_big_int_mask_cliff,
@@ -697,6 +852,10 @@ _TRANSFORM_TABLE: ta.Mapping[str, ta.Callable[[ast.Module, ast.FunctionDef, rand
     'exception_landing_stress': _tx_exception_landing_stress,
     'pea_escape_split': _tx_pea_escape_split,
     'spliced_cold_resumed_range_trap': _tx_spliced_cold_resumed_range_trap,
+    'cross_field_alias_loop': _tx_cross_field_alias_loop,
+    'side_arm_class_clobber': _tx_side_arm_class_clobber,
+    'three_path_guard_stitch': _tx_three_path_guard_stitch,
+    'nested_tuple_walrus_drop': _tx_nested_tuple_walrus_drop,
 })
 
 

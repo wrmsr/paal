@@ -156,6 +156,8 @@ class FuzzCoordinator:
                 forcing=self._cfg.forcing,
                 cross_arch=self._cfg.cross_arch,
                 threads=self._cfg.threads,
+                depth_sweep=self._cfg.depth_sweep,
+                pass_oracle=self._cfg.pass_oracle,
             ))
         if self._cfg.vault and 'hir-vault' not in seen:
             seen.add('hir-vault')
@@ -426,6 +428,7 @@ class FuzzCoordinator:
                     case,
                     timeout_s=self._cfg.case_timeout_s,
                     refcount_calls=self._cfg.refcount_calls,
+                    depth_sweep=self._cfg.depth_sweep,
                 )
                 if not ref_res.ok or ref_res.phases is None:
                     with self._lock:

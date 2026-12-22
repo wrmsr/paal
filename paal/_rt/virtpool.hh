@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 
+#include <new>
 #include <vector>
 
 #include "python.hh"
@@ -57,13 +58,18 @@ struct VirtPool {
         return active_overflow.empty() ? active_buf[n_active - 1] : active_overflow.back();
     }
 
-    void active_push(ActiveVirt av)
+    [[nodiscard]] bool active_push(ActiveVirt av) noexcept
     {
         if (n_active < VIRT_ACTIVE_INLINE && active_overflow.empty()) {
             active_buf[n_active++] = av;
+            return true;
         }
-        else {
+        try {
             active_overflow.push_back(av);
+            return true;
+        }
+        catch (const std::bad_alloc &) {
+            return false;
         }
     }
 
@@ -202,7 +208,11 @@ virt_alloc(
         }
     }
     if (borrowed) {
-        pool->active_push(ActiveVirt{frame, obj, kind});
+        if (!pool->active_push(ActiveVirt{frame, obj, kind})) {
+            Py_DECREF(obj);
+            PyErr_NoMemory();
+            return nullptr;
+        }
         pushed_active++;
     }
     return obj;

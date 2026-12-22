@@ -5,6 +5,7 @@
 
 #include <stdint.h>
 
+#include <new>
 #include <utility>
 #include <vector>
 
@@ -27,8 +28,8 @@ namespace rt {
 // missed, or it came to an instruction the caller's code has no form for. The caller's code then gets the call's
 // result another way - the call made after all, or the callee finished by the interpreter (below) - and goes on.
 //
-// Each such ending is counted as a leave of the caller's code is (paal_rt_resume_in_interpreter) - though the caller
-// does not leave - at the CALL, where `caller`'s instr_ptr is: PAAL_DEOPT_STORM of them and the code is made again,
+// Each such ending is counted as a leave of the caller's code is (resume_in_interpreter) - though the caller
+// does not leave - at the CALL, where `caller`'s instr_ptr is: DEOPT_STORM of them and the code is made again,
 // the engine's policy naming the CALL, which is then a call.
 void
 hir_note_resume(
@@ -61,11 +62,25 @@ RT_HELPER("hir_note_resume", hir_note_resume);
 // === Lazy spliced-callee frame push / leave / finish ===
 
 
+static inline void
+pop_borrowed_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    PyObject **base = reinterpret_cast<PyObject **>(frame);
+    if (__builtin_expect(base == &tstate->datastack_chunk->data[0], 0)) {
+        _PyThreadState_PopFrame(tstate, frame);
+    }
+    else {
+        tstate->datastack_top = base;
+    }
+}
+
+
 // Lazily materialize a spliced callee's physical frame on the thread's data stack before an un-inlined call-out
 // (or before finishing a nested spliced chain). `values` holds `nlocals` stackrefs followed by `nstack` stackrefs;
-// each non-null entry is duplicated via PyStackRef_FromPyObjectNew (or borrowed on the fast path). Links
-// `frame->previous = prev`, makes `frame` current, and takes one Python recursion-depth slot. Returns nullptr
-// with an exception set (RecursionError / MemoryError) on failure, leaving `tstate->current_frame` unchanged.
+// locals and preserved stack entries are borrowed (upgraded by `hir_own_pushed` on cold/deopt exit), while the top
+// `take` stack entries are owned for the immediately following call-out. Links `frame->previous = prev`, makes
+// `frame` current, and takes one Python recursion-depth slot. Returns nullptr with an exception set
+// (RecursionError / MemoryError) on failure, leaving `tstate->current_frame` unchanged.
 _PyInterpreterFrame *
 hir_push_callee(
     PyThreadState *tstate,
@@ -81,7 +96,6 @@ hir_push_callee(
     bool has_virt = ((shape >> 62) & 1) != 0;
     PyCodeObject *code = reinterpret_cast<PyCodeObject *>(reinterpret_cast<PyFunctionObject *>(func)->func_code);
     _PyInterpreterFrame *frame = nullptr;
-    bool borrowed = false;
     VirtPool *pool = nullptr;
     int extra_idx = nlocals + nstack;
     int pushed_active = 0;
@@ -91,76 +105,9 @@ hir_push_callee(
         tstate->py_recursion_remaining > 0 &&
         _PyThreadState_HasStackSpace(tstate, code->co_framesize)
     ) {
-        borrowed = true;
         tstate->py_recursion_remaining--;
-        PyObject **saved_top = tstate->datastack_top;
-        frame = reinterpret_cast<_PyInterpreterFrame *>(saved_top);
-        tstate->datastack_top = saved_top + code->co_framesize;
-        frame->previous = prev;
-        frame->f_funcobj = PyStackRef_FromPyObjectBorrow(func);
-        frame->f_executable = PyStackRef_FromPyObjectBorrow(reinterpret_cast<PyObject *>(code));
-        PyFunctionObject *func_obj = reinterpret_cast<PyFunctionObject *>(func);
-        frame->f_builtins = func_obj->func_builtins;
-        frame->f_globals = func_obj->func_globals;
-        frame->f_locals = nullptr;
-        frame->frame_obj = nullptr;
-        if (reinterpret_cast<_PyThreadStateImpl *>(tstate)->tlbc_index == 0) {
-            frame->instr_ptr = _PyCode_CODE(code) + offset / static_cast<int>(sizeof(_Py_CODEUNIT));
-            frame->tlbc_index = 0;
-        }
-        else {
-            _PyFrame_InitializeTLBC(tstate, frame, code);
-            frame->instr_ptr = frame_bytecode(frame, code) + offset / static_cast<int>(sizeof(_Py_CODEUNIT));
-        }
-        frame->return_offset = 0;
-        frame->owner = FRAME_OWNED_BY_THREAD;
-        frame->visited = 0;
-        if (!has_virt) {
-            for (int i = 0; i < nlocals; i++) {
-                _PyStackRef v = values[i];
-                frame->localsplus[i] = PyStackRef_IsNullOrInt(v)
-                    ? v
-                    : PyStackRef_FromPyObjectBorrow(PyStackRef_AsPyObjectBorrow(v));
-            }
-        }
-        else {
-            for (int i = 0; i < nlocals; i++) {
-                _PyStackRef v = values[i];
-                if (PyStackRef_IsNullOrInt(v)) {
-                    frame->localsplus[i] = v;
-                }
-                else if (is_virt_tag(v)) {
-                    PyObject *vo = virt_alloc(
-                        tstate,
-                        pool,
-                        frame,
-                        values,
-                        extra_idx,
-                        v.bits,
-                        true,
-                        pushed_active
-                    );
-                    if (vo == nullptr) {
-                        virt_rollback(pool, pushed_active);
-                        tstate->datastack_top = saved_top;
-                        tstate->py_recursion_remaining++;
-                        return nullptr;
-                    }
-                    frame->localsplus[i] = (pool != nullptr)
-                        ? PyStackRef_FromPyObjectBorrow(vo)
-                        : PyStackRef_FromPyObjectSteal(vo);
-                }
-                else {
-                    frame->localsplus[i] = PyStackRef_FromPyObjectBorrow(PyStackRef_AsPyObjectBorrow(v));
-                }
-            }
-        }
-        int zero_end = (code->co_nfreevars > 0 && frame->instr_ptr->op.code != COPY_FREE_VARS)
-            ? (code->co_nlocalsplus - code->co_nfreevars)
-            : code->co_nlocalsplus;
-        for (int i = nlocals; i < zero_end; i++) {
-            frame->localsplus[i] = PyStackRef_NULL;
-        }
+        frame = reinterpret_cast<_PyInterpreterFrame *>(tstate->datastack_top);
+        tstate->datastack_top += code->co_framesize;
     }
     else {
         if (_Py_EnterRecursiveCallTstate(tstate, "")) {
@@ -170,68 +117,49 @@ hir_push_callee(
             leave_recursive_py(tstate);
             return nullptr;
         }
-        int argcount = code->co_argcount;
-        _PyStackRef small_args[16];
-        _PyStackRef *argbuf = small_args;
-        if (argcount > 16) {
-            argbuf = static_cast<_PyStackRef *>(PyMem_Malloc(sizeof(_PyStackRef) * static_cast<size_t>(argcount)));
-            if (argbuf == nullptr) {
-                leave_recursive_py(tstate);
-                PyErr_NoMemory();
-                return nullptr;
-            }
-        }
-        for (int i = 0; i < argcount; i++) {
-            _PyStackRef v = i < nlocals ? values[i] : PyStackRef_NULL;
-            if (PyStackRef_IsNull(v)) {
-                argbuf[i] = PyStackRef_None;
-            }
-            else if (PyStackRef_IsTaggedInt(v)) {
-                argbuf[i] = v;
-            }
-            else if (is_virt_tag(v)) {
-                PyObject *vo = virt_alloc(
-                    tstate,
-                    pool,
-                    nullptr,
-                    values,
-                    extra_idx,
-                    v.bits,
-                    false,
-                    pushed_active
-                );
-                if (vo == nullptr) {
-                    for (int j = 0; j < i; j++) {
-                        PyStackRef_CLOSE(argbuf[j]);
-                    }
-                    if (argbuf != small_args) {
-                        PyMem_Free(argbuf);
-                    }
-                    leave_recursive_py(tstate);
-                    return nullptr;
-                }
-                argbuf[i] = PyStackRef_FromPyObjectSteal(vo);
-            }
-            else {
-                argbuf[i] = PyStackRef_FromPyObjectNew(PyStackRef_AsPyObjectBorrow(v));
-            }
-        }
-        frame = _PyEvalFramePushAndInit(
-            tstate, PyStackRef_FromPyObjectNew(func), nullptr, argbuf,
-            static_cast<size_t>(argcount), nullptr, prev);
-        if (argbuf != small_args) {
-            PyMem_Free(argbuf);
-        }
+        frame = _PyThreadState_PushFrame(tstate, static_cast<size_t>(code->co_framesize));
         if (frame == nullptr) {
+            if (!PyErr_Occurred()) {
+                PyErr_NoMemory();
+            }
             leave_recursive_py(tstate);
             return nullptr;
         }
-        for (int i = 0; i < argcount; i++) {
-            if (i >= nlocals || PyStackRef_IsNull(values[i])) {
-                PyStackRef_CLEAR(frame->localsplus[i]);
-            }
+    }
+
+    frame->previous = prev;
+    frame->f_funcobj = PyStackRef_FromPyObjectBorrow(func);
+    frame->f_executable = PyStackRef_FromPyObjectBorrow(reinterpret_cast<PyObject *>(code));
+    PyFunctionObject *func_obj = reinterpret_cast<PyFunctionObject *>(func);
+    frame->f_builtins = func_obj->func_builtins;
+    frame->f_globals = func_obj->func_globals;
+    frame->f_locals = nullptr;
+    frame->frame_obj = nullptr;
+    if (reinterpret_cast<_PyThreadStateImpl *>(tstate)->tlbc_index == 0) {
+        frame->instr_ptr = _PyCode_CODE(code) + offset / static_cast<int>(sizeof(_Py_CODEUNIT));
+        frame->tlbc_index = 0;
+    }
+    else {
+        _PyFrame_InitializeTLBC(tstate, frame, code);
+        frame->instr_ptr = frame_bytecode(frame, code) + offset / static_cast<int>(sizeof(_Py_CODEUNIT));
+    }
+    frame->return_offset = 0;
+    frame->owner = FRAME_OWNED_BY_THREAD;
+    frame->visited = 0;
+#ifdef Py_DEBUG
+    frame->lltrace = 0;
+#endif
+
+    if (!has_virt) {
+        for (int i = 0; i < nlocals; i++) {
+            _PyStackRef v = values[i];
+            frame->localsplus[i] = PyStackRef_IsNullOrInt(v)
+                ? v
+                : PyStackRef_FromPyObjectBorrow(PyStackRef_AsPyObjectBorrow(v));
         }
-        for (int i = argcount; i < nlocals; i++) {
+    }
+    else {
+        for (int i = 0; i < nlocals; i++) {
             _PyStackRef v = values[i];
             if (PyStackRef_IsNullOrInt(v)) {
                 frame->localsplus[i] = v;
@@ -240,29 +168,35 @@ hir_push_callee(
                 PyObject *vo = virt_alloc(
                     tstate,
                     pool,
-                    nullptr,
+                    frame,
                     values,
                     extra_idx,
                     v.bits,
-                    false,
+                    true,
                     pushed_active
                 );
                 if (vo == nullptr) {
-                    frame->stackpointer = frame->localsplus + code->co_nlocalsplus;
-                    clear_and_pop_frame(tstate, frame);
+                    virt_rollback(pool, pushed_active);
+                    pop_borrowed_frame(tstate, frame);
                     leave_recursive_py(tstate);
                     return nullptr;
                 }
-                frame->localsplus[i] = PyStackRef_FromPyObjectSteal(vo);
+                frame->localsplus[i] = PyStackRef_FromPyObjectBorrow(vo);
             }
             else {
-                frame->localsplus[i] = PyStackRef_FromPyObjectNew(PyStackRef_AsPyObjectBorrow(v));
+                frame->localsplus[i] = PyStackRef_FromPyObjectBorrow(PyStackRef_AsPyObjectBorrow(v));
             }
         }
     }
+    int zero_end = (code->co_nfreevars > 0 && frame->instr_ptr->op.code != COPY_FREE_VARS)
+        ? (code->co_nlocalsplus - code->co_nfreevars)
+        : code->co_nlocalsplus;
+    for (int i = nlocals; i < zero_end; i++) {
+        frame->localsplus[i] = PyStackRef_NULL;
+    }
 
     _PyStackRef *stack = frame->localsplus + code->co_nlocalsplus;
-    int borrow_end = borrowed ? (nstack - take) : 0;
+    int borrow_end = nstack - take;
     for (int i = 0; i < borrow_end; i++) {
         _PyStackRef v = values[nlocals + i];
         if (PyStackRef_IsNullOrInt(v)) {
@@ -281,11 +215,11 @@ hir_push_callee(
             );
             if (vo == nullptr) {
                 virt_rollback(pool, pushed_active);
-                tstate->datastack_top = reinterpret_cast<PyObject **>(frame);
-                tstate->py_recursion_remaining++;
+                pop_borrowed_frame(tstate, frame);
+                leave_recursive_py(tstate);
                 return nullptr;
             }
-            stack[i] = (pool != nullptr) ? PyStackRef_FromPyObjectBorrow(vo) : PyStackRef_FromPyObjectSteal(vo);
+            stack[i] = PyStackRef_FromPyObjectBorrow(vo);
         }
         else {
             stack[i] = PyStackRef_FromPyObjectBorrow(PyStackRef_AsPyObjectBorrow(v));
@@ -311,16 +245,9 @@ hir_push_callee(
                 for (int j = borrow_end; j < i; j++) {
                     PyStackRef_XCLOSE(stack[j]);
                 }
-                if (borrowed) {
-                    virt_rollback(pool, pushed_active);
-                    tstate->datastack_top = reinterpret_cast<PyObject **>(frame);
-                    tstate->py_recursion_remaining++;
-                }
-                else {
-                    frame->stackpointer = stack;
-                    clear_and_pop_frame(tstate, frame);
-                    leave_recursive_py(tstate);
-                }
+                virt_rollback(pool, pushed_active);
+                pop_borrowed_frame(tstate, frame);
+                leave_recursive_py(tstate);
                 return nullptr;
             }
             stack[i] = PyStackRef_FromPyObjectSteal(vo);
@@ -330,17 +257,12 @@ hir_push_callee(
         }
     }
     frame->stackpointer = stack + nstack;
-    if (!borrowed) {
-        frame->instr_ptr = frame_bytecode(frame, code) + offset / static_cast<int>(sizeof(_Py_CODEUNIT));
-    }
     if (code->co_nfreevars > 0 && frame->instr_ptr->op.code != COPY_FREE_VARS) {
         PyObject *closure = reinterpret_cast<PyFunctionObject *>(func)->func_closure;
         int first = code->co_nlocalsplus - code->co_nfreevars;
         for (int i = 0; i < code->co_nfreevars; i++) {
             PyObject *cell = PyTuple_GET_ITEM(closure, i);
-            frame->localsplus[first + i] = borrowed
-                ? PyStackRef_FromPyObjectBorrow(cell)
-                : PyStackRef_FromPyObjectNew(cell);
+            frame->localsplus[first + i] = PyStackRef_FromPyObjectBorrow(cell);
         }
     }
     frame->previous = prev;
@@ -407,13 +329,8 @@ hir_leave_callee(
         _PyInterpreterFrame *prev = f->previous;
         leave_recursive_py(tstate);
         tstate->current_frame = prev;
-        if (reinterpret_cast<PyObject **>(f) > tstate->datastack_chunk->data) {
-            _PyThreadState_UpdateLastProfiledFrame(tstate, f, prev);
-            tstate->datastack_top = reinterpret_cast<PyObject **>(f);
-        }
-        else {
-            clear_and_pop_frame(tstate, f);
-        }
+        _PyThreadState_UpdateLastProfiledFrame(tstate, f, prev);
+        pop_borrowed_frame(tstate, f);
         if (pool != nullptr) {
             virt_recycle_frame(pool, f);
         }
@@ -426,11 +343,12 @@ RT_HELPER("hir_leave_callee", hir_leave_callee);
 
 // Cold-path completion of a lazily materialized callee frame chain (`callee` down to `caller`, exclusive) in the
 // interpreter: after a call-out raised (`result == nullptr`), after a frame object / eval-breaker event (`result !=
-// nullptr`; `PAAL_HIR_NO_RESULT` when the instruction pushes nothing), or when finishing a nested guard miss.
+// nullptr`; `HIR_NO_RESULT` when the instruction pushes nothing), or when finishing a nested guard miss.
 static PyObject *const HIR_NO_RESULT = reinterpret_cast<PyObject *>(1);
 static constexpr int64_t HIR_DISCARD_RESULT = static_cast<int64_t>(1) << 29;
 static constexpr int64_t HIR_PUSH_NULL = static_cast<int64_t>(1) << 30;
 static constexpr int64_t HIR_OFFSET_MASK = HIR_DISCARD_RESULT - 1;
+static constexpr int HIR_FINISH_ALREADY_OWNED = 4;
 
 
 void
@@ -480,7 +398,9 @@ hir_finish_pushed(
     const int64_t *next_offsets,
     int flags
 ) {
-    hir_own_pushed(caller, callee);
+    if (!(flags & HIR_FINISH_ALREADY_OWNED)) {
+        hir_own_pushed(caller, callee);
+    }
     int stride = (flags & 2) ? 2 : 1;
     if (result != nullptr) {
         if (pops > 0) {
@@ -585,6 +505,21 @@ struct SavedFrameless {
 };
 
 static thread_local std::vector<SavedFrameless> tls_frameless_deopt;
+static thread_local bool tls_frameless_oom = false;
+static thread_local bool tls_frameless_oom_has_leaf = false;
+
+
+static void
+release_saved_frameless(SavedFrameless &sf)
+{
+    PyStackRef_XCLOSE(sf.pending_drop);
+    sf.pending_drop = PyStackRef_NULL;
+    for (auto &sr : sf.slots) {
+        PyStackRef_XCLOSE(sr);
+    }
+    Py_XDECREF(sf.func);
+    sf.func = nullptr;
+}
 
 
 void
@@ -596,18 +531,31 @@ hir_frameless_push_deopt(
     int64_t next_offset,
     _PyStackRef pending_drop
 ) {
+    if (tls_frameless_oom) {
+        PyStackRef_XCLOSE(pending_drop);
+        return;
+    }
     bool is_leaf = ((shape >> 63) & 1) != 0;
     uint64_t push_shape = shape & ~(static_cast<uint64_t>(1) << 63);
     int nlocals = static_cast<int>(push_shape & 0xFFFF);
     int nstack = static_cast<int>((push_shape >> 16) & 0xFFFF);
     int total = nlocals + nstack;
     SavedFrameless sf;
+    try {
+        sf.slots.resize(static_cast<size_t>(total), PyStackRef_NULL);
+        tls_frameless_deopt.reserve(tls_frameless_deopt.size() + 1);
+    }
+    catch (const std::bad_alloc &) {
+        PyStackRef_XCLOSE(pending_drop);
+        tls_frameless_oom = true;
+        tls_frameless_oom_has_leaf = !is_leaf;
+        return;
+    }
     sf.func = Py_NewRef(func);
     sf.shape = push_shape;
     sf.next_offset = next_offset;
     sf.pending_drop = pending_drop;
     sf.is_leaf = is_leaf;
-    sf.slots.resize(static_cast<size_t>(total));
     for (int i = 0; i < total; i++) {
         _PyStackRef v = vals[i];
         sf.slots[static_cast<size_t>(i)] = PyStackRef_IsNullOrInt(v)
@@ -624,7 +572,36 @@ hir_frameless_finish(
     PyThreadState *tstate,
     _PyInterpreterFrame *caller
 ) {
+    if (tls_frameless_oom) {
+        bool has_leaf = tls_frameless_oom_has_leaf;
+        tls_frameless_oom = false;
+        tls_frameless_oom_has_leaf = false;
+        if (has_leaf && !tls_frameless_deopt.empty()) {
+            size_t n_all = tls_frameless_deopt.size();
+            size_t leaf_idx = n_all;
+            while (leaf_idx > 0) {
+                leaf_idx--;
+                if (tls_frameless_deopt[leaf_idx].is_leaf) {
+                    break;
+                }
+            }
+            for (size_t i = leaf_idx; i < n_all; i++) {
+                release_saved_frameless(tls_frameless_deopt[i]);
+            }
+            tls_frameless_deopt.resize(leaf_idx);
+        }
+        if (!PyErr_Occurred()) {
+            PyErr_NoMemory();
+        }
+        return nullptr;
+    }
     size_t n_all = tls_frameless_deopt.size();
+    if (n_all == 0) {
+        if (!PyErr_Occurred()) {
+            PyErr_SetString(PyExc_RuntimeError, "hir_frameless_finish called with empty deopt stack");
+        }
+        return nullptr;
+    }
     size_t leaf_idx = n_all;
     while (leaf_idx > 0) {
         leaf_idx--;
@@ -634,17 +611,35 @@ hir_frameless_finish(
     }
     size_t count = n_all - leaf_idx;
     std::vector<SavedFrameless> chain;
-    chain.reserve(count);
+    int64_t small_offs[16];
+    std::vector<int64_t> heap_offs;
+    int64_t *next_offs = small_offs;
+    try {
+        chain.reserve(count);
+        if (count > 16) {
+            heap_offs.resize(count);
+            next_offs = heap_offs.data();
+        }
+    }
+    catch (const std::bad_alloc &) {
+        for (size_t i = leaf_idx; i < n_all; i++) {
+            release_saved_frameless(tls_frameless_deopt[i]);
+        }
+        tls_frameless_deopt.resize(leaf_idx);
+        if (!PyErr_Occurred()) {
+            PyErr_NoMemory();
+        }
+        return nullptr;
+    }
     for (size_t i = leaf_idx; i < n_all; i++) {
         chain.push_back(std::move(tls_frameless_deopt[i]));
     }
     tls_frameless_deopt.resize(leaf_idx);
 
-    bool throw_leaf = (count > 0 && chain[0].next_offset == -2);
+    bool throw_leaf = (chain[0].next_offset == -2);
     PyObject *saved_exc = throw_leaf ? PyErr_GetRaisedException() : nullptr;
     _PyInterpreterFrame *prev = caller;
-    std::vector<int64_t> next_offs;
-    next_offs.reserve(count);
+    size_t n_offs = 0;
     bool push_failed = false;
     for (size_t k = count; k-- > 0;) {
         auto &sf = chain[k];
@@ -654,9 +649,9 @@ hir_frameless_finish(
             break;
         }
         prev = f;
-        next_offs.push_back((k == 0 && throw_leaf) ? -1 : sf.next_offset);
+        next_offs[n_offs++] = (k == 0 && throw_leaf) ? -1 : sf.next_offset;
     }
-    for (size_t i = 0, j = next_offs.size(); i + 1 < j; i++, j--) {
+    for (size_t i = 0, j = n_offs; i + 1 < j; i++, j--) {
         int64_t tmp = next_offs[i];
         next_offs[i] = next_offs[j - 1];
         next_offs[j - 1] = tmp;
@@ -664,36 +659,34 @@ hir_frameless_finish(
     if (!push_failed && prev != caller) {
         hir_own_pushed(caller, prev);
     }
-    _PyStackRef leaf_drop = count > 0 ? chain[0].pending_drop : PyStackRef_NULL;
-    if (count > 0) {
-        chain[0].pending_drop = PyStackRef_NULL;
-    }
+    _PyStackRef leaf_drop = chain[0].pending_drop;
+    chain[0].pending_drop = PyStackRef_NULL;
+    int64_t leaf_next_offset = chain[0].next_offset;
     for (auto &sf : chain) {
-        for (auto &sr : sf.slots) {
-            PyStackRef_XCLOSE(sr);
-        }
-        Py_DECREF(sf.func);
+        release_saved_frameless(sf);
     }
     if (push_failed) {
         Py_XDECREF(saved_exc);
         PyStackRef_XCLOSE(leaf_drop);
         if (prev != caller) {
             hir_own_pushed(caller, prev);
-            return hir_finish_pushed(tstate, caller, prev, nullptr, 0, next_offs.data(), 0);
+            return hir_finish_pushed(
+                tstate, caller, prev, nullptr, 0, next_offs, HIR_FINISH_ALREADY_OWNED);
         }
         return nullptr;
     }
     if (throw_leaf) {
         PyErr_SetRaisedException(saved_exc);
         PyStackRef_XCLOSE(leaf_drop);
-        return hir_finish_pushed(tstate, caller, prev, nullptr, 0, next_offs.data(), 0);
+        return hir_finish_pushed(
+            tstate, caller, prev, nullptr, 0, next_offs, HIR_FINISH_ALREADY_OWNED);
     }
     if (!PyStackRef_IsNull(leaf_drop)) {
         PyStackRef_XCLOSE(leaf_drop);
     }
-    if (count > 0 && chain[0].next_offset == -1 && prev != caller) {
+    if (leaf_next_offset == -1 && prev != caller) {
         // Real guard-miss deopt in leaf frameless code: note deopt site & trigger storm recompilation
-        // identically to paal_rt_resume_in_interpreter so the leaf despecializes instead of looping.
+        // identically to resume_in_interpreter so the leaf despecializes instead of looping.
         PyCodeObject *leaf_code = _PyFrame_GetCode(prev);
         RtState *state = static_cast<RtState *>(_Py_atomic_load_ptr_acquire(&hot_state));
         if (state != nullptr) {
@@ -705,7 +698,8 @@ hir_frameless_finish(
             }
         }
     }
-    return hir_finish_pushed(tstate, caller, prev, HIR_NO_RESULT, 0, next_offs.data(), 0);
+    return hir_finish_pushed(
+        tstate, caller, prev, HIR_NO_RESULT, 0, next_offs, HIR_FINISH_ALREADY_OWNED);
 }
 RT_HELPER("hir_frameless_finish", hir_frameless_finish);
 

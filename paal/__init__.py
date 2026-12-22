@@ -53,6 +53,7 @@ lazy from .config import (
     Config,
     DebugConfig,
     InstallConfig,
+    MemoryModel,
     VaultConfig,
 )
 

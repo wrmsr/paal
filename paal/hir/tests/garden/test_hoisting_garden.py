@@ -92,6 +92,7 @@ def test_garden_while_loop_invariant_field_and_length_hoisting() -> None:
         [(_BufHolder(data=array.array('q'), scale=1),)],
         require_ops=('ArrayBuf', 'ArrayIntItem'),
         max_ops={'LoadField': 2},
+        memory_model='relaxed',
     )
 
 

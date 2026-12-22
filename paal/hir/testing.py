@@ -225,7 +225,8 @@ def graph_of(fn: ta.Callable[..., ta.Any]) -> str:
             dicts=(fn.__globals__, fn.__builtins__),  # type: ignore[attr-defined,unused-ignore]
             resolve_code=_RUNTIME.resolve_code,
         )
-        g = build_graph(fn.__code__, made)  # noqa
+        strict_heap = getattr(get_engine(KIND), 'memory_model', 'strict') == 'strict'
+        g = build_graph(fn.__code__, made, strict_heap=strict_heap)  # noqa
         try:
             return format_graph(g)
         finally:
@@ -242,6 +243,7 @@ def check(
         leaves: bool = True,
         repeat: int = 3,
         hookless: bool = False,
+        memory_model: ta.Literal['strict', 'relaxed'] | None = None,
         subject: ta.Callable[..., ta.Any] | None = None,
 ) -> ta.Mapping[str, ta.Any]:
     """
@@ -260,7 +262,7 @@ def check(
     argsets = [*typical, *others]
     want = [outcome(fn, a) for a in argsets]
     want_refs = [ref_drift(fn, a, REFS_CALLS) for a in argsets] if REFS_CALLS else None
-    with hir_session(hookless=hookless):
+    with hir_session(hookless=hookless, memory_model=memory_model):
         md = drive(fn, typical, until=target)
         for _ in range(repeat):
             got = [outcome(fn, a) for a in argsets]
@@ -279,7 +281,9 @@ def check(
             made = made_from(md, dicts=dicts, resolve_code=_RUNTIME.resolve_code)
             kept = {'profile': md['profile'], 'callee_profiles': md.get('callee_profiles', {})}
             # (calls of known functions as the session made them: through direct entries or not - docs/80)
-            direct = bool(getattr(get_engine('hir'), 'direct_entries', False))
+            hir_eng = get_engine('hir')
+            direct = bool(getattr(hir_eng, 'direct_entries', False))
+            strict_heap = getattr(hir_eng, 'memory_model', 'strict') == 'strict'
 
             def held(what: str, *, twice: bool = False) -> None:
                 for _ in range(2 if twice else 1):
@@ -287,17 +291,36 @@ def check(
                     assert same(got, want), f'{fn.__name__}: {what}\n  got  {got}\n  want {want}'
                 _hold_refs(fn, argsets, want_refs, what)
 
-            plain = compile_code(code, made, metadata=kept, direct_entries=direct).metadata
+            plain = compile_code(
+                code,
+                made,
+                metadata=kept,
+                direct_entries=direct,
+                strict_heap=strict_heap,
+            ).metadata
             forcings = [Forcing(leave=site) for site in range(plain['leaves'])]
             forcings += [Forcing(side=site) for site in range(plain['sides'])]
             for force in forcings:
-                forced = compile_code(code, made, metadata=kept, force=force, direct_entries=direct)
+                forced = compile_code(
+                    code,
+                    made,
+                    metadata=kept,
+                    force=force,
+                    direct_entries=direct,
+                    strict_heap=strict_heap,
+                )
                 assert forced.metadata['leaves'] == plain['leaves'], (forced.metadata['leaves'], plain['leaves'])
                 _rt.attach_code(code, forced.mem, 0, forced.metadata, 0, False)
                 held(f'with {force}')
             # ... and compiled the other way a function is (the lifter's `observed`): asking nothing of the frame
             # after a call, reading it again
-            observed = compile_code(code, dc.replace(made, observed=True), metadata=kept, direct_entries=direct)
+            observed = compile_code(
+                code,
+                dc.replace(made, observed=True),
+                metadata=kept,
+                direct_entries=direct,
+                strict_heap=strict_heap,
+            )
             _rt.attach_code(code, observed.mem, 0, observed.metadata, 0, False)
             held('observed', twice=True)
             # ... and as the first tier makes it: every instruction itself, everything recorded - into a store of
@@ -310,7 +333,9 @@ def check(
                         tier=FIRST,
                         profile=InterpreterHints(take_hints(code)) if hinted else EmptyProfile(),
                         recording=Recording(FIRST.probes(), ProfileStore())),
-                    metadata=kept)
+                    metadata=kept,
+                    strict_heap=strict_heap,
+                )
                 _rt.attach_code(code, first.mem, 0, first.metadata, 0, False)
                 held('in the first tier' + (', hinted' if hinted else ''), twice=True)
             # What is left attached is an ordinary compile again, and the runtime's record of it says so - with the
@@ -325,6 +350,7 @@ def check(
                     'deopts_at_compile': _rt.get_code_state(code)['deopts'],
                 },
                 direct_entries=direct,
+                strict_heap=strict_heap,
             )
             _RUNTIME.engine_compiled(code, last.metadata)
             _rt.attach_code(code, last.mem, 0, last.metadata, 0, False)

@@ -33,6 +33,8 @@ class EngineMode:
     forcing: bool = False
     cross_arch: bool = False
     threads: bool = False
+    depth_sweep: bool = False
+    pass_oracle: bool = False
 
     def to_dict(self) -> dict[str, ta.Any]:
         return dc.asdict(self)
@@ -159,6 +161,8 @@ def resolve_mode(
         forcing: bool = False,
         cross_arch: bool = False,
         threads: bool = False,
+        depth_sweep: bool = False,
+        pass_oracle: bool = False,
 ) -> EngineMode:
     if name not in BUILTIN_MODES:
         valid = ', '.join(sorted(BUILTIN_MODES))
@@ -170,9 +174,11 @@ def resolve_mode(
             forcing=forcing and not base.hookless and not base.vault and not base.sync_debug,
             cross_arch=cross_arch and not base.vault,
             threads=threads and not base.sync_debug,
+            depth_sweep=depth_sweep,
+            pass_oracle=pass_oracle and not base.hookless and not base.vault and not base.sync_debug,
         )
     if base.engine == 'rote':
-        return dc.replace(base, threads=threads)
+        return dc.replace(base, threads=threads, depth_sweep=depth_sweep)
     return base
 
 
@@ -279,6 +285,8 @@ class PhaseRun:
     invalidations: tuple[tuple[CanonicalOutcome, ...], ...] = ()
     refcount_deltas: tuple[int, ...] = ()
     weakrefs_alive: int = 0
+    module_rc_deltas: tuple[tuple[str, int], ...] = ()
+    depth_sweep_diffs: tuple[tuple[int, CanonicalOutcome], ...] = ()
 
     def to_dict(self) -> dict[str, ta.Any]:
         return {
@@ -288,6 +296,8 @@ class PhaseRun:
             'invalidations': [[o.to_dict() for o in phase] for phase in self.invalidations],
             'refcount_deltas': list(self.refcount_deltas),
             'weakrefs_alive': self.weakrefs_alive,
+            'module_rc_deltas': [[k, v] for k, v in self.module_rc_deltas],
+            'depth_sweep_diffs': [[d, o.to_dict()] for d, o in self.depth_sweep_diffs],
         }
 
     @classmethod
@@ -302,6 +312,11 @@ class PhaseRun:
             ),
             refcount_deltas=tuple(int(x) for x in data.get('refcount_deltas', ())),
             weakrefs_alive=int(data.get('weakrefs_alive', 0)),
+            module_rc_deltas=tuple((str(k), int(v)) for k, v in data.get('module_rc_deltas', ())),
+            depth_sweep_diffs=tuple(
+                (int(d), CanonicalOutcome.from_dict(o))
+                for d, o in data.get('depth_sweep_diffs', ())
+            ),
         )
 
 
@@ -489,6 +504,8 @@ class RunConfig:
     forcing: bool = False
     cross_arch: bool = False
     threads: bool = False
+    depth_sweep: bool = False
+    pass_oracle: bool = False
     malformed: bool = False
     vault: bool = False
     adaptive: bool = True

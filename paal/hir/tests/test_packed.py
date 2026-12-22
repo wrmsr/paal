@@ -183,7 +183,7 @@ def test_packed_hir_zero_alloc_and_arraybuf_hoisting() -> None:
         (_nested_blks_sum, [(blks,)], 1),
     ]
 
-    with hir_session():
+    with hir_session(memory_model='relaxed'):
         for fn, typical, min_bufs in cases:
             md = drive(fn, typical)
             g = graph_of(fn)

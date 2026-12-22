@@ -15,25 +15,45 @@ from ...ir.graphs import Return
 from ...ir.graphs import Send
 from ...ir.graphs import dominators
 from ...ir.ops import MEMBER_BYTE_SIZES
+from ...ir.ops import AllocInstance
 from ...ir.ops import ArrayBuf
 from ...ir.ops import ArrayDoubleItem
 from ...ir.ops import ArrayIntItem
 from ...ir.ops import ArrayLen
+from ...ir.ops import BackEdge
+from ...ir.ops import BuildDict
+from ...ir.ops import BuildEmptyDict
+from ...ir.ops import BuildEmptySet
+from ...ir.ops import BuildList
+from ...ir.ops import BuildTuple
 from ...ir.ops import ByteArrayExtend
 from ...ir.ops import ByteArrayExtendZero
+from ...ir.ops import ByteArrayNew
 from ...ir.ops import CallC
 from ...ir.ops import Close
+from ...ir.ops import Const
 from ...ir.ops import ConstBool
+from ...ir.ops import ConstFloat
+from ...ir.ops import ConstInt
+from ...ir.ops import Contains
 from ...ir.ops import DeleteField
+from ...ir.ops import DictGet
+from ...ir.ops import DictItem
 from ...ir.ops import Generic
+from ...ir.ops import GuardCell
+from ...ir.ops import GuardGlobal
 from ...ir.ops import GuardType
 from ...ir.ops import Item
 from ...ir.ops import Length
 from ...ir.ops import LoadField
 from ...ir.ops import LoadLocal
 from ...ir.ops import LoadMember
+from ...ir.ops import MakeBoundMethod
+from ...ir.ops import MakeGen1
 from ...ir.ops import MaterializeLocal
+from ...ir.ops import Null
 from ...ir.ops import Op
+from ...ir.ops import ReadGlobal
 from ...ir.ops import Release
 from ...ir.ops import Resumed
 from ...ir.ops import StoreArrayDouble
@@ -53,6 +73,8 @@ from ...ir.values import Value
 from ...matching import CompiledMatcher
 from ..base import Pass
 from ..guards import is_non_clobbering
+from ..guards import is_shared_heap_for_iter
+from ..guards import is_shared_heap_op
 from .acache import hoist_clobber_array_caches
 from .arraylocks import attach_array_locks
 from .boxelision import detach_loop_resumed_blocks
@@ -61,10 +83,15 @@ from .boxelision import elide_loop_scalar_local_boxes
 from .boxelision import elide_range_idx_boxes
 from .common import ARR
 from .common import BA
+from .common import CELL_REF
 from .common import COND_GUARD_CONFLICT_OPS
 from .common import bound_locals_at
+from .common import can_hoist_owned_load_field
 from .common import dominates
 from .common import entry_state
+from .common import feeds_loop_exit
+from .common import find_fused_bool
+from .common import find_fused_unbox
 from .common import is_frame_safe_loop
 from .common import is_local_nonescaping_array
 from .common import is_loop_leave_exit
@@ -441,13 +468,211 @@ def _hoist_bytearray_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> None:
 ##
 
 
+_HOISTABLE_MUT_READ_OPS = (
+    LoadField,
+    LoadMember,
+    ReadGlobal,
+    DictItem,
+    DictGet,
+    Length,
+    Contains,
+    GuardGlobal,
+    GuardCell,
+)
+_PURE_CONST_OPS = (Const, ConstBool, ConstFloat, ConstInt, Null)
+_NON_INVARIANT_HEAP_FREE_OPS = (
+    LoadLocal,
+    StoreLocal,
+    SwapLocal,
+    MaterializeLocal,
+    AllocInstance,
+    BuildTuple,
+    BuildList,
+    BuildDict,
+    BuildEmptyDict,
+    BuildEmptySet,
+    ByteArrayNew,
+    MakeBoundMethod,
+    MakeGen1,
+)
+
+
+def _mut_read_will_hoist(
+        b: Block,
+        j: int,
+        op: Op,
+        body: set[Block],
+        order: list[Block],
+        idom: dict[Block, Block | None],
+        back_edge_blks: list[Block],
+        *,
+        is_for_iter_loop: bool,
+        exits_ok: bool,
+        has_delete_field: bool,
+        stored_offsets: set[int],
+        stored_member_ranges: list[tuple[int, int]],
+        has_dict_mut: bool,
+        has_list_mut: bool,
+        has_set_mut: bool,
+        has_array_mut: bool,
+        has_call_c: bool,
+) -> bool:
+    if isinstance(op, GuardGlobal):
+        return not has_dict_mut
+    if isinstance(op, GuardCell):
+        return not has_delete_field and CELL_REF not in stored_offsets
+    if isinstance(op, LoadMember):
+        if has_call_c:
+            return False
+        m_lo = op.offset
+        m_hi = m_lo + MEMBER_BYTE_SIZES[op.kind]
+        if any(m_lo < s_hi and s_lo < m_hi for s_lo, s_hi in stored_member_ranges):
+            return False
+        return op.state is None or is_for_iter_loop or not feeds_loop_exit(op, body)
+    if isinstance(op, Length):
+        return (
+            (op.kind is list and not has_list_mut) or
+            (op.kind is dict and not has_dict_mut) or
+            (op.kind is set and not has_set_mut) or
+            (op.kind is bytearray and not has_call_c) or
+            (op.kind is array.array and not has_array_mut)
+        )
+    if isinstance(op, Contains):
+        return op.kind is dict and not has_dict_mut
+    if isinstance(op, LoadField):
+        if op.keys_version or has_delete_field or op.offset in stored_offsets:
+            return False
+    elif isinstance(op, (ReadGlobal, DictItem, DictGet)):
+        if has_dict_mut:
+            return False
+
+    if (fused := find_fused_unbox(b, j, op, order)) is not None:
+        return is_for_iter_loop or not feeds_loop_exit(fused[0], body)
+    if (fb := find_fused_bool(b, j, op, order)) is not None:
+        return is_for_iter_loop or not feeds_loop_exit(fb[0], body)
+    return (
+        exits_ok and
+        can_hoist_owned_load_field(b, j, op, body, order, idom, back_edge_blks) is not None
+    )
+
+
+def _loop_heap_hoist_ok(
+        body: set[Block],
+        order: list[Block],
+        where: dict[Value, Block],
+        idom: dict[Block, Block | None],
+        back_edge_blks: list[Block],
+        *,
+        is_for_iter_loop: bool,
+        exits_ok: bool,
+        has_delete_field: bool,
+        stored_offsets: set[int],
+        stored_member_ranges: list[tuple[int, int]],
+        has_dict_mut: bool,
+        has_list_mut: bool,
+        has_set_mut: bool,
+        has_array_mut: bool,
+        has_call_c: bool,
+) -> bool:
+    """
+    In `strict` memory model, mutable-heap loads may hoist into the loop preheader only when no other
+    shared-heap read/write or mutable `ForIter` stays inside `body` across iterations.
+    """
+
+    mut_reads: list[tuple[Block, int, Op]] = []
+    for b in body:
+        if isinstance(b.term, ForIter) and is_shared_heap_for_iter(b.term):
+            return False
+        doms_all_be = bool(back_edge_blks) and all(dominates(idom, b, beb) for beb in back_edge_blks)
+        for j, op in enumerate(b.ops):
+            if isinstance(op, BackEdge) or not is_shared_heap_op(op):
+                continue
+            tp = type(op)
+            if tp not in _HOISTABLE_MUT_READ_OPS:
+                return False
+            if not doms_all_be:
+                return False
+            if getattr(op, 'landing', None) is not None or getattr(op, 'cold_attr', False):
+                return False
+            if tp is LoadField and getattr(op, 'has_default', False):
+                return False
+            mut_reads.append((b, j, op))
+
+    if not mut_reads:
+        return True
+
+    # Fixed point of transitively loop-invariant values defined in `body` (allowing chained hoists such as
+    # `LoadField(logger, cache)` -> `DictItem(cache, key)` when zero shared-heap ops remain inside the loop).
+    inv_in_body: set[Value] = set()
+
+    def _arg_inv(v: Value) -> bool:
+        if v in inv_in_body or (v in where and where[v] not in body):
+            return True
+        base = strip_dup(v)
+        return base in inv_in_body or (base in where and where[base] not in body)
+
+    fp = True
+    while fp:
+        fp = False
+        for b in body:
+            for op in b.ops:
+                if op in inv_in_body or isinstance(op, BackEdge):
+                    continue
+                tp = type(op)
+                if tp in _PURE_CONST_OPS or tp in (ReadGlobal, GuardGlobal, GuardCell):
+                    inv_in_body.add(op)
+                    fp = True
+                    continue
+                if not op.args:
+                    continue
+                if tp in _NON_INVARIANT_HEAP_FREE_OPS:
+                    continue
+                if is_shared_heap_op(op) and tp not in _HOISTABLE_MUT_READ_OPS:
+                    continue
+                if all(_arg_inv(a) for a in op.args):
+                    inv_in_body.add(op)
+                    fp = True
+
+    if not all(op in inv_in_body for _, _, op in mut_reads):
+        return False
+
+    # When 2+ mutable reads exist in `body`, require every one to be genuinely hoistable so one cannot hoist
+    # out while another stays behind in the loop body (e.g. a field feeding a loop Phi alongside a flag read).
+    if len(mut_reads) >= 2:
+        for b, j, op in mut_reads:
+            if not _mut_read_will_hoist(
+                    b,
+                    j,
+                    op,
+                    body,
+                    order,
+                    idom,
+                    back_edge_blks,
+                    is_for_iter_loop=is_for_iter_loop,
+                    exits_ok=exits_ok,
+                    has_delete_field=has_delete_field,
+                    stored_offsets=stored_offsets,
+                    stored_member_ranges=stored_member_ranges,
+                    has_dict_mut=has_dict_mut,
+                    has_list_mut=has_list_mut,
+                    has_set_mut=has_set_mut,
+                    has_array_mut=has_array_mut,
+                    has_call_c=has_call_c,
+            ):
+                return False
+
+    return True
+
+
 class HoistInvariants(Pass):
     def __init__(
             self,
             *,
+            strict_heap: bool = True,
             fact_matcher: CompiledMatcher | None = None,
             hoist_matcher: CompiledMatcher | None = None,
     ) -> None:
+        self._strict_heap = strict_heap
         self._fact_matcher = fact_matcher
         self._hoist_matcher = hoist_matcher
 
@@ -476,11 +701,11 @@ class HoistInvariants(Pass):
             else:
                 break
 
-        if cache_loop_scalar_fields(graph, fact_matcher=self._fact_matcher):
+        if cache_loop_scalar_fields(graph, strict_heap=self._strict_heap, fact_matcher=self._fact_matcher):
             changed = True
         if attach_array_locks(graph):
             changed = True
-        if hoist_clobber_array_caches(graph):
+        if hoist_clobber_array_caches(graph, strict_heap=self._strict_heap):
             changed = True
         if elide_dead_materialize_locals(graph):
             changed = True
@@ -605,6 +830,28 @@ class HoistInvariants(Pass):
                 {}
             )
             pre_field_lens = _collect_pre_field_lens(pre)
+            heap_hoist_ok = (
+                nc_ok and (
+                    not self._strict_heap or
+                    _loop_heap_hoist_ok(
+                        body,
+                        order,
+                        where,
+                        idom,
+                        back_edge_blks,
+                        is_for_iter_loop=isinstance(header.term, ForIter),
+                        exits_ok=exits_ok,
+                        has_delete_field=has_delete_field,
+                        stored_offsets=stored_offsets,
+                        stored_member_ranges=stored_member_ranges,
+                        has_dict_mut=has_dict_mut,
+                        has_list_mut=has_list_mut,
+                        has_set_mut=has_set_mut,
+                        has_array_mut=has_array_mut,
+                        has_call_c=has_call_c,
+                    )
+                )
+            )
 
             hctx = HoistLoopCtx(
                 graph=graph,
@@ -616,6 +863,7 @@ class HoistInvariants(Pass):
                 entry=entry,
                 back_edge_blks=back_edge_blks,
                 nc_ok=nc_ok,
+                heap_hoist_ok=heap_hoist_ok,
                 frame_safe_ok=frame_safe_ok,
                 is_for_iter_loop=isinstance(header.term, ForIter),
                 exits_ok=exits_ok,

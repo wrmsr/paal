@@ -54,6 +54,7 @@ def test_read_config_defaults_and_json() -> None:
             'direct_entries': False,
             'threshold': 4,
             'compile_workers': 2,
+            'memory_model': 'relaxed',
             'vault': {
                 'enabled': True,
                 'read_only': True,
@@ -67,6 +68,7 @@ def test_read_config_defaults_and_json() -> None:
         direct_entries=False,
         threshold=4,
         compile_workers=2,
+        memory_model='relaxed',
         vault=VaultConfig(
             enabled=True,
             read_only=True,
@@ -140,6 +142,27 @@ def test_autoload_start_file_default_and_configured(tmp_path: pathlib.Path) -> N
     assert res_hl.returncode == 0, res_hl.stderr
     out_hl = json.loads(res_hl.stdout.strip())
     assert out_hl == {'installed': True, 'mode': 'vectorcall', 'engine': 'hir', 'tot': 25 * sum(range(30))}
+
+    mm_snippet = (
+        'import json, paal\n'
+        'from paal.engines import get_engine\n'
+        'from paal.runtime import _RUNTIME\n'
+        'print(json.dumps({\n'
+        '    "installed": paal.is_installed(),\n'
+        '    "session_mm": _RUNTIME.last_session_memory_model,\n'
+        '    "eng_mm": getattr(get_engine("hir"), "memory_model", None),\n'
+        '}))\n'
+    )
+    res_mm = subprocess.run(
+        [sys.executable, '-c', mm_snippet],
+        env=_make_autoload_env(tmp_path, paal_config=json.dumps({'memory_model': 'relaxed', 'threshold': 2})),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert res_mm.returncode == 0, res_mm.stderr
+    assert json.loads(res_mm.stdout.strip()) == {'installed': True, 'session_mm': 'relaxed', 'eng_mm': 'relaxed'}
 
     res_rote = subprocess.run(
         [sys.executable, '-c', snippet],

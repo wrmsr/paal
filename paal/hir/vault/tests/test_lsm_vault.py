@@ -765,3 +765,142 @@ def test_install_without_vault_does_not_import_vault() -> None:
     )
     assert res.returncode == 0, res.stderr
     assert json.loads(res.stdout.strip()) == []
+
+
+def test_vault_isolates_strict_and_relaxed_memory_model_variants(tmp_path: pathlib.Path) -> None:
+    """
+    `VariantSpec.memory_model` MUST isolate `'strict'` and `'relaxed'` disk-cached variants:
+    - training `'strict'` then loading `'relaxed'` MUST NOT cross-load the strict artifact,
+    - training `'relaxed'` saves a separate variant into the same vault,
+    - reloading BOTH `'strict'` and `'relaxed'` with `read_only=True` hits each mode's own cached artifact.
+    """
+
+    from ..keys import VariantSpec  # noqa: PLC0415
+
+    vs_strict = VariantSpec(
+        arch='amd64',
+        kind='hir',
+        entry_mode='hook',
+        direct_entries=True,
+        observed=False,
+        watched_dicts=True,
+        memory_model='strict',
+    )
+    vs_relaxed = VariantSpec(
+        arch='amd64',
+        kind='hir',
+        entry_mode='hook',
+        direct_entries=True,
+        observed=False,
+        watched_dicts=True,
+        memory_model='relaxed',
+    )
+    assert vs_strict.tag() != vs_relaxed.tag()
+    assert ':mm=strict' in vs_strict.tag()
+    assert ':mm=relaxed' in vs_relaxed.tag()
+
+    pkg_dir = tmp_path / 'mmv'
+    pkg_dir.mkdir()
+    (pkg_dir / '__init__.py').write_text('', encoding='utf-8')
+    (pkg_dir / 'work.py').write_text(
+        textwrap.dedent("""
+            class Flag:
+                __slots__ = ('flag',)
+
+                def __init__(self, flag: int) -> None:
+                    self.flag = flag
+
+            def scan(s: Flag, box: list[int], n: int) -> int:
+                bad = 0
+                for _ in range(n):
+                    bad += box[0] * (1 - s.flag)
+                return bad
+        """),
+        encoding='utf-8',
+    )
+
+    runner = textwrap.dedent("""
+        import json, sys
+        import paal
+        from paal import VaultConfig
+        from paal.testing import wait_jit_idle
+
+        pkg_parent, mm, read_only_s, cache_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+        sys.path.insert(0, pkg_parent)
+        import mmv.work as work
+
+        vcfg = VaultConfig(
+            enabled=True,
+            cache_dir=cache_dir,
+            read_only=(read_only_s == '1'),
+            include_modules=('mmv',),
+        )
+        paal.install(
+            threshold=2,
+            compile_workers=0,
+            direct_entries=True,
+            memory_model=mm,
+            vault=vcfg,
+        )
+        try:
+            eng = paal.runtime._RUNTIME._engine
+            f0 = work.Flag(0)
+            f1 = work.Flag(1)
+            for _ in range(4):
+                for _ in range(10):
+                    r0 = work.scan(f0, [1], 8)
+                    r1 = work.scan(f1, [1], 8)
+                assert wait_jit_idle(timeout=30.0)
+            md = paal.get_compiled_metadata(work.scan.__code__) or {}
+            print('JSON_RESULT:' + json.dumps({
+                'r0': r0,
+                'r1': r1,
+                'from_cache': bool(md.get('from_disk_cache')),
+                'hits': eng.stats.hits,
+                'saved': eng.stats.saved,
+                'errors': eng._cache_errors,
+            }))
+        finally:
+            paal.shutdown()
+    """)
+
+    vdir = tmp_path / 'vault_mm'
+    phases = Phases()
+
+    def _run(mm: str, ro: bool, label: str) -> dict:
+        p = phases.run(runner, str(tmp_path), mm, '1' if ro else '0', str(vdir), label=label)
+        assert p.returncode == 0, f'[{label}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+        for ln in p.stdout.splitlines():
+            if ln.startswith('JSON_RESULT:'):
+                return json.loads(ln[len('JSON_RESULT:'):])
+        raise AssertionError(p.stdout + p.stderr)
+
+    # 1. Train strict.
+    t_s = _run('strict', False, 'train_strict')
+    assert not t_s['errors']
+    assert t_s['r0'] == 8 and t_s['r1'] == 0
+    assert t_s['from_cache'] is False
+    assert t_s['saved'] >= 1
+
+    # 2. Reload relaxed with read_only=True MUST MISS (never cross-load strict variant!).
+    m_r = _run('relaxed', True, 'miss_relaxed')
+    assert not m_r['errors']
+    assert m_r['r0'] == 8 and m_r['r1'] == 0
+    assert m_r['from_cache'] is False
+
+    # 3. Train relaxed (saves its own variant alongside strict).
+    t_r = _run('relaxed', False, 'train_relaxed')
+    assert not t_r['errors']
+    assert t_r['from_cache'] is False
+    assert t_r['saved'] >= 1
+
+    # 4. Read-only reload in BOTH strict and relaxed MUST HIT!
+    h_s = _run('strict', True, 'hit_strict')
+    assert not h_s['errors']
+    assert h_s['from_cache'] is True
+    assert h_s['r0'] == 8 and h_s['r1'] == 0
+
+    h_r = _run('relaxed', True, 'hit_relaxed')
+    assert not h_r['errors']
+    assert h_r['from_cache'] is True
+    assert h_r['r0'] == 8 and h_r['r1'] == 0

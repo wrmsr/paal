@@ -1,5 +1,6 @@
 """Tests for HIR middle-end optimization passes: FoldConstants and EliminateGuards."""
 import types
+import typing as ta
 
 import pytest
 
@@ -646,6 +647,7 @@ def relax_grid(g, omega):
         assert sd_f(val_d, col_l, x_d, 5) == pytest.approx(425.0)
         assert sd_f(val_d, _array.array('i', [-1, -2, -3, -4, -5]), x_d, 5) == pytest.approx(425.0)
 
+    with hir_session(direct_entries=True, memory_model='relaxed'):
         g_in = grid_cls(6, 6)
         drive(rg_f, [(g_in, 0.25)])
         g_rg = graph_of(rg_f)
@@ -1981,3 +1983,481 @@ def test_analyze_int_ranges_preserves_spliced_resumed_edge() -> None:
         assert outer_neg(0) == ('neg', -1)
         assert caller_sym_bound(hot_xs, -1) == -1
         assert caller_sym_bound([], -1) == -1
+
+
+def test_scalarfields_no_stale_cross_field_unbox_reuse() -> None:
+    """
+    Regression (`HIR-B1`): `cache_loop_scalar_fields` must only reuse a dominating unbox for a `StoreField`
+    source `val = LoadField(...)` when that unbox unboxes the EXACT same `val` SSA op (not an earlier load of
+    `(other, off2)` invalidated by an intervening `StoreField` to `other.y`).
+    """
+
+    class Pair:
+        def __init__(self, x: ta.Any, y: ta.Any) -> None:
+            self.x = x
+            self.y = y
+
+    def loop_float(s: Pair, o: Pair, n: int) -> float:
+        t = 0.0
+        for i in range(n):
+            t += s.x + o.y
+            if i & 1:
+                o.y = t
+            s.x = o.y
+        return t
+
+    def loop_int(s: Pair, o: Pair, n: int) -> int:
+        t = 0
+        for i in range(n):
+            t += s.x + o.y
+            if i & 1:
+                o.y = t
+            s.x = o.y
+        return t
+
+    want_f = loop_float(Pair(1.0, 2.0), Pair(3.0, 4.0), 10)
+    want_i = loop_int(Pair(1, 2), Pair(3, 4), 10)
+
+    with hir_session(threshold=2):
+        drive(loop_float, [lambda: (Pair(1.0, 2.0), Pair(3.0, 4.0), 10)])
+        assert loop_float(Pair(1.0, 2.0), Pair(3.0, 4.0), 10) == want_f
+
+        drive(loop_int, [lambda: (Pair(1, 2), Pair(3, 4), 10)])
+        assert loop_int(Pair(1, 2), Pair(3, 4), 10) == want_i
+
+    check(loop_float, [lambda: (Pair(1.0, 2.0), Pair(3.0, 4.0), 10)], [lambda: (Pair(0.5, 1.5), Pair(2.5, 3.5), 12)])
+    check(loop_int, [lambda: (Pair(1, 2), Pair(3, 4), 10)], [lambda: (Pair(2, 3), Pair(4, 5), 12)])
+
+
+def test_re_pattern_match_observes_signal_handler_mutation() -> None:
+    """
+    Regression (`HIR-B1b`): `re.Pattern.{match,search,fullmatch}` call `PyErr_CheckSignals()` every 4096 steps
+    and can therefore execute Python signal handlers. They must NOT be marked pure/non-clobbering, so loads
+    and guards across them observe mutations performed by signal handlers.
+    """
+
+    import re as _re  # noqa: PLC0415
+    import signal as _signal  # noqa: PLC0415
+
+    if not (hasattr(_signal, 'SIGALRM') and hasattr(_signal, 'setitimer')):
+        pytest.skip('SIGALRM/setitimer unavailable on this platform')
+
+    pat = _re.compile(r'(a+)+b')
+
+    class State:
+        __slots__ = ('stop',)
+
+        def __init__(self) -> None:
+            self.stop = False
+
+    def check_match(s: State, text: str) -> tuple[bool, bool, bool]:
+        before = s.stop
+        m = pat.match(text)
+        after = s.stop
+        return (before, after, m is not None)
+
+    def run_with_alarm(text: str) -> tuple[bool, bool, bool, bool]:
+        s = State()
+
+        def on_alarm(_signum: int, _frame: ta.Any) -> None:
+            s.stop = True
+
+        prev = _signal.signal(_signal.SIGALRM, on_alarm)
+        try:
+            _signal.setitimer(_signal.ITIMER_REAL, 0.002)
+            before, after, matched = check_match(s, text)
+        finally:
+            _signal.setitimer(_signal.ITIMER_REAL, 0.0)
+            _signal.signal(_signal.SIGALRM, prev)
+        return (before, after, s.stop, matched)
+
+    want = run_with_alarm('a' * 21 + 'c')
+    assert want == (False, True, True, False)
+
+    with hir_session(threshold=2):
+        drive(check_match, [(State(), 'aaaaab'), (State(), 'aaac')])
+        g = graph_of(check_match)
+        assert 'CallC' in g and ' pure' not in g, g
+        got = run_with_alarm('a' * 21 + 'c')
+        assert got == want, (got, want)
+
+
+def test_entry_facts_clobbered_by_non_dominating_side_arm() -> None:
+    """
+    Regression (`HIR-B2`): `hoisting.factrules.entry_facts` must check ALL reachable paths between consecutive
+    dominators for clobbers before carrying `guarded_types` / `guarded_vsets`, rather than walking only `idom`.
+    """
+
+    class Base:
+        def __init__(self, x: float) -> None:
+            self.x = x
+
+    class Sub(Base):
+        @property
+        def x(self) -> float:
+            return 999.0
+
+        @x.setter
+        def x(self, v: float) -> None:
+            self.__dict__['x'] = v
+
+    def mutate_cls(o: Base, do_swap: bool) -> None:
+        if do_swap:
+            o.__class__ = Sub
+
+    def f_side_arm(o: Base, mode: int, n: int) -> tuple[float, float]:
+        z = o.x
+        if mode != 0:
+            mutate_cls(o, mode == 2)
+        t = 0.0
+        for i in range(n):
+            if i & 1:
+                t += o.x
+                o.x = t
+        return (z, t)
+
+    want_clean = f_side_arm(Base(1.0), 0, 6)
+    want_morph = f_side_arm(Base(1.0), 2, 6)
+    want_zero_iter = f_side_arm(Base(1.0), 2, 0)
+
+    with hir_session(threshold=2):
+        drive(f_side_arm, [lambda: (Base(1.0), 0, 6), lambda: (Base(1.0), 1, 6)])
+        assert f_side_arm(Base(1.0), 0, 6) == want_clean
+        assert f_side_arm(Base(1.0), 2, 6) == want_morph
+        assert f_side_arm(Base(1.0), 2, 0) == want_zero_iter
+
+    check(f_side_arm, [lambda: (Base(1.0), 0, 6), lambda: (Base(1.0), 1, 6)], [lambda: (Base(1.0), 2, 6)])
+
+
+def test_guard_empty_dict_and_spliced_virtual_empty_dict_mutations() -> None:
+    """
+    Regression (`HIR-B3` + `VirtualEmptyDict` detached-materialization fix):
+    1. `EliminateGuards` must invalidate `('emptydict', ...)` facts on `StoreDictItem` so a second
+       `GuardEmptyDict` after `kw['k'] = 1` is preserved and raises `TypeError` when forwarding `**kw`.
+    2. `LiftContext.materialize_virtual_empty_dict` must update aliased locals and stack slots in place when
+       a spliced `**kw` `VirtualEmptyDict` materializes on mutation, preserving mutations, identity (`x is kw`),
+       and CFG diamond/loop merges.
+    """
+
+    def inner_pure(*args: int) -> int:
+        return len(args) + 1
+
+    def outer_b3(mode: int, *args: int, **kw: int) -> tuple[int, int]:
+        r1 = inner_pure(*args, **kw)
+        if mode >= 1:
+            kw['k'] = 1
+        if mode == 1:
+            return (r1, -1)
+        r2 = inner_pure(*args, **kw)
+        return (r1, r2)
+
+    def caller_spliced_b3(mode: int, a: int) -> tuple[int, int]:
+        return outer_b3(mode, a)
+
+    def spliced_kw_mutate(**kw: int) -> tuple[int, int, bool]:
+        alias = kw
+        kw['a'] = 42
+        return (len(kw), alias['a'], alias is kw)
+
+    def spliced_kw_branch(flag: bool, **kw: int) -> tuple[int, int]:
+        if flag:
+            kw['x'] = 7
+        return (len(kw), kw.get('x', 0))
+
+    def spliced_kw_loop(n: int, **kw: int) -> int:
+        for i in range(n):
+            kw[f'k{i}'] = i
+        return len(kw)
+
+    def call_spliced_kw_all(flag: bool, n: int) -> tuple[ta.Any, ...]:
+        return (spliced_kw_mutate(), spliced_kw_branch(flag), spliced_kw_loop(n))
+
+    with hir_session(threshold=2):
+        drive(inner_pure, [(1,)])
+        drive(outer_b3, [(0, 1), (1, 1)])
+        assert outer_b3(0, 1) == (2, 2)
+        assert outer_b3(1, 1) == (2, -1)
+        with pytest.raises(TypeError):
+            outer_b3(2, 1)
+
+        drive(caller_spliced_b3, [(0, 1), (1, 1)])
+        assert caller_spliced_b3(0, 1) == (2, 2)
+        assert caller_spliced_b3(1, 1) == (2, -1)
+        with pytest.raises(TypeError):
+            caller_spliced_b3(2, 1)
+
+        drive(call_spliced_kw_all, [(False, 3), (True, 3)])
+        assert call_spliced_kw_all(False, 3) == ((1, 42, True), (0, 0), 3)
+        assert call_spliced_kw_all(True, 4) == ((1, 42, True), (1, 7), 4)
+
+    check(outer_b3, [(0, 1), (1, 1)], [(2, 1)])
+    check(caller_spliced_b3, [(0, 1), (1, 1)], [(2, 1)])
+    check(call_spliced_kw_all, [(False, 3), (True, 3)], [(True, 0), (False, 5)])
+
+
+def test_optraits_non_null_load_stack_consistency() -> None:
+    """
+    Regression (`HIR-B5`): `LoadStack` defaults to `non_null=False` (handler slots may hold NULL) and must NOT
+    appear in `NON_NULL_DEF_OPS`; `entry_facts` must add `LoadStack` to `non_null` iff `op.non_null` is True.
+    """
+
+    from ...bytecode.decoding import decode  # noqa: PLC0415
+    from ..ir.graphs import Block  # noqa: PLC0415
+    from ..ir.graphs import Graph  # noqa: PLC0415
+    from ..ir.graphs import Return  # noqa: PLC0415
+    from ..ir.graphs import dominators  # noqa: PLC0415
+    from ..ir.ops import Const  # noqa: PLC0415
+    from ..ir.ops import LoadStack  # noqa: PLC0415
+    from ..ir.ops import Op  # noqa: PLC0415
+    from ..ir.optraits import NON_NULL_DEF_OPS  # noqa: PLC0415
+    from ..passes.hoisting.factrules import entry_facts  # noqa: PLC0415
+
+    assert LoadStack not in NON_NULL_DEF_OPS
+
+    b = Block(number=0, note='entry')
+    g = Graph(
+        decoded=decode((lambda: None).__code__),
+        nlocalsplus=0,
+        entry=b,
+        blocks=[b],
+    )
+    try:
+        ls_maybe = ta.cast(Op, g.add(LoadStack(depth=0, non_null=False)))
+        ls_sure = ta.cast(Op, g.add(LoadStack(depth=1, non_null=True)))
+        ret_v = ta.cast(Op, g.add(Const(obj=None, type=type(None))))
+        b.ops.extend((ls_maybe, ls_sure, ret_v))
+        b.term = Return(value=ret_v, owned=False)
+
+        order = g.reachable()
+        ef = entry_facts(g, dominators(order), b)
+        assert ls_maybe not in ef.non_null
+        assert ls_sure in ef.non_null
+    finally:
+        g.dispose()
+
+
+def test_memory_model_strict_and_relaxed_hir_and_linearizability() -> None:
+    """
+    Regression (`HIR-B1c`): verify `memory_model: Literal['strict', 'relaxed']` (default `'strict'`) across:
+    - LICM (`LoadField` across mutable `Item`),
+    - straight-line `ForwardLoads` (`LoadField` across mutable `Item` vs adjacent same-field forwarding),
+    - `EliminateGuards` mutable data guards (`GuardFieldIs` / `GuardGlobal`) across mutable `Item`,
+    - pure `range` loop invariant hoisting (preserved in `'strict'`),
+    - partial-hoist protection when one mutable read feeds a loop `Phi`,
+    - B2 `scalarfields` single-field vs cross-object mutable reads,
+    - fail-closed `is_shared_heap_op` on an unknown `Op` subclass,
+    - live concurrent reader/writer linearizability (`bad == 0` in `'strict'`),
+    - API validation and session mode switching (`strict` <-> `relaxed`).
+    """
+
+    import threading  # noqa: PLC0415
+
+    from ... import api as paal_api  # noqa: PLC0415
+    from ..ir.ops import Op  # noqa: PLC0415
+    from ..passes.guards import is_shared_heap_op  # noqa: PLC0415
+
+    class _State:
+        __slots__ = ('flag', 'other', 'opt', 'scale', 'bias', 'acc')
+
+        def __init__(self, flag: int = 0, other: int = 0, opt: int | None = None) -> None:
+            self.flag = flag
+            self.other = other
+            self.opt = opt
+            self.scale = 3
+            self.bias = 7
+            self.acc = 0
+
+    def loop_flag_box(s: _State, box: list[int], n: int) -> int:
+        bad = 0
+        for _ in range(n):
+            bad += box[0] * (1 - s.flag)
+        return bad
+
+    def straight_flag_box(s: _State, box: list[int]) -> int:
+        a = s.flag
+        b = box[0]
+        c = s.flag
+        return a + b + c
+
+    def straight_same_field(s: _State) -> int:
+        a = s.flag
+        b = s.flag
+        return a + b
+
+    def guard_opt_box(s: _State, box: list[int]) -> int:
+        if s.opt is None:
+            v = box[0]
+            if s.opt is None:
+                return v + 1
+        return 0
+
+    def pure_range_cfg(cfg: _State, n: int) -> int:
+        tot = 0
+        for i in range(n):
+            tot += i * cfg.scale + cfg.bias
+        return tot
+
+    def partial_phi_and_flag(s: _State, n: int) -> int:
+        last: ta.Any = 0
+        tot = 0
+        for _ in range(n):
+            last = s.other
+            tot += 1 - s.flag
+        return tot + (1 if last is None else 0)
+
+    def b2_single_field(s: _State, n: int) -> int:
+        for i in range(n):
+            s.acc += i
+        return s.acc
+
+    def b2_cross_list(s: _State, xs: list[int], n: int) -> int:
+        for i in range(n):
+            s.acc += xs[i]
+        return s.acc
+
+    # Fail-closed check: an unknown Op subclass MUST be treated as touching shared heap.
+    class _UnknownTestOp(Op):
+        pass
+
+    assert is_shared_heap_op(_UnknownTestOp()) is True
+
+    # API defaults and validation.
+    assert paal_api.DEFAULT_MEMORY_MODEL == 'strict'
+    assert paal_api.get_default_memory_model() is None
+    paal_api.set_default_memory_model('relaxed')
+    try:
+        assert paal_api.get_default_memory_model() == 'relaxed'
+    finally:
+        paal_api.set_default_memory_model(None)
+    assert paal_api.get_default_memory_model() is None
+    with pytest.raises(ValueError, match='memory_model'):
+        paal_api.set_default_memory_model(ta.cast(ta.Any, 'bogus'))
+    with pytest.raises(ValueError, match='memory_model'):
+        paal_api.install(memory_model=ta.cast(ta.Any, 'bogus'))
+    with pytest.raises(ValueError, match='memory_model'):
+        paal_api.install(engine='rote', memory_model='relaxed')
+
+    xs = [1, 2, 3, 4, 5, 6, 7, 8]
+    box0 = [0]
+    box1 = [1]
+
+    # 1. Default (`strict`) mode IR + API guard + concurrent linearizability.
+    with hir_session(threshold=2):
+        # Switching memory_model while already installed MUST fail cleanly.
+        with pytest.raises(RuntimeError, match='memory_model'):
+            paal_api.install(memory_model='relaxed')
+
+        drive(loop_flag_box, [(_State(0), box0, 10), (_State(1), box1, 10)])
+        g_lfb_s = graph_of(loop_flag_box)
+        assert 'LoadField' in g_lfb_s and g_lfb_s.index('LoadField') > g_lfb_s.index('phi'), g_lfb_s
+
+        drive(straight_flag_box, [(_State(1), box1)])
+        g_sfb_s = graph_of(straight_flag_box)
+        assert g_sfb_s.count('LoadField') == 2, g_sfb_s
+
+        drive(straight_same_field, [(_State(1),)])
+        g_ssf_s = graph_of(straight_same_field)
+        assert g_ssf_s.count('LoadField') == 1, g_ssf_s
+
+        drive(guard_opt_box, [(_State(0, 0, None), box1)])
+        g_gob_s = graph_of(guard_opt_box)
+        assert g_gob_s.count('GuardFieldIs') == 2 or g_gob_s.count('LoadField') == 2, g_gob_s
+
+        drive(pure_range_cfg, [(_State(), 10)])
+        g_prc_s = graph_of(pure_range_cfg)
+        assert g_prc_s.count('LoadField') == 2, g_prc_s
+        assert g_prc_s.rindex('LoadField') < g_prc_s.index('phi'), g_prc_s
+
+        drive(partial_phi_and_flag, [(_State(0, 1), 10)])
+        g_ppf_s = graph_of(partial_phi_and_flag)
+        assert g_ppf_s.index('LoadField') > g_ppf_s.index('phi'), g_ppf_s
+
+        drive(b2_single_field, [(_State(), 10)])
+        g_b2s_s = graph_of(b2_single_field)
+        loop_body_s = g_b2s_s[g_b2s_s.index('phi'):g_b2s_s.index('BackEdge')]
+        assert g_b2s_s.index('LoadField') < g_b2s_s.index('phi') and 'LoadField' not in loop_body_s, g_b2s_s
+
+        drive(b2_cross_list, [(_State(), xs, 8)])
+        g_b2c_s = graph_of(b2_cross_list)
+        loop_body_c = g_b2c_s[g_b2c_s.index('phi'):g_b2c_s.index('BackEdge')]
+        assert 'LoadField' in loop_body_c, g_b2c_s
+
+        # Concurrent HIR-B1c linearizability stress under `strict`: writer sets `s.flag = 1` then `box[0] = 1`;
+        # reader must NEVER observe `(box[0] == 1, s.flag == 0)` (`bad > 0`).
+        n_rounds = 400
+        states = [_State(0) for _ in range(n_rounds)]
+        boxes = [[0] for _ in range(n_rounds)]
+        start_ev = threading.Event()
+        bad_total = 0
+        errs: list[BaseException] = []
+
+        def writer() -> None:
+            try:
+                start_ev.wait(timeout=10.0)
+                for r in range(n_rounds):
+                    states[r].flag = 1
+                    boxes[r][0] = 1
+            except BaseException as exc:  # noqa: BLE001
+                errs.append(exc)
+
+        wt = threading.Thread(target=writer)
+        wt.start()
+        start_ev.set()
+        for r in range(n_rounds):
+            bad_total += loop_flag_box(states[r], boxes[r], 200)
+        wt.join(timeout=30.0)
+        assert not wt.is_alive()
+        assert not errs, errs
+        assert bad_total == 0
+
+    # 2. `relaxed` mode: cross-object hoisting, forwarding, guard elim, and B2 caching all activate.
+    with hir_session(threshold=2, memory_model='relaxed'):
+        drive(loop_flag_box, [(_State(0), box0, 10), (_State(1), box1, 10)])
+        g_lfb_r = graph_of(loop_flag_box)
+        assert 'LoadField' in g_lfb_r and g_lfb_r.index('LoadField') < g_lfb_r.index('phi'), g_lfb_r
+        assert loop_flag_box(_State(0), box1, 5) == 5
+        assert loop_flag_box(_State(1), box1, 5) == 0
+
+        drive(straight_flag_box, [(_State(1), box1)])
+        g_sfb_r = graph_of(straight_flag_box)
+        assert g_sfb_r.count('LoadField') == 1, g_sfb_r
+        assert straight_flag_box(_State(2), box1) == 5
+
+        drive(guard_opt_box, [(_State(0, 0, None), box1)])
+        g_gob_r = graph_of(guard_opt_box)
+        assert g_gob_r.count('GuardFieldIs') <= 1 and g_gob_r.count('LoadField') <= 1, g_gob_r
+        assert guard_opt_box(_State(0, 0, None), box1) == 2
+
+        drive(partial_phi_and_flag, [(_State(0, 1), 10)])
+        g_ppf_r = graph_of(partial_phi_and_flag)
+        assert g_ppf_r.index('LoadField') < g_ppf_r.index('phi'), g_ppf_r
+
+        drive(b2_cross_list, [(_State(), xs, 8)])
+        g_b2c_r = graph_of(b2_cross_list)
+        loop_body_cr = g_b2c_r[g_b2c_r.index('phi'):g_b2c_r.index('BackEdge')]
+        assert g_b2c_r.index('LoadField') < g_b2c_r.index('phi') and 'LoadField' not in loop_body_cr, g_b2c_r
+        assert b2_cross_list(_State(), xs, 8) == sum(xs)
+
+    # 3. Switching back to `strict` MUST discard cached relaxed code (`fresh=True`).
+    with hir_session(threshold=2, memory_model='strict'):
+        drive(loop_flag_box, [(_State(0), box0, 10), (_State(1), box1, 10)])
+        g_lfb_s2 = graph_of(loop_flag_box)
+        assert 'LoadField' in g_lfb_s2 and g_lfb_s2.index('LoadField') > g_lfb_s2.index('phi'), g_lfb_s2
+
+    # Value parity for both modes.
+    check(loop_flag_box, [(_State(0), box0, 10), (_State(1), box1, 10)], [(_State(0), box1, 7)])
+    check(
+        loop_flag_box,
+        [(_State(0), box0, 10), (_State(1), box1, 10)],
+        [(_State(0), box1, 7)],
+        memory_model='relaxed',
+    )
+    check(straight_flag_box, [(_State(1), box1)], [(_State(3), [4])])
+    check(straight_flag_box, [(_State(1), box1)], [(_State(3), [4])], memory_model='relaxed')
+    check(pure_range_cfg, [(_State(), 10)], [(_State(), 25)])
+    check(
+        b2_cross_list,
+        [lambda: (_State(), xs, 8)],
+        [lambda: (_State(), xs, 4)],
+        memory_model='relaxed',
+    )

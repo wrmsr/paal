@@ -117,13 +117,58 @@ def run_module_chaos(
     mod_codes, mod_classes, mod_default_fns = _collect_chaos_targets(mod)
     mod_code_set = frozenset(mod_codes)
 
+    # Shared generator factories for concurrent same-generator hammering (probing `gen_resume` races like RT-B7).
+    raw_gen_factories = getattr(mod, 'SHARED_GEN_FACTORIES', ())
+    gen_factories: list[ta.Callable[[], ta.Any]] = [f for f in raw_gen_factories if callable(f)]
+    shared_gens: list[ta.Any] = []
+    gen_lock = threading.Lock()
+    for fac in gen_factories:
+        try:
+            shared_gens.append(fac())
+        except Exception:  # noqa: BLE001, S112
+            continue
+
     stop = threading.Event()
     unexpected: list[str] = []
     err_lock = threading.Lock()
 
+    def _hammer_shared_gen(rng: random.Random) -> None:
+        if not shared_gens:
+            return
+        idx = rng.randrange(len(shared_gens))
+        g = shared_gens[idx]
+        try:
+            # Hammer `next(g)` and `g.send(None)` concurrently (probing `gen_resume` CAS races like RT-B7);
+            # avoid concurrent `g.close()` which triggers an upstream CPython 3.15.3t race on shared frames.
+            if rng.random() < 0.70:
+                next(g)
+            else:
+                g.send(None)
+        except (StopIteration, ValueError, RuntimeError):
+            # ValueError("generator already executing") and StopIteration are expected under contention.
+            if rng.random() < 0.35 and idx < len(gen_factories):
+                with gen_lock:
+                    try:
+                        shared_gens[idx] = gen_factories[idx]()
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+
     def worker(tid: int) -> None:
         rng = random.Random(seed + tid * 97 + 1)
         while not stop.is_set():
+            if shared_gens and rng.random() < 0.35:
+                try:
+                    _hammer_shared_gen(rng)
+                except _EXPECTED_RACY_EXCS:
+                    pass
+                except Exception as e:  # noqa: BLE001
+                    if type(e).__name__ in expected_exc_names or type(e).__qualname__ in expected_exc_names:
+                        continue
+                    with err_lock:
+                        if len(unexpected) < 8:
+                            unexpected.append(f'worker-{tid}-gen: {type(e).__qualname__}: {e}')
+                continue
+
             use_adv = callable(run_adversarial) and adversarial_steps > 0 and rng.random() < 0.35
             try:
                 if use_adv and callable(run_adversarial):

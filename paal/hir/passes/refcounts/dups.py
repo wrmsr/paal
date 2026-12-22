@@ -291,6 +291,9 @@ class _BlockIndex:
         if isinstance(src, (Const, Null, BoxBool)):
             return 'const'
 
+        if getattr(src, 'borrowed', False):
+            return 'borrowed'
+
         if isinstance(src, (LoadLocal, MaterializeLocal)):
             return ('local', src.index)
 
@@ -349,6 +352,8 @@ class _BlockIndex:
         """
 
         best = hi
+        if src_kind == 'borrowed':
+            return lo
         if src_kind != 'ssa':
             kc = self.first_in_range(self.clobber_idxs, lo, best)
             if kc >= 0:
@@ -770,6 +775,8 @@ def _try_elim_intra_block(
         return False
 
     src_kind = bi.classify_src(i_def, src)
+    if src_kind == 'borrowed':
+        return False
     deleted = bi.deleted
     k_sk = bi.first_src_kill_or_clobber_between(src, src_kind, i_def, i_kill)
     check_end = i_kill
@@ -865,6 +872,8 @@ def _try_elim_branch_dup(
     ops = bi.ops
     n_ops = len(ops)
     src_kind = bi.classify_src(i_def, src)
+    if src_kind == 'borrowed':
+        return False
     if bi.has_clobber_between(i_def, n_ops):
         return False
     if bi.first_src_kill_or_clobber_between(src, src_kind, i_def, n_ops) >= 0:
@@ -1086,6 +1095,8 @@ def borrow_tuple_items(order: list[Block]) -> bool:
                 continue
 
             tup_kind = bi.classify_src(i, tup)
+            if tup_kind == 'borrowed':
+                continue
             if bi.first_src_kill_or_clobber_between(tup, tup_kind, i, i_kill) >= 0:
                 continue
 

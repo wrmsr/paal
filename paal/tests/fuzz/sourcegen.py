@@ -1332,6 +1332,7 @@ class ProfileRegistry:
 def default_profile_registry() -> ProfileRegistry:
     from .extprofiles import EXTRA_SOURCE_PROFILES
     from .stressprofiles import STRESS_SOURCE_PROFILES
+    from .synthgen import SYNTH_SOURCE_PROFILES
 
     reg = ProfileRegistry()
     reg.register(ArithProfile(), weight=1.0)
@@ -1344,6 +1345,8 @@ def default_profile_registry() -> ProfileRegistry:
     for prof, weight in EXTRA_SOURCE_PROFILES:
         reg.register(prof, weight=weight)
     for prof, weight in STRESS_SOURCE_PROFILES:
+        reg.register(prof, weight=weight)
+    for prof, weight in SYNTH_SOURCE_PROFILES:
         reg.register(prof, weight=weight)
     return reg
 

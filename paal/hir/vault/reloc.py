@@ -401,6 +401,7 @@ def compile_relocatable(
         *,
         target: Target | None = None,
         direct_entries: bool = True,
+        memory_model: str = 'strict',
         settled: bool = True,
         use_deps: bool = True,
         entry_mode: str | None = None,
@@ -420,7 +421,7 @@ def compile_relocatable(
     arch = tgt.arch
     emode = entry_mode if entry_mode is not None else (_rt.entry_mode() or 'eval_frame')
 
-    graph = build_graph(code, made, direct_entries=direct_entries)
+    graph = build_graph(code, made, direct_entries=direct_entries, strict_heap=(memory_model == 'strict'))
     try:
         helpers = _setup_helpers(
             tgt,
@@ -571,6 +572,7 @@ def compile_relocatable(
             direct_entries=direct_entries,
             observed=graph.observed,
             watched_dicts=watch_dicts is not None,
+            memory_model=memory_model,
         )
         return CachedArtifact(
             epoch=current_epoch(),

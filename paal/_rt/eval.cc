@@ -27,8 +27,9 @@ namespace rt {
 
 PyObject deopt_sentinel_storage;
 
-// The installed state, published for the hook's lock-free path (release-stored by install, cleared by uninstall). The
-// state is the module state, so a reader that loaded it just before an uninstall still points at live memory.
+// The installed state, published for the hook's lock-free path (release-stored by install, cleared by uninstall and
+// module teardown). The state is the module state, so a reader that loaded it just before an uninstall still points at
+// live memory.
 RtState *hot_state = nullptr;
 
 // Per-thread "never JIT on this thread" (the JIT compiler thread itself).
@@ -44,7 +45,7 @@ uint64_t own_monitors = 0;
 // Cached clean/monitored `instrumentation_version` (high bits of `tstate->eval_breaker`, low _PY_EVAL_EVENTS_BITS zero)
 // for the active session's interpreter. Any global monitoring change stops the world and advances
 // `instrumentation_version` across all threads; `UINTPTR_MAX` is an impossible clean value (all low event bits set)
-// used when uninitialized or switching `paal_rt_own_monitors`.
+// used when uninitialized or switching `own_monitors`.
 uintptr_t clean_ivers = UINTPTR_MAX;
 uintptr_t monitored_ivers = UINTPTR_MAX;
 
@@ -340,6 +341,7 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
     code = _PyFrame_GetCode(frame);
     bool monitored = (throwflag == 0) && monitoring_active_tstate(tstate, code);
 
+    bool oom_fallback = false;
     {
         RuntimeLockGuard guard;
 
@@ -357,50 +359,62 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
                 PyErr_SetRaisedException(resumed_with);
             }
             if (code_state == nullptr) {
-                return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
+                oom_fallback = true;
             }
-            entry_code_state = code_state;
+            else {
+                entry_code_state = code_state;
 
-            // throwflag means a resume-with-exception (generators/coroutines), which the baseline never compiles;
-            // delegate to the interpreter so we never enter native code with a pending throw.
-            int status = cs_status(code_state);
-            if (
-                status == CODE_READY &&
-                throwflag == 0 &&
-                (_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) || !monitored)
-            ) {
-                entry = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
-                if (entry != nullptr) {
-                    if (__builtin_expect(_Py_atomic_load_uint8_relaxed(&code_state->cold_probe_state) == 1, 0)) {
-                        reclaim_touch_code_state(code_state);
-                    }
-                    // Tier-up: a feedback-compiled function that has now run hot is re-queued for a specialized
-                    // recompile. We keep running the (correct) baseline native code meanwhile.
-                    uint64_t at = _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at);
-                    if ((at != 0 && !tls_self_no_enqueue) || _Py_atomic_load_int_relaxed(&state->call_stats)) {
-                        uint64_t calls = cs_bump(&code_state->native_calls);
-                        if (
-                            at != 0 &&
-                            !tls_self_no_enqueue &&
-                            calls >= at &&
-                            !budget_compile_paused() &&
-                            _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)
-                        ) {
-                            cs_refresh_fast(code_state);
-                            enqueue_tier_up = true;
+                // throwflag means a resume-with-exception (generators/coroutines), which the baseline never compiles;
+                // delegate to the interpreter so we never enter native code with a pending throw.
+                int status = cs_status(code_state);
+                if (
+                    status == CODE_READY &&
+                    throwflag == 0 &&
+                    (_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) || !monitored)
+                ) {
+                    entry = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
+                    if (entry != nullptr) {
+                        if (__builtin_expect(_Py_atomic_load_uint8_relaxed(&code_state->cold_probe_state) == 1, 0)) {
+                            reclaim_touch_code_state(code_state);
+                        }
+                        // Tier-up: a feedback-compiled function that has now run hot is re-queued for a specialized
+                        // recompile. We keep running the (correct) baseline native code meanwhile.
+                        uint64_t at = _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at);
+                        if ((at != 0 && !tls_self_no_enqueue) || _Py_atomic_load_int_relaxed(&state->call_stats)) {
+                            uint64_t calls = cs_bump(&code_state->native_calls);
+                            if (
+                                at != 0 &&
+                                !tls_self_no_enqueue &&
+                                calls >= at &&
+                                !budget_compile_paused() &&
+                                _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)
+                            ) {
+                                cs_refresh_fast(code_state);
+                                enqueue_tier_up = true;
+                            }
                         }
                     }
+                    else if (_Py_atomic_load_ptr_relaxed(&code_state->saved_entry) != nullptr) {
+                        cs_bump(&code_state->detached_calls);
+                    }
                 }
-                else if (_Py_atomic_load_ptr_relaxed(&code_state->saved_entry) != nullptr) {
-                    cs_bump(&code_state->detached_calls);
-                }
-            }
-            else if (status == CODE_COUNTING) {
-                if (__builtin_expect(tls_self, 0)) {
-                    if (!tls_self_no_enqueue && cs_is_self_eligible_locked(state, code_state, code)) {
+                else if (status == CODE_COUNTING) {
+                    if (__builtin_expect(tls_self, 0)) {
+                        if (!tls_self_no_enqueue && cs_is_self_eligible_locked(state, code_state, code)) {
+                            uint64_t n = cs_bump(&code_state->counter);
+                            if (
+                                n >= _Py_atomic_load_uint64_relaxed(&state->self_threshold) &&
+                                !budget_compile_paused() &&
+                                cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
+                            ) {
+                                enqueue_first = true;
+                            }
+                        }
+                    }
+                    else {
                         uint64_t n = cs_bump(&code_state->counter);
                         if (
-                            n >= _Py_atomic_load_uint64_relaxed(&state->self_threshold) &&
+                            n >= effective_threshold_for(state, code) &&
                             !budget_compile_paused() &&
                             cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
                         ) {
@@ -408,23 +422,17 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
                         }
                     }
                 }
-                else {
-                    uint64_t n = cs_bump(&code_state->counter);
-                    if (
-                        n >= effective_threshold_for(state, code) &&
-                        !budget_compile_paused() &&
-                        cs_claim_status(code_state, CODE_COUNTING, CODE_QUEUED)
-                    ) {
-                        enqueue_first = true;
+                else if (status == CODE_QUEUED) {
+                    if (!tls_self || (!tls_self_no_enqueue && cs_is_self_eligible_locked(state, code_state, code))) {
+                        cs_bump(&code_state->counter);  // its place in the queue (docs/54)
                     }
                 }
             }
-            else if (status == CODE_QUEUED) {
-                if (!tls_self || (!tls_self_no_enqueue && cs_is_self_eligible_locked(state, code_state, code))) {
-                    cs_bump(&code_state->counter);  // its place in the queue (docs/54)
-                }
-            }
         }
+    }
+
+    if (oom_fallback) {
+        return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
     }
 
     // The requests go in once the lock is dropped, as the lock-free path's do: each takes where it came from with it
@@ -468,7 +476,7 @@ eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
 // The eval-frame hook. Its common case - a known code object of the current session - takes no lock (docs/38): the
 // hook runs on every Python frame entry of every thread, so a global mutex here serialized the whole free-threaded
 // program (4 threads ran 11x slower than 1). Only enqueueing a compile request (once per code, once per tier-up) and
-// the rare cases paal_eval_frame_locked handles take the runtime lock.
+// the rare cases eval_frame_locked handles take the runtime lock.
 PyObject *
 eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 {
@@ -571,6 +579,15 @@ vectorcall_entry(PyObject *func, PyObject *const *args, size_t nargsf, PyObject 
     PyFunctionObject *f = reinterpret_cast<PyFunctionObject *>(func);
     PyThreadState *tstate = _PyThreadState_GET();
     if (__builtin_expect(tls_disabled, 0)) {
+        return default_function_vectorcall(func, args, nargsf, kwnames);
+    }
+    if (
+        __builtin_expect(
+            _Py_atomic_load_ptr_acquire(&hot_state) == nullptr &&
+            _Py_atomic_load_ptr_acquire(&active_states) == nullptr,
+            0
+        )
+    ) {
         return default_function_vectorcall(func, args, nargsf, kwnames);
     }
     if (__builtin_expect(!global_monitors_clean(tstate), 0)) {

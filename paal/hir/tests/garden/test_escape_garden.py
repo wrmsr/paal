@@ -201,6 +201,7 @@ def test_garden_soa_view_virtualization_and_arraybuf() -> None:
         [(dc.Soa(_SoaItem),)],
         require_ops=('ArrayBuf', 'ArrayIntItem'),
         forbid_ops=('AllocInstance', 'CallRecord'),
+        memory_model='relaxed',
     )
 
 
@@ -1095,6 +1096,7 @@ def test_garden_pea_soa_and_packed_bytearray_views_zero_alloc() -> None:
         [(0,), (1,)],
         require_ops=('ArrayBuf', 'ArrayIntItem', 'StoreArrayInt'),
         forbid_ops=('CallRecord', 'BoxInt'),
+        memory_model='relaxed',
     )
     assert_garden(
         packed_ba_sum,
@@ -1102,4 +1104,5 @@ def test_garden_pea_soa_and_packed_bytearray_views_zero_alloc() -> None:
         [lambda: (_GardenPackedVec(0),), lambda: (_GardenPackedVec(1),)],
         require_ops=('ArrayBuf', 'ArrayUnlock', 'StructUnpackByteArray', 'StructPackInto'),
         forbid_ops=('CallRecord', 'Resumed'),
+        memory_model='relaxed',
     )

@@ -266,10 +266,8 @@ def _build_pure_c_specs() -> ta.Mapping[object, PureCSpec]:
             arg_reqs=((bytes, bytearray, int), _INT_OR_NONE, _INT_OR_NONE),
         ),
     )
-    _add(
-        (re.Pattern.match, re.Pattern.search, re.Pattern.fullmatch),
-        PureCSpec(min_args=1, max_args=3, ret_type=None, arg_reqs=((str,), (int,), (int,))),
-    )
+    # Note: `re.Pattern.{match,search,fullmatch}` are intentionally excluded from `PURE_C_SPECS` because `_sre`
+    # calls `PyErr_CheckSignals()` every 4096 steps, which can run arbitrary Python signal handlers.
     _add((re.Match.start, re.Match.end), PureCSpec(min_args=0, max_args=1, ret_type=int, arg_reqs=((int,),)))
     specs[re.Match.span] = PureCSpec(min_args=0, max_args=1, ret_type=tuple, arg_reqs=((int,),))
     _add(
@@ -295,9 +293,6 @@ def _build_pure_c_specs() -> ta.Mapping[object, PureCSpec]:
 PURE_C_SPECS: ta.Mapping[object, PureCSpec] = _build_pure_c_specs()
 
 BOUND_PURE_C_SPECS: ta.Mapping[tuple[type, str], PureCSpec] = frozendict({
-    (re.Pattern, 'match'): PURE_C_SPECS[re.Pattern.match],
-    (re.Pattern, 'search'): PURE_C_SPECS[re.Pattern.search],
-    (re.Pattern, 'fullmatch'): PURE_C_SPECS[re.Pattern.fullmatch],
     (struct.Struct, 'pack'): PURE_C_SPECS[struct.Struct.pack],
     (struct.Struct, 'pack_into'): PURE_C_SPECS[struct.Struct.pack_into],
     (struct.Struct, 'unpack'): PURE_C_SPECS[struct.Struct.unpack],
@@ -520,9 +515,6 @@ def _build_pure_bound_ml_map() -> ta.Mapping[int, tuple[object, CTarget]]:
         bytearray.rindex,
         bytearray.startswith,
         bytearray.endswith,
-        re.Pattern.match,
-        re.Pattern.search,
-        re.Pattern.fullmatch,
         re.Match.start,
         re.Match.end,
         re.Match.span,

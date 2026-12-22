@@ -290,7 +290,9 @@ class JitRuntime:
         self.default_engine: str | None = None
         self.default_hookless: bool = False
         self.default_direct_entries: bool | None = None
+        self.default_memory_model: ta.Literal['strict', 'relaxed'] | None = None
         self.last_session_engine: str | None = None
+        self.last_session_memory_model: str | None = None
 
         self._lock = threading.RLock()
 

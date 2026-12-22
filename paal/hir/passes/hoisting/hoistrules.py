@@ -42,6 +42,7 @@ from ...ir.ops import Length
 from ...ir.ops import LoadField
 from ...ir.ops import LoadLocal
 from ...ir.ops import LoadMember
+from ...ir.ops import LoadStack
 from ...ir.ops import LoadTupleItem
 from ...ir.ops import Op
 from ...ir.ops import ReadGlobal
@@ -92,6 +93,7 @@ class HoistLoopCtx:
         'entry',
         'back_edge_blks',
         'nc_ok',
+        'heap_hoist_ok',
         'frame_safe_ok',
         'is_for_iter_loop',
         'exits_ok',
@@ -136,6 +138,7 @@ class HoistLoopCtx:
             entry: FrameState,
             back_edge_blks: list[Block],
             nc_ok: bool,
+            heap_hoist_ok: bool,
             frame_safe_ok: bool,
             is_for_iter_loop: bool,
             exits_ok: bool,
@@ -168,6 +171,7 @@ class HoistLoopCtx:
         self.entry = entry
         self.back_edge_blks = back_edge_blks
         self.nc_ok = nc_ok
+        self.heap_hoist_ok = heap_hoist_ok
         self.frame_safe_ok = frame_safe_ok
         self.is_for_iter_loop = is_for_iter_loop
         self.exits_ok = exits_ok
@@ -238,7 +242,7 @@ class HoistLoopCtx:
                 op.state = self.entry
             self.pre.ops.append(op)
             self.where[op] = self.pre
-            if type(op) in NON_NULL_DEF_OPS:
+            if type(op) in NON_NULL_DEF_OPS or (isinstance(op, LoadStack) and op.non_null):
                 self.non_null.add(op)
             if isinstance(op, GuardType):
                 self.guarded_types[op.args[0]] = (op.cls, op.version)
@@ -509,7 +513,7 @@ def _h_load_field_cond(ctx: HoistLoopCtx, op: LoadField) -> bool:
 
 
 def _h_load_field(ctx: HoistLoopCtx, op: LoadField) -> bool:
-    if not ctx.nc_ok:
+    if not ctx.heap_hoist_ok:
         return False
 
     if not ctx.doms_all_be:
@@ -577,7 +581,7 @@ def _h_load_field(ctx: HoistLoopCtx, op: LoadField) -> bool:
 
 
 def _h_load_member(ctx: HoistLoopCtx, op: LoadMember) -> bool:
-    if not (ctx.nc_ok and ctx.doms_all_be and not ctx.has_call_c):
+    if not (ctx.heap_hoist_ok and ctx.doms_all_be and not ctx.has_call_c):
         return False
     arg = ctx.invariant_base(op.args[0])
     m_lo = op.offset
@@ -607,7 +611,7 @@ def _h_load_member(ctx: HoistLoopCtx, op: LoadMember) -> bool:
 
 
 def _h_read_global(ctx: HoistLoopCtx, op: ReadGlobal) -> bool:
-    if not (ctx.nc_ok and not ctx.has_dict_mut):
+    if not (ctx.heap_hoist_ok and not ctx.has_dict_mut):
         return False
 
     if (fused := find_fused_unbox(ctx.cur_blk, ctx.cur_idx, op, ctx.order)) is not None:
@@ -649,7 +653,7 @@ def _h_read_global(ctx: HoistLoopCtx, op: ReadGlobal) -> bool:
 
 
 def _h_dict_read(ctx: HoistLoopCtx, op: DictItem | DictGet) -> bool:
-    if not (ctx.doms_all_be and (op.frozen or (ctx.nc_ok and not ctx.has_dict_mut))):
+    if not (ctx.doms_all_be and (op.frozen or (ctx.heap_hoist_ok and not ctx.has_dict_mut))):
         return False
 
     d_arg, k_arg = op.args[0], op.args[1]
@@ -787,7 +791,7 @@ def _h_length(ctx: HoistLoopCtx, op: Length) -> bool:
             return ctx.hoist_single(op, (Length, arg, op.kind))
         return False
 
-    if not (ctx.nc_ok and ctx.doms_all_be):
+    if not (ctx.heap_hoist_ok and ctx.doms_all_be):
         return False
 
     gt_l = ctx.guarded_types.get(arg)
@@ -827,7 +831,7 @@ def _h_contains(ctx: HoistLoopCtx, op: Contains) -> bool:
             return ctx.hoist_single(op, (Contains, frozendict, haystack, dict_hoist_key(needle), op.negate))
         return False
 
-    if ctx.nc_ok and op.kind is dict and not ctx.has_dict_mut:
+    if ctx.heap_hoist_ok and op.kind is dict and not ctx.has_dict_mut:
         gt_h = ctx.guarded_types.get(haystack)
         if (
                 gt_h is not None and
@@ -961,7 +965,10 @@ def _h_guard_class_version(ctx: HoistLoopCtx, op: GuardClassVersion) -> bool:
 
 
 def _h_guard_global(ctx: HoistLoopCtx, op: GuardGlobal) -> bool:
-    if ctx.nc_ok and not ctx.has_dict_mut:
+    if ctx.nc_ok and not ctx.has_dict_mut and (
+            ctx.heap_hoist_ok or
+            type(op.obj) in (type, types.FunctionType, types.BuiltinFunctionType, types.ModuleType)
+    ):
         return ctx.hoist_single(
             op,
             (GuardGlobal, id(op.globals), id(op.builtins), op.global_name, id(op.obj)),
@@ -975,7 +982,11 @@ def _h_guard_cell(ctx: HoistLoopCtx, op: GuardCell) -> bool:
             ctx.nc_ok and
             not ctx.has_delete_field and
             CELL_REF not in ctx.stored_offsets and
-            (ctx.doms_all_be or isinstance(op.obj, (type, types.FunctionType, types.BuiltinFunctionType)))
+            (
+                ctx.heap_hoist_ok or
+                type(op.obj) in (type, types.FunctionType, types.BuiltinFunctionType, types.ModuleType)
+            ) and
+            (ctx.doms_all_be or type(op.obj) in (type, types.FunctionType, types.BuiltinFunctionType))
     ):
         return ctx.hoist_single(op, (GuardCell, id(op.cell), id(op.obj)), nc_needed=True)
     return False

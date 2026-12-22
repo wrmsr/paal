@@ -423,6 +423,7 @@ def build_graph(
         *,
         passes: ta.Sequence[Pass] | None = None,
         direct_entries: bool = True,
+        strict_heap: bool = True,
         check_abort: ta.Callable[[], None] | None = None,
 ) -> Graph:
     """The graph of `code` as it is lowered: lifted, then every pass, verified after each."""
@@ -472,7 +473,7 @@ def build_graph(
 
         run_passes = (
             passes if passes is not None else
-            default_passes() if made.tier.speculates else
+            default_passes(strict_heap=strict_heap) if made.tier.speculates else
             first_tier_passes()
         )
         changed_any = False
@@ -571,6 +572,7 @@ def generate(
         passes: ta.Sequence[Pass] | None = None,
         force: Forcing | None = None,
         direct_entries: bool = False,
+        strict_heap: bool = True,
         with_text: bool = True,
         check_stop: ta.Callable[[], bool] | None = None,
         helpers: SymbolTable | None = None,
@@ -599,7 +601,14 @@ def generate(
         abort_cb()
     comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
     tier, site_plans = made.tier, made.site_plans
-    graph = build_graph(code, made, passes=passes, direct_entries=direct_entries, check_abort=abort_cb)
+    graph = build_graph(
+        code,
+        made,
+        passes=passes,
+        direct_entries=direct_entries,
+        strict_heap=strict_heap,
+        check_abort=abort_cb,
+    )
     try:
         if abort_cb is not None:
             abort_cb()
@@ -1187,8 +1196,10 @@ def compile_code(
         made: Inputs,
         *,
         metadata: ta.Mapping[str, ta.Any] | None = None,
+        passes: ta.Sequence[Pass] | None = None,
         force: Forcing | None = None,
         direct_entries: bool = False,
+        strict_heap: bool = True,
         check_stop: ta.Callable[[], bool] | None = None,
         report_out: list[CompileReport] | None = None,
         helpers: SymbolTable | None = None,
@@ -1199,8 +1210,10 @@ def compile_code(
     gen = generate(
         code,
         made,
+        passes=passes,
         force=force,
         direct_entries=direct_entries,
+        strict_heap=strict_heap,
         with_text=False,
         check_stop=check_stop,
         helpers=helpers,

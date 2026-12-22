@@ -1115,7 +1115,8 @@ def test_primitive_member_stdlib_reads_writes_forwarding_hoisting_and_errors() -
         assert (get_compiled_metadata(code_info_sum) or {}).get('frameless_offset') is not None
 
         g_be = graph_of(bump_err)
-        assert g_be.count('StoreMember') == 2 and g_be.count('LoadMember') == 2, g_be  # trailing loads forwarded!
+        # Strict default reloads u.start after intervening StoreMember(u.end) while forwarding adjacent u.end.
+        assert g_be.count('StoreMember') == 2 and g_be.count('LoadMember') == 3, g_be
         assert 'STORE_ATTR' not in g_be and 'LOAD_ATTR' not in g_be, g_be
         assert (get_compiled_metadata(bump_err) or {}).get('frameless_offset') is not None
 
@@ -1164,6 +1165,12 @@ def test_primitive_member_stdlib_reads_writes_forwarding_hoisting_and_errors() -
         p_s = PyStart(0)
         assert poly_set_start(u_p, 42) == 42 and u_p.start == 42
         assert poly_set_start(p_s, 99) == 99 and p_s.start == 99
+
+    with hir_session(direct_entries=True, memory_model='relaxed'):
+        drive(bump_err, [(make_u(), 3)])
+        g_be_rel = graph_of(bump_err)
+        assert g_be_rel.count('StoreMember') == 2 and g_be_rel.count('LoadMember') == 2, g_be_rel
+        assert bump_err(make_u(), 3) == 4
 
 
 def test_primitive_member_all_c_types_cross_arch_and_concurrency(tmp_path) -> None:

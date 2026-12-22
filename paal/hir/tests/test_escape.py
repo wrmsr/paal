@@ -1922,25 +1922,35 @@ def test_poly_class_pic_type_name_super_prop_and_tuple_compare() -> None:
 
             class _CaseBase:
                 _PAT: re.Pattern[str]
+                _SEP: str
 
                 @classmethod
                 def match(cls, s: str) -> bool:
                     return bool(cls._PAT.fullmatch(s))
 
+                @classmethod
+                def has_sep(cls, s: str) -> bool:
+                    return s.find(cls._SEP) >= 0
+
             class _Snake(_CaseBase):
                 _PAT = re.compile(r'[a-z0-9]+(?:_[a-z0-9]+)*')
+                _SEP = '_'
 
             class _Kebab(_CaseBase):
                 _PAT = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
+                _SEP = '-'
 
             class _Upper(_CaseBase):
                 _PAT = re.compile(r'[A-Z0-9]+(?:_[A-Z0-9]+)*')
+                _SEP = '_'
 
             class _Dot(_CaseBase):
                 _PAT = re.compile(r'[a-z0-9]+(?:\\.[a-z0-9]+)*')
+                _SEP = '.'
 
             class _Slash(_CaseBase):
                 _PAT = re.compile(r'[a-z0-9]+(?:/[a-z0-9]+)*')
+                _SEP = '/'
 
             class _MetaName(type):
                 @property
@@ -2018,16 +2028,26 @@ def test_poly_class_pic_type_name_super_prop_and_tuple_compare() -> None:
     many_objs = [type(f'N{i}', (), {})() for i in range(8)]
 
     with hir_session(direct_entries=True):
-        # 1. Polymorphic class-identity PIC -> zero Generic LOAD_ATTR + frameless
+        # 1. Polymorphic class-identity PIC -> zero Generic LOAD_ATTR (+ frameless on pure-C class-attr PIC)
         drive(
             case_base.match.__func__,
             [(snake, 'a_b'), (kebab, 'a-b'), (upper, 'A_B'), (dot, 'a.b')],
             until=case_base.match.__func__,
         )
+        drive(
+            case_base.has_sep.__func__,
+            [(snake, 'a_b'), (kebab, 'a-b'), (upper, 'A_B'), (dot, 'a.b')],
+            until=case_base.has_sep.__func__,
+        )
         assert wait_jit_idle()
         gm = graph_of(case_base.match.__func__)
         assert 'Generic LOAD_ATTR' not in gm, gm
-        assert (api.get_compiled_metadata(case_base.match.__func__.__code__) or {}).get('frameless_offset') is not None
+        gs = graph_of(case_base.has_sep.__func__)
+        assert 'Generic LOAD_ATTR' not in gs, gs
+        md_sep = api.get_compiled_metadata(case_base.has_sep.__func__.__code__) or {}
+        assert md_sep.get('frameless_offset') is not None
+        assert snake.has_sep('foo_bar') is True and kebab.has_sep('foo_bar') is False
+        assert slash.has_sep('a/b') is True
         assert snake.match('foo_bar') is True and snake.match('foo-bar') is False
         assert kebab.match('foo-bar') is True and upper.match('FOO_1') is True and dot.match('a.b') is True
         # 5th unseen subclass deopts cleanly!
@@ -4128,3 +4148,44 @@ def test_pea_philess_cold_resumed_cut_inlined_setter() -> None:
 
     check(update_loop, [(6,), (10,)], [(0,)])
     check(update_dynamic, [(6, _PhilessJmpVal(1, 2, 3))], [(0, _PhilessJmpVal(1, 2, 3)), (5, 'wrong')])
+
+
+def test_pea_nested_virtual_tuple_aborted_inner_no_uaf() -> None:
+    """
+    Regression (bonus PEA VirtualTuple UAF): when a nested virtual `AllocInstance` (`HeapBox`) is captured with
+    `stolen=False` into a virtual `BuildTuple` and the inner `HeapBox` later aborts during finalize while the
+    outer `BuildTuple` stayed active, PEA must couple the outer container to the inner `vid` (re-running with
+    `HeapBox` skipped so a real `Dup` capture keeps `HeapBox` alive across the spliced `Release`) instead of
+    emitting `Release(v62)` followed by `Dup(v62)` / `LoadField(v62)` on freed memory.
+    """
+
+    class HeapBox:
+        def __init__(self, v: int) -> None:
+            if v < -999999:
+                v = 0
+            self.v = v
+
+    def make_t(n: int) -> tuple[tuple[int, HeapBox], ...]:
+        b = HeapBox(n * 3 + 1)
+        return ((1, b),)
+
+    def walrus_ret_val(n: int) -> int:
+        t: ta.Any = make_t(n)
+        return (t[0][1], (t := None))[0].v
+
+    def walrus_ret_box(n: int) -> HeapBox:
+        t: ta.Any = make_t(n)
+        return (t[0][1], (t := None))[0]
+
+    with hir_session(threshold=2):
+        drive(make_t, [(1,), (2,)])
+        drive(walrus_ret_val, [(1,), (2,)])
+        drive(walrus_ret_box, [(1,), (2,)])
+        for i in range(100, 120):
+            assert walrus_ret_val(i) == i * 3 + 1
+            b = walrus_ret_box(i)
+            _churn = [HeapBox(-k) for k in range(4)]
+            assert isinstance(b, HeapBox) and b.v == i * 3 + 1 and len(_churn) == 4
+
+    check(walrus_ret_val, [(1,), (2,)], [(100,), (105,)])
+    check(lambda n: walrus_ret_box(n).v, [(1,), (2,)], [(100,), (105,)])

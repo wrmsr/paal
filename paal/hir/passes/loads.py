@@ -77,6 +77,7 @@ from ..matching import CompiledMatcher
 from .base import Pass
 from .guards import NON_CLOBBERING_TERMS
 from .guards import is_non_clobbering
+from .guards import is_shared_heap_op
 from .loadrules import IMMUTABLE_LEN_KINDS
 from .loadrules import MutForwardCtx
 from .loadrules import MutLoadState
@@ -327,10 +328,12 @@ class ForwardLoads(Pass):
     def __init__(
             self,
             *,
+            strict_heap: bool = True,
             mut_read_matcher: CompiledMatcher[MutForwardCtx, bool] | None = None,
             mut_effect_matcher: CompiledMatcher[MutForwardCtx, None] | None = None,
     ) -> None:
         super().__init__()
+        self._strict_heap = strict_heap
         self._mut_read_matcher = mut_read_matcher
         self._mut_effect_matcher = mut_effect_matcher
 
@@ -506,6 +509,9 @@ class ForwardLoads(Pass):
                 if not is_non_clobbering(op) and not (isinstance(op, Release) and op.quiet and not op.observed):
                     st.clear()
                     continue
+
+                if self._strict_heap and is_shared_heap_op(op):
+                    st.clear_mutable()
 
                 efn = eff_dispatch.get(op_tp)
                 if efn is not None:

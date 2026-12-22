@@ -57,9 +57,20 @@ def _reproduces(
         return ok_kind, res.failure_kind
 
     if ceval_w is not None:
-        ref, _ref_err = ceval_w.run_case(case, timeout_s=case_timeout_s, refcount_calls=refcount_calls)
+        ref, _ref_err = ceval_w.run_case(
+            case,
+            timeout_s=case_timeout_s,
+            refcount_calls=refcount_calls,
+            depth_sweep=mode.depth_sweep,
+        )
     else:
-        ref, _ref_err = run_standalone(case, CEVAL_MODE, timeout_s=case_timeout_s, refcount_calls=refcount_calls)
+        ref, _ref_err = run_standalone(
+            case,
+            CEVAL_MODE,
+            timeout_s=case_timeout_s,
+            refcount_calls=refcount_calls,
+            depth_sweep=mode.depth_sweep,
+        )
     if not ref.ok or ref.phases is None:
         return False, None
 

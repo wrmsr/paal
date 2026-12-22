@@ -12,11 +12,13 @@ Two sound analyses:
    Valid across blocks only along paths with no clobbering op or terminator (using a strict allowlist of
    non-clobbering pure ops). Eliminates repeated guards exposed by wider inlining and CFG splicing.
 """
+import types
 import typing as ta
 
 from ..ir.graphs import NON_CLOBBERING_TERM_TYPES
 from ..ir.graphs import Block
 from ..ir.graphs import Branch
+from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
 from ..ir.graphs import dominators
 from ..ir.ops import AllocInstance
@@ -31,7 +33,11 @@ from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstInt
+from ..ir.ops import Contains
+from ..ir.ops import DictGet
+from ..ir.ops import DictItem
 from ..ir.ops import Dup
+from ..ir.ops import GetIter
 from ..ir.ops import GuardCell
 from ..ir.ops import GuardCFunction
 from ..ir.ops import GuardClassVersion
@@ -44,12 +50,23 @@ from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
 from ..ir.ops import GuardVersionSet
 from ..ir.ops import IsTypeVersion
+from ..ir.ops import Item
+from ..ir.ops import Length
 from ..ir.ops import LoadField
 from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import Release
+from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreMember
+from ..ir.ops import Truth
+from ..ir.ops import VirtualDictIter
+from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualRangeIter
+from ..ir.ops import VirtualSeqIter
+from ..ir.ops import VirtualSetIter
+from ..ir.ops import VirtualTupleIter
+from ..ir.optraits import HEAP_FREE_IR_OPS
 from ..ir.optraits import NON_CLOBBERING_IR_OPS
 from ..ir.optraits import NON_ESCAPING_USE_OPS
 from ..ir.reps import Rep
@@ -70,6 +87,16 @@ from .guardrules import strip_dup
 # Strict allowlist of ops guaranteed never to run Python or mutate types, dicts, globals, cells, or functions.
 _NON_CLOBBERING: frozenset[type[Op]] = NON_CLOBBERING_IR_OPS | frozenset((Record,))
 _NON_CLOBBERING_MASK: int = int(OpTraits.NON_CLOBBERING)
+
+# Fail-closed allowlist of ops guaranteed never to read or write shared mutable heap (strict memory model).
+_HEAP_FREE_OPS: frozenset[type[Op]] = HEAP_FREE_IR_OPS | frozenset((Record,))
+_HEAP_FREE_MASK: int = int(OpTraits.HEAP_FREE)
+_IMMUTABLE_ITEM_KINDS = frozenset((tuple, str, bytes))
+_IMMUTABLE_LEN_KINDS = frozenset((tuple, str, bytes, frozenset, frozendict, range))
+_IMMUTABLE_TRUTH_KINDS = frozenset((tuple, str, bytes, frozenset, frozendict, range, int, float, bool))
+_IMMUTABLE_ITER_KINDS = frozenset((range, tuple, str, bytes))
+_STRUCTURAL_GUARD_TYPES = (type, types.FunctionType, types.BuiltinFunctionType, types.ModuleType)
+_MUTABLE_DATA_GUARD_KINDS = frozenset(('global_val', 'cell_val', 'fieldis', 'emptydict'))
 
 _NON_CLOBBERING_TERMS = NON_CLOBBERING_TERM_TYPES
 NON_CLOBBERING_TERMS = _NON_CLOBBERING_TERMS
@@ -123,7 +150,8 @@ def _k_guard_nodict(op: GuardNoDict) -> _GuardKey:
 
 
 def _k_guard_global(op: GuardGlobal) -> _GuardKey:
-    return ('global', id(op.globals), id(op.builtins), op.global_name, id(op.obj))
+    tag = 'global' if type(op.obj) in _STRUCTURAL_GUARD_TYPES else 'global_val'
+    return (tag, id(op.globals), id(op.builtins), op.global_name, id(op.obj))
 
 
 def _k_guard_func(op: GuardFunction) -> _GuardKey:
@@ -139,7 +167,8 @@ def _k_guard_func(op: GuardFunction) -> _GuardKey:
 
 
 def _k_guard_cell(op: GuardCell) -> _GuardKey:
-    return ('cell', id(op.cell), id(op.obj))
+    tag = 'cell' if type(op.obj) in _STRUCTURAL_GUARD_TYPES else 'cell_val'
+    return (tag, id(op.cell), id(op.obj))
 
 
 def _k_guard_fieldis(op: GuardFieldIs) -> _GuardKey:
@@ -200,6 +229,64 @@ def is_non_clobbering(op: Op) -> bool:
 _is_non_clobbering = is_non_clobbering
 
 
+def is_shared_heap_op(op: Op) -> bool:
+    """
+    Fail-closed predicate for `strict` cross-object memory linearizability: returns True unless `op` is
+    proven never to read or write shared mutable heap objects.
+    """
+
+    tp = type(op)
+    if tp in _HEAP_FREE_OPS or (int(tp.TRAITS) & _HEAP_FREE_MASK) != 0:
+        return False
+
+    if isinstance(op, Release):
+        return not (op.quiet and not op.observed)
+
+    if isinstance(op, StoreField):
+        return not op.fresh
+
+    if isinstance(op, CallRecord):
+        return not op.pure
+
+    if isinstance(op, (GuardGlobal, GuardCell)):
+        return type(op.obj) not in _STRUCTURAL_GUARD_TYPES
+
+    if isinstance(op, Item):
+        return op.kind not in _IMMUTABLE_ITEM_KINDS
+
+    if isinstance(op, (DictItem, DictGet)):
+        return not op.frozen
+
+    if isinstance(op, (Contains, Length)):
+        return op.kind not in _IMMUTABLE_LEN_KINDS
+
+    if isinstance(op, Truth):
+        return op.kind not in _IMMUTABLE_TRUTH_KINDS
+
+    if isinstance(op, GetIter):
+        return op.kind not in _IMMUTABLE_ITER_KINDS
+
+    return True
+
+
+def is_shared_heap_for_iter(term: ForIter) -> bool:
+    """True unless `term` iterates a provably immutable sequence/range/frozendict/frozenset."""
+
+    if term.state.callee is not None or len(term.state.stack) < 2:
+        return True
+
+    it = term.state.stack[-2].value
+    if isinstance(it, (VirtualRangeIter, VirtualTupleIter)):
+        return False
+    if isinstance(it, (VirtualSeqIter, VirtualEnumIter)):
+        return it.kind not in _IMMUTABLE_ITEM_KINDS
+    if isinstance(it, (VirtualDictIter, VirtualSetIter)):
+        return not it.frozen
+    if isinstance(it, GetIter):
+        return it.kind not in _IMMUTABLE_ITER_KINDS
+    return True
+
+
 def _infer_phi_immutable_types(b: Block, seen_imm_cls: dict[Value, type], added_imm: list[Value]) -> bool:
     # Infer immutable exact types on REF phis whose incoming values all agree via `.type`, `Const`, or
     # dominating `seen_imm_cls` (e.g. `phicls` returning `Phi(param_t, BoxInt)` where `param_t` was
@@ -238,8 +325,14 @@ def _infer_phi_immutable_types(b: Block, seen_imm_cls: dict[Value, type], added_
 
 
 class EliminateGuards(Pass):
-    def __init__(self, *, imm_matcher: CompiledMatcher[ImmGuardCtx, bool] | None = None) -> None:
+    def __init__(
+            self,
+            *,
+            strict_heap: bool = True,
+            imm_matcher: CompiledMatcher[ImmGuardCtx, bool] | None = None,
+    ) -> None:
         super().__init__()
+        self._strict_heap = strict_heap
         self._imm_matcher = imm_matcher
 
     @property
@@ -338,8 +431,7 @@ class EliminateGuards(Pass):
             graph.replace(repl)
         return changed
 
-    @staticmethod
-    def _eliminate_mutable(graph: Graph, order: list[Block]) -> bool:
+    def _eliminate_mutable(self, graph: Graph, order: list[Block]) -> bool:
         in_graph = set(order)
         out_facts: dict[Block, set[_GuardKey]] = {}
         out_vsets: dict[Block, dict[_GuardKey, set[GuardVersionSet]]] = {}
@@ -429,6 +521,9 @@ class EliminateGuards(Pass):
                         changed = True
                         continue
 
+                    if self._strict_heap and key[0] in _MUTABLE_DATA_GUARD_KINDS:
+                        facts.difference_update([fk for fk in facts if fk[0] in _MUTABLE_DATA_GUARD_KINDS])
+
                     facts.add(key)
                     if isinstance(op, GuardVersionSet):
                         cur_vsets[key] = {op}
@@ -470,8 +565,14 @@ class EliminateGuards(Pass):
                         fresh_unshadowed.clear()
                         itv_vals.clear()
                         itv_bools.clear()
-                    elif isinstance(op, StoreField):
-                        _invalidate_store_field(op, facts, fresh_unshadowed)
+                    else:
+                        if self._strict_heap and is_shared_heap_op(op):
+                            facts.difference_update([fk for fk in facts if fk[0] in _MUTABLE_DATA_GUARD_KINDS])
+                        if isinstance(op, StoreField):
+                            _invalidate_store_field(op, facts, fresh_unshadowed)
+                        elif isinstance(op, StoreDictItem):
+                            # Any dict store may alias and populate a `GuardEmptyDict`-checked dict (`HIR-B3`).
+                            facts.difference_update([fk for fk in facts if fk[0] == 'emptydict'])
 
                     if isinstance(op, AllocInstance) and op.version:
                         _record_alloc_facts(op, facts, known_types, fresh_unshadowed)

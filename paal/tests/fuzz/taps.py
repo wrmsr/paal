@@ -697,6 +697,124 @@ class EngineTap:
                     return f'cross-arch {arch} error on {fn.__qualname__}: {type(e).__name__}: {e}'
         return None
 
+    def run_pass_bisect_check(
+            self,
+            targets: ta.Sequence[types.FunctionType],
+            check_fn: ta.Callable[[str], str | None],
+            *,
+            max_targets: int = 4,
+            bisect_on_fail: bool = True,
+    ) -> str | None:
+        """
+        White-box HIR pass-bisection oracle: recompiles each target with 0 optimization passes (`passes=()`)
+        and verifies parity with `ceval`. If `check_fn` fails on the full pipeline while 0-pass matches (or
+        vice versa), optionally binary-searches `default_passes()` to identify the exact offending pass.
+        """
+
+        if not self._installed or self._mode.engine != 'hir' or self._mode.hookless:
+            return None
+        try:
+            from ... import _rt
+            from ... import get_compiled_metadata
+            from ...runtime import _RUNTIME
+
+            compiling = importlib.import_module('paal.hir.runtime.compiling')
+            pipelines = importlib.import_module('paal.hir.passes.pipelines')
+            hir_errors = importlib.import_module('paal.hir.lifting.errors')
+            compile_code = compiling.compile_code
+            made_from = compiling.made_from
+            hir_kind = compiling.KIND
+            hir_unsup = hir_errors.HirUnsupportedError
+            all_passes = tuple(pipelines.default_passes())
+        except Exception:  # noqa: BLE001
+            return None
+
+        direct = bool(self._mode.direct_entries)
+        checked = 0
+        for fn in targets:
+            if checked >= max_targets:
+                break
+            code = getattr(fn, '__code__', None)
+            if not isinstance(code, types.CodeType):
+                continue
+            md = get_compiled_metadata(code)
+            if md is None or md.get('kind') != hir_kind:
+                continue
+            dicts = (fn.__globals__, getattr(fn, '__builtins__', __builtins__))
+            self.set_thread_disabled(True)
+            try:
+                made = made_from(md, dicts=dicts, resolve_code=_RUNTIME.resolve_code)
+                kept = {'profile': md['profile'], 'callee_profiles': md.get('callee_profiles', {})}
+                full = compile_code(code, made, metadata=kept, direct_entries=direct)
+            except hir_unsup:
+                continue
+            except Exception as e:  # noqa: BLE001
+                return f'pass-oracle setup failed on {fn.__qualname__}: {type(e).__name__}: {e}'
+
+            checked += 1
+            try:
+                # 1. Check 0-pass raw lifted HIR.
+                self.set_thread_disabled(True)
+                try:
+                    raw = compile_code(code, made, metadata=kept, passes=(), direct_entries=direct)
+                    _rt.attach_code(code, raw.mem, 0, raw.metadata, 0, False)
+                except hir_unsup:
+                    continue
+                except Exception as e:  # noqa: BLE001
+                    return f'pass-oracle passes=() compile failed on {fn.__qualname__}: {type(e).__name__}: {e}'
+
+                err_zero = check_fn(f'{fn.__qualname__} passes=()')
+                if err_zero is not None:
+                    return f'pass-oracle (0-pass lifter/lowerer divergence): {err_zero}'
+
+                # 2. Check full default_passes() pipeline; if it diverges while 0-pass matched, bisect!
+                self.set_thread_disabled(True)
+                _rt.attach_code(code, full.mem, 0, full.metadata, 0, False)
+                err_full = check_fn(f'{fn.__qualname__} passes=full')
+                if err_full is not None:
+                    if not bisect_on_fail or not all_passes:
+                        return f'pass-oracle (full pipeline divergence): {err_full}'
+                    lo, hi = 0, len(all_passes)
+                    culprit_err = err_full
+                    while lo + 1 < hi:
+                        mid = (lo + hi) // 2
+                        self.set_thread_disabled(True)
+                        try:
+                            part = compile_code(
+                                code,
+                                made,
+                                metadata=kept,
+                                passes=all_passes[:mid],
+                                direct_entries=direct,
+                            )
+                            _rt.attach_code(code, part.mem, 0, part.metadata, 0, False)
+                        except hir_unsup:
+                            lo = mid
+                            continue
+                        except Exception as e:  # noqa: BLE001
+                            culprit_err = f'{type(e).__name__}: {e}'
+                            hi = mid
+                            continue
+                        err_mid = check_fn(f'{fn.__qualname__} passes[:{mid}]')
+                        if err_mid is None:
+                            lo = mid
+                        else:
+                            culprit_err = err_mid
+                            hi = mid
+                    offender = type(all_passes[hi - 1]).__name__
+                    return (
+                        f'pass-oracle bisected culprit pass[{hi - 1}]={offender} '
+                        f'on {fn.__qualname__}: {culprit_err}'
+                    )
+            finally:
+                self.set_thread_disabled(True)
+                try:
+                    _rt.attach_code(code, full.mem, 0, full.metadata, 0, False)
+                except Exception:  # noqa: BLE001, S110
+                    pass
+
+        return None
+
 
 def check_malformed_code(code: types.CodeType) -> str | None:
     """

@@ -1,4 +1,4 @@
-// Direct native call dispatch (paal_rt_call_py / paal_rt_call_kw_py / rt_call_vec / rt_call_ex),
+// Direct native call dispatch (rt_call_py / rt_call_kw_py / rt_call_vec / rt_call_ex),
 // fused `ctor(map(fn, seq))`, direct generator creation, and direct generator resume.
 
 #include "python.hh"
@@ -20,7 +20,7 @@
 
 #include "internal/pycore_call.h"        // _Py_CheckFunctionResult
 #include "internal/pycore_ceval.h"       // _PyEval_FrameClearAndPop, _PyEval_EvalFrameDefault
-#include "internal/pycore_list.h"        // _PyList_ITEMS, _PyList_AppendTakeRef
+#include "internal/pycore_list.h"        // _PyList_ITEMS, _PyList_AppendTakeRef, _PyList_GetItemRef
 #include "internal/pycore_tuple.h"       // _PyTuple_ITEMS
 #include "internal/pycore_typeobject.h"  // _PyType_LookupRef
 
@@ -33,7 +33,7 @@ namespace rt {
 
 vectorcallfunc default_function_vectorcall = nullptr;
 
-// Callable heap-instance `__call__` probe (captured once at module init): when `tp->tp_call == paal_slot_tp_call`
+// Callable heap-instance `__call__` probe (captured once at module init): when `tp->tp_call == slot_tp_call`
 // and `tp->tp_vectorcall_offset == 0`, calling an instance invokes `type(inst).__call__(inst, *args, **kwargs)`.
 static ternaryfunc slot_tp_call = nullptr;
 static PyObject *name_call = nullptr;
@@ -284,7 +284,11 @@ make_gen_alloc_and_init_header(
     _PyInterpreterFrame *gf = &gen->gi_iframe;
     gf->f_executable = PyStackRef_MakeHeapSafe(PyStackRef_FromPyObjectNew(reinterpret_cast<PyObject *>(code)));
     gf->previous = nullptr;
-    gf->f_funcobj = PyStackRef_MakeHeapSafe(func_sr);
+    gf->f_funcobj = PyStackRef_MakeHeapSafe(
+        PyStackRef_IsNull(func_sr)
+            ? PyStackRef_FromPyObjectNew(reinterpret_cast<PyObject *>(func_obj))
+            : func_sr
+    );
     gf->f_globals = func_obj->func_globals;
     gf->f_builtins = func_obj->func_builtins;
     gf->f_locals = nullptr;
@@ -363,7 +367,7 @@ make_gen_in_place_borrowed(
         func_obj,
         code,
         nlocalsplus,
-        PyStackRef_FromPyObjectNew(func)
+        PyStackRef_NULL
     );
     if (gen == nullptr) {
         return nullptr;
@@ -1422,67 +1426,69 @@ call_vec(PyThreadState *tstate,
             VirtPool *pool = nullptr;
             int argcount = code->co_argcount;
             Py_ssize_t n_vargs = 0;
+            bool alloc_ok = true;
 
             if (plan.fast_varargs) {
                 n_vargs = total_args > argcount ? (total_args - argcount) : 0;
                 vargs = is_gen ? PyTuple_New(n_vargs) : virt_take_tuple(tstate, pool, n_vargs);
                 if (vargs == nullptr) {
-                    Py_XDECREF(dunder_ref);
-                    return nullptr;
+                    PyErr_Clear();
+                    alloc_ok = false;
                 }
-
             }
-            if (plan.fast_varkw) {
+            if (alloc_ok && plan.fast_varkw) {
                 kwdict = is_gen ? PyDict_New() : virt_take_empty_dict(tstate, pool);
                 if (kwdict == nullptr) {
                     Py_XDECREF(vargs);
-                    Py_XDECREF(dunder_ref);
-                    return nullptr;
+                    PyErr_Clear();
+                    alloc_ok = false;
                 }
             }
 
-            int init_locals = (plan.fast_varargs || plan.fast_varkw)
-                ? (argcount + (plan.fast_varargs ? 1 : 0) + (plan.fast_varkw ? 1 : 0))
-                : (total_args + static_cast<int>(plan.missing));
+            if (alloc_ok) {
+                int init_locals = (plan.fast_varargs || plan.fast_varkw)
+                    ? (argcount + (plan.fast_varargs ? 1 : 0) + (plan.fast_varkw ? 1 : 0))
+                    : (total_args + static_cast<int>(plan.missing));
 
-            _PyStackRef fn_ref = dunder_ref != nullptr
-                ? PyStackRef_FromPyObjectSteal(dunder_ref)
-                : PyStackRef_FromPyObjectNew(callable);
-            _PyInterpreterFrame *frame = frame_push(
-                tstate, fn_ref, code, plan.code_state->framesize,
-                plan.code_state->nlocalsplus, init_locals, caller);
+                _PyStackRef fn_ref = dunder_ref != nullptr
+                    ? PyStackRef_FromPyObjectSteal(dunder_ref)
+                    : PyStackRef_FromPyObjectNew(callable);
+                _PyInterpreterFrame *frame = frame_push(
+                    tstate, fn_ref, code, plan.code_state->framesize,
+                    plan.code_state->nlocalsplus, init_locals, caller);
 
-            fill_borrowed_args(
-                frame,
-                vargs,
-                kwdict,
-                argcount,
-                self,
-                items,
-                nargs,
-                plan,
-                total_args
-            );
-
-            if (plan.fast_varargs || plan.fast_varkw) {
-                int vargs_slot = plan.fast_varargs ? argcount : -1;
-                int kwdict_slot = plan.fast_varkw ? (argcount + (plan.fast_varargs ? 1 : 0)) : -1;
-                return exec_direct_frame_var(
-                    tstate,
+                fill_borrowed_args(
                     frame,
-                    code,
-                    plan.code_state,
-                    plan.entry,
-                    pool,
-                    vargs_slot,
                     vargs,
-                    n_vargs,
-                    kwdict_slot,
-                    kwdict
+                    kwdict,
+                    argcount,
+                    self,
+                    items,
+                    nargs,
+                    plan,
+                    total_args
                 );
-            }
 
-            return exec_direct_frame(tstate, frame, code, plan.code_state, plan.entry);
+                if (plan.fast_varargs || plan.fast_varkw) {
+                    int vargs_slot = plan.fast_varargs ? argcount : -1;
+                    int kwdict_slot = plan.fast_varkw ? (argcount + (plan.fast_varargs ? 1 : 0)) : -1;
+                    return exec_direct_frame_var(
+                        tstate,
+                        frame,
+                        code,
+                        plan.code_state,
+                        plan.entry,
+                        pool,
+                        vargs_slot,
+                        vargs,
+                        n_vargs,
+                        kwdict_slot,
+                        kwdict
+                    );
+                }
+
+                return exec_direct_frame(tstate, frame, code, plan.code_state, plan.entry);
+            }
         }
     }
 
@@ -1820,8 +1826,8 @@ RT_METHOD(
 // Fused `ctor(map(fn, seq))`: `args_buf` carries 3 stackrefs [ctor, fn, seq] stolen by this helper (caller's
 // stackpointer is already popped below the 6-slot window). When `ctor` is exact `list` or `tuple`, `seq` is exact
 // `list` or `tuple`, and `fn` (optionally wrapped in `functools.partial` / bound method / callable instance) targets
-// a compiled direct-entry function, loops directly over `seq` invoking `paal_exec_direct_frame` per element without
-// allocating `map`, `list_iterator`/`tuple_iterator`, or traversing `map_next -> partial_vectorcall -> paal_eval_frame`.
+// a compiled direct-entry function, loops directly over `seq` invoking `exec_direct_frame` per element without
+// allocating `map`, `list_iterator`/`tuple_iterator`, or traversing `map_next -> partial_vectorcall -> eval_frame`.
 PyObject *
 call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *args_buf)
 {
@@ -1997,12 +2003,8 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                     if (out_list) {
                         bool ok = true;
                         for (Py_ssize_t i = 0; ; i++) {
-                            PyObject *item = nullptr;
-                            Py_BEGIN_CRITICAL_SECTION(seq_obj.get());
-                            if (i < PyList_GET_SIZE(seq_obj.get())) {
-                                item = Py_NewRef(PyList_GET_ITEM(seq_obj.get(), i));
-                            }
-                            Py_END_CRITICAL_SECTION();
+                            PyObject *item = _PyList_GetItemRef(
+                                reinterpret_cast<PyListObject *>(seq_obj.get()), i);
                             if (item == nullptr) {
                                 break;
                             }
@@ -2111,14 +2113,19 @@ gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **ou
             !_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) &&
             monitoring_active_tstate(tstate, code)
         ) ||
-        _Py_MakeRecCheck(tstate) || tstate->py_recursion_remaining <= 0 ||
-        !frame_on_thread_bytecode(tstate, frame)
+        _Py_MakeRecCheck(tstate) || tstate->py_recursion_remaining <= 0
     ) {
         return GEN_NOT_TAKEN;
     }
 
-    // Claim FRAME_EXECUTING atomically before touching the generator's frame or exception state.
+    // Claim FRAME_EXECUTING atomically before touching the generator's frame (including TLBC switch) or exception
+    // state.
     if (!_Py_atomic_compare_exchange_int8(&gen->gi_frame_state, &frame_state, FRAME_EXECUTING)) {
+        return GEN_NOT_TAKEN;
+    }
+
+    if (!frame_on_thread_bytecode(tstate, frame)) {
+        FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, frame_state);
         return GEN_NOT_TAKEN;
     }
 
@@ -2128,7 +2135,7 @@ gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **ou
     gen->gi_exc_state.previous_item = tstate->exc_info;
     tstate->exc_info = &gen->gi_exc_state;
 
-    // paal_rt_run_native, for a resume (push active-code guard BEFORE qsbr quiescent state)
+    // run_native, for a resume (push active-code guard BEFORE qsbr quiescent state)
     ActiveCodeGuard active_guard(tstate, reinterpret_cast<void *>(entry));
     _Py_qsbr_quiescent_state(reinterpret_cast<_PyThreadStateImpl *>(tstate)->qsbr);
     tstate->py_recursion_remaining--;

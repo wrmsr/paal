@@ -78,6 +78,7 @@ def assert_garden(
         check_parity: bool = True,
         leaves: bool = True,
         direct_entries: bool = True,
+        memory_model: ta.Literal['strict', 'relaxed'] | None = None,
         subject: ta.Callable[..., ta.Any] | None = None,
 ) -> str:
     """Compile `fn` end-to-end, assert its Tier-2 HIR graph & entry tier, then run full parity + refcount checks."""
@@ -85,7 +86,7 @@ def assert_garden(
     target = subject if subject is not None else fn
     name = getattr(target, '__name__', repr(target))
 
-    with hir_session(threshold=2, direct_entries=direct_entries):
+    with hir_session(threshold=2, direct_entries=direct_entries, memory_model=memory_model):
         md = drive(fn, typical, until=target)
         g = graph_of(target)
 

@@ -411,6 +411,7 @@ def _validate_artifact_header(
         tgt: Target,
         *,
         direct_entries: bool,
+        memory_model: str,
         verify_epoch: bool,
         expected_digest: bytes | None,
 ) -> None:
@@ -424,6 +425,10 @@ def _validate_artifact_header(
         raise LoadError('code digest mismatch')
     if artifact.variant.direct_entries and not direct_entries:
         raise LoadError('artifact requires direct_entries=True')
+    if artifact.variant.memory_model != memory_model:
+        raise LoadError(
+            f'memory_model mismatch: {artifact.variant.memory_model} != {memory_model}',
+        )
 
     live_mode = _rt.entry_mode() or 'eval_frame'
     if artifact.variant.entry_mode != live_mode:
@@ -622,6 +627,7 @@ def materialize_artifact(
         own_globals: dict[str, ta.Any] | None = None,
         own_builtins: dict[str, ta.Any] | None = None,
         direct_entries: bool = True,
+        memory_model: str = 'strict',
         profile_store: ProfileStore | None = None,
         target: Target | None = None,
         verify_epoch: bool = True,
@@ -638,6 +644,7 @@ def materialize_artifact(
         code,
         tgt,
         direct_entries=direct_entries,
+        memory_model=memory_model,
         verify_epoch=verify_epoch,
         expected_digest=expected_digest,
     )

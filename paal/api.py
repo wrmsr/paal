@@ -103,6 +103,16 @@ def get_default_direct_entries() -> bool | None:
     return _RUNTIME.default_direct_entries
 
 
+def set_default_memory_model(memory_model: ta.Literal['strict', 'relaxed'] | None) -> None:
+    if memory_model is not None and memory_model not in ('strict', 'relaxed'):
+        raise ValueError(f'memory_model must be "strict" or "relaxed", got {memory_model!r}')
+    _RUNTIME.default_memory_model = memory_model
+
+
+def get_default_memory_model() -> ta.Literal['strict', 'relaxed'] | None:
+    return _RUNTIME.default_memory_model
+
+
 def force_fresh_next_session() -> None:
     _RUNTIME.force_fresh_next_session()
 
@@ -114,6 +124,7 @@ DEFAULT_SELF_INTERLEAVE = 0
 DEFAULT_SELF_MAX_BYTECODE = 4096
 DEFAULT_RECLAIM_CODE = False
 DEFAULT_MAX_CODE_BYTES = 0
+DEFAULT_MEMORY_MODEL: ta.Literal['strict', 'relaxed'] = 'strict'
 
 
 def _self_accel_prefixes() -> tuple[str, ...]:
@@ -140,6 +151,7 @@ def install(
         engine: str | None = None,
         hookless: bool | None = None,
         direct_entries: bool | None = None,
+        memory_model: ta.Literal['strict', 'relaxed'] | None = None,
         self_accel: bool = False,
         self_threshold: int = DEFAULT_SELF_THRESHOLD,
         self_interleave: int = DEFAULT_SELF_INTERLEAVE,
@@ -254,16 +266,53 @@ def install(
     if direct_entries and not supports_direct_entries:
         raise ValueError('direct_entries=True is for the hir engine (engine="hir")')
 
+    if memory_model is None:
+        eff_memory_model: ta.Literal['strict', 'relaxed'] = (
+            _RUNTIME.default_memory_model
+            if _RUNTIME.default_memory_model is not None else
+            DEFAULT_MEMORY_MODEL
+        )
+    elif memory_model in ('strict', 'relaxed'):
+        eff_memory_model = memory_model
+    else:
+        raise ValueError(f'memory_model must be "strict" or "relaxed", got {memory_model!r}')
+    if eff_memory_model == 'relaxed' and not supports_direct_entries:
+        raise ValueError('memory_model="relaxed" is for the hir engine (engine="hir")')
+
+    # Reject toggling memory_model, sync, or self_accel while an active session is installed BEFORE mutating
+    # engine or runtime configuration so a rejected call leaves the live session untouched.
+    already_installed = _rt.is_installed()
+    workers_alive = _RUNTIME._thread is not None and _RUNTIME._thread.is_alive()  # noqa: SLF001
+    if already_installed:
+        if (
+                _RUNTIME.last_session_memory_model is not None and
+                _RUNTIME.last_session_memory_model != eff_memory_model
+        ):
+            raise RuntimeError(
+                'JIT is already installed with a different memory_model: shut it down before switching',
+            )
+        if _RUNTIME.sync != dbg_sync:
+            raise RuntimeError(
+                'JIT is already installed with a different sync debug mode: shut it down before switching',
+            )
+        if workers_alive and (dbg_sync or _RUNTIME.self_accel != bool(self_accel)):
+            raise RuntimeError(
+                'JIT is already installed with a different self_accel mode: shut it down before switching',
+            )
+
     eff_direct_entries = bool(direct_entries) and not call_stats
     session_engine_name = engine_name
     if vault_cfg is not None:
         vault_eng = _RUNTIME.engines.make_vault_engine(vault_cfg)
         if hasattr(vault_eng, 'direct_entries'):
             setattr(vault_eng, 'direct_entries', eff_direct_entries)
+        if hasattr(vault_eng, 'memory_model'):
+            setattr(vault_eng, 'memory_model', eff_memory_model)
         eng = vault_eng
         session_engine_name = 'hir-vault'
     elif supports_direct_entries:
         _RUNTIME.engines.set_direct_entries(engine_name, eff_direct_entries)
+        _RUNTIME.engines.set_memory_model(engine_name, eff_memory_model)
 
     configure_runtime(engine=eng, engine_name=session_engine_name)
     configure_runtime_reclaim(effective_reclaim_code)
@@ -274,26 +323,23 @@ def install(
     # compile_workers=N runs N compile threads, each with a text-stage worker subprocess (docs/54): N compiles at
     # once through qbe and asm, so a program reaches its steady state sooner. Default 0: one thread, in-process.
     #
-    # What a session compiled, the next reuses as it is - unless the next is another engine's: then the code is not
-    # what this engine would have made, and the runtime counts each function, and has it compiled, again (`fresh`).
+    # What a session compiled, the next reuses as it is - unless the next is another engine's or memory model's:
+    # then the code is not what this session would have made, and the runtime counts and compiles each function
+    # again (`fresh`).
     fresh = False
-    if not _rt.is_installed():
-        fresh = _RUNTIME.last_session_engine is not None and _RUNTIME.last_session_engine != session_engine_name
-        _RUNTIME.last_session_engine = session_engine_name
-
-    # Reject toggling sync or self_accel while an active session is installed (matches hookless mode switching); after
-    # a bare `uninstall()`, recycle idle workers if the new install switches sync or self_accel.
-    workers_alive = _RUNTIME._thread is not None and _RUNTIME._thread.is_alive()  # noqa: SLF001
-    if _rt.is_installed() and _RUNTIME.sync != dbg_sync:
-        raise RuntimeError(
-            'JIT is already installed with a different sync debug mode: shut it down before switching',
-        )
-    if workers_alive and (dbg_sync or _RUNTIME.self_accel != bool(self_accel)):
-        if _rt.is_installed():
-            raise RuntimeError(
-                'JIT is already installed with a different self_accel mode: shut it down before switching',
+    if not already_installed:
+        fresh = (
+            (_RUNTIME.last_session_engine is not None and _RUNTIME.last_session_engine != session_engine_name) or
+            (
+                _RUNTIME.last_session_memory_model is not None and
+                _RUNTIME.last_session_memory_model != eff_memory_model
             )
-        shutdown_runtime()
+        )
+        _RUNTIME.last_session_engine = session_engine_name
+        _RUNTIME.last_session_memory_model = eff_memory_model
+        # After a bare `uninstall()`, recycle idle workers if the new install switches sync or self_accel.
+        if workers_alive and (dbg_sync or _RUNTIME.self_accel != bool(self_accel)):
+            shutdown_runtime()
 
     # Start compile worker threads BEFORE enabling the eval-frame hook so worker bootstrap frames
     # (`threading.Thread._bootstrap*`, `run`, `JitRuntime._run`) already have `paal_rt_tls_disabled = True` and never
@@ -367,6 +413,7 @@ def install_from_config(cfg: InstallConfig) -> None:
         engine=cfg.engine,
         hookless=cfg.hookless,
         direct_entries=cfg.direct_entries,
+        memory_model=cfg.memory_model,
         threshold=cfg.threshold if cfg.threshold is not None else DEFAULT_THRESHOLD,
         call_stats=bool(cfg.call_stats),
         compile_workers=cfg.compile_workers if cfg.compile_workers is not None else DEFAULT_COMPILE_WORKERS,

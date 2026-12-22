@@ -213,6 +213,14 @@ What is said above of the optimizing tier's values outside the frame holds for i
   module's `AttributeError` is the builtin; the built-in optimizing tier does the same for `pass` (docs/54).
 - **Out of memory while a frame is being handed to the interpreter is fatal** (`Py_FatalError`): the frame is
   then neither this code's nor the interpreter's.
+- **Cross-object memory visibility (`memory_model='strict'` vs `'relaxed'`).** By default (`memory_model='strict'`),
+  the HIR engine preserves cross-object linearizability across shared mutable heap reads and writes: mutable
+  attribute, global, cell, and container loads are not hoisted out of loops or forwarded across intervening
+  shared-heap reads/writes of other mutable objects. Passing `memory_model='relaxed'` (via `install(memory_model='relaxed')`,
+  `Config(memory_model='relaxed')`, or `--memory-model relaxed`) opts into aggressive cross-object LICM,
+  write-through scalar field caching, and load forwarding for additional hot-loop throughput; under `'relaxed'`, a
+  loop or block without Python-level synchronization (locks, events, calls) can observe a cached value of one shared
+  attribute/global alongside a fresher read of another shared container (similar to Java/C++ non-atomic hoisting).
 
 ## With no eval-frame hook (`install(engine='hir', hookless=True)`, paal.hookless)
 

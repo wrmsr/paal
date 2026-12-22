@@ -1469,7 +1469,9 @@ class BoundStream:
 
 
 def match_bool(s):
-    return bool(_PAT.match(s))
+    m = _PAT.match(s)
+    fm = _PAT.fullmatch(s)
+    return bool(m) and (len(fm.groups()[0]) > 0 if fm is not None else True)
 
 
 def pure_c_and_builtins(bio, s, ba, tup):
@@ -1477,12 +1479,11 @@ def pure_c_and_builtins(bio, s, ba, tup):
     raw = bio.read(2)
     bio.seek(pos0)
     packed = struct.pack('>H', struct.unpack('>H', raw)[0])
-    m = _PAT.fullmatch(s)
-    g = m.groups()[0] if m is not None else ''
+    head = s.split('_')[0]
     has_nz = any(ba[1:3])
     cnt = ba.count(b'\\x01')
     t2 = tuple(tup)
-    return len(packed) + len(g) + (1 if has_nz else 0) + cnt + len(t2) + (1 if bool(t2) else 0)
+    return len(packed) + len(head) + (1 if has_nz else 0) + cnt + len(t2) + (1 if bool(t2) else 0)
 
 
 def drive_exc(d, k, buf, x, log):
@@ -1586,7 +1587,8 @@ def wake_caller(x, call_it):
         assert (api.get_compiled_metadata(pure_c_and_builtins.__code__) or {}).get('frameless_offset') is not None
         assert (api.get_compiled_metadata(bound_stream.read_two.__code__) or {}).get('frameless_offset') is not None
         assert (api.get_compiled_metadata(bound_stream.write_utf8.__code__) or {}).get('frameless_offset') is not None
-        assert (api.get_compiled_metadata(match_bool.__code__) or {}).get('frameless_offset') is not None
+        # `re.Pattern.{match,fullmatch}` poll `PyErr_CheckSignals()` and therefore are not pure/frameless.
+        assert (api.get_compiled_metadata(match_bool.__code__) or {}).get('frameless_offset') is None
         assert pure_c_and_builtins(bio, 'foo_42', ba, (1, 2)) == 2 + 3 + 1 + 2 + 2 + 1
         bs3 = bound_stream(_io.BytesIO(b'XY'))
         assert bs3.read_two() == b'XY'

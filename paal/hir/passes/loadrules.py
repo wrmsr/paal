@@ -184,6 +184,14 @@ class MutLoadState:
         self.dcontains.clear()
         self.members.clear()
 
+    def clear_mutable(self) -> None:
+        self.fields.clear()
+        self.sfields.clear()
+        self.globs.clear()
+        self.mlens.clear()
+        self.members.clear()
+        clear_mutable_dict_maps(self.ditems, self.dgets, self.dcontains)
+
     @classmethod
     def from_preds(cls, pstates: list[MutLoadState]) -> MutLoadState:
         return cls(

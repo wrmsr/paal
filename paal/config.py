@@ -7,6 +7,10 @@ import typing as ta
 
 CONFIG_ENV_VAR = 'PAAL_CONFIG'
 
+MemoryModel: ta.TypeAlias = ta.Literal['strict', 'relaxed']
+MEMORY_MODELS: tuple[MemoryModel, ...] = ('strict', 'relaxed')
+DEFAULT_MEMORY_MODEL: MemoryModel = 'strict'
+
 
 @dc.dataclass(frozen=True, kw_only=True)
 class CodeReclaimConfig:
@@ -55,6 +59,7 @@ class InstallConfig:
     engine: str | None = None
     hookless: bool | None = None
     direct_entries: bool | None = None
+    memory_model: MemoryModel | None = None
     threshold: int | None = None
     call_stats: bool | None = None
     compile_workers: int | None = None

@@ -85,6 +85,7 @@ class EngineRegistry:
         )
         self._made: dict[str, Engine] = {}
         self._pending_direct_entries: dict[str, bool] = {}
+        self._pending_memory_model: dict[str, str] = {}
 
     def names(self) -> tuple[str, ...]:
         return tuple(sorted(self._specs))
@@ -111,6 +112,11 @@ class EngineRegistry:
         if (eng := self._made.get(name)) is not None and hasattr(eng, 'direct_entries'):
             setattr(eng, 'direct_entries', value)
 
+    def set_memory_model(self, name: str, value: str) -> None:
+        self._pending_memory_model[name] = value
+        if (eng := self._made.get(name)) is not None and hasattr(eng, 'memory_model'):
+            setattr(eng, 'memory_model', value)
+
     def get(self, name: str) -> Engine:
         """Return the engine for `name`, constructing it lazily on first request."""
 
@@ -136,6 +142,8 @@ class EngineRegistry:
         made = self._made.setdefault(name, engine)
         if name in self._pending_direct_entries and hasattr(made, 'direct_entries'):
             setattr(made, 'direct_entries', self._pending_direct_entries[name])
+        if name in self._pending_memory_model and hasattr(made, 'memory_model'):
+            setattr(made, 'memory_model', self._pending_memory_model[name])
         return made
 
     def make_vault_engine(self, config: ta.Any) -> Engine:
@@ -150,11 +158,13 @@ class EngineRegistry:
         self._specs[name] = spec if spec is not None else f'{type(engine).__module__}:{type(engine).__qualname__}'
         self._caps.pop(name, None)
         self._pending_direct_entries.pop(name, None)
+        self._pending_memory_model.pop(name, None)
         self._made[name] = engine
 
     def clear(self) -> None:
         self._made.clear()
         self._pending_direct_entries.clear()
+        self._pending_memory_model.clear()
 
 
 ##

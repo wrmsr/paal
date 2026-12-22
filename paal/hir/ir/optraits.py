@@ -40,6 +40,138 @@ _CLOBBERING_IR_OPS: frozenset[type[Op]] = frozenset((
     _ops.StoreField,
 ))
 
+# Fail-closed allowlist of ops statically guaranteed never to read or write shared mutable heap (used by
+# `strict` memory model in EliminateGuards, ForwardLoads, and HoistInvariants). Ops with kind/flag-dependent
+# behavior (`Item`, `DictItem`, `DictGet`, `Contains`, `Length`, `Truth`, `GetIter`, `StoreField`, `Release`,
+# `CallRecord`, `GuardGlobal`, `GuardCell`) are excluded here and checked dynamically in `is_shared_heap_op`.
+# `GuardFieldIs` and `GuardEmptyDict` read mutable shared state and are excluded too. Any newly added op
+# defaults to touching shared heap unless listed here.
+_HEAP_FREE_SET: frozenset[type[Op]] = frozenset((
+    # Constants, locals, stack slots, unpack/iter scratch
+    _ops.Const,
+    _ops.ConstBool,
+    _ops.ConstFloat,
+    _ops.ConstInt,
+    _ops.Null,
+    _ops.LoadLocal,
+    _ops.StoreLocal,
+    _ops.SwapLocal,
+    _ops.MaterializeLocal,
+    _ops.LoadStack,
+    _ops.CopyFreeVars,
+    _ops.IterItem,
+    _ops.UnpackItem,
+    # Identity, refcount, type checks, and structural guards
+    _ops.Dup,
+    _ops.Close,
+    _ops.IsSame,
+    _ops.IsNone,
+    _ops.IsTrue,
+    _ops.TypeOf,
+    _ops.IsTypeVersion,
+    _ops.WeakrefNew,
+    _ops.GuardType,
+    _ops.GuardUnshadowed,
+    _ops.GuardVersionSet,
+    _ops.GuardClassVersion,
+    _ops.GuardNoDict,
+    _ops.GuardNoFrameObject,
+    _ops.GuardNonNull,
+    _ops.GuardIs,
+    _ops.GuardCFunction,
+    _ops.GuardListOrTuple,
+    _ops.GuardTupleLen,
+    _ops.GuardFunction,
+    _ops.IsInstanceKnown,
+    _ops.IsSubclassKnown,
+    _ops.AbcToken,
+    _ops.ResolveMethod,
+    _ops.ArrayUnlock,
+    _ops.ArrayCacheSuspend,
+    # Pure scalar / numeric / boolean arithmetic and conversions
+    _ops.BoxBool,
+    _ops.BoxFloat,
+    _ops.BoxInt,
+    _ops.UnboxFloat,
+    _ops.UnboxInt,
+    _ops.UnboxIntIndex,
+    _ops.UnboxNumber,
+    _ops.BoolBitop,
+    _ops.BoolNot,
+    _ops.BoolOf,
+    _ops.BoolToInt,
+    _ops.IntAbs,
+    _ops.IntArithObj,
+    _ops.IntBinary,
+    _ops.IntBitCount,
+    _ops.IntBitLength,
+    _ops.IntBitop,
+    _ops.IntCompare,
+    _ops.IntCompareObj,
+    _ops.IntMask,
+    _ops.IntToFloat,
+    _ops.IntToStr,
+    _ops.IntUnary,
+    _ops.FloatAbs,
+    _ops.FloatBinary,
+    _ops.FloatCompare,
+    _ops.FloatNeg,
+    _ops.FloatSqrt,
+    _ops.FloatToInt,
+    _ops.FloatTrig,
+    _ops.Chr,
+    _ops.Ord,
+    # Immutable sequence / struct / index ops
+    _ops.StrConcat,
+    _ops.StrEqual,
+    _ops.StrOrdItem,
+    _ops.StrRepeat,
+    _ops.StrSlice,
+    _ops.BytesConcat,
+    _ops.BytesEqual,
+    _ops.BytesItem,
+    _ops.BytesNew,
+    _ops.BytesSlice,
+    _ops.BytesSliceToInt,
+    _ops.BytesToInt,
+    _ops.Tuple2Eq,
+    _ops.TupleCompare,
+    _ops.TupleConcat,
+    _ops.TupleEqual,
+    _ops.TupleItem,
+    _ops.LoadTupleItem,
+    _ops.TupleSlice,
+    _ops.TupleSplice,
+    _ops.StructCheckOffset,
+    _ops.StructPack,
+    _ops.StructUnpackBytes,
+    _ops.PolyEq,
+    _ops.EnumIdx,
+    _ops.RangeIdx,
+    # Fresh thread-private allocations and virtual placeholders
+    _ops.AllocInstance,
+    _ops.BuildTuple,
+    _ops.BuildList,
+    _ops.BuildDict,
+    _ops.BuildEmptyDict,
+    _ops.BuildEmptySet,
+    _ops.ByteArrayNew,
+    _ops.MakeBoundMethod,
+    _ops.MakeGen1,
+    _ops.VirtualBoundMethod,
+    _ops.VirtualDict,
+    _ops.VirtualDictIter,
+    _ops.VirtualEmptyDict,
+    _ops.VirtualEnumIter,
+    _ops.VirtualList,
+    _ops.VirtualRangeIter,
+    _ops.VirtualRecord,
+    _ops.VirtualSeqIter,
+    _ops.VirtualSetIter,
+    _ops.VirtualTuple,
+    _ops.VirtualTupleIter,
+))
+
 _NEVER_NONE_SET: frozenset[type[Op]] = frozenset((
     _ops.BoxInt,
     _ops.BoxFloat,
@@ -444,7 +576,6 @@ _NON_NULL_DEF_SET: frozenset[type[Op]] = frozenset((
     _ops.ListRepeat,
     _ops.LoadField,
     _ops.LoadGetSet,
-    _ops.LoadStack,
     _ops.LoadTupleItem,
     _ops.MakeBoundMethod,
     _ops.ReadGlobal,
@@ -809,6 +940,8 @@ def _build_traits_map() -> ta.Mapping[type[Op], int]:
             flags |= int(OpTraits.BORROWING_ARGS)
         if cls in _INIT_PURE_SET:
             flags |= int(OpTraits.INIT_PURE)
+        if cls in _HEAP_FREE_SET:
+            flags |= int(OpTraits.HEAP_FREE)
         out[cls] = flags
     return frozendict(out)
 
@@ -823,6 +956,8 @@ def ops_with_trait(trait: OpTraits) -> frozenset[type[Op]]:
 
 
 NON_CLOBBERING_IR_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.NON_CLOBBERING)
+
+HEAP_FREE_IR_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.HEAP_FREE)
 
 NEVER_NONE_OPS: frozenset[type[Op]] = ops_with_trait(OpTraits.NEVER_NONE)
 

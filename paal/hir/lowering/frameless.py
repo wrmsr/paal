@@ -3,7 +3,7 @@ Frameless register-passing compiled-to-compiled direct entries (`fast_frameless_
 
 A qualifying optimizing-tier function gets a second entry point in its `CodeMemory`:
 
-    fast_entry(tstate, func, tid, a0, ..., a_{n-1}) -> PyObject* | 2 (DEOPT) | 4 (RESUME) | NULL
+    fast_entry(tstate, func, tid, a0, ..., a_{n-1}) -> PyObject* | 2 (DEOPT) | 4 (RESUME)
 
 On the hot path (normal return):
 - Zero `_PyInterpreterFrame` allocation, initialization, linking, unlinking, or teardown.

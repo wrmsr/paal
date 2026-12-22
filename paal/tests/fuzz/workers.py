@@ -130,6 +130,10 @@ def _worker_main(argv: ta.Sequence[str]) -> int:
             run_forcing_raw = req.get('run_forcing')
             run_forcing = bool(run_forcing_raw) if run_forcing_raw is not None else None
             forcing_max = int(req.get('forcing_max_sites', 12))
+            depth_sweep_raw = req.get('depth_sweep')
+            depth_sweep = bool(depth_sweep_raw) if depth_sweep_raw is not None else None
+            pass_oracle_raw = req.get('run_pass_oracle')
+            run_pass_oracle = bool(pass_oracle_raw) if pass_oracle_raw is not None else None
             det_mod = bool(req.get('deterministic_mod_name', False))
 
             if mode.malformed_only or case.kind == 'malformed':
@@ -173,6 +177,8 @@ def _worker_main(argv: ta.Sequence[str]) -> int:
                     refcount_calls=rc_calls,
                     run_forcing=run_forcing,
                     forcing_max_sites=forcing_max,
+                    depth_sweep=depth_sweep,
+                    run_pass_oracle=run_pass_oracle,
                     deterministic_mod_name=det_mod,
                 )
                 tap.set_thread_disabled(True)
@@ -405,6 +411,8 @@ class WorkerHandle:
             refcount_calls: int = 8,
             run_forcing: bool | None = None,
             forcing_max_sites: int = 12,
+            depth_sweep: bool | None = None,
+            run_pass_oracle: bool | None = None,
             deterministic_mod_name: bool = False,
     ) -> tuple[EngineResult, str]:
         """Run one `FuzzCase` in this worker, returning `(EngineResult, stderr_delta)`."""
@@ -425,6 +433,8 @@ class WorkerHandle:
             'refcount_calls': refcount_calls,
             'run_forcing': run_forcing,
             'forcing_max_sites': forcing_max_sites,
+            'depth_sweep': depth_sweep,
+            'run_pass_oracle': run_pass_oracle,
             'deterministic_mod_name': deterministic_mod_name,
         }).encode('utf-8') + b'\n'
 
@@ -541,6 +551,8 @@ def run_standalone(
         timeout_s: float = 45.0,
         refcount_calls: int = 8,
         forcing_max_sites: int = 12,
+        depth_sweep: bool | None = None,
+        run_pass_oracle: bool | None = None,
         vault_dir: str | None = None,
         deterministic_mod_name: bool = False,
 ) -> tuple[EngineResult, str]:
@@ -561,6 +573,8 @@ def run_standalone(
                 timeout_s=timeout_s,
                 refcount_calls=refcount_calls,
                 forcing_max_sites=forcing_max_sites,
+                depth_sweep=depth_sweep,
+                run_pass_oracle=run_pass_oracle,
                 deterministic_mod_name=deterministic_mod_name,
             )
         finally:

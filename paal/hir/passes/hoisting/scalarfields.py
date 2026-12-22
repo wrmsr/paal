@@ -26,6 +26,8 @@ from ...ir.values import Phi
 from ...ir.values import Value
 from ...matching import CompiledMatcher
 from ..guards import is_non_clobbering
+from ..guards import is_shared_heap_for_iter
+from ..guards import is_shared_heap_op
 from .common import dominates
 from .common import entry_state
 from .common import find_fused_unbox
@@ -435,7 +437,12 @@ def _thread_cached_scalar_field(
     graph.replace(repl)
 
 
-def cache_loop_scalar_fields(graph: Graph, *, fact_matcher: CompiledMatcher | None = None) -> bool:
+def cache_loop_scalar_fields(
+        graph: Graph,
+        *,
+        strict_heap: bool = True,
+        fact_matcher: CompiledMatcher | None = None,
+) -> bool:
     """
     Write-through loop-carried unboxed field register caching (B2):
     For a single-header, single-preheader, non-clobbering DAG-bodied loop (no nested inner loops), when a
@@ -501,7 +508,6 @@ def cache_loop_scalar_fields(graph: Graph, *, fact_matcher: CompiledMatcher | No
 
         loads_by_key: dict[tuple[Value, int], list[tuple[Block, LoadField, Op, Op, list[Op]]]] = {}
         stores_by_off: dict[int, list[tuple[Block, StoreField]]] = {}
-        dom_unbox_by_field: dict[tuple[Block, Value, int, type], Value] = {}
         for b in body_rpo:
             for j, op in enumerate(b.ops):
                 if isinstance(op, StoreField):
@@ -519,18 +525,42 @@ def cache_loop_scalar_fields(graph: Graph, *, fact_matcher: CompiledMatcher | No
                             loads_by_key.setdefault((strip_dup(obj), op.offset), []).append(
                                 (b, op, fused[0], fused[1], fused[2]),
                             )
-                    for k in range(j + 1, len(b.ops)):
-                        uop = b.ops[k]
-                        if (
-                                isinstance(uop, (UnboxInt, UnboxFloat)) and
-                                not getattr(uop, 'maybe_null', False) and
-                                uop.args[0] is op
-                        ):
-                            dom_unbox_by_field[(b, strip_dup(op.args[0]), op.offset, type(uop))] = uop
-                            break
+
+        def _find_dom_unbox_for_val(sb: Block, sf: StoreField, val: Value, ucls: type[Op]) -> Value | None:
+            # Reuse an existing dominating unbox ONLY when it unboxes this exact `val` SSA op (immune to
+            # intervening stores to other fields/same field), precedes `sf` in `sb`, and is still live!
+            cur_d: Block | None = sb
+            while cur_d is not None and cur_d in body:
+                for uop in cur_d.ops:
+                    if cur_d is sb and uop is sf:
+                        break
+                    if (
+                            type(uop) is ucls and
+                            not getattr(uop, 'maybe_null', False) and
+                            uop.args[0] is val
+                    ):
+                        return uop
+                cur_d = idom.get(cur_d)
+            return None
 
         split_orig: dict[Block, Block] = {}
+        has_mut_for_iter = (
+            strict_heap and
+            any(isinstance(b.term, ForIter) and is_shared_heap_for_iter(b.term) for b in body_rpo)
+        )
         for (base_obj, off), load_list in loads_by_key.items():
+            if has_mut_for_iter:
+                continue
+            if strict_heap and any(
+                    not isinstance(op, BackEdge) and
+                    is_shared_heap_op(op) and not (
+                        isinstance(op, (LoadField, StoreField)) and
+                        op.offset == off and
+                        strip_dup(op.args[0]) is base_obj
+                    )
+                    for b in body_rpo for op in b.ops
+            ):
+                continue
             st_list = stores_by_off.get(off)
             if not st_list or any(strip_dup(sf.args[0]) is not base_obj for _, sf in st_list):
                 continue
@@ -549,15 +579,7 @@ def cache_loop_scalar_fields(graph: Graph, *, fact_matcher: CompiledMatcher | No
                     continue
 
                 if isinstance(val, LoadField) and val.landing is None and not val.cold_attr and not val.keys_version:
-                    reused: Value | None = None
-                    cur_d: Block | None = sb
-                    while cur_d is not None and cur_d in body:
-                        cand_u = dom_unbox_by_field.get((cur_d, strip_dup(val.args[0]), val.offset, unbox_cls))
-                        if cand_u is not None:
-                            reused = cand_u
-                            break
-                        cur_d = idom.get(cur_d)
-
+                    reused = _find_dom_unbox_for_val(sb, sf, val, unbox_cls)
                     if reused is not None:
                         st_sources[sf] = ('direct', reused)
                         continue

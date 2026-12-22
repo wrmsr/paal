@@ -149,6 +149,7 @@ def test_garden_forward_loads_after_store_and_nonescaping() -> None:
         [lambda: (_MutBox(5, 5), 0)],
         forbid_ops=('LoadField',),
         require_frameless=True,
+        memory_model='relaxed',
     )
 
 
@@ -285,6 +286,7 @@ def test_garden_combo_soa_array_cache_and_dunder_len() -> None:
         [lambda: (dc.Soa(_SoaRec), _cold_cb1, 0)],
         require_ops=('ArrayCacheLoad', 'ArrayCacheSuspend', 'ArrayIntItem'),
         forbid_ops=('AllocInstance', 'CallRecord'),
+        memory_model='relaxed',
     )
 
 

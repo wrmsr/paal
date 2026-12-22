@@ -25,22 +25,22 @@ def first_tier_passes() -> ta.Sequence[Pass]:
     )
 
 
-def default_passes() -> ta.Sequence[Pass]:
+def default_passes(*, strict_heap: bool = True) -> ta.Sequence[Pass]:
     """The passes a compile runs, in order."""
 
     return (
         FoldConstants(),
         SimplifyCfg(),
         OptimizeRefcounts(),
-        EliminateGuards(),
-        ForwardLoads(),
+        EliminateGuards(strict_heap=strict_heap),
+        ForwardLoads(strict_heap=strict_heap),
         EscapeAnalysis(),
         FoldConstants(),
         SimplifyCfg(),
-        ForwardLoads(),
+        ForwardLoads(strict_heap=strict_heap),
         OptimizeRefcounts(borrow_tuples=True),
-        EliminateGuards(),
-        HoistInvariants(),
+        EliminateGuards(strict_heap=strict_heap),
+        HoistInvariants(strict_heap=strict_heap),
         AnalyzeIntRanges(),
         FoldConstants(),
         SimplifyCfg(),

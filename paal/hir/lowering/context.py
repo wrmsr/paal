@@ -1902,6 +1902,8 @@ class LowerContext:
                     outermost.window,
                     outermost.quiet,
                     id(outermost.func),
+                    0 if outermost.quiet else id(callee.func),
+                    0 if outermost.quiet else callee.instr.offset,
                     state.instr.offset,
                     tuple((e.value.number, e.owned, e.local, e.dup) for e in state.stack),
                     tuple((idx, v.number) for idx, v in state.pending),

@@ -232,7 +232,7 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
         }
         _Py_atomic_store_int_release(&state->installed, 1);
         state->next_active = active_states;
-        active_states = state;
+        _Py_atomic_store_ptr_release(&active_states, state);
     }
     Py_XDECREF(old_sync_cb);
     free_self_prefixes(old_self_prefixes);
@@ -264,6 +264,95 @@ RT_METHOD(
 );
 
 
+static void
+uninstall_state_cleanup(RtState *state, PyInterpreterState *interp, bool is_teardown)
+{
+    bool was_installed = (_Py_atomic_load_int_acquire(&state->installed) != 0);
+    int was_hookless = _Py_atomic_load_int_relaxed(&state->hookless);
+
+    if (was_installed) {
+        if (_Py_atomic_load_ptr_acquire(&hot_state) == state) {
+            _Py_atomic_store_uint64_release(&live_generation, 0);
+            _Py_atomic_store_uintptr_release(&clean_ivers, UINTPTR_MAX);
+            _Py_atomic_store_uintptr_release(&monitored_ivers, UINTPTR_MAX);
+            _Py_atomic_store_ptr_release(&hot_state, nullptr);
+        }
+
+        if (!was_hookless) {
+            if (interp != nullptr && (!is_teardown || _PyInterpreterState_GetEvalFrameFunc(interp) == eval_frame)) {
+                _PyInterpreterState_SetEvalFrameFunc(
+                    interp,
+                    state->previous_eval_frame != nullptr ? state->previous_eval_frame : _PyEval_EvalFrameDefault
+                );
+            }
+        }
+        else {
+            // (the functions given the entry keep it: with no session installed it runs them in the interpreter)
+            _Py_atomic_store_uint64_relaxed(&own_monitors, 0);
+            _Py_atomic_store_int_relaxed(&state->hookless, 0);
+        }
+    }
+
+    if (was_hookless || is_teardown) {
+        PyObject *old_swap_pending = nullptr;
+        void *old_self_swap_pending = nullptr;
+        {
+            PyMutexGuard guard(&state->swap_mutex);
+            old_swap_pending = state->swap_pending;
+            state->swap_pending = nullptr;
+            old_self_swap_pending = state->self_swap_pending;
+            state->self_swap_pending = nullptr;
+        }
+        Py_XDECREF(old_swap_pending);
+        free_self_swap_pending(old_self_swap_pending);
+        Py_CLEAR(state->monitoring_disable);
+    }
+
+    CodeQueue detached[4];
+    void *old_self_prefixes = nullptr;
+    PyObject *old_sync_cb = nullptr;
+    {
+        RuntimeLockGuard guard;
+        if (was_installed) {
+            _Py_atomic_store_int_release(&state->installed, 0);
+            _Py_atomic_store_ptr_relaxed(&state->interp, nullptr);
+            fast_list_clear_all();
+            RtState **link = &active_states;
+            while (*link != nullptr) {
+                if (*link == state) {
+                    RtState *next = (*link)->next_active;
+                    if (link == &active_states) {
+                        _Py_atomic_store_ptr_release(&active_states, next);
+                    }
+                    else {
+                        *link = next;
+                    }
+                    break;
+                }
+                link = &(*link)->next_active;
+            }
+            state->next_active = nullptr;
+        }
+        old_self_prefixes = swap_self_prefixes_locked(state, nullptr);
+        old_sync_cb = state->sync_callback;
+        state->sync_callback = nullptr;
+        _Py_atomic_store_int_release(&state->sync_pending, 0);
+        _Py_atomic_store_int_release(&sync_mode, 0);
+        detach_compile_queues(state, detached);
+        // States (including any left QUEUED with the now-released queue) are no longer enumerable - they live on their
+        // code objects' co_extra. A future re-install bumps the generation, so each resets to COUNTING on next access.
+    }
+    Py_XDECREF(old_sync_cb);
+    free_self_prefixes(old_self_prefixes);
+    release_detached_queues(detached);
+    if (was_installed) {
+        budget_configure(0, 0, 0, 0);
+        noted_types_settle();  // (docs/63: no compile thread is left to; the registry must not keep a type)
+        state->previous_eval_frame = nullptr;
+    }
+}
+
+
 static PyObject *
 py_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
 {
@@ -285,70 +374,7 @@ py_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
         return nullptr;
     }
 
-    if (_Py_atomic_load_ptr_acquire(&hot_state) == state) {
-        _Py_atomic_store_uint64_release(&live_generation, 0);
-        _Py_atomic_store_uintptr_release(&clean_ivers, UINTPTR_MAX);
-        _Py_atomic_store_uintptr_release(&monitored_ivers, UINTPTR_MAX);
-        _Py_atomic_store_ptr_release(&hot_state, nullptr);
-    }
-
-    if (!was_hookless) {
-        _PyInterpreterState_SetEvalFrameFunc(
-            interp,
-            state->previous_eval_frame != nullptr ? state->previous_eval_frame : _PyEval_EvalFrameDefault
-        );
-    }
-    else {
-        // (the functions given the entry keep it: with no session installed it runs them in the interpreter)
-        _Py_atomic_store_uint64_relaxed(&own_monitors, 0);
-        PyObject *old_swap_pending = nullptr;
-        void *old_self_swap_pending = nullptr;
-        {
-            PyMutexGuard guard(&state->swap_mutex);
-            old_swap_pending = state->swap_pending;
-            state->swap_pending = nullptr;
-            old_self_swap_pending = state->self_swap_pending;
-            state->self_swap_pending = nullptr;
-        }
-        Py_XDECREF(old_swap_pending);
-        free_self_swap_pending(old_self_swap_pending);
-        Py_CLEAR(state->monitoring_disable);
-        _Py_atomic_store_int_relaxed(&state->hookless, 0);
-    }
-
-    CodeQueue detached[4];
-    void *old_self_prefixes = nullptr;
-    PyObject *old_sync_cb = nullptr;
-    {
-        RuntimeLockGuard guard;
-        _Py_atomic_store_int_release(&state->installed, 0);
-        _Py_atomic_store_ptr_relaxed(&state->interp, nullptr);
-        old_self_prefixes = swap_self_prefixes_locked(state, nullptr);
-        old_sync_cb = state->sync_callback;
-        state->sync_callback = nullptr;
-        _Py_atomic_store_int_release(&state->sync_pending, 0);
-        _Py_atomic_store_int_release(&sync_mode, 0);
-        fast_list_clear_all();
-        RtState **link = &active_states;
-        while (*link != nullptr) {
-            if (*link == state) {
-                *link = (*link)->next_active;
-                break;
-            }
-            link = &(*link)->next_active;
-        }
-        state->next_active = nullptr;
-        detach_compile_queues(state, detached);
-        // States (including any left QUEUED with the now-released queue) are no longer enumerable - they live on their
-        // code objects' co_extra. A future re-install bumps the generation, so each resets to COUNTING on next access.
-    }
-    Py_XDECREF(old_sync_cb);
-    free_self_prefixes(old_self_prefixes);
-    release_detached_queues(detached);
-    budget_configure(0, 0, 0, 0);
-    noted_types_settle();  // (docs/63: no compile thread is left to; the registry must not keep a type)
-
-    state->previous_eval_frame = nullptr;
+    uninstall_state_cleanup(state, interp, false);
 
     Py_RETURN_NONE;
 }
@@ -2035,37 +2061,12 @@ rt_clear(PyObject *module)
         return 0;
     }
 
-    CodeQueue detached[4];
-    void *old_self_prefixes = nullptr;
-    PyObject *old_sync_cb = nullptr;
-    {
-        RuntimeLockGuard guard;
-        old_self_prefixes = swap_self_prefixes_locked(state, nullptr);
-        old_sync_cb = state->sync_callback;
-        state->sync_callback = nullptr;
-        _Py_atomic_store_int_release(&state->sync_pending, 0);
-        _Py_atomic_store_int_release(&sync_mode, 0);
-        detach_compile_queues(state, detached);
-        // Per-code states are reaped by the co_extra freefunc when their code objects are collected, not here.
-    }
-    Py_XDECREF(old_sync_cb);
-    free_self_prefixes(old_self_prefixes);
-    release_detached_queues(detached);
+    PyInterpreterState *interp = static_cast<PyInterpreterState *>(_Py_atomic_load_ptr_relaxed(&state->interp));
+    uninstall_state_cleanup(state, interp, true);
+
     Py_CLEAR(state->code_memory_type);
     Py_CLEAR(state->raw_words_type);
     Py_CLEAR(state->profile_store_type);
-    Py_CLEAR(state->monitoring_disable);
-    PyObject *old_swap_pending = nullptr;
-    void *old_self_swap_pending = nullptr;
-    {
-        PyMutexGuard guard(&state->swap_mutex);
-        old_swap_pending = state->swap_pending;
-        state->swap_pending = nullptr;
-        old_self_swap_pending = state->self_swap_pending;
-        state->self_swap_pending = nullptr;
-    }
-    Py_XDECREF(old_swap_pending);
-    free_self_swap_pending(old_self_swap_pending);
 
     return 0;
 }

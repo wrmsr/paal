@@ -506,6 +506,15 @@ class _CfgSplicer:
                     local_phi.incoming.append(lf.emit_at(Null(), block=arrival.block))
                 elif index in arrival.ctx.owned_locals:
                     local_phi.incoming.append(ta.cast(Value, cur))
+                elif isinstance(cur, VirtualEmptyDict):
+                    d_v, _ = lf.materialize_virtual_empty_dict(
+                        cur,
+                        block=arrival.block,
+                        state=arrival.state,
+                        inline=arrival.ctx,
+                        take_local=index,
+                    )
+                    local_phi.incoming.append(d_v)
                 else:
                     owned_l = lf.owned(
                         Entry(ta.cast(Value, cur), owned=False),

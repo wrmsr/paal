@@ -397,6 +397,8 @@ def _acache_plan_loop(
         index: dict[Block, int],
         idom: dict[Block, Block | None],
         idx_info: ArrayCacheIndex,
+        *,
+        strict_heap: bool = True,
 ) -> _AcachePlan | None:
     written_locals_in_body = {
         op.index
@@ -446,7 +448,16 @@ def _acache_plan_loop(
             return own.cls
         return None
 
-    field_cands, handled_arr_ops = _acache_scan_field_cands(sorted_body, idx_info, _owner_invariant, _resolve_owner_cls)
+    if strict_heap:
+        field_cands: dict[_AcacheKey, list[_AcacheFieldCand]] = {}
+        handled_arr_ops: set[Op] = set()
+    else:
+        field_cands, handled_arr_ops = _acache_scan_field_cands(
+            sorted_body,
+            idx_info,
+            _owner_invariant,
+            _resolve_owner_cls,
+        )
 
     direct_cands: dict[_AcacheKey, list[Op]] = {}
     for b in sorted_body:
@@ -932,7 +943,7 @@ def _acache_commit_loop(
     return True
 
 
-def hoist_clobber_array_caches(graph: Graph) -> bool:
+def hoist_clobber_array_caches(graph: Graph, *, strict_heap: bool = True) -> bool:
     """
     Hoist unhoisted `ArrayIntItem`/`StoreArrayInt`/`ArrayDoubleItem`/`StoreArrayDouble` ops inside loops that contain
     clobbering ops (Python calls, generics, leaves, loud releases) into reloadable stack-resident `ArrayCache` slots:
@@ -996,7 +1007,7 @@ def hoist_clobber_array_caches(graph: Graph) -> bool:
             continue
 
         sorted_body = sorted(body, key=lambda blk: index[blk])
-        plan = _acache_plan_loop(sorted_body, body, pre, index, idom, idx_info)
+        plan = _acache_plan_loop(sorted_body, body, pre, index, idom, idx_info, strict_heap=strict_heap)
         if plan is None:
             continue
         if _acache_commit_loop(

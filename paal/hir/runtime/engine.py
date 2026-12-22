@@ -394,6 +394,7 @@ class HirEngine:
 
         # Direct entries and generator resume stubs (docs/80, lowering.entries): on by default for hir.
         self.direct_entries = True
+        self.memory_model: ta.Literal['strict', 'relaxed'] = 'strict'
         self.compiled = 0  # compiles made from a profile (observability: tests, benches)
         self.by_tier: dict[str, int] = {}  # tier's name -> compiles
 
@@ -650,6 +651,7 @@ class HirEngine:
                             code,
                             cur_made,
                             direct_entries=self.direct_entries and tier.speculates,
+                            strict_heap=(self.memory_model == 'strict'),
                             check_stop=lambda: runtime.is_stopping,
                             report_out=rep_out,
                             helpers=helpers,

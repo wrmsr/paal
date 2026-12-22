@@ -951,6 +951,62 @@ class LiftContext(Lifting):
             if is_pending(v):
                 self.materialize_local(index)
 
+    def materialize_virtual_empty_dict(
+            self,
+            v: VirtualEmptyDict,
+            *,
+            block: Block | None = None,
+            state: State | None = None,
+            inline: Inline | None = None,
+            take_local: int | None = None,
+            skip_entry: Entry | None = None,
+    ) -> tuple[Value, bool]:
+        """
+        Materialize a mutable `VirtualEmptyDict` into a single real `BuildEmptyDict` while preserving object
+        identity across all aliased locals and stack entries in `state`.
+
+        When `take_local` is provided (CFG join moving slot `take_local` into an owned `Phi`), ownership of that
+        slot's reference transfers directly to the caller instead of `inline.owned_locals`.
+        """
+
+        st = state if state is not None else self._st.state
+        ctx = inline if inline is not None else (
+            self._st.inline if (state is None or state is self._st.state) else None
+        )
+        d = self.emit_at(BuildEmptyDict(), block=block)
+        slots = [i for i, lv in enumerate(st.locals) if lv is v] if ctx is not None else []
+
+        if take_local is not None and ctx is not None:
+            st.locals[take_local] = d
+            for sk in slots:
+                if sk == take_local:
+                    continue
+                dk = self.emit_at(Dup(args=[d], type=dict), block=block)
+                st.locals[sk] = dk
+                ctx.owned_locals.add(sk)
+            for e in st.stack:
+                if e.value is v:
+                    e.value, e.owned = d, False
+            return d, True
+
+        if slots and ctx is not None:
+            st.locals[slots[0]] = d
+            ctx.owned_locals.add(slots[0])
+            for sk in slots[1:]:
+                dk = self.emit_at(Dup(args=[d], type=dict), block=block)
+                st.locals[sk] = dk
+                ctx.owned_locals.add(sk)
+            for e in st.stack:
+                if e.value is v:
+                    e.value, e.owned = d, False
+            return d, False
+
+        for e in st.stack:
+            if e is not skip_entry and e.value is v:
+                dk = self.emit_at(Dup(args=[d], type=dict), block=block)
+                e.value, e.owned = dk, True
+        return d, True
+
     def boxed(self, entry: Entry, *, block: Block | None = None, state: State | None = None) -> Entry:
         """`entry` as an object: a machine number boxed (an owned reference), a flag as True or False."""
 
@@ -960,7 +1016,8 @@ class LiftContext(Lifting):
             return Entry(self.materialize_local(entry.local, block=block, state=st), owned=False)
 
         if isinstance(v, VirtualEmptyDict):
-            return Entry(self.emit_at(BuildEmptyDict(), block=block), owned=True)
+            d, own = self.materialize_virtual_empty_dict(v, block=block, state=st, skip_entry=entry)
+            return Entry(d, owned=own)
 
         if isinstance(v, VirtualDict):
             if not v.args:

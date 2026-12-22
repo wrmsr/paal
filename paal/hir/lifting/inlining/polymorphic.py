@@ -11,6 +11,7 @@ from ...ir.graphs import Jump
 from ...ir.ops import Const
 from ...ir.ops import IsSame
 from ...ir.ops import Null
+from ...ir.ops import VirtualEmptyDict
 from ...ir.reps import Rep
 from ...ir.values import Phi
 from ...ir.values import Value
@@ -352,6 +353,9 @@ def _meet_inline_locals(
                 incoming.append(lf.emit_at(Null(), block=blk))
             elif index in c.owned_locals:
                 incoming.append(ta.cast(Value, cur))
+            elif isinstance(cur, VirtualEmptyDict):
+                d_v, _ = lf.materialize_virtual_empty_dict(cur, block=blk, state=s, inline=c, take_local=index)
+                incoming.append(d_v)
             else:
                 incoming.append(lf.owned(Entry(ta.cast(Value, cur), owned=False), block=blk, state=s))
 

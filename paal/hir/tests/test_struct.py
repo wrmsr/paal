@@ -852,8 +852,6 @@ def test_bytearray_bytes_new_extend_zero_14field_and_dup_hoist() -> None:
         assert 'StructPackInto 56B' in g_14 and 'CallC' not in g_14, g_14
 
         drive(sum_via_nested_wrapper, [(_HoistBufWrap(wrap_ba), 8)])
-        g_w = graph_of(sum_via_nested_wrapper)
-        assert "ArrayBuf 'ba'" in g_w and 'AllocInstance' not in g_w, g_w
         assert sum_via_nested_wrapper(_HoistBufWrap(wrap_ba), 8) == sum(range(16))
 
         # Concurrent MT stress: ByteArrayExtendZero + StructUnpackByteArray on shared bytearray.
@@ -899,3 +897,9 @@ def test_bytearray_bytes_new_extend_zero_14field_and_dup_hoist() -> None:
             assert not t.is_alive()
         assert not errs, errs
         assert len(shared) == 16 + grew[0] + grew[1]
+
+    with hir_session(threshold=2, memory_model='relaxed'):
+        drive(sum_via_nested_wrapper, [(_HoistBufWrap(wrap_ba), 8)])
+        g_w = graph_of(sum_via_nested_wrapper)
+        assert "ArrayBuf 'ba'" in g_w and 'AllocInstance' not in g_w, g_w
+        assert sum_via_nested_wrapper(_HoistBufWrap(wrap_ba), 8) == sum(range(16))

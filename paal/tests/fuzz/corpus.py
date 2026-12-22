@@ -441,7 +441,7 @@ def main() -> int:
         return 0
 
     ceval_tap = EngineTap(CEVAL_MODE)
-    ref = execute_case(case, ceval_tap)
+    ref = execute_case(case, ceval_tap, depth_sweep=mode.depth_sweep)
     if not ref.ok or ref.phases is None:
         print('CEVAL ERROR:', ref.failure_kind, ref.failure_detail)
         return 2

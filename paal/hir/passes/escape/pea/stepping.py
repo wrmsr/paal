@@ -197,6 +197,13 @@ class _Stepper:
             self._a.unwrapped_boxes.setdefault(vid, []).append((blk, slot.boxed_from))
             return slot
         if slot.vid is not None:
+            if slot.vid != vid:
+                # Couple outer `vid` to nested `slot.vid`: if `slot.vid` aborts during finalize while `vid` stays
+                # active, a non-stolen capture would lack a `Dup` (letting a later `Release(raw_val)` free `raw_val`
+                # before `nested_alias` reads or `VirtualTuple` snapshots!), and a stolen finalizable capture could
+                # reorder `__del__`. Cascading triggers Round 2 with `slot.vid` skipped so the exact non-virtual
+                # capture path runs (or fails closed if `max_rounds` is hit).
+                self._a.coupled_vids.append((vid, (slot.vid,)))
             if stolen:
                 in_ost = st.objects.get(slot.vid)
                 if in_ost is not None and in_ost.kind in ('virtual', 'half_virtual'):
