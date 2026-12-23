@@ -576,7 +576,7 @@ class EliminateGuards(Pass):
 
                     if isinstance(op, AllocInstance) and op.version:
                         _record_alloc_facts(op, facts, known_types, fresh_unshadowed)
-                    elif isinstance(op, CallRecord) and op.pure and op.ctor.version:
+                    elif isinstance(op, CallRecord) and op.pure and not op.unchecked and op.ctor.version:
                         _record_call_record_facts(op, facts, known_types, fresh_unshadowed)
 
                     kept.append(op)

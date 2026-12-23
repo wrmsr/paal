@@ -4191,7 +4191,7 @@ def _process_dataclass__a7796b7a510fc85ccfe7029a0fa950ad280218e9():
 
 
 @_register(
-    installer_sha1='ee9b71a43e22ae2b9bd41df2743d96b5bca45fb8',
+    installer_sha1='b47fac58024bd6cc841a8b261fa630b6065420b5',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -4212,15 +4212,16 @@ def _process_dataclass__a7796b7a510fc85ccfe7029a0fa950ad280218e9():
             ", False), (('python_call', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('ctor', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('cell', Tru"
             "e, True, None, True, True, None, False, None), 'instance', 'missing', False), (('pure', True, True, None, "
-            "True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, Fa"
-            "lse), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "True, True, None, False, None), 'instance', 'value', False), (('unchecked', True, True, None, True, True, "
+            "None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), ("
+            "), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallRecord'),
     ),
 )
-def _process_dataclass__ee9b71a43e22ae2b9bd41df2743d96b5bca45fb8():
+def _process_dataclass__b47fac58024bd6cc841a8b261fa630b6065420b5():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4235,6 +4236,7 @@ def _process_dataclass__ee9b71a43e22ae2b9bd41df2743d96b5bca45fb8():
         __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__unchecked__ = __dc_gen__spec__.fields[20].default
         __dc_gen__init__default__vectorcall__ = __dc_gen__spec__.fields[15].default
         __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
@@ -4258,6 +4260,7 @@ def _process_dataclass__ee9b71a43e22ae2b9bd41df2743d96b5bca45fb8():
             ctor,
             cell,
             pure=__dc_gen__init__default__pure__,
+            unchecked=__dc_gen__init__default__unchecked__,
         ):
             self.rep = rep
             self.type = type
@@ -4272,6 +4275,7 @@ def _process_dataclass__ee9b71a43e22ae2b9bd41df2743d96b5bca45fb8():
             self.ctor = ctor
             self.cell = cell
             self.pure = pure
+            self.unchecked = unchecked
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -4293,6 +4297,7 @@ def _process_dataclass__ee9b71a43e22ae2b9bd41df2743d96b5bca45fb8():
                 'ctor',
                 'cell',
                 'pure',
+                'unchecked',
             ),
             return_type=None,
         )
@@ -4317,6 +4322,7 @@ def _process_dataclass__ee9b71a43e22ae2b9bd41df2743d96b5bca45fb8():
                 parts.append(f"ctor={s}")
             parts.append(f"cell={self.cell!r}")
             parts.append(f"pure={self.pure!r}")
+            parts.append(f"unchecked={self.unchecked!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"

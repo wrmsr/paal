@@ -217,7 +217,7 @@ def make_desc(blk: Block, op: Op) -> ObjectDesc | None:
             instr=op.instr,
         )
 
-    if isinstance(op, CallRecord) and op.pure:
+    if isinstance(op, CallRecord) and op.pure and not op.unchecked:
         ctor = op.ctor
 
         if (

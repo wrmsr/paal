@@ -2781,6 +2781,9 @@ class CallRecord(Call):
     ctor: RecordCtor = dc.field() | dc.field_options(repr_fn='short')
     cell: int
     pure: bool = False
+    # Deferred PEA materialization after `emit_record_guards` already verified class/init/cell at the original site:
+    # allocates via `ll_alloc_dataclass_unchecked` with OOM-only error handling (never leaves through `state`).
+    unchecked: bool = False
 
     MEETS = True
     SCRATCH = 8
@@ -2788,7 +2791,8 @@ class CallRecord(Call):
     def attrs(self) -> str:
         return (
             f'{"record" if self.ctor.kind == "tuple" else self.ctor.kind} {super().attrs()}' +
-            (' pure' if self.pure else '')
+            (' pure' if self.pure else '') +
+            (' unchecked' if self.unchecked else '')
         )
 
 

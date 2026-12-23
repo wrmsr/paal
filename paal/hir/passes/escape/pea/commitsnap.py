@@ -298,7 +298,8 @@ def _emit_mat_record(
             ))))
         return ai
 
-    # Dict-backed dataclass: emit `CallRecord`
+    # Dict-backed dataclass: emit unchecked `CallRecord` (`emit_record_guards` already ran all semantic guards at
+    # the original allocation site, and `mat_state` from `safe_mat_state` is OOM-only and must never deopt-leave).
     fargs: list[Value] = []
     temp_boxes: list[Op] = []
     for k in range(desc.nfields):
@@ -319,6 +320,7 @@ def _emit_mat_record(
         cell=orig_cr.cell,
         instr=orig_cr.instr,
         pure=True,
+        unchecked=True,
         state=mat_state,
         type=desc.cls,
     )))

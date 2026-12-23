@@ -487,22 +487,42 @@ def _call_record_pure(e: Emitter, op: CallRecord) -> MirValue:
     ctor = op.ctor
     state = check.not_none(op.state)
     callee = e.obj(op.args[0])
-    miss = e.leave(state)
-    current, handled, made = e.cont(), e.cont(), e.cont()
+    made = e.cont()
     err = e.cont(cold=True)
 
-    version = b.load_u32(b.add(callee, _TYPE['version_offset']), atomic='relaxed')
-    b.jnz(b.cmp('ceqw', version, ctor.version, ty=Ty.W), current, miss)
-    b.block(current)
-    _emit_record_meta_guard(e, callee, ctor, miss)
+    if op.unchecked:
+        for k, arg in enumerate(op.args[2:]):
+            b.store(e.val(arg), b.add(e.scratch, 8 * k), ty=Ty.L)
 
-    for k, arg in enumerate(op.args[2:]):
-        b.store(e.val(arg), b.add(e.scratch, 8 * k), ty=Ty.L)
+        res: MirValue = check.not_none(b.call(
+            e.helper('ll_alloc_dataclass_unchecked'),
+            [
+                (Ty.L, e.tstate),
+                (Ty.L, callee),
+                (Ty.L, e.scratch),
+                (Ty.L, MirConst(ctor.nfields)),
+                (Ty.L, MirConst(ctor.stores_addr)),
+            ],
+            ty=Ty.L,
+        ))
+        b.jnz_nonnull(res, made, err)
+    else:
+        miss = e.leave(state)
+        current, handled = e.cont(), e.cont()
 
-    res = _emit_record_ctor_call(e, op, callee, e.scratch)
-    b.jnz(b.cmp('ceql', res, 1, ty=Ty.W), miss, handled)
-    b.block(handled)
-    b.jnz_nonnull(res, made, err)
+        version = b.load_u32(b.add(callee, _TYPE['version_offset']), atomic='relaxed')
+        b.jnz(b.cmp('ceqw', version, ctor.version, ty=Ty.W), current, miss)
+        b.block(current)
+        _emit_record_meta_guard(e, callee, ctor, miss)
+
+        for k, arg in enumerate(op.args[2:]):
+            b.store(e.val(arg), b.add(e.scratch, 8 * k), ty=Ty.L)
+
+        res = _emit_record_ctor_call(e, op, callee, e.scratch)
+        b.jnz(b.cmp('ceql', res, 1, ty=Ty.W), miss, handled)
+        b.block(handled)
+        b.jnz_nonnull(res, made, err)
+
     b.block(err, cold=True)
 
     if e.frameless is not None:

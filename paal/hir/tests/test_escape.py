@@ -4515,3 +4515,92 @@ def test_s2_pea_loop_rebound_inline_record_and_generic_exact_box() -> None:
         [(0, _S2_G_BASE + 1), (1, _S2_G_BASE + 5)],
         [(0, _S2_G_BASE + 3), (1, _S2_G_BASE + 0)],
     )
+
+
+def test_pea_deferred_call_record_unchecked_under_monitoring_contention() -> None:
+    """
+    Deferred PEA materialization of a dict-backed `CallRecord` (`_emit_mat_record`) must emit `unchecked=True`
+    (`ll_alloc_dataclass_unchecked`, OOM-only) rather than a guarded `CallRecord` wired to `safe_mat_state()`'s empty
+    OOM-only `FrameState`. Otherwise `ll_code_local_monitors_active`'s non-blocking `mutex_trylock` contention on
+    `__init__.__code__` (once `_co_monitoring` is allocated) deopts through an empty operand stack and segfaults
+    `_PyEval_EvalFrameDefault`.
+    """
+
+    import sys  # noqa: PLC0415
+    import threading  # noqa: PLC0415
+
+    from ...targets import Target  # noqa: PLC0415
+    from ..runtime.compiling import generate  # noqa: PLC0415
+    from ..runtime.compiling import made_from  # noqa: PLC0415
+
+    src = (
+        'import dataclasses\n'
+        '@dataclasses.dataclass\n'
+        'class Vec:\n'
+        '    x: float\n'
+        '    y: float\n'
+        'def checked_add(a, b):\n'
+        '    assert isinstance(a, Vec)\n'
+        '    if b < 0:\n'
+        '        raise ValueError(b)\n'
+        '    return Vec(a.x + b, a.y + b)\n'
+        'def call_checked(a, b, depth):\n'
+        '    if depth == 0:\n'
+        '        return checked_add(a, b)\n'
+        '    return call_checked(a, b, depth - 1)\n'
+    )
+    ns: dict[str, ta.Any] = {}
+    exec(compile(src, '<pea-call-record-unchecked>', 'exec'), ns)  # noqa: S102
+    vec_cls = ns['Vec']
+    checked_add = ns['checked_add']
+    call_checked = ns['call_checked']
+
+    with hir_session(threshold=2, direct_entries=True):
+        drive(checked_add, [(vec_cls(1.0, 2.0), 3.0)], until=checked_add)
+        drive(call_checked, [(vec_cls(1.0, 2.0), 3.0, 6)], until=call_checked)
+        assert wait_jit_idle()
+
+        g_cc = graph_of(call_checked)
+        assert 'CallRecord dataclass' in g_cc and 'unchecked' in g_cc, g_cc
+
+        # Cross-arch (`amd64` + `arm64`, linux + darwin) lowering check.
+        md = api.get_compiled_metadata(call_checked.__code__)
+        assert md is not None and md.get('frameless_offset') is not None, md
+        made = made_from(md, dicts=(call_checked.__globals__, call_checked.__builtins__))
+        for arch, plat in (('amd64', 'linux'), ('arm64', 'darwin')):
+            gen = generate(call_checked.__code__, made, target=Target(arch, plat), direct_entries=True)
+            assert len(gen.machine) > 0, (arch, plat)
+
+        # Allocate `_co_monitoring` on `Vec.__init__.__code__` and `call_checked.__code__` via sys.monitoring,
+        # then hammer 8 concurrent threads to exercise `ll_code_local_monitors_active` `mutex_trylock` contention.
+        mon = sys.monitoring
+        tool = mon.PROFILER_ID
+        mon.use_tool_id(tool, 'paal-pea-cr-contention')
+        try:
+            mon.register_callback(tool, mon.events.PY_START, lambda code, off: None)
+            mon.set_events(tool, mon.events.PY_START)
+            assert call_checked(vec_cls(1.0, 2.0), 1.0, 6) == vec_cls(2.0, 3.0)
+        finally:
+            mon.set_events(tool, 0)
+            mon.register_callback(tool, mon.events.PY_START, None)
+            mon.free_tool_id(tool)
+
+        errors: list[BaseException] = []
+        barrier = threading.Barrier(8)
+
+        def worker(k: int) -> None:
+            try:
+                barrier.wait(timeout=10.0)
+                for i in range(500):
+                    out = call_checked(vec_cls(float(k), float(i)), 1.0, 6)
+                    if out != vec_cls(float(k) + 1.0, float(i) + 1.0):
+                        errors.append(AssertionError((k, i, out)))
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(k,)) for k in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert not errors, errors[:5]
