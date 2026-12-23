@@ -4392,7 +4392,7 @@ def test_s2_build_tuple_contains_and_inline_values_virtual_record() -> None:
         prof = record(deopt_insertion_order, [(1, 2, 3, 10), (4, 5, 6, 20)])
         no_vm_helpers = SymbolTable({k: v for k, v in _rt.get_helper_addrs().items() if k != 'hir_deopt_vm'})
         g_d = deopt_insertion_order.__globals__
-        b_d = deopt_insertion_order.__builtins__  # type: ignore[attr-defined]
+        b_d = deopt_insertion_order.__builtins__  # type: ignore[attr-defined,unused-ignore]
         sp_fb = plan_sites(deopt_insertion_order.__code__, prof, global_dicts=(id(g_d), id(b_d)))
         g_fb = build_graph(
             deopt_insertion_order.__code__,
