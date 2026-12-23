@@ -14,6 +14,9 @@ all:
 .PHONY: fgc
 fgc: fix gen check
 
+.PHONY: cbb
+cbb: clean-build build
+
 
 ### Bootstrap
 
