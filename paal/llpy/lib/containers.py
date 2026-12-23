@@ -5,7 +5,10 @@ stack-slot cleanup, slicing, weakrefs, float pow, and small leaf helpers.
 Replaces 24 C++ helpers in `paal/_rt/helpers.cc`.
 """
 import array
+import collections
 import ctypes as ct
+import gc
+import itertools
 import re
 import sys
 
@@ -115,11 +118,15 @@ ARRAYITER_TYPE_ADDR: int = id(type(iter(array.array('i'))))
 PY_SSIZE_T_MAX: int = (1 << 63) - 1
 ENUM_TYPE_ADDR: int = LL['enum_type_addr']
 REVERSED_TYPE_ADDR: int = LL['reversed_type_addr']
+LISTREVITER_TYPE_ADDR: int = LL['list_reviter_type_addr']
+CALLITER_TYPE_ADDR: int = LL['calliter_type_addr']
 LIST_TYPE_ADDR: int = OBJ.list_type_addr
 TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
 DICT_TYPE_ADDR: int = OBJ.dict_type_addr
 SET_TYPE_ADDR: int = LL['set_type_addr']
 METHOD_TYPE_ADDR: int = OBJ.method_type_addr
+CFUNCTION_TYPE_ADDR: int = OBJ.builtin_function_type_addr
+WEAKREF_TYPE_ADDR: int = OBJ.weakref_type_addr
 SLICE_TYPE_ADDR: int = ROTE['slice_type_addr']
 GEN_TYPE_ADDR: int = LL['gen_type_addr']
 BASEOBJECT_TYPE_ADDR: int = LL['baseobject_type_addr']
@@ -136,9 +143,13 @@ STRUCT_DEALLOC_POD_ADDR: int = LL['struct_dealloc_pod_addr']
 SUBTYPE_DEALLOC_ADDR: int = LL['subtype_dealloc_addr']
 
 OBJECT_SIZE: int = LL['object_size']
+TUPLE_BASICSIZE: int = LL['tuple_basicsize']
+LIST_BASICSIZE: int = LL['list_basicsize']
 TPFLAGS_HAVE_GC: int = LL['tpflags_have_gc']
 TPFLAGS_HEAPTYPE: int = ROTE['tpflags_heaptype']
 TPFLAGS_MANAGED_DICT: int = ROTE['tpflags_managed_dict']
+TPFLAGS_INLINE_VALUES: int = ROTE['tpflags_inline_values']
+GC_BITS_DEFERRED: int = OBJ.gc_bits_deferred
 MANAGED_DICT_OFF: int = LL['managed_dict_offset']
 DICT_WATCHER_MASK: int = LL['dict_watcher_mask']
 DICT_KEYS_GENERAL: int = LL['dict_keys_general']
@@ -155,6 +166,11 @@ SET_DUMMY_ADDR: int = LL['set_dummy_addr']
 METHOD_FUNC_OFF: int = OBJ.method_func_offset
 METHOD_SELF_OFF: int = OBJ.method_self_offset
 METHOD_WEAKREFLIST_OFF: int = LL['method_weakreflist_offset']
+CFUNCTION_SELF_OFF: int = OBJ.cfunction_self_offset
+CFUNCTION_MODULE_OFF: int = LL['cfunction_module_offset']
+CFUNCTION_WEAKREFLIST_OFF: int = LL['cfunction_weakreflist_offset']
+WEAKREF_CALLBACK_OFF: int = LL['weakref_callback_offset']
+WEAKREF_LOCK_OFF: int = LL['weakref_lock_offset']
 SLICE_START_OFF: int = LL['slice_start_offset']
 SLICE_STOP_OFF: int = LL['slice_stop_offset']
 SLICE_STEP_OFF: int = LL['slice_step_offset']
@@ -284,6 +300,145 @@ def _probe_sre_match_layout() -> tuple[int, int, int, int]:
 
 
 SRE_MATCH_TYPE_ADDR, SRE_MATCH_STRING_OFF, SRE_MATCH_REGS_OFF, SRE_MATCH_PATTERN_OFF = _probe_sre_match_layout()
+
+
+def _probe_calliter_offsets() -> tuple[int, int]:
+    def fn() -> int:
+        return 1
+
+    sent = object()
+    it = iter(fn, sent)
+    sz = it.__sizeof__()
+    fn_off = sent_off = -1
+    for off in range(OBJECT_SIZE, sz, 8):
+        val = ct.c_uint64.from_address(id(it) + off).value
+        if val == id(fn):
+            fn_off = off
+        elif val == id(sent):
+            sent_off = off
+    if fn_off < 0 or sent_off < 0:
+        raise RuntimeError(f'failed to probe calliter offsets: {(fn_off, sent_off)}')
+    return fn_off, sent_off
+
+
+CALLITER_CALLABLE_OFF, CALLITER_SENTINEL_OFF = _probe_calliter_offsets()
+
+
+def _probe_enum_offsets() -> tuple[int, int, int]:
+    it = iter([1, 2])
+    big = 1 << 100
+    en = enumerate(it, big)
+    refs = {id(r): r for r in gc.get_referents(en)}
+    sz = en.__sizeof__()
+    sit_off = res_off = long_off = -1
+    for off in range(OBJECT_SIZE, sz, 8):
+        val = ct.c_uint64.from_address(id(en) + off).value
+        if val == id(it):
+            sit_off = off
+        elif val == id(big):
+            long_off = off
+        elif val in refs and type(refs[val]) is tuple:
+            res_off = off
+    if min(sit_off, res_off, long_off) < 0:
+        raise RuntimeError(f'failed to probe enum offsets: {(sit_off, res_off, long_off)}')
+    return sit_off, res_off, long_off
+
+
+ENUM_SIT_OFF, ENUM_RESULT_OFF, ENUM_LONGINDEX_OFF = _probe_enum_offsets()
+
+
+def _probe_reviter_seq_offsets() -> tuple[int, int]:
+    tup = (10, 20)
+    rt = reversed(tup)
+    lst = [10, 20]
+    rl = reversed(lst)
+    rt_off = rl_off = -1
+    for off in range(OBJECT_SIZE, rt.__sizeof__(), 8):
+        if ct.c_uint64.from_address(id(rt) + off).value == id(tup):
+            rt_off = off
+    for off in range(OBJECT_SIZE, rl.__sizeof__(), 8):
+        if ct.c_uint64.from_address(id(rl) + off).value == id(lst):
+            rl_off = off
+    if rt_off < 0 or rl_off < 0:
+        raise RuntimeError(f'failed to probe reviter offsets: {(rt_off, rl_off)}')
+    return rt_off, rl_off
+
+
+REVERSED_SEQ_OFF, LISTREVITER_SEQ_OFF = _probe_reviter_seq_offsets()
+
+
+def _probe_accumulate_layout() -> tuple[int, int, int, int, int]:
+    def binop(a: object, b: object) -> object:
+        return a
+
+    it = iter([1, 2])
+    init = object()
+    acc = itertools.accumulate(it, binop, initial=init)
+    sz = acc.__sizeof__()
+    it_off = binop_off = init_off = -1
+    for off in range(OBJECT_SIZE, sz, 8):
+        val = ct.c_uint64.from_address(id(acc) + off).value
+        if val == id(it):
+            it_off = off
+        elif val == id(binop):
+            binop_off = off
+        elif val == id(init):
+            init_off = off
+    next(acc)
+    total_off = -1
+    for off in range(OBJECT_SIZE, sz, 8):
+        if off not in (it_off, binop_off, init_off) and ct.c_uint64.from_address(id(acc) + off).value == id(init):
+            total_off = off
+    if min(total_off, it_off, binop_off, init_off) < 0:
+        raise RuntimeError(f'failed to probe accumulate offsets: {(total_off, it_off, binop_off, init_off)}')
+    return id(itertools.accumulate), total_off, it_off, binop_off, init_off
+
+
+(
+    ACCUMULATE_TYPE_ADDR,
+    ACCUMULATE_TOTAL_OFF,
+    ACCUMULATE_IT_OFF,
+    ACCUMULATE_BINOP_OFF,
+    ACCUMULATE_INITIAL_OFF,
+) = _probe_accumulate_layout()
+
+
+def _probe_chain_layout() -> tuple[int, int, int]:
+    it1 = iter([1])
+    it2 = iter([2])
+    ch = itertools.chain(it1, it2)
+    next(ch)
+    refs = {id(r): r for r in gc.get_referents(ch)}
+    sz = ch.__sizeof__()
+    src_off = act_off = -1
+    for off in range(OBJECT_SIZE, sz, 8):
+        val = ct.c_uint64.from_address(id(ch) + off).value
+        if val == id(it1):
+            act_off = off
+        elif val in refs and id(type(refs[val])) == TUPLEITER_TYPE_ADDR:
+            src_off = off
+    if src_off < 0 or act_off < 0:
+        raise RuntimeError(f'failed to probe chain offsets: {(src_off, act_off)}')
+    return id(itertools.chain), src_off, act_off
+
+
+CHAIN_TYPE_ADDR, CHAIN_SOURCE_OFF, CHAIN_ACTIVE_OFF = _probe_chain_layout()
+
+
+def _probe_dequeiter_layout() -> tuple[int, int]:
+    dq = collections.deque([1, 2])
+    di = iter(dq)
+    sz = di.__sizeof__()
+    dq_off = -1
+    for off in range(OBJECT_SIZE, sz, 8):
+        if ct.c_uint64.from_address(id(di) + off).value == id(dq):
+            dq_off = off
+    if dq_off < 0:
+        raise RuntimeError('failed to probe _deque_iterator deque offset')
+    return id(type(di)), dq_off
+
+
+DEQUE_ITER_TYPE_ADDR, DEQUE_ITER_DEQUE_OFF = _probe_dequeiter_layout()
 
 
 def _probe_setiter_offsets() -> tuple[int, int, int, int]:
@@ -1236,18 +1391,16 @@ def _is_leaf_nofin_type(tp: ptr) -> bool_:
     )
 
 
-# cpy: Include/refcount.h:Py_DECREF, Include/internal/pycore_object.h:_Py_IsImmortal
+# cpy: Objects/weakrefobject.c:weakref_dealloc, Include/cpython/weakrefobject.h:PyWeakReference
 @mir_inline
-def _elem_safe_nofin(el: ptr, tid: u64, min_local: u32) -> bool_:
-    if el == NULL:
-        return True
-    eo = PyObj(el)
-    eloc: u32 = eo.ob_ref_local
-    if eloc == u32(IMMORTAL_LOCAL):
-        return True
-    if eo.ob_tid == tid and eloc > min_local:
-        return True
-    return _is_leaf_nofin_type(eo.ob_type)
+def _is_weakref_nocb(obj: ptr) -> bool_:
+    lk: ptr = load_ptr(obj, WEAKREF_LOCK_OFF)
+    if unlikely(lk == NULL):
+        return False
+    cpy.PyMutex_Lock(lk)
+    cb: ptr = load_ptr(obj, WEAKREF_CALLBACK_OFF)
+    cpy.PyMutex_Unlock(lk)
+    return cb == NULL
 
 
 # cpy: Include/internal/pycore_object.h:_Py_DECREF_TYPE
@@ -1276,18 +1429,106 @@ def _is_unique_obj(obj: ptr, tid: u64) -> bool_:
     )
 
 
+# cpy: Include/refcount.h:Py_DECREF, Include/internal/pycore_object.h:_Py_IsImmortal
+# cpy: Include/internal/pycore_object_deferred.h:_PyObject_HasDeferredRefcount
+@mir_inline
+def _elem_fast_safe(el: ptr, tid: u64, min_local: u32) -> bool_:
+    if el == NULL:
+        return True
+    eo = PyObj(el)
+    eloc: u32 = eo.ob_ref_local
+    if eloc == u32(IMMORTAL_LOCAL):
+        return True
+    if eo.ob_tid == tid and eloc > min_local:
+        return True
+    if (eo.ob_gc_bits & u8(GC_BITS_DEFERRED)) != u8(0):
+        return True
+    etp: ptr = eo.ob_type
+    if _is_leaf_nofin_type(etp):
+        return True
+    return etp == WEAKREF_TYPE_ADDR and _is_weakref_nocb(el)
+
+
+# cpy: Include/refcount.h:Py_DECREF
+@mir_inline
+def _nl_init(nl: ptr) -> None:
+    store_i64(nl, 0, 0)
+    store_u64(nl, 8, u64(0xFFFFFFFF))
+
+
+# cpy: Include/refcount.h:Py_DECREF, Include/internal/pycore_object.h:_Py_IsImmortal
+# cpy: Include/internal/pycore_object_deferred.h:_PyObject_HasDeferredRefcount
+@mir_inline
+def _nl_push(nl: ptr, el: ptr, tid: u64, fast_min: u32) -> bool_:
+    if el == NULL:
+        return True
+    eo = PyObj(el)
+    eloc: u32 = eo.ob_ref_local
+    if eloc == u32(IMMORTAL_LOCAL):
+        return True
+    if eo.ob_tid == tid and eloc > fast_min:
+        return True
+    etp: ptr = eo.ob_type
+    if _is_leaf_nofin_type(etp):
+        return True
+    if (eo.ob_gc_bits & u8(GC_BITS_DEFERRED)) != u8(0):
+        return True
+    if etp == WEAKREF_TYPE_ADDR and _is_weakref_nocb(el):
+        return True
+    if eo.ob_tid != tid or eloc <= u32(1):
+        return False
+    cnt: i64 = load_i64(nl, 0)
+    new_cnt: i64 = cnt + 1
+    new_min: u64 = load_u64(nl, 8)
+    eloc64: u64 = u64(eloc)
+    if eloc64 < new_min:
+        new_min = eloc64
+        store_u64(nl, 8, new_min)
+    if new_cnt > 4 and new_min <= u64(new_cnt):
+        return False
+    if cnt < 4:
+        store_ptr(nl, 16 + cnt * 8, el)
+    store_i64(nl, 0, new_cnt)
+    return True
+
+
+# cpy: Include/refcount.h:Py_DECREF
+@mir_inline
+def _nl_finish(nl: ptr) -> bool_:
+    cnt: i64 = load_i64(nl, 0)
+    if cnt == 0:
+        return True
+    if load_u64(nl, 8) > u64(cnt):
+        return True
+    if cnt > 4:
+        return False
+    i: i64 = 0
+    while i < cnt:
+        p: ptr = load_ptr(nl, 16 + i * 8)
+        mult: u32 = u32(1)
+        j: i64 = i + 1
+        while j < cnt:
+            if load_ptr(nl, 16 + j * 8) == p:
+                mult = mult + u32(1)
+            j += 1
+        if PyObj(p).ob_ref_local <= mult:
+            return False
+        i += 1
+    return True
+
+
 # cpy: Objects/tupleobject.c:tuple_dealloc
 @mir_inline
-def _tuple_elems_safe(tup: ptr, tid: u64) -> bool_:
+def _nl_scan_tuple(nl: ptr, tup: ptr, tid: u64, fast_min: u32) -> bool_:
     n: i64 = PyTuple(tup).ob_size
     if n == 0:
         return True
     if n > 32:
         return False
-    min_loc: u32 = u32(n)
+    fm: u32 = fast_min if fast_min != u32(0) else u32(n)
     i: i64 = 0
     while i < n:
-        if not _elem_safe_nofin(PyTuple(tup).ob_item[i], tid, min_loc):
+        if not _nl_push(nl, PyTuple(tup).ob_item[i], tid, fm):
             return False
         i += 1
     return True
@@ -1295,45 +1536,41 @@ def _tuple_elems_safe(tup: ptr, tid: u64) -> bool_:
 
 # cpy: Objects/listobject.c:list_dealloc
 @mir_inline
-def _list_elems_safe(lst: ptr, tid: u64) -> bool_:
+def _nl_scan_list(nl: ptr, lst: ptr, tid: u64, fast_min: u32) -> bool_:
     items: ptr = PyList(lst).ob_item
     n: i64 = PyList(lst).ob_size
     if items == NULL or n == 0:
         return True
     if n > 32:
         return False
-    min_loc: u32 = u32(n)
+    fm: u32 = fast_min if fast_min != u32(0) else u32(n)
     i: i64 = 0
     while i < n:
-        if not _elem_safe_nofin(load_ptr(items, i * 8), tid, min_loc):
+        if not _nl_push(nl, load_ptr(items, i * 8), tid, fm):
             return False
         i += 1
     return True
 
 
+# cpy: Objects/dictobject.c:dict_dealloc, Objects/dictobject.c:clear_inline_values
+@mir_inline
+def _nl_scan_dict_values(nl: ptr, vals: ptr, tid: u64, fast_min: u32) -> bool_:
+    dv = PyDictValues(vals)
+    cap: i64 = i64(dv.capacity)
+    if cap > 32:
+        return False
+    fm: u32 = fast_min if fast_min != u32(0) else u32(cap)
+    vi: i64 = 0
+    while vi < cap:
+        if not _nl_push(nl, dv.values[vi], tid, fm):
+            return False
+        vi += 1
+    return True
+
+
 # cpy: Objects/dictobject.c:dict_dealloc, Objects/dictobject.c:dictkeys_decref
 @mir_inline
-def _dict_elems_safe(d: ptr, tid: u64) -> bool_:
-    dm = PyDict(d)
-    if (dm.ma_watcher_tag & u64(DICT_WATCHER_MASK)) != u64(0):
-        return False
-    vals: ptr = dm.ma_values
-    if vals != NULL:
-        dv = PyDictValues(vals)
-        if dv.embedded != u8(0):
-            return True
-        cap: i64 = i64(dv.capacity)
-        if cap > 16:
-            return False
-        min_v: u32 = u32(cap)
-        vi: i64 = 0
-        while vi < cap:
-            if not _elem_safe_nofin(dv.values[vi], tid, min_v):
-                return False
-            vi += 1
-        return True
-
-    keys: ptr = dm.ma_keys
+def _nl_scan_dict_keys(nl: ptr, keys: ptr, tid: u64, fast_min: u32) -> bool_:
     if keys == NULL:
         return True
     dk = PyDictKeys(keys)
@@ -1342,76 +1579,348 @@ def _dict_elems_safe(d: ptr, tid: u64) -> bool_:
     n: i64 = dk.dk_nentries
     if n == 0:
         return True
-    if n > 16:
+    if n > 32:
         return False
     entries: ptr = keys + DICTKEYS_INDICES_OFF + (i64(1) << i64(dk.dk_log2_index_bytes))
     if dk.dk_kind != u8(DICT_KEYS_GENERAL):
-        min_u: u32 = u32(n)
+        fm_u: u32 = fast_min if fast_min != u32(0) else u32(n)
         ui: i64 = 0
         while ui < n:
             val_u: ptr = load_ptr(entries, ui * DICT_UNICODE_ENTRY_SIZE + DICT_UNICODE_ENTRY_VAL_OFF)
-            if not _elem_safe_nofin(val_u, tid, min_u):
+            if not _nl_push(nl, val_u, tid, fm_u):
                 return False
             ui += 1
         return True
 
-    min_g: u32 = u32(n * 2)
+    fm_g: u32 = fast_min if fast_min != u32(0) else u32(n * 2)
     gi: i64 = 0
     while gi < n:
         base_g: i64 = gi * DICT_KEY_ENTRY_SIZE
-        if not _elem_safe_nofin(load_ptr(entries, base_g + DICT_KEY_ENTRY_KEY_OFF), tid, min_g):
+        if not _nl_push(nl, load_ptr(entries, base_g + DICT_KEY_ENTRY_KEY_OFF), tid, fm_g):
             return False
-        if not _elem_safe_nofin(load_ptr(entries, base_g + DICT_KEY_ENTRY_VAL_OFF), tid, min_g):
+        if not _nl_push(nl, load_ptr(entries, base_g + DICT_KEY_ENTRY_VAL_OFF), tid, fm_g):
             return False
         gi += 1
     return True
 
 
+# cpy: Objects/dictobject.c:dict_dealloc, Objects/dictobject.c:dictkeys_decref
+@mir_inline
+def _nl_scan_dict(nl: ptr, d: ptr, tid: u64, fast_min: u32) -> bool_:
+    dm = PyDict(d)
+    if (dm.ma_watcher_tag & u64(DICT_WATCHER_MASK)) != u64(0):
+        return False
+    vals: ptr = dm.ma_values
+    if vals != NULL:
+        if PyDictValues(vals).embedded != u8(0):
+            return True
+        return _nl_scan_dict_values(nl, vals, tid, fast_min)
+    return _nl_scan_dict_keys(nl, dm.ma_keys, tid, fast_min)
+
+
+# cpy: Objects/listobject.c:listiter_dealloc, Objects/tupleobject.c:tupleiter_dealloc
+# cpy: Objects/enumobject.c:reversed_dealloc, Objects/listobject.c:listreviter_dealloc
+# cpy: Objects/unicodeobject.c:unicodeiter_dealloc
+@mir_inline
+def _nl_scan_seq_iter_child(nl: ptr, it: ptr, tid: u64, fast_min: u32) -> bool_:
+    if it == NULL:
+        return True
+    if _is_unique_obj(it, tid):
+        itp: ptr = PyObj(it).ob_type
+        if itp == TUPLEITER_TYPE_ADDR:
+            tseq: ptr = PyTupleIter(it).it_seq
+            if tseq != NULL and _is_unique_obj(tseq, tid) and PyObj(tseq).ob_type == TUPLE_TYPE_ADDR:
+                return _nl_scan_tuple(nl, tseq, tid, fast_min)
+            return _nl_push(nl, tseq, tid, fast_min)
+
+        if itp == LISTITER_TYPE_ADDR:
+            lseq: ptr = PyListIter(it).it_seq
+            if lseq != NULL and _is_unique_obj(lseq, tid) and PyObj(lseq).ob_type == LIST_TYPE_ADDR:
+                return _nl_scan_list(nl, lseq, tid, fast_min)
+            return _nl_push(nl, lseq, tid, fast_min)
+
+        if itp in (REVERSED_TYPE_ADDR, LISTREVITER_TYPE_ADDR):
+            rseq: ptr = load_ptr(it, REVERSED_SEQ_OFF if itp == REVERSED_TYPE_ADDR else LISTREVITER_SEQ_OFF)
+            if rseq != NULL and _is_unique_obj(rseq, tid):
+                rtp: ptr = PyObj(rseq).ob_type
+                if rtp == TUPLE_TYPE_ADDR:
+                    return _nl_scan_tuple(nl, rseq, tid, fast_min)
+                if rtp == LIST_TYPE_ADDR:
+                    return _nl_scan_list(nl, rseq, tid, fast_min)
+            return _nl_push(nl, rseq, tid, fast_min)
+
+        if itp in (UNICODE_ASCII_ITER_TYPE_ADDR, UNICODEITER_TYPE_ADDR):
+            return _nl_push(nl, load_ptr(it, UNICODEITER_SEQ_OFF), tid, fast_min)
+
+    return _nl_push(nl, it, tid, fast_min)
+
+
+# cpy: Objects/typeobject.c:subtype_dealloc, Objects/dictobject.c:PyObject_ClearManagedDict
+# cpy: Objects/tupleobject.c:tuple_dealloc, Objects/listobject.c:list_dealloc
+@mir_fn
+def ll_close_subtype_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
+    t = PyType(tp)
+    if t.tp_finalize != NULL or t.tp_del != NULL:
+        return 1
+    woff: i64 = t.tp_weaklistoffset
+    if woff != 0 and load_ptr(obj, woff) != NULL:
+        return 1
+    if not _type_decref_safe(tp, tstate, tid):
+        return 1
+    base: ptr = tp
+    steps: i64 = 0
+    while base != NULL and PyType(base).tp_dealloc == SUBTYPE_DEALLOC_ADDR and steps < 8:
+        base = PyType(base).tp_base
+        steps += 1
+    if base != ptr(BASEOBJECT_TYPE_ADDR) and base != ptr(TUPLE_TYPE_ADDR) and base != ptr(LIST_TYPE_ADDR):
+        return 1
+
+    bsz: i64 = t.tp_basicsize
+    flags: u64 = t.tp_flags
+    has_mdict: bool_ = (flags & u64(TPFLAGS_MANAGED_DICT)) != u64(0)
+    has_iv: bool_ = (flags & u64(TPFLAGS_INLINE_VALUES)) != u64(0)
+    if not has_mdict and t.tp_dictoffset != 0:
+        return 1
+
+    nl: ptr = stack_alloc(48)
+    _nl_init(nl)
+
+    # Conservative upper bound across slots (<=16) + list/tuple items (<=32) + dict entries (<=64) = 112.
+    sub_fm: u32 = u32(112)
+    if base == ptr(TUPLE_TYPE_ADDR):
+        if bsz != TUPLE_BASICSIZE or has_iv:
+            return 1
+        if not _nl_scan_tuple(nl, obj, tid, u32(0) if not has_mdict else sub_fm):
+            return 1
+    else:
+        base_sz: i64 = LIST_BASICSIZE if base == ptr(LIST_TYPE_ADDR) else OBJECT_SIZE
+        if bsz < base_sz or bsz > base_sz + 128:
+            return 1
+        off_s: i64 = base_sz
+        while off_s < bsz:
+            if not _nl_push(nl, load_ptr(obj, off_s), tid, sub_fm):
+                return 1
+            off_s += 8
+        if base == ptr(LIST_TYPE_ADDR) and not _nl_scan_list(nl, obj, tid, sub_fm):
+            return 1
+
+    if has_mdict:
+        mdict: ptr = load_ptr(obj, MANAGED_DICT_OFF)
+        if mdict == NULL:
+            if has_iv:
+                vals_m: ptr = obj + bsz
+                if PyDictValues(vals_m).valid == u8(0) or not _nl_scan_dict_values(nl, vals_m, tid, sub_fm):
+                    return 1
+        else:
+            if not _is_unique_obj(mdict, tid) or PyObj(mdict).ob_type != DICT_TYPE_ADDR:
+                return 1
+            if (PyDict(mdict).ma_watcher_tag & u64(DICT_WATCHER_MASK)) != u64(0):
+                return 1
+            if has_iv and PyDictValues(obj + bsz).valid != u8(0):
+                vals_s: ptr = obj + bsz
+                if PyDict(mdict).ma_values != vals_s or not _nl_scan_dict_values(nl, vals_s, tid, sub_fm):
+                    return 1
+            else:
+                if PyDict(mdict).ma_values != NULL or not _nl_scan_dict_keys(nl, PyDict(mdict).ma_keys, tid, sub_fm):
+                    return 1
+
+    if _nl_finish(nl):
+        cpy.Py_DecRef(obj)
+        return 0
+    return 1
+
+
+# cpy: Objects/enumobject.c:enum_dealloc, Objects/enumobject.c:reversed_dealloc
+# cpy: Objects/listobject.c:listreviter_dealloc, Objects/methodobject.c:meth_dealloc
+# cpy: Modules/itertoolsmodule.c:accumulate_dealloc, Modules/itertoolsmodule.c:chain_dealloc
+# cpy: Modules/_collectionsmodule.c:dequeiter_dealloc
+@mir_fn
+def ll_close_extra_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
+    if tp == ACCUMULATE_TYPE_ADDR:
+        if not _type_decref_safe(tp, tstate, tid):
+            return 1
+        nl_a: ptr = stack_alloc(48)
+        _nl_init(nl_a)
+        if (
+                _nl_push(nl_a, load_ptr(obj, ACCUMULATE_TOTAL_OFF), tid, u32(36)) and
+                _nl_scan_seq_iter_child(nl_a, load_ptr(obj, ACCUMULATE_IT_OFF), tid, u32(36)) and
+                _nl_push(nl_a, load_ptr(obj, ACCUMULATE_BINOP_OFF), tid, u32(36)) and
+                _nl_push(nl_a, load_ptr(obj, ACCUMULATE_INITIAL_OFF), tid, u32(36)) and
+                _nl_finish(nl_a)
+        ):
+            cpy.Py_DecRef(obj)
+            return 0
+        return 1
+
+    if tp == ENUM_TYPE_ADDR:
+        nl_e: ptr = stack_alloc(48)
+        _nl_init(nl_e)
+        if not _nl_scan_seq_iter_child(nl_e, load_ptr(obj, ENUM_SIT_OFF), tid, u32(36)):
+            return 1
+        eres: ptr = load_ptr(obj, ENUM_RESULT_OFF)
+        if eres != NULL and _is_unique_obj(eres, tid) and PyObj(eres).ob_type == TUPLE_TYPE_ADDR:
+            if not _nl_scan_tuple(nl_e, eres, tid, u32(36)):
+                return 1
+        elif not _nl_push(nl_e, eres, tid, u32(36)):
+            return 1
+        if _nl_push(nl_e, load_ptr(obj, ENUM_LONGINDEX_OFF), tid, u32(36)) and _nl_finish(nl_e):
+            cpy.Py_DecRef(obj)
+            return 0
+        return 1
+
+    if tp in (REVERSED_TYPE_ADDR, LISTREVITER_TYPE_ADDR):
+        rseq: ptr = load_ptr(obj, REVERSED_SEQ_OFF if tp == REVERSED_TYPE_ADDR else LISTREVITER_SEQ_OFF)
+        if _elem_fast_safe(rseq, tid, u32(1)):
+            cpy.Py_DecRef(obj)
+            return 0
+        if rseq != NULL and _is_unique_obj(rseq, tid):
+            rtp: ptr = PyObj(rseq).ob_type
+            nl_r: ptr = stack_alloc(48)
+            _nl_init(nl_r)
+            if rtp == TUPLE_TYPE_ADDR:
+                if _nl_scan_tuple(nl_r, rseq, tid, u32(0)) and _nl_finish(nl_r):
+                    cpy.Py_DecRef(obj)
+                    return 0
+                return 1
+            if rtp == LIST_TYPE_ADDR:
+                if _nl_scan_list(nl_r, rseq, tid, u32(0)) and _nl_finish(nl_r):
+                    cpy.Py_DecRef(obj)
+                    return 0
+                return 1
+        return 1
+
+    if tp == CHAIN_TYPE_ADDR:
+        if not _type_decref_safe(tp, tstate, tid):
+            return 1
+        nl_c: ptr = stack_alloc(48)
+        _nl_init(nl_c)
+        if (
+                _nl_scan_seq_iter_child(nl_c, load_ptr(obj, CHAIN_SOURCE_OFF), tid, u32(64)) and
+                _nl_scan_seq_iter_child(nl_c, load_ptr(obj, CHAIN_ACTIVE_OFF), tid, u32(64)) and
+                _nl_finish(nl_c)
+        ):
+            cpy.Py_DecRef(obj)
+            return 0
+        return 1
+
+    if tp == DEQUE_ITER_TYPE_ADDR:
+        if _type_decref_safe(tp, tstate, tid) and _elem_fast_safe(load_ptr(obj, DEQUE_ITER_DEQUE_OFF), tid, u32(1)):
+            cpy.Py_DecRef(obj)
+            return 0
+        return 1
+
+    if tp == CFUNCTION_TYPE_ADDR:
+        if load_ptr(obj, CFUNCTION_WEAKREFLIST_OFF) == NULL:
+            cs: ptr = load_ptr(obj, CFUNCTION_SELF_OFF)
+            cm: ptr = load_ptr(obj, CFUNCTION_MODULE_OFF)
+            cmin: u32 = u32(2) if cs == cm else u32(1)
+            if _elem_fast_safe(cs, tid, cmin) and _elem_fast_safe(cm, tid, cmin):
+                cpy.Py_DecRef(obj)
+                return 0
+        return 1
+
+    return 1
+
+
 # cpy: Objects/tupleobject.c:tuple_dealloc, Objects/listobject.c:list_dealloc, Objects/dictobject.c:dict_dealloc
 # cpy: Objects/setobject.c:set_dealloc, Objects/genobject.c:gen_dealloc, Objects/typeobject.c:subtype_dealloc
 # cpy: Objects/classobject.c:method_dealloc, Objects/sliceobject.c:slice_dealloc, Modules/_sre/sre.c:match_dealloc
+# cpy: Objects/iterobject.c:calliter_dealloc
 @mir_fn
 def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
+    nl: ptr = stack_alloc(48)
+
     if tp == TUPLE_TYPE_ADDR:
-        if _tuple_elems_safe(obj, tid):
+        if PyTuple(obj).ob_size == 0:
+            cpy.Py_DecRef(obj)
+            return 0
+        _nl_init(nl)
+        if _nl_scan_tuple(nl, obj, tid, u32(0)) and _nl_finish(nl):
             cpy.Py_DecRef(obj)
             return 0
         return 1
 
     if tp == LIST_TYPE_ADDR:
-        if _list_elems_safe(obj, tid):
+        if PyList(obj).ob_size == 0:
+            cpy.Py_DecRef(obj)
+            return 0
+        _nl_init(nl)
+        if _nl_scan_list(nl, obj, tid, u32(0)) and _nl_finish(nl):
             cpy.Py_DecRef(obj)
             return 0
         return 1
 
     if tp == TUPLEITER_TYPE_ADDR:
         tseq: ptr = PyTupleIter(obj).it_seq
-        if _elem_safe_nofin(tseq, tid, u32(1)):
+        if _elem_fast_safe(tseq, tid, u32(1)):
             cpy.Py_DecRef(obj)
             return 0
-        if (
-                tseq != NULL and
-                _is_unique_obj(tseq, tid) and
-                PyObj(tseq).ob_type == TUPLE_TYPE_ADDR and
-                _tuple_elems_safe(tseq, tid)
-        ):
-            cpy.Py_DecRef(obj)
-            return 0
+        if tseq != NULL and _is_unique_obj(tseq, tid) and PyObj(tseq).ob_type == TUPLE_TYPE_ADDR:
+            _nl_init(nl)
+            if _nl_scan_tuple(nl, tseq, tid, u32(0)) and _nl_finish(nl):
+                cpy.Py_DecRef(obj)
+                return 0
         return 1
 
     if tp == LISTITER_TYPE_ADDR:
         lseq: ptr = PyListIter(obj).it_seq
-        if _elem_safe_nofin(lseq, tid, u32(1)):
+        if _elem_fast_safe(lseq, tid, u32(1)):
             cpy.Py_DecRef(obj)
             return 0
-        if (
-                lseq != NULL and
-                _is_unique_obj(lseq, tid) and
-                PyObj(lseq).ob_type == LIST_TYPE_ADDR and
-                _list_elems_safe(lseq, tid)
-        ):
+        if lseq != NULL and _is_unique_obj(lseq, tid) and PyObj(lseq).ob_type == LIST_TYPE_ADDR:
+            _nl_init(nl)
+            if _nl_scan_list(nl, lseq, tid, u32(0)) and _nl_finish(nl):
+                cpy.Py_DecRef(obj)
+                return 0
+        return 1
+
+    if tp == DICT_TYPE_ADDR:
+        _nl_init(nl)
+        if _nl_scan_dict(nl, obj, tid, u32(0)) and _nl_finish(nl):
             cpy.Py_DecRef(obj)
             return 0
+        return 1
+
+    if tp == CALLITER_TYPE_ADDR:
+        fn: ptr = load_ptr(obj, CALLITER_CALLABLE_OFF)
+        sent: ptr = load_ptr(obj, CALLITER_SENTINEL_OFF)
+        if likely(fn == NULL and sent == NULL):
+            cpy.Py_DecRef(obj)
+            return 0
+        _nl_init(nl)
+        if fn != NULL and _is_unique_obj(fn, tid):
+            ftp: ptr = PyObj(fn).ob_type
+            if ftp == METHOD_TYPE_ADDR:
+                if (
+                        load_ptr(fn, METHOD_WEAKREFLIST_OFF) != NULL or
+                        not _nl_push(nl, load_ptr(fn, METHOD_FUNC_OFF), tid, u32(3)) or
+                        not _nl_push(nl, load_ptr(fn, METHOD_SELF_OFF), tid, u32(3))
+                ):
+                    return 1
+            elif ftp == CFUNCTION_TYPE_ADDR:
+                if (
+                        load_ptr(fn, CFUNCTION_WEAKREFLIST_OFF) != NULL or
+                        not _nl_push(nl, load_ptr(fn, CFUNCTION_SELF_OFF), tid, u32(3)) or
+                        not _nl_push(nl, load_ptr(fn, CFUNCTION_MODULE_OFF), tid, u32(3))
+                ):
+                    return 1
+            elif not _nl_push(nl, fn, tid, u32(3)):
+                return 1
+        elif not _nl_push(nl, fn, tid, u32(3)):
+            return 1
+        if _nl_push(nl, sent, tid, u32(3)) and _nl_finish(nl):
+            cpy.Py_DecRef(obj)
+            return 0
+        return 1
+
+    if tp == METHOD_TYPE_ADDR:
+        if load_ptr(obj, METHOD_WEAKREFLIST_OFF) == NULL:
+            mf: ptr = load_ptr(obj, METHOD_FUNC_OFF)
+            ms: ptr = load_ptr(obj, METHOD_SELF_OFF)
+            mmin: u32 = u32(2) if mf == ms else u32(1)
+            if _elem_fast_safe(mf, tid, mmin) and _elem_fast_safe(ms, tid, mmin):
+                cpy.Py_DecRef(obj)
+                return 0
         return 1
 
     if tp == GEN_TYPE_ADDR:
@@ -1420,62 +1929,66 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
                 load_u8(obj, GEN_FRAME_STATE_OFF) == u8(FRAME_CLEARED) and
                 load_ptr(obj, GEN_EXC_VALUE_OFF) == NULL
         ):
+            _nl_init(nl)
             f_exec: sr = load_sr(obj, GEN_IFRAME_OFF + FRAME_EXEC_OFF)
             exec_ok: bool_ = (
                 f_exec == STACKREF_NULL or
                 (u64(f_exec) & STACKREF_TAG_REFCNT) != u64(0) or
-                _elem_safe_nofin(sr_as_obj_borrow(f_exec), tid, u32(3))
+                _nl_push(nl, sr_as_obj_borrow(f_exec), tid, u32(3))
             )
             if (
                     exec_ok and
-                    _elem_safe_nofin(load_ptr(obj, GEN_NAME_OFF), tid, u32(3)) and
-                    _elem_safe_nofin(load_ptr(obj, GEN_QUALNAME_OFF), tid, u32(3))
+                    _nl_push(nl, load_ptr(obj, GEN_NAME_OFF), tid, u32(3)) and
+                    _nl_push(nl, load_ptr(obj, GEN_QUALNAME_OFF), tid, u32(3)) and
+                    _nl_finish(nl)
             ):
                 cpy.Py_DecRef(obj)
                 return 0
         return 1
 
-    if tp == DICT_TYPE_ADDR:
-        if _dict_elems_safe(obj, tid):
-            cpy.Py_DecRef(obj)
-            return 0
-        return 1
-
     if tp == SRE_MATCH_TYPE_ADDR:
-        if (
-                _type_decref_safe(tp, tstate, tid) and
-                load_ptr(obj, SRE_MATCH_REGS_OFF) == NULL and
-                _elem_safe_nofin(load_ptr(obj, SRE_MATCH_STRING_OFF), tid, u32(2)) and
-                _elem_safe_nofin(load_ptr(obj, SRE_MATCH_PATTERN_OFF), tid, u32(2))
-        ):
-            cpy.Py_DecRef(obj)
-            return 0
+        if _type_decref_safe(tp, tstate, tid) and load_ptr(obj, SRE_MATCH_REGS_OFF) == NULL:
+            ms_s: ptr = load_ptr(obj, SRE_MATCH_STRING_OFF)
+            ms_p: ptr = load_ptr(obj, SRE_MATCH_PATTERN_OFF)
+            smin: u32 = u32(2) if ms_s == ms_p else u32(1)
+            if _elem_fast_safe(ms_s, tid, smin) and _elem_fast_safe(ms_p, tid, smin):
+                cpy.Py_DecRef(obj)
+                return 0
         return 1
 
     if tp in (DICT_KEYS_TYPE_ADDR, DICT_ITEMS_TYPE_ADDR, DICT_VALUES_TYPE_ADDR):
         vd: ptr = load_ptr(obj, DICTVIEW_DICT_OFF)
-        if _elem_safe_nofin(vd, tid, u32(1)):
+        if _elem_fast_safe(vd, tid, u32(1)):
             cpy.Py_DecRef(obj)
             return 0
-        if vd != NULL and _is_unique_obj(vd, tid) and PyObj(vd).ob_type == DICT_TYPE_ADDR and _dict_elems_safe(vd, tid):
-            cpy.Py_DecRef(obj)
-            return 0
+        if vd != NULL and _is_unique_obj(vd, tid) and PyObj(vd).ob_type == DICT_TYPE_ADDR:
+            _nl_init(nl)
+            if _nl_scan_dict(nl, vd, tid, u32(0)) and _nl_finish(nl):
+                cpy.Py_DecRef(obj)
+                return 0
         return 1
 
     if tp in (DICT_KEYITER_TYPE_ADDR, DICT_VALUEITER_TYPE_ADDR, DICT_ITEMITER_TYPE_ADDR):
+        _nl_init(nl)
         did: ptr = load_ptr(obj, DICTITER_DICT_OFF)
+        if did != NULL and _is_unique_obj(did, tid) and PyObj(did).ob_type == DICT_TYPE_ADDR:
+            if not _nl_scan_dict(nl, did, tid, u32(96)):
+                return 1
+        elif not _nl_push(nl, did, tid, u32(96)):
+            return 1
         dres: ptr = load_ptr(obj, DICTITER_RESULT_OFF)
-        if _elem_safe_nofin(did, tid, u32(4)):
-            if dres == NULL or _elem_safe_nofin(dres, tid, u32(4)):
-                cpy.Py_DecRef(obj)
-                return 0
-            if _is_unique_obj(dres, tid) and PyObj(dres).ob_type == TUPLE_TYPE_ADDR and _tuple_elems_safe(dres, tid):
-                cpy.Py_DecRef(obj)
-                return 0
+        if dres != NULL and _is_unique_obj(dres, tid) and PyObj(dres).ob_type == TUPLE_TYPE_ADDR:
+            if not _nl_scan_tuple(nl, dres, tid, u32(96)):
+                return 1
+        elif not _nl_push(nl, dres, tid, u32(96)):
+            return 1
+        if _nl_finish(nl):
+            cpy.Py_DecRef(obj)
+            return 0
         return 1
 
     if tp in (UNICODE_ASCII_ITER_TYPE_ADDR, UNICODEITER_TYPE_ADDR):
-        if _elem_safe_nofin(load_ptr(obj, UNICODEITER_SEQ_OFF), tid, u32(1)):
+        if _elem_fast_safe(load_ptr(obj, UNICODEITER_SEQ_OFF), tid, u32(1)):
             cpy.Py_DecRef(obj)
             return 0
         return 1
@@ -1490,99 +2003,42 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
             return 0
         mask: i64 = so.mask
         if used <= 32 and mask < 64:
+            _nl_init(nl)
             tbl: ptr = so.table
-            min_s: u32 = u32(used)
+            fm_s: u32 = u32(used)
             si: i64 = 0
             while si <= mask:
                 sk: ptr = load_ptr(tbl, si * SETENTRY_SIZE + SETENTRY_KEY_OFF)
-                if sk != NULL and sk != ptr(SET_DUMMY_ADDR):
-                    if not _elem_safe_nofin(sk, tid, min_s):
-                        return 1
+                if sk != NULL and sk != ptr(SET_DUMMY_ADDR) and not _nl_push(nl, sk, tid, fm_s):
+                    return 1
                 si += 1
-            cpy.Py_DecRef(obj)
-            return 0
-        return 1
-
-    if tp == METHOD_TYPE_ADDR:
-        if (
-                load_ptr(obj, METHOD_WEAKREFLIST_OFF) == NULL and
-                _elem_safe_nofin(load_ptr(obj, METHOD_FUNC_OFF), tid, u32(2)) and
-                _elem_safe_nofin(load_ptr(obj, METHOD_SELF_OFF), tid, u32(2))
-        ):
-            cpy.Py_DecRef(obj)
-            return 0
+            if _nl_finish(nl):
+                cpy.Py_DecRef(obj)
+                return 0
         return 1
 
     if tp == SLICE_TYPE_ADDR:
+        _nl_init(nl)
         if (
-                _elem_safe_nofin(load_ptr(obj, SLICE_START_OFF), tid, u32(3)) and
-                _elem_safe_nofin(load_ptr(obj, SLICE_STOP_OFF), tid, u32(3)) and
-                _elem_safe_nofin(load_ptr(obj, SLICE_STEP_OFF), tid, u32(3))
+                _nl_push(nl, load_ptr(obj, SLICE_START_OFF), tid, u32(3)) and
+                _nl_push(nl, load_ptr(obj, SLICE_STOP_OFF), tid, u32(3)) and
+                _nl_push(nl, load_ptr(obj, SLICE_STEP_OFF), tid, u32(3)) and
+                _nl_finish(nl)
         ):
             cpy.Py_DecRef(obj)
             return 0
         return 1
 
-    t = PyType(tp)
-    if t.tp_dealloc == SUBTYPE_DEALLOC_ADDR:
-        if t.tp_finalize != NULL or t.tp_del != NULL:
-            return 1
-        woff: i64 = t.tp_weaklistoffset
-        if woff != 0 and load_ptr(obj, woff) != NULL:
-            return 1
-        if not _type_decref_safe(tp, tstate, tid):
-            return 1
-        base: ptr = tp
-        steps: i64 = 0
-        while base != NULL and PyType(base).tp_dealloc == SUBTYPE_DEALLOC_ADDR and steps < 8:
-            base = PyType(base).tp_base
-            steps += 1
-        if base != ptr(BASEOBJECT_TYPE_ADDR):
-            return 1
+    if PyType(tp).tp_dealloc == SUBTYPE_DEALLOC_ADDR:
+        return stub_call(ll_close_subtype_if_nofin, obj, tp, tstate, tid)
 
-        bsz: i64 = t.tp_basicsize
-        if bsz < OBJECT_SIZE or bsz > OBJECT_SIZE + 128:
-            return 1
-        n_slots: i64 = (bsz - OBJECT_SIZE) >> 3
-        has_mdict: bool_ = (t.tp_flags & u64(TPFLAGS_MANAGED_DICT)) != u64(0)
-        if not has_mdict and t.tp_dictoffset != 0:
-            return 1
-
-        cap_m: i64 = 0
-        vals_m: ptr = NULL
-        if has_mdict:
-            if load_ptr(obj, MANAGED_DICT_OFF) != NULL:
-                return 1
-            vals_m = obj + bsz
-            if PyDictValues(vals_m).valid == u8(0):
-                return 1
-            cap_m = i64(PyDictValues(vals_m).capacity)
-            if cap_m > 16:
-                return 1
-
-        tot_f: u32 = u32(n_slots + cap_m)
-        off_s: i64 = OBJECT_SIZE
-        while off_s < bsz:
-            if not _elem_safe_nofin(load_ptr(obj, off_s), tid, tot_f):
-                return 1
-            off_s += 8
-
-        if has_mdict:
-            dv_m = PyDictValues(vals_m)
-            mi: i64 = 0
-            while mi < cap_m:
-                if not _elem_safe_nofin(dv_m.values[mi], tid, tot_f):
-                    return 1
-                mi += 1
-
-        cpy.Py_DecRef(obj)
-        return 0
-
-    return 1
+    return stub_call(ll_close_extra_if_nofin, obj, tp, tstate, tid)
 
 
 # cpy: Include/internal/pycore_stackref.h:PyStackRef_CLOSE, Include/refcount.h:Py_DECREF
 # cpy: Include/internal/pycore_freelist.h:_PyFreeList_Push, Include/internal/pycore_object.h:_Py_DECREF_TYPE
+# cpy: Include/internal/pycore_object_deferred.h:_PyObject_HasDeferredRefcount
+# cpy: Objects/weakrefobject.c:weakref_dealloc
 @mir_fn
 def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
     if ref == STACKREF_NULL or (u64(ref) & STACKREF_TAG_REFCNT) != 0:
@@ -1619,6 +2075,14 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
             RANGE_TYPE_ADDR,
             RANGEITER_TYPE_ADDR,
     ):
+        cpy.Py_DecRef(obj)
+        return 0
+
+    if (o.ob_gc_bits & u8(GC_BITS_DEFERRED)) != u8(0):
+        cpy.Py_DecRef(obj)
+        return 0
+
+    if tp == WEAKREF_TYPE_ADDR and _is_weakref_nocb(obj):
         cpy.Py_DecRef(obj)
         return 0
 
@@ -1797,6 +2261,8 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_box_float', ll_box_float)
     reg.register('ll_close_slots', ll_close_slots)
     reg.register('ll_decref_fast', ll_decref_fast)
+    reg.register('ll_close_subtype_if_nofin', ll_close_subtype_if_nofin)
+    reg.register('ll_close_extra_if_nofin', ll_close_extra_if_nofin)
     reg.register('ll_close_unique_if_nofin', ll_close_unique_if_nofin)
     reg.register('ll_close_sr_if_nofin', ll_close_sr_if_nofin)
     reg.register('ll_float_pow', ll_float_pow)

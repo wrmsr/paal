@@ -260,16 +260,24 @@ def check_forbid_not_implemented(
         exits: list[Exit],
         blocks_mark: int,
 ) -> None:
-    if any(w.held.ran_python for w in exits) or any(
-        isinstance(b.term, Leave) and
-        b.term.state is not None and
-        b.term.state.callee is not None and
-        b.term.state.callee.done
+    if any(w.held.ran_python or w.held.done for w in exits) or any(
+        (
+            isinstance(b.term, Leave) and
+            b.term.state is not None and
+            b.term.state.callee is not None and
+            b.term.state.callee.done
+        ) or any(
+            op.state is not None and op.state.callee is not None and op.state.callee.done
+            for op in b.ops
+        )
         for b in lf.graph.blocks[blocks_mark:]
     ):
         raise NotInlinedError('dunder binop ran python / done leave')
 
-    require_bool = instr.opinfo.name == 'COMPARE_OP' and bool(instr.oparg & 16)
+    require_bool = (
+        (instr.opinfo.name == 'COMPARE_OP' and bool(instr.oparg & 16)) or
+        instr.opinfo.name == 'CONTAINS_OP'
+    )
     for way in exits:
         val = way.result.value
         if val.rep is Rep.BOOL:
@@ -496,6 +504,13 @@ def check_splice_budget(
         raise NotInlinedError('observed')
     if cfg_loop_callouts > max_loop:
         raise NotInlinedError('loop call-outs')
+    if cfg_loop_callouts > 0 and any(
+        type(op) is Call and not op.vectorcall
+        for b in lf.graph.blocks[blocks_mark:]
+        if b.loop
+        for op in b.ops
+    ):
+        raise NotInlinedError('unspecialized call inside spliced loop')
 
     max_co = max(w.held.callouts for w in exits)
     if max_co > 0:

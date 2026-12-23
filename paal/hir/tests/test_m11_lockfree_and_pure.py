@@ -194,7 +194,11 @@ def test_property_setter_bytes_enum_classval_classmethod_and_setattr() -> None:
 
         drive(enum_eq_and_in, [(_Color.RED, _Color.RED), (_Color.RED, _Color.GREEN)])
         g_enum = graph_of(enum_eq_and_in)
-        assert 'IsSame' in g_enum and 'Contains' in g_enum and 'Generic COMPARE_OP' not in g_enum, g_enum
+        assert (
+            'IsSame' in g_enum and
+            ('Contains' in g_enum or 'VirtualTuple' in g_enum) and
+            'Generic COMPARE_OP' not in g_enum
+        ), g_enum
 
         drive(class_val_and_cm, [(_ClassValAndMethod(), 5)])
         g_cv = graph_of(class_val_and_cm)

@@ -107,6 +107,8 @@ from .framelessrules import default_frameless_allow_matcher
 FRAMELESS_DEOPT: int = 2
 FRAMELESS_RESUME: int = 4
 FRAMELESS_THROW_LEAF: int = -2
+FRAMELESS_SOFT_DEOPT: int = -3
+FRAMELESS_CTOR_RESULT: int = 1 << 28
 
 
 @dc.dataclass(frozen=True, kw_only=True, slots=True)
@@ -229,13 +231,13 @@ def _dead_end_blocks(order: ta.Sequence[Block]) -> set[Block]:
     return dead
 
 
-def _cold_bail_blocks(raw_order: list[Block]) -> tuple[set[Block], set[Block]]:
-    """Return `(dead_ends, cold_branches)` eligible for cold frameless bailout on disallowed ops."""
+def _cold_bail_blocks(raw_order: list[Block]) -> tuple[set[Block], set[Block], set[Block]]:
+    """Return `(dead_ends, cold_branches, cold_loops)` eligible for cold frameless bailout on disallowed ops."""
 
     dead_ends = _dead_end_blocks(raw_order)
     ret_blocks = [b for b in raw_order if isinstance(b.term, Return)]
     if not ret_blocks:
-        return dead_ends, set()
+        return dead_ends, set(), set()
 
     idom = dominators(raw_order)
     entry = raw_order[0]
@@ -247,17 +249,22 @@ def _cold_bail_blocks(raw_order: list[Block]) -> tuple[set[Block], set[Block]]:
                     backedges.append((u, v))
 
     cold_branches: set[Block] = set()
+    cold_loops: set[Block] = set()
     for b in raw_order:
         if b is entry or b in dead_ends:
             continue
 
-        if b.loop and any(dominates(idom, hdr, b) and dominates(idom, b, latch) for latch, hdr in backedges):
-            continue
+        if b.loop:
+            enclosing = [hdr for latch, hdr in backedges if dominates(idom, hdr, b) and dominates(idom, b, latch)]
+            if enclosing:
+                if all(not all(dominates(idom, hdr, rb) for rb in ret_blocks) for hdr in enclosing):
+                    cold_loops.add(b)
+                continue
 
         if not all(dominates(idom, b, rb) for rb in ret_blocks):
             cold_branches.add(b)
 
-    return dead_ends, cold_branches
+    return dead_ends, cold_branches, cold_loops
 
 
 def _can_bail_frameless_op(
@@ -266,6 +273,7 @@ def _can_bail_frameless_op(
         graph: Graph,
         dead_ends: set[Block],
         cold_branches: set[Block],
+        cold_loops: set[Block],
 ) -> bool:
     if op.state is None:
         return False
@@ -273,13 +281,24 @@ def _can_bail_frameless_op(
     if blk in dead_ends:
         return True
 
-    if blk not in cold_branches or op.state.callee is not None or op.state.instr.offset in graph.despecialized:
+    if op.state.callee is not None or op.state.instr.offset in graph.despecialized:
         return False
 
-    if isinstance(op, (Generic, Leaf)) and op.instr.opinfo.name in _COLD_BAIL_UNPROFILED_OPS:
-        return True
+    if blk in cold_branches:
+        if isinstance(op, (Generic, Leaf)) and op.instr.opinfo.name in _COLD_BAIL_UNPROFILED_OPS:
+            return True
+        return isinstance(op, Call) and op.instr.offset in graph.never_called
 
-    return isinstance(op, Call) and op.instr.offset in graph.never_called
+    if blk in cold_loops:
+        if (
+            isinstance(op, (Generic, Leaf)) and
+            op.instr.opinfo.name in _COLD_BAIL_UNPROFILED_OPS and
+            op.instr.offset in graph.never_profiled
+        ):
+            return True
+        return isinstance(op, Call) and op.instr.offset in graph.never_called
+
+    return False
 
 
 def frameless_active_plan(
@@ -289,15 +308,15 @@ def frameless_active_plan(
 ) -> tuple[list[Block], dict[Block, Op]]:
     """
     Compute the pruned active block order and per-block cold bailout ops for a frameless entry.
-    Any block in `dead_ends` or `cold_branches` that hits a disallowed bail-eligible op exits via
-    `emit_resume_exit(op.state)` and does not expand its successors, pruning dead error subgraphs.
+    Any block in `dead_ends`, `cold_branches`, or unexecuted `cold_loops` that hits a disallowed bail-eligible op
+    exits via `emit_resume_exit(op.state)` and does not expand its successors, pruning dead error subgraphs.
     """
 
     raw_order = frameless_reachable(graph)
     if not raw_order:
         return [], {}
 
-    dead_ends, cold_branches = _cold_bail_blocks(raw_order)
+    dead_ends, cold_branches, cold_loops = _cold_bail_blocks(raw_order)
     bailed_at: dict[Block, Op] = {}
     for blk in raw_order:
         for op in blk.ops:
@@ -306,8 +325,9 @@ def frameless_active_plan(
                     self_code_addr=self_code_addr,
                     self_state_addr=self_state_addr,
                     block=blk,
+                    despecialized=graph.despecialized,
             ):
-                if _can_bail_frameless_op(op, blk, graph, dead_ends, cold_branches):
+                if _can_bail_frameless_op(op, blk, graph, dead_ends, cold_branches, cold_loops):
                     bailed_at[blk] = op
                 break
 
@@ -353,6 +373,7 @@ def is_frameless_op_allowed(
         self_code_addr: int = 0,
         self_state_addr: int = 0,
         block: Block | None = None,
+        despecialized: frozenset[int] = frozenset(),
         matcher: CompiledMatcher | None = None,
 ) -> bool:
     """Whether `op` can be lowered directly inside a frameless entry (outside a cold `Raise` exit tail)."""
@@ -362,7 +383,7 @@ def is_frameless_op_allowed(
     if fn is None:
         return True
 
-    return bool(fn(FramelessAllowCtx(self_code_addr, self_state_addr, block), op))
+    return bool(fn(FramelessAllowCtx(self_code_addr, self_state_addr, block, despecialized), op))
 
 
 ##
@@ -451,11 +472,18 @@ def _check_frameless(
                 self_code_addr=self_code_addr,
                 self_state_addr=self_state_addr,
                 block=blk,
+                despecialized=graph.despecialized,
             ):
                 # Check if blocked SOLELY by a callee without a frameless entry yet.
                 if (
                     isinstance(op, CallKnown) and
-                    is_frameless_op_allowed(op, self_code_addr=0, self_state_addr=0, block=blk) and
+                    is_frameless_op_allowed(
+                        op,
+                        self_code_addr=0,
+                        self_state_addr=0,
+                        block=blk,
+                        despecialized=graph.despecialized,
+                    ) and
                     op.code_addr != self_code_addr and
                     op.state_addr
                 ):
@@ -466,7 +494,13 @@ def _check_frameless(
 
                 if (
                     isinstance(op, CallBound) and
-                    is_frameless_op_allowed(op, self_code_addr=0, self_state_addr=0, block=blk) and
+                    is_frameless_op_allowed(
+                        op,
+                        self_code_addr=0,
+                        self_state_addr=0,
+                        block=blk,
+                        despecialized=graph.despecialized,
+                    ) and
                     op.state_addr != self_state_addr and
                     op.state_addr
                 ):
@@ -834,7 +868,15 @@ def can_frameless_coro(
             if isinstance(op, CallKnown) and not op.await_coro:
                 return None
 
-            if not is_frameless_op_allowed(op, self_code_addr=self_code_addr, self_state_addr=self_state_addr):
+            if type(op) is Call or isinstance(op, Generic):
+                return None
+
+            if not is_frameless_op_allowed(
+                op,
+                self_code_addr=self_code_addr,
+                self_state_addr=self_state_addr,
+                despecialized=graph.despecialized,
+            ):
                 return None
 
             if (st := op.state) is not None and st.callee is not None:

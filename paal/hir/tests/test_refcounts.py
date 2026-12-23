@@ -1158,3 +1158,270 @@ def test_borrowed_tuple_item_not_chained_across_parent_release() -> None:
         [lambda: (((1, Marker(2)),), gc.collect), lambda: (((1, None),), gc.collect)],
     )
     check(chained_walrus_attr, [lambda: (((1, Marker(3)),),)], [lambda: (((1, Marker(99)),),)])
+
+
+def test_s4_close_unique_if_nofin_extensions_and_aliasing_soundness() -> None:
+    """
+    S4 soundness and leak coverage for `ll_close_sr_if_nofin` / `ll_close_unique_if_nofin` /
+    `ll_close_subtype_if_nofin` / `ll_close_extra_if_nofin`:
+    - Safe fast release without leaks for deferred-RC objects, no-callback `weakref.ref`, `callable_iterator`,
+      `enumerate`, `reversed`, `list_reverseiterator`, `builtin_function_or_method`, `itertools.accumulate`,
+      `itertools.chain`, `collections._deque_iterator`, `namedtuple`, `list` subclasses (inline-dict + slotted),
+      split-table & materialized `managed_dict != NULL`, and exact non-leaf multiplicity up to 64 elements.
+    - Adversarial frame-visibility checks proving callbacks/finalizers STILL see flushed caller locals for:
+      callback `weakref.ref`, aliased duplicates at len=2 and len=40, `enumerate` aliasing `en_result` with unique
+      list, `callable_iterator`/`accumulate`/`chain`/`reversed`/`_deque_iterator` holding `_Spy`, `namedtuple` and
+      `ListSub` aliasing between elements and attrs, split/combined `managed_dict` with `_Spy` or escaped `__dict__`,
+      and `builtin_function_or_method` with weakref callback.
+    """
+
+    import collections  # noqa: PLC0415
+    import itertools  # noqa: PLC0415
+
+    observed_locals: list[int] = []
+
+    class _Spy:
+        def __init__(self, tag: int) -> None:
+            self.tag = tag
+
+        def __call__(self, *_a: ta.Any) -> int:
+            return self.tag
+
+        def __del__(self) -> None:
+            f = sys._getframe(1)
+            observed_locals.append(int(f.f_locals.get('acc', -999)))
+
+        def meth(self) -> int:
+            return self.tag
+
+    class _Item:
+        __slots__ = ('v',)
+
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+    class _ListSub(list):
+        def __init__(self, xs: list[ta.Any], tag: ta.Any) -> None:
+            super().__init__(xs)
+            self.tag = tag
+
+    class _ListSubSlots(list):
+        __slots__ = ('tag',)
+
+        def __init__(self, xs: list[ta.Any], tag: ta.Any) -> None:
+            super().__init__(xs)
+            self.tag = tag
+
+    class _MDictObj:
+        def __init__(self, a: ta.Any, b: ta.Any) -> None:
+            self.a = a
+            self.b = b
+
+    _Pair = collections.namedtuple('_Pair', ('x', 'y'))  # noqa: PYI024
+
+    class _StepMaker:
+        def __init__(self, lim: int) -> None:
+            self.i = 0
+            self.lim = lim
+
+        def nxt(self) -> int:
+            if self.i >= self.lim:
+                return -1
+            self.i += 1
+            return self.i
+
+    def drop_box(box: list[ta.Any], n: int) -> int:
+        acc = 0
+        for i in range(n):
+            acc += i + 1
+            box[0] = None
+        return acc
+
+    def exercise_s4_safe(n: int, keep_items: list[_Item], dq: collections.deque[int]) -> int:
+        acc = 0
+        for i in range(n):
+            # Exhausted & unexhausted callable_iterator (bound method + builtin method)
+            sm = _StepMaker(2)
+            ci_ex = iter(sm.nxt, -1)
+            for v in ci_ex:
+                acc += v
+            ci_mid = iter(sm.nxt, -1)
+            del ci_ex, ci_mid, sm
+
+            # enumerate (small + big start + unique list_iterator + unique 2-tuple)
+            en = enumerate([i, i + 1, keep_items[0]], 1 << 70)
+            k_en, _ = next(en)
+            acc += k_en & 3
+            del en
+
+            # reversed (tuple + list_reverseiterator)
+            rt = reversed((keep_items[0], keep_items[1]))
+            rl: ta.Iterator[ta.Any] = reversed([keep_items[0], i])
+            acc += next(rt).v + int(next(rl))
+            del rt, rl
+
+            # itertools.accumulate + itertools.chain + _deque_iterator + PyCFunction
+            ac = itertools.accumulate([1, 2, 3])
+            acc += next(ac) + next(ac)
+            ch = itertools.chain([keep_items[0]], (keep_items[1],))
+            acc += next(ch).v
+            di = iter(dq)
+            acc += next(di)
+            cf = keep_items.append
+            acc += 1 if cf is not None else 0
+            del ac, ch, di, cf
+
+            # No-callback weakref.ref (direct + in container)
+            holder = _MDictObj(i, 'ok')
+            wr = weakref.ref(holder)
+            wr_list = [weakref.ref(holder)]
+            acc += 1 if wr() is holder and len(wr_list) == 1 else 0
+            del wr, wr_list
+
+            # namedtuple + list subclasses + split-table & combined managed_dict != NULL
+            nt = _Pair(keep_items[0], i)
+            ls = _ListSub([keep_items[0], keep_items[1]], 'tag')
+            lss = _ListSubSlots([keep_items[2]], keep_items[3])
+            _ = holder.__dict__
+            holder_comb = _MDictObj(keep_items[0], 'comb')
+            comb_d: dict[ta.Any, ta.Any] = holder_comb.__dict__
+            comb_d[99] = keep_items[1]
+            acc += nt.x.v + len(ls) + len(lss) + holder.a + holder_comb.a.v
+            del nt, ls, lss, holder, holder_comb, comb_d
+
+            # 40 distinct non-leaf elements each with refcnt == 2 (exceeds old min_loc=40 check!)
+            big_list = list(keep_items)
+            big_tup = tuple(keep_items)
+            acc += len(big_list) + len(big_tup)
+            del big_list, big_tup
+        return acc
+
+    keep_items = [_Item(i) for i in range(40)]
+    dq = collections.deque([5, 6, 7])
+
+    with hir_session():
+        drive(exercise_s4_safe, [(3, keep_items, dq), (4, keep_items, dq)])
+
+        def run_safe_batch() -> None:
+            for _ in range(30):
+                assert exercise_s4_safe(3, keep_items, dq) > 0
+
+        n_leaked, sample = _count_leaked((_Pair, _ListSub, _ListSubSlots, _MDictObj, _StepMaker), run_safe_batch)
+        assert n_leaked == 0, f'S4 safe batch leaked: {n_leaked} {sample}'
+
+        drive(drop_box, [([None], 3), ([(1, 2)], 3)])
+        wr_refs: list[ta.Any] = []
+        keep_ref_targets: list[ta.Any] = []
+
+        def wr_cb(_ref: ta.Any) -> None:
+            f = sys._getframe(1)
+            observed_locals.append(int(f.f_locals.get('acc', -999)))
+
+        def mk_cases() -> list[tuple[str, ta.Callable[[], ta.Any]]]:
+            def _wr_with_spy_cb() -> ta.Any:
+                t = _MDictObj(1, 2)
+                keep_ref_targets.append(t)
+                return weakref.ref(t, _Spy(1))
+
+            def _big_list_aliased_40() -> ta.Any:
+                x = _Spy(2)
+                xs: list[ta.Any] = list(keep_items[:38])
+                xs.extend((x, x))
+                return xs
+
+            def _big_tuple_aliased_40() -> ta.Any:
+                x = _Spy(3)
+                return (*keep_items[:38], x, x)
+
+            def _calliter_spy_method() -> ta.Any:
+                return iter(_Spy(4).meth, -1)
+
+            def _calliter_aliased() -> ta.Any:
+                x = _Spy(5)
+                return iter(x, x)
+
+            def _enum_aliased_result_and_list() -> ta.Any:
+                en = enumerate([_Spy(6)])
+                next(en)
+                return en
+
+            def _reversed_tuple_spy() -> ta.Any:
+                return reversed((_Spy(7),))
+
+            def _reversed_list_spy() -> ta.Any:
+                return reversed([_Spy(8)])
+
+            def _accumulate_aliased_total_and_list() -> ta.Any:
+                ac = itertools.accumulate([_Spy(9)])
+                next(ac)
+                return ac
+
+            def _accumulate_spy_initial() -> ta.Any:
+                return itertools.accumulate([1], initial=_Spy(10))
+
+            def _chain_spy_in_active() -> ta.Any:
+                ch = itertools.chain([_Spy(11)], [1])
+                next(ch)
+                return ch
+
+            def _deque_iter_unique_spy() -> ta.Any:
+                return iter(collections.deque([_Spy(12)]))
+
+            def _namedtuple_aliased() -> ta.Any:
+                x = _Spy(13)
+                return _Pair(x, x)
+
+            def _listsub_aliased_elem_and_attr() -> ta.Any:
+                x = _Spy(14)
+                return _ListSub([x], x)
+
+            def _listsub_slots_aliased() -> ta.Any:
+                x = _Spy(15)
+                return _ListSubSlots([x], x)
+
+            def _split_mdict_spy() -> ta.Any:
+                o = _MDictObj(_Spy(16), 1)
+                _ = o.__dict__
+                return o
+
+            def _combined_mdict_spy() -> ta.Any:
+                o = _MDictObj(1, 2)
+                od: dict[ta.Any, ta.Any] = o.__dict__
+                od[99] = _Spy(17)
+                return o
+
+            def _cfunc_weakref_cb() -> ta.Any:
+                xs_c: list[int] = []
+                cf = xs_c.append
+                wr_refs.append(weakref.ref(cf, wr_cb))
+                return cf
+
+            return [
+                ('wr_with_spy_cb', _wr_with_spy_cb),
+                ('big_list_aliased_40', _big_list_aliased_40),
+                ('big_tuple_aliased_40', _big_tuple_aliased_40),
+                ('calliter_spy_method', _calliter_spy_method),
+                ('calliter_aliased', _calliter_aliased),
+                ('enum_aliased_result_and_list', _enum_aliased_result_and_list),
+                ('reversed_tuple_spy', _reversed_tuple_spy),
+                ('reversed_list_spy', _reversed_list_spy),
+                ('accumulate_aliased_total_and_list', _accumulate_aliased_total_and_list),
+                ('accumulate_spy_initial', _accumulate_spy_initial),
+                ('chain_spy_in_active', _chain_spy_in_active),
+                ('deque_iter_unique_spy', _deque_iter_unique_spy),
+                ('namedtuple_aliased', _namedtuple_aliased),
+                ('listsub_aliased_elem_and_attr', _listsub_aliased_elem_and_attr),
+                ('listsub_slots_aliased', _listsub_slots_aliased),
+                ('split_mdict_spy', _split_mdict_spy),
+                ('combined_mdict_spy', _combined_mdict_spy),
+                ('cfunc_weakref_cb', _cfunc_weakref_cb),
+            ]
+
+        for label, mk in mk_cases():
+            observed_locals.clear()
+            box = [mk()]
+            res = drop_box(box, 1)
+            assert res == 1
+            assert observed_locals == [1], f'{label}: frame local acc not visible on release: {observed_locals}'
+            wr_refs.clear()
+            keep_ref_targets.clear()

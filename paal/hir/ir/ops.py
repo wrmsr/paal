@@ -2505,6 +2505,7 @@ class Call(Op):
     """
 
     MEETS = True  # (a function's way - through its direct entry, where it has one - and any other callable's)
+    SCRATCH = 2   # out_func / out_self scratch for dynamic frameless call resolution
 
     instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
     observed: bool = False  # the result is left in the frame as well, where what follows reads it from (the lifter's)
@@ -2512,6 +2513,8 @@ class Call(Op):
     kw: bool = False
     # Fixed tp_vectorcall address of an immutable C type (e.g. int/float/dict/list/map/enumerate/partial) when self=NULL
     vectorcall: int = 0
+    # Hint from static type or Callees profile that this dynamic CALL targets Python functions/bound methods.
+    python_call: bool = False
     rep: Rep | None = Rep.REF
 
     @property

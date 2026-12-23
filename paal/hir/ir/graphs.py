@@ -294,6 +294,8 @@ class Graph:
     # CALL/CALL_KW offsets with `Callees` recording `kind == 'never'` (0 executions during tier-1 profiling):
     # eligible for cold-branch frameless bailout so never-taken error/resize calls never disqualify the hot path.
     never_called: frozenset[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
+    # Offsets of unprofiled ops (0 tier-1 samples in Receivers / OperandTypes): eligible for cold-loop bailout.
+    never_profiled: frozenset[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
     # calls of known functions left as calls for want of the callee's profile - which a later compile may have
     held_back: int = 0
     # the instructions (by offset) whose place a body spliced in has taken, with ways out of its own (docs/79): what

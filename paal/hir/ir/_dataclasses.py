@@ -381,7 +381,7 @@ def _process_dataclass__61cc0b09a803dd026b1f66d33af99ad24782af8d():
 
 
 @_register(
-    installer_sha1='34df18056e9e9a725fb861ad038b621655d17700',
+    installer_sha1='688e089f3bff10ce753906e706c8a66430b75c66',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, False, None, False, False, False, Fals"
@@ -395,19 +395,20 @@ def _process_dataclass__61cc0b09a803dd026b1f66d33af99ad24782af8d():
             ", None), 'instance', 'factory', 'short'), (('observed', True, True, None, True, True, None, False, None), "
             "'instance', 'value', False), (('despecialized', True, True, None, True, True, None, False, None), 'instanc"
             "e', 'value', 'short'), (('never_called', True, True, None, True, True, None, False, None), 'instance', 'va"
-            "lue', 'short'), (('held_back', True, True, None, True, True, None, False, None), 'instance', 'value', Fals"
-            "e), (('spliced', True, True, None, True, True, None, False, None), 'instance', 'factory', 'short'), (('_al"
-            "l_blocks', True, False, None, False, True, None, False, None), 'instance', 'factory', False), (('_all_phis"
-            "', True, False, None, False, True, None, False, None), 'instance', 'factory', False), (('class_assumptions"
-            "', True, True, None, True, True, None, False, None), 'instance', 'factory', 'short')), False), ((False,), "
-            "(), ('none',), (False, True), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "lue', 'short'), (('never_profiled', True, True, None, True, True, None, False, None), 'instance', 'value',"
+            " 'short'), (('held_back', True, True, None, True, True, None, False, None), 'instance', 'value', False), ("
+            "('spliced', True, True, None, True, True, None, False, None), 'instance', 'factory', 'short'), (('_all_blo"
+            "cks', True, False, None, False, True, None, False, None), 'instance', 'factory', False), (('_all_phis', Tr"
+            "ue, False, None, False, True, None, False, None), 'instance', 'factory', False), (('class_assumptions', Tr"
+            "ue, True, None, True, True, None, False, None), 'instance', 'factory', 'short')), False), ((False,), (), ("
+            "'none',), (False, True), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.graphs', 'Graph'),
     ),
 )
-def _process_dataclass__34df18056e9e9a725fb861ad038b621655d17700():
+def _process_dataclass__688e089f3bff10ce753906e706c8a66430b75c66():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -416,16 +417,17 @@ def _process_dataclass__34df18056e9e9a725fb861ad038b621655d17700():
     ):
         __dc_gen__init__default__argcount__ = __dc_gen__spec__.fields[3].default
         __dc_gen__init__default__despecialized__ = __dc_gen__spec__.fields[9].default
-        __dc_gen__init__default__held_back__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__held_back__ = __dc_gen__spec__.fields[12].default
         __dc_gen__init__default__never_called__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__init__default__never_profiled__ = __dc_gen__spec__.fields[11].default
         __dc_gen__init__default__next_value__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[8].default
-        __dc_gen__init__factory___all_blocks__ = __dc_gen__spec__.fields[13].default_factory
-        __dc_gen__init__factory___all_phis__ = __dc_gen__spec__.fields[14].default_factory
+        __dc_gen__init__factory___all_blocks__ = __dc_gen__spec__.fields[14].default_factory
+        __dc_gen__init__factory___all_phis__ = __dc_gen__spec__.fields[15].default_factory
         __dc_gen__init__factory__blocks__ = __dc_gen__spec__.fields[4].default_factory
-        __dc_gen__init__factory__class_assumptions__ = __dc_gen__spec__.fields[15].default_factory
+        __dc_gen__init__factory__class_assumptions__ = __dc_gen__spec__.fields[16].default_factory
         __dc_gen__init__factory__pins__ = __dc_gen__spec__.fields[6].default_factory
-        __dc_gen__init__factory__spliced__ = __dc_gen__spec__.fields[12].default_factory
+        __dc_gen__init__factory__spliced__ = __dc_gen__spec__.fields[13].default_factory
         __dc_gen__init__factory__synth_tuples__ = __dc_gen__spec__.fields[7].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -446,6 +448,7 @@ def _process_dataclass__34df18056e9e9a725fb861ad038b621655d17700():
             observed=__dc_gen__init__default__observed__,
             despecialized=__dc_gen__init__default__despecialized__,
             never_called=__dc_gen__init__default__never_called__,
+            never_profiled=__dc_gen__init__default__never_profiled__,
             held_back=__dc_gen__init__default__held_back__,
             spliced=__dc_gen__HAS_DEFAULT_FACTORY__,
             _all_blocks=__dc_gen__HAS_DEFAULT_FACTORY__,
@@ -463,6 +466,7 @@ def _process_dataclass__34df18056e9e9a725fb861ad038b621655d17700():
             self.observed = observed
             self.despecialized = despecialized
             self.never_called = never_called
+            self.never_profiled = never_profiled
             self.held_back = held_back
             self.spliced = __dc_gen__init__factory__spliced__() if spliced is __dc_gen__HAS_DEFAULT_FACTORY__ else spliced
             self._all_blocks = __dc_gen__init__factory___all_blocks__() if _all_blocks is __dc_gen__HAS_DEFAULT_FACTORY__ else _all_blocks
@@ -488,6 +492,7 @@ def _process_dataclass__34df18056e9e9a725fb861ad038b621655d17700():
                 'observed',
                 'despecialized',
                 'never_called',
+                'never_profiled',
                 'held_back',
                 'spliced',
                 '_all_blocks',
@@ -518,6 +523,8 @@ def _process_dataclass__34df18056e9e9a725fb861ad038b621655d17700():
                 parts.append(f"despecialized={s}")
             if (s := __dc_gen__short_repr__(self.never_called)) is not None:
                 parts.append(f"never_called={s}")
+            if (s := __dc_gen__short_repr__(self.never_profiled)) is not None:
+                parts.append(f"never_profiled={s}")
             parts.append(f"held_back={self.held_back!r}")
             if (s := __dc_gen__short_repr__(self.spliced)) is not None:
                 parts.append(f"spliced={s}")
@@ -2945,7 +2952,7 @@ def _process_dataclass__58e610f32b509368dce84f65a8bacbac63e134aa():
 
 
 @_register(
-    installer_sha1='ce85f3ab7ccdb35452d33188197a45855f4f6ba3',
+    installer_sha1='3ad9e96839ceff828d8861f5055a4a0e887b2b2f',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -2963,15 +2970,16 @@ def _process_dataclass__58e610f32b509368dce84f65a8bacbac63e134aa():
             "None, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, Fal"
             "se, None), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instanc"
             "e', 'value', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value'"
-            ", False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,"
-            "), (None,), (None,)))"
+            ", False), (('python_call', True, True, None, True, True, None, False, None), 'instance', 'value', False)),"
+            " False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)"
+            ", (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'Call'),
     ),
 )
-def _process_dataclass__ce85f3ab7ccdb35452d33188197a45855f4f6ba3():
+def _process_dataclass__3ad9e96839ceff828d8861f5055a4a0e887b2b2f():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -2981,6 +2989,7 @@ def _process_dataclass__ce85f3ab7ccdb35452d33188197a45855f4f6ba3():
         __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
         __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__python_call__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
@@ -3003,6 +3012,7 @@ def _process_dataclass__ce85f3ab7ccdb35452d33188197a45855f4f6ba3():
             observed=__dc_gen__init__default__observed__,
             kw=__dc_gen__init__default__kw__,
             vectorcall=__dc_gen__init__default__vectorcall__,
+            python_call=__dc_gen__init__default__python_call__,
         ):
             self.rep = rep
             self.type = type
@@ -3013,6 +3023,7 @@ def _process_dataclass__ce85f3ab7ccdb35452d33188197a45855f4f6ba3():
             self.observed = observed
             self.kw = kw
             self.vectorcall = vectorcall
+            self.python_call = python_call
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -3030,6 +3041,7 @@ def _process_dataclass__ce85f3ab7ccdb35452d33188197a45855f4f6ba3():
                 'observed',
                 'kw',
                 'vectorcall',
+                'python_call',
             ),
             return_type=None,
         )
@@ -3049,6 +3061,7 @@ def _process_dataclass__ce85f3ab7ccdb35452d33188197a45855f4f6ba3():
             parts.append(f"observed={self.observed!r}")
             parts.append(f"kw={self.kw!r}")
             parts.append(f"vectorcall={self.vectorcall!r}")
+            parts.append(f"python_call={self.python_call!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
@@ -3061,7 +3074,7 @@ def _process_dataclass__ce85f3ab7ccdb35452d33188197a45855f4f6ba3():
 
 
 @_register(
-    installer_sha1='999fe6fbff714c3780ca51c1f4e089ddc3e677bd',
+    installer_sha1='11d6d885e042396dca1359490791baebfa6e1f74',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -3079,32 +3092,34 @@ def _process_dataclass__ce85f3ab7ccdb35452d33188197a45855f4f6ba3():
             "None, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, Fal"
             "se, None), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instanc"
             "e', 'value', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value'"
-            ", False), (('window_size', True, True, None, True, True, None, False, None), 'instance', 'missing', False)"
-            ", (('state_addr', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('ctor"
-            "', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('unboxed_sig', True, T"
-            "rue, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',),"
-            " (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            ", False), (('python_call', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('window_size', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('state"
+            "_addr', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('ctor', True, T"
+            "rue, None, True, True, None, False, None), 'instance', 'value', False), (('unboxed_sig', True, True, None,"
+            " True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, F"
+            "alse), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallBound'),
     ),
 )
-def _process_dataclass__999fe6fbff714c3780ca51c1f4e089ddc3e677bd():
+def _process_dataclass__11d6d885e042396dca1359490791baebfa6e1f74():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__ctor__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__ctor__ = __dc_gen__spec__.fields[19].default
         __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
         __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__python_call__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
-        __dc_gen__init__default__unboxed_sig__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__unboxed_sig__ = __dc_gen__spec__.fields[20].default
         __dc_gen__init__default__vectorcall__ = __dc_gen__spec__.fields[15].default
         __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
@@ -3124,6 +3139,7 @@ def _process_dataclass__999fe6fbff714c3780ca51c1f4e089ddc3e677bd():
             observed=__dc_gen__init__default__observed__,
             kw=__dc_gen__init__default__kw__,
             vectorcall=__dc_gen__init__default__vectorcall__,
+            python_call=__dc_gen__init__default__python_call__,
             window_size,
             state_addr,
             ctor=__dc_gen__init__default__ctor__,
@@ -3138,6 +3154,7 @@ def _process_dataclass__999fe6fbff714c3780ca51c1f4e089ddc3e677bd():
             self.observed = observed
             self.kw = kw
             self.vectorcall = vectorcall
+            self.python_call = python_call
             self.window_size = window_size
             self.state_addr = state_addr
             self.ctor = ctor
@@ -3159,6 +3176,7 @@ def _process_dataclass__999fe6fbff714c3780ca51c1f4e089ddc3e677bd():
                 'observed',
                 'kw',
                 'vectorcall',
+                'python_call',
                 'window_size',
                 'state_addr',
                 'ctor',
@@ -3182,6 +3200,7 @@ def _process_dataclass__999fe6fbff714c3780ca51c1f4e089ddc3e677bd():
             parts.append(f"observed={self.observed!r}")
             parts.append(f"kw={self.kw!r}")
             parts.append(f"vectorcall={self.vectorcall!r}")
+            parts.append(f"python_call={self.python_call!r}")
             parts.append(f"window_size={self.window_size!r}")
             parts.append(f"state_addr={self.state_addr!r}")
             parts.append(f"ctor={self.ctor!r}")
@@ -3198,7 +3217,7 @@ def _process_dataclass__999fe6fbff714c3780ca51c1f4e089ddc3e677bd():
 
 
 @_register(
-    installer_sha1='14935b0e07dba4a72db2433206dbc01530ad094a',
+    installer_sha1='44167ba9c55435dfae943a8e48272181a3ab7c88',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -3216,17 +3235,18 @@ def _process_dataclass__999fe6fbff714c3780ca51c1f4e089ddc3e677bd():
             "None, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, Fal"
             "se, None), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instanc"
             "e', 'value', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value'"
-            ", False), (('kind', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('fu"
-            "nc_addr', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('sure', True,"
-            " True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',"
-            "), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            ", False), (('python_call', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('kind', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('func_addr', "
+            "True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('sure', True, True, Non"
+            "e, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False,"
+            " False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallBuiltin'),
     ),
 )
-def _process_dataclass__14935b0e07dba4a72db2433206dbc01530ad094a():
+def _process_dataclass__44167ba9c55435dfae943a8e48272181a3ab7c88():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3236,9 +3256,10 @@ def _process_dataclass__14935b0e07dba4a72db2433206dbc01530ad094a():
         __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
         __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__python_call__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
-        __dc_gen__init__default__sure__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__sure__ = __dc_gen__spec__.fields[19].default
         __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
         __dc_gen__init__default__vectorcall__ = __dc_gen__spec__.fields[15].default
         __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
@@ -3259,6 +3280,7 @@ def _process_dataclass__14935b0e07dba4a72db2433206dbc01530ad094a():
             observed=__dc_gen__init__default__observed__,
             kw=__dc_gen__init__default__kw__,
             vectorcall=__dc_gen__init__default__vectorcall__,
+            python_call=__dc_gen__init__default__python_call__,
             kind,
             func_addr,
             sure=__dc_gen__init__default__sure__,
@@ -3272,6 +3294,7 @@ def _process_dataclass__14935b0e07dba4a72db2433206dbc01530ad094a():
             self.observed = observed
             self.kw = kw
             self.vectorcall = vectorcall
+            self.python_call = python_call
             self.kind = kind
             self.func_addr = func_addr
             self.sure = sure
@@ -3292,6 +3315,7 @@ def _process_dataclass__14935b0e07dba4a72db2433206dbc01530ad094a():
                 'observed',
                 'kw',
                 'vectorcall',
+                'python_call',
                 'kind',
                 'func_addr',
                 'sure',
@@ -3314,6 +3338,7 @@ def _process_dataclass__14935b0e07dba4a72db2433206dbc01530ad094a():
             parts.append(f"observed={self.observed!r}")
             parts.append(f"kw={self.kw!r}")
             parts.append(f"vectorcall={self.vectorcall!r}")
+            parts.append(f"python_call={self.python_call!r}")
             parts.append(f"kind={self.kind!r}")
             parts.append(f"func_addr={self.func_addr!r}")
             parts.append(f"sure={self.sure!r}")
@@ -3329,7 +3354,7 @@ def _process_dataclass__14935b0e07dba4a72db2433206dbc01530ad094a():
 
 
 @_register(
-    installer_sha1='5838199396d151aff58356680b84765eae48b5b9',
+    installer_sha1='e81b8a3d664d0e1f59eeaeeeb97cc548933755a1',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -3347,40 +3372,42 @@ def _process_dataclass__14935b0e07dba4a72db2433206dbc01530ad094a():
             "None, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, Fal"
             "se, None), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instanc"
             "e', 'value', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value'"
-            ", False), (('method', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('"
-            "target', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('pure', True, Tr"
-            "ue, None, True, True, None, False, None), 'instance', 'value', False), (('mutates', True, True, None, True"
-            ", True, None, False, None), 'instance', 'value', False), (('ll_helper', True, True, None, True, True, None"
-            ", False, None), 'instance', 'value', 'or_none'), (('arg_guards', True, True, None, True, True, None, False"
-            ", None), 'instance', 'value', False), (('bound_descr', True, True, None, True, True, None, False, None), '"
-            "instance', 'value', 'short'), (('bound_ml', True, True, None, True, True, None, False, None), 'instance', "
-            "'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), "
-            "(False,), (None,), (None,)))"
+            ", False), (('python_call', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('method', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('target', T"
+            "rue, True, None, True, True, None, False, None), 'instance', 'value', False), (('pure', True, True, None, "
+            "True, True, None, False, None), 'instance', 'value', False), (('mutates', True, True, None, True, True, No"
+            "ne, False, None), 'instance', 'value', False), (('ll_helper', True, True, None, True, True, None, False, N"
+            "one), 'instance', 'value', 'or_none'), (('arg_guards', True, True, None, True, True, None, False, None), '"
+            "instance', 'value', False), (('bound_descr', True, True, None, True, True, None, False, None), 'instance',"
+            " 'value', 'short'), (('bound_ml', True, True, None, True, True, None, False, None), 'instance', 'value', F"
+            "alse)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), "
+            "(None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallC'),
     ),
 )
-def _process_dataclass__5838199396d151aff58356680b84765eae48b5b9():
+def _process_dataclass__e81b8a3d664d0e1f59eeaeeeb97cc548933755a1():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__arg_guards__ = __dc_gen__spec__.fields[21].default
-        __dc_gen__init__default__bound_descr__ = __dc_gen__spec__.fields[22].default
-        __dc_gen__init__default__bound_ml__ = __dc_gen__spec__.fields[23].default
+        __dc_gen__init__default__arg_guards__ = __dc_gen__spec__.fields[22].default
+        __dc_gen__init__default__bound_descr__ = __dc_gen__spec__.fields[23].default
+        __dc_gen__init__default__bound_ml__ = __dc_gen__spec__.fields[24].default
         __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
-        __dc_gen__init__default__ll_helper__ = __dc_gen__spec__.fields[20].default
-        __dc_gen__init__default__mutates__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__ll_helper__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__mutates__ = __dc_gen__spec__.fields[20].default
         __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
-        __dc_gen__init__default__pure__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__pure__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__python_call__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
-        __dc_gen__init__default__target__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__target__ = __dc_gen__spec__.fields[18].default
         __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
         __dc_gen__init__default__vectorcall__ = __dc_gen__spec__.fields[15].default
         __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
@@ -3401,6 +3428,7 @@ def _process_dataclass__5838199396d151aff58356680b84765eae48b5b9():
             observed=__dc_gen__init__default__observed__,
             kw=__dc_gen__init__default__kw__,
             vectorcall=__dc_gen__init__default__vectorcall__,
+            python_call=__dc_gen__init__default__python_call__,
             method,
             target=__dc_gen__init__default__target__,
             pure=__dc_gen__init__default__pure__,
@@ -3419,6 +3447,7 @@ def _process_dataclass__5838199396d151aff58356680b84765eae48b5b9():
             self.observed = observed
             self.kw = kw
             self.vectorcall = vectorcall
+            self.python_call = python_call
             self.method = method
             self.target = target
             self.pure = pure
@@ -3444,6 +3473,7 @@ def _process_dataclass__5838199396d151aff58356680b84765eae48b5b9():
                 'observed',
                 'kw',
                 'vectorcall',
+                'python_call',
                 'method',
                 'target',
                 'pure',
@@ -3471,6 +3501,7 @@ def _process_dataclass__5838199396d151aff58356680b84765eae48b5b9():
             parts.append(f"observed={self.observed!r}")
             parts.append(f"kw={self.kw!r}")
             parts.append(f"vectorcall={self.vectorcall!r}")
+            parts.append(f"python_call={self.python_call!r}")
             parts.append(f"method={self.method!r}")
             parts.append(f"target={self.target!r}")
             parts.append(f"pure={self.pure!r}")
@@ -3493,7 +3524,7 @@ def _process_dataclass__5838199396d151aff58356680b84765eae48b5b9():
 
 
 @_register(
-    installer_sha1='af13c8b9f13ebab1c4e42ca84bb0fe0068b4aff2',
+    installer_sha1='1f4f1924374ded3234c508e738b4bf0547077894',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -3511,31 +3542,33 @@ def _process_dataclass__5838199396d151aff58356680b84765eae48b5b9():
             "None, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, Fal"
             "se, None), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instanc"
             "e', 'value', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value'"
-            ", False), (('virtual', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('b"
-            "ound', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), "
-            "(), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            ", False), (('python_call', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('virtual', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('bound', Tru"
+            "e, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none"
+            "',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallEx'),
     ),
 )
-def _process_dataclass__af13c8b9f13ebab1c4e42ca84bb0fe0068b4aff2():
+def _process_dataclass__1f4f1924374ded3234c508e738b4bf0547077894():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__bound__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__bound__ = __dc_gen__spec__.fields[18].default
         __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
         __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__python_call__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
         __dc_gen__init__default__vectorcall__ = __dc_gen__spec__.fields[15].default
-        __dc_gen__init__default__virtual__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__virtual__ = __dc_gen__spec__.fields[17].default
         __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -3554,6 +3587,7 @@ def _process_dataclass__af13c8b9f13ebab1c4e42ca84bb0fe0068b4aff2():
             observed=__dc_gen__init__default__observed__,
             kw=__dc_gen__init__default__kw__,
             vectorcall=__dc_gen__init__default__vectorcall__,
+            python_call=__dc_gen__init__default__python_call__,
             virtual=__dc_gen__init__default__virtual__,
             bound=__dc_gen__init__default__bound__,
         ):
@@ -3566,6 +3600,7 @@ def _process_dataclass__af13c8b9f13ebab1c4e42ca84bb0fe0068b4aff2():
             self.observed = observed
             self.kw = kw
             self.vectorcall = vectorcall
+            self.python_call = python_call
             self.virtual = virtual
             self.bound = bound
 
@@ -3585,6 +3620,7 @@ def _process_dataclass__af13c8b9f13ebab1c4e42ca84bb0fe0068b4aff2():
                 'observed',
                 'kw',
                 'vectorcall',
+                'python_call',
                 'virtual',
                 'bound',
             ),
@@ -3606,6 +3642,7 @@ def _process_dataclass__af13c8b9f13ebab1c4e42ca84bb0fe0068b4aff2():
             parts.append(f"observed={self.observed!r}")
             parts.append(f"kw={self.kw!r}")
             parts.append(f"vectorcall={self.vectorcall!r}")
+            parts.append(f"python_call={self.python_call!r}")
             parts.append(f"virtual={self.virtual!r}")
             parts.append(f"bound={self.bound!r}")
             return (
@@ -3734,7 +3771,7 @@ def _process_dataclass__c97fc08b096eea925be3ebc0e282264d150668d6():
 
 
 @_register(
-    installer_sha1='9401975f52ad4ce9e8de5532586198d804edb707',
+    installer_sha1='2d506e59ab932094251ee9da221556b8b4efbf93',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -3752,41 +3789,43 @@ def _process_dataclass__c97fc08b096eea925be3ebc0e282264d150668d6():
             "None, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, Fal"
             "se, None), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instanc"
             "e', 'value', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value'"
-            ", False), (('code_addr', True, True, None, True, True, None, False, None), 'instance', 'missing', False), "
-            "(('state_addr', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('exact'"
-            ", True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('has_self', True, Tru"
-            "e, None, True, True, None, False, None), 'instance', 'value', False), (('is_function', True, True, None, T"
-            "rue, True, None, False, None), 'instance', 'value', False), (('self_known', True, True, None, True, True, "
-            "None, False, None), 'instance', 'value', False), (('is_generator', True, True, None, True, True, None, Fal"
-            "se, None), 'instance', 'value', False), (('await_coro', True, True, None, True, True, None, False, None), "
-            "'instance', 'value', False), (('unboxed_sig', True, True, None, True, True, None, False, None), 'instance'"
-            ", 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,)"
-            ", (False,), (None,), (None,)))"
+            ", False), (('python_call', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('code_addr', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('state_a"
+            "ddr', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('exact', True, Tr"
+            "ue, None, True, True, None, False, None), 'instance', 'missing', False), (('has_self', True, True, None, T"
+            "rue, True, None, False, None), 'instance', 'value', False), (('is_function', True, True, None, True, True,"
+            " None, False, None), 'instance', 'value', False), (('self_known', True, True, None, True, True, None, Fals"
+            "e, None), 'instance', 'value', False), (('is_generator', True, True, None, True, True, None, False, None),"
+            " 'instance', 'value', False), (('await_coro', True, True, None, True, True, None, False, None), 'instance'"
+            ", 'value', False), (('unboxed_sig', True, True, None, True, True, None, False, None), 'instance', 'value',"
+            " False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,)"
+            ", (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallKnown'),
     ),
 )
-def _process_dataclass__9401975f52ad4ce9e8de5532586198d804edb707():
+def _process_dataclass__2d506e59ab932094251ee9da221556b8b4efbf93():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__await_coro__ = __dc_gen__spec__.fields[23].default
-        __dc_gen__init__default__has_self__ = __dc_gen__spec__.fields[19].default
-        __dc_gen__init__default__is_function__ = __dc_gen__spec__.fields[20].default
-        __dc_gen__init__default__is_generator__ = __dc_gen__spec__.fields[22].default
+        __dc_gen__init__default__await_coro__ = __dc_gen__spec__.fields[24].default
+        __dc_gen__init__default__has_self__ = __dc_gen__spec__.fields[20].default
+        __dc_gen__init__default__is_function__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__is_generator__ = __dc_gen__spec__.fields[23].default
         __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
         __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__python_call__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__self_known__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__self_known__ = __dc_gen__spec__.fields[22].default
         __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
-        __dc_gen__init__default__unboxed_sig__ = __dc_gen__spec__.fields[24].default
+        __dc_gen__init__default__unboxed_sig__ = __dc_gen__spec__.fields[25].default
         __dc_gen__init__default__vectorcall__ = __dc_gen__spec__.fields[15].default
         __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
@@ -3806,6 +3845,7 @@ def _process_dataclass__9401975f52ad4ce9e8de5532586198d804edb707():
             observed=__dc_gen__init__default__observed__,
             kw=__dc_gen__init__default__kw__,
             vectorcall=__dc_gen__init__default__vectorcall__,
+            python_call=__dc_gen__init__default__python_call__,
             code_addr,
             state_addr,
             exact,
@@ -3825,6 +3865,7 @@ def _process_dataclass__9401975f52ad4ce9e8de5532586198d804edb707():
             self.observed = observed
             self.kw = kw
             self.vectorcall = vectorcall
+            self.python_call = python_call
             self.code_addr = code_addr
             self.state_addr = state_addr
             self.exact = exact
@@ -3851,6 +3892,7 @@ def _process_dataclass__9401975f52ad4ce9e8de5532586198d804edb707():
                 'observed',
                 'kw',
                 'vectorcall',
+                'python_call',
                 'code_addr',
                 'state_addr',
                 'exact',
@@ -3879,6 +3921,7 @@ def _process_dataclass__9401975f52ad4ce9e8de5532586198d804edb707():
             parts.append(f"observed={self.observed!r}")
             parts.append(f"kw={self.kw!r}")
             parts.append(f"vectorcall={self.vectorcall!r}")
+            parts.append(f"python_call={self.python_call!r}")
             parts.append(f"code_addr={self.code_addr!r}")
             parts.append(f"state_addr={self.state_addr!r}")
             parts.append(f"exact={self.exact!r}")
@@ -3900,7 +3943,7 @@ def _process_dataclass__9401975f52ad4ce9e8de5532586198d804edb707():
 
 
 @_register(
-    installer_sha1='bc4b0f016705567a82c4af7c1b96c63150035b5d',
+    installer_sha1='5d70892444ca2a6d595dc0ec5fee5100dfb52022',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -3918,26 +3961,28 @@ def _process_dataclass__9401975f52ad4ce9e8de5532586198d804edb707():
             "None, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, Fal"
             "se, None), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instanc"
             "e', 'value', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value'"
-            ", False), (('wrapper', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), "
-            "(('key_cls', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((Fal"
-            "se,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            ", False), (('python_call', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('wrapper', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('key_cls"
+            "', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), "
+            "('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallLruCache'),
     ),
 )
-def _process_dataclass__bc4b0f016705567a82c4af7c1b96c63150035b5d():
+def _process_dataclass__5d70892444ca2a6d595dc0ec5fee5100dfb52022():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__key_cls__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__key_cls__ = __dc_gen__spec__.fields[18].default
         __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
         __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__python_call__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
@@ -3960,6 +4005,7 @@ def _process_dataclass__bc4b0f016705567a82c4af7c1b96c63150035b5d():
             observed=__dc_gen__init__default__observed__,
             kw=__dc_gen__init__default__kw__,
             vectorcall=__dc_gen__init__default__vectorcall__,
+            python_call=__dc_gen__init__default__python_call__,
             wrapper,
             key_cls=__dc_gen__init__default__key_cls__,
         ):
@@ -3972,6 +4018,7 @@ def _process_dataclass__bc4b0f016705567a82c4af7c1b96c63150035b5d():
             self.observed = observed
             self.kw = kw
             self.vectorcall = vectorcall
+            self.python_call = python_call
             self.wrapper = wrapper
             self.key_cls = key_cls
 
@@ -3991,6 +4038,7 @@ def _process_dataclass__bc4b0f016705567a82c4af7c1b96c63150035b5d():
                 'observed',
                 'kw',
                 'vectorcall',
+                'python_call',
                 'wrapper',
                 'key_cls',
             ),
@@ -4012,6 +4060,7 @@ def _process_dataclass__bc4b0f016705567a82c4af7c1b96c63150035b5d():
             parts.append(f"observed={self.observed!r}")
             parts.append(f"kw={self.kw!r}")
             parts.append(f"vectorcall={self.vectorcall!r}")
+            parts.append(f"python_call={self.python_call!r}")
             if (s := __dc_gen__short_repr__(self.wrapper)) is not None:
                 parts.append(f"wrapper={s}")
             parts.append(f"key_cls={self.key_cls!r}")
@@ -4142,7 +4191,7 @@ def _process_dataclass__a7796b7a510fc85ccfe7029a0fa950ad280218e9():
 
 
 @_register(
-    installer_sha1='3d91e3426be60420fb7655a8567fc9ee59e21d34',
+    installer_sha1='ee9b71a43e22ae2b9bd41df2743d96b5bca45fb8',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -4160,17 +4209,18 @@ def _process_dataclass__a7796b7a510fc85ccfe7029a0fa950ad280218e9():
             "None, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, Fal"
             "se, None), 'instance', 'value', False), (('kw', True, True, None, True, True, None, False, None), 'instanc"
             "e', 'value', False), (('vectorcall', True, True, None, True, True, None, False, None), 'instance', 'value'"
-            ", False), (('ctor', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('"
-            "cell', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('pure', True, Tr"
-            "ue, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), "
-            "(False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            ", False), (('python_call', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('ctor', True, True, None, True, True, None, False, None), 'instance', 'missing', 'short'), (('cell', Tru"
+            "e, True, None, True, True, None, False, None), 'instance', 'missing', False), (('pure', True, True, None, "
+            "True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, Fa"
+            "lse), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallRecord'),
     ),
 )
-def _process_dataclass__3d91e3426be60420fb7655a8567fc9ee59e21d34():
+def _process_dataclass__ee9b71a43e22ae2b9bd41df2743d96b5bca45fb8():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4180,7 +4230,8 @@ def _process_dataclass__3d91e3426be60420fb7655a8567fc9ee59e21d34():
         __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
         __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
-        __dc_gen__init__default__pure__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__pure__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__python_call__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
@@ -4203,6 +4254,7 @@ def _process_dataclass__3d91e3426be60420fb7655a8567fc9ee59e21d34():
             observed=__dc_gen__init__default__observed__,
             kw=__dc_gen__init__default__kw__,
             vectorcall=__dc_gen__init__default__vectorcall__,
+            python_call=__dc_gen__init__default__python_call__,
             ctor,
             cell,
             pure=__dc_gen__init__default__pure__,
@@ -4216,6 +4268,7 @@ def _process_dataclass__3d91e3426be60420fb7655a8567fc9ee59e21d34():
             self.observed = observed
             self.kw = kw
             self.vectorcall = vectorcall
+            self.python_call = python_call
             self.ctor = ctor
             self.cell = cell
             self.pure = pure
@@ -4236,6 +4289,7 @@ def _process_dataclass__3d91e3426be60420fb7655a8567fc9ee59e21d34():
                 'observed',
                 'kw',
                 'vectorcall',
+                'python_call',
                 'ctor',
                 'cell',
                 'pure',
@@ -4258,6 +4312,7 @@ def _process_dataclass__3d91e3426be60420fb7655a8567fc9ee59e21d34():
             parts.append(f"observed={self.observed!r}")
             parts.append(f"kw={self.kw!r}")
             parts.append(f"vectorcall={self.vectorcall!r}")
+            parts.append(f"python_call={self.python_call!r}")
             if (s := __dc_gen__short_repr__(self.ctor)) is not None:
                 parts.append(f"ctor={s}")
             parts.append(f"cell={self.cell!r}")

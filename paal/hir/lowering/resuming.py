@@ -823,6 +823,44 @@ class CalleeResumer:
         self._emit_resumed_exit(state, outermost, b.copy(id(False)), made)
         return None
 
+    def _emit_replay_contains(
+            self,
+            state: FrameState,
+            outermost: CalleeFrame,
+            made_window: list[MirValue],
+            made: list[MirValue],
+            base: int,
+            window: int,
+    ) -> None:
+        lo = self._ctx
+        b = lo.b
+        call = state.instr
+        check.state(window == 2)
+        present = check.not_none(b.call(
+            lo.helper('PySequence_Contains'),
+            [
+                (Ty.L, b.sr_as_obj_borrow(made_window[1])),
+                (Ty.L, b.sr_as_obj_borrow(made_window[0])),
+            ],
+            ty=Ty.W,
+        ))
+        b.call(lo.helper('ll_close_slots'), [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))], ty=None)
+        lo.set_sp(base)
+        good_c, err_c = lo.cont(cold=True), lo.cont(cold=True)
+        b.jnz(b.cmp('csltw', present, 0, ty=Ty.W), err_c, good_c)
+        b.block(err_c, cold=True)
+        self._emit_resumed_exit(state, outermost, MirConst(0), made)
+        b.block(good_c, cold=True)
+        flag = b.cmp('cnew', present, 0, ty=Ty.W)
+        if call.oparg & 1:
+            flag = b.cmp('ceqw', flag, 0, ty=Ty.W)
+        true_lbl, false_lbl = lo.cont(cold=True), lo.cont(cold=True)
+        b.jnz(flag, true_lbl, false_lbl)
+        b.block(true_lbl, cold=True)
+        self._emit_resumed_exit(state, outermost, b.copy(id(True)), made)
+        b.block(false_lbl, cold=True)
+        self._emit_resumed_exit(state, outermost, b.copy(id(False)), made)
+
     def _emit_replay_getter(
             self,
             state: FrameState,
@@ -990,6 +1028,10 @@ class CalleeResumer:
             if cmp_out is None:
                 return
             result = cmp_out
+
+        elif opname == 'CONTAINS_OP':
+            self._emit_replay_contains(state, outermost, made_window, made, base, window)
+            return
 
         else:
             result = self._emit_replay_getter(state, outermost, made_window, base, window)

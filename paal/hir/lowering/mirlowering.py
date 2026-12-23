@@ -57,6 +57,7 @@ from ..ir.ops import IntAbs
 from ..ir.ops import IntBinary
 from ..ir.ops import Landing
 from ..ir.ops import LoadField
+from ..ir.ops import LoadLocal
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
@@ -75,6 +76,7 @@ from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.optraits import CAN_LEAVE_OPS
+from ..ir.optraits import NO_RELEASE_REF_OR_RANGE_OPS
 from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.states import StackEntry
@@ -120,6 +122,7 @@ from .frameless import frameless_active_plan
 from .frameless import frameless_params
 from .frameless import is_reachable_const_none
 from .frameless import reachable_from
+from .framelessplan import FRAMELESS_SOFT_DEOPT
 from .resuming import ActiveCallee
 from .resuming import CalleeResumer
 from .rules import SKIP_OUT
@@ -169,6 +172,11 @@ _FLOAT_COMPARES: ta.Mapping[str, str] = frozendict({
 
 _IMMUTABLETYPE = 1 << 8
 _ONE_FLOAT = 1.0
+SMALL_MAX_BLOCKS: int = 24
+SMALL_MAX_OPS: int = 250
+COMPACT_MAX_BLOCKS: int = 64
+COMPACT_MAX_OPS: int = 320
+
 _ZERO_FLOAT = 0.0
 _WATCHED_WORD = WATCHED_WORD
 
@@ -1007,6 +1015,56 @@ class Lowerer(Emitter):
         instr = op.instr
         oi = instr.opinfo
         state = check.not_none(op.state)
+        if (
+                self._fl is not None and
+                oi.name == 'LOAD_ATTR' and
+                (instr.oparg & 1) == 0 and
+                state.callee is None
+        ):
+            b = ctx.b
+            base = len(state.stack) - 1
+            owner_entry = state.stack[base]
+            owner_val = owner_entry.value
+            words = self.site_words(9)
+            name = ctx.names[instr.oparg >> 1]
+            res = check.not_none(b.call(
+                ctx.helper('ll_getattr_site_frameless'),
+                [
+                    (Ty.L, ctx.obj(owner_val)),
+                    (Ty.L, b.copy(id(name))),
+                    (Ty.L, b.copy(words)),
+                    (Ty.L, b.tid),
+                ],
+                ty=Ty.L,
+            ))
+            ok_ga, miss_ga = ctx.cont(), ctx.cont(cold=True)
+            b.jnz_nonnull(res, ok_ga, miss_ga)
+            b.block(miss_ga, cold=True)
+            self._fl.emit_resume_exit(state, offset=instr.offset, next_offset=FRAMELESS_SOFT_DEOPT, is_leaf=True)
+            b.block(ok_ga)
+            res_sr = b.sr_steal(res)
+            needs_close = (
+                owner_entry.owned and
+                not owner_entry.dup and
+                owner_entry.local is None and
+                owner_val.rep is Rep.REF and
+                not (isinstance(owner_val, LoadLocal) and owner_val.index in self._fl.unboxed_arg_set) and
+                type(owner_val) not in NO_RELEASE_REF_OR_RANGE_OPS
+            )
+            if needs_close:
+                need_fin = check.not_none(b.call(
+                    ctx.helper('ll_close_sr_if_nofin'),
+                    [(Ty.L, ctx.val(owner_val)), (Ty.L, ctx.tstate), (Ty.L, b.tid)],
+                    ty=Ty.W,
+                ))
+                closed_ga, fin_ga = ctx.cont(), ctx.cont(cold=True)
+                b.jnz(need_fin, fin_ga, closed_ga)
+                b.block(fin_ga, cold=True)
+                self._fl.emit_resume_exit(state, pending_drop=res_sr)
+                b.block(closed_ga)
+            b.store(res_sr, ctx.stack_slot(base), ty=Ty.L)
+            return None
+
         if state.callee is None:
             close_limit = generic.generic_preserved_limit(instr, len(state.stack))
             ctx.begin_virt_cache()
@@ -1527,8 +1585,8 @@ class Lowerer(Emitter):
         b = ctx.b
         order = self._fl.active_order if self._fl is not None else ctx.graph.reachable()
         total_ops = sum(len(blk.ops) for blk in order)
-        st.is_small = len(order) <= 24 and total_ops <= 250
-        st.is_compact = len(order) <= 220 and total_ops <= 900
+        st.is_small = len(order) <= SMALL_MAX_BLOCKS and total_ops <= SMALL_MAX_OPS
+        st.is_compact = len(order) <= COMPACT_MAX_BLOCKS and total_ops <= COMPACT_MAX_OPS
 
         b.block('start')
         if ctx.inputs.header is not None:
@@ -1591,7 +1649,7 @@ class Lowerer(Emitter):
                 (
                     isinstance(op, CallBound) and (
                         (op.unboxed_sig and op.rep is Rep.INT) or
-                        (ctx.inputs.direct_entries and not op.ctor and not op.observed)
+                        (ctx.inputs.direct_entries and not op.observed)
                     )
                 )
                 for block in order

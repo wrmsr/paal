@@ -217,7 +217,12 @@ def _emit_mat_alloc(
     )))
     out_ops.append(ai)
 
-    for fk in sorted(mr.fields.keys(), key=lambda k: (k[1], k[0])):
+    iter_fks = (
+        list(mr.fields.keys())
+        if desc.cls.__dictoffset__ != 0 else
+        sorted(mr.fields.keys(), key=lambda k: (k[1], k[0]))
+    )
+    for fk in iter_fks:
         slot = mr.fields[fk]
         if fk[0] == 'f':
             off = fk[1]
@@ -514,14 +519,16 @@ def build_virtual_snapshot_op(
     for fk, slot in fields.items():
         if fk[0] == 'f':
             off = fk[1]
-            attr = slot.meta[0] if isinstance(slot.meta, tuple) else ''
-            store_items.append((off, 'obj', attr, _snap_val(slot)))
+            attr, is_slot = slot.meta if isinstance(slot.meta, tuple) else ('', True)
+            st_kind = 'obj' if is_slot else 'inline_obj'
+            store_items.append((off, st_kind, attr, _snap_val(slot)))
         elif fk[0] == 'm':
             off, mkind = fk[1], fk[2]
             attr = slot.meta if isinstance(slot.meta, str) else ''
             store_items.append((off, mkind, attr, _snap_val(slot)))
 
-    store_items.sort(key=lambda it: it[0])
+    if desc.cls.__dictoffset__ == 0:
+        store_items.sort(key=lambda it: it[0])
     alloc_stores = tuple((off, kind, attr) for off, kind, attr, _ in store_items)
     fvals_a = tuple(v for _, _, _, v in store_items)
     dom_sig = ('alloc', vid, desc.cls, alloc_stores, nf_val, fvals_a)

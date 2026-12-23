@@ -46,6 +46,7 @@ from ..ir.values import Value
 from . import deoptfl
 from .deoptvm import DEOPT_TABLE_PLACEHOLDER
 from .deoptvm import REC_FIELD_F32
+from .deoptvm import REC_FIELD_INLINE_OBJ
 from .deoptvm import REC_FIELD_OBJ
 from .deoptvm import REC_FIELD_U8
 from .deoptvm import REC_FIELD_U16
@@ -60,6 +61,7 @@ from .deoptvm import RERUN_CALL
 from .deoptvm import RERUN_CALL_EX
 from .deoptvm import RERUN_CALL_KW
 from .deoptvm import RERUN_COMPARE_OP
+from .deoptvm import RERUN_CONTAINS_OP
 from .deoptvm import RERUN_LOAD_ATTR_GENERIC
 from .deoptvm import RERUN_LOAD_ATTR_GETTER
 from .deoptvm import RERUN_STORE_ATTR
@@ -104,6 +106,7 @@ _U64_STRUCT = struct.Struct('<Q')
 
 _ALLOC_KIND_MAP: ta.Mapping[str, int] = frozendict({
     'obj': REC_FIELD_OBJ,
+    'inline_obj': REC_FIELD_INLINE_OBJ,
     'bool': REC_FIELD_U8,
     'i8': REC_FIELD_U8,
     'u8': REC_FIELD_U8,
@@ -264,7 +267,7 @@ class DeoptEmitter:
             fields: list[tuple[int, int, int]] = []
             for (off, kind, _), a in zip(v.alloc_stores, fargs, strict=True):
                 fk = _ALLOC_KIND_MAP[kind]
-                if fk == REC_FIELD_OBJ:
+                if fk in (REC_FIELD_OBJ, REC_FIELD_INLINE_OBJ):
                     va = self._prepare_elem_sr(prog, a, vc, elem_temps)
                 else:
                     va = self.hir_val(prog, a)
@@ -1018,6 +1021,10 @@ class DeoptEmitter:
         elif opname == 'COMPARE_OP':
             check.state(window == 2)
             prog.rerun_call(RERUN_COMPARE_OP, base, window, call.oparg, dst_tmp=res_tmp)
+
+        elif opname == 'CONTAINS_OP':
+            check.state(window == 2)
+            prog.rerun_call(RERUN_CONTAINS_OP, base, window, call.oparg, dst_tmp=res_tmp)
 
         else:
             check.state(

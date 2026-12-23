@@ -125,12 +125,15 @@ def finish_alloc(
 ) -> PeaStepResult:
     st = ctx.st
     a = ctx.analyzer
+    rewind_clean = isinstance(desc, AllocDesc) and op.state is not None
+    pre_vids = frozenset(st.objects.keys()) if rewind_clean else frozenset()
     st.objects[vid] = ObjState(
         vid=vid,
         desc=desc,
         kind='virtual',
         fields=fields,
-        init_rewind_clean=(isinstance(desc, AllocDesc) and op.state is not None),
+        init_rewind_clean=rewind_clean,
+        pre_init_vids=pre_vids,
         live_refs={op},
     )
     st.aliases[op] = vid
@@ -226,11 +229,19 @@ def get_virtual_for_write(
         return None
 
     if ost.kind == 'half_virtual':
+        for other_ost in st.objects.values():
+            if other_ost.init_rewind_clean and vid in other_ost.pre_init_vids:
+                other_ost.init_rewind_clean = False
         ctx.stepper._escape_at_op(vid, ctx.blk, op, st)  # noqa: SLF001
         return HANDLED
 
     if ost.kind != 'virtual':
         return None
+
+    # Mutating a virtual object that existed before an active `AllocDesc` makes rewinding past this write unsound.
+    for other_ost in st.objects.values():
+        if other_ost.init_rewind_clean and vid in other_ost.pre_init_vids:
+            other_ost.init_rewind_clean = False
 
     return vid, ost
 

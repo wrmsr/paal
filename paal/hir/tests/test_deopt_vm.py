@@ -12,6 +12,7 @@ from ...mir.builder import FunctionBuilder
 from ...mir.nodes import Ty
 from ...qbe.types import StackMapLoc
 from ..lowering.deoptvm import REC_FIELD_F32
+from ..lowering.deoptvm import REC_FIELD_INLINE_OBJ
 from ..lowering.deoptvm import REC_FIELD_OBJ
 from ..lowering.deoptvm import REC_FIELD_U8
 from ..lowering.deoptvm import REC_FIELD_U64
@@ -407,3 +408,75 @@ def test_deopt_vm_wide_const_loc_nonvault_and_vault() -> None:
     fn2 = ct.PYFUNCTYPE(ct.c_uint64, ct.c_int64)(mem2.addr)
     assert _steal_pyobj(fn2(99)) == (big1, big2, 99)
     assert struct.calcsize('<Q') == 8
+
+
+def test_deopt_vm_record_alloc_inline_values() -> None:
+    """Direct unit test for `OP_MAT_RECORD_ALLOC` with `REC_FIELD_INLINE_OBJ` preserving `__dict__` insertion order."""
+
+    arch = _native_arch()
+    if arch is None:
+        pytest.skip('native execution only on amd64/arm64')
+
+    class _BaseSlot:
+        __slots__ = ('s',)
+        s: int
+
+    class _InlinePod(_BaseSlot):
+        def __init__(self, a: object, b: object, c: object) -> None:
+            self.a = a
+            self.b = b
+            self.c = c
+
+    # Populate `_InlinePod`'s split inline keys in order `('a', 'b', 'c')`.
+    _seed = _InlinePod(1, 2, 3)
+    assert list(_seed.__dict__.keys()) == ['a', 'b', 'c']
+
+    ps_s = _rt.plan_store_attr(_InlinePod, sys.intern('s'))
+    ps_a = _rt.plan_store_attr(_InlinePod, sys.intern('a'))
+    ps_b = _rt.plan_store_attr(_InlinePod, sys.intern('b'))
+    ps_c = _rt.plan_store_attr(_InlinePod, sys.intern('c'))
+    assert ps_s is not None and ps_s[0] == 'slot'
+    assert ps_a is not None and ps_a[0] == 'values'
+    assert ps_b is not None and ps_b[0] == 'values'
+    assert ps_c is not None and ps_c[0] == 'values'
+
+    vm_addr = _deopt_vm_addr()
+    dt = DeoptTableBuilder()
+    b = FunctionBuilder('deopt_rec_inl', ret=Ty.L, params=[(Ty.L, 'va'), (Ty.L, 'vb'), (Ty.L, 'vc')])
+    b.block('start')
+    p_a, p_b, p_c = b.param('va'), b.param('vb'), b.param('vc')
+
+    prog = dt.new_site()
+    t_slot = prog.box_int(prog.const_u64(99), as_sr=True)
+    # Materialize in non-canonical insertion order `['c', 'a', 'b']` + slot `'s'`!
+    t_rec = prog.mat_record_alloc(
+        prog.const_addr(id(_InlinePod)),
+        [
+            (ps_c[2], REC_FIELD_INLINE_OBJ, prog.val(p_c)),
+            (ps_s[2], REC_FIELD_OBJ, t_slot),
+            (ps_a[2], REC_FIELD_INLINE_OBJ, prog.val(p_a)),
+            (ps_b[2], REC_FIELD_INLINE_OBJ, prog.val(p_b)),
+        ],
+    )
+    prog.xclose(t_slot)
+    prog.ret(prog.sr_op(t_rec, SR_SUB_AS_OBJ_STEAL))
+
+    sid, svals = dt.finish_site(prog)
+    rw = dt.allocate_raw_words()
+    b.cold_exit(sid, vm_addr, rw.addr, svals)
+
+    smaps: dict[int, tuple[StackMapLoc, ...]] = {}
+    code = assemble(b.fn, arch, stackmaps_out=smaps)
+    dt.patch_locs(smaps)
+
+    mem = _rt.CodeMemory(len(code))
+    mem.write(0, code)
+    mem.make_executable()
+    fn = ct.PYFUNCTYPE(ct.c_uint64, ct.c_uint64, ct.c_uint64, ct.c_uint64)(mem.addr)
+
+    pa, pb, pc = [1], [2], [3]
+    rec = _steal_pyobj(fn(id(pa), id(pb), id(pc)))
+    assert type(rec) is _InlinePod
+    assert rec.s == 99
+    assert rec.a is pa and rec.b is pb and rec.c is pc
+    assert list(rec.__dict__.keys()) == ['c', 'a', 'b']

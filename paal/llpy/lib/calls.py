@@ -24,6 +24,7 @@ from ..layouts import PyTuple
 from ..layouts import PyType
 from ..layouts import RtCodeState
 from ..types import NULL
+from ..types import atomic_load_i32_relaxed
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_load_u8_relaxed
 from ..types import atomic_load_u64_acquire
@@ -99,6 +100,10 @@ ERR_QUOTE_ADDR: int = id(_ERR_QUOTE)
 ERR_NOT_ITER_ADDR: int = id(_ERR_NOT_ITER)
 
 TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
+FUNC_TYPE_ADDR: int = OBJ.function_type_addr
+METHOD_TYPE_ADDR: int = OBJ.method_type_addr
+METHOD_FUNC_OFF: int = OBJ.method_func_offset
+METHOD_SELF_OFF: int = OBJ.method_self_offset
 INT_TYPE_ADDR: int = LONG['int_type_addr']
 SIGN_MASK: int = LONG['sign_mask']
 BOTH_COMPACT_LIMIT: int = LONG['both_compact_limit']
@@ -145,6 +150,13 @@ CODE_EXTRA_SIZE_OFF: int = ENTRY['code_extra_size_offset']
 CODE_EXTRA_ENTRIES_OFF: int = ENTRY['code_extra_entries_offset']
 CODE_BYTECODE_OFF: int = ENTRY['code_bytecode_offset']
 CODE_STATE_FAST_GEN_OFF: int = ENTRY['code_state_fast_gen_offset']
+CODE_STATE_FAST_FRAMELESS_OFF: int = ENTRY['code_state_fast_frameless_offset']
+CODE_STATE_STATUS_OFF: int = ENTRY['code_state_status_offset']
+CODE_STATE_TIER_UP_AT_OFF: int = ENTRY['code_state_tier_up_at_offset']
+CODE_STATE_ENTRY_OFF: int = ENTRY['code_state_entry_offset']
+CODE_STATE_READY: int = ENTRY['code_state_ready']
+CODE_STATE_FAILED: int = ENTRY['code_state_failed']
+CO_VARARGS_VARKW_MASK: int = 0x0C
 CODE_MONITORING_OFF: int = OBJ.code_monitoring_offset
 MONITORING_LOCAL_TOOLS_OFF: int = OBJ.monitoring_local_tools_offset
 CLEAN_IVERS_ADDR: int = ENTRY['clean_ivers_addr']
@@ -686,6 +698,127 @@ def ll_getattr_site(tstate: ptr, frame: ptr, owner: ptr, oparg: u32, words: ptr)
                 atomic_store_u64_relaxed(words, nidx * 8, nw0)
 
     return res
+
+
+# cpy: Python/bytecodes.c:_LOAD_ATTR_INSTANCE_VALUE, Python/bytecodes.c:_LOAD_ATTR_SLOT
+@mir_fn
+def ll_getattr_site_frameless(owner: ptr, name: ptr, words: ptr, tid: u64) -> ptr:
+    """Pure non-Python 8-way attribute site cache for frameless entries: returns owned object or NULL to bail."""
+
+    if name == ptr(STR_CLASS_ADDR):
+        cls: ptr = stub_call(ll_load_class, owner)
+        if cls != NULL:
+            return cls
+
+    tp: ptr = PyObj(owner).ob_type
+    ver: u32 = PyType(tp).tp_version_tag
+    if unlikely(ver == u32(0)):
+        return NULL
+
+    idx: i64 = i64((ver ^ (ver >> u32(5))) & u32(7))
+    w0: u64 = atomic_load_u64_relaxed(words, idx * 8)
+    if unlikely(u32(w0 >> u64(32)) != ver):
+        fills: u64 = atomic_load_u64_relaxed(words, 64)
+        if unlikely(fills >= u64(32)):
+            return NULL
+        atomic_store_u64_relaxed(words, 64, fills + u64(1))
+        w0 = call_ptr(ptr(RT_PLAN_ATTR_SITE_ADDR), u64, (ptr, tp), (ptr, name))
+        if unlikely(w0 == u64(0)):
+            return NULL
+        nver: u32 = u32(w0 >> u64(32))
+        nidx: i64 = i64((nver ^ (nver >> u32(5))) & u32(7))
+        atomic_store_u64_relaxed(words, nidx * 8, w0)
+        if unlikely(nver != ver):
+            return NULL
+
+    kind: u32 = u32(w0 & u64(0xf))
+    val_off: i64 = i64((w0 >> u64(16)) & u64(0xffff))
+    if kind == u32(ATTR_INLINE):
+        valid_off: i64 = i64((w0 >> u64(4)) & u64(0xfff))
+        if atomic_load_u8_relaxed(owner, valid_off) != u8(0):
+            slot_in: ptr = owner + val_off
+            v_in: ptr = atomic_load_ptr_acquire(slot_in)
+            if v_in != NULL:
+                return sr_try_new_compare_strong(slot_in, v_in, tid)
+    elif kind == u32(ATTR_SLOT):
+        slot_sl: ptr = owner + val_off
+        v_sl: ptr = atomic_load_ptr_acquire(slot_sl)
+        if v_sl != NULL:
+            return sr_try_new_compare_strong(slot_sl, v_sl, tid)
+
+    return NULL
+
+
+# cpy: Objects/funcobject.c:_PyFunction_Vectorcall, Objects/codeobject.c:PyUnstable_Code_GetExtra
+@mir_fn
+def ll_resolve_frameless_call(
+        tstate: ptr,
+        entry_breaker: u64,
+        callee: ptr,
+        nargs: i32,
+        out_func: ptr,
+        out_self: ptr,
+) -> ptr:
+    """
+    Resolve a dynamic positional call (`fn(*args)` or bound method) to its `fast_frameless_entry`:
+    - returns `fast_frameless_entry` (> 1) and writes `out_func`/`out_self` on hit,
+    - returns `ptr(1)` for a soft deopt (eval_breaker dirty or callee still warming/compiling, skip storm count),
+    - returns `NULL` for a hard deopt (C callable, wrong arity, coroutine/gen, or settled non-frameless).
+    """
+
+    if unlikely(atomic_load_u64_relaxed(tstate, TSTATE_EVAL_BREAKER_OFF) != entry_breaker):
+        return ptr(1)
+
+    tp: ptr = PyObj(callee).ob_type
+    func_o: ptr = NULL
+    self_o: ptr = NULL
+    want_args: i32 = nargs
+    if likely(tp == ptr(FUNC_TYPE_ADDR)):
+        func_o = callee
+    elif tp == ptr(METHOD_TYPE_ADDR) and nargs < i32(7):
+        m_func: ptr = load_ptr(callee, METHOD_FUNC_OFF)
+        if unlikely(PyObj(m_func).ob_type != ptr(FUNC_TYPE_ADDR)):
+            return NULL
+        func_o = m_func
+        self_o = load_ptr(callee, METHOD_SELF_OFF)
+        want_args = nargs + i32(1)
+    else:
+        return NULL
+
+    if unlikely(not _func_is_plain(func_o)):
+        return NULL
+    code: ptr = PyFunction(func_o).func_code
+    co = PyCode(code)
+    if unlikely(
+            co.co_argcount != want_args or
+            co.co_kwonlyargcount != i32(0) or
+            (co.co_flags & i32(CO_GEN_CORO_MASK | CO_VARARGS_VARKW_MASK)) != i32(0),
+    ):
+        return NULL
+
+    extra: ptr = atomic_load_ptr_acquire(code + CODE_EXTRA_OFF)
+    idx: i64 = load_i64(ptr(CODE_EXTRA_INDEX_ADDR), 0)
+    if unlikely(extra == NULL or idx < 0 or u64(idx) >= load_u64(extra, CODE_EXTRA_SIZE_OFF)):
+        return ptr(1)
+    cs: ptr = atomic_load_ptr_acquire(extra + CODE_EXTRA_ENTRIES_OFF + idx * 8)
+    if unlikely(cs == NULL):
+        return ptr(1)
+    fl: ptr = atomic_load_ptr_acquire(cs + CODE_STATE_FAST_FRAMELESS_OFF)
+    if likely(fl != NULL):
+        store_ptr(out_func, 0, func_o)
+        store_ptr(out_self, 0, self_o)
+        return fl
+
+    st_code: i32 = atomic_load_i32_relaxed(cs, CODE_STATE_STATUS_OFF)
+    if st_code == i32(CODE_STATE_FAILED):
+        return NULL
+    if (
+            st_code == i32(CODE_STATE_READY) and
+            atomic_load_u64_relaxed(cs, CODE_STATE_TIER_UP_AT_OFF) == u64(0) and
+            atomic_load_ptr_acquire(cs + CODE_STATE_ENTRY_OFF) != NULL
+    ):
+        return NULL
+    return ptr(1)
 
 
 # cpy: Python/bytecodes.c:_LOAD_SPECIAL, Python/ceval.c:_Py_SpecialMethods
@@ -1740,6 +1873,8 @@ def register(reg: StubRegistry) -> None:
             ll_call_getter,
             ll_getattr,
             ll_getattr_site,
+            ll_getattr_site_frameless,
+            ll_resolve_frameless_call,
             ll_load_special,
             ll_for_iter,
             ll_send,

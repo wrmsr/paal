@@ -24,6 +24,7 @@ from ..ir.ops import LoadField
 from ..ir.ops import LoadStack
 from ..ir.ops import MakeContainer
 from ..ir.ops import MakeGen1
+from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import StoreField
 from ..ir.optraits import VIRTUAL_NON_RANGE_ITER_OPS
@@ -39,13 +40,10 @@ from ..matching import define_matcher
 FRAMELESS_MAX_ARGS: int = 7
 
 _DISALLOWED_FRAMELESS_OPS: tuple[type[Op], ...] = (
-    Call,
-    Generic,
     CallEx,
     CallGetter,
     CallMapCtor,
     DeleteField,
-    Leaf,
     MakeContainer,
     MakeGen1,
     IsSubclass,
@@ -75,18 +73,54 @@ _FRAMELESS_BOOL_TYPES: tuple[type, ...] = (
     type(None),
 )
 
+_FRAMELESS_SEQ_TYPES: tuple[type, ...] = (
+    tuple,
+    list,
+    str,
+    bytes,
+    bytearray,
+    range,
+    set,
+    frozenset,
+    dict,
+    frozendict,
+    type({}.keys()),
+    type({}.values()),
+    type({}.items()),
+    type(iter(range(0))),
+)
+
+_FRAMELESS_SET_TYPES: tuple[type, ...] = (
+    set,
+    frozenset,
+    str,
+    bytes,
+    bytearray,
+    range,
+    tuple,
+    list,
+)
+
 
 class FramelessAllowCtx:
     __slots__ = (
         'self_code_addr',
         'self_state_addr',
         'block',
+        'despecialized',
     )
 
-    def __init__(self, self_code_addr: int, self_state_addr: int, block: Block | None) -> None:
+    def __init__(
+            self,
+            self_code_addr: int,
+            self_state_addr: int,
+            block: Block | None,
+            despecialized: frozenset[int] = frozenset(),
+    ) -> None:
         self.self_code_addr = self_code_addr
         self.self_state_addr = self_state_addr
         self.block = block
+        self.despecialized = despecialized
 
 
 ##
@@ -96,9 +130,47 @@ def _fa_disallow(ctx: FramelessAllowCtx, op: Op) -> bool:
     return False
 
 
+def _is_fl_generic_load_attr(op: Op, despecialized: frozenset[int]) -> bool:
+    return (
+        isinstance(op, Generic) and
+        op.instr.opinfo.name == 'LOAD_ATTR' and
+        (op.instr.oparg & 1) == 0 and
+        op.state is not None and
+        op.state.callee is None and
+        len(op.state.stack) >= 1 and
+        op.instr.offset not in despecialized
+    )
+
+
+def _fa_generic(ctx: FramelessAllowCtx, op: Generic) -> bool:
+    blk = ctx.block
+    st = op.state
+    if blk is None or st is None or not _is_fl_generic_load_attr(op, ctx.despecialized):
+        return False
+    ops = blk.ops
+    for i, item in enumerate(ops):
+        if item is op:
+            if i + 1 >= len(ops):
+                return False
+            nxt = ops[i + 1]
+            return isinstance(nxt, LoadStack) and nxt.depth == len(st.stack) - 1
+    return False
+
+
 def _fa_load_stack(ctx: FramelessAllowCtx, op: LoadStack) -> bool:
     blk = ctx.block
-    if blk is None or len(blk.preds) != 1:
+    if blk is None:
+        return False
+    ops = blk.ops
+    for i, item in enumerate(ops):
+        if item is op:
+            if i > 0 and _is_fl_generic_load_attr(ops[i - 1], ctx.despecialized):
+                prev_st = ops[i - 1].state
+                if prev_st is not None and op.depth == len(prev_st.stack) - 1:
+                    return True
+            break
+
+    if len(blk.preds) != 1:
         return False
     term = blk.preds[0].term
     return (
@@ -108,6 +180,32 @@ def _fa_load_stack(ctx: FramelessAllowCtx, op: LoadStack) -> bool:
         len(term.state.stack) >= 2 and
         type(term.state.stack[-2].value) in VIRTUAL_NON_RANGE_ITER_OPS and
         op.depth == term.instr.stack_depth
+    )
+
+
+def _fa_leaf(ctx: FramelessAllowCtx, op: Leaf) -> bool:
+    return (
+        op.instr.opinfo.name == 'TO_BOOL' and
+        not op.observed and
+        op.state is not None and
+        len(op.args) == 1 and
+        op.instr.offset not in ctx.despecialized
+    )
+
+
+def _fa_call(ctx: FramelessAllowCtx, op: Call) -> bool:
+    return (
+        type(op) is Call and
+        op.python_call and
+        not op.kw and
+        not op.vectorcall and
+        not op.observed and
+        op.state is not None and
+        op.state.callee is None and
+        len(op.args) >= 2 and
+        isinstance(op.args[1], Null) and
+        0 <= op.instr.oparg <= FRAMELESS_MAX_ARGS and
+        op.instr.offset not in ctx.despecialized
     )
 
 
@@ -130,9 +228,21 @@ def _fa_call_builtin(ctx: FramelessAllowCtx, op: CallBuiltin) -> bool:
         return True
     if op.kind in ('any', 'all') and len(op.args) >= 3 and op.args[2].type in (bytes, bytearray):
         return True
-    if op.kind == 'bool1' and len(op.args) >= 3 and op.args[2].type in _FRAMELESS_BOOL_TYPES:
-        return True
-    return op.kind in ('tuple1', 'list1') and len(op.args) >= 3 and op.args[2].type in (tuple, list)
+    if op.kind == 'bool1' and len(op.args) >= 3:
+        if op.args[2].type in _FRAMELESS_BOOL_TYPES:
+            return True
+        return op.instr.offset not in ctx.despecialized
+    if op.kind in ('tuple1', 'list1') and len(op.args) >= 3:
+        arg_t = op.args[2].type
+        if arg_t in _FRAMELESS_SEQ_TYPES:
+            return True
+        return arg_t is None and op.instr.offset not in ctx.despecialized
+    if op.kind == 'set1' and len(op.args) >= 3:
+        arg_t = op.args[2].type
+        if arg_t in _FRAMELESS_SET_TYPES:
+            return op.instr.offset not in ctx.despecialized
+        return arg_t is None and op.instr.offset not in ctx.despecialized
+    return False
 
 
 def _fa_isinstance(ctx: FramelessAllowCtx, op: IsInstance | IsInstanceKnown) -> bool:
@@ -179,7 +289,7 @@ def _fa_call_known(ctx: FramelessAllowCtx, op: CallKnown) -> bool:
 
 def _fa_call_bound(ctx: FramelessAllowCtx, op: CallBound) -> bool:
     nparams = len(op.args) - 1
-    if op.ctor or not (0 <= nparams <= FRAMELESS_MAX_ARGS):
+    if not (0 <= nparams <= FRAMELESS_MAX_ARGS):
         return False
     return not (
         ctx.self_state_addr and
@@ -191,7 +301,10 @@ def _fa_call_bound(ctx: FramelessAllowCtx, op: CallBound) -> bool:
 def _frameless_allow_rules() -> RuleSet[FramelessAllowCtx, bool]:
     rb: RuleBuilder[FramelessAllowCtx, bool] = RuleBuilder(name='frameless_op_allowed')
     rb.dispatch(_DISALLOWED_FRAMELESS_OPS, _fa_disallow)
+    rb.dispatch(Generic, _fa_generic)
     rb.dispatch(LoadStack, _fa_load_stack)
+    rb.dispatch(Leaf, _fa_leaf)
+    rb.dispatch(Call, _fa_call)
     rb.dispatch(Compare, _fa_compare)
     rb.dispatch(CallBuiltin, _fa_call_builtin)
     rb.dispatch((IsInstance, IsInstanceKnown), _fa_isinstance)

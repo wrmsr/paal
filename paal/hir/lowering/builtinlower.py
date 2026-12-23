@@ -34,6 +34,12 @@ _CONTAINER_HELPERS: frozendict[str, str] = frozendict({
     'set1': 'll_builtin_set',
 })
 
+_FL_CONTAINER_HELPERS: frozendict[str, str] = frozendict({
+    'list1': 'll_builtin_list_frameless',
+    'tuple1': 'll_builtin_tuple_frameless',
+    'set1': 'll_builtin_set_frameless',
+})
+
 # `(key_arg_idx, rev_arg_idx)` into `op.args` (`-1` means omitted -> `MirConst(0)`).
 _LIST_SORT_ARGS: frozendict[str, tuple[int, int]] = frozendict({
     'list_sort': (-1, -1),
@@ -113,11 +119,9 @@ def _fl_all_any(ctx: FramelessBuiltinCtx, op: CallBuiltin) -> MirValue:
 def _fl_bool1(ctx: FramelessBuiltinCtx, op: CallBuiltin) -> MirValue:
     e = ctx.e
     b = e.b
-    truth_b = check.not_none(b.call(e.helper('PyObject_IsTrue'), [(Ty.L, e.obj(op.args[2]))], ty=Ty.W))
-    ok_b, err_b = e.cont(), e.cont(cold=True)
-    b.jnz(b.cmp('csltw', truth_b, 0, ty=Ty.W), err_b, ok_b)
-    b.block(err_b, cold=True)
-    e.emit_frameless_throw(op.instr, ctx.state)
+    truth_b = check.not_none(b.call(e.helper('ll_to_bool_frameless'), [(Ty.L, e.obj(op.args[2]))], ty=Ty.W))
+    ok_b = e.cont()
+    b.jnz(b.cmp('csltw', truth_b, 0, ty=Ty.W), e.leave(ctx.state), ok_b)
     b.block(ok_b)
     return e.bool_ref(truth_b)
 
@@ -125,13 +129,15 @@ def _fl_bool1(ctx: FramelessBuiltinCtx, op: CallBuiltin) -> MirValue:
 def _fl_seq1(ctx: FramelessBuiltinCtx, op: CallBuiltin) -> MirValue:
     e = ctx.e
     b = e.b
-    h_fl = 'll_builtin_list' if op.kind == 'list1' else 'll_builtin_tuple'
+    h_fl = _FL_CONTAINER_HELPERS[op.kind]
     built_fl = check.not_none(b.call(
         e.helper(h_fl),
         [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2]))],
         ty=Ty.L,
     ))
-    ok_c, err_c = e.cont(), e.cont(cold=True)
+    no_bail, ok_c, err_c = e.cont(), e.cont(), e.cont(cold=True)
+    b.jnz(b.cmp('ceql', built_fl, 1, ty=Ty.W), e.leave(ctx.state), no_bail)
+    b.block(no_bail)
     b.jnz_nonnull(built_fl, ok_c, err_c)
     b.block(err_c, cold=True)
     e.emit_frameless_throw(op.instr, ctx.state)
@@ -185,7 +191,7 @@ def _frameless_builtin_rules() -> RuleSet[FramelessBuiltinCtx, MirValue]:
     rb.dispatch_key('weakref_call', _fl_weakref_call)
     rb.dispatch_keys(('all', 'any'), _fl_all_any)
     rb.dispatch_key('bool1', _fl_bool1)
-    rb.dispatch_keys(('list1', 'tuple1'), _fl_seq1)
+    rb.dispatch_keys(('list1', 'tuple1', 'set1'), _fl_seq1)
     rb.dispatch_key('len', _fl_len)
     rb.on_default()(_fl_default)
     return rb.build()

@@ -724,24 +724,26 @@ def _an_virtual_record_no_ctor(ctx: AnalyzeCtx, op: VirtualRecord) -> None:
     ctx.add_pin(cls_ref)
     ctx.add_val(TypeCheck(cls_ref, require_ctor_alloc=True))
     for st_off, st_kind, st_attr in op.alloc_stores:
-        if st_kind == 'obj':
+        if st_kind in ('obj', 'inline_obj'):
+            is_slot = st_kind == 'obj'
+            want_plan_kind = 'slot' if is_slot else 'values'
             cands_vr = ([st_attr] if st_attr else []) + _cls_candidate_attrs(rcls_t, ctx.graph_candidate_names)
             matched_vr = ''
             matched_vr_via = False
             for cand in cands_vr:
                 icand = sys.intern(cand)
                 ps_c = _rt.plan_store_attr(rcls_t, icand)
-                if ps_c is not None and ps_c[2] == st_off and ps_c[0] == 'slot':
+                if ps_c is not None and ps_c[2] == st_off and ps_c[0] == want_plan_kind:
                     matched_vr, matched_vr_via = cand, False
                     break
                 ps_c = _rt.plan_field_store(rcls_t, icand, True)
-                if ps_c is not None and ps_c[2] == st_off and ps_c[0] == 'slot':
+                if ps_c is not None and ps_c[2] == st_off and ps_c[0] == want_plan_kind:
                     matched_vr, matched_vr_via = cand, True
                     break
 
             if not matched_vr:
                 raise UncacheableError('virtual_record_slot_mismatch', f'{rcls_t}.{st_attr!r} +{st_off}')
-            ctx.add_val(StorePlanCheck(cls_ref, matched_vr, matched_vr_via, True, st_off))
+            ctx.add_val(StorePlanCheck(cls_ref, matched_vr, matched_vr_via, is_slot, st_off))
         else:
             if not st_attr:
                 raise UncacheableError('virtual_record_member_no_attr', f'{rcls_t} +{st_off} {st_kind}')

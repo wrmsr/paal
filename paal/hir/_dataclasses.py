@@ -8156,7 +8156,7 @@ def _process_dataclass__cf58d3bb34397bb26a87bb8afefa5fc6222bed1e():
 
 
 @_register(
-    installer_sha1='dbad590f21a0d750e9562285594e7e351648f011',
+    installer_sha1='9582d95933f5df63557aff2a7f8aaaab98ae4351',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
@@ -8167,29 +8167,31 @@ def _process_dataclass__cf58d3bb34397bb26a87bb8afefa5fc6222bed1e():
             "rue, False, None, False, None), 'instance', 'value', 'short'), (('merge_block', True, True, None, True, Fa"
             "lse, None, False, None), 'instance', 'value', 'short'), (('edge_states', True, True, None, True, False, No"
             "ne, False, None), 'instance', 'value', 'short'), (('init_rewind_clean', True, True, None, True, False, Non"
-            "e, False, None), 'instance', 'value', False), (('clobbered', True, True, None, True, False, None, False, N"
-            "one), 'instance', 'value', False), (('live_refs', True, True, None, True, False, None, False, None), 'inst"
-            "ance', 'factory', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False),"
-            " (), (False,), (False,), (None,), (None,)))"
+            "e, False, None), 'instance', 'value', False), (('pre_init_vids', True, True, None, True, False, None, Fals"
+            "e, None), 'instance', 'factory', 'short'), (('clobbered', True, True, None, True, False, None, False, None"
+            "), 'instance', 'value', False), (('live_refs', True, True, None, True, False, None, False, None), 'instanc"
+            "e', 'factory', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), ()"
+            ", (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.passes.escape.pea.model', 'ObjState'),
     ),
 )
-def _process_dataclass__dbad590f21a0d750e9562285594e7e351648f011():
+def _process_dataclass__9582d95933f5df63557aff2a7f8aaaab98ae4351():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__clobbered__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__clobbered__ = __dc_gen__spec__.fields[9].default
         __dc_gen__init__default__edge_states__ = __dc_gen__spec__.fields[6].default
         __dc_gen__init__default__init_rewind_clean__ = __dc_gen__spec__.fields[7].default
         __dc_gen__init__default__mat_val__ = __dc_gen__spec__.fields[4].default
         __dc_gen__init__default__merge_block__ = __dc_gen__spec__.fields[5].default
-        __dc_gen__init__factory__live_refs__ = __dc_gen__spec__.fields[9].default_factory
+        __dc_gen__init__factory__live_refs__ = __dc_gen__spec__.fields[10].default_factory
+        __dc_gen__init__factory__pre_init_vids__ = __dc_gen__spec__.fields[8].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
@@ -8211,6 +8213,7 @@ def _process_dataclass__dbad590f21a0d750e9562285594e7e351648f011():
                     self.merge_block == other.merge_block and
                     self.edge_states == other.edge_states and
                     self.init_rewind_clean == other.init_rewind_clean and
+                    self.pre_init_vids == other.pre_init_vids and
                     self.clobbered == other.clobbered and
                     self.live_refs == other.live_refs
                 )
@@ -8230,6 +8233,7 @@ def _process_dataclass__dbad590f21a0d750e9562285594e7e351648f011():
             merge_block=__dc_gen__init__default__merge_block__,
             edge_states=__dc_gen__init__default__edge_states__,
             init_rewind_clean=__dc_gen__init__default__init_rewind_clean__,
+            pre_init_vids=__dc_gen__HAS_DEFAULT_FACTORY__,
             clobbered=__dc_gen__init__default__clobbered__,
             live_refs=__dc_gen__HAS_DEFAULT_FACTORY__,
         ):
@@ -8241,6 +8245,7 @@ def _process_dataclass__dbad590f21a0d750e9562285594e7e351648f011():
             self.merge_block = merge_block
             self.edge_states = edge_states
             self.init_rewind_clean = init_rewind_clean
+            self.pre_init_vids = __dc_gen__init__factory__pre_init_vids__() if pre_init_vids is __dc_gen__HAS_DEFAULT_FACTORY__ else pre_init_vids
             self.clobbered = clobbered
             self.live_refs = __dc_gen__init__factory__live_refs__() if live_refs is __dc_gen__HAS_DEFAULT_FACTORY__ else live_refs
 
@@ -8259,6 +8264,7 @@ def _process_dataclass__dbad590f21a0d750e9562285594e7e351648f011():
                 'merge_block',
                 'edge_states',
                 'init_rewind_clean',
+                'pre_init_vids',
                 'clobbered',
                 'live_refs',
             ),
@@ -8281,6 +8287,8 @@ def _process_dataclass__dbad590f21a0d750e9562285594e7e351648f011():
             if (s := __dc_gen__short_repr__(self.edge_states)) is not None:
                 parts.append(f"edge_states={s}")
             parts.append(f"init_rewind_clean={self.init_rewind_clean!r}")
+            if (s := __dc_gen__short_repr__(self.pre_init_vids)) is not None:
+                parts.append(f"pre_init_vids={s}")
             parts.append(f"clobbered={self.clobbered!r}")
             if (s := __dc_gen__short_repr__(self.live_refs)) is not None:
                 parts.append(f"live_refs={s}")

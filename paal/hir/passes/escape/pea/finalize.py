@@ -1,6 +1,8 @@
 """Plan finalization, benefit pruning, and universal `VId`-ownership abort-propagation fixpoint for PEA."""
+import ctypes as ct
 import typing as ta
 
+from ..... import _rt
 from ....ir.graphs import Block
 from ....ir.graphs import Branch
 from ....ir.graphs import Leave
@@ -38,6 +40,22 @@ if ta.TYPE_CHECKING:
 
 
 ##
+
+
+_LL = _rt.get_ll_layout()
+_ROTE = _rt.get_rote_layout()
+_TPFLAGS_INLINE_REQ: int = (
+    _ROTE['tpflags_heaptype'] |
+    _ROTE['tpflags_inline_values'] |
+    _ROTE['tpflags_managed_dict']
+)
+
+
+def _cls_has_inline_values(cls: type) -> bool:
+    flags = ct.c_ulong.from_address(id(cls) + _LL['type_flags_offset']).value
+    if (flags & _TPFLAGS_INLINE_REQ) != _TPFLAGS_INLINE_REQ:
+        return False
+    return bool(ct.c_void_p.from_address(id(cls) + _ROTE['heaptype_cached_keys_offset']).value)
 
 
 def _iter_fold_extra_values(extra: ta.Any) -> ta.Iterator[Value]:
@@ -622,10 +640,13 @@ class _PlanFinalizer:
         ana = self._a
         changed = False
 
-        # `VirtualRecord(ctor=None)` only materializes `__slots__` offsets, not managed-dict inline values.
+        # `VirtualRecord(ctor=None)` materializes `__slots__` and inline-values (`Py_TPFLAGS_INLINE_VALUES`) fields;
+        # dict-bearing classes without inline split keys cannot materialize non-slot fields in cold snapshots.
         for vid_ns in list(self.active):
             desc_ns = ana.descs[vid_ns]
             if not (isinstance(desc_ns, AllocDesc) and desc_ns.cls.__dictoffset__ != 0):
+                continue
+            if _cls_has_inline_values(desc_ns.cls):
                 continue
 
             needs_non_slot_vr = False

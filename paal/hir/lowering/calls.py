@@ -26,16 +26,21 @@ from .callframeless import call_result
 from .callframeless import call_taking
 from .callframeless import call_window
 from .callframeless import check_pending_frame_obj
+from .callframeless import close_active_inputs
 from .callframeless import close_popped_inputs
 from .callframeless import emit_frameless_prefix
+from .callframeless import emit_frameless_resume_path
 from .callframeless import ensure_partial_setup as _ensure_partial_setup  # noqa: F401
 from .callframeless import load_ob_type
 from .callframeless import pick_unboxed_obj_sig
+from .callframeless import prepare_frameless_call_args
 from .entries import CALL_BOUND
 from .entries import CALL_FOUND
 from .entries import CALL_KNOWN
 from .entries import CALL_VEC
 from .framelessplan import FRAMELESS_MAX_ARGS
+from .framelessplan import FRAMELESS_RESUME
+from .framelessplan import FRAMELESS_SOFT_DEOPT
 from .rules import Emitter
 from .rules import lowers
 
@@ -76,8 +81,91 @@ def _call_getter(e: Emitter, op: CallGetter) -> MirValue | None:
     return ref
 
 
+def _emit_call_dynamic_frameless(e: Emitter, op: Call) -> MirValue:
+    b = e.b
+    fl = check.not_none(e.frameless)
+    state = check.not_none(op.state)
+    n_in = op.window
+    call_args = list(op.args[2:])
+    nargs = len(call_args)
+
+    fast_fn = check.not_none(b.call(
+        e.helper('ll_resolve_frameless_call'),
+        [
+            (Ty.L, e.tstate),
+            (Ty.L, e.entry_breaker),
+            (Ty.L, e.obj(op.args[0])),
+            (Ty.W, MirConst(nargs)),
+            (Ty.L, e.scratch),
+            (Ty.L, b.add(e.scratch, 8)),
+        ],
+        ty=Ty.L,
+    ))
+    has_fn, hard_fb, soft_fb, done = e.cont(), e.cont(cold=True), e.cont(cold=True), e.cont()
+    check_soft = e.cont(cold=True)
+    b.jnz(b.cmp('cugtl', fast_fn, 1, ty=Ty.W), has_fn, check_soft)
+
+    b.block(check_soft, cold=True)
+    b.jnz(b.cmp('ceql', fast_fn, 1, ty=Ty.W), soft_fb, hard_fb)
+
+    b.block(soft_fb, cold=True)
+    fl.emit_resume_exit(state, offset=op.instr.offset, next_offset=FRAMELESS_SOFT_DEOPT, is_leaf=True)
+
+    b.block(hard_fb, cold=True)
+    fl.emit_resume_exit(state, offset=op.instr.offset, is_leaf=True)
+
+    b.block(has_fn)
+    func_val = b.load(e.scratch, ty=Ty.L)
+    self_val = b.load(b.add(e.scratch, 8), ty=Ty.L)
+    cargs_plain, boxed_temps = prepare_frameless_call_args(e, func_val, call_args, 0)
+    if nargs < FRAMELESS_MAX_ARGS:
+        plain_lbl, meth_lbl, after_call = e.cont(), e.cont(), e.cont()
+        b.jnz_nonnull(self_val, meth_lbl, plain_lbl)
+        b.block(plain_lbl)
+        b.store(check.not_none(b.call(fast_fn, cargs_plain, ty=Ty.L)), e.meet, ty=Ty.L)
+        b.jmp(after_call)
+        b.block(meth_lbl)
+        cargs_meth = [cargs_plain[0], cargs_plain[1], cargs_plain[2], (Ty.L, self_val), *cargs_plain[3:]]
+        b.store(check.not_none(b.call(fast_fn, cargs_meth, ty=Ty.L)), e.meet, ty=Ty.L)
+        b.jmp(after_call)
+        b.block(after_call)
+        res = b.load(e.meet, ty=Ty.L)
+    else:
+        res = check.not_none(b.call(fast_fn, cargs_plain, ty=Ty.L))
+
+    for t in boxed_temps:
+        b.sr_close(t)
+
+    fl_ok, fl_slow = e.cont(), e.cont(cold=True)
+    b.jnz(b.cmp('cugtl', res, FRAMELESS_RESUME, ty=Ty.W), fl_ok, fl_slow)
+
+    b.block(fl_ok)
+    close_active_inputs(e, state, n_in)
+    b.store(res, e.meet, ty=Ty.L)
+    b.jmp(done)
+
+    b.block(fl_slow, cold=True)
+    emit_frameless_resume_path(
+        e,
+        op,
+        state,
+        n_in,
+        res,
+        fallback=soft_fb,
+        done=done,
+        steals_inputs=True,
+        unboxed_ret_int=False,
+    )
+
+    b.block(done)
+    return call_result(e, op, state, n_in, b.sr_steal(b.load(e.meet, ty=Ty.L)), lent=False)
+
+
 @lowers(Call)
 def _call(e: Emitter, op: Call) -> MirValue | None:
+    if e.frameless is not None:
+        return _emit_call_dynamic_frameless(e, op)
+
     b = e.b
     state, n_in, window = call_window(e, op, taking=True)
     if op.vectorcall:
@@ -386,7 +474,12 @@ def _emit_call_bound_frameless(
 ) -> MirValue:
     b = e.b
     call_args = list(op.args[1:])
-    ub_sig = pick_unboxed_obj_sig(e, op.state_addr, op.state_addr == _rt.code_state_addr(e.code), call_args)
+    ctor_inst = e.val(op.args[1]) if op.ctor else None
+    ub_sig = (
+        0
+        if op.ctor else
+        pick_unboxed_obj_sig(e, op.state_addr, op.state_addr == _rt.code_state_addr(e.code), call_args)
+    )
     done = e.cont()
     fallback = emit_frameless_prefix(
         e,
@@ -401,29 +494,49 @@ def _emit_call_bound_frameless(
         steals_inputs=False,
         done=done,
         unboxed_sig=ub_sig,
+        ctor_inst=ctor_inst,
     )
     b.block(fallback, cold=True)
 
     if e.frameless is not None:
-        e.frameless.emit_resume_exit(state, offset=op.instr.offset, is_leaf=True)
+        e.frameless.emit_resume_exit(
+            state,
+            offset=op.instr.offset,
+            pending_drop=ctor_inst,
+            is_leaf=True,
+        )
     else:
         made = e.call_out_side(op.instr, state, pop=n_in)
         res = _emit_call_bound_helper(e, op, nparams)
         ok, err = e.cont(cold=True), e.cont(cold=True)
         b.jnz_nonnull(res, ok, err)
         b.block(err, cold=True)
+        if ctor_inst is not None:
+            b.sr_close(ctor_inst)
         if state.callee is None:
             close_popped_inputs(e, state, base)
         b.jmp(e.raised(op.instr, state, taken=n_in))
 
         b.block(ok, cold=True)
-        check_pending_frame_obj(e, op, state, n_in, res, taken=False, cold=True)
-        e.end_call_out_side(op, b.sr_steal(res), made)
-        b.store(res, e.meet, ty=Ty.L)
-        b.jmp(done)
+        if ctor_inst is not None:
+            fb_none, fb_bad = e.cont(cold=True), e.cont(cold=True)
+            b.jnz(b.cmp('ceql', res, id(None), ty=Ty.W), fb_none, fb_bad)
+            b.block(fb_bad, cold=True)
+            b.call(e.helper('ll_init_non_none_error'), [(Ty.L, res)], ty=None)
+            b.jmp(err)
+            b.block(fb_none, cold=True)
+            check_pending_frame_obj(e, op, state, n_in, b.sr_as_obj_borrow(ctor_inst), taken=False, cold=True)
+            e.end_call_out_side(op, ctor_inst, made)
+            b.jmp(done)
+        else:
+            check_pending_frame_obj(e, op, state, n_in, res, taken=False, cold=True)
+            e.end_call_out_side(op, b.sr_steal(res), made)
+            b.store(res, e.meet, ty=Ty.L)
+            b.jmp(done)
 
     b.block(done)
-    return call_result(e, op, state, n_in, b.sr_steal(b.load(e.meet, ty=Ty.L)), lent=False)
+    out = ctor_inst if ctor_inst is not None else b.sr_steal(b.load(e.meet, ty=Ty.L))
+    return call_result(e, op, state, n_in, out, lent=False)
 
 
 @lowers(CallBound)
@@ -467,7 +580,6 @@ def _call_bound(e: Emitter, op: CallBound) -> MirValue | None:
 
     can_try_fl = (
         e.direct_entries and
-        not op.ctor and
         not op.observed and
         0 <= nparams <= FRAMELESS_MAX_ARGS and
         (e.frameless is not None or state.callee is not None or not e.has_held_from(len(state.stack) - n_in)) and

@@ -291,11 +291,17 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
     if abc_addr:
         m[abc_addr] = RuntimeAddrSlot('abc_counter')
 
+    from ...llpy.lib.containers import ACCUMULATE_TYPE_ADDR  # noqa: PLC0415
+    from ...llpy.lib.containers import CHAIN_TYPE_ADDR  # noqa: PLC0415
+    from ...llpy.lib.containers import DEQUE_ITER_TYPE_ADDR  # noqa: PLC0415
     from ...llpy.lib.containers import SRE_MATCH_TYPE_ADDR  # noqa: PLC0415
     from ...llpy.lib.typechecks import INST_NO_ADDR  # noqa: PLC0415
     from ...llpy.lib.typechecks import INST_YES_ADDR  # noqa: PLC0415
     from ...llpy.lib.typechecks import PLAIN_CLASS_CACHE_ADDR  # noqa: PLC0415
 
+    m[ACCUMULATE_TYPE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.containers:ACCUMULATE_TYPE_ADDR')
+    m[CHAIN_TYPE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.containers:CHAIN_TYPE_ADDR')
+    m[DEQUE_ITER_TYPE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.containers:DEQUE_ITER_TYPE_ADDR')
     m[SRE_MATCH_TYPE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.containers:SRE_MATCH_TYPE_ADDR')
     m[PLAIN_CLASS_CACHE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.typechecks:PLAIN_CLASS_CACHE_ADDR')
     m[INST_YES_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.typechecks:INST_YES_ADDR')

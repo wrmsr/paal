@@ -19,6 +19,7 @@ from .merging import field_val_rep
 from .merging import fields_layout_key
 from .merging import merge_field_rep
 from .merging import merge_predecessors
+from .merging import preserves_field_order
 from .model import FieldKey
 from .model import FieldSlot
 from .model import LocalBinding
@@ -158,10 +159,8 @@ def _build_rebound_local_phis(
     hdr_live_phis: dict[int, SyntheticPhi] = {}
 
     for lidx, (syn_vid, syn_desc) in lm.rebound_locals.items():
-        fkeys = sorted(
-            (fk for (tag, li, fk) in lm.refined_reps if tag == 'local' and li == lidx),
-            key=str,
-        )
+        fkeys_iter = (fk for (tag, li, fk) in lm.refined_reps if tag == 'local' and li == lidx)
+        fkeys = list(fkeys_iter) if preserves_field_order(syn_desc) else sorted(fkeys_iter, key=str)
         if not fkeys:
             continue
 
@@ -251,10 +250,8 @@ def _build_loop_ir_phi_bindings(
                 ana.block_dead_phis[hdr].append((syn_vid_p, hdr, phi))
                 continue
 
-            fkeys_p = sorted(
-                (fk for (tag, pid, fk) in lm.refined_reps if tag == 'phi' and pid == id(phi)),
-                key=str,
-            )
+            fkeys_p_iter = (fk for (tag, pid, fk) in lm.refined_reps if tag == 'phi' and pid == id(phi))
+            fkeys_p = list(fkeys_p_iter) if preserves_field_order(syn_desc_p) else sorted(fkeys_p_iter, key=str)
             e_inc0 = phi.incoming[pred_idx_h[live_entries[0]]]
             evid0 = ana.edge_out_state_ro(live_entries[0], hdr).aliases.get(e_inc0)
             eost0 = base.objects.get(evid0) if evid0 is not None else None
@@ -489,20 +486,20 @@ def _detect_new_rebound_local(
     if lidx < ana.graph.argcount:
         return False
 
-    be_descs: list[tuple[ObjectDesc, ta.Any]] = []
+    be_descs: list[tuple[ObjectDesc, ta.Any, ta.Mapping[FieldKey, FieldSlot]]] = []
     for be in live_backs:
         blb = ana.out_states[be].locals_.get(lidx)
         if blb is None or blb.vid is None:
             return False
         bost = ana.out_states[be].objects.get(blb.vid)
-        if bost is None or bost.kind != 'virtual' or bost.fields is None:
+        if bost is None or bost.kind != 'virtual' or not bost.fields:
             return False
-        be_descs.append((bost.desc, fields_layout_key(bost.desc, bost.fields)))
+        be_descs.append((bost.desc, fields_layout_key(bost.desc, bost.fields), bost.fields))
     if not be_descs:
         return False
 
-    first_mk, first_keys = be_descs[0][0].merge_key(), be_descs[0][1]
-    if not first_keys or not all(d.merge_key() == first_mk and ks == first_keys for d, ks in be_descs[1:]):
+    first_mk, first_lkey, first_fields = be_descs[0][0].merge_key(), be_descs[0][1], be_descs[0][2]
+    if not all(d.merge_key() == first_mk and lk == first_lkey for d, lk, _ in be_descs[1:]):
         return False
 
     entry_states = [ana.out_states[ep] for ep in lm.entry_preds if ep in ana.out_states]
@@ -520,7 +517,7 @@ def _detect_new_rebound_local(
         eost.kind == 'virtual' and
         eost.fields is not None and
         eost.desc.merge_key() == first_mk and
-        fields_layout_key(eost.desc, eost.fields) == first_keys
+        fields_layout_key(eost.desc, eost.fields) == first_lkey
         for es in entry_states
     )
 
@@ -537,7 +534,7 @@ def _detect_new_rebound_local(
 
     syn_vid = ana.alloc_vid(be_descs[0][0], def_block=hdr)
     lm.rebound_locals[lidx] = (syn_vid, be_descs[0][0])
-    for fk in first_keys:
+    for fk in first_fields:
         all_s: list[FieldSlot] = []
         if entry_all_compat:
             for es in entry_states:

@@ -50,6 +50,7 @@ class PyType(CStruct):
     tp_flags = Field(LL['type_flags_offset'], u64)
     tp_as_number = Field(LL['type_as_number_offset'], ptr)
     tp_as_sequence = Field(LL['type_as_sequence_offset'], ptr)
+    tp_as_mapping = Field(LL['type_as_mapping_offset'], ptr)
     tp_as_async = Field(LL['type_as_async_offset'], ptr)
     tp_call = Field(LL['type_call_offset'], ptr)
     tp_iter = Field(LL['type_iter_offset'], ptr)

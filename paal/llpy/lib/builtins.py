@@ -4,6 +4,7 @@ Pure-Python MIR-compiled implementations of hot CPython builtins (`all`, `any`, 
 avoids C-to-Python callbacks, drives compiled generators directly via `rt_gen_resume`, and invokes compiled 1-arg
 Python callbacks (and 2-arg bound methods) through `fast_frameless_entry` with zero frame allocation.
 """
+import array
 import builtins
 import ctypes as ct
 
@@ -27,6 +28,7 @@ from ..layouts import PyRangeIter
 from ..layouts import PySet
 from ..layouts import PyTuple
 from ..layouts import PyTupleIter
+from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..layouts import PyVarObj
 from ..types import NULL
@@ -144,6 +146,15 @@ FLOAT_TYPE_ADDR: int = LL['float_type_addr']
 UNICODE_TYPE_ADDR: int = OBJ.unicode_type_addr
 BYTES_TYPE_ADDR: int = OBJ.bytes_type_addr
 BYTEARRAY_TYPE_ADDR: int = OBJ.bytearray_type_addr
+ARRAY_TYPE_ADDR: int = id(array.array)
+RANGE_TYPE_ADDR: int = id(range)
+NONE_TYPE_ADDR: int = OBJ.none_type_addr
+DICT_KEYS_TYPE_ADDR: int = id(type({}.keys()))
+DICT_VALUES_TYPE_ADDR: int = id(type({}.values()))
+DICT_ITEMS_TYPE_ADDR: int = id(type({}.items()))
+NB_BOOL_OFF: int = LL['nb_bool_offset']
+MP_LENGTH_OFF: int = LL['mp_length_offset']
+SQ_LENGTH_OFF: int = LL['sq_length_offset']
 LIST_TYPE_ADDR: int = OBJ.list_type_addr
 TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
 FROZENDICT_TYPE_ADDR: int = OBJ.frozendict_type_addr
@@ -1248,6 +1259,233 @@ def _ll_builtin_minmax(tstate: ptr, iterable: ptr, key: ptr, is_max: bool_) -> p
                     decref(cand, tid)
 
 
+# cpy: Objects/object.c:PyObject_IsTrue
+@mir_fn
+def ll_to_bool_frameless(obj: ptr) -> i32:
+    """Pure non-Python truthiness check for frameless entries: returns 0, 1, or -1 (bail, no exception)."""
+
+    t: i32 = _fast_is_true_pure(obj)
+    if likely(t != i32(2)):
+        return t
+    tp: ptr = PyObj(obj).ob_type
+    if tp in (BYTEARRAY_TYPE_ADDR, ARRAY_TYPE_ADDR):
+        return i32(1) if PyVarObj(obj).ob_size != 0 else i32(0)
+    nb: ptr = PyType(tp).tp_as_number
+    if nb != NULL and load_ptr(nb, NB_BOOL_OFF) != NULL:
+        return i32(-1)
+    mp: ptr = PyType(tp).tp_as_mapping
+    if mp != NULL and load_ptr(mp, MP_LENGTH_OFF) != NULL:
+        return i32(-1)
+    sq: ptr = PyType(tp).tp_as_sequence
+    if sq != NULL and load_ptr(sq, SQ_LENGTH_OFF) != NULL:
+        return i32(-1)
+    return i32(1)
+
+
+# cpy: Objects/abstract.c:PySequence_List
+@mir_inline
+def _is_frameless_pure_iterable_tp(tp: ptr) -> bool_:
+    return tp in (
+        UNICODE_TYPE_ADDR,
+        BYTES_TYPE_ADDR,
+        BYTEARRAY_TYPE_ADDR,
+        RANGE_TYPE_ADDR,
+        SET_TYPE_ADDR,
+        FROZENSET_TYPE_ADDR,
+        DICT_TYPE_ADDR,
+        FROZENDICT_TYPE_ADDR,
+        DICT_KEYS_TYPE_ADDR,
+        DICT_VALUES_TYPE_ADDR,
+        DICT_ITEMS_TYPE_ADDR,
+        RANGEITER_TYPE_ADDR,
+    )
+
+
+# cpy: Objects/abstract.c:PySequence_List, Objects/listobject.c:_list_extend
+@mir_fn
+def ll_builtin_list_frameless(tstate: ptr, iterable: ptr) -> ptr:
+    """Pure non-Python `list(iterable)` for frameless entries: returns owned list, ptr(1) bail, or NULL OOM."""
+
+    tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+    tp: ptr = PyObj(iterable).ob_type
+    if tp == LIST_TYPE_ADDR:
+        l_in = PyList(iterable)
+        lst_uniq: bool_ = (
+            atomic_load_u8_relaxed(iterable, OB_MUTEX_OFF) == u8(0) and
+            l_in.ob_ref_local == u32(1) and
+            l_in.ob_tid == tid and
+            l_in.ob_ref_shared == 0
+        )
+        if likely(lst_uniq or mutex_trylock(iterable)):
+            sz: i64 = l_in.ob_size
+            res_l: ptr = cpy.PyList_New(sz)
+            if unlikely(res_l == NULL):
+                if not lst_uniq:
+                    mutex_unlock(iterable)
+                return NULL
+            src: ptr = l_in.ob_item
+            dst: ptr = PyList(res_l).ob_item
+            i: i64 = 0
+            while i < sz:
+                el: ptr = load_ptr(src, i * 8)
+                incref(el, tid)
+                store_ptr(dst, i * 8, el)
+                i += 1
+            if not lst_uniq:
+                mutex_unlock(iterable)
+            return res_l
+        return cpy.PySequence_List(iterable)
+
+    if tp == TUPLE_TYPE_ADDR:
+        t_in = PyTuple(iterable)
+        tsz: i64 = t_in.ob_size
+        res_t: ptr = cpy.PyList_New(tsz)
+        if unlikely(res_t == NULL):
+            return NULL
+        tdst: ptr = PyList(res_t).ob_item
+        ti: i64 = 0
+        while ti < tsz:
+            tel: ptr = t_in.ob_item[ti]
+            incref(tel, tid)
+            store_ptr(tdst, ti * 8, tel)
+            ti += 1
+        return res_t
+
+    if _is_frameless_pure_iterable_tp(tp):
+        return cpy.PySequence_List(iterable)
+
+    return ptr(1)
+
+
+# cpy: Objects/abstract.c:PySequence_Tuple, Objects/listobject.c:PyList_AsTuple
+@mir_fn
+def ll_builtin_tuple_frameless(tstate: ptr, iterable: ptr) -> ptr:
+    """Pure non-Python `tuple(iterable)` for frameless entries: returns owned tuple, ptr(1) bail, or NULL OOM."""
+
+    tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+    tp: ptr = PyObj(iterable).ob_type
+    if tp == TUPLE_TYPE_ADDR:
+        incref(iterable, tid)
+        return iterable
+
+    if tp == LIST_TYPE_ADDR:
+        l_in = PyList(iterable)
+        tup_uniq: bool_ = (
+            atomic_load_u8_relaxed(iterable, OB_MUTEX_OFF) == u8(0) and
+            l_in.ob_ref_local == u32(1) and
+            l_in.ob_tid == tid and
+            l_in.ob_ref_shared == 0
+        )
+        if likely(tup_uniq or mutex_trylock(iterable)):
+            sz: i64 = l_in.ob_size
+            tup_l: ptr = cpy.PyTuple_New(sz)
+            if unlikely(tup_l == NULL):
+                if not tup_uniq:
+                    mutex_unlock(iterable)
+                return NULL
+            src: ptr = l_in.ob_item
+            i: i64 = 0
+            while i < sz:
+                el: ptr = load_ptr(src, i * 8)
+                incref(el, tid)
+                store_ptr(tup_l, TUPLE_ITEMS_OFF + i * 8, el)
+                i += 1
+            if not tup_uniq:
+                mutex_unlock(iterable)
+            return tup_l
+        return cpy.PySequence_Tuple(iterable)
+
+    if _is_frameless_pure_iterable_tp(tp):
+        return cpy.PySequence_Tuple(iterable)
+
+    return ptr(1)
+
+
+# cpy: Objects/setobject.c:PySet_New, Objects/setobject.c:PySet_Add
+@mir_fn
+def ll_builtin_set_frameless(tstate: ptr, iterable: ptr) -> ptr:
+    """Pure non-Python `set(iterable)` for frameless entries: returns owned set, ptr(1) bail, or NULL OOM."""
+
+    tp: ptr = PyObj(iterable).ob_type
+    if tp in (
+            SET_TYPE_ADDR,
+            FROZENSET_TYPE_ADDR,
+            UNICODE_TYPE_ADDR,
+            BYTES_TYPE_ADDR,
+            BYTEARRAY_TYPE_ADDR,
+            RANGE_TYPE_ADDR,
+    ):
+        return cpy.PySet_New(iterable)
+
+    if tp == TUPLE_TYPE_ADDR:
+        t_in = PyTuple(iterable)
+        tsz: i64 = t_in.ob_size
+        ti: i64 = 0
+        while ti < tsz:
+            etp: ptr = PyObj(t_in.ob_item[ti]).ob_type
+            if unlikely(
+                    etp not in (
+                        INT_TYPE_ADDR,
+                        UNICODE_TYPE_ADDR,
+                        BYTES_TYPE_ADDR,
+                        FLOAT_TYPE_ADDR,
+                        BOOL_TYPE_ADDR,
+                        NONE_TYPE_ADDR,
+                    ),
+            ):
+                return ptr(1)
+            ti += 1
+        return cpy.PySet_New(iterable)
+
+    if tp == LIST_TYPE_ADDR:
+        tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+        l_in = PyList(iterable)
+        set_uniq: bool_ = (
+            atomic_load_u8_relaxed(iterable, OB_MUTEX_OFF) == u8(0) and
+            l_in.ob_ref_local == u32(1) and
+            l_in.ob_tid == tid and
+            l_in.ob_ref_shared == 0
+        )
+        if likely(set_uniq or mutex_trylock(iterable)):
+            sz: i64 = l_in.ob_size
+            src: ptr = l_in.ob_item
+            i: i64 = 0
+            while i < sz:
+                etp_l: ptr = PyObj(load_ptr(src, i * 8)).ob_type
+                if unlikely(
+                        etp_l not in (
+                            INT_TYPE_ADDR,
+                            UNICODE_TYPE_ADDR,
+                            BYTES_TYPE_ADDR,
+                            FLOAT_TYPE_ADDR,
+                            BOOL_TYPE_ADDR,
+                            NONE_TYPE_ADDR,
+                        ),
+                ):
+                    if not set_uniq:
+                        mutex_unlock(iterable)
+                    return ptr(1)
+                i += 1
+            res_s: ptr = cpy.PySet_New(NULL)
+            if unlikely(res_s == NULL):
+                if not set_uniq:
+                    mutex_unlock(iterable)
+                return NULL
+            j: i64 = 0
+            while j < sz:
+                if unlikely(cpy.PySet_Add(res_s, load_ptr(src, j * 8)) < i32(0)):
+                    if not set_uniq:
+                        mutex_unlock(iterable)
+                    decref(res_s, tid)
+                    return NULL
+                j += 1
+            if not set_uniq:
+                mutex_unlock(iterable)
+            return res_s
+
+    return ptr(1)
+
+
 ##
 # Registration
 
@@ -1265,5 +1503,9 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_builtin_list', ll_builtin_list)
     reg.register('ll_builtin_tuple', ll_builtin_tuple)
     reg.register('ll_builtin_set', ll_builtin_set)
+    reg.register('ll_to_bool_frameless', ll_to_bool_frameless)
+    reg.register('ll_builtin_list_frameless', ll_builtin_list_frameless)
+    reg.register('ll_builtin_tuple_frameless', ll_builtin_tuple_frameless)
+    reg.register('ll_builtin_set_frameless', ll_builtin_set_frameless)
     reg.register('ll_builtin_min', _ll_builtin_minmax, spec={'is_max': False})
     reg.register('ll_builtin_max', _ll_builtin_minmax, spec={'is_max': True})

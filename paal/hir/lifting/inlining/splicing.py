@@ -13,6 +13,7 @@ from ....utils import dataclasses as dc
 from ...ir.graphs import Block
 from ...ir.graphs import Branch
 from ...ir.graphs import Jump
+from ...ir.ops import BoolNot
 from ...ir.ops import BoolOf
 from ...ir.ops import BuildDict
 from ...ir.ops import CheckBreaker
@@ -22,6 +23,7 @@ from ...ir.ops import ConstBool
 from ...ir.ops import GuardFunction
 from ...ir.ops import GuardGlobal
 from ...ir.ops import GuardIs
+from ...ir.ops import IsTrue
 from ...ir.ops import ListToTuple
 from ...ir.ops import LoadField
 from ...ir.ops import Null
@@ -563,6 +565,17 @@ def _emit_splice_exits(
             after.stack.append(Entry(lf.emit_at(Null()), owned=False))
             after.stack.append(way.result)
             extra_ret = []
+        elif req.instr.opinfo.name == 'CONTAINS_OP':
+            flag_v = way.result.value
+            if isinstance(flag_v, Const) and type(flag_v.obj) is bool:
+                flag_v = lf.emit_at(ConstBool(value=bool(flag_v.obj) ^ bool(req.instr.oparg & 1)))
+            else:
+                if flag_v.rep is not Rep.BOOL:
+                    flag_v = lf.emit_at(IsTrue(args=[flag_v]))
+                if req.instr.oparg & 1:
+                    flag_v = lf.emit_at(BoolNot(args=[flag_v]))
+            after.stack.append(Entry(flag_v, owned=False))
+            extra_ret = [way.result.value] if way.result.owned and way.result.value.rep is Rep.REF else []
         else:
             after.stack.append(way.result)
             extra_ret = []
@@ -625,7 +638,11 @@ def _emit_resumed_exit(
     lf.ran_python_at(then)
 
     if not req.discard_result:
-        reps = {Rep.REF} if req.ctor_inst is not None else {way.result.value.rep for way in exits}
+        reps = (
+            {Rep.REF} if req.ctor_inst is not None else
+            {Rep.BOOL} if req.instr.opinfo.name == 'CONTAINS_OP' else
+            {way.result.value.rep for way in exits}
+        )
         rep = next(iter(reps)) if len(reps) == 1 else Rep.REF
         if rep is not Rep.REF:
             st = lf.state

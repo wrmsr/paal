@@ -60,6 +60,11 @@ _GUARD_TYPE_ADDRS: frozendict[type, int] = frozendict({
 })
 
 
+_BAIL_PURE_C_HELPERS: frozenset[str] = frozenset({
+    'll_bytes_decode_utf8_2',
+})
+
+
 ##
 # C calling conventions & CallC
 
@@ -160,6 +165,10 @@ def _call_c_pure(e: Emitter, op: CallC) -> MirValue:
             [(Ty.L, cself), *[(Ty.L, a) for a in args]],
             ty=Ty.L,
         ))
+        if op.ll_helper in _BAIL_PURE_C_HELPERS:
+            no_bail = e.cont()
+            b.jnz(b.cmp('ceql', res, 1, ty=Ty.W), e.leave(state), no_bail)
+            b.block(no_bail)
     else:
         res = _c_convention(
             e,

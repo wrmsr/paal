@@ -25,6 +25,7 @@ from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import BoolOf
 from ..ir.ops import BoolToInt
+from ..ir.ops import BuildTuple
 from ..ir.ops import ByteArrayItem
 from ..ir.ops import ByteArraySlice
 from ..ir.ops import BytesItem
@@ -1076,6 +1077,14 @@ class BuiltinRules:
                 return True, None
             return False, None
 
+        if (
+            known_h is tuple and
+            isinstance(haystack.value, BuildTuple) and
+            len(haystack.value.args) <= 4 and
+            nt is None
+        ):
+            return True, None
+
         if ht is list and is_pure_eq_cls(nt):
             if known_h is list:
                 ok = self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
@@ -1097,7 +1106,7 @@ class BuiltinRules:
 
         return False, None
 
-    def contains(self, instr: DecodedInstr) -> bool:
+    def contains(self, instr: DecodedInstr, lift_instr: LiftInstrFn) -> bool:
         """CONTAINS_OP for pure built-in cases (`str in str`, pure key in exact `dict`/`set`/`frozenset`, or poly)."""
 
         lf = self._l
@@ -1116,6 +1125,40 @@ class BuiltinRules:
 
         if self._contains_unboxed_int(instr, needle, haystack, nt, ht, known_h, state):
             return True
+
+        if (
+            not lf.observed and
+            ht is not None and
+            ht not in (str, dict, frozendict, set, frozenset, tuple, list) and
+            lf.can_call_out(instr)
+        ):
+            dunder = plan_dunder_method(ht, '__contains__')
+            guard_other = (
+                (nt, nver)
+                if nt is not None and
+                needle.value.rep is Rep.REF and
+                needle.local is None and
+                not isinstance(needle.value, (VirtualTuple, VirtualEmptyDict)) and
+                lf.known_type(needle.value) is None and
+                (nver := _rt.type_version(nt))
+                else None
+            )
+            if dunder is not None and self._splicer.splice(
+                instr,
+                dunder.func,
+                2,
+                2,
+                lift_instr=lift_instr,
+                guard_self=(haystack.value, ht, dunder.version),
+                guard_other=guard_other,
+                swap_pair=True,
+                forbid_not_implemented=True,
+            ):
+                lf.pin(ht)
+                lf.record_class_assumption('dunder', ht, '__contains__', dunder.func)
+                if guard_other is not None:
+                    lf.pin(nt)
+                return True
 
         if needle.value.rep is not Rep.REF or needle.local is not None:
             return False

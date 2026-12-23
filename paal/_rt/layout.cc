@@ -673,12 +673,17 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("range_type_addr", reinterpret_cast<uintptr_t>(&PyRange_Type));
     RT_LL("enum_type_addr", reinterpret_cast<uintptr_t>(&PyEnum_Type));
     RT_LL("reversed_type_addr", reinterpret_cast<uintptr_t>(&PyReversed_Type));
+    RT_LL("list_reviter_type_addr", reinterpret_cast<uintptr_t>(&PyListRevIter_Type));
+    RT_LL("calliter_type_addr", reinterpret_cast<uintptr_t>(&PyCallIter_Type));
     RT_LL("memoryview_type_addr", reinterpret_cast<uintptr_t>(&PyMemoryView_Type));
     // PyTypeObject / slot tables
     RT_LL("object_size", sizeof(PyObject));
+    RT_LL("tuple_basicsize", static_cast<size_t>(PyTuple_Type.tp_basicsize));
+    RT_LL("list_basicsize", static_cast<size_t>(PyList_Type.tp_basicsize));
     RT_LL("type_flags_offset", offsetof(PyTypeObject, tp_flags));
     RT_LL("type_as_number_offset", offsetof(PyTypeObject, tp_as_number));
     RT_LL("type_as_sequence_offset", offsetof(PyTypeObject, tp_as_sequence));
+    RT_LL("type_as_mapping_offset", offsetof(PyTypeObject, tp_as_mapping));
     RT_LL("type_alloc_offset", offsetof(PyTypeObject, tp_alloc));
     RT_LL("type_dealloc_offset", offsetof(PyTypeObject, tp_dealloc));
     RT_LL("type_finalize_offset", offsetof(PyTypeObject, tp_finalize));
@@ -697,6 +702,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("tpflags_have_gc", Py_TPFLAGS_HAVE_GC);
     RT_LL("nb_add_offset", offsetof(PyNumberMethods, nb_add));
     RT_LL("nb_subtract_offset", offsetof(PyNumberMethods, nb_subtract));
+    RT_LL("nb_bool_offset", offsetof(PyNumberMethods, nb_bool));
     RT_LL("nb_multiply_offset", offsetof(PyNumberMethods, nb_multiply));
     RT_LL("nb_floor_divide_offset", offsetof(PyNumberMethods, nb_floor_divide));
     RT_LL("nb_remainder_offset", offsetof(PyNumberMethods, nb_remainder));
@@ -710,6 +716,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("nb_index_offset", offsetof(PyNumberMethods, nb_index));
     RT_LL("nb_inplace_xor_offset", offsetof(PyNumberMethods, nb_inplace_xor));
     RT_LL("sq_length_offset", offsetof(PySequenceMethods, sq_length));
+    RT_LL("mp_length_offset", offsetof(PyMappingMethods, mp_length));
     RT_LL("sq_repeat_offset", offsetof(PySequenceMethods, sq_repeat));
     RT_LL("long_tp_as_number_addr", reinterpret_cast<uintptr_t>(PyLong_Type.tp_as_number));
     RT_LL("long_tp_richcompare_addr", reinterpret_cast<uintptr_t>(PyLong_Type.tp_richcompare));
@@ -801,8 +808,12 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("set_mask_offset", offsetof(PySetObject, mask));
     RT_LL("set_table_offset", offsetof(PySetObject, table));
     RT_LL("set_weakreflist_offset", offsetof(PySetObject, weakreflist));
-    // PyMethodObject / PySliceObject / PyGenObject
+    // PyMethodObject / PyCFunctionObject / PyWeakReference / PySliceObject / PyGenObject
     RT_LL("method_weakreflist_offset", offsetof(PyMethodObject, im_weakreflist));
+    RT_LL("cfunction_module_offset", offsetof(PyCFunctionObject, m_module));
+    RT_LL("cfunction_weakreflist_offset", offsetof(PyCFunctionObject, m_weakreflist));
+    RT_LL("weakref_callback_offset", offsetof(PyWeakReference, wr_callback));
+    RT_LL("weakref_lock_offset", offsetof(PyWeakReference, weakrefs_lock));
     RT_LL("slice_start_offset", offsetof(PySliceObject, start));
     RT_LL("slice_stop_offset", offsetof(PySliceObject, stop));
     RT_LL("slice_step_offset", offsetof(PySliceObject, step));
@@ -1255,6 +1266,7 @@ py_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("stack_chunk_data_offset", offsetof(_PyStackChunk, data));
     RT_LAYOUT("code_optimized_flags", CO_OPTIMIZED | CO_NEWLOCALS);
     RT_LAYOUT("code_state_ready", CODE_READY);
+    RT_LAYOUT("code_state_failed", CODE_FAILED);
     RT_LAYOUT("live_generation_addr", reinterpret_cast<uintptr_t>(&live_generation));
     RT_LAYOUT("deopt_sentinel", reinterpret_cast<uintptr_t>(deopt_sentinel()));
     RT_LAYOUT("stackref_null", PyStackRef_NULL.bits);

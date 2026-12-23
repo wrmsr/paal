@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'pea_apply_fold_op' (fingerprint=c0257ecc4db07667)."""
+"""Prebuilt compiled matcher for 'pea_apply_fold_op' (fingerprint=ea435766e15031d1)."""
 import typing as ta
 
 from .foldoprules import _fo_checked_member as _h__fo_checked_member
@@ -23,6 +23,7 @@ from .foldoprules import _fo_strip_release as _h__fo_strip_release
 from .foldoprules import _fo_tuple2_cmp as _h__fo_tuple2_cmp
 from .foldoprules import _fo_tuple2_dict as _h__fo_tuple2_dict
 from .foldoprules import _fo_tuple2_eq as _h__fo_tuple2_eq
+from .foldoprules import _fo_tuple_contains as _h__fo_tuple_contains
 
 
 ##
@@ -30,7 +31,7 @@ from .foldoprules import _fo_tuple2_eq as _h__fo_tuple2_eq
 
 MATCHER_NAME: str = 'pea_apply_fold_op'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = 'c0257ecc4db076670536e5523c15a8f25c98769c3c5c82e3462b49da2ab9badb'
+FINGERPRINT: str = 'ea435766e15031d1dcf692e4c216da1c408f36821a26dc3e2c33932bf2f2a601'
 DISPATCH_BY: ta.Any = ('kind',)
 RULE_NAMES: tuple[str, ...] = (
     '_fo_delete',
@@ -50,6 +51,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_fo_tuple2_eq',
     '_fo_tuple2_cmp',
     '_fo_tuple2_dict',
+    '_fo_tuple_contains',
     '_fo_default',
 )
 
@@ -76,5 +78,6 @@ DISPATCH: ta.Mapping[ta.Any, ta.Callable[..., ta.Any]] = frozendict({
     'tuple2_eq': _h__fo_tuple2_eq,
     'tuple2_cmp': _h__fo_tuple2_cmp,
     'tuple2_dict': _h__fo_tuple2_dict,
+    'tuple_contains': _h__fo_tuple_contains,
 })
 FALLBACK = _match_fallback

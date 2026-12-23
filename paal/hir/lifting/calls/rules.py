@@ -999,7 +999,16 @@ class CallRules:
                 _rt.immutable_vectorcall(callee.obj)
                 if not lf.observed and isinstance(callee, Const) and has_self is False else 0
             )
-            op = Call(vectorcall=vc, **common)
+            py_hint = False
+            if not vc and not lf.observed and isinstance(receiver, Null):
+                if callee.type in (types.FunctionType, types.MethodType):
+                    py_hint = True
+                elif (cal_h := lf.profile.read(Callees, instr.offset)) is not None:
+                    py_hint = (
+                        cal_h.kind in ('function', 'bound', 'poly') or
+                        (cal_h.kind == 'several' and bool(cal_h.funcs))
+                    )
+            op = Call(vectorcall=vc, python_call=py_hint, **common)
         elif lf.inline is not None and isinstance(callee, Const):
             seen_callee = lf.profile.read(Callees, instr.offset)
             if seen_callee is None or seen_callee.kind == 'several':

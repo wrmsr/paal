@@ -28,8 +28,10 @@ from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.values import Value
 from .entries import layout as entry_layout
+from .framelessplan import FRAMELESS_CTOR_RESULT
 from .framelessplan import FRAMELESS_DEOPT
 from .framelessplan import FRAMELESS_RESUME
+from .framelessplan import FRAMELESS_THROW_LEAF
 from .framelessplan import UNBOXED_INT_DEOPT
 from .framelessplan import UNBOXED_INT_OK_MIN
 from .framelessplan import UNBOXED_RET_OBJ
@@ -338,6 +340,7 @@ def emit_frameless_resume_path(
         done: str,
         steals_inputs: bool,
         unboxed_ret_int: bool,
+        ctor_inst: MirValue | None = None,
 ) -> None:
     b = e.b
     fl_resume = e.cont(cold=True)
@@ -351,10 +354,13 @@ def emit_frameless_resume_path(
             if state.callee is not None else
             e.frameless.next_offset_of(op.instr.offset)
         )
+        if ctor_inst is not None and fl_next >= 0:
+            fl_next |= FRAMELESS_CTOR_RESULT
         e.frameless.emit_resume_exit(
             state,
             offset=op.instr.offset,
             next_offset=fl_next,
+            pending_drop=ctor_inst,
             pop_stack=n_in,
             is_leaf=False,
             close_popped=state.callee is None,
@@ -370,11 +376,25 @@ def emit_frameless_resume_path(
     res2_ok, res2_err = e.cont(cold=True), e.cont(cold=True)
     b.jnz_nonnull(res2, res2_ok, res2_err)
     b.block(res2_err, cold=True)
+    if ctor_inst is not None:
+        b.sr_close(ctor_inst)
     if state.callee is None:
         close_active_inputs(e, state, n_in)
     b.jmp(e.raised(op.instr, state, taken=n_in))
 
     b.block(res2_ok, cold=True)
+    if ctor_inst is not None:
+        r2_none, r2_bad = e.cont(cold=True), e.cont(cold=True)
+        b.jnz(b.cmp('ceql', res2, id(None), ty=Ty.W), r2_none, r2_bad)
+        b.block(r2_bad, cold=True)
+        b.call(e.helper('ll_init_non_none_error'), [(Ty.L, res2)], ty=None)
+        b.jmp(res2_err)
+        b.block(r2_none, cold=True)
+        check_pending_frame_obj(e, op, state, n_in, b.sr_as_obj_borrow(ctor_inst), taken=False, cold=True)
+        e.end_call_out_side(op, ctor_inst, made)
+        b.jmp(done)
+        return
+
     check_pending_frame_obj(e, op, state, n_in, res2, taken=False, cold=True)
     if unboxed_ret_int:
         emit_cold_unbox_s59_after_finish(e, op, state, n_in, res2, made, steals_inputs=steals_inputs, done=done)
@@ -458,6 +478,7 @@ def emit_frameless_prefix(
         await_coro: bool = False,
         unboxed_sig: int = 0,
         unboxed_ret_int: bool = False,
+        ctor_inst: MirValue | None = None,
 ) -> str:
     """
     Emit the fast register-passing frameless (or typed unboxed-int frameless) call path before `e.call_out`.
@@ -529,10 +550,34 @@ def emit_frameless_prefix(
         b.jnz(b.cmp('cugtl', res, FRAMELESS_RESUME, ty=Ty.W), fl_ok, fallback if await_coro else fl_slow)
 
     b.block(fl_ok)
-    if steals_inputs:
-        close_active_inputs(e, state, n_in)
-    b.store(res, e.meet, ty=Ty.L)
-    b.jmp(done)
+    if ctor_inst is not None:
+        ctor_bad = e.cont(cold=True)
+        b.jnz(b.cmp('ceql', res, id(None), ty=Ty.W), done, ctor_bad)
+        b.block(ctor_bad, cold=True)
+        if e.frameless is not None:
+            b.call(e.helper('ll_init_non_none_error'), [(Ty.L, res)], ty=None)
+            e.frameless.emit_resume_exit(
+                state,
+                offset=op.instr.offset,
+                next_offset=FRAMELESS_THROW_LEAF,
+                pending_drop=ctor_inst,
+                is_leaf=True,
+            )
+        elif state.callee is not None:
+            b.sr_close(ctor_inst)
+            b.call(e.helper('ll_init_non_none_error'), [(Ty.L, res)], ty=None)
+            e.emit_pure_callee_raised(op.instr, state)
+        else:
+            e.call_out_side(op.instr, state, pop=n_in)
+            b.call(e.helper('ll_init_non_none_error'), [(Ty.L, res)], ty=None)
+            b.sr_close(ctor_inst)
+            close_active_inputs(e, state, n_in)
+            b.jmp(e.raised(op.instr, state, taken=n_in))
+    else:
+        if steals_inputs:
+            close_active_inputs(e, state, n_in)
+        b.store(res, e.meet, ty=Ty.L)
+        b.jmp(done)
 
     if not await_coro:
         b.block(fl_slow, cold=True)
@@ -546,6 +591,7 @@ def emit_frameless_prefix(
             done=done,
             steals_inputs=steals_inputs,
             unboxed_ret_int=unboxed_ret_int,
+            ctor_inst=ctor_inst,
         )
 
     return fallback

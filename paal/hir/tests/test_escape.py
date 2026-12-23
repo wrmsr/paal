@@ -4189,3 +4189,329 @@ def test_pea_nested_virtual_tuple_aborted_inner_no_uaf() -> None:
 
     check(walrus_ret_val, [(1,), (2,)], [(100,), (105,)])
     check(lambda n: walrus_ret_box(n).v, [(1,), (2,)], [(100,), (105,)])
+
+
+class _S2BaseSlot:
+    __slots__ = ('tag',)
+    tag: int
+
+
+class _S2InlineNode(_S2BaseSlot):
+    def __init__(self, a: ta.Any, b: ta.Any, c: ta.Any) -> None:
+        self.a = a + 1
+        self.b = b
+        self.c = c
+        self.tag = a + b
+
+    def score(self, mult: int) -> int:
+        return self.a * mult + self.b - self.c
+
+
+class _S2OrderBox:
+    def __init__(self, x: int, y: int, z: int) -> None:
+        self.x = x
+        self.y = y
+        self.z = z
+
+
+class _S2CustomEq:
+    __hash__ = None  # type: ignore[assignment]
+
+    def __init__(self, val: int, *, boom: bool = False) -> None:
+        self.val = val
+        self.boom = boom
+        self.calls = 0
+
+    def __eq__(self, other: object) -> bool:
+        self.calls += 1
+        if self.boom:
+            raise RuntimeError('eq boom')
+        if isinstance(other, _S2CustomEq):
+            return self.val == other.val
+        return NotImplemented
+
+
+def test_s2_build_tuple_contains_and_inline_values_virtual_record() -> None:
+    """
+    S2 PEA widening:
+    1. `BuildTuple@Contains` (`x in (a, b, ...)` / `not in`, len <= 4): eliminates `BuildTuple`, stays frameless,
+       preserves Python identity-first semantics (`NaN in (nan,) == True`, custom `__eq__` short-circuit & cold
+       deopt fallback), unboxed int/float elements, and `t in t`.
+    2. Inline-values `VirtualRecord` (`AllocDesc` with `Py_TPFLAGS_INLINE_VALUES`): eliminates non-slotted
+       `AllocInstance` across cold snapshots/spliced methods, preserves exact `list(obj.__dict__.keys())` insertion
+       order after cold deopt (including re-assignment and mixed slot + inline subclasses), refuses to merge
+       branches with differing attribute insertion order, and works in the non-deopt-VM lowering fallback too.
+    """
+
+    def in_str_tuple(needle: ta.Any, a: str, b: str, c: str) -> tuple[bool, bool]:
+        return (needle in (a, b, c), needle not in (a, b))
+
+    def in_any_tuple(needle: ta.Any, a: ta.Any, b: ta.Any) -> bool:
+        return needle in (a, b)
+
+    def in_unboxed_tuple(needle: ta.Any, n: int) -> bool:
+        i = n + 1
+        j = n + 2
+        return needle in (i, j, None)
+
+    def in_single_str(needle: ta.Any, a: str) -> bool:
+        return needle in (a,)  # noqa: FURB171
+
+    def in_self_tuple(a: int, b: int) -> bool:
+        t = (a, b)
+        return t in t  # noqa: PLR0124
+
+    def use_inline_node(x: int, y: int, z: int, mult: int, bail: bool) -> ta.Any:
+        n = _S2InlineNode(x, y, z)
+        if bail:
+            # Cold path returning the materialized instance (exercises deferred mat with slot + inline_obj)
+            return n
+        return n.score(mult) + n.tag
+
+    def deopt_insertion_order(a: int, b: int, c: int, trigger: ta.Any) -> tuple[list[str], tuple[int, int, ta.Any]]:
+        # Class split keys are `('x', 'y', 'z')`, but this path assigns `z`, `x`, `y`, then reassigns `z`.
+        # Reassignment must keep `'z'` first: `['z', 'x', 'y']`!
+        o = _S2OrderBox.__new__(_S2OrderBox)
+        o.z = c
+        o.x = a
+        o.y = b
+        o.z = c * 10
+        # Guard on `trigger`: hot path passes `int`, cold path passes `str` -> deopts with `VirtualRecord(o)`!
+        total = o.x + o.y + o.z + (trigger + 1)
+        return (list(o.__dict__.keys()), (o.x, o.y, total))
+
+    def deopt_branch_order(flag: bool, trigger: ta.Any) -> list[str]:
+        o = _S2OrderBox.__new__(_S2OrderBox)
+        if flag:
+            o.x = 1
+            o.y = 2
+        else:
+            o.y = 2
+            o.x = 1
+        _ = trigger + 1
+        return list(o.__dict__.keys())
+
+    # Seed `_S2OrderBox` inline keys in canonical `('x', 'y', 'z')` order before JIT compilation.
+    _seed_box = _S2OrderBox(1, 2, 3)
+    assert list(_seed_box.__dict__.keys()) == ['x', 'y', 'z']
+
+    with hir_session(threshold=2, direct_entries=True):
+        drive(in_str_tuple, [('b', 'a', 'b', 'c'), ('z', 'a', 'b', 'c')], until=in_str_tuple)
+        drive(in_any_tuple, [('x', 'a', 'x'), (1, 'a', 2)], until=in_any_tuple)
+        drive(in_unboxed_tuple, [(5, 4), (None, 4), ('no', 4)], until=in_unboxed_tuple)
+        drive(in_single_str, [('a', 'a'), ('b', 'a')], until=in_single_str)
+        drive(in_self_tuple, [(1, 2), (3, 4)], until=in_self_tuple)
+        drive(use_inline_node, [(2, 3, 1, 5, False), (4, 5, 2, 3, False)], until=use_inline_node)
+        drive(deopt_insertion_order, [(1, 2, 3, 10), (4, 5, 6, 20)], until=deopt_insertion_order)
+        drive(deopt_branch_order, [(True, 1), (False, 2)], until=deopt_branch_order)
+        assert wait_jit_idle()
+
+        # Verify S2a eliminations + frameless preservation (`return (..., ...)` leaves 1 returned BuildTuple)
+        g_str = graph_of(in_str_tuple)
+        assert g_str.count('BuildTuple') == 1 and 'Contains' not in g_str, g_str
+        assert (api.get_compiled_metadata(in_str_tuple.__code__) or {}).get('frameless_offset') is not None
+
+        g_any = graph_of(in_any_tuple)
+        assert 'BuildTuple' not in g_any and 'Contains' not in g_any, g_any
+
+        g_unb = graph_of(in_unboxed_tuple)
+        assert 'BuildTuple' not in g_unb and 'Contains' not in g_unb, g_unb
+
+        g_one = graph_of(in_single_str)
+        assert 'BuildTuple' not in g_one and 'Contains' not in g_one, g_one
+
+        # Verify S2b inline-values VirtualRecord elimination
+        g_inl = graph_of(use_inline_node)
+        assert 'VirtualRecord _S2InlineNode' in g_inl, g_inl
+        assert (api.get_compiled_metadata(use_inline_node.__code__) or {}).get('frameless_offset') is not None
+
+        g_ord = graph_of(deopt_insertion_order)
+        assert 'VirtualRecord _S2OrderBox' in g_ord, g_ord
+
+        # 1. S2a semantic edge cases
+        assert in_str_tuple('a', 'a', 'b', 'c') == (True, False)
+        assert in_str_tuple('c', 'a', 'b', 'c') == (True, True)
+        assert in_str_tuple('z', 'a', 'b', 'c') == (False, True)
+        assert in_single_str('hi', 'hi') is True
+        assert in_single_str(123, 'hi') is False
+        assert in_unboxed_tuple(5, 4) is True
+        assert in_unboxed_tuple(6, 4) is True
+        assert in_unboxed_tuple(None, 4) is True
+        assert in_unboxed_tuple(99, 4) is False
+        assert in_self_tuple(1, 2) is False
+
+        # Identity-first NaN & custom `__eq__`
+        nan = float('nan')
+        assert in_any_tuple(nan, nan, 1) is True
+        assert in_any_tuple(nan, 1, nan) is True
+        assert in_any_tuple(nan, float('nan'), 1) is False
+
+        boom_obj = _S2CustomEq(7, boom=True)
+        # Identity-first match must NOT call `__eq__`!
+        assert in_any_tuple(boom_obj, boom_obj, 'other') is True
+        assert boom_obj.calls == 0
+        # Non-identical custom `__eq__` must deopt cleanly and invoke Python `__eq__`!
+        eq_a, eq_b = _S2CustomEq(42), _S2CustomEq(42)
+        assert in_any_tuple(eq_a, 'nope', eq_b) is True
+        assert eq_a.calls + eq_b.calls >= 1
+        with pytest.raises(RuntimeError, match='eq boom'):
+            in_any_tuple(_S2CustomEq(7), boom_obj, 'x')
+
+        # 2. S2b inline-values + slot VirtualRecord materialization & exact insertion order
+        assert use_inline_node(2, 3, 1, 5, False) == ((2 + 1) * 5 + 3 - 1) + (2 + 3)
+        mat_node = use_inline_node(7, 8, 9, 2, True)
+        assert isinstance(mat_node, _S2InlineNode)
+        assert (mat_node.tag, mat_node.a, mat_node.b, mat_node.c) == (15, 8, 8, 9)
+        assert list(mat_node.__dict__.keys()) == ['a', 'b', 'c']
+
+        # Force cold deopt at `trigger + 1` (by passing a float) and inspect materialized `o.__dict__` key order!
+        keys_ord, vals_ord = deopt_insertion_order(1, 2, 3, 10.5)
+        assert keys_ord == ['z', 'x', 'y']
+        assert vals_ord == (1, 2, 1 + 2 + 30 + 11.5)
+
+        # Cross-branch differing insertion order must NOT merge incorrectly!
+        assert deopt_branch_order(True, 1.5) == ['x', 'y']
+        assert deopt_branch_order(False, 1.5) == ['y', 'x']
+
+    check(in_str_tuple, [('a', 'a', 'b', 'c')], [('z', 'a', 'b', 'c')])
+    check(deopt_insertion_order, [(1, 2, 3, 10)], [(4, 5, 6, 1.5)])
+    check(deopt_branch_order, [(True, 1), (False, 2)], [(True, 1.5), (False, 1.5)])
+
+    # Verify non-deopt-VM lowering fallback (`_materialize_vr_alloc_stores` in `virtuals.py`) compiles cleanly!
+    from ... import _rt  # noqa: PLC0415
+    from ...symbols import SymbolTable  # noqa: PLC0415
+    from ..ir.ops import VirtualRecord  # noqa: PLC0415
+    from ..lowering.mirlowering import Lowerer  # noqa: PLC0415
+    from ..runtime.compiling import Inputs  # noqa: PLC0415
+    from ..runtime.compiling import build_graph  # noqa: PLC0415
+    from ..runtime.compiling import plan_sites  # noqa: PLC0415
+    from ..runtime.tiers import OPTIMIZING  # noqa: PLC0415
+    from ..testing import record  # noqa: PLC0415
+
+    with hir_session(threshold=2):
+        prof = record(deopt_insertion_order, [(1, 2, 3, 10), (4, 5, 6, 20)])
+        no_vm_helpers = SymbolTable({k: v for k, v in _rt.get_helper_addrs().items() if k != 'hir_deopt_vm'})
+        g_d = deopt_insertion_order.__globals__
+        b_d = deopt_insertion_order.__builtins__  # type: ignore[attr-defined]
+        sp_fb = plan_sites(deopt_insertion_order.__code__, prof, global_dicts=(id(g_d), id(b_d)))
+        g_fb = build_graph(
+            deopt_insertion_order.__code__,
+            Inputs(
+                tier=OPTIMIZING,
+                profile=prof,
+                dicts=(g_d, b_d),
+                site_plans=sp_fb,
+            ),
+        )
+        vrs_fb = [op for blk in g_fb.blocks for op in blk.ops if isinstance(op, VirtualRecord)]
+        assert vrs_fb and all(k == 'inline_obj' for _, k, _ in vrs_fb[0].alloc_stores), vrs_fb
+        assert [a for _, _, a in vrs_fb[0].alloc_stores] == ['z', 'x', 'y'], vrs_fb[0].alloc_stores
+        lo_fb = Lowerer(
+            g_fb,
+            deopt_insertion_order.__code__,
+            helpers=no_vm_helpers,
+            name='s2_no_vm_fb',
+            site_plans=sp_fb,
+        )
+        assert not lo_fb.use_deopt_vm
+        mir_fb = lo_fb.lower()
+        assert mir_fb is not None
+        mir_fb.dispose()
+        g_fb.dispose()
+
+
+_S2_G_BASE = 100
+_S2_G_A = 1
+_S2_G_B = 2
+_S2_G_C = 3
+_S2_G_D = 4
+
+
+def test_s2_pea_loop_rebound_inline_record_and_generic_exact_box() -> None:
+    """
+    Regressions found during full benchmark & cross-arch verification of S2:
+    1. Loop-rebound inline-values `AllocDesc` (`_detect_new_rebound_local` must iterate `first_fields`, not the
+       structured `fields_layout_key` tuple `(inline_order, other_keys)`).
+    2. `cleanup_dead_unwrapped_boxes` / `cleanup_scalar_box_loads` must preserve `Box*` ops referenced in exact
+       `FrameState`s (`Generic` / `observed=True` `Release`), `e.local is not None` entries, `Leave` states, and
+       `callee.ctor_inst` (e.g., `op in (G_BASE + G_A, G_BASE + G_B)` with unwatched `Generic LOAD_GLOBAL`).
+    """
+
+    import dataclasses as std_dc  # noqa: PLC0415
+
+    from ...targets import Target  # noqa: PLC0415
+    from ..runtime.compiling import generate  # noqa: PLC0415
+    from ..runtime.compiling import made_from  # noqa: PLC0415
+    from ..runtime.compiling import plan_sites  # noqa: PLC0415
+    from ..runtime.tiers import OPTIMIZING  # noqa: PLC0415
+
+    @std_dc.dataclass(frozen=True)
+    class Money:
+        cents: int
+        currency: str
+
+        def __post_init__(self) -> None:
+            if self.cents < 0:
+                raise ValueError('negative')
+
+        def plus(self, other: Money) -> Money:
+            if other.currency != self.currency:
+                raise ValueError('currency')
+            return Money(self.cents + other.cents, self.currency)
+
+    def sum_money(items: tuple[Money, ...]) -> Money:
+        acc = Money(0, 'EUR')
+        for m in items:
+            acc = acc.plus(m)
+        return acc
+
+    def check_unwatched_tuple_contains(a0: int, op: int) -> bool:
+        if op in (_S2_G_BASE + _S2_G_A, _S2_G_BASE + _S2_G_B):
+            return True
+        if op in (_S2_G_BASE + _S2_G_C, _S2_G_BASE + _S2_G_D):
+            return False
+        return a0 == 1
+
+    sample = (Money(100, 'EUR'), Money(250, 'EUR'), Money(50, 'EUR'))
+
+    with hir_session(threshold=2, direct_entries=True):
+        drive(sum_money, [(sample,), ((Money(10, 'EUR'),),)], until=sum_money)
+        drive(
+            check_unwatched_tuple_contains,
+            [(i & 1, _S2_G_BASE + (i % 6)) for i in range(12)],
+            until=check_unwatched_tuple_contains,
+        )
+        assert wait_jit_idle()
+
+        md_sum = api.get_compiled_metadata(sum_money.__code__)
+        assert md_sum is not None and md_sum.get('tier') == 'optimizing', md_sum
+        assert sum_money(sample) == Money(400, 'EUR')
+        assert sum_money(()) == Money(0, 'EUR')
+        with pytest.raises(ValueError, match='currency'):
+            sum_money((Money(10, 'EUR'), Money(5, 'USD')))
+
+        md_chk = api.get_compiled_metadata(check_unwatched_tuple_contains.__code__)
+        assert md_chk is not None and md_chk.get('tier') == 'optimizing', md_chk
+        made = made_from(md_chk)
+        # Replacing `site_plans` without `global_dicts` leaves `LOAD_GLOBAL` as `Generic` while `BINARY_OP +` stays
+        # `IntBinary` + `BoxInt` feeding `BuildTuple@Contains`, matching `x/hirarch.py`.
+        made_unwatched = std_dc.replace(
+            made,
+            tier=OPTIMIZING,
+            site_plans=plan_sites(check_unwatched_tuple_contains.__code__, made.profile),
+        )
+        for arch in ('amd64', 'arm64'):
+            gen = generate(check_unwatched_tuple_contains.__code__, made_unwatched, target=Target(arch, 'linux'))
+            assert len(gen.machine) > 0, arch
+
+        for i in range(6):
+            got = check_unwatched_tuple_contains(i & 1, _S2_G_BASE + i)
+            want = True if i in (1, 2) else False if i in (3, 4) else (i & 1) == 1
+            assert got is want
+
+    check(sum_money, [(sample,)], [((Money(7, 'EUR'), Money(8, 'EUR')),), ((),)])
+    check(
+        check_unwatched_tuple_contains,
+        [(0, _S2_G_BASE + 1), (1, _S2_G_BASE + 5)],
+        [(0, _S2_G_BASE + 3), (1, _S2_G_BASE + 0)],
+    )

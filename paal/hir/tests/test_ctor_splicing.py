@@ -189,18 +189,24 @@ def test_ctor_splicing_and_top_level_dict_shapes() -> None:
         # 2. Subclass with super().__init__(), default args, kwonly defaults, BuildList -> spliced!
         drive(ns['make_child_pos'], [(3,)])
         g_cp = graph_of(ns['make_child_pos'])
-        assert 'AllocInstance Child' in g_cp and 'GuardFunction Child.__init__' in g_cp, g_cp
+        assert (
+            ('AllocInstance Child' in g_cp or 'VirtualRecord Child' in g_cp) and
+            'GuardFunction Child.__init__' in g_cp
+        ), g_cp
         assert 'GuardFunction Base.__init__' in g_cp and 'Call ' not in g_cp and 'CallKnown' not in g_cp, g_cp
 
-        # 3. CALL_KW constructor -> AllocInstance + spliced __init__, zero Call kw!
+        # 3. CALL_KW constructor -> AllocInstance (or scalar-replaced VirtualRecord) + spliced __init__, zero Call kw!
         drive(ns['make_child_kw'], [(3, 4)])
         g_ck = graph_of(ns['make_child_kw'])
-        assert 'AllocInstance Child' in g_ck and 'Call kw' not in g_ck, g_ck
+        assert ('AllocInstance Child' in g_ck or 'VirtualRecord Child' in g_ck) and 'Call kw' not in g_ck, g_ck
 
-        # 4. ABCMeta concrete subclass with CALL_KW -> AllocInstance + spliced __init__!
+        # 4. ABCMeta concrete subclass with CALL_KW -> AllocInstance (or VirtualRecord) + spliced __init__!
         drive(ns['make_concrete'], [('hi', 2)])
         g_ab = graph_of(ns['make_concrete'])
-        assert 'AllocInstance ConcreteItem' in g_ab and 'GuardFunction AbcItem.__init__' in g_ab, g_ab
+        assert (
+            ('AllocInstance ConcreteItem' in g_ab or 'VirtualRecord ConcreteItem' in g_ab) and
+            'GuardFunction AbcItem.__init__' in g_ab
+        ), g_ab
 
         # 5. CALL_FUNCTION_EX 0-arg constructor through *args/**kwargs wrapper -> spliced & scalar-replaced
         #    (zero Call; non-escaping Empty() elided straight to Const <class 'Empty'>!).

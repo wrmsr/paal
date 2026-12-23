@@ -21,6 +21,7 @@ from ..types import load_ptr
 from ..types import load_u8
 from ..types import load_u16
 from ..types import load_u32
+from ..types import load_u64
 from ..types import mir_fn
 from ..types import mir_inline
 from ..types import ptr
@@ -725,6 +726,108 @@ def ll_int_to_bytes1(val_obj: ptr, len_obj: ptr) -> ptr:
     return cpy.PyObject_Vectorcall(ptr(INT_TO_BYTES_ADDR), args, u64(2), NULL)
 
 
+# cpy: Objects/bytesobject.c:bytes_decode_impl, Objects/unicodeobject.c:PyUnicode_DecodeUTF8Stateful
+@mir_fn
+def ll_bytes_decode_utf8_2(b: ptr, enc: ptr, errors: ptr) -> ptr:
+    """
+    Pure non-Python fast path for `bytes.decode(const_utf8, errors_str)`: validates NUL-free compact ASCII `errors`
+    and valid UTF-8 (8-byte SWAR ASCII fast path + RFC 3629 validation), returning an owned `str`, `ptr(1)` bail
+    on invalid UTF-8 / non-ASCII `errors` (so custom error handlers run in CPython), or `NULL` on OOM.
+    """
+
+    if unlikely(PyObj(b).ob_type != ptr(BYTES_TYPE_ADDR) or PyObj(errors).ob_type != ptr(UNICODE_TYPE_ADDR)):
+        return ptr(1)
+
+    eu = PyUnicode(errors)
+    if unlikely((eu.state & u32(UNICODE_COMPACT_ASCII_MASK)) != u32(UNICODE_COMPACT_ASCII_VALUE)):
+        return ptr(1)
+    elen: i64 = eu.length
+    edat: ptr = errors + ASCII_OBJECT_SIZE
+    ei: i64 = 0
+    while ei < elen:
+        if unlikely(load_u8(edat, ei) == u8(0)):
+            return ptr(1)
+        ei += 1
+
+    sz: i64 = PyBytes(b).ob_size
+    if sz == 0:
+        return ptr(EMPTY_STR_ADDR)
+
+    src: ptr = b + BYTES_SVAL_OFF
+    i: i64 = 0
+    ascii_only: bool_ = True
+    while i + 8 <= sz:
+        if unlikely((load_u64(src, i) & u64(0x8080_8080_8080_8080)) != u64(0)):
+            ascii_only = False
+            break
+        i += 8
+
+    if ascii_only:
+        while i < sz:
+            if unlikely(load_u8(src, i) >= u8(0x80)):
+                ascii_only = False
+                break
+            i += 1
+
+    if likely(ascii_only):
+        if sz == 1:
+            return ptr(ASCII_STRINGS_ADDR + i64(load_u8(src, 0)) * ASCII_STRINGS_STRIDE)
+        out: ptr = cpy.PyUnicode_New(sz, i32(127))
+        if unlikely(out == NULL):
+            return NULL
+        cpy.memcpy(out + ASCII_OBJECT_SIZE, src, u64(sz))
+        return out
+
+    # Validate multi-byte UTF-8 per RFC 3629 starting at the first non-ASCII byte `i`.
+    while i < sz:
+        c0: u8 = load_u8(src, i)
+        if c0 < u8(0x80):
+            i += 1
+            continue
+        if c0 >= u8(0xC2) and c0 <= u8(0xDF):
+            if unlikely(i + 1 >= sz):
+                return ptr(1)
+            c1: u8 = load_u8(src, i + 1)
+            if unlikely((c1 & u8(0xC0)) != u8(0x80)):
+                return ptr(1)
+            i += 2
+            continue
+        if c0 >= u8(0xE0) and c0 <= u8(0xEF):
+            if unlikely(i + 2 >= sz):
+                return ptr(1)
+            c1_3: u8 = load_u8(src, i + 1)
+            c2_3: u8 = load_u8(src, i + 2)
+            if unlikely((c1_3 & u8(0xC0)) != u8(0x80) or (c2_3 & u8(0xC0)) != u8(0x80)):
+                return ptr(1)
+            if unlikely(c0 == u8(0xE0) and c1_3 < u8(0xA0)):
+                return ptr(1)
+            if unlikely(c0 == u8(0xED) and c1_3 >= u8(0xA0)):
+                return ptr(1)
+            i += 3
+            continue
+        if c0 >= u8(0xF0) and c0 <= u8(0xF4):
+            if unlikely(i + 3 >= sz):
+                return ptr(1)
+            c1_4: u8 = load_u8(src, i + 1)
+            c2_4: u8 = load_u8(src, i + 2)
+            c3_4: u8 = load_u8(src, i + 3)
+            if unlikely(
+                    (c1_4 & u8(0xC0)) != u8(0x80) or
+                    (c2_4 & u8(0xC0)) != u8(0x80) or
+                    (c3_4 & u8(0xC0)) != u8(0x80),
+            ):
+                return ptr(1)
+            if unlikely(c0 == u8(0xF0) and c1_4 < u8(0x90)):
+                return ptr(1)
+            if unlikely(c0 == u8(0xF4) and c1_4 >= u8(0x90)):
+                return ptr(1)
+            i += 4
+            continue
+        return ptr(1)
+
+    return cpy.PyUnicode_FromStringAndSize(src, sz)
+
+
 ##
 # Registration
 
@@ -747,3 +850,4 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_str_find2', ll_str_find2)
     reg.register('ll_str_split1', ll_str_split1)
     reg.register('ll_int_to_bytes1', ll_int_to_bytes1)
+    reg.register('ll_bytes_decode_utf8_2', ll_bytes_decode_utf8_2)

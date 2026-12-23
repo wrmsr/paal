@@ -2024,3 +2024,94 @@ def test_wave5_guard_version_set_megamorphic_slots_members_methods_and_invalidat
             len(ta.cast(str, n.tag)) + n.num + n.weight for n in (nodes[0], nodes[1], nodes[2])
         )
         assert get_code_state(sum_nodes)['deopts'] == d_after_mut
+
+
+def test_s5_compact_straight_line_and_loop_store_field_gating() -> None:
+    """
+    S5 footprint gating verification:
+    - Straight-line `StoreField` sequences (like multi-field `__init__`) stay compact via shared `ll_store_attr_*`
+      helpers rather than inlining ~1 KB per store.
+    - Loop-body `StoreField` uses the trimmed `store_attr_values_keep_fast_inline` fast path for overwrites while
+      falling back cleanly when `old0 == NULL` (maintaining inline insertion order with zero deopts).
+    - Cross-arch (`amd64` + `arm64`) codegen succeeds cleanly.
+    """
+
+    from ...targets import Target  # noqa: PLC0415
+    from ..runtime.compiling import generate  # noqa: PLC0415
+    from ..runtime.compiling import made_from  # noqa: PLC0415
+    from ..runtime.compiling import plan_sites  # noqa: PLC0415
+
+    class BigInit:
+        def __init__(self, x: int) -> None:
+            self.f0 = x
+            self.f1 = x + 1
+            self.f2 = x + 2
+            self.f3 = x + 3
+            self.f4 = x + 4
+            self.f5 = x + 5
+            self.f6 = x + 6
+            self.f7 = x + 7
+            self.f8 = x + 8
+            self.f9 = x + 9
+            self.f10 = x + 10
+            self.f11 = x + 11
+
+    class LoopBox:
+        def __init__(self, x: int, *, set_y: bool = True) -> None:
+            self.x = x
+            if set_y:
+                self.y = x + 1
+
+        def bump(self, d: int) -> int:
+            self.x = self.x + d
+            return self.x
+
+    # Warm shared keys so `y` is in LoopBox's cached split keys.
+    _ = LoopBox(0, set_y=True)
+
+    def loop_store_fresh_and_overwrite(n: int) -> tuple[int, list[str]]:
+        acc = 0
+        last_keys: list[str] = []
+        for i in range(n):
+            b = LoopBox(i, set_y=False)
+            # First write in loop hits `old0 == NULL` on a unique instance -> fallback updates insertion order.
+            b.y = i * 2
+            # Second write overwrites existing slot on the unique inline fast path.
+            b.y = i * 3 + 1
+            acc += b.bump(1) + b.y
+            if i == n - 1:
+                last_keys = list(b.__dict__.keys())
+        return acc, last_keys
+
+    check(loop_store_fresh_and_overwrite, [(4,), (6,)], [(1,), (8,)])
+
+    with hir_session():
+        drive(lambda i: BigInit(i), [(i,) for i in range(10)], until=BigInit.__init__)
+        drive(loop_store_fresh_and_overwrite, [(4,), (5,)], until=loop_store_fresh_and_overwrite)
+        assert wait_jit_idle()
+
+        md_init = get_compiled_metadata(BigInit.__init__)
+        assert md_init is not None and md_init.get('tier') == 'optimizing', md_init
+        # 12 straight-line StoreFields in `__init__` must stay compact (used to inflate past 14 KB).
+        assert md_init['code_bytes'] < 12000, md_init['code_bytes']
+
+        d_init = get_code_state(BigInit.__init__)['deopts']
+        d_loop = get_code_state(loop_store_fresh_and_overwrite)['deopts']
+        for i in range(20):
+            o = BigInit(i)
+            assert o.f0 == i and o.f11 == i + 11
+            assert list(o.__dict__.keys()) == [f'f{k}' for k in range(12)]
+        acc, keys = loop_store_fresh_and_overwrite(10)
+        assert acc == sum((i + 1) + (i * 3 + 1) for i in range(10))
+        assert keys == ['x', 'y']
+        assert get_code_state(BigInit.__init__)['deopts'] == d_init
+        assert get_code_state(loop_store_fresh_and_overwrite)['deopts'] == d_loop
+
+        for fn in (BigInit.__init__, LoopBox.bump, loop_store_fresh_and_overwrite):
+            md = get_compiled_metadata(fn)
+            assert md is not None
+            made = made_from(md)
+            made = dc.replace(made, site_plans=plan_sites(fn.__code__, made.profile))
+            for arch in ('amd64', 'arm64'):
+                gen = generate(fn.__code__, made, target=Target(arch, 'linux'))
+                assert len(gen.machine) > 0, (fn.__name__, arch)

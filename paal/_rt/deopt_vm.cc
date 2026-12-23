@@ -180,6 +180,7 @@ static constexpr uint8_t REC_FIELD_U16 = 2;
 static constexpr uint8_t REC_FIELD_U32 = 3;
 static constexpr uint8_t REC_FIELD_U64 = 4;
 static constexpr uint8_t REC_FIELD_F32 = 5;
+static constexpr uint8_t REC_FIELD_INLINE_OBJ = 6;
 
 static constexpr uint8_t RERUN_CALL = 0;
 static constexpr uint8_t RERUN_CALL_KW = 1;
@@ -194,6 +195,7 @@ static constexpr uint8_t RERUN_BINOP_GETITEM = 9;
 static constexpr uint8_t RERUN_COMPARE_OP = 10;
 static constexpr uint8_t RERUN_LOAD_ATTR_GETTER = 11;
 static constexpr uint8_t RERUN_LOAD_ATTR_GENERIC = 12;
+static constexpr uint8_t RERUN_CONTAINS_OP = 13;
 
 static constexpr uint8_t CALL_FLAG_OOM_FATAL = 0x10;
 static constexpr uint8_t CALL_FLAG_WRAP_SR_STEAL = 0x20;
@@ -1013,6 +1015,17 @@ hir_deopt_vm(
                             break;
                         }
 
+                        case REC_FIELD_INLINE_OBJ: {
+                            PyObject *fobj = Py_NewRef(
+                                PyStackRef_AsPyObjectBorrow(_PyStackRef{static_cast<uintptr_t>(raw)}));
+                            auto **slot = reinterpret_cast<PyObject **>(obj_bytes + off);
+                            _Py_atomic_store_ptr_release(slot, fobj);
+                            PyDictValues *values = _PyObject_InlineValues(made);
+                            Py_ssize_t ix = slot - values->values;
+                            _PyDictValues_AddToInsertionOrder(values, ix);
+                            break;
+                        }
+
                         case REC_FIELD_U8: {
                             uint8_t b = static_cast<uint8_t>(raw);
                             std::memcpy(obj_bytes + off, &b, sizeof(b));
@@ -1329,6 +1342,23 @@ hir_deopt_vm(
                         }
                         else {
                             res = cmp_res;
+                        }
+                        break;
+                    }
+
+                    case RERUN_CONTAINS_OP: {
+                        int present = PySequence_Contains(
+                            PyStackRef_AsPyObjectBorrow(win[1]),
+                            PyStackRef_AsPyObjectBorrow(win[0])
+                        );
+                        close_frame_slots(win, static_cast<Py_ssize_t>(window));
+                        frame->stackpointer = win;
+                        if (present < 0) {
+                            res = nullptr;
+                        }
+                        else {
+                            bool ans = (present != 0) ^ ((oparg & 1U) != 0U);
+                            res = Py_NewRef(ans ? Py_True : Py_False);
                         }
                         break;
                     }

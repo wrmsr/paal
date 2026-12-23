@@ -307,7 +307,7 @@ def _r_compare_op(lf: Lifter, instr: DecodedInstr) -> None:
 
 @_rb.on_key('CONTAINS_OP')
 def _r_contains_op(lf: Lifter, instr: DecodedInstr) -> None:
-    if not lf.builtins.contains(instr):
+    if not lf.builtins.contains(instr, lf.lift_instr):
         lf.leaves.as_itself(instr)
 
 

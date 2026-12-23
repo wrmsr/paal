@@ -375,6 +375,7 @@ def test_ll_stubs_relocate_all_pointers_os_independently() -> None:
                 ('ll_isinstance', 'PLAIN_CLASS_CACHE_ADDR'),
                 ('ll_getattr_site', 'STR_CLASS_ADDR'),
                 ('ll_resolve_method', 'ABSENT_KEY_CACHE_ADDR'),
+                ('ll_load_method_cached', 'ABSENT_KEY_CACHE_ADDR'),
                 ('ll_builtin_list_sort', 'ERR_LIST_MODIFIED_ADDR'),
             ):
                 fn, spec = reg._defs[name]  # noqa: SLF001
@@ -2523,3 +2524,538 @@ def test_tier1_and_read_only_compiles_reuse_cached_llpy_and_entry_stubs() -> Non
         assert rl['compiled_ll_count'] >= 4, rl
         assert rl['cold_ll'] == [], rl
         assert rl['cold_entry'] == [], rl
+
+
+def test_s1_frameless_widening_and_contains_dunder_cached_cross_process() -> None:
+    """
+    Cross-process Vault round-trip for S1 frameless widening features:
+    - `__contains__` dunder splicing (`in` / `not in`) with `ClassAttrCheck('dunder', ...)` invalidation;
+    - 2-arg `bytes.decode('utf-8', errors)` (`ll_bytes_decode_utf8_2`);
+    - Frameless megamorphic plain `Generic:LOAD_ATTR` (`SiteWords(9)` + `ll_getattr_site_frameless`);
+    - Frameless dynamic `Call` (`ll_resolve_frameless_call`) and `CallBound(ctor=True)`.
+    """
+
+    mod_src_v1 = textwrap.dedent("""\
+        class BoxHdr:
+            __slots__ = ('_d',)
+            def __init__(self, items):
+                self._d = {k.lower(): v for k, v in items}
+            def __contains__(self, key):
+                return key.lower() in self._d
+
+        def check_hdr(h, k):
+            return (k in h, k not in h)
+
+        def decode_utf8(b, errs):
+            return b.decode('utf-8', errs)
+
+        def read_v(o):
+            return o.v
+
+        def fa(d, x):
+            return x + 1
+        def fb(d, x):
+            return x * 2
+        def fc(d, x):
+            return x - 3
+        def fd(d, x):
+            return x ^ 5
+        def fe(d, x):
+            return x + 9
+
+        TBL = {'a': fa, 'b': fb, 'c': fc, 'd': fd, 'e': fe}
+
+        def dyn_call(d, k, x):
+            fn = d[k]
+            return fn(d, x)
+    """)
+
+    mod_src_v2 = mod_src_v1.replace('return key.lower() in self._d', 'return False')
+
+    runner = textwrap.dedent("""\
+        import json, sys
+        sys.path.insert(0, sys.argv[1])
+        cache_dir, phase = sys.argv[2], sys.argv[3]
+
+        import s1_vault_mod as m
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        mega = []
+        for i in range(9):
+            c = type(f'M{i}', (), {'__slots__': ('v',)} if i % 2 else {})
+            inst = c()
+            inst.v = i + 10
+            mega.append(inst)
+
+        hdr = m.BoxHdr([('Host', 'x'), ('Accept', '*/*')])
+        cfg = CacheConfig(cache_dir=cache_dir)
+        eng = register_engine(cfg, name='hir_cache_s1')
+        paal.install(threshold=2, engine='hir_cache_s1', direct_entries=True)
+        try:
+            for _ in range(30):
+                for _ in range(4):
+                    m.check_hdr(hdr, 'HOST')
+                    m.check_hdr(hdr, 'missing')
+                    m.decode_utf8(b'hello world 12345', 'strict')
+                    for o in mega:
+                        m.read_v(o)
+                    for k in ('a', 'b', 'c', 'd', 'e'):
+                        m.dyn_call(m.TBL, k, 5)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+                if all(
+                    (paal.get_compiled_metadata(fn.__code__) or {}).get('tier') == 'optimizing'
+                    for fn in (m.check_hdr, m.decode_utf8, m.read_v, m.dyn_call)
+                ):
+                    break
+            # Re-run to verify reloaded native code produces exact outputs
+            r_hdr = (m.check_hdr(hdr, 'host'), m.check_hdr(hdr, 'nope'))
+            r_dec = (m.decode_utf8(b'ascii', 'strict'), m.decode_utf8('é😀'.encode(), 'strict'))
+            r_v = [m.read_v(o) for o in mega]
+            r_dyn = [m.dyn_call(m.TBL, k, 5) for k in ('a', 'b', 'c', 'd', 'e')]
+            meta = {}
+            for fn in (m.check_hdr, m.decode_utf8, m.read_v, m.dyn_call):
+                md = paal.get_compiled_metadata(fn.__code__) or {}
+                meta[fn.__name__] = {
+                    'tier': md.get('tier'),
+                    'from_cache': bool(md.get('from_disk_cache')),
+                    'fl': _rt.state_frameless_status(_rt.code_state_addr(fn.__code__)),
+                }
+            errs = list(eng._cache_errors)
+        finally:
+            paal.shutdown()
+
+        print('JSON_RESULT:' + json.dumps({
+            'r_hdr': r_hdr, 'r_dec': r_dec, 'r_v': r_v, 'r_dyn': r_dyn, 'meta': meta, 'errors': errs,
+        }))
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        mod_path = f'{mod_dir}/s1_vault_mod.py'
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_v1)
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['r_hdr'] == [[True, False], [False, True]], tr
+        assert tr['r_dec'] == ['ascii', 'é😀'], tr
+        assert tr['r_v'] == list(range(10, 19)), tr
+        assert tr['r_dyn'] == [6, 10, 2, 0, 14], tr
+        for nm in ('check_hdr', 'decode_utf8', 'read_v', 'dyn_call'):
+            assert tr['meta'][nm]['fl'] == 1, tr['meta']
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert rl['r_hdr'] == tr['r_hdr'], rl
+        assert rl['r_dec'] == tr['r_dec'], rl
+        assert rl['r_v'] == tr['r_v'], rl
+        assert rl['r_dyn'] == tr['r_dyn'], rl
+        for nm in ('check_hdr', 'decode_utf8', 'read_v', 'dyn_call'):
+            assert rl['meta'][nm]['from_cache'] is True, rl['meta']
+            assert rl['meta'][nm]['fl'] == 1, rl['meta']
+
+        # Mutate BoxHdr.__contains__ and verify fail-closed invalidation of check_hdr!
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_v2)
+        inv = run('invalidate')
+        assert not inv['errors'], inv
+        assert inv['r_hdr'] == [[False, True], [False, True]], inv
+        assert inv['meta']['check_hdr']['from_cache'] is False, inv['meta']
+
+
+def test_s2_inline_values_virtual_record_cached_cross_process() -> None:
+    """
+    Cross-process Vault round-trip for S2 inline-values `VirtualRecord` (`alloc_stores` with `'inline_obj'`):
+    trains a function that keeps a non-slotted inline-values instance virtual across a cold deopt, then reloads
+    in a fresh process BEFORE instantiating the class (verifying `InlineKeysPreseed` + `StorePlanCheck(slot=False)`
+    + exact `list(o.__dict__.keys())` insertion-order preservation on cold deopt).
+    """
+
+    mod_src = textwrap.dedent("""\
+        class Item:
+            def __init__(self, a, b, c):
+                self.a = a
+                self.b = b
+                self.c = c
+
+            def total(self):
+                return self.a + self.b + self.c
+
+        def run_item(a, b, c, extra, ret_obj):
+            it = Item.__new__(Item)
+            it.c = c
+            it.a = a
+            it.b = b
+            if ret_obj:
+                return it
+            return it.total() + (extra + 1)
+
+        def tuple_in_check(x, p, q):
+            return x in (p, q, 'sentinel')
+    """)
+
+    runner = textwrap.dedent("""\
+        import json, sys
+        sys.path.insert(0, sys.argv[1])
+        cache_dir, phase = sys.argv[2], sys.argv[3]
+
+        import s2_vault_mod as m
+        import paal
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        if phase == 'train':
+            # Seed split keys in canonical `('a', 'b', 'c')` order ONLY during training!
+            _s = m.Item(1, 2, 3)
+            assert list(_s.__dict__.keys()) == ['a', 'b', 'c']
+
+        cfg = CacheConfig(cache_dir=cache_dir)
+        eng = register_engine(cfg, name='hir_cache_s2')
+        paal.install(threshold=2, engine='hir_cache_s2', direct_entries=True)
+        try:
+            for _ in range(30):
+                for _ in range(4):
+                    m.run_item(1, 2, 3, 10, False)
+                    m.tuple_in_check('p', 'p', 'q')
+                    m.tuple_in_check('z', 'p', 'q')
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+                if all(
+                    (paal.get_compiled_metadata(fn.__code__) or {}).get('tier') == 'optimizing'
+                    for fn in (m.run_item, m.tuple_in_check)
+                ):
+                    break
+
+            hot_val = m.run_item(4, 5, 6, 10, False)
+            cold_obj = m.run_item(4, 5, 6, 10, True)
+            cold_keys = list(cold_obj.__dict__.keys())
+            cold_vals = [cold_obj.a, cold_obj.b, cold_obj.c]
+            tin = [
+                m.tuple_in_check('q', 'p', 'q'),
+                m.tuple_in_check('sentinel', 'p', 'q'),
+                m.tuple_in_check('x', 'p', 'q'),
+            ]
+            meta = {}
+            for fn in (m.run_item, m.tuple_in_check):
+                md = paal.get_compiled_metadata(fn.__code__) or {}
+                meta[fn.__name__] = {
+                    'tier': md.get('tier'),
+                    'from_cache': bool(md.get('from_disk_cache')),
+                }
+            errs = list(eng._cache_errors)
+        finally:
+            paal.shutdown()
+
+        print('JSON_RESULT:' + json.dumps({
+            'hot_val': hot_val,
+            'cold_keys': cold_keys,
+            'cold_vals': cold_vals,
+            'tin': tin,
+            'meta': meta,
+            'errors': errs,
+        }))
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        with open(f'{mod_dir}/s2_vault_mod.py', 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['hot_val'] == 26, tr
+        assert tr['cold_keys'] == ['c', 'a', 'b'], tr
+        assert tr['cold_vals'] == [4, 5, 6], tr
+        assert tr['tin'] == [True, True, False], tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert rl['hot_val'] == 26, rl
+        assert rl['cold_keys'] == ['c', 'a', 'b'], rl
+        assert rl['cold_vals'] == [4, 5, 6], rl
+        assert rl['tin'] == [True, True, False], rl
+        for nm in ('run_item', 'tuple_in_check'):
+            assert rl['meta'][nm]['from_cache'] is True, rl['meta']
+
+
+def test_s4_close_unique_relocations_cached_cross_process() -> None:
+    """
+    Cross-process vault + stubs_cache round-trip exercising S4 `ll_close_sr_if_nofin` / `ll_close_unique_if_nofin` /
+    `ll_close_subtype_if_nofin` / `ll_close_extra_if_nofin` relocations (`ACCUMULATE_TYPE_ADDR`, `CHAIN_TYPE_ADDR`,
+    `DEQUE_ITER_TYPE_ADDR`, `CALLITER_TYPE_ADDR`, `LISTREVITER_TYPE_ADDR`, `WEAKREF_TYPE_ADDR`).
+    """
+
+    mod_src = textwrap.dedent("""\
+        import collections
+        import itertools
+        import weakref
+
+        Pair = collections.namedtuple('Pair', ('a', 'b'))
+
+        class ListSub(list):
+            def __init__(self, xs, tag):
+                super().__init__(xs)
+                self.tag = tag
+
+        class Obj:
+            def __init__(self, v):
+                self.v = v
+
+        def s4_kernel(xs, dq):
+            total = 0
+            box = [None]
+            for i in range(4):
+                box[0] = itertools.accumulate(xs)
+                total += next(box[0])
+                box[0] = itertools.chain(xs, (i,))
+                total += next(box[0])
+                box[0] = iter(dq)
+                total += next(box[0])
+                box[0] = enumerate(xs)
+                total += next(box[0])[0]
+                box[0] = reversed(xs)
+                total += next(box[0])
+                o = Obj(i)
+                _ = o.__dict__
+                box[0] = weakref.ref(o)
+                box[0] = o
+                box[0] = Pair(i, i + 1)
+                box[0] = ListSub([i, i + 1], 'ok')
+                box[0] = None
+            return total
+    """)
+
+    runner = textwrap.dedent("""\
+        import collections, json, sys
+        sys.path.insert(0, sys.argv[1])
+        cache_dir, phase = sys.argv[2], sys.argv[3]
+
+        import s4_vault_mod as m
+        import paal
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase != 'train'))
+        eng = register_engine(cfg, name='hir_cache_s4')
+        paal.install(threshold=2, engine='hir_cache_s4', direct_entries=True)
+        try:
+            xs = [10, 20, 30]
+            dq = collections.deque([5, 6])
+            res = 0
+            for _ in range(30):
+                for _ in range(4):
+                    res = m.s4_kernel(xs, dq)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+                if (paal.get_compiled_metadata(m.s4_kernel.__code__) or {}).get('tier') == 'optimizing':
+                    break
+            res = m.s4_kernel(xs, dq)
+            md = paal.get_compiled_metadata(m.s4_kernel.__code__) or {}
+            errs = list(eng._cache_errors)
+        finally:
+            paal.shutdown()
+
+        print('JSON_RESULT:' + json.dumps({
+            'res': res,
+            'tier': md.get('tier'),
+            'from_cache': bool(md.get('from_disk_cache')),
+            'errors': errs,
+        }))
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        with open(f'{mod_dir}/s4_vault_mod.py', 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['tier'] == 'optimizing', tr
+        assert tr['res'] == 220, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert rl['res'] == tr['res'], (rl, tr)
+        assert rl['from_cache'] is True, rl
+
+
+def test_s3_call_ex_kw_and_load_method_cached_cross_process() -> None:
+    """
+    Verify S3 (`ll_load_method_cached` via `ABSENT_KEY_CACHE_ADDR` + `_Py_LoadAttr_StackRefSteal`, `call_ex` with
+    kwargs & plain class ctors, `call_kw_py` with plain class ctors, `call_map_ctor` with frameless `partial`)
+    persists cleanly across processes with `from_cache=True` and zero cache errors.
+    """
+
+    mod_src = textwrap.dedent("""\
+        import functools
+
+
+        class Item:
+            def __init__(self, x, y=2, *, z=3):
+                self.x = x
+                self.y = y
+                self.z = z
+
+
+        class M1:
+            def __init__(self, v):
+                self.v = v
+
+            def score(self, k):
+                return self.v + k
+
+
+        class M2:
+            __slots__ = ('v',)
+
+            def __init__(self, v):
+                self.v = v
+
+            def score(self, k):
+                return self.v * 2 + k
+
+
+        class M3:
+            def __init__(self, v):
+                self.v = v
+
+            def score(self, k):
+                return self.v * 3 + k
+
+
+        class M4:
+            def __init__(self, v):
+                self.v = v
+
+            def score(self, k):
+                return self.v * 4 + k
+
+
+        class M5:
+            def __init__(self, v):
+                self.v = v
+
+            def score(self, k):
+                return self.v * 5 + k
+
+
+        class M6:
+            def __init__(self, v):
+                self.v = v
+
+            def score(self, k):
+                return self.v * 6 + k
+
+
+        def scale_add(s, b, x):
+            return x * s + b
+
+
+        def s3_kernel(objs, cls, xs, kw):
+            tot = 0
+            for o in objs:
+                tot += o.score(1)
+            a = cls(3, z=10)
+            b = cls(*xs[:1], **kw)
+            part = functools.partial(scale_add, 2, 1)
+            mapped = tuple(map(part, xs))
+            return tot + a.x + a.y + a.z + b.x + b.y + b.z + sum(mapped)
+    """)
+
+    runner = textwrap.dedent("""\
+        import json, sys
+        sys.path.insert(0, sys.argv[1])
+        cache_dir, phase = sys.argv[2], sys.argv[3]
+
+        import s3_vault_mod as m
+        import paal
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase != 'train'))
+        eng = register_engine(cfg, name='hir_cache_s3')
+        paal.install(threshold=2, engine='hir_cache_s3', direct_entries=True)
+        try:
+            objs = [m.M1(1), m.M2(1), m.M3(1), m.M4(1), m.M5(1), m.M6(1)]
+            xs = [2, 3, 4]
+            kw = {'y': 5, 'z': 6}
+            res = 0
+            for _ in range(30):
+                for _ in range(4):
+                    res = m.s3_kernel(objs, m.Item, xs, kw)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+                if (paal.get_compiled_metadata(m.s3_kernel.__code__) or {}).get('tier') == 'optimizing':
+                    break
+            res = m.s3_kernel(objs, m.Item, xs, kw)
+            md = paal.get_compiled_metadata(m.s3_kernel.__code__) or {}
+            errs = list(eng._cache_errors)
+        finally:
+            paal.shutdown()
+
+        print('JSON_RESULT:' + json.dumps({
+            'res': res,
+            'tier': md.get('tier'),
+            'from_cache': bool(md.get('from_disk_cache')),
+            'errors': errs,
+        }))
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        with open(f'{mod_dir}/s3_vault_mod.py', 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['tier'] == 'optimizing', tr
+        assert tr['res'] == 76, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert rl['res'] == tr['res'], (rl, tr)
+        assert rl['from_cache'] is True, rl

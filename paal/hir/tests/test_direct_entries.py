@@ -1802,3 +1802,746 @@ def make_box(x, y):
 
     check(set_cell, [(_UnboxedCell(0, 0), 10, 1)], [(_UnboxedCell(0, 0), -7, 3)])
     check(make_box, [(1, 2), (3, 4)], [(-5, 9)])
+
+
+def test_s1_frameless_widening_and_edge_cases() -> None:
+    """
+    S1 leaf-first frameless widening & edge-case verification:
+    - Cold-loop bailout (`if flag: while True: ...`) keeps hot path frameless and bails cleanly when entered;
+    - Pure-C additions (`callable`, `hash`, `bytes.translate`, `memoryview.tobytes`) & 2-arg `bytes.decode('utf-8',
+      errors)` (ASCII SWAR, multi-byte UTF-8, invalid UTF-8 with 'strict'/'replace'/custom error handler, NUL error);
+    - `__contains__` dunder splicing (`in` and `not in`, plus class mutation invalidation);
+    - Frameless `Leaf:TO_BOOL` and `CallBuiltin(bool1/tuple1/list1/set1)` (incl. `__bool__`/`__len__`/`__del__` bail);
+    - Frameless megamorphic plain `Generic:LOAD_ATTR` (+ `__del__` on owned temporary owner);
+    - `CallBound(ctor=True)` framed->frameless & frameless->frameless (incl. deopt, resume, exception, non-None
+      `__init__` error inside both direct and spliced bodies);
+    - Frameless dynamic `Call` (plain function table, bound-method table, mutual recursion, warming soft-deopt,
+      coroutine non-execution, C-builtin fallback, and exception propagation).
+    """
+
+    import array as _arr  # noqa: PLC0415
+    import codecs as _codecs  # noqa: PLC0415
+
+    from ... import _rt  # noqa: PLC0415
+
+    src = """\
+import array
+
+class _PlainObj:
+    pass
+
+class _BoolObj:
+    def __init__(self, v):
+        self.v = v
+    def __bool__(self):
+        return self.v
+
+class _LenObj:
+    def __init__(self, n):
+        self.n = n
+    def __len__(self):
+        return self.n
+
+_DEL_LOG = []
+
+class _DelObj:
+    def __init__(self, x):
+        self.x = x
+    def __del__(self):
+        _DEL_LOG.append(self.x)
+
+def _make_del(x):
+    return _DelObj(x)
+
+class _CIHeaders:
+    __slots__ = ('_d',)
+    def __init__(self, items):
+        self._d = {k.lower(): v for k, v in items}
+    def __contains__(self, key):
+        return key.lower() in self._d
+
+def check_contains(hdrs, k):
+    a = k in hdrs
+    b = k not in hdrs
+    return (a, b)
+
+def cold_loop_decode(flag, b, errs):
+    if flag:
+        out = []
+        i = 0
+        while i < len(b):
+            out.append(int(b[i]))
+            i += 1
+        return ''.join(str(x) for x in out)
+    return b.decode('utf-8', errs)
+
+def pure_c_helpers(fn_obj, key, raw, mv):
+    return (callable(fn_obj), hash(key), raw.translate(None, b'x'), mv.tobytes())
+
+def fl_truth_and_ctors(x, seq):
+    t = bool(x)
+    if x:
+        flag = 1
+    else:
+        flag = 0
+    return (t, flag, tuple(seq), list(seq), set(seq))
+
+def fl_truth_owned_del(x):
+    if _DelObj(x):
+        return x + 1
+    return 0
+
+def fl_mega_attr(o):
+    return o.v
+
+def fl_mega_attr_owned_del(x):
+    return _make_del(x).x
+
+# Large non-spliced __init__ to force CallBound(ctor=True)
+class _BigInit:
+    def __init__(self, a, b, mode):
+        self.a = a
+        self.b = b
+        if mode == 1:
+            raise ValueError('init boom')
+        if mode == 2:
+            return 123
+        s = 0
+        s += a + 1
+        s += b + 2
+        s += a * 3
+        s += b * 4
+        s += a + b
+        s += a - b
+        s += (a ^ b)
+        s += (a & 7)
+        s += (b & 7)
+        if mode == 3:
+            # Cold branch triggering FRAMELESS_RESUME inside __init__
+            s += int(str(a + b))
+        self.total = s
+        return None
+
+def make_big_fl(a, b, mode):
+    return _BigInit(a, b, mode)
+
+def make_big_spliced_outer(a, b, mode):
+    try:
+        return make_big_fl(a, b, mode)
+    except TypeError:
+        return -99
+
+# Dynamic function-table & bound-method mutual recursion (cbor pattern)
+def _op_a(d, x):
+    return x + 1
+def _op_b(d, x):
+    return x * 2
+def _op_c(d, x):
+    return x - 3
+def _op_d(d, x):
+    return x ^ 5
+def _op_e(d, x):
+    return x + 10
+def _op_rec(d, x):
+    if x <= 0:
+        return 0
+    return dyn_dispatch(d, 'a', x - 1) + dyn_dispatch(d, 'b', x - 1)
+
+async def _coro_fn(d, x):
+    return x + 42
+
+_DISPATCH = {
+    'a': _op_a,
+    'b': _op_b,
+    'c': _op_c,
+    'd': _op_d,
+    'e': _op_e,
+    'rec': _op_rec,
+}
+
+def dyn_dispatch(d, tag, x):
+    fn = d[tag]
+    return fn(d, x)
+
+class _BoundDispatcher:
+    def __init__(self):
+        self.table = {
+            'a': self.fa,
+            'b': self.fb,
+            'c': self.fc,
+            'd': self.fd,
+            'e': self.fe,
+        }
+    def fa(self, x):
+        return x + 1
+    def fb(self, x):
+        return x * 2
+    def fc(self, x):
+        return x - 3
+    def fd(self, x):
+        return x + 7
+    def fe(self, x):
+        return x * 3
+    def run(self, tag, x):
+        fn = self.table[tag]
+        return fn(x)
+"""
+    ns: dict = {}
+    exec(compile(src, '<s1-frameless-widening>', 'exec'), ns)  # noqa: S102
+    hdrs = ns['_CIHeaders']([('Content-Type', 'text/plain'), ('Host', 'example.com')])
+    check_contains = ns['check_contains']
+    cold_loop_decode = ns['cold_loop_decode']
+    pure_c_helpers = ns['pure_c_helpers']
+    fl_truth_and_ctors = ns['fl_truth_and_ctors']
+    fl_truth_owned_del = ns['fl_truth_owned_del']
+    fl_mega_attr = ns['fl_mega_attr']
+    fl_mega_attr_owned_del = ns['fl_mega_attr_owned_del']
+    big_init_cls = ns['_BigInit']
+    make_big_fl = ns['make_big_fl']
+    make_big_spliced_outer = ns['make_big_spliced_outer']
+    dyn_dispatch = ns['dyn_dispatch']
+    dispatch_tbl = ns['_DISPATCH']
+    bound_disp = ns['_BoundDispatcher']()
+
+    # 9 distinct classes (inline-values + __slots__) to force megamorphic Generic:LOAD_ATTR
+    mega_objs = []
+    for i in range(9):
+        if i % 2 == 0:
+            cls_i = type(f'_MegaInl{i}', (), {})
+        else:
+            cls_i = type(f'_MegaSlot{i}', (), {'__slots__': ('v',)})
+        inst_i = cls_i()
+        inst_i.v = i * 10
+        mega_objs.append(inst_i)
+
+    class _PropObj:
+        @property
+        def v(self) -> int:
+            return 777
+
+    with _session():
+        drive(check_contains, [(hdrs, 'HOST'), (hdrs, 'missing')], until=check_contains)
+        drive(
+            cold_loop_decode,
+            [(False, b'hello world 12345', 'strict'), (False, b'a', 'strict')],
+            until=cold_loop_decode,
+        )
+        drive(
+            pure_c_helpers,
+            [(len, 'abc', b'axbxc', memoryview(b'hi')), (123, 42, b'xyz', memoryview(b'ok'))],
+            until=pure_c_helpers,
+        )
+        drive(
+            fl_truth_and_ctors,
+            [
+                (ns['_PlainObj'](), (1, 2, 3)),
+                (None, [4, 5]),
+                ('', 'ab'),
+                (_arr.array('i', [1]), b'xy'),
+            ],
+            until=fl_truth_and_ctors,
+        )
+        drive(fl_truth_owned_del, [(1,), (2,)], until=fl_truth_owned_del)
+        drive(fl_mega_attr, [(o,) for o in mega_objs], until=fl_mega_attr)
+        drive(fl_mega_attr_owned_del, [(1,), (2,)], until=fl_mega_attr_owned_del)
+        drive(big_init_cls, [(2, 3, 0), (4, 5, 0)], until=big_init_cls.__init__)
+        drive(make_big_fl, [(2, 3, 0), (4, 5, 0)], until=make_big_fl)
+        drive(make_big_spliced_outer, [(2, 3, 0), (4, 5, 0)], until=make_big_spliced_outer)
+        drive(
+            dyn_dispatch,
+            [(dispatch_tbl, k, 4) for k in ('a', 'b', 'c', 'd', 'e', 'rec')],
+            until=dyn_dispatch,
+        )
+        # Continue driving so mutually-recursive `_op_rec` also warms up and compiles while
+        # `dyn_dispatch` exercises `FRAMELESS_SOFT_DEOPT` without losing its frameless entry.
+        drive(
+            dyn_dispatch,
+            [(dispatch_tbl, 'rec', 4)],
+            until=ns['_op_rec'],
+        )
+        drive(
+            bound_disp.run,
+            [(k, 5) for k in ('a', 'b', 'c', 'd', 'e')],
+            until=bound_disp.run,
+        )
+        drive(
+            bound_disp.run,
+            [('a', 5)],
+            until=bound_disp.fa,
+        )
+        assert wait_jit_idle()
+
+        # Verify frameless entries exist for every S1 target!
+        for fn_t in (
+            check_contains,
+            cold_loop_decode,
+            pure_c_helpers,
+            fl_truth_and_ctors,
+            fl_mega_attr,
+            big_init_cls.__init__,
+            make_big_fl,
+            dyn_dispatch,
+            ns['_op_rec'],
+            bound_disp.run,
+        ):
+            assert _rt.state_frameless_status(_rt.code_state_addr(fn_t.__code__)) == 1, (
+                f'{fn_t.__qualname__} expected frameless'
+            )
+
+        # 1. __contains__ splicing (in / not in)
+        assert check_contains(hdrs, 'content-type') == (True, False)
+        assert check_contains(hdrs, 'X-None') == (False, True)
+
+        # 2. Cold loop bailout + 2-arg UTF-8 decode edge cases
+        assert cold_loop_decode(False, b'', 'strict') == ''
+        assert cold_loop_decode(False, b'Z', 'strict') == 'Z'
+        assert cold_loop_decode(False, 'héllo € 😀'.encode(), 'strict') == 'héllo € 😀'
+        assert cold_loop_decode(False, b'\xff\xfe', 'replace') == '\ufffd\ufffd'
+        assert cold_loop_decode(False, b'\xed\xa0\x80', 'ignore') == ''  # UTF-16 surrogate invalid UTF-8
+        assert cold_loop_decode(False, b'\xc0\xaf', 'replace') == '\ufffd\ufffd'  # overlong
+        with pytest.raises(UnicodeDecodeError):
+            cold_loop_decode(False, b'\xff', 'strict')
+        with pytest.raises(ValueError, match='embedded null'):
+            cold_loop_decode(False, b'ok', 'a\x00b')
+        _codecs.register_error('paal_s1_custom', lambda err: ('!', err.end))
+        assert cold_loop_decode(False, b'a\xffb', 'paal_s1_custom') == 'a!b'
+        assert cold_loop_decode(True, b'\x01\x02\x03', 'strict') == '123'
+
+        # 3. Pure-C additions
+        assert pure_c_helpers(len, 'k', b'axb', memoryview(b'123')) == (True, hash('k'), b'ab', b'123')
+        assert pure_c_helpers(1, (1, 2), b'xx', memoryview(b'')) == (False, hash((1, 2)), b'', b'')
+
+        # 4. Frameless TO_BOOL & CallBuiltin(bool1/tuple1/list1/set1)
+        assert fl_truth_and_ctors(ns['_BoolObj'](False), {'k': 1}.keys()) == (False, 0, ('k',), ['k'], {'k'})
+        assert fl_truth_and_ctors(ns['_LenObj'](0), iter(range(3))) == (False, 0, (0, 1, 2), [], set())
+        assert fl_truth_and_ctors(ns['_LenObj'](2), (x for x in range(2))) == (True, 1, (0, 1), [], set())
+        assert fl_truth_and_ctors(ns['_LenObj'](2), range(3)) == (True, 1, (0, 1, 2), [0, 1, 2], {0, 1, 2})
+        ns['_DEL_LOG'].clear()
+        assert fl_truth_owned_del(9) == 10
+        assert 9 in ns['_DEL_LOG']
+
+        # 5. Frameless megamorphic Generic:LOAD_ATTR + property bail + __del__ on owned temporary
+        assert [fl_mega_attr(o) for o in mega_objs] == [i * 10 for i in range(9)]
+        assert fl_mega_attr(_PropObj()) == 777
+        ns['_DEL_LOG'].clear()
+        assert fl_mega_attr_owned_del(55) == 55
+        assert 55 in ns['_DEL_LOG']
+
+        # 6. CallBound(ctor=True): hot, cold resume, exception, non-None __init__ error (direct & spliced)
+        obj_hot = make_big_fl(2, 3, 0)
+        assert (obj_hot.a, obj_hot.b, obj_hot.total) == (2, 3, 2 + 1 + 3 + 2 + 6 + 12 + 5 - 1 + 1 + 2 + 3)
+        obj_cold = make_big_fl(2, 3, 3)
+        assert obj_cold.total == obj_hot.total + 5
+        with pytest.raises(ValueError, match='init boom'):
+            make_big_fl(2, 3, 1)
+        with pytest.raises(TypeError, match='__init__\\(\\) should return None'):
+            make_big_fl(2, 3, 2)
+        assert make_big_spliced_outer(2, 3, 2) == -99
+
+        # 7. Frameless dynamic Call: plain functions, mutual recursion, bound methods, coroutine non-exec, C fallback
+        assert dyn_dispatch(dispatch_tbl, 'rec', 3) == 7
+        assert bound_disp.run('c', 10) == 7
+        coro_tbl = {**dispatch_tbl, 'coro': ns['_coro_fn'], 'c': lambda d, x: len(d) + x}
+        coro_obj = dyn_dispatch(coro_tbl, 'coro', 5)
+        assert hasattr(coro_obj, 'cr_frame')
+        coro_obj.close()
+        assert dyn_dispatch(coro_tbl, 'c', 10) == len(coro_tbl) + 10
+
+        # 8. __contains__ class mutation invalidation
+        ns['_CIHeaders'].__contains__ = lambda self, key: False
+        assert check_contains(hdrs, 'content-type') == (False, True)
+
+    check(cold_loop_decode, [(False, b'hello', 'strict')], [(False, b'\xc3\xa9', 'strict'), (True, b'AB', 'strict')])
+    check(fl_mega_attr, [(o,) for o in mega_objs], [(_PropObj(),)])
+    check(dyn_dispatch, [(dispatch_tbl, k, 3) for k in ('a', 'b', 'c', 'd', 'e', 'rec')], [(dispatch_tbl, 'rec', 0)])
+    check(bound_disp.run, [(k, 4) for k in ('a', 'b', 'c', 'd', 'e')], [('a', -1)])
+
+
+def test_s3_call_ex_kw_map_ctor_and_load_method_cached() -> None:
+    """
+    S3 end-to-end verification:
+    - `call_kw_py` on plain heap-class constructors (frameless & framed) and frameless keyword functions.
+    - `call_ex` with non-empty `**kwargs` (1..8 keys, private & shared dicts), plain class ctors, `co_kwonlyargcount`,
+      `CO_VARARGS`/`CO_VARKEYWORDS` + PEP 570 positional-only params, C vectorcall, and all error/bailout edges.
+    - `call_map_ctor` invoking frameless targets (`functools.partial`, plain fn, bound method) for `tuple` & `list`.
+    - `ll_load_method_cached` on inline-values, slotted/dict-less, builtin method_descr, shadowed instance attrs,
+      custom non-function descriptors (negative cache sentinel), class mutation invalidation, and `AttributeError`.
+    """
+
+    src = """
+import abc
+import functools
+
+
+class PtFL:
+    def __init__(self, x, y=10, *, z=100, bad=0):
+        self.x = x
+        self.y = y
+        self.z = z
+        if bad == 1:
+            raise ValueError('ctor boom')
+        if bad == 2:
+            return 99
+
+
+class BigBase:
+    def __init__(self, a, b, c, d):
+        self.a = a
+        self.b = b
+        self.c = c
+        self.d = d
+
+
+class BigSub(BigBase):
+    def __init__(self, a, b, c, d, e=5, f=6, g=7, *, h=8):
+        super().__init__(a, b, c, d)
+        self.e = e
+        self.f = f
+        self.g = g
+        self.h = h
+
+
+class AbsCls(abc.ABC):
+    def __init__(self, x):
+        self.x = x
+
+    @abc.abstractmethod
+    def go(self):
+        raise NotImplementedError
+
+
+class MetaCall(type):
+    def __call__(cls, *args, **kwargs):
+        return ('meta', args, sorted(kwargs.items()))
+
+
+class WithMeta(metaclass=MetaCall):
+    def __init__(self, x):
+        self.x = x
+
+
+def fl_kw_fn(a, b=2, *, c=3):
+    return a * 100 + b * 10 + c
+
+
+def kwonly_fn(a, *, k1=10, k2=20):
+    return a + k1 + k2
+
+
+def posonly_varkw(a, /, b=2, *args, k=5, **kw):
+    return (a, b, args, k, sorted(kw.items()))
+
+
+class VarMethodHolder:
+    def __init__(self, tag):
+        self.tag = tag
+
+    def var_only(*args, k=1, **kw):
+        return (args[0].tag, args[1:], k, sorted(kw.items()))
+
+    def add_bias(self, x):
+        return x + self.tag
+
+
+def fl_partial_target(scale, bias, x):
+    if x < 0:
+        raise ValueError('neg')
+    return x * scale + bias
+
+
+def call_kw_dyn(target, x, y, z, bad=0):
+    return target(x, y=y, z=z, bad=bad)
+
+
+def call_kw_big(target, a, b, c, d, h):
+    return target(a, b, c, d, h=h)
+
+
+def call_kw_plain(fn, a, c):
+    return fn(a, c=c)
+
+
+def call_ex_both(fn, args, kw):
+    return fn(*args, **kw)
+
+
+def call_ex_pos(fn, args):
+    return fn(*args)
+
+
+def call_ex_bound(obj, args, kw):
+    return obj.var_only(*args, **kw)
+
+
+def map_tuple_and_list(fn, xs):
+    return (tuple(map(fn, xs)), list(map(fn, xs)))
+
+
+@functools.lru_cache(maxsize=64)
+def cached_mul(a, b):
+    return a * b
+
+
+class CustomDescr:
+    def __init__(self, bias):
+        self.bias = bias
+
+    def __get__(self, obj, objtype=None):
+        if obj is None:
+            return self
+        return lambda x: obj.v + self.bias + x
+
+
+class InlineA:
+    def __init__(self, v):
+        self.v = v
+
+    def calc(self, x):
+        return self.v + x
+
+
+class InlineB:
+    def __init__(self, v):
+        self.v = v
+
+    def calc(self, x):
+        return self.v * 2 + x
+
+
+class SlottedC:
+    __slots__ = ('v',)
+
+    def __init__(self, v):
+        self.v = v
+
+    def calc(self, x):
+        return self.v * 3 + x
+
+
+class CustomDescrD:
+    def __init__(self, v):
+        self.v = v
+
+    calc = CustomDescr(100)
+
+
+class InlineE:
+    def __init__(self, v):
+        self.v = v
+
+    def calc(self, x):
+        return self.v * 4 + x
+
+
+class InlineF:
+    def __init__(self, v):
+        self.v = v
+
+    def calc(self, x):
+        return self.v * 5 + x
+
+
+class InlineG:
+    def __init__(self, v):
+        self.v = v
+
+    def calc(self, x):
+        return self.v * 6 + x
+
+
+class NoCalc:
+    def __init__(self, v):
+        self.v = v
+
+
+def mega_method(obj, x):
+    return obj.calc(x)
+
+
+def mega_builtin_method(obj, arg):
+    return obj.count(arg)
+"""
+    ns: dict[str, ta.Any] = {}
+    exec(compile(src, '<s3_direct>', 'exec'), ns)  # noqa: S102
+
+    pt_fl = ns['PtFL']
+    big_sub = ns['BigSub']
+    abs_cls = ns['AbsCls']
+    with_meta = ns['WithMeta']
+    fl_kw_fn = ns['fl_kw_fn']
+    kwonly_fn = ns['kwonly_fn']
+    posonly_varkw = ns['posonly_varkw']
+    var_holder_cls = ns['VarMethodHolder']
+    fl_partial_target = ns['fl_partial_target']
+    call_kw_dyn = ns['call_kw_dyn']
+    call_kw_big = ns['call_kw_big']
+    call_kw_plain = ns['call_kw_plain']
+    call_ex_both = ns['call_ex_both']
+    call_ex_pos = ns['call_ex_pos']
+    call_ex_bound = ns['call_ex_bound']
+    map_tuple_and_list = ns['map_tuple_and_list']
+    cached_mul = ns['cached_mul']
+    inline_a = ns['InlineA']
+    inline_b = ns['InlineB']
+    slotted_c = ns['SlottedC']
+    custom_descr_d = ns['CustomDescrD']
+    inline_e = ns['InlineE']
+    inline_f = ns['InlineF']
+    inline_g = ns['InlineG']
+    no_calc = ns['NoCalc']
+    mega_method = ns['mega_method']
+    mega_builtin_method = ns['mega_builtin_method']
+
+    import functools as _ft
+
+    holder = var_holder_cls(7)
+    part_fn = _ft.partial(fl_partial_target, 3, 1)
+    objs = [
+        inline_a(2),
+        inline_b(2),
+        slotted_c(2),
+        custom_descr_d(2),
+        inline_e(2),
+        inline_f(2),
+        inline_g(2),
+    ]
+
+    with hir_session(threshold=3, direct_entries=True):
+        # Warm targets & callers to Tier-2.
+        drive(lambda: pt_fl(1, 2, z=3), [()], until=pt_fl.__init__)
+        drive(lambda: big_sub(1, 2, 3, 4, h=9), [()], until=big_sub.__init__)
+        drive(fl_kw_fn, [(1, 2)], until=fl_kw_fn)
+        drive(kwonly_fn, [(1,)], until=kwonly_fn)
+        drive(posonly_varkw, [(1, 2)], until=posonly_varkw)
+        drive(holder.var_only, [(1,)], until=var_holder_cls.var_only)
+        drive(holder.add_bias, [(1,)], until=var_holder_cls.add_bias)
+        drive(fl_partial_target, [(3, 1, 2)], until=fl_partial_target)
+
+        drive(call_kw_dyn, [(pt_fl, 1, 2, 3, 0)], until=call_kw_dyn)
+        drive(call_kw_big, [(big_sub, 1, 2, 3, 4, 9)], until=call_kw_big)
+        drive(call_kw_plain, [(fl_kw_fn, 4, 7)], until=call_kw_plain)
+
+        shared_kw = {'y': 20, 'z': 30}
+        drive(
+            call_ex_both,
+            [
+                (pt_fl, (1,), {'y': 2, 'z': 3}),
+                (pt_fl, (), {'x': 1, 'y': 2, 'z': 3}),
+                (big_sub, (1, 2, 3, 4), {'h': 99}),
+                (fl_kw_fn, (5,), {'c': 6}),
+                (kwonly_fn, (5,), {'k2': 40}),
+                (posonly_varkw, (1, 2, 3), {'a': 9, 'k': 8, 'extra': 10}),
+            ],
+            until=call_ex_both,
+        )
+        drive(
+            call_ex_pos,
+            [
+                (pt_fl, (1, 2)),
+                (kwonly_fn, (5,)),
+                (cached_mul, (3, 4)),
+                (len, ([1, 2, 3],)),
+            ],
+            until=call_ex_pos,
+        )
+        drive(
+            call_ex_bound,
+            [(holder, (10, 20), {'k': 9, 'z': 1})],
+            until=call_ex_bound,
+        )
+        drive(
+            map_tuple_and_list,
+            [(part_fn, [1, 2, 3]), (holder.add_bias, (4, 5))],
+            until=map_tuple_and_list,
+        )
+        drive(mega_method, [(o, 5) for o in objs], until=mega_method)
+        drive(
+            mega_builtin_method,
+            [('ababa', 'a'), ([1, 2, 1], 1), ((1, 2, 1), 1), (b'ababa', ord('a')), (bytearray(b'aa'), ord('a'))],
+            until=mega_builtin_method,
+        )
+        assert wait_jit_idle()
+
+        # 1. call_kw_py class constructors (frameless & framed) + error edges
+        p1 = call_kw_dyn(pt_fl, 1, 2, 3, 0)
+        assert (p1.x, p1.y, p1.z) == (1, 2, 3)
+        with pytest.raises(ValueError, match='ctor boom'):
+            call_kw_dyn(pt_fl, 1, 2, 3, 1)
+        with pytest.raises(TypeError, match='__init__\\(\\) should return None'):
+            call_kw_dyn(pt_fl, 1, 2, 3, 2)
+        b1 = call_kw_big(big_sub, 1, 2, 3, 4, 88)
+        assert (b1.a, b1.b, b1.c, b1.d, b1.e, b1.f, b1.g, b1.h) == (1, 2, 3, 4, 5, 6, 7, 88)
+        assert call_kw_plain(fl_kw_fn, 4, 7) == 427
+        with pytest.raises(TypeError):
+            call_kw_plain(abs_cls, 1, 2)
+        assert call_kw_plain(with_meta, 1, 2) == ('meta', (1,), [('c', 2)])
+
+        # 2. call_ex with private & shared kwargs, PEP 570, kwonly, *args/**kwargs, C vectorcall, error edges
+        p2 = call_ex_both(pt_fl, (1,), shared_kw)
+        assert (p2.x, p2.y, p2.z) == (1, 20, 30)
+        p3 = call_ex_both(pt_fl, [4], {'z': 50})
+        assert (p3.x, p3.y, p3.z) == (4, 10, 50)
+        assert call_ex_both(fl_kw_fn, (3,), {'b': 4, 'c': 5}) == 345
+        assert call_ex_both(kwonly_fn, (7,), {'k1': 1}) == 28
+        assert call_ex_both(posonly_varkw, (1, 2, 3, 4), {'a': 99, 'k': 8, 'u': 1}) == (
+            1, 2, (3, 4), 8, [('a', 99), ('u', 1)],
+        )
+        with pytest.raises(TypeError):
+            call_ex_both(posonly_varkw, (), {'a': 1})
+        with pytest.raises(TypeError):
+            call_ex_both(pt_fl, (1,), {'x': 2})  # duplicate positional & kwarg
+        with pytest.raises(TypeError):
+            call_ex_both(pt_fl, (1,), {'self': 2})  # duplicate reserved self
+        with pytest.raises(TypeError):
+            call_ex_both(pt_fl, (1,), {'nope': 2})  # unknown kwarg
+        with pytest.raises(TypeError):
+            call_ex_both(pt_fl, (), {'y': 2})  # missing required x
+        with pytest.raises(TypeError):
+            call_ex_both(pt_fl, (1,), {1: 2})  # non-str key
+        with pytest.raises(ValueError, match='ctor boom'):
+            call_ex_both(pt_fl, (1,), {'bad': 1})
+        with pytest.raises(TypeError, match='__init__\\(\\) should return None'):
+            call_ex_both(pt_fl, (1,), {'bad': 2})
+        # >8 kwargs fallback still works
+        big_kw = {f'k{i}': i for i in range(10)}
+        assert call_ex_both(posonly_varkw, (1,), big_kw)[4] == sorted(big_kw.items())
+
+        # Positional call_ex: ctor, kwonly defaults, C vectorcall (tuple & list callargs)
+        p4 = call_ex_pos(pt_fl, (9, 8))
+        assert (p4.x, p4.y, p4.z) == (9, 8, 100)
+        assert call_ex_pos(kwonly_fn, (5,)) == 35
+        assert call_ex_pos(cached_mul, (6, 7)) == 42
+        assert call_ex_pos(cached_mul, [6, 7]) == 42
+        assert call_ex_pos(len, ([1, 2, 3, 4],)) == 4
+        assert call_ex_bound(holder, (10, 20), {'k': 9, 'z': 1}) == (7, (10, 20), 9, [('z', 1)])
+
+        # 3. call_map_ctor with frameless partial, bound method, and mid-loop exception
+        assert map_tuple_and_list(part_fn, [1, 2, 3]) == ((4, 7, 10), [4, 7, 10])
+        assert map_tuple_and_list(part_fn, (2, 4)) == ((7, 13), [7, 13])
+        assert map_tuple_and_list(holder.add_bias, [10, 20]) == ((17, 27), [17, 27])
+        with pytest.raises(ValueError, match='neg'):
+            map_tuple_and_list(part_fn, [1, -1, 2])
+
+        # 4. ll_load_method_cached: inline, slotted, custom descriptor (neg cache), shadowing, mutation, AttributeError
+        assert [mega_method(o, 5) for o in objs] == [7, 9, 11, 107, 13, 15, 17]
+        assert mega_builtin_method('banana', 'a') == 3
+        assert mega_builtin_method([1, 2, 1, 1], 1) == 3
+        assert mega_builtin_method((1, 2, 1), 1) == 2
+
+        # Shadowed instance attribute overrides class method
+        shadow = inline_a(2)
+        shadow.calc = lambda x: x + 999
+        assert mega_method(shadow, 5) == 1004
+        assert mega_method(objs[0], 5) == 7  # unshadowed sibling still sees class method
+
+        # Mutate custom descriptor class to plain function (invalidates negative cache!)
+        custom_descr_d.calc = lambda self, x: self.v + 500 + x
+        assert mega_method(objs[3], 5) == 507
+
+        # Mutate plain method on slotted class (invalidates positive cache!)
+        slotted_c.calc = lambda self, x: self.v + 700 + x
+        assert mega_method(objs[2], 5) == 707
+
+        # Missing attribute raises AttributeError
+        with pytest.raises(AttributeError):
+            mega_method(no_calc(1), 5)

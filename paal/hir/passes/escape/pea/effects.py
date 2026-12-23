@@ -98,6 +98,7 @@ class FoldOp:
         'tuple2_eq',        # Rewrite `TupleEqual` on virtual 2-tuple -> `Tuple2Eq`
         'tuple2_cmp',       # Rewrite `TupleCompare` on virtual 2-tuple(s) -> `TupleCompare(left_n/right_n)`
         'tuple2_dict',      # Rewrite `DictGet`/`DictItem`/`Contains` on virtual 2-tuple -> `DictLookupTuple2`
+        'tuple_contains',   # Rewrite `Contains` on small virtual tuple (len <= 4) -> short-circuit IsSame+PolyEq chain
         'materialize_local',  # Emit `MaterializeLocal` for a pending virtual local
     ]
     vid: VId | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')

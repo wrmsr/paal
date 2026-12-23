@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'lower_call_builtin_frameless' (fingerprint=c548646b5061d4a6)."""
+"""Prebuilt compiled matcher for 'lower_call_builtin_frameless' (fingerprint=d43a85b9a2e0c600)."""
 import typing as ta
 
 from .builtinlower import _fl_all_any as _h__fl_all_any
@@ -20,7 +20,7 @@ from .builtinlower import _fl_weakref_call as _h__fl_weakref_call
 
 MATCHER_NAME: str = 'lower_call_builtin_frameless'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = 'c548646b5061d4a69dae34d7bfde321293de1dc5e09b645209d30f77b3b5ef16'
+FINGERPRINT: str = 'd43a85b9a2e0c60024c871d2ec41e271fc7d40b241bbb12993c3919478c4d6b1'
 DISPATCH_BY: ta.Any = ('kind',)
 RULE_NAMES: tuple[str, ...] = (
     '_fl_object_init',
@@ -47,6 +47,7 @@ DISPATCH: ta.Mapping[ta.Any, ta.Callable[..., ta.Any]] = frozendict({
     'bool1': _h__fl_bool1,
     'list1': _h__fl_seq1,
     'tuple1': _h__fl_seq1,
+    'set1': _h__fl_seq1,
     'len': _h__fl_len,
 })
 FALLBACK = _match_fallback

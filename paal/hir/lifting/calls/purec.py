@@ -102,6 +102,10 @@ def _is_pure_encoding(obj: object) -> bool:
     return type(obj) is str and obj.lower().replace('_', '-') in _PURE_C_ENCODINGS
 
 
+def _is_utf8_encoding(obj: object) -> bool:
+    return type(obj) is str and obj.lower().replace('_', '-') in ('utf-8', 'utf8')
+
+
 ##
 # Declarative PureCSpec table
 
@@ -120,6 +124,7 @@ class PureCSpec:
     arg_reqs: tuple[tuple[type, ...], ...] = ()
     vararg_req: tuple[type, ...] | None = None
     check_const_arg0: ta.Callable[[object], bool] | None = None
+    check_const_arg0_n2: ta.Callable[[object], bool] | None = None
 
 
 def _build_pure_c_specs() -> ta.Mapping[object, PureCSpec]:
@@ -135,6 +140,13 @@ def _build_pure_c_specs() -> ta.Mapping[object, PureCSpec]:
         bytearray: PureCSpec(min_args=1, max_args=1, ret_type=bytearray, arg_reqs=((int, bytes, bytearray),)),
         range: PureCSpec(min_args=1, max_args=3, ret_type=range, vararg_req=(int,)),
         builtins.id: PureCSpec(min_args=1, max_args=1, ret_type=int),
+        builtins.callable: PureCSpec(min_args=1, max_args=1, ret_type=bool),
+        builtins.hash: PureCSpec(
+            min_args=1,
+            max_args=1,
+            ret_type=int,
+            arg_reqs=((int, float, str, bytes, bool, _NONE_TYPE),),
+        ),
         abc.get_cache_token: PureCSpec(min_args=0, max_args=0, ret_type=int),
         io.StringIO.write: PureCSpec(min_args=1, max_args=1, mutates=True, ret_type=int),
         io.StringIO.getvalue: PureCSpec(min_args=0, max_args=0, ret_type=str),
@@ -158,7 +170,21 @@ def _build_pure_c_specs() -> ta.Mapping[object, PureCSpec]:
             arg_reqs=(_BYTES_OR_BA,),
         ),
         str.encode: PureCSpec(min_args=0, max_args=1, ret_type=bytes, check_const_arg0=_is_pure_encoding),
-        bytes.decode: PureCSpec(min_args=0, max_args=1, ret_type=str, check_const_arg0=_is_pure_encoding),
+        bytes.decode: PureCSpec(
+            min_args=0,
+            max_args=2,
+            ret_type=str,
+            arg_reqs=((), (str,)),
+            check_const_arg0=_is_pure_encoding,
+            check_const_arg0_n2=_is_utf8_encoding,
+        ),
+        bytes.translate: PureCSpec(
+            min_args=1,
+            max_args=2,
+            ret_type=bytes,
+            arg_reqs=((bytes, _NONE_TYPE), (bytes,)),
+        ),
+        memoryview.tobytes: PureCSpec(min_args=0, max_args=0, ret_type=bytes),
         set.copy: PureCSpec(min_args=0, max_args=0, ret_type=set),
         collections.deque.pop: PureCSpec(min_args=0, max_args=0, mutates=True, ret_type=None),
         collections.deque.popleft: PureCSpec(min_args=0, max_args=0, mutates=True, ret_type=None),
@@ -365,6 +391,15 @@ def pure_c_info(
         if not (arg_vals and isinstance(arg_vals[0], Const) and spec.check_const_arg0(arg_vals[0].obj)):
             return None
 
+    if spec.check_const_arg0_n2 is not None and n == 2:
+        if not (
+            allow_guards and
+            arg_vals and
+            isinstance(arg_vals[0], Const) and
+            spec.check_const_arg0_n2(arg_vals[0].obj)
+        ):
+            return None
+
     reqs: list[tuple[int, tuple[type, ...]]] = []
     n_fixed = len(spec.arg_reqs)
     for i in range(n):
@@ -432,6 +467,7 @@ PURE_C_LL_HELPERS: ta.Mapping[tuple[object, int], str] = frozendict({
     (str.split, 1): 'll_str_split1',
     (int.to_bytes, 1): 'll_int_to_bytes1',
     (dict.copy, 0): 'll_dict_copy',
+    (bytes.decode, 2): 'll_bytes_decode_utf8_2',
 })
 
 NONPURE_C_LL_HELPERS: ta.Mapping[tuple[object, int], str] = frozendict({
@@ -526,6 +562,8 @@ def _build_pure_bound_ml_map() -> ta.Mapping[int, tuple[object, CTarget]]:
         struct.Struct.unpack_from,
         str.encode,
         bytes.decode,
+        bytes.translate,
+        memoryview.tobytes,
         dict.keys,
         dict.values,
         dict.items,

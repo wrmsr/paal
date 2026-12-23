@@ -28,6 +28,8 @@ from ...ir.graphs import ResumePoint
 from ...ir.ops import LoadLocal
 from ...matching import CompiledMatcher
 from ...profiling.kinds.callees import Callees
+from ...profiling.kinds.operand_types import OperandTypes
+from ...profiling.kinds.receivers import Receivers
 from ...profiling.profile import Profile
 from ...profiling.recording import Recorder
 from ...profiling.recording import Recording
@@ -341,6 +343,14 @@ class Lifter:
             (cal := ctx.profile.read(Callees, ins.offset)) is not None and
             cal.kind == 'never'
         ) if ctx.speculates else frozenset()
+        never_profiled = frozenset(
+            ins.offset
+            for ins in ctx.decoded.instrs
+            if (
+                ((rec := ctx.profile.read(Receivers, ins.offset)) is not None and rec.things == 0) or
+                ((ot := ctx.profile.read(OperandTypes, ins.offset)) is not None and all(s.types == 0 for s in ot))
+            )
+        ) if ctx.speculates else frozenset()
         graph = Graph(
             decoded=ctx.decoded,
             nlocalsplus=ctx.nlocalsplus,
@@ -349,6 +359,7 @@ class Lifter:
             observed=ctx.observed,
             despecialized=ctx.despecialized,
             never_called=never_called,
+            never_profiled=never_profiled,
         )
         ctx.init_graph(graph)
 

@@ -433,6 +433,10 @@ def _step_store_or_swap_local(ctx: PeaStepCtx, op: StoreLocal | SwapLocal) -> Pe
     idx = op.index
     val = op.args[0]
 
+    for other_ost in st.objects.values():
+        if other_ost.init_rewind_clean:
+            other_ost.init_rewind_clean = False
+
     if not a.has_local_touch_generic:
         # Case A: storing a virtual object into a fresh (non-real-holding) local
         if val in st.aliases:
@@ -486,6 +490,9 @@ def _step_store_or_swap_local(ctx: PeaStepCtx, op: StoreLocal | SwapLocal) -> Pe
 @_locals.on(group='locals')
 def _step_materialize_local(ctx: PeaStepCtx, op: MaterializeLocal) -> PeaStepResult:
     st = ctx.st
+    for other_ost in st.objects.values():
+        if other_ost.init_rewind_clean:
+            other_ost.init_rewind_clean = False
     st.locals_.pop(op.index, None)
     st.slot_has_real.add(op.index)
     ctx.stepper._record_state_snapshot(ctx.blk, op, st)  # noqa: SLF001

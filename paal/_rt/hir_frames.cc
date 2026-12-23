@@ -347,7 +347,8 @@ RT_HELPER("hir_leave_callee", hir_leave_callee);
 static PyObject *const HIR_NO_RESULT = reinterpret_cast<PyObject *>(1);
 static constexpr int64_t HIR_DISCARD_RESULT = static_cast<int64_t>(1) << 29;
 static constexpr int64_t HIR_PUSH_NULL = static_cast<int64_t>(1) << 30;
-static constexpr int64_t HIR_OFFSET_MASK = HIR_DISCARD_RESULT - 1;
+static constexpr int64_t HIR_CTOR_RESULT = 1LL << 28;
+static constexpr int64_t HIR_OFFSET_MASK = HIR_CTOR_RESULT - 1;
 static constexpr int HIR_FINISH_ALREADY_OWNED = 4;
 
 
@@ -611,13 +612,22 @@ hir_frameless_finish(
     }
     size_t count = n_all - leaf_idx;
     std::vector<SavedFrameless> chain;
-    int64_t small_offs[16];
+    int64_t small_offs[32];
     std::vector<int64_t> heap_offs;
     int64_t *next_offs = small_offs;
+    bool has_ctors = false;
+    for (size_t i = leaf_idx + 1; i < n_all; i++) {
+        if (tls_frameless_deopt[i].next_offset >= 0 &&
+            (tls_frameless_deopt[i].next_offset & HIR_CTOR_RESULT) != 0) {
+            has_ctors = true;
+            break;
+        }
+    }
+    size_t stride = has_ctors ? 2 : 1;
     try {
         chain.reserve(count);
-        if (count > 16) {
-            heap_offs.resize(count);
+        if (count * stride > 32) {
+            heap_offs.resize(count * stride);
             next_offs = heap_offs.data();
         }
     }
@@ -637,6 +647,7 @@ hir_frameless_finish(
     tls_frameless_deopt.resize(leaf_idx);
 
     bool throw_leaf = (chain[0].next_offset == -2);
+    bool soft_deopt = (chain[0].next_offset == -3);
     PyObject *saved_exc = throw_leaf ? PyErr_GetRaisedException() : nullptr;
     _PyInterpreterFrame *prev = caller;
     size_t n_offs = 0;
@@ -649,13 +660,33 @@ hir_frameless_finish(
             break;
         }
         prev = f;
-        next_offs[n_offs++] = (k == 0 && throw_leaf) ? -1 : sf.next_offset;
+        int64_t raw_next = (k == 0 && (throw_leaf || soft_deopt))
+            ? -1
+            : (sf.next_offset >= 0 ? (sf.next_offset & ~HIR_CTOR_RESULT) : sf.next_offset);
+        next_offs[n_offs * stride] = raw_next;
+        if (has_ctors) {
+            next_offs[n_offs * stride + 1] = 0;
+        }
+        n_offs++;
     }
     for (size_t i = 0, j = n_offs; i + 1 < j; i++, j--) {
-        int64_t tmp = next_offs[i];
-        next_offs[i] = next_offs[j - 1];
-        next_offs[j - 1] = tmp;
+        int64_t tmp = next_offs[i * stride];
+        next_offs[i * stride] = next_offs[(j - 1) * stride];
+        next_offs[(j - 1) * stride] = tmp;
     }
+    if (has_ctors && n_offs >= 2) {
+        size_t base_k = count - n_offs;
+        for (size_t j = 0; j + 1 < n_offs; j++) {
+            auto &parent_sf = chain[base_k + j + 1];
+            if (parent_sf.next_offset >= 0 && (parent_sf.next_offset & HIR_CTOR_RESULT) != 0) {
+                _PyStackRef inst_sr = parent_sf.pending_drop;
+                parent_sf.pending_drop = PyStackRef_NULL;
+                PyObject *inst_obj = PyStackRef_IsNull(inst_sr) ? nullptr : PyStackRef_AsPyObjectSteal(inst_sr);
+                next_offs[j * 2 + 1] = reinterpret_cast<int64_t>(inst_obj);
+            }
+        }
+    }
+    int finish_flags = HIR_FINISH_ALREADY_OWNED | (has_ctors ? 2 : 0);
     if (!push_failed && prev != caller) {
         hir_own_pushed(caller, prev);
     }
@@ -671,7 +702,7 @@ hir_frameless_finish(
         if (prev != caller) {
             hir_own_pushed(caller, prev);
             return hir_finish_pushed(
-                tstate, caller, prev, nullptr, 0, next_offs, HIR_FINISH_ALREADY_OWNED);
+                tstate, caller, prev, nullptr, 0, next_offs, finish_flags);
         }
         return nullptr;
     }
@@ -679,7 +710,7 @@ hir_frameless_finish(
         PyErr_SetRaisedException(saved_exc);
         PyStackRef_XCLOSE(leaf_drop);
         return hir_finish_pushed(
-            tstate, caller, prev, nullptr, 0, next_offs, HIR_FINISH_ALREADY_OWNED);
+            tstate, caller, prev, nullptr, 0, next_offs, finish_flags);
     }
     if (!PyStackRef_IsNull(leaf_drop)) {
         PyStackRef_XCLOSE(leaf_drop);
@@ -699,7 +730,7 @@ hir_frameless_finish(
         }
     }
     return hir_finish_pushed(
-        tstate, caller, prev, HIR_NO_RESULT, 0, next_offs, HIR_FINISH_ALREADY_OWNED);
+        tstate, caller, prev, HIR_NO_RESULT, 0, next_offs, finish_flags);
 }
 RT_HELPER("hir_frameless_finish", hir_frameless_finish);
 

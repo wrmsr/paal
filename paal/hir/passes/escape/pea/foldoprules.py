@@ -4,6 +4,7 @@ import typing as ta
 from .....utils import check
 from ....ir.graphs import Block
 from ....ir.graphs import Branch
+from ....ir.graphs import Jump
 from ....ir.graphs import Leave
 from ....ir.ops import BoxBool
 from ....ir.ops import BoxFloat
@@ -16,12 +17,16 @@ from ....ir.ops import DictLookupTuple2
 from ....ir.ops import Dup
 from ....ir.ops import GuardClassVersion
 from ....ir.ops import IntCompare
+from ....ir.ops import IsSame
 from ....ir.ops import Op
+from ....ir.ops import PolyEq
 from ....ir.ops import Release
 from ....ir.ops import StoreLocal
 from ....ir.ops import Tuple2Eq
 from ....ir.ops import TupleCompare
 from ....ir.reps import Rep
+from ....ir.values import Phi
+from ....ir.values import Value
 from ....matching import RuleBuilder
 from ....matching import RuleSet
 from ....matching import define_matcher
@@ -379,6 +384,112 @@ def _fo_tuple2_dict(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
     return ctx.cur_blk, ctx.out_ops
 
 
+def _poly_eq_handles_identity(v: Value) -> bool:
+    """True when `PolyEq` already treats `a is b` as equal (so a separate `IsSame` fast branch is redundant)."""
+
+    if v.type in (str, int, bool, bytes, type(None)):
+        return True
+    return isinstance(v, Const) and (v.obj is None or type(v.obj) in (str, int, bool, bytes, type))
+
+
+def _emit_poly_eq(
+        g: ta.Any,
+        ops: list[Op],
+        needle: Value,
+        elem: Value,
+        st: ta.Any,
+        *,
+        negate: bool,
+) -> Op:
+    if isinstance(elem, Const) and elem.obj is None:
+        pe = ta.cast(Op, g.add(PolyEq(mode='none', negate=negate, args=[needle], state=st)))
+    elif elem.type is str or (isinstance(elem, Const) and type(elem.obj) is str):
+        pe = ta.cast(Op, g.add(PolyEq(mode='str', negate=negate, args=[needle, elem], state=st)))
+    else:
+        pe = ta.cast(Op, g.add(PolyEq(mode='obj', negate=negate, args=[needle, elem], state=st)))
+    ops.append(pe)
+    return pe
+
+
+def _fo_tuple_contains(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
+    cm = ctx.cm
+    g = cm._g  # noqa: SLF001
+    op = ctx.op
+    raw_needle, raw_elems, negate = fo.extra
+    cur_blk = ctx.cur_blk
+    entry_blk = cur_blk
+    cur_ops = ctx.out_ops
+
+    st = op.state
+    if ctx.snap is not None and st is not None:
+        st = cm._build_patched_state(cur_ops, st, ctx.snap, ctx.blk_vr_cache)  # noqa: SLF001
+    st = check.not_none(st)
+    rneedle = cm._emit_const_for_sentinel(cur_ops, cm._resolve(raw_needle))  # noqa: SLF001
+
+    n_el = len(raw_elems)
+    b_hit: Block | None = None
+    b_join: Block | None = None
+
+    for k, raw_el in enumerate(raw_elems):
+        is_last = k == n_el - 1
+        n_before = len(cur_ops)
+        ev = cm._coerce_to_rep(cur_ops, raw_el, Rep.REF)  # noqa: SLF001
+        if len(cur_ops) > n_before and isinstance(ev, (BoxInt, BoxFloat)):
+            cm._owned_captures.add(ev)  # noqa: SLF001
+
+        id_handled = _poly_eq_handles_identity(ev)
+        if n_el == 1 and id_handled:
+            pe0 = _emit_poly_eq(g, cur_ops, rneedle, ev, st, negate=negate)
+            cm._repl[op] = pe0  # noqa: SLF001
+            ctx.deleted_ops.add(op)
+            return cur_blk, cur_ops
+
+        if b_hit is None:
+            b_hit = g.new_block(note='pea_in_hit')
+            b_join = g.new_block(note='pea_in_join')
+
+        if not id_handled:
+            same_k = ta.cast(Op, g.add(IsSame(args=[rneedle, ev])))
+            cur_ops.append(same_k)
+            b_pe = g.new_block(note='pea_in_pe')
+            cur_blk.ops = cur_ops
+            cur_blk.term = Branch(cond=same_k, then=b_hit, orelse=b_pe)
+            b_hit.preds.append(cur_blk)
+            b_pe.preds.append(cur_blk)
+            cm._idom[b_pe] = cur_blk  # noqa: SLF001
+            cur_blk = b_pe
+            cur_ops = []
+
+        pe_k = _emit_poly_eq(g, cur_ops, rneedle, ev, st, negate=(negate if is_last else False))
+        if not is_last:
+            b_next = g.new_block(note='pea_in_next')
+            cur_blk.ops = cur_ops
+            cur_blk.term = Branch(cond=pe_k, then=b_hit, orelse=b_next)
+            b_hit.preds.append(cur_blk)
+            b_next.preds.append(cur_blk)
+            cm._idom[b_next] = cur_blk  # noqa: SLF001
+            cur_blk = b_next
+            cur_ops = []
+        else:
+            join_blk = check.not_none(b_join)
+            cur_blk.ops = cur_ops
+            cur_blk.term = Jump(target=join_blk)
+            c_hit = ta.cast(Op, g.add(ConstBool(value=not negate)))
+            b_hit.ops.append(c_hit)
+            b_hit.term = Jump(target=join_blk)
+            join_blk.preds.append(b_hit)
+            join_blk.preds.append(cur_blk)
+            phi = ta.cast(Phi, g.add(Phi(incoming=[c_hit, pe_k], rep=Rep.BOOL, type=bool)))
+            join_blk.phis.append(phi)
+            cm._idom[b_hit] = entry_blk  # noqa: SLF001
+            cm._idom[join_blk] = entry_blk  # noqa: SLF001
+            cm._repl[op] = phi  # noqa: SLF001
+            ctx.deleted_ops.add(op)
+            return join_blk, []
+
+    raise ValueError('empty tuple_contains fold')
+
+
 def _fo_default(ctx: FoldApplyCtx, fo: FoldOp) -> tuple[Block, list[Op]]:
     raise ValueError(f'unknown FoldOp kind: {fo.kind!r}')
 
@@ -406,6 +517,7 @@ def _fold_op_rules() -> RuleSet[FoldApplyCtx, tuple[Block, list[Op]]]:
     rb.dispatch_key('tuple2_eq', _fo_tuple2_eq)
     rb.dispatch_key('tuple2_cmp', _fo_tuple2_cmp)
     rb.dispatch_key('tuple2_dict', _fo_tuple2_dict)
+    rb.dispatch_key('tuple_contains', _fo_tuple_contains)
     rb.on_default()(_fo_default)
     return rb.build()
 

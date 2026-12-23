@@ -246,7 +246,14 @@ def _store_field_keep(
         slow_args.append((Ty.L, MirConst(id(op.attr) if op.attr else 0)))
     slow_args.extend([(Ty.L, e.scratch), (Ty.L, e.tid)])
 
-    if e.inline_fast:
+    # Keep heavy inline fast-path store expansion to hot loops and compact non-`__init__` methods; large functions
+    # and straight-line `__init__` stores use the shared L1I-hot helper (`ll_store_attr_*_keep*`), avoiding ~1 KB/site
+    # code-size bloat and wasted mutex lock/unlock on fresh `__init__` attributes (where the slot starts NULL).
+    is_init = (
+        e.code.co_name == '__init__' or
+        (state.callee is not None and state.callee.func.__code__.co_name == '__init__')
+    )
+    if e.inline_fast and (e.b.in_loop or not is_init):
         fast_old = check.not_none(emit_inline(
             inline_fn,
             b,

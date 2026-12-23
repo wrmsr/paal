@@ -2,6 +2,9 @@
 import typing as ta
 
 from ... import _rt
+from ...llpy.compiler import emit_inline
+from ...llpy.lib.mappings import store_attr_values_fresh_inline as _ll_store_attr_values_fresh_inline
+from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Phi as MirPhi
 from ...mir.nodes import Ty
@@ -123,7 +126,7 @@ def _materialize_vr_alloc_stores(
     b.block(ok, cold=cold)
     for (off, kind, _), a in zip(v.alloc_stores, fargs, strict=True):
         addr = b.add(made, off)
-        if kind == 'obj':
+        if kind in ('obj', 'inline_obj'):
             ptr: MirValue
             if a.rep in (Rep.INT, Rep.FLOAT):
                 ptr = ctx.box(ctx.val(a), a.rep)
@@ -136,7 +139,21 @@ def _materialize_vr_alloc_stores(
             else:
                 ptr = ctx.obj(a)
                 b.incref(ptr)
-            b.store(ptr, addr, ty=Ty.L)
+            if kind == 'inline_obj':
+                emit_inline(
+                    _ll_store_attr_values_fresh_inline,
+                    b,
+                    {},
+                    [
+                        (made, _LL_MTYPES['ptr']),
+                        (ptr, _LL_MTYPES['ptr']),
+                        (MirConst(off), _LL_MTYPES['i64']),
+                    ],
+                    arch=ctx.arch,
+                    label_prefix=ctx.cont(),
+                )
+            else:
+                b.store(ptr, addr, ty=Ty.L)
 
         elif kind == 'bool':
             b.store(ctx.val(a), addr, ty=Ty.W, op='storeb')

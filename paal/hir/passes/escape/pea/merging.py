@@ -26,6 +26,7 @@ from ....ir.states import FrameState
 from ....ir.values import Phi
 from ....ir.values import Value
 from .effects import ResumedCut
+from .model import AllocDesc
 from .model import DictDesc
 from .model import FieldKey
 from .model import FieldSlot
@@ -53,17 +54,35 @@ def field_val_rep(slot: FieldSlot) -> Rep:
     return slot.val.rep or Rep.REF
 
 
+def preserves_field_order(desc: ObjectDesc) -> bool:
+    """True when materializing `desc` must preserve exact attribute/key insertion order."""
+
+    return isinstance(desc, DictDesc) or (isinstance(desc, AllocDesc) and desc.cls.__dictoffset__ != 0)
+
+
 def fields_layout_key(
         desc: ObjectDesc,
         fields: ta.Mapping[FieldKey, FieldSlot],
 ) -> ta.Any:
-    """Layout compatibility key: unordered field-key set, or exact `(key, key-type)` insertion order for `DictDesc`."""
+    """Layout compatibility key: unordered key set, or exact insertion order for `DictDesc`/dict-backed `AllocDesc`."""
 
     if isinstance(desc, DictDesc):
         return tuple(
             (fk, (type(s.meta.obj), s.meta.obj) if isinstance(s.meta, Const) else id(s.meta))
             for fk, s in fields.items()
         )
+    if isinstance(desc, AllocDesc) and desc.cls.__dictoffset__ != 0:
+        inline_order = tuple(
+            (fk, s.meta)
+            for fk, s in fields.items()
+            if fk[0] == 'f' and not (isinstance(s.meta, tuple) and s.meta[1])
+        )
+        other_keys = frozenset(
+            (fk, s.meta)
+            for fk, s in fields.items()
+            if not (fk[0] == 'f' and not (isinstance(s.meta, tuple) and s.meta[1]))
+        )
+        return (inline_order, other_keys)
     return frozenset(fields.keys())
 
 
@@ -224,7 +243,7 @@ def merge_virtual_fields(
     out: dict[FieldKey, FieldSlot] = {}
     iter_keys = (
         list(first_fields.keys())
-        if isinstance(osts[0].desc, DictDesc) else
+        if preserves_field_order(osts[0].desc) else
         sorted(first_fields.keys(), key=str)
     )
     for fk in iter_keys:
@@ -669,7 +688,7 @@ def _try_merge_nullable_phi(
 
     fkeys = (
         list(v_osts[0].fields.keys())  # type: ignore[union-attr]
-        if isinstance(nv_desc, DictDesc) else
+        if preserves_field_order(nv_desc) else
         sorted(v_osts[0].fields.keys(), key=str)  # type: ignore[union-attr]
     )
     nv_fields: dict[FieldKey, FieldSlot] = {}

@@ -16,6 +16,7 @@ from ....ir.ops import BoxBool
 from ....ir.ops import BoxFloat
 from ....ir.ops import BoxInt
 from ....ir.ops import Close
+from ....ir.ops import Generic
 from ....ir.ops import Op
 from ....ir.ops import Release
 from ....ir.ops import Resumed
@@ -99,6 +100,34 @@ def ensure_no_critical_preds(graph: Graph, blk: Block) -> dict[Block, Block]:
 # Stage 6b & Stage 7: dead scalar box cleanup
 
 
+def _keep_state_boxes(dead: set[Op], state: FrameState, *, exact: bool) -> None:
+    """Discard any candidate `Box*` that cannot be unboxed inside `state`."""
+
+    if exact:
+        for sv in state.values():
+            if isinstance(sv, Op) and sv in dead:
+                dead.discard(sv)
+        return
+
+    for _, pv in state.pending:
+        if isinstance(pv, Op) and pv in dead:
+            dead.discard(pv)
+
+    for _, lv in state.live:
+        if isinstance(lv, Op) and lv in dead:
+            dead.discard(lv)
+
+    for e in state.stack:
+        if e.local is not None and isinstance(e.value, Op) and e.value in dead:
+            dead.discard(e.value)
+
+    cf = state.callee
+    while cf is not None:
+        if isinstance(cf.ctor_inst, Op) and cf.ctor_inst in dead:
+            dead.discard(cf.ctor_inst)
+        cf = cf.parent
+
+
 def cleanup_scalar_box_loads(
         cm: _Committer,
         scalar_box_loads: dict[Op, tuple[Block, Value, bool]],
@@ -146,18 +175,20 @@ def cleanup_scalar_box_loads(
                         dead_boxes.discard(a)
 
             if op.state is not None:
-                for _, pv in op.state.pending:
-                    if isinstance(pv, Op) and pv in dead_boxes:
-                        dead_boxes.discard(pv)
+                _keep_state_boxes(
+                    dead_boxes,
+                    op.state,
+                    exact=isinstance(op, Generic) or (isinstance(op, Release) and op.observed),
+                )
 
-                for _, lv in op.state.live:
-                    if isinstance(lv, Op) and lv in dead_boxes:
-                        dead_boxes.discard(lv)
-
-        if b.term is not None and not isinstance(b.term, Leave):
-            for v in b.term.operands():
-                if isinstance(v, Op) and v in dead_boxes:
-                    dead_boxes.discard(v)
+        if b.term is not None:
+            if isinstance(b.term, Leave):
+                if b.term.state is not None:
+                    _keep_state_boxes(dead_boxes, b.term.state, exact=False)
+            else:
+                for v in b.term.operands():
+                    if isinstance(v, Op) and v in dead_boxes:
+                        dead_boxes.discard(v)
 
     # Any surviving `Box*` from a `borrowed=True` read or stolen virtual capture has no Close/Release ->
     # manage via `_owned_captures`.
@@ -216,18 +247,20 @@ def cleanup_dead_unwrapped_boxes(cm: _Committer) -> None:
                         dead.discard(a)
 
             if op.state is not None:
-                for _, pv in op.state.pending:
-                    if isinstance(pv, Op) and pv in dead:
-                        dead.discard(pv)
+                _keep_state_boxes(
+                    dead,
+                    op.state,
+                    exact=isinstance(op, Generic) or (isinstance(op, Release) and op.observed),
+                )
 
-                for _, lv in op.state.live:
-                    if isinstance(lv, Op) and lv in dead:
-                        dead.discard(lv)
-
-        if b.term is not None and not isinstance(b.term, Leave):
-            for v in b.term.operands():
-                if isinstance(v, Op) and v in dead:
-                    dead.discard(v)
+        if b.term is not None:
+            if isinstance(b.term, Leave):
+                if b.term.state is not None:
+                    _keep_state_boxes(dead, b.term.state, exact=False)
+            else:
+                for v in b.term.operands():
+                    if isinstance(v, Op) and v in dead:
+                        dead.discard(v)
 
     if not dead:
         return

@@ -135,6 +135,7 @@ class Layout(ta.NamedTuple):
     tstate_last_profiled_frame_seq_offset: int
     code_optimized_flags: int
     code_state_ready: int
+    code_state_failed: int
     live_generation_addr: int
     deopt_sentinel: int
     stackref_null: int

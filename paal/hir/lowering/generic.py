@@ -430,10 +430,11 @@ def _load_attr(at: _At) -> None:
 
 
 def _load_method(at: _At) -> None:
-    # The method form of LOAD_ATTR (owner -- attr, self_or_null) with no cache: CPython's own
-    # _Py_LoadAttr_StackRefSteal. A plain method found on the type leaves (function, owner) - no bound method made
-    # - and anything else (attr, NULL). It takes the owner, and writes self_or_null to the slot above it; the stack
-    # pointer drops below the owner's slot first (the helper's own reference keeps it reachable meanwhile).
+    # The method form of LOAD_ATTR (owner -- attr, self_or_null) via `ll_load_method_cached` (seqlock-cached
+    # lookup over `ABSENT_KEY_CACHE` for inline-values & dict-less types, falling back to CPython's
+    # `_Py_LoadAttr_StackRefSteal`). A plain method found on the type leaves (function, owner) - no bound method
+    # made - and anything else (attr, NULL). It takes the owner, and writes self_or_null to the slot above it;
+    # the stack pointer drops below the owner's slot first (the helper's own reference keeps it reachable meanwhile).
     e, instr = at.e, at.instr
     b = e.b
     base = at.depth - 1
@@ -441,7 +442,7 @@ def _load_method(at: _At) -> None:
     at.may_fail(base)
     name = e.names[instr.oparg >> 1]
     attr = check.not_none(b.call(
-        e.helper('_Py_LoadAttr_StackRefSteal'),
+        e.helper('ll_load_method_cached'),
         [(Ty.L, e.tstate), (Ty.L, owner), (Ty.L, MirConst(id(name))), (Ty.L, at.slot(base + 1))], ty=Ty.L))
     ok = e.cont()
     b.jnz(b.cmp('cnel', attr, b.sr_null(), ty=Ty.W), ok, at.raised(base))

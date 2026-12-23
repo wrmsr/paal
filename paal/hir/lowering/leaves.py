@@ -199,6 +199,24 @@ def _leaf(e: Emitter, op: Leaf) -> MirValue | None:
     instr = op.instr
     state = check.not_none(op.state)
 
+    if e.frameless is not None and instr.opinfo.name == 'TO_BOOL':
+        truth = check.not_none(b.call(e.helper('ll_to_bool_frameless'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.W))
+        ok_tb = e.cont()
+        b.jnz(b.cmp('csltw', truth, 0, ty=Ty.W), e.leave(state), ok_tb)
+        b.block(ok_tb)
+        if state.callee is None and op.gives_up:
+            for at, _ in op.gives_up:
+                need = check.not_none(b.call(
+                    e.helper('ll_close_sr_if_nofin'),
+                    [(Ty.L, e.val(op.args[at])), (Ty.L, e.tstate), (Ty.L, e.tid)],
+                    ty=Ty.W,
+                ))
+                closed_tb = e.cont()
+                b.jnz(need, e.leave(state), closed_tb)
+                b.block(closed_tb)
+        flag = b.cmp('cnew', truth, 0, ty=Ty.W)
+        return flag if op.rep is Rep.BOOL else e.bool_ref(flag)
+
     # Fast inline path for `GET_AWAITABLE` on a freshly created coroutine (`PyCoro_CheckExact` && `gi_frame_state ==
     # FRAME_CREATED`): ownership transfers directly with zero call, zero refcount traffic, and zero frame sync.
     if (

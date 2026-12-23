@@ -137,6 +137,14 @@ class Callees(Probe[Callee]):
                         arg0_impure_tuple=arg0_impure,
                     )
 
+                if poly_entries:
+                    return Callee(
+                        'several',
+                        funcs=tuple(poly_entries),
+                        arg0_cls=arg0_cls,
+                        arg0_impure_tuple=arg0_impure,
+                    )
+
             return Callee('several', arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure)
 
         what, addr = word & _KIND, word & ~_KIND

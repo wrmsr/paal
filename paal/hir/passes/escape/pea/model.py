@@ -392,8 +392,10 @@ class ObjState:
             dict[FieldKey, FieldSlot] | None,
         ],
     ] | None = dc.field(default=None) | dc.field_options(repr_fn='short')
-    # For `AllocDesc`: whether we are still inside a clean, rewindable pre-init/ctor-init window.
+    # For `AllocDesc`: whether we are still inside a clean, rewindable pre-init/ctor-init window, plus the
+    # `VId`s that already existed when this `AllocInstance` ran (mutating any of them invalidates rewind).
     init_rewind_clean: bool = False
+    pre_init_vids: frozenset[VId] = dc.field(default_factory=frozenset) | dc.field_options(repr_fn='short')
     # True if this object has been externally mutated or cannot be read virtually.
     clobbered: bool = False
     # Live owned SSA aliases of this virtual object (e.g. `alloc_op`, deleted `Dup`s, owned `SwapLocal`/reads).
@@ -410,6 +412,7 @@ class ObjState:
             merge_block=self.merge_block,
             edge_states=dict(self.edge_states) if self.edge_states is not None else None,
             init_rewind_clean=self.init_rewind_clean,
+            pre_init_vids=self.pre_init_vids,
             clobbered=self.clobbered,
             live_refs=set(self.live_refs),
         )

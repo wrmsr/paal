@@ -18,6 +18,7 @@ from ....ir.ops import IsSame
 from ....ir.ops import Length
 from ....ir.ops import Truth
 from ....ir.ops import TypeOf
+from ....ir.values import Value
 from ....lifting.tracking import IMMUTABLE_TYPES
 from ....lifting.tracking import NO_FINALIZER
 from ....matching import RuleBuilder
@@ -253,6 +254,53 @@ def _step_contains(ctx: PeaStepCtx, op: Contains) -> PeaStepResult | None:
             )
             a.folded_vids.add(vid)
             return HANDLED
+
+    # 1b. Virtual tuple membership query (`needle in (e0, ..., e_{n-1})`, len <= 4)
+    if (
+            len(op.args) == 2 and
+            op.args[1] in st.aliases and
+            op.kind in (None, tuple) and
+            op.state is not None
+    ):
+        vid = st.aliases[op.args[1]]
+        ost = st.objects.get(vid)
+        if (
+                ost is not None and
+                ost.kind in ('virtual', 'half_virtual') and
+                ost.fields is not None and
+                isinstance(ost.desc, TupleDesc) and
+                ost.desc.size <= 4
+        ):
+            if ost.desc.size == 0:
+                a.block_folds[blk].append(
+                    FoldOp(block=blk, op=op, kind='const_bool', vid=vid, const_val=bool(op.negate)),
+                )
+                a.folded_vids.add(vid)
+                return HANDLED
+
+            elem_vals: list[Value] = []
+            ok_elems = True
+            for k in range(ost.desc.size):
+                sl = ost.fields.get(('t', k))
+                if sl is None or sl.vid is not None:
+                    ok_elems = False
+                    break
+                elem_vals.append(sl.val)
+
+            if ok_elems:
+                esc = escape_folded_args(ctx, op, (op.args[0], *elem_vals), (vid,))
+                if esc is not None:
+                    eneedle, *eelems = esc
+                    ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
+                    a.block_folds[blk].append(FoldOp(
+                        block=blk,
+                        op=op,
+                        kind='tuple_contains',
+                        vid=vid,
+                        extra=(eneedle, tuple(eelems), op.negate),
+                    ))
+                    a.folded_vids.add(vid)
+                    return HANDLED
 
     # 2. Virtual 2-tuple key lookup (`(k0, k1) in dict_or_frozendict`)
     if op.kind in (dict, frozendict):
