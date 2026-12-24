@@ -1,4 +1,4 @@
-# 132 - HIR Capability Decomposition and Vault Config Records
+# 133 - HIR Capability Decomposition and Vault Config Records
 
 > **Status:** Implemented and verified across four commits on `master` (`52840b0`, `705623b`, `ff80a99`, `5851adf`
 > over baseline `0db7133`). Four monolithic context/interface files totaling **5,760 lines** were deleted
