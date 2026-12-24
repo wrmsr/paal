@@ -7,9 +7,7 @@ f:
 	adrp	x2, a
 	add	x2, x2, #:lo12:a
 	add	x0, x0, x2
-	lsl	x1, x1, #2
-	add	x0, x0, x1
-	ldr	w0, [x0]
+	ldr	w0, [x0, x1, lsl #2]
 	ret
 .type f, @function
 .size f, .-f

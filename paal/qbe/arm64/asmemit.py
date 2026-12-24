@@ -21,6 +21,7 @@ from ...asm.arm64.operands import Arm64Condition
 from ...asm.arm64.operands import Arm64MemOffset
 from ...asm.arm64.operands import Arm64MemPostIndex
 from ...asm.arm64.operands import Arm64MemPreIndex
+from ...asm.arm64.operands import Arm64MemReg
 from ...asm.arm64.operands import Arm64RegShift
 from ...asm.arm64.operands import Arm64ShiftedImmediate
 from ...asm.arm64.operands import Arm64ShiftKind
@@ -93,9 +94,11 @@ from .emit import LOGICAL_OPS
 from .emit import _Arm64Emitfn  # noqa: PLC2701
 from .emit import _rname  # noqa: PLC2701
 from .emit import mem_operand
+from .emit import mem_reg_operand
 from .isel import arm64_logimm
 from .pair import XZR_REG
 from .pair import MemPair
+from .pair import MulAcc
 from .pair import pair_block
 from .types import IP0
 from .types import IP1
@@ -304,7 +307,11 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 return Arm64MemOffset(_X29, self._slot(r, e))
 
             if rt == RMEM:
-                base, off = mem_operand(e.fn.mem[ref_val(r)])
+                m = e.fn.mem[ref_val(r)]
+                if (ro := mem_reg_operand(m)) is not None:
+                    base_r, idx_r, sh = ro
+                    return Arm64MemReg(_reg(base_r, KL), _reg(idx_r, KL), sh)
+                base, off = mem_operand(m)
                 return Arm64MemOffset(_reg(base, KL), off)
 
             return die('todo (arm emit): unhandled ref')
@@ -506,7 +513,11 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             if t == RSLOT:
                 return (self._slot(r, e) << 3) | 1
             if t == RMEM:
-                base, off = mem_operand(e.fn.mem[ref_val(r)])
+                m = e.fn.mem[ref_val(r)]
+                if (ro := mem_reg_operand(m)) is not None:
+                    base_r, idx_r, sh = ro
+                    return (RMEM, 'reg', base_r, idx_r, sh)
+                base, off = mem_operand(m)
                 if 0 <= base < 64:
                     return (((off << 6) | base) << 3) | 3
                 return (RMEM, base, off)
@@ -661,12 +672,25 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             # (every block gets its label - binding one costs no code - where the text writes only those jumped to)
             buf.bind(self._label(b))
             run_data: bytearray | None = None
-            paired = pair_block(b.ins, e.fn, slot_offset)
+            paired = pair_block(b.ins, e.fn, slot_offset, b)
             for item in (b.ins if paired is None else paired):
                 if isinstance(item, MemPair):
-                    r1 = Arm64Registers.XZR if item.r1 == XZR_REG else _reg(item.r1, item.cls)
-                    r2 = Arm64Registers.XZR if item.r2 == XZR_REG else _reg(item.r2, item.cls)
-                    emit('stp' if item.is_store else 'ldp', r1, r2, Arm64MemOffset(_reg(item.base, KL), item.off))
+                    mnem = 'stp' if item.is_store else ('ldpsw' if item.signed_word else 'ldp')
+                    zreg = Arm64Registers.WZR if item.cls == KW else Arm64Registers.XZR
+                    r1 = zreg if item.r1 == XZR_REG else _reg(item.r1, item.cls)
+                    r2 = zreg if item.r2 == XZR_REG else _reg(item.r2, item.cls)
+                    emit(mnem, r1, r2, Arm64MemOffset(_reg(item.base, KL), item.off))
+                    run_data = None
+                    continue
+
+                if isinstance(item, MulAcc):
+                    emit(
+                        'msub' if item.is_sub else 'madd',
+                        _reg(item.rd, item.cls),
+                        _reg(item.rn, item.cls),
+                        _reg(item.rm, item.cls),
+                        _reg(item.ra, item.cls),
+                    )
                     run_data = None
                     continue
 

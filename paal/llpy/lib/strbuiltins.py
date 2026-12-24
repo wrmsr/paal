@@ -2,6 +2,7 @@
 Pure-Python MIR intrinsics for `ord`, `str`/`bytes` methods (`strip`, `join`, `find`, `split`), and `int.to_bytes`.
 """
 from ..compiler import StubRegistry
+from ..layouts import ENTRY
 from ..layouts import LL
 from ..layouts import LONG
 from ..layouts import OBJ
@@ -14,9 +15,11 @@ from ..layouts import PyVarObj
 from ..types import NULL
 from ..types import bool_
 from ..types import cpy
+from ..types import decref
 from ..types import i32
 from ..types import i64
 from ..types import likely
+from ..types import load_i32
 from ..types import load_ptr
 from ..types import load_u8
 from ..types import load_u16
@@ -25,6 +28,7 @@ from ..types import load_u64
 from ..types import mir_fn
 from ..types import mir_inline
 from ..types import ptr
+from ..types import rt
 from ..types import stack_alloc
 from ..types import store_ptr
 from ..types import store_u8
@@ -63,6 +67,8 @@ UNICODE_TYPE_ADDR: int = OBJ.unicode_type_addr
 BYTES_TYPE_ADDR: int = OBJ.bytes_type_addr
 LIST_TYPE_ADDR: int = OBJ.list_type_addr
 TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
+GEN_TYPE_ADDR: int = LL['gen_type_addr']
+TSTATE_TID_OFF: int = ENTRY['tstate_tid_offset']
 BOTH_COMPACT_LIMIT: int = LONG['both_compact_limit']
 SIGN_MASK: int = LONG['sign_mask']
 SMALL_INT_ZERO_ADDR: int = OBJ.small_int_zero_addr
@@ -370,6 +376,112 @@ def ll_str_join(sep: ptr, seq: ptr) -> ptr:
     return cpy.PyUnicode_Join(sep, seq)
 
 
+# cpy: Objects/unicodeobject.c:PyUnicode_Join, Objects/unicodeobject.c:_PyUnicode_JoinArray
+@mir_fn
+def ll_str_join_ts(tstate: ptr, sep: ptr, seq: ptr) -> ptr:
+    """`str.join(seq)` with native generator draining (32-slot zero-list stack buffer + hoisted spill)."""
+
+    if PyObj(seq).ob_type == GEN_TYPE_ADDR:
+        tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+        buf: ptr = stack_alloc(256)  # 32 pointers
+        st_slot: ptr = stack_alloc(8)
+        n: i64 = rt.ll_gen_drain_buf(tstate, seq, buf, i64(32), tid, st_slot)
+        st: i32 = load_i32(st_slot, 0)
+        if unlikely(st < i32(0)):
+            k_e: i64 = 0
+            while k_e < n:
+                decref(load_ptr(buf, k_e * 8), tid)
+                k_e += 1
+            return NULL
+
+        if likely(st == i32(0)):
+            if n == 0:
+                return ptr(EMPTY_STR_ADDR)
+            if n == 1:
+                it0: ptr = load_ptr(buf, 0)
+                if likely(PyObj(it0).ob_type == UNICODE_TYPE_ADDR):
+                    return it0
+                res1: ptr = cpy.PyUnicode_JoinArray(sep, buf, i64(1))
+                decref(it0, tid)
+                return res1
+
+            us = PyUnicode(sep)
+            if likely((us.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE)):
+                sep_len: i64 = us.length
+                total: i64 = 0
+                ok: i32 = 1
+                i: i64 = 0
+                while i < n:
+                    it: ptr = load_ptr(buf, i * 8)
+                    if unlikely(PyObj(it).ob_type != UNICODE_TYPE_ADDR):
+                        ok = 0
+                        break
+                    ui = PyUnicode(it)
+                    if unlikely((ui.state & u32(UNICODE_COMPACT_ASCII_MASK)) != u32(UNICODE_COMPACT_ASCII_VALUE)):
+                        ok = 0
+                        break
+                    ilen: i64 = ui.length
+                    if unlikely(ilen > PY_SSIZE_T_MAX - total):
+                        ok = 0
+                        break
+                    total += ilen
+                    i += 1
+
+                if likely(ok != 0 and (sep_len == 0 or (n - 1) <= (PY_SSIZE_T_MAX - total) // sep_len)):
+                    total_out: i64 = total + (sep_len * (n - 1) if sep_len > 0 else 0)
+                    out: ptr = ptr(EMPTY_STR_ADDR)
+                    if total_out > 0:
+                        out = cpy.PyUnicode_New(total_out, i32(127))
+                        if likely(out != NULL):
+                            dst: ptr = out + ASCII_OBJECT_SIZE
+                            sep_data: ptr = sep + ASCII_OBJECT_SIZE
+                            i = 0
+                            while i < n:
+                                if i > 0 and sep_len > 0:
+                                    _copy_ascii_bytes(dst, sep_data, sep_len)
+                                    dst += sep_len
+                                it2: ptr = load_ptr(buf, i * 8)
+                                ilen2: i64 = PyUnicode(it2).length
+                                if ilen2 > 0:
+                                    _copy_ascii_bytes(dst, it2 + ASCII_OBJECT_SIZE, ilen2)
+                                    dst += ilen2
+                                i += 1
+                    k_ok: i64 = 0
+                    while k_ok < n:
+                        decref(load_ptr(buf, k_ok * 8), tid)
+                        k_ok += 1
+                    return out
+
+            res_a: ptr = cpy.PyUnicode_JoinArray(sep, buf, n)
+            k_a: i64 = 0
+            while k_a < n:
+                decref(load_ptr(buf, k_a * 8), tid)
+                k_a += 1
+            return res_a
+
+        # Spill >32 items into a fresh list and continue draining natively.
+        lst: ptr = cpy.PyList_New(n)
+        if unlikely(lst == NULL):
+            k_s: i64 = 0
+            while k_s < n:
+                decref(load_ptr(buf, k_s * 8), tid)
+                k_s += 1
+            return NULL
+        ldst: ptr = PyList(lst).ob_item
+        j: i64 = 0
+        while j < n:
+            store_ptr(ldst, j * 8, load_ptr(buf, j * 8))
+            j += 1
+        if unlikely(rt.ll_gen_drain_list(tstate, seq, lst, tid) < i32(0)):
+            decref(lst, tid)
+            return NULL
+        res_l: ptr = ll_str_join(sep, lst)
+        decref(lst, tid)
+        return res_l
+
+    return ll_str_join(sep, seq)
+
+
 # cpy: Objects/bytesobject.c:bytes_join_impl, Objects/stringlib/join.h:bytes_join_lock_held
 @mir_fn
 def ll_bytes_join(sep: ptr, seq: ptr) -> ptr:
@@ -457,6 +569,113 @@ def ll_bytes_join(sep: ptr, seq: ptr) -> ptr:
     store_ptr(args, 0, sep)
     store_ptr(args, 8, seq)
     return cpy.PyObject_Vectorcall(ptr(BYTES_JOIN_ADDR), args, u64(2), NULL)
+
+
+# cpy: Objects/bytesobject.c:bytes_join_impl, Objects/stringlib/join.h:bytes_join_lock_held
+@mir_fn
+def ll_bytes_join_ts(tstate: ptr, sep: ptr, seq: ptr) -> ptr:
+    """`bytes.join(seq)` with native generator draining (32-slot zero-list stack buffer + hoisted spill)."""
+
+    if PyObj(seq).ob_type == GEN_TYPE_ADDR:
+        tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+        buf: ptr = stack_alloc(256)  # 32 pointers
+        st_slot: ptr = stack_alloc(8)
+        n: i64 = rt.ll_gen_drain_buf(tstate, seq, buf, i64(32), tid, st_slot)
+        st: i32 = load_i32(st_slot, 0)
+        if unlikely(st < i32(0)):
+            k_e: i64 = 0
+            while k_e < n:
+                decref(load_ptr(buf, k_e * 8), tid)
+                k_e += 1
+            return NULL
+
+        if likely(st == i32(0)):
+            if n == 0:
+                return ptr(EMPTY_BYTES_ADDR)
+            if n == 1:
+                it0: ptr = load_ptr(buf, 0)
+                if likely(PyObj(it0).ob_type == BYTES_TYPE_ADDR):
+                    return it0
+
+            sep_len: i64 = PyBytes(sep).ob_size
+            total: i64 = 0
+            ok: i32 = 1
+            i: i64 = 0
+            while i < n:
+                it: ptr = load_ptr(buf, i * 8)
+                if unlikely(PyObj(it).ob_type != BYTES_TYPE_ADDR):
+                    ok = 0
+                    break
+                ilen: i64 = PyBytes(it).ob_size
+                if unlikely(ilen > PY_SSIZE_T_MAX - total):
+                    ok = 0
+                    break
+                total += ilen
+                i += 1
+
+            if likely(ok != 0 and (sep_len == 0 or (n - 1) <= (PY_SSIZE_T_MAX - total) // sep_len)):
+                total_out: i64 = total + (sep_len * (n - 1) if sep_len > 0 else 0)
+                out: ptr = ptr(EMPTY_BYTES_ADDR)
+                if total_out > 0:
+                    out = cpy.PyBytes_FromStringAndSize(NULL, total_out)
+                    if likely(out != NULL):
+                        dst: ptr = out + BYTES_SVAL_OFF
+                        sep_data: ptr = sep + BYTES_SVAL_OFF
+                        i = 0
+                        while i < n:
+                            if i > 0 and sep_len > 0:
+                                _copy_ascii_bytes(dst, sep_data, sep_len)
+                                dst += sep_len
+                            it2: ptr = load_ptr(buf, i * 8)
+                            ilen2: i64 = PyBytes(it2).ob_size
+                            if ilen2 > 0:
+                                _copy_ascii_bytes(dst, it2 + BYTES_SVAL_OFF, ilen2)
+                                dst += ilen2
+                            i += 1
+                k_ok: i64 = 0
+                while k_ok < n:
+                    decref(load_ptr(buf, k_ok * 8), tid)
+                    k_ok += 1
+                return out
+
+            # Non-bytes item (e.g. bytearray/memoryview/error): delegate via list to preserve buffer protocol & errors.
+            lst_fb: ptr = cpy.PyList_New(n)
+            if unlikely(lst_fb == NULL):
+                k_fb: i64 = 0
+                while k_fb < n:
+                    decref(load_ptr(buf, k_fb * 8), tid)
+                    k_fb += 1
+                return NULL
+            ldst_fb: ptr = PyList(lst_fb).ob_item
+            j_fb: i64 = 0
+            while j_fb < n:
+                store_ptr(ldst_fb, j_fb * 8, load_ptr(buf, j_fb * 8))
+                j_fb += 1
+            res_fb: ptr = ll_bytes_join(sep, lst_fb)
+            decref(lst_fb, tid)
+            return res_fb
+
+        # Spill >32 items into a fresh list and continue draining natively.
+        lst: ptr = cpy.PyList_New(n)
+        if unlikely(lst == NULL):
+            k_s: i64 = 0
+            while k_s < n:
+                decref(load_ptr(buf, k_s * 8), tid)
+                k_s += 1
+            return NULL
+        ldst: ptr = PyList(lst).ob_item
+        j: i64 = 0
+        while j < n:
+            store_ptr(ldst, j * 8, load_ptr(buf, j * 8))
+            j += 1
+        if unlikely(rt.ll_gen_drain_list(tstate, seq, lst, tid) < i32(0)):
+            decref(lst, tid)
+            return NULL
+        res_l: ptr = ll_bytes_join(sep, lst)
+        decref(lst, tid)
+        return res_l
+
+    return ll_bytes_join(sep, seq)
 
 
 # cpy: Objects/unicodeobject.c:unicode_isdigit_impl, Objects/unicodeobject.c:unicode_isalpha_impl
@@ -841,7 +1060,9 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_str_startswith1', _ll_str_affix1, spec={'is_end': False})
     reg.register('ll_str_endswith1', _ll_str_affix1, spec={'is_end': True})
     reg.register('ll_str_join', ll_str_join)
+    reg.register('ll_str_join_ts', ll_str_join_ts)
     reg.register('ll_bytes_join', ll_bytes_join)
+    reg.register('ll_bytes_join_ts', ll_bytes_join_ts)
     reg.register('ll_str_isdigit', _ll_str_ctype, spec={'mode': 0})
     reg.register('ll_str_isalpha', _ll_str_ctype, spec={'mode': 1})
     reg.register('ll_str_isalnum', _ll_str_ctype, spec={'mode': 2})

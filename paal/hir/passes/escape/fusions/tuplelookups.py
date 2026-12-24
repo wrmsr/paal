@@ -13,14 +13,12 @@ from ....ir.ops import BuildTuple
 from ....ir.ops import Close
 from ....ir.ops import Const
 from ....ir.ops import Contains
-from ....ir.ops import DeleteField
 from ....ir.ops import DictGet
 from ....ir.ops import DictItem
 from ....ir.ops import DictLookupTuple2
 from ....ir.ops import Generic
 from ....ir.ops import GuardTupleLen
 from ....ir.ops import GuardType
-from ....ir.ops import LoadField
 from ....ir.ops import LoadLocal
 from ....ir.ops import MaterializeLocal
 from ....ir.ops import Op
@@ -29,6 +27,7 @@ from ....ir.ops import StoreLocal
 from ....ir.ops import SwapLocal
 from ....ir.ops import TupleCompare
 from ....ir.ops import VirtualTuple
+from ....ir.ops import op_landing
 from ....ir.reps import Rep
 from ....ir.states import FrameState
 from ....ir.values import Value
@@ -126,7 +125,7 @@ def _validate_tuple_compare_span(
         mid = b.ops[j]
         if not is_non_clobbering(mid):
             return None
-        if isinstance(mid, (LoadField, DeleteField, DictItem)) and mid.landing is not None:
+        if op_landing(mid) is not None:
             return None
 
         if i_l < j < last_l:

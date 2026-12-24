@@ -7,9 +7,7 @@ _f:
 	adrp	x2, _a@page
 	add	x2, x2, _a@pageoff
 	add	x0, x0, x2
-	lsl	x1, x1, #2
-	add	x0, x0, x1
-	ldr	w0, [x0]
+	ldr	w0, [x0, x1, lsl #2]
 	ret
 /* end function f */
 

@@ -9,6 +9,7 @@ via its constructor.
 import threading
 import typing as ta
 
+from ...cpy.conventions import DEOPT_SENTINEL
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Phi as MirPhi
 from ...mir.nodes import Ty
@@ -51,6 +52,7 @@ from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
+from ..ir.ops import PopExcept
 from ..ir.ops import RangeIdx
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
@@ -81,13 +83,16 @@ from ..matching import RuleBuilder
 from ..matching import RuleSet
 from ..matching import define_matcher
 from .context import RefillSpec
+from .entries import emit_code_local_monitors_check
 from .entries import layout as entry_layout
 from .mirlowering import _FLOAT
 from .mirlowering import _FLOAT_COMPARES
 from .mirlowering import _IMMUTABLETYPE
 from .mirlowering import _INT_COMPARES
 from .mirlowering import _LONG
+from .mirlowering import _NONE_ADDR
 from .mirlowering import _OBJ
+from .mirlowering import _TSTATE_EXC_INFO_OFF
 from .mirlowering import _TYPE
 from .mirlowering import _WATCHED_WORD
 from .mirlowering import _ZERO_FLOAT
@@ -138,6 +143,60 @@ def _lower_swap_local(lo: Lowerer, op: SwapLocal) -> LowerResult:
     out = lo.b.load(addr, ty=Ty.L)
     lo.b.store(lo.val(op.args[0]), addr, ty=Ty.L)
     return out
+
+
+@_locals.on(group='locals')
+def _lower_pop_except(lo: Lowerer, op: PopExcept) -> LowerResult | None:
+    b = lo.b
+    val_sr = lo.val(op.args[0])
+    val_obj = b.sr_as_obj_borrow(val_sr)
+    ei = b.load(b.add(lo.tstate, _TSTATE_EXC_INFO_OFF), ty=Ty.L)
+    old = b.load(ei, ty=Ty.L)
+    chk_old, chk_same, close_same, slow, done = (
+        lo.cont(),
+        lo.cont(),
+        lo.cont(cold=True),
+        lo.cont(cold=True),
+        lo.cont(),
+    )
+    # Fast path 1: no outer handled exception (`val == None` and `ei->exc_value == NULL`).
+    b.jnz(b.cmp('ceql', val_obj, _NONE_ADDR, ty=Ty.W), chk_old, chk_same)
+    b.block(chk_old)
+    b.jnz(b.cmp('ceql', old, 0, ty=Ty.W), done, slow)
+    # Fast path 2: nested `except` inside a zero-overhead landing (`val == old`, `old != NULL`): `val_sr` holds an
+    # extra reference alongside `ei->exc_value`, so `sr_close` drops refcount >= 2 -> >= 1 without `__del__`.
+    b.block(chk_same)
+    b.jnz(b.cmp('ceql', val_obj, old, ty=Ty.W), close_same, slow)
+    b.block(close_same, cold=True)
+    b.sr_close(val_sr)
+    b.jmp(done)
+    # Slow path: real `PUSH_EXC_INFO` ran; restore `ei->exc_value` via `ll_pop_except`.
+    b.block(slow, cold=True)
+    state = check.not_none(op.state)
+    made = lo.order_frame(state)
+    b.set_instr_ptr(state.instr.offset)
+    b.call(
+        lo.helper('ll_pop_except'),
+        [(Ty.L, lo.tstate), (Ty.L, b.sr_as_obj_steal(val_sr))],
+        ty=None,
+    )
+    frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+    left, ok_back = lo.cont(cold=True), lo.cont(cold=True)
+    b.jnz_nonnull(frame_obj, left, ok_back)
+    b.block(left, cold=True)
+    lo.emit_unlock_all_array_locks()
+    lo.materialize_viter_slots(state)
+    lo.close_owned_vrs(state)
+    for v in state.drops:
+        b.sr_xclose(lo.val(v))
+    b.set_instr_ptr(op.next_offset)
+    b.ret(DEOPT_SENTINEL)
+    b.block(ok_back, cold=True)
+    for form in made:
+        b.sr_close(form)
+    b.jmp(done)
+    b.block(done)
+    return None
 
 
 @_locals.on(group='locals')
@@ -517,16 +576,14 @@ def _lower_guard_function(lo: Lowerer, op: GuardFunction) -> LowerResult | None:
         else:
             lo.must(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), state)
 
-        monitoring = b.load(b.copy(id(op.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
-        watched_lbl = lo.cont(cold=True)
-        quiet = lo.cont()
-        b.jnz_nonnull(monitoring, watched_lbl, quiet)
-        b.block(watched_lbl, cold=True)
-        mon_active = check.not_none(b.call(
-            lo.helper('ll_code_local_monitors_active'), [(Ty.L, b.copy(id(op.code)))], ty=Ty.W))
-        lo.must(b.cmp('ceqw', mon_active, 0, ty=Ty.W), state)
-        b.jmp(quiet)
-        b.block(quiet)
+        emit_code_local_monitors_check(
+            b,
+            lo.cont,
+            lo.tstate,
+            id(op.code),
+            lo.helper('ll_code_local_monitors_active'),
+            lo.leave(state),
+        )
         return SKIP_OUT
 
     func_at = id(op.func)
@@ -552,16 +609,14 @@ def _lower_guard_function(lo: Lowerer, op: GuardFunction) -> LowerResult | None:
         b.jmp(ours)
         b.block(ours)
 
-    monitoring = b.load(b.copy(id(op.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
-    watched = lo.cont(cold=True)
-    quiet = lo.cont()
-    b.jnz_nonnull(monitoring, watched, quiet)
-    b.block(watched, cold=True)
-    mon_active = check.not_none(b.call(
-        lo.helper('ll_code_local_monitors_active'), [(Ty.L, b.copy(id(op.code)))], ty=Ty.W))
-    lo.must(b.cmp('ceqw', mon_active, 0, ty=Ty.W), state)
-    b.jmp(quiet)
-    b.block(quiet)
+    emit_code_local_monitors_check(
+        b,
+        lo.cont,
+        lo.tstate,
+        id(op.code),
+        lo.helper('ll_code_local_monitors_active'),
+        lo.leave(state),
+    )
     return None
 
 

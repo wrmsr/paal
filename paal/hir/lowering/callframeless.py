@@ -16,6 +16,8 @@ from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ..ir.ops import BoxInt
 from ..ir.ops import Call
+from ..ir.ops import CallBuiltin
+from ..ir.ops import CallC
 from ..ir.ops import Const
 from ..ir.ops import LoadLocal
 from ..ir.ops import MaterializeLocal
@@ -103,16 +105,76 @@ def call_result(e: Emitter, op: Call, state: FrameState, n_in: int, ref: MirValu
     return ref
 
 
+def emit_stop_iter_landing(
+        e: Emitter,
+        op: CallC | CallBuiltin,
+        state: FrameState,
+        out_slot: MirValue,
+        rc: MirValue,
+        error: str,
+) -> MirValue:
+    """
+    Dispatch status `rc` from `ll_gen_send_val` / `ll_builtin_next1_val`:
+      - `0`: yielded / next item in `*out_slot` (returns stolen stackref)
+      - `1`: `StopIteration` return value in `*out_slot` -> verifies `frame_obj == NULL`, `breaker == entry_breaker`,
+             watched deps, and (if `exc_needs_int`) exact `int` type before jumping directly to `op.landing`
+             without allocating `StopIteration` or `PyTracebackObject`; falls back to `ll_set_stop_iteration` + `error`
+      - `-1`: real exception raised -> jumps to `error`
+    """
+
+    b = e.b
+    landing = check.not_none(op.landing)
+    ok = e.cont()
+    not_ok = e.cont(cold=True)
+    stopped = e.cont()
+    slow_stop = e.cont(cold=True)
+    b.jnz(b.cmp('ceqw', rc, 0, ty=Ty.W), ok, not_ok)
+
+    b.block(not_ok, cold=True)
+    b.jnz(b.cmp('ceqw', rc, 1, ty=Ty.W), stopped, error)
+
+    b.block(stopped)
+    stop_val = b.load(out_slot, ty=Ty.L)
+    chk_brk = e.cont()
+    frame_obj = b.load(b.add(e.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+    b.jnz_nonnull(frame_obj, slow_stop, chk_brk)
+    b.block(chk_brk)
+    breaker = b.load(b.add(e.tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed')
+    chk_deps = e.cont()
+    b.jnz(b.cmp('cnel', breaker, e.entry_breaker, ty=Ty.W), slow_stop, chk_deps)
+    b.block(chk_deps)
+    e.emit_deps_cold_check(slow_stop)
+    if landing.exc_needs_int:
+        is_int_ok = e.cont()
+        b.jnz(b.cmp('ceql', load_ob_type(e, stop_val), MirConst(id(int)), ty=Ty.W), is_int_ok, slow_stop)
+        b.block(is_int_ok)
+
+    if landing.exc_value:
+        e.land(landing, state, after_call_out=True, exc_val=b.sr_steal(stop_val))
+    else:
+        b.sr_close(b.sr_steal(stop_val))
+        e.land(landing, state, after_call_out=True)
+
+    b.block(slow_stop, cold=True)
+    b.call(e.helper('ll_set_stop_iteration'), [(Ty.L, e.tstate), (Ty.L, stop_val)], ty=None)
+    b.jmp(error)
+
+    b.block(ok)
+    return b.sr_steal(b.load(out_slot, ty=Ty.L))
+
+
 def close_active_inputs(e: Emitter, state: FrameState, n_in: int) -> None:
     b = e.b
     stk = state.callee.stack if state.callee is not None else state.stack
     base = len(stk) - n_in
+    drop_ids = {id(d) for d in state.drops}
     for entry in stk[base:]:
         v = entry.value
 
         if isinstance(v, VirtualBoundMethod):
-            b.sr_xclose(e.val(v.args[0]))
-            if v.obj_owned:
+            if id(v.args[0]) not in drop_ids:
+                b.sr_xclose(e.val(v.args[0]))
+            if v.obj_owned and id(v.args[1]) not in drop_ids:
                 b.sr_xclose(e.val(v.args[1]))
 
         elif isinstance(v, VirtualRecord) and entry.owned and not entry.dup and v.owned_mask:
@@ -131,11 +193,13 @@ def close_active_inputs(e: Emitter, state: FrameState, n_in: int) -> None:
 
 def close_popped_inputs(e: Emitter, state: FrameState, base: int) -> None:
     b = e.b
+    drop_ids = {id(d) for d in state.drops}
     for entry in state.stack[base:]:
         v = entry.value
         if isinstance(v, VirtualBoundMethod):
-            b.sr_xclose(e.val(v.args[0]))
-            if v.obj_owned:
+            if id(v.args[0]) not in drop_ids:
+                b.sr_xclose(e.val(v.args[0]))
+            if v.obj_owned and id(v.args[1]) not in drop_ids:
                 b.sr_xclose(e.val(v.args[1]))
 
         elif isinstance(v, VirtualRecord) and entry.owned and not entry.dup and v.owned_mask:
@@ -520,21 +584,19 @@ def emit_frameless_prefix(
     # Design A framed->frameless tracking: ONLY at the outermost framed->frameless boundary (`e.frameless is None`).
     # Frameless->frameless calls emit zero tracking instructions because `fl_depth >= 1` is already held by the frame.
     fl_tcs: MirValue | None = None
-    fl_prev_d: MirValue | None = None
+    fl_prev_s: MirValue | None = None
     if e.frameless is None:
         fl_tcs = e.thread_code_state
-        fl_depth_at = b.add(fl_tcs, lay.tcs_fl_depth_offset)
-        fl_prev_d = b.load(fl_depth_at, ty=Ty.L, atomic='relaxed')
-        b.store(b.add(fl_prev_d, 1), fl_depth_at, ty=Ty.L, op='stlrl')
+        fl_state_at = b.add(fl_tcs, lay.tcs_fl_state_offset)
+        fl_prev_s = b.load(fl_state_at, ty=Ty.L, atomic='relaxed')
+        b.store(b.add(fl_prev_s, 1), fl_state_at, ty=Ty.L, op='stlrl')
 
     res = check.not_none(b.call(fast_fn, cargs, ty=Ty.L))
 
-    if fl_tcs is not None and fl_prev_d is not None:
-        fl_ep_at = b.add(fl_tcs, lay.tcs_fl_zero_epoch_offset)
-        fl_ep = b.load(fl_ep_at, ty=Ty.L, atomic='relaxed')
-        fl_is_zero = b.cmp('ceql', fl_prev_d, 0, ty=Ty.L)
-        b.store(b.add(fl_ep, fl_is_zero), fl_ep_at, ty=Ty.L, op='stlrl')
-        b.store(fl_prev_d, b.add(fl_tcs, lay.tcs_fl_depth_offset), ty=Ty.L, op='stlrl')
+    if fl_tcs is not None and fl_prev_s is not None:
+        fl_is_zero = b.cmp('ceql', b.and_(fl_prev_s, lay.tcs_fl_depth_mask), 0, ty=Ty.L)
+        fl_next_s = b.add(fl_prev_s, b.shl(fl_is_zero, lay.tcs_fl_epoch_shift))
+        b.store(fl_next_s, b.add(fl_tcs, lay.tcs_fl_state_offset), ty=Ty.L, op='stlrl')
 
     if spliced_depth > 0:
         depth_at2 = b.add(e.tstate, lay.tstate_py_recursion_remaining_offset)

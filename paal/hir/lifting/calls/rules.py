@@ -787,10 +787,15 @@ class CallRules:
             not lf.observed and
             (ll_kind := ll_builtin_kind(callee.obj, nargs, window[2].value if nargs >= 1 else None)) is not None
         ):
+            landing_b = (
+                lf.landing(instr, common['state'], 'StopIteration')
+                if ll_kind == 'next1' and lf.inline is None and instr.handler is not None else None
+            )
             return CallBuiltin(
                 kind=ll_kind,
                 func_addr=id(callee.obj),
                 sure=True,
+                landing=landing_b,
                 type=LL_BUILTIN_TYPES.get(ll_kind),
                 **common,
             )
@@ -798,12 +803,22 @@ class CallRules:
         if target is not None:
             np_helper = (
                 NONPURE_C_LL_HELPERS.get((callee.obj, nargs))
-                if (not lf.observed and isinstance(callee, Const) and target.self_addr is None) else None
+                if (isinstance(callee, Const) and target.self_addr is None) else None
+            )
+            landing_c = (
+                lf.landing(instr, common['state'], 'StopIteration')
+                if (
+                    np_helper == 'll_gen_send' and
+                    lf.inline is None and
+                    not lf.observed and
+                    instr.handler is not None
+                ) else None
             )
             return CallC(
                 method=target.self_addr is None,
                 target=target,
                 ll_helper=np_helper,
+                landing=landing_c,
                 **common,
             )
 

@@ -4,6 +4,7 @@ import typing as ta
 from .... import _rt
 from ....bytecode.decoding import Block as DecodedBlock
 from ....bytecode.decoding import DecodedInstr
+from ....sites.handlers import HandlerLandingInfo
 from ....utils import check
 from ...ir.graphs import Block
 from ...ir.graphs import Branch
@@ -32,6 +33,7 @@ from ...profiling.recording import Recorder
 from ..errors import HirUnsupportedError
 from ..inlining.common import LiftInstrFn
 from ..tracking import NO_FINALIZER
+from ..tracking import UNBOUND
 from ..tracking import Entry
 from ..tracking import State
 from ..tracking import TypeFact
@@ -521,6 +523,79 @@ class ControlLifter:
         )
         entry.term = Jump(target=self._joins.edge(entry, label, state, two_way=False))
         return entry
+
+    def lift_stop_value_landing(
+            self,
+            entry: Block,
+            body_blk: DecodedBlock,
+            info: HandlerLandingInfo,
+            lift_instr: LiftInstrFn,
+    ) -> None:
+        """
+        Lift a dedicated `except StopIteration as e:` value-extracting landing block: `slot + 1` holds `e.value`
+        directly (owned), avoiding `StopIteration` allocation, `STORE_FAST e`, `LOAD_ATTR value`, and `DELETE_FAST e`.
+        """
+
+        ctx = self._ctx
+        ctx.cur = entry
+        stack = [
+            Entry(ctx.emit_at(LoadStack(depth=d), block=entry), owned=True)
+            for d in range(body_blk.entry_depth)
+        ]
+        v_stop = stack.pop().value
+        locals_: list[ta.Any] = [None] * ctx.nlocalsplus
+        locals_[info.stop_exc_local] = UNBOUND
+        ctx.state = State(stack, locals_, {}, {})
+        if info.stop_val_needs_int and (iver := _rt.type_version(int)):
+            ctx.state.types[v_stop] = TypeFact(int, iver)
+
+        last = body_blk.instrs[-1]
+        control = last.opinfo.control
+        instrs_body = body_blk.instrs if (control == 'next' and self._recorder is None) else body_blk.instrs[:-1]
+
+        idx_i = 0
+        # Skip leading NOT_TAKEN and the initial `STORE_FAST e_idx` (already bound to `v_stop`).
+        while idx_i < len(instrs_body) and instrs_body[idx_i].opinfo.name == 'NOT_TAKEN':
+            idx_i += 1
+        if idx_i < len(instrs_body) and instrs_body[idx_i].opinfo.name == 'STORE_FAST':
+            idx_i += 1
+
+        e_idx = info.stop_exc_local
+        del_off = info.stop_delete_offset
+        ctx.in_stopval_landing = True
+        try:
+            while idx_i < len(instrs_body):
+                ins = instrs_body[idx_i]
+                if ins.offset <= del_off:
+                    opname = ins.opinfo.name
+                    if opname in ('LOAD_FAST', 'LOAD_FAST_BORROW') and ins.oparg == e_idx:
+                        ctx.state.stack.append(Entry(v_stop, owned=True))
+                        idx_i += 2  # skip immediately following `LOAD_ATTR 'value'`
+                        continue
+                    if (
+                            opname in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW') and
+                            (ins.oparg & 15) == e_idx
+                    ):
+                        ctx.load_fast(ins.oparg >> 4, borrow=opname.endswith('BORROW'), instr=ins)
+                        ctx.state.stack.append(Entry(v_stop, owned=True))
+                        idx_i += 2  # skip immediately following `LOAD_ATTR 'value'`
+                        continue
+                    if opname == 'POP_EXCEPT':
+                        lift_instr(ins)
+                        idx_i += 4  # skip `LOAD None; STORE_FAST e_idx; DELETE_FAST e_idx`
+                        continue
+                lift_instr(ins)
+                idx_i += 1
+        finally:
+            ctx.in_stopval_landing = False
+
+        if control != 'next' and self._recorder is not None:
+            self._recorder.before(last)
+
+        fn = self._control_table.get(control)
+        if fn is None:
+            fn = self._control_fallback
+        ctx.cur.term = check.not_none(check.not_none(fn)((self, body_blk, lift_instr), last))
 
     def send_term(self, block: DecodedBlock, last: DecodedInstr) -> Term:
         ctx = self._ctx

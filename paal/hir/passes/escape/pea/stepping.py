@@ -38,6 +38,7 @@ from ....matching import RuleSet
 from ....matching import compile_matcher
 from ...guards import is_non_clobbering
 from ...refcounts.common import strip_dup_cached
+from ..common import is_cold_state_op
 from ..common import is_pending_safe_call
 from ..common import state_has_ctor_inst
 from ..common import term_state_of
@@ -941,8 +942,6 @@ class _Stepper:
                 ):
                     if ost.init_rewind_clean and ost.desc.alloc_op.state is not None:
                         cands.append((_callee_depth(ost.desc.alloc_op.state.callee), vid, ost.desc.alloc_op.state))
-                    else:
-                        self._a.never_virtual_vids.add(vid)
             if not cands:
                 break
             cands.sort(key=lambda t: t[0])
@@ -1023,8 +1022,16 @@ class _Stepper:
                     continue
                 if ost.kind in ('virtual', 'half_virtual') and ost.fields is not None:
                     if isinstance(ost.desc, AllocDesc) and state_has_ctor_inst(eff_state, v):
-                        self._a.never_virtual_vids.add(vid)
-                        continue
+                        # Cold / pending-safe states materialize `cf.ctor_inst` lazily via `VirtualRecord`
+                        # (sharing the same `virt_cache` object with `cf.locals[0]`). Only abort when a hot
+                        # framed call inside `__init__` would eagerly materialize on every invocation.
+                        if (
+                                op is not None and
+                                not is_cold_state_op(op) and
+                                is_pending_safe_call(op, allow_framed=False) is None
+                        ):
+                            self._a.never_virtual_vids.add(vid)
+                            continue
                     if v in eff_state.drops and not any(
                             e.value is v for e in eff_state.stack
                     ) and not any(pv is v for _, pv in eff_state.pending) and (
@@ -1079,6 +1086,41 @@ class _Stepper:
             strip_drops or
             rewind_state is not None
         ):
+            if eff_state.callee is not None and (value_snaps or nullable_snaps):
+                chain = eff_state.callee.chain()
+                outermost = chain[0]
+                if isinstance(outermost.resumed, Block):
+                    base = max(0, len(eff_state.stack) - outermost.window)
+                    cands_e: list[Value] = [e.value for e in eff_state.stack[base:]]
+                    for cf in chain:
+                        for lv in cf.locals:
+                            if lv is not None:
+                                cands_e.append(lv)
+                        for ce in cf.stack:
+                            cands_e.append(ce.value)
+                        if cf.ctor_inst is not None:
+                            cands_e.append(cf.ctor_inst)
+                    out_exp = self._a.block_resumed_exposed.setdefault(blk, {}).setdefault(outermost.resumed, set())
+                    work_e: list[dict[FieldKey, FieldSlot]] = []
+                    for cv in cands_e:
+                        if cv in value_snaps:
+                            svid, sflds = value_snaps[cv]
+                            if svid not in out_exp:
+                                out_exp.add(svid)
+                                work_e.append(sflds)
+                        elif cv in nullable_snaps:
+                            svid, _isn, sflds = nullable_snaps[cv]
+                            if svid not in out_exp:
+                                out_exp.add(svid)
+                                work_e.append(sflds)
+                    while work_e:
+                        flds_e = work_e.pop()
+                        for sl_e in flds_e.values():
+                            cvid = sl_e.vid
+                            if cvid is not None and cvid not in out_exp:
+                                out_exp.add(cvid)
+                                if (nf_e := nested_fields.get(cvid)) is not None:
+                                    work_e.append(nf_e)
             return SnapshotReq(
                 block=blk,
                 op=op,

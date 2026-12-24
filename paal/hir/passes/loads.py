@@ -268,7 +268,9 @@ def _cse_contains(op: Contains, repl: dict[Value, Value]) -> tuple[ta.Any, ...] 
     return (Contains, frozendict, strip_dup(op.args[1]), ksig, op.negate)
 
 
-def _cse_str_bytes_item(op: StrOrdItem | BytesItem, repl: dict[Value, Value]) -> tuple[ta.Any, ...]:
+def _cse_str_bytes_item(op: StrOrdItem | BytesItem, repl: dict[Value, Value]) -> tuple[ta.Any, ...] | None:
+    if isinstance(op, BytesItem) and op.landing is not None:
+        return None
     return (type(op), strip_dup(op.args[0]), _norm_cse_val(op.args[1], repl))
 
 

@@ -31,6 +31,7 @@ from .operands import Arm64Condition
 from .operands import Arm64MemOffset
 from .operands import Arm64MemPostIndex
 from .operands import Arm64MemPreIndex
+from .operands import Arm64MemReg
 from .operands import Arm64RegShift
 from .operands import Arm64ShiftedImmediate
 from .operands import Arm64ShiftKind
@@ -546,6 +547,51 @@ class MemBaseField(Arm64OperandField):
 
     def decode(self, word: int) -> ta.Any:
         return Arm64MemOffset(_decode_base(word), 0)
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True, unboxed='auto')
+class MemRegField(Arm64OperandField):
+    """
+    Register-offset addressing `[base, index]` or `[base, index, lsl #log2(scale)]` (LSL option=0b011).
+    For `scale == 1` (`ldrb`/`strb`/`ldrsb`), shift is always 0 (bit 12 pinned to 0 in spec bits).
+    """
+
+    scale: int
+
+    @property
+    def _shift_amt(self) -> int:
+        return self.scale.bit_length() - 1
+
+    @property
+    def bit_mask(self) -> int:
+        m = (0b11111 << 5) | (0b11111 << 16)
+        if self.scale > 1:
+            m |= 1 << 12
+        return m
+
+    def matches(self, v: ta.Any) -> bool:
+        if not isinstance(v, Arm64MemReg):
+            return False
+        if not (v.base.kind is Arm64RegisterKind.X or v.base.kind is Arm64RegisterKind.SP):
+            return False
+        if not (v.index.kind is Arm64RegisterKind.X or v.index.kind is Arm64RegisterKind.XZR):
+            return False
+        return v.shift == 0 or (self.scale > 1 and v.shift == self._shift_amt)
+
+    def encode(self, v: ta.Any) -> EncodedOperand:
+        m = check.isinstance(v, Arm64MemReg)
+        bits = (m.base.index << 5) | (m.index.index << 16)
+        if m.shift:
+            bits |= 1 << 12
+        return bits, None
+
+    def decode(self, word: int) -> ta.Any:
+        base = _decode_base(word)
+        idx_i = (word >> 16) & 0b11111
+        index = find_register(Arm64RegisterKind.XZR if idx_i == 31 else Arm64RegisterKind.X, idx_i)
+        shift = self._shift_amt if (self.scale > 1 and ((word >> 12) & 1)) else 0
+        return Arm64MemReg(base, index, shift)
 
 
 @dc.dataclass(frozen=True, slots=True)

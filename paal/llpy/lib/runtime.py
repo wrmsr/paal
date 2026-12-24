@@ -174,8 +174,9 @@ TCS_TSTATE_OFF: int = LL['tcs_tstate_offset']
 TCS_SLOTS_OFF: int = LL['tcs_slots_offset']
 TCS_DEPTH_OFF: int = LL['tcs_depth_offset']
 TCS_CAP_OFF: int = LL['tcs_cap_offset']
-TCS_FL_DEPTH_OFF: int = LL['tcs_fl_depth_offset']
-TCS_FL_ZERO_EPOCH_OFF: int = LL['tcs_fl_zero_epoch_offset']
+TCS_FL_STATE_OFF: int = LL['tcs_fl_state_offset']
+TCS_FL_DEPTH_MASK: int = LL['tcs_fl_depth_mask']
+TCS_FL_EPOCH_SHIFT: int = LL['tcs_fl_epoch_shift']
 
 
 # cpy: none (PAAL Design A per-thread active-code state lookup)
@@ -211,18 +212,18 @@ def ll_tcs_pop_code(tcs: ptr, prev_d: u64) -> None:
 # cpy: none (PAAL Design A framed->frameless depth enter)
 @mir_inline
 def ll_tcs_fl_enter(tcs: ptr) -> u64:
-    prev_d: u64 = atomic_load_u64_relaxed(tcs, TCS_FL_DEPTH_OFF)
-    atomic_store_u64_release(tcs + TCS_FL_DEPTH_OFF, prev_d + u64(1))
-    return prev_d
+    prev_s: u64 = atomic_load_u64_relaxed(tcs, TCS_FL_STATE_OFF)
+    atomic_store_u64_release(tcs + TCS_FL_STATE_OFF, prev_s + u64(1))
+    return prev_s
 
 
 # cpy: none (PAAL Design A framed->frameless depth exit & zero-epoch bump)
 @mir_inline
-def ll_tcs_fl_exit(tcs: ptr, prev_d: u64) -> None:
-    if prev_d == u64(0):
-        ep: u64 = atomic_load_u64_relaxed(tcs, TCS_FL_ZERO_EPOCH_OFF)
-        atomic_store_u64_release(tcs + TCS_FL_ZERO_EPOCH_OFF, ep + u64(1))
-    atomic_store_u64_release(tcs + TCS_FL_DEPTH_OFF, prev_d)
+def ll_tcs_fl_exit(tcs: ptr, prev_s: u64) -> None:
+    next_s: u64 = prev_s
+    if (prev_s & u64(TCS_FL_DEPTH_MASK)) == u64(0):
+        next_s = prev_s + (u64(1) << u64(TCS_FL_EPOCH_SHIFT))
+    atomic_store_u64_release(tcs + TCS_FL_STATE_OFF, next_s)
 
 
 DEFAULT_FUNC_VC_ADDR: int = ENTRY['function_default_vectorcall_addr']
@@ -230,7 +231,10 @@ RT_FUNC_VC_ADDR: int = ENTRY['function_rt_vectorcall_addr']
 INTERP_MONITORS_OFF: int = ENTRY['interp_monitors_offset']
 OWN_MONITORS_ADDR: int = ENTRY['own_monitors_addr']
 CODE_MONITORING_OFF: int = OBJ.code_monitoring_offset
+CODE_INSTRUMENTATION_VERSION_OFF: int = OBJ.code_instrumentation_version_offset
 MONITORING_LOCAL_TOOLS_OFF: int = OBJ.monitoring_local_tools_offset
+TSTATE_EVAL_BREAKER_OFF: int = OBJ.tstate_eval_breaker_offset
+EVAL_VERSION_MASK: int = ~OBJ.eval_events_mask
 
 STACKREF_NULL: int = OBJ.stackref_null
 STACKREF_ERROR: int = OBJ.stackref_error
@@ -748,7 +752,8 @@ def ll_store_deref(frame: ptr, oparg: u32, v: ptr) -> None:
 def ll_make_function(frame: ptr, codeobj: ptr) -> ptr:
     func: ptr = cpy.PyFunction_New(codeobj, PyFrame(frame).f_globals)
     if func != NULL:
-        cpy.PyFunction_SetVersion(func, PyCode(codeobj).co_version)
+        # On Py_GIL_DISABLED, _PyFunction_SetVersion is a single non-atomic store to func_version (no version cache).
+        PyFunction(func).func_version = PyCode(codeobj).co_version
     return func
 
 
@@ -1583,12 +1588,26 @@ def _is_plain_function(func: ptr) -> bool_:
     return vc in (DEFAULT_FUNC_VC_ADDR, RT_FUNC_VC_ADDR)
 
 
-# cpy: Python/instrumentation.c:update_instrumentation_data
+# cpy: Python/instrumentation.c:update_instrumentation_data, Python/bytecodes.c:_MAYBE_INSTRUMENT
 @mir_fn
-def ll_code_local_monitors_active(code: ptr) -> i32:
-    # Non-blocking acquire on `code->ob_mutex`: synchronizes with CPython's `LOCK_CODE(code)` in
-    # `update_instrumentation_data` without detaching or risking STW GC / critical-section nesting; on contention,
-    # conservatively report active (1) so callers fall back to the runtime/interpreter path.
+def ll_code_local_monitors_active(tstate: ptr, code: ptr) -> i32:
+    # Lock-free fast path: when `code->_co_instrumentation_version` matches this thread's live `eval_breaker`
+    # instrumentation version (and is non-zero), CPython's `force_instrument_lock_held` already release-published
+    # `_co_monitoring` for this version and no concurrent thread can enter `update_instrumentation_data` until a
+    # stop-the-world version advance.
+    civ: u64 = atomic_load_u64_acquire(code + CODE_INSTRUMENTATION_VERSION_OFF)
+    if likely(civ != u64(0)):
+        tv: u64 = atomic_load_u64_relaxed(tstate, TSTATE_EVAL_BREAKER_OFF) & u64(EVAL_VERSION_MASK)
+        if likely(civ == tv):
+            mon_fast: ptr = atomic_load_ptr_acquire(code + CODE_MONITORING_OFF)
+            if mon_fast == NULL:
+                return 0
+            tools_fast: ptr = mon_fast + MONITORING_LOCAL_TOOLS_OFF
+            return 1 if (load_u64(tools_fast, 0) | load_u64(tools_fast, 8)) != u64(0) else 0
+
+    # Cold transition fallback: non-blocking acquire on `code->ob_mutex` synchronizes with CPython's
+    # `LOCK_CODE(code)` in `update_instrumentation_data` without detaching or risking STW GC / critical-section
+    # nesting; on contention, conservatively report active (1) so callers fall back to the runtime/interpreter path.
     if unlikely(not mutex_trylock(code)):
         return 1
     mon: ptr = atomic_load_ptr_acquire(code + CODE_MONITORING_OFF)
@@ -1610,8 +1629,15 @@ def _code_monitored(tstate: ptr, code: ptr) -> bool_:
     g1: u64 = load_u64(interp, INTERP_MONITORS_OFF + 8)
     if unlikely((g0 | g1) != u64(0)):
         return True
-    if unlikely(atomic_load_ptr_acquire(code + CODE_MONITORING_OFF) != NULL):
-        if stub_call(ll_code_local_monitors_active, code) != 0:
+    mon: ptr = atomic_load_ptr_acquire(code + CODE_MONITORING_OFF)
+    if unlikely(mon != NULL):
+        civ: u64 = atomic_load_u64_acquire(code + CODE_INSTRUMENTATION_VERSION_OFF)
+        tv: u64 = atomic_load_u64_relaxed(tstate, TSTATE_EVAL_BREAKER_OFF) & u64(EVAL_VERSION_MASK)
+        if likely(civ != u64(0) and civ == tv):
+            tools: ptr = mon + MONITORING_LOCAL_TOOLS_OFF
+            if unlikely((load_u64(tools, 0) | load_u64(tools, 8)) != u64(0)):
+                return True
+        elif stub_call(ll_code_local_monitors_active, tstate, code) != 0:
             return True
 
     return False

@@ -505,7 +505,11 @@ def _store_dict_item(e: Emitter, op: StoreDictItem) -> MirValue | None:
 @lowers(BuildEmptyDict)
 def _build_empty_dict(e: Emitter, op: BuildEmptyDict) -> MirValue | None:
     b = e.b
-    made = check.not_none(b.call(e.helper('PyDict_New'), [], ty=Ty.L))
+    made = check.not_none(b.call(
+        e.helper('ll_new_empty_dict'),
+        [(Ty.L, e.tstate), (Ty.L, e.tid)],
+        ty=Ty.L,
+    ))
     ok = e.cont()
     b.jnz_nonnull(made, ok, e.oom())
     b.block(ok)

@@ -27,14 +27,12 @@ from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
-from ..ir.ops import DeleteField
-from ..ir.ops import DictItem
 from ..ir.ops import Dup
 from ..ir.ops import IntToFloat
-from ..ir.ops import LoadField
 from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import StrConcat
+from ..ir.ops import op_landing
 from ..ir.optraits import BOX_UNBOX_BARRIER_OPS
 from ..ir.optraits import DEAD_PURE_OPS
 from ..ir.reps import Rep
@@ -438,8 +436,8 @@ class FoldConstants(Pass):
                 protected.update(r.block for r in b.term.handlers)
 
             for op in b.ops:
-                if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
-                    protected.add(op.landing.entry)
+                if (land := op_landing(op)) is not None:
+                    protected.add(land.entry)
 
         # Count uses of every phi across the reachable graph.
         phi_uses: dict[Value, int] = {}

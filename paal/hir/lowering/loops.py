@@ -40,6 +40,7 @@ from ...utils import dataclasses as dc
 from ..ir.ops import BackEdge
 from ..ir.states import FrameState
 from .entries import FOR_ITER_STUB
+from .entries import emit_code_local_monitors_check
 from .rules import Emitter
 from .rules import lowers
 
@@ -1125,16 +1126,19 @@ def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
     b.store(PERIODIC_EVERY, e.trips, ty=Ty.L)
     if e.frameless is not None:
         leave_lbl = e.leave(state)
-        brk_ok, mon_chk, mon_ok = e.cont(cold=True), e.cont(cold=True), e.cont(cold=True)
+        brk_ok = e.cont(cold=True)
         b.jnz(b.cmp('cnel', breaker, e.entry_breaker, ty=Ty.W), leave_lbl, brk_ok)
         b.block(brk_ok, cold=True)
-        mon = b.load(b.copy(id(e.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
-        b.jnz(b.cmp('ceql', mon, 0, ty=Ty.W), mon_ok, mon_chk)
-        b.block(mon_chk, cold=True)
-        mon_active = check.not_none(b.call(
-            e.helper('ll_code_local_monitors_active'), [(Ty.L, b.copy(id(e.code)))], ty=Ty.W))
-        b.jnz(b.cmp('ceqw', mon_active, 0, ty=Ty.W), mon_ok, leave_lbl)
-        b.block(mon_ok, cold=True)
+        emit_code_local_monitors_check(
+            b,
+            e.cont,
+            e.tstate,
+            id(e.code),
+            e.helper('ll_code_local_monitors_active'),
+            leave_lbl,
+            eval_breaker=breaker,
+            ok_cold=True,
+        )
         e.emit_deps_cold_check(leave_lbl)
         b.jmp(cont)
         b.block(cont)

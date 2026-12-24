@@ -103,8 +103,9 @@ class ObjectLayout:
     function_globals_offset: int
     function_builtins_offset: int
     function_version_offset: int  # PyFunctionObject.func_version (32 bits): a spliced body's guard (docs/74)
-    # PyCodeObject._co_monitoring, and in that data the tools by local event (16 bytes): a spliced body's guard
+    # PyCodeObject._co_monitoring, its _co_instrumentation_version, and the tools by local event (16 bytes)
     code_monitoring_offset: int
+    code_instrumentation_version_offset: int
     monitoring_local_tools_offset: int
     monitoring_local_size: int
     tstate_interp_offset: int

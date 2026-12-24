@@ -825,12 +825,14 @@ class _Arm64Isel:
 
     def _seladdr(self, fn: Fn) -> None:
         """
-        Not in qbe, whose arm64 selection leaves every address in a register (its amd64 one has the like). An
-        `add base, offset` or `sub base, offset` that is nothing but an address - each of its uses the address of a
-        load or of a store, and the offset one each of them encodes beside a base register: either the scaled unsigned
-        12-bit form (0 <= off <= 4095 * sz, aligned to sz) or the unscaled signed 9-bit form (-256 <= off <= 255,
-        emitted as `ldur`/`stur`) - becomes their memory operand `[base, #offset]` (a Mem, as amd64's are: the spiller
-        and the register allocator keep its base in a register), and is not computed at all. Requires uses.
+        Not in qbe, whose arm64 selection leaves every address in a register (its amd64 one has the like). Folds:
+        1. `add base, offset` / `sub base, offset` (when every use is a non-atomic load/store whose access size can
+           encode the offset as scaled uimm12 or unscaled simm9, or a fast-local slot offset) into `[base, #offset]`
+           or `SLOT(...)`.
+        2. `add base, idx` and `shl idx, #k; add base, shifted` (when every use is a non-atomic load/store matching
+           `scale = 1 << k` for `scale in (2, 4, 8)`, or unscaled `scale = 1` for any `sz in (1, 2, 4, 8)`) into
+           ARM64 register-offset addressing `[base, idx{, lsl #k}]`.
+        Requires uses.
         """
 
         tmp = fn.tmp
@@ -838,6 +840,8 @@ class _Arm64Isel:
         mem = fn.mem
         add = O.add
         sub = O.sub
+        use_tag = fn.use_tag
+        use_obj = fn.use_obj
         b = fn.start
         while b is not None:
             for i in b.ins:
@@ -847,87 +851,173 @@ class _Arm64Isel:
                 to = i.to
                 if ref_type(to) != RTMP or ref_val(to) < TMP0:
                     continue
-                base, r = i.arg0, i.arg1
-                if op == add:
-                    if ref_type(r) != RCON:
-                        base, r = r, base
-                        if ref_type(r) != RCON:
-                            continue
-
-                elif ref_type(r) != RCON:
-                    continue
-
-                # (a base that is a machine register is left alone - and one with more than one definition, which is
-                # not the same value everywhere its sum is used; a fast-local base with a 4-byte-aligned in-bounds
-                # offset folds straight to SLOT(tb.slot + off // 4) so loads/stores hit [x29, #off] directly)
-                if ref_type(base) != RTMP or ref_val(base) < TMP0:
-                    continue
-                tb = tmp[ref_val(base)]
-                if tb.ndef != 1:
-                    continue
-                c = con[ref_val(r)]
-                raw = c.bits
-                if c.type != CBITS or type(raw) is not int:
-                    continue
-                off = -raw if op == sub else raw
-                if not -256 <= off <= 4095 * 8:
-                    continue
-                is_local = tb.slot != -1
-                if is_local and (off < 0 or off % 4 != 0 or tb.slot + off // 4 >= fn.slot):
-                    continue
                 t = tmp[ref_val(to)]
                 nuse = t.nuse
                 uoff = t.use_off
                 if t.ndef != 1 or nuse == 0 or uoff < 0:
                     continue
-
-                use_tag = fn.use_tag
-                use_obj = fn.use_obj
                 uend = uoff + nuse
+
+                # Case 1: constant-offset `[base, #off]` or fast-local `SLOT(...)`
+                base, r = i.arg0, i.arg1
+                has_con = False
+                if op == add:
+                    if ref_type(r) == RCON:
+                        has_con = True
+                    elif ref_type(base) == RCON:
+                        base, r = r, base
+                        has_con = True
+                elif ref_type(r) == RCON:
+                    has_con = True
+
+                if has_con:
+                    if ref_type(base) != RTMP or ref_val(base) < TMP0:
+                        continue
+                    tb = tmp[ref_val(base)]
+                    if tb.ndef != 1:
+                        continue
+                    c = con[ref_val(r)]
+                    raw = c.bits
+                    if c.type != CBITS or type(raw) is not int:
+                        continue
+                    off = -raw if op == sub else raw
+                    if not -256 <= off <= 4095 * 8:
+                        continue
+                    is_local = tb.slot != -1
+                    if is_local and (off < 0 or off % 4 != 0 or tb.slot + off // 4 >= fn.slot):
+                        continue
+
+                    for uidx in range(uoff, uend):
+                        ui = use_obj[uidx]
+                        if (use_tag[uidx] >> USE_TY_SHIFT) != UINS or ui is None:
+                            break
+                        ui = ta.cast(Ins, ui)
+
+                        if is_load(ui.op):
+                            sz = loadsz(ui)
+                            if not req(ui.arg0, to):
+                                break
+
+                        elif is_store(ui.op):
+                            sz = storesz(ui)
+                            if not req(ui.arg1, to) or req(ui.arg0, to):
+                                break
+
+                        else:
+                            break
+
+                        if not is_local:
+                            scaled_ok = off >= 0 and (off % sz) == 0 and off // sz <= 4095
+                            unscaled_ok = -256 <= off <= 255
+                            if not scaled_ok and not unscaled_ok:
+                                break
+                    else:
+                        if is_local:
+                            slot_ref = SLOT(tb.slot + off // 4)
+                            for uidx in range(uoff, uend):
+                                ui = ta.cast(Ins, nn(use_obj[uidx]))
+                                if is_load(ui.op):
+                                    ui.arg0 = slot_ref
+                                else:
+                                    ui.arg1 = slot_ref
+                        else:
+                            for uidx in range(uoff, uend):
+                                ui = ta.cast(Ins, nn(use_obj[uidx]))
+                                mem.append(Addr(Con(CBITS, bits=off), base, R, 1))
+                                mref = MEM(len(mem) - 1)
+                                if is_load(ui.op):
+                                    ui.arg0 = mref
+                                else:
+                                    ui.arg1 = mref
+
+                        nopify(i)
+                    continue
+
+                # Case 2: register-offset `[base, idx]` or `[base, idx, lsl #k]` (add only)
+                if op != add:
+                    continue
+                a0, a1 = i.arg0, i.arg1
+                if (
+                        ref_type(a0) != RTMP or ref_val(a0) < TMP0 or
+                        ref_type(a1) != RTMP or ref_val(a1) < TMP0
+                ):
+                    continue
+                t0 = tmp[ref_val(a0)]
+                t1 = tmp[ref_val(a1)]
+                if t0.ndef != 1 or t1.ndef != 1 or t0.slot != -1 or t1.slot != -1:
+                    continue
+
+                # Verify every use is a non-atomic load or store of size in (1, 2, 4, 8) using `to` solely as address.
+                common_sz = 0
+                all_same_sz = True
                 for uidx in range(uoff, uend):
                     ui = use_obj[uidx]
                     if (use_tag[uidx] >> USE_TY_SHIFT) != UINS or ui is None:
                         break
                     ui = ta.cast(Ins, ui)
-
                     if is_load(ui.op):
                         sz = loadsz(ui)
                         if not req(ui.arg0, to):
                             break
-
                     elif is_store(ui.op):
                         sz = storesz(ui)
                         if not req(ui.arg1, to) or req(ui.arg0, to):
                             break
-
                     else:
                         break
-
-                    if not is_local:
-                        scaled_ok = off >= 0 and (off % sz) == 0 and off // sz <= 4095
-                        unscaled_ok = -256 <= off <= 255
-                        if not scaled_ok and not unscaled_ok:
-                            break
+                    if sz not in (1, 2, 4, 8):
+                        break
+                    if common_sz == 0:
+                        common_sz = sz
+                    elif sz != common_sz:
+                        all_same_sz = False
                 else:
-                    if is_local:
-                        slot_ref = SLOT(tb.slot + off // 4)
-                        for uidx in range(uoff, uend):
-                            ui = ta.cast(Ins, nn(use_obj[uidx]))
-                            if is_load(ui.op):
-                                ui.arg0 = slot_ref
-                            else:
-                                ui.arg1 = slot_ref
-                    else:
-                        for uidx in range(uoff, uend):
-                            ui = ta.cast(Ins, nn(use_obj[uidx]))
-                            mem.append(Addr(Con(CBITS, bits=off), base, R, 1))
-                            mref = MEM(len(mem) - 1)
-                            if is_load(ui.op):
-                                ui.arg0 = mref
-                            else:
-                                ui.arg1 = mref
+                    # Check if either operand is a single-use `shl idx, #log2(common_sz)` that we can fold in too.
+                    reg_base = a0
+                    reg_idx = a1
+                    reg_scale = 1
+                    shl_def: Ins | None = None
+                    if all_same_sz and common_sz in (2, 4, 8) and not req(a0, a1):
+                        want_sh = common_sz.bit_length() - 1
+                        for cand_base, cand_sh in ((a0, a1), (a1, a0)):
+                            ts = tmp[ref_val(cand_sh)]
+                            di = ts.def_
+                            if (
+                                    ts.nuse == 1 and
+                                    di is not None and
+                                    di.op == O.shl and
+                                    di.cls == KL and
+                                    ref_type(di.arg0) == RTMP and
+                                    ref_val(di.arg0) >= TMP0 and
+                                    ref_type(di.arg1) == RCON
+                            ):
+                                csh = con[ref_val(di.arg1)]
+                                t_raw = tmp[ref_val(di.arg0)]
+                                if (
+                                        csh.type == CBITS and
+                                        type(csh.bits) is int and
+                                        (csh.bits & 63) == want_sh and
+                                        t_raw.ndef == 1 and
+                                        t_raw.slot == -1
+                                ):
+                                    reg_base = cand_base
+                                    reg_idx = di.arg0
+                                    reg_scale = common_sz
+                                    shl_def = di
+                                    break
+
+                    for uidx in range(uoff, uend):
+                        ui = ta.cast(Ins, nn(use_obj[uidx]))
+                        mem.append(Addr(Con(CBITS, bits=0), reg_base, reg_idx, reg_scale))
+                        mref = MEM(len(mem) - 1)
+                        if is_load(ui.op):
+                            ui.arg0 = mref
+                        else:
+                            ui.arg1 = mref
 
                     nopify(i)
+                    if shl_def is not None:
+                        nopify(shl_def)
             b = b.link
 
     def arm64_isel(self, fn: Fn) -> None:

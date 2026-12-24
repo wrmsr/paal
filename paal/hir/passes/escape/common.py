@@ -666,7 +666,7 @@ def extract_tuple_index(op: Op, target: Value, size: int = -1) -> int | None:
     if isinstance(op, (TupleItem, LoadTupleItem)) and op.args[0] is target:
         return op.index
     if (
-            isinstance(op, Item) and op.kind is tuple and op.args[0] is target and
+            isinstance(op, Item) and op.kind is tuple and op.landing is None and op.args[0] is target and
             isinstance(op.args[1], ConstInt)
     ):
         idx = op.args[1].value

@@ -600,6 +600,92 @@ export function l $f(l %p, l %a, l %b, l %c, l %d) {
     assert '\tstp\t' in asm, asm
 
 
+def test_arm64_register_offset_mem_and_atomics_unfolded():
+    il = """
+export function l $idx_loads(l %p, l %i) {
+@start
+    %off8 =l shl %i, 3
+    %p8 =l add %p, %off8
+    %v8 =l loadl %p8
+    %off4 =l shl %i, 2
+    %p4 =l add %p, %off4
+    %v4 =w loaduw %p4
+    %p1 =l add %p, %i
+    %v1 =w loadub %p1
+    %v4l =l extuw %v4
+    %v1l =l extub %v1
+    %s1 =l add %v8, %v4l
+    %s2 =l add %s1, %v1l
+    ret %s2
+}
+export function $idx_stores(l %p, l %i, l %v8, w %v4, w %v2) {
+@start
+    %off8 =l shl %i, 3
+    %p8 =l add %p, %off8
+    storel %v8, %p8
+    %off4 =l shl %i, 2
+    %p4 =l add %p, %off4
+    storew %v4, %p4
+    %off2 =l shl %i, 1
+    %p2 =l add %p, %off2
+    storeh %v2, %p2
+    ret
+}
+export function l $atomic_no_reg_offset(l %p, l %i) {
+@start
+    %off =l shl %i, 3
+    %q =l add %p, %off
+    %v =l ldarl %q
+    stlrl %v, %q
+    ret %v
+}
+"""
+    asm = _compile_both_and_check_parity(il, 'arm64')
+    assert 'lsl #3]' in asm, asm
+    assert 'lsl #2]' in asm, asm
+    assert 'lsl #1]' in asm, asm
+    assert any('ldrb\tw' in ln and ', x' in ln and ']' in ln for ln in asm.splitlines()), asm
+    # Acquire/release atomics only accept [base], never [base, idx].
+    atom_fn = asm[asm.index('atomic_no_reg_offset:'):]
+    assert 'ldar\t' in atom_fn and 'stlr\t' in atom_fn, atom_fn
+    assert 'lsl #3]' not in atom_fn, atom_fn
+
+
+def test_arm64_32bit_pairs_and_madd_msub():
+    il = """
+export function l $pair32_and_ldpsw(l %p, w %a, w %b) {
+@start
+    %p1 =l add %p, 4
+    storew %a, %p
+    storew %b, %p1
+    %p2 =l add %p, 8
+    %p3 =l add %p, 12
+    storew 0, %p2
+    storew 0, %p3
+    %p4 =l add %p, 16
+    %p5 =l add %p, 20
+    %x =l loadsw %p4
+    %y =l loadsw %p5
+    %s =l add %x, %y
+    ret %s
+}
+export function l $mulacc(l %a, l %b, l %c, l %d) {
+@start
+    %p =l mul %a, %b
+    %s =l add %c, %p
+    %q =l mul %s, %d
+    %r =l sub %a, %q
+    ret %r
+}
+"""
+    asm = _compile_both_and_check_parity(il, 'arm64')
+    assert '\tstp\tw' in asm, asm
+    assert 'wzr, wzr' in asm, asm
+    assert '\tldpsw\tx' in asm, asm
+    assert '\tmadd\tx' in asm, asm
+    assert '\tmsub\tx' in asm, asm
+
+
 def test_amd64_shift_out_of_range_const():
     il = """
 export function w $sar_huge(w %x) {

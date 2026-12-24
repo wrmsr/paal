@@ -149,8 +149,7 @@ _qfn4:
 	hint	#34
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
-	str	s1, [x29, 28]
-	str	s0, [x29, 24]
+	stp	s0, s1, [x29, #24]
 	sub	sp, sp, #16
 	add	x1, sp, #0
 	mov	w0, #4

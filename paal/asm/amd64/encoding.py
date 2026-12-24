@@ -11,8 +11,12 @@ Anything outside exact operand types (bool, subclasses) misses the tables and fa
 """
 import itertools
 import struct
+import threading
 import typing as ta
 
+from ...clean import defer_clean_warm
+from ...clean import get_scratch_cache
+from ...clean import is_scratch_thread
 from ...utils import check
 from ..errors import EncodingError
 from ..labels import Label
@@ -222,18 +226,21 @@ def _form(enc: Amd64Encoding) -> _Form:
     )
 
 
-def _build_forms() -> ta.Mapping[str, tuple[tuple[_Form, ...], ...]]:
-    out: dict[str, tuple[tuple[_Form, ...], ...]] = {}
-    for mnemonic, specs in AMD64_SPECS_BY_MNEMONIC.items():
-        forms = [_form(enc) for enc in specs]
-        out[mnemonic] = tuple(
-            tuple(f for f in forms if len(f.matchers) == n)
-            for n in range(max(len(f.matchers) for f in forms) + 1)
-        )
-    return frozendict(out)
+_INDEX_LOCK = threading.Lock()
+_FORMS: dict[str, tuple[tuple[_Form, ...], ...]] = {}
+_INDEXED: set[str] = set()
+_IDX0: dict[str, _Encoded] = {}
+_IDX1: dict[tuple[str, _Kind], _Enc1] = {}
+_IDX2: dict[tuple[str, _Kind, _Kind], _Enc2] = {}
+_IDX3: dict[tuple[str, _Kind, _Kind, _Kind], _Enc3] = {}
 
 
-_FORMS: ta.Mapping[str, tuple[tuple[_Form, ...], ...]] = _build_forms()
+def _build_forms_for(specs: ta.Sequence[Amd64Encoding]) -> tuple[tuple[_Form, ...], ...]:
+    forms = [_form(enc) for enc in specs]
+    return tuple(
+        tuple(f for f in forms if len(f.matchers) == n)
+        for n in range(max(len(f.matchers) for f in forms) + 1)
+    )
 
 
 ##
@@ -448,7 +455,7 @@ def _fast_matcher(role: OperandRole) -> ta.Callable[[ta.Any], bool]:
 
 def _compile_form1(form: _Form, k0: _Kind) -> _Enc1:  # noqa: C901
     if not form.has_slots or form.suffix:
-        def enc_fallback(o0: ta.Any) -> _Encoded:
+        def enc_fallback(o0):
             return _assemble_general(form, (o0,), False)
 
         return enc_fallback
@@ -461,13 +468,13 @@ def _compile_form1(form: _Form, k0: _Kind) -> _Enc1:  # noqa: C901
     if form.opcode_reg_i == 0 and tail_kind == 0:
         opreg_heads = form.opreg_heads
         if not form.can_need_rex:
-            def enc_opreg(o0: ta.Any) -> _Encoded:
+            def enc_opreg(o0):
                 return opreg_heads[o0.number], ()
 
             return enc_opreg
         opreg_rex_heads = form.opreg_rex_heads
 
-        def enc_opreg_rex(o0: ta.Any) -> _Encoded:
+        def enc_opreg_rex(o0):
             return (opreg_rex_heads if o0.needs_rex else opreg_heads)[o0.number], ()
 
         return enc_opreg_rex
@@ -477,7 +484,7 @@ def _compile_form1(form: _Form, k0: _Kind) -> _Enc1:  # noqa: C901
 
         if k0 is Amd64Memory:
             if rex_w:
-                def enc_m1_w(o0: ta.Any) -> _Encoded:
+                def enc_m1_w(o0):
                     rex_xb, rm_blob, rm_reloc = memory_rm_bytes(o0, ext, 0)
                     head = rex_heads[8 | rex_xb]
                     if rm_reloc is None:
@@ -486,7 +493,7 @@ def _compile_form1(form: _Form, k0: _Kind) -> _Enc1:  # noqa: C901
 
                 return enc_m1_w
 
-            def enc_m1(o0: ta.Any) -> _Encoded:
+            def enc_m1(o0):
                 rex_xb, rm_blob, rm_reloc = memory_rm_bytes(o0, ext, 0)
                 head = rex_heads[rex_xb] if rex_xb else no_rex_head
                 if rm_reloc is None:
@@ -498,20 +505,20 @@ def _compile_form1(form: _Form, k0: _Kind) -> _Enc1:  # noqa: C901
         base_modrm = 0xc0 | (ext << 3)
 
         if rex_w:
-            def enc_r1_w(o0: ta.Any) -> _Encoded:
+            def enc_r1_w(o0):
                 n = o0.number
                 return rex_heads[8 | ((n >> 3) & 1)] + _BYTES[base_modrm | (n & 7)], ()
 
             return enc_r1_w
 
         if not form.can_need_rex:
-            def enc_r1(o0: ta.Any) -> _Encoded:
+            def enc_r1(o0):
                 n = o0.number
                 return (rex_heads[1] if n & 8 else no_rex_head) + _BYTES[base_modrm | (n & 7)], ()
 
             return enc_r1
 
-        def enc_r1_8(o0: ta.Any) -> _Encoded:
+        def enc_r1_8(o0):
             n = o0.number
             head = rex_heads[1] if n & 8 else (rex_heads[0] if o0.needs_rex else no_rex_head)
             return head + _BYTES[base_modrm | (n & 7)], ()
@@ -525,7 +532,7 @@ def _compile_form1(form: _Form, k0: _Kind) -> _Enc1:  # noqa: C901
         if k0 is SymbolRef:
             zero_b = head + _ZERO_BYTES[ts]
 
-            def enc_rel_sym(o0: ta.Any) -> _Encoded:
+            def enc_rel_sym(o0):
                 mod = o0.modifier
                 if mod is SymbolRefModifier.PLT:
                     kind = Amd64RelocationKind.PLT32
@@ -539,18 +546,18 @@ def _compile_form1(form: _Form, k0: _Kind) -> _Enc1:  # noqa: C901
 
         if k0 is int:
             if ts == 4:
-                def enc_rel_i4(o0: ta.Any) -> _Encoded:
+                def enc_rel_i4(o0):
                     return head + _PACK_U32(o0 & 0xffffffff), ()
 
                 return enc_rel_i4
 
             if ts == 1:
-                def enc_rel_i1(o0: ta.Any) -> _Encoded:
+                def enc_rel_i1(o0):
                     return head + _BYTES[o0 & 0xff], ()
 
                 return enc_rel_i1
 
-    def enc_gen(o0: ta.Any) -> _Encoded:
+    def enc_gen(o0):
         return _assemble_general(form, (o0,), False)
 
     return enc_gen
@@ -558,7 +565,7 @@ def _compile_form1(form: _Form, k0: _Kind) -> _Enc1:  # noqa: C901
 
 def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, PLR0911, PLR0912
     if not form.has_slots or form.suffix:
-        def enc_fallback(o0: ta.Any, o1: ta.Any) -> _Encoded:
+        def enc_fallback(o0, o1):
             return _assemble_general(form, (o0, o1), False)
 
         return enc_fallback
@@ -579,7 +586,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
                 # ModRM reg-reg, no immediate
                 if reg_i == 0:
                     if rex_w:
-                        def enc_rr_01_w(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                        def enc_rr_01_w(o0, o1):
                             rn = o0.number
                             mn = o1.number
                             return (
@@ -590,7 +597,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
                         return enc_rr_01_w
 
                     if not can_need_rex:
-                        def enc_rr_01(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                        def enc_rr_01(o0, o1):
                             rn = o0.number
                             mn = o1.number
                             r = (((rn >> 3) & 1) << 2) | ((mn >> 3) & 1)
@@ -601,7 +608,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
 
                         return enc_rr_01
 
-                    def enc_rr_01_8(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                    def enc_rr_01_8(o0, o1):
                         rn = o0.number
                         mn = o1.number
                         r = (((rn >> 3) & 1) << 2) | ((mn >> 3) & 1)
@@ -612,7 +619,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
 
                 # reg_i == 1, rm_i == 0
                 if rex_w:
-                    def enc_rr_10_w(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                    def enc_rr_10_w(o0, o1):
                         rn = o1.number
                         mn = o0.number
                         return (
@@ -623,7 +630,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
                     return enc_rr_10_w
 
                 if not can_need_rex:
-                    def enc_rr_10(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                    def enc_rr_10(o0, o1):
                         rn = o1.number
                         mn = o0.number
                         r = (((rn >> 3) & 1) << 2) | ((mn >> 3) & 1)
@@ -634,7 +641,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
 
                     return enc_rr_10
 
-                def enc_rr_10_8(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                def enc_rr_10_8(o0, o1):
                     rn = o1.number
                     mn = o0.number
                     r = (((rn >> 3) & 1) << 2) | ((mn >> 3) & 1)
@@ -646,7 +653,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
             # ModRM reg-mem or mem-reg, no immediate
             if rm_i == 0:
                 if rex_w:
-                    def enc_mr_w(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                    def enc_mr_w(o0, o1):
                         rn = o1.number
                         rex_xb, rm_blob, rm_reloc = memory_rm_bytes(o0, rn & 7, 0)
                         head = rex_heads[8 | (((rn >> 3) & 1) << 2) | rex_xb]
@@ -657,7 +664,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
                     return enc_mr_w
 
                 if not can_need_rex:
-                    def enc_mr(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                    def enc_mr(o0, o1):
                         rn = o1.number
                         rex_xb, rm_blob, rm_reloc = memory_rm_bytes(o0, rn & 7, 0)
                         r = (((rn >> 3) & 1) << 2) | rex_xb
@@ -668,7 +675,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
 
                     return enc_mr
 
-                def enc_mr_8(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                def enc_mr_8(o0, o1):
                     rn = o1.number
                     rex_xb, rm_blob, rm_reloc = memory_rm_bytes(o0, rn & 7, 0)
                     r = (((rn >> 3) & 1) << 2) | rex_xb
@@ -681,7 +688,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
 
             # rm_i == 1, reg_i == 0
             if rex_w:
-                def enc_rm_w(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                def enc_rm_w(o0, o1):
                     rn = o0.number
                     rex_xb, rm_blob, rm_reloc = memory_rm_bytes(o1, rn & 7, 0)
                     head = rex_heads[8 | (((rn >> 3) & 1) << 2) | rex_xb]
@@ -692,7 +699,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
                 return enc_rm_w
 
             if not can_need_rex:
-                def enc_rm(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                def enc_rm(o0, o1):
                     rn = o0.number
                     rex_xb, rm_blob, rm_reloc = memory_rm_bytes(o1, rn & 7, 0)
                     r = (((rn >> 3) & 1) << 2) | rex_xb
@@ -703,7 +710,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
 
                 return enc_rm
 
-            def enc_rm_8(o0: ta.Any, o1: ta.Any) -> _Encoded:
+            def enc_rm_8(o0, o1):
                 rn = o0.number
                 rex_xb, rm_blob, rm_reloc = memory_rm_bytes(o1, rn & 7, 0)
                 r = (((rn >> 3) & 1) << 2) | rex_xb
@@ -722,14 +729,14 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
                 base_modrm = 0xc0 | (ext << 3)
                 if ts == 1:
                     if rex_w:
-                        def enc_ir1_w(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                        def enc_ir1_w(o0, o1):
                             n = o1.number
                             return rex_heads[8 | ((n >> 3) & 1)] + bytes((base_modrm | (n & 7), o0 & 0xff)), ()
 
                         return enc_ir1_w
 
                     if not can_need_rex:
-                        def enc_ir1(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                        def enc_ir1(o0, o1):
                             n = o1.number
                             return (
                                 (rex_heads[1] if n & 8 else no_rex_head) +
@@ -740,7 +747,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
 
                 elif ts == 4:
                     if rex_w:
-                        def enc_ir4_w(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                        def enc_ir4_w(o0, o1):
                             n = o1.number
                             return (
                                 rex_heads[8 | ((n >> 3) & 1)] +
@@ -750,7 +757,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
                         return enc_ir4_w
 
                     if not can_need_rex:
-                        def enc_ir4(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                        def enc_ir4(o0, o1):
                             n = o1.number
                             return (
                                 (rex_heads[1] if n & 8 else no_rex_head) +
@@ -762,7 +769,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
             else:
                 if ts == 1:
                     if rex_w:
-                        def enc_im1_w(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                        def enc_im1_w(o0, o1):
                             rex_xb, rm_blob, rm_reloc = memory_rm_bytes(o1, ext, 1)
                             head = rex_heads[8 | rex_xb]
                             out = head + rm_blob + _BYTES[o0 & 0xff]
@@ -772,7 +779,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
 
                         return enc_im1_w
 
-                    def enc_im1(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                    def enc_im1(o0, o1):
                         rex_xb, rm_blob, rm_reloc = memory_rm_bytes(o1, ext, 1)
                         head = rex_heads[rex_xb] if rex_xb else no_rex_head
                         out = head + rm_blob + _BYTES[o0 & 0xff]
@@ -784,7 +791,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
 
                 if ts == 4:
                     if rex_w:
-                        def enc_im4_w(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                        def enc_im4_w(o0, o1):
                             rex_xb, rm_blob, rm_reloc = memory_rm_bytes(o1, ext, 4)
                             head = rex_heads[8 | rex_xb]
                             out = head + rm_blob + _PACK_U32(o0 & 0xffffffff)
@@ -794,7 +801,7 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
 
                         return enc_im4_w
 
-                    def enc_im4(o0: ta.Any, o1: ta.Any) -> _Encoded:
+                    def enc_im4(o0, o1):
                         rex_xb, rm_blob, rm_reloc = memory_rm_bytes(o1, ext, 4)
                         head = rex_heads[rex_xb] if rex_xb else no_rex_head
                         out = head + rm_blob + _PACK_U32(o0 & 0xffffffff)
@@ -809,19 +816,19 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
         ts = form.tail_size
 
         if ts == 4:
-            def enc_opreg_i4(o0: ta.Any, o1: ta.Any) -> _Encoded:
+            def enc_opreg_i4(o0, o1):
                 return opreg_heads[o1.number] + _PACK_U32(o0 & 0xffffffff), ()
 
             return enc_opreg_i4
 
         if ts == 8:
-            def enc_opreg_i8(o0: ta.Any, o1: ta.Any) -> _Encoded:
+            def enc_opreg_i8(o0, o1):
                 return opreg_heads[o1.number] + _PACK_U64(o0 & 0xffffffffffffffff), ()
 
             return enc_opreg_i8
 
         if ts == 2:
-            def enc_opreg_i2(o0: ta.Any, o1: ta.Any) -> _Encoded:
+            def enc_opreg_i2(o0, o1):
                 return opreg_heads[o1.number] + _PACK_U16(o0 & 0xffff), ()
 
             return enc_opreg_i2
@@ -831,18 +838,18 @@ def _compile_form2(form: _Form, k0: _Kind, k1: _Kind) -> _Enc2:  # noqa: C901, P
         ts = form.tail_size
 
         if ts == 4:
-            def enc_acc_i4(o0: ta.Any, o1: ta.Any) -> _Encoded:
+            def enc_acc_i4(o0, o1):
                 return head + _PACK_U32(o0 & 0xffffffff), ()
 
             return enc_acc_i4
 
         if ts == 1:
-            def enc_acc_i1(o0: ta.Any, o1: ta.Any) -> _Encoded:
+            def enc_acc_i1(o0, o1):
                 return head + _BYTES[o0 & 0xff], ()
 
             return enc_acc_i1
 
-    def enc_gen(o0: ta.Any, o1: ta.Any) -> _Encoded:
+    def enc_gen(o0, o1):
         return _assemble_general(form, (o0, o1), False)
 
     return enc_gen
@@ -858,7 +865,7 @@ def _compile_entry1(cands: list[_Cand1], k0: _Kind) -> _Enc1:
         return pruned[0][1]
     items = tuple((asked[0][1] if asked else None, fn) for asked, fn in pruned)
 
-    def dispatch1(o0: ta.Any) -> _Encoded | None:
+    def dispatch1(o0):
         for pred, fn in items:
             if pred is None or pred(o0):
                 return fn(o0)
@@ -880,7 +887,7 @@ def _compile_entry2(cands: list[_Cand2], k0: _Kind, k1: _Kind) -> _Enc2:
     if all(len(a) == 0 or (len(a) == 1 and a[0][0] == 0) for a, _ in pruned):
         items0 = tuple((a[0][1] if a else None, fn) for a, fn in pruned)
 
-        def dispatch2_0(o0: ta.Any, o1: ta.Any) -> _Encoded | None:
+        def dispatch2_0(o0, o1):
             for pred, fn in items0:
                 if pred is None or pred(o0):
                     return fn(o0, o1)
@@ -890,7 +897,7 @@ def _compile_entry2(cands: list[_Cand2], k0: _Kind, k1: _Kind) -> _Enc2:
 
     items = tuple(pruned)
 
-    def dispatch2(o0: ta.Any, o1: ta.Any) -> _Encoded | None:
+    def dispatch2(o0, o1):
         for asked, fn in items:
             ok = True
             for i, pred in asked:
@@ -913,7 +920,7 @@ def _compile_entry3(cands: list[_Cand3]) -> _Enc3:
             break
     items = tuple(pruned)
 
-    def dispatch3(o0: ta.Any, o1: ta.Any, o2: ta.Any) -> _Encoded | None:
+    def dispatch3(o0, o1, o2):
         ops = (o0, o1, o2)
         for asked, form in items:
             for i, pred in asked:
@@ -927,63 +934,104 @@ def _compile_entry3(cands: list[_Cand3]) -> _Enc3:
     return dispatch3
 
 
-def _build_indexes() -> tuple[
-    dict[str, _Encoded],
-    dict[tuple[str, _Kind], _Enc1],
-    dict[tuple[str, _Kind, _Kind], _Enc2],
-    dict[tuple[str, _Kind, _Kind, _Kind], _Enc3],
-]:
-    idx0: dict[str, _Encoded] = {}
-    idx1: dict[tuple[str, _Kind], _Enc1] = {}
-    idx2: dict[tuple[str, _Kind, _Kind], _Enc2] = {}
-    idx3: dict[tuple[str, _Kind, _Kind, _Kind], _Enc3] = {}
+_Amd64MnemEntry: ta.TypeAlias = tuple[
+    tuple[tuple[_Form, ...], ...],
+    _Encoded | None,
+    dict[_Kind, _Enc1],
+    dict[tuple[_Kind, _Kind], _Enc2],
+    dict[tuple[_Kind, _Kind, _Kind], _Enc3],
+]
 
-    for mnemonic, by_count in _FORMS.items():
-        raw0: list[_Form] = []
-        raw1: dict[_Kind, list[_Cand1]] = {}
-        raw2: dict[tuple[_Kind, _Kind], list[_Cand2]] = {}
-        raw3: dict[tuple[_Kind, _Kind, _Kind], list[_Cand3]] = {}
-        ok = True
 
-        for form in itertools.chain.from_iterable(by_count):
-            roles = form.enc.roles
-            kinds = [_role_kinds(role) for role in roles]
-            if any(k is None or None in k for k in kinds):
-                ok = False
-                break
+def _build_mnemonic_entry(mnemonic: str) -> _Amd64MnemEntry | None:
+    specs = AMD64_SPECS_BY_MNEMONIC.get(mnemonic)
+    if specs is None:
+        return None
+    by_count = _build_forms_for(specs)
 
-            fast_matchers = tuple(_fast_matcher(role) for role in roles)
-            n = len(roles)
-            if n == 0:
-                if form.has_slots and not form.has_modrm and form.opcode_reg_i < 0 and form.tail_kind == 0:
-                    raw0.append(form)
-                continue
+    raw0: list[_Form] = []
+    raw1: dict[_Kind, list[_Cand1]] = {}
+    raw2: dict[tuple[_Kind, _Kind], list[_Cand2]] = {}
+    raw3: dict[tuple[_Kind, _Kind, _Kind], list[_Cand3]] = {}
+    ok = True
 
-            for combo in itertools.product(*[ta.cast('ta.Mapping[_Kind, bool]', k).items() for k in kinds]):
-                asked = tuple((i, fast_matchers[i]) for i, (_, always) in enumerate(combo) if not always)
-                if n == 1:
-                    raw1.setdefault(combo[0][0], []).append((asked, form))
-                elif n == 2:
-                    raw2.setdefault((combo[0][0], combo[1][0]), []).append((asked, form))
-                elif n == 3:
-                    raw3.setdefault((combo[0][0], combo[1][0], combo[2][0]), []).append((asked, form))
+    for form in itertools.chain.from_iterable(by_count):
+        roles = form.enc.roles
+        kinds = [_role_kinds(role) for role in roles]
+        if any(k is None or None in k for k in kinds):
+            ok = False
+            break
 
-        if not ok:
+        fast_matchers = tuple(_fast_matcher(role) for role in roles)
+        n = len(roles)
+        if n == 0:
+            if form.has_slots and not form.has_modrm and form.opcode_reg_i < 0 and form.tail_kind == 0:
+                raw0.append(form)
             continue
 
-        if raw0:
-            idx0[mnemonic] = (raw0[0].fixed_bytes, ())
-        for k0, c1 in raw1.items():
-            idx1[(mnemonic, k0)] = _compile_entry1(c1, k0)
-        for (k0, k1), c2 in raw2.items():
-            idx2[(mnemonic, k0, k1)] = _compile_entry2(c2, k0, k1)
-        for (k0, k1, k2), c3 in raw3.items():
-            idx3[(mnemonic, k0, k1, k2)] = _compile_entry3(c3)
+        for combo in itertools.product(*[ta.cast('ta.Mapping[_Kind, bool]', k).items() for k in kinds]):
+            asked = tuple((i, fast_matchers[i]) for i, (_, always) in enumerate(combo) if not always)
+            if n == 1:
+                raw1.setdefault(combo[0][0], []).append((asked, form))
+            elif n == 2:
+                raw2.setdefault((combo[0][0], combo[1][0]), []).append((asked, form))
+            elif n == 3:
+                raw3.setdefault((combo[0][0], combo[1][0], combo[2][0]), []).append((asked, form))
 
-    return idx0, idx1, idx2, idx3
+    if not ok:
+        return (by_count, None, {}, {}, {})
+
+    e0 = (raw0[0].fixed_bytes, ()) if raw0 else None
+    e1 = {k0: _compile_entry1(c1, k0) for k0, c1 in raw1.items()}
+    e2 = {kk: _compile_entry2(c2, kk[0], kk[1]) for kk, c2 in raw2.items()}
+    e3 = {kk: _compile_entry3(c3) for kk, c3 in raw3.items()}
+    return (by_count, e0, e1, e2, e3)
 
 
-_IDX0, _IDX1, _IDX2, _IDX3 = _build_indexes()
+def _warm_mnemonic(mnemonic: str) -> None:
+    if mnemonic in _INDEXED:
+        return
+    with _INDEX_LOCK:
+        if mnemonic in _INDEXED:
+            return
+        ent = _build_mnemonic_entry(mnemonic)
+        if ent is None:
+            return
+        by_count, e0, e1, e2, e3 = ent
+        _FORMS[mnemonic] = by_count
+        if e0 is not None:
+            _IDX0[mnemonic] = e0
+        for k0, fn1 in e1.items():
+            _IDX1[(mnemonic, k0)] = fn1
+        for (k0, k1), fn2 in e2.items():
+            _IDX2[(mnemonic, k0, k1)] = fn2
+        for (k0, k1, k2), fn3 in e3.items():
+            _IDX3[(mnemonic, k0, k1, k2)] = fn3
+        _INDEXED.add(mnemonic)
+
+
+def _get_scratch_mnemonic(mnemonic: str) -> _Amd64MnemEntry | None:
+    sc = get_scratch_cache('amd64_enc')
+    if sc is None:
+        _warm_mnemonic(mnemonic)
+        return None
+    if mnemonic in sc:
+        return sc[mnemonic]
+    ent = _build_mnemonic_entry(mnemonic)
+    sc[mnemonic] = ent
+    if ent is not None:
+        defer_clean_warm(_warm_mnemonic, mnemonic)
+    return ent
+
+
+def _ensure_mnemonic(mnemonic: str) -> tuple[tuple[_Form, ...], ...] | None:
+    if mnemonic in _INDEXED:
+        return _FORMS.get(mnemonic)
+    if is_scratch_thread():
+        ent = _get_scratch_mnemonic(mnemonic)
+        return ent[0] if ent is not None else None
+    _warm_mnemonic(mnemonic)
+    return _FORMS.get(mnemonic)
 
 
 ##
@@ -1016,7 +1064,16 @@ def encode_amd64(  # noqa: C901
             (o1.width if o1.cls is _GPR else (_XMM_KIND if o1.cls is _XMM and o1.width == 128 else None))
             if type(o1) is Amd64Register else type(o1)
         )
-        if (fn2 := _IDX2.get((mnemonic, k0, k1))) is not None:
+        key2 = (mnemonic, k0, k1)
+        fn2 = _IDX2.get(key2)
+        if fn2 is None and mnemonic not in _INDEXED:
+            if is_scratch_thread():
+                ent = _get_scratch_mnemonic(mnemonic)
+                fn2 = ent[3].get((k0, k1)) if ent is not None else None
+            else:
+                _warm_mnemonic(mnemonic)
+                fn2 = _IDX2.get(key2)
+        if fn2 is not None:
             if (res := fn2(o0, o1)) is not None:
                 return _apply_lock(res) if lock else res
             raise EncodingError(
@@ -1030,7 +1087,16 @@ def encode_amd64(  # noqa: C901
             (o0.width if o0.cls is _GPR else (_XMM_KIND if o0.cls is _XMM and o0.width == 128 else None))
             if type(o0) is Amd64Register else type(o0)
         )
-        if (fn1 := _IDX1.get((mnemonic, k0))) is not None:
+        key1 = (mnemonic, k0)
+        fn1 = _IDX1.get(key1)
+        if fn1 is None and mnemonic not in _INDEXED:
+            if is_scratch_thread():
+                ent = _get_scratch_mnemonic(mnemonic)
+                fn1 = ent[2].get(k0) if ent is not None else None
+            else:
+                _warm_mnemonic(mnemonic)
+                fn1 = _IDX1.get(key1)
+        if fn1 is not None:
             if (res := fn1(o0)) is not None:
                 return _apply_lock(res) if lock else res
             raise EncodingError(
@@ -1039,7 +1105,15 @@ def encode_amd64(  # noqa: C901
             )
 
     elif n == 0:
-        if (res0 := _IDX0.get(mnemonic)) is not None:
+        res0 = _IDX0.get(mnemonic)
+        if res0 is None and mnemonic not in _INDEXED:
+            if is_scratch_thread():
+                ent = _get_scratch_mnemonic(mnemonic)
+                res0 = ent[1] if ent is not None else None
+            else:
+                _warm_mnemonic(mnemonic)
+                res0 = _IDX0.get(mnemonic)
+        if res0 is not None:
             return _apply_lock(res0) if lock else res0
 
     elif n == 3:
@@ -1058,7 +1132,16 @@ def encode_amd64(  # noqa: C901
             (o2.width if o2.cls is _GPR else (_XMM_KIND if o2.cls is _XMM and o2.width == 128 else None))
             if type(o2) is Amd64Register else type(o2)
         )
-        if (fn3 := _IDX3.get((mnemonic, k0, k1, k2))) is not None:
+        key3 = (mnemonic, k0, k1, k2)
+        fn3 = _IDX3.get(key3)
+        if fn3 is None and mnemonic not in _INDEXED:
+            if is_scratch_thread():
+                ent = _get_scratch_mnemonic(mnemonic)
+                fn3 = ent[4].get((k0, k1, k2)) if ent is not None else None
+            else:
+                _warm_mnemonic(mnemonic)
+                fn3 = _IDX3.get(key3)
+        if fn3 is not None:
             if (res := fn3(o0, o1, o2)) is not None:
                 return _apply_lock(res) if lock else res
             raise EncodingError(
@@ -1066,7 +1149,7 @@ def encode_amd64(  # noqa: C901
                 f'({len(AMD64_SPECS_BY_MNEMONIC[mnemonic])} forms considered)',
             )
 
-    if (by_count := _FORMS.get(mnemonic)) is None:
+    if (by_count := _ensure_mnemonic(mnemonic)) is None:
         raise EncodingError(f'unknown amd64 mnemonic: {mnemonic!r}')
 
     if n < len(by_count):

@@ -222,7 +222,11 @@ def _materialize_vl_body(ctx: LowerContext, elems: ta.Sequence[Value], cold: boo
     b = ctx.b
     n_el = len(elems)
     if n_el == 0:
-        made_l = check.not_none(b.call(ctx.helper('PyList_New'), [(Ty.L, MirConst(0))], ty=Ty.L))
+        made_l = check.not_none(b.call(
+            ctx.helper('ll_new_empty_list'),
+            [(Ty.L, ctx.tstate), (Ty.L, b.tid)],
+            ty=Ty.L,
+        ))
         ok_l = ctx.cont(cold=cold)
         b.jnz_nonnull(made_l, ok_l, ctx.oom())
         b.block(ok_l, cold=cold)
@@ -247,7 +251,11 @@ def _materialize_vd_body(ctx: LowerContext, kv_args: ta.Sequence[Value], cold: b
     b = ctx.b
     n_pairs = len(kv_args) // 2
     if n_pairs == 0:
-        made_d = check.not_none(b.call(ctx.helper('PyDict_New'), [], ty=Ty.L))
+        made_d = check.not_none(b.call(
+            ctx.helper('ll_new_empty_dict'),
+            [(Ty.L, ctx.tstate), (Ty.L, b.tid)],
+            ty=Ty.L,
+        ))
         ok_d = ctx.cont(cold=cold)
         b.jnz_nonnull(made_d, ok_d, ctx.oom())
         b.block(ok_d, cold=cold)
@@ -325,7 +333,11 @@ def materialize_virtual(ctx: LowerContext, v: VirtualComposite) -> MirValue:
         return res_vd
 
     if isinstance(v, VirtualEmptyDict):
-        made = check.not_none(b.call(ctx.helper('PyDict_New'), [], ty=Ty.L))
+        made = check.not_none(b.call(
+            ctx.helper('ll_new_empty_dict'),
+            [(Ty.L, ctx.tstate), (Ty.L, b.tid)],
+            ty=Ty.L,
+        ))
         ok = ctx.cont(cold=cold)
         b.jnz_nonnull(made, ok, ctx.oom())
         b.block(ok, cold=cold)
@@ -354,7 +366,7 @@ def materialize_virtual(ctx: LowerContext, v: VirtualComposite) -> MirValue:
         b.store(sr, b.add(scratch, 8 * i), ty=Ty.L)
     made = check.not_none(b.call(
         ctx.helper('ll_make_tuple_steal'),
-        [(Ty.L, scratch), (Ty.L, MirConst(n)), (Ty.L, b.tid)],
+        [(Ty.L, scratch), (Ty.L, MirConst(n)), (Ty.L, ctx.tstate), (Ty.L, b.tid)],
         ty=Ty.L,
     ))
     ok = ctx.cont(cold=cold)
@@ -430,7 +442,7 @@ def _mat_vtuple(ctx: LowerContext, vti: VirtualTupleIter, depth: int) -> None:
         b.store(ctx.val(a), b.add(scratch, 8 * i), ty=Ty.L)
     tup = check.not_none(b.call(
         ctx.helper('ll_make_tuple_steal'),
-        [(Ty.L, scratch), (Ty.L, MirConst(len(vti.args))), (Ty.L, b.tid)],
+        [(Ty.L, scratch), (Ty.L, MirConst(len(vti.args))), (Ty.L, ctx.tstate), (Ty.L, b.tid)],
         ty=Ty.L,
     ))
     tup_ok = ctx.cont(cold=True)

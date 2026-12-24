@@ -150,8 +150,9 @@ class Layout(ta.NamedTuple):
     tcs_slots_offset: int
     tcs_depth_offset: int
     tcs_cap_offset: int
-    tcs_fl_depth_offset: int
-    tcs_fl_zero_epoch_offset: int
+    tcs_fl_state_offset: int
+    tcs_fl_depth_mask: int
+    tcs_fl_epoch_shift: int
 
 
 _LAYOUT: list[Layout] = []
@@ -188,6 +189,62 @@ def has_direct_entry(code: types.CodeType) -> bool:
         facts['direct_args'] != facts['argcount'] + facts['kwonlyargcount'] or
         not facts['deferred']
     )
+
+
+def emit_code_local_monitors_check(
+        b: ta.Any,
+        cont: ta.Callable[..., str],
+        tstate: ta.Any,
+        code_id: int,
+        helper_fn: ta.Any,
+        on_active_lbl: str,
+        *,
+        eval_breaker: ta.Any = None,
+        ok_cold: bool = False,
+) -> None:
+    """
+    Emit a lock-free check that `code_id` has no active `sys.monitoring.set_local_events` tools, jumping to
+    `on_active_lbl` if any local monitor is active (or on contended cold fallback).
+    """
+
+    obj = object_layout()
+    # Relaxed null check on the hot path avoids an arm64 `ldar` acquire barrier + `add` when `_co_monitoring` is
+    # NULL (99.9%+ of calls); the cold non-NULL path re-acquires `_co_monitoring` before reading `local_tools`.
+    mon = b.load(b.copy(code_id + obj.code_monitoring_offset), ty=Ty.L, atomic='relaxed')
+    mon_ok = cont(cold=ok_cold)
+    has_mon = cont(cold=True)
+    chk_ver = cont(cold=True)
+    ver_ok = cont(cold=True)
+    has_mon_slow = cont(cold=True)
+    b.jnz(b.cmp('ceql', mon, 0, ty=Ty.W), mon_ok, has_mon)
+
+    b.block(has_mon, cold=True)
+    mon_acq = b.load(b.copy(code_id + obj.code_monitoring_offset), ty=Ty.L, op='ldarl')
+    civ = b.load(b.copy(code_id + obj.code_instrumentation_version_offset), ty=Ty.L, op='ldarl')
+    b.jnz(b.cmp('ceql', civ, 0, ty=Ty.W), has_mon_slow, chk_ver)
+
+    b.block(chk_ver, cold=True)
+    eb = (
+        eval_breaker
+        if eval_breaker is not None else
+        b.load(b.add(tstate, obj.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed')
+    )
+    tv = b.and_(eb, ~obj.eval_events_mask)
+    b.jnz(b.cmp('ceql', civ, tv, ty=Ty.W), ver_ok, has_mon_slow)
+
+    b.block(ver_ok, cold=True)
+    active = b.or_(
+        b.load(b.add(mon_acq, obj.monitoring_local_tools_offset), ty=Ty.L),
+        b.load(b.add(mon_acq, obj.monitoring_local_tools_offset + 8), ty=Ty.L),
+    )
+    b.jnz(b.cmp('ceql', active, 0, ty=Ty.W), mon_ok, on_active_lbl)
+
+    b.block(has_mon_slow, cold=True)
+    mon_active = check.not_none(b.call(
+        helper_fn, [(Ty.L, tstate), (Ty.L, b.copy(code_id))], ty=Ty.W))
+    b.jnz(b.cmp('ceqw', mon_active, 0, ty=Ty.W), mon_ok, on_active_lbl)
+
+    b.block(mon_ok, cold=ok_cold)
 
 
 def _emit_tcs_get(
@@ -255,18 +312,16 @@ def _emit_tcs_pop_code(b: FunctionBuilder, lay: Layout, tcs: ta.Any, prev_d: ta.
 
 
 def _emit_tcs_fl_enter(b: FunctionBuilder, lay: Layout, tcs: ta.Any) -> ta.Any:
-    fl_depth_at = b.add(tcs, lay.tcs_fl_depth_offset)
-    prev_d = b.load(fl_depth_at, atomic='relaxed')
-    b.store(b.add(prev_d, 1), fl_depth_at, op='stlrl')
-    return prev_d
+    fl_state_at = b.add(tcs, lay.tcs_fl_state_offset)
+    prev_s = b.load(fl_state_at, atomic='relaxed')
+    b.store(b.add(prev_s, 1), fl_state_at, op='stlrl')
+    return prev_s
 
 
-def _emit_tcs_fl_exit(b: FunctionBuilder, lay: Layout, tcs: ta.Any, prev_d: ta.Any) -> None:
-    ep_at = b.add(tcs, lay.tcs_fl_zero_epoch_offset)
-    ep = b.load(ep_at, atomic='relaxed')
-    is_zero = b.cmp('ceql', prev_d, 0, ty=Ty.L)
-    b.store(b.add(ep, is_zero), ep_at, op='stlrl')
-    b.store(prev_d, b.add(tcs, lay.tcs_fl_depth_offset), op='stlrl')
+def _emit_tcs_fl_exit(b: FunctionBuilder, lay: Layout, tcs: ta.Any, prev_s: ta.Any) -> None:
+    is_zero = b.cmp('ceql', b.and_(prev_s, lay.tcs_fl_depth_mask), 0, ty=Ty.L)
+    next_s = b.add(prev_s, b.shl(is_zero, lay.tcs_fl_epoch_shift))
+    b.store(next_s, b.add(tcs, lay.tcs_fl_state_offset), op='stlrl')
 
 
 class _DirectEntryBuilder:
@@ -389,8 +444,14 @@ class _DirectEntryBuilder:
 
     def _emit_check_fast_direct_and_vc(self, function: ta.Any, state: ta.Any) -> ta.Any:
         b, lay = self.b, self.lay
-        # Combined READY && direct != 0 && entry != 0 && tier_up_at == 0 && live session check in a single load:
-        body = b.load(b.add(state, lay.code_state_fast_direct_offset), op='ldarl')
+        # Combined READY && direct != 0 && entry != 0 && tier_up_at == 0 && live session check in a single load.
+        # For `bound`/`found`/`vec` (which try the frameless fast path first), probe relaxed here so the frameless
+        # fast path pays only one `ldar` (on `fast_frameless_entry`); `build_mir` re-acquires `fast_direct_entry`
+        # on the framed fallback path.
+        if self.bound or self.found or self.vec:
+            body = b.load(b.add(state, lay.code_state_fast_direct_offset), atomic='relaxed')
+        else:
+            body = b.load(b.add(state, lay.code_state_fast_direct_offset), op='ldarl')
         self._must(b.cmp('cnel', body, 0, ty=Ty.W))
 
         # the function is called by pushing its frame: its vectorcall is the one every function is made with, or the
@@ -580,23 +641,32 @@ class _DirectEntryBuilder:
         b, lay, obj = self.b, self.lay, self.obj
         code = b.load(b.add(state, lay.code_state_code_offset))
 
-        # Nothing watches this code's own events (`sys.monitoring.set_local_events`). When `_co_monitoring` is
-        # allocated, synchronize via `ll_code_local_monitors_active(code)` (`mutex_trylock` on `code->ob_mutex`) so
-        # we never race with CPython's `update_instrumentation_data` (`LOCK_CODE(code)`).
-        monitoring = b.load(b.add(code, obj.code_monitoring_offset), op='ldarl')
+        # Global monitoring clean and no pending eval-breaker events in one compare against `paal_rt_clean_ivers`.
+        # Checking this first proves `eb` already has all `_PY_EVAL_EVENTS_MASK` bits clear (`eb == thread_ver`).
+        eb = b.load(b.add(self.tstate, lay.tstate_eval_breaker_offset), atomic='relaxed')
+        self._must(b.cmp('ceql', eb, b.load(lay.clean_ivers_addr, atomic='relaxed'), ty=Ty.W))
+
+        # Nothing watches this code's own events (`sys.monitoring.set_local_events`). Probe `_co_monitoring` relaxed
+        # on the hot path (`NULL` -> skip without barrier) and acquire-reload on the cold non-NULL path.
+        monitoring = b.load(b.add(code, obj.code_monitoring_offset), atomic='relaxed')
         b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'no_table', 'has_table')
         b.block('has_table', cold=True)
+        mon_acq = b.load(b.add(code, obj.code_monitoring_offset), op='ldarl')
+        civ = b.load(b.add(code, obj.code_instrumentation_version_offset), op='ldarl')
+        b.jnz(b.cmp('ceql', civ, 0, ty=Ty.W), 'has_table_slow', 'has_table_ver')
+        b.block('has_table_ver', cold=True)
+        b.jnz(b.cmp('ceql', civ, eb, ty=Ty.W), 'has_table_fast', 'has_table_slow')
+        b.block('has_table_fast', cold=True)
+        tools = b.add(mon_acq, obj.monitoring_local_tools_offset)
+        active = b.or_(b.load(tools), b.load(b.add(tools, 8)))
+        self._must(b.cmp('ceql', active, 0, ty=Ty.W))
+        b.jmp('no_table')
+        b.block('has_table_slow', cold=True)
         mon_active = check.not_none(b.call(
-            b.copy(self.helpers['ll_code_local_monitors_active']), [(Ty.L, code)], ty=Ty.W))
+            b.copy(self.helpers['ll_code_local_monitors_active']), [(Ty.L, self.tstate), (Ty.L, code)], ty=Ty.W))
         self._must(b.cmp('ceqw', mon_active, 0, ty=Ty.W))
         b.jmp('no_table')
         b.block('no_table')
-        # Global monitoring clean and no pending eval-breaker events in one compare against `paal_rt_clean_ivers`.
-        self._must(b.cmp(
-            'ceql',
-            b.load(b.add(self.tstate, lay.tstate_eval_breaker_offset), atomic='relaxed'),
-            b.load(lay.clean_ivers_addr, atomic='relaxed'),
-            ty=Ty.W))
 
         # This thread's copy of the bytecode. Index 0 uses the code's inline `co_code_adaptive`; worker threads read
         # their entry from `co_tlbc` with an acquire load matching `_PyCode_GetTLBCArray`.
@@ -927,6 +997,9 @@ class _DirectEntryBuilder:
         function_ref, function, state = self._emit_resolve_callable()
         body = self._emit_check_fast_direct_and_vc(function, state)
         args = self._emit_args_check(function, state)
+        if self.bound or self.found or self.vec:
+            body = self.b.load(self.b.add(state, self.lay.code_state_fast_direct_offset), op='ldarl')
+            self._must(self.b.cmp('cnel', body, 0, ty=Ty.W))
         code, index, bytecode = self._emit_monitors_and_bytecode(state)
         frame, locals_at, locals_end, locals_bytes, args_bytes, depth_at = self._emit_alloc_and_init_frame(
             function_ref,
@@ -1129,20 +1202,28 @@ def _gen_resume_checks(
     # Combined READY && entry != 0 && tier_up_at == 0 && live session check in a single load:
     body = b.load(b.add(state, lay.code_state_fast_gen_offset), op='ldarl')
     stub.must(b.cmp('cnel', body, 0, ty=Ty.W))
-    monitoring = b.load(b.add(code, obj.code_monitoring_offset), op='ldarl')
+    # Global monitoring clean AND zero pending eval-breaker events in a single compare against `paal_rt_clean_ivers`.
+    eb = b.load(b.add(tstate, lay.tstate_eval_breaker_offset), atomic='relaxed')
+    stub.must(b.cmp('ceql', eb, b.load(lay.clean_ivers_addr, atomic='relaxed'), ty=Ty.W))
+    monitoring = b.load(b.add(code, obj.code_monitoring_offset), atomic='relaxed')
     b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'no_table', 'has_table')
     b.block('has_table', cold=True)
+    mon_acq = b.load(b.add(code, obj.code_monitoring_offset), op='ldarl')
+    civ = b.load(b.add(code, obj.code_instrumentation_version_offset), op='ldarl')
+    b.jnz(b.cmp('ceql', civ, 0, ty=Ty.W), 'has_table_slow', 'has_table_ver')
+    b.block('has_table_ver', cold=True)
+    b.jnz(b.cmp('ceql', civ, eb, ty=Ty.W), 'has_table_fast', 'has_table_slow')
+    b.block('has_table_fast', cold=True)
+    tools = b.add(mon_acq, obj.monitoring_local_tools_offset)
+    active = b.or_(b.load(tools), b.load(b.add(tools, 8)))
+    stub.must(b.cmp('ceql', active, 0, ty=Ty.W))
+    b.jmp('no_table')
+    b.block('has_table_slow', cold=True)
     mon_active = check.not_none(b.call(
-        b.copy(helpers['ll_code_local_monitors_active']), [(Ty.L, code)], ty=Ty.W))
+        b.copy(helpers['ll_code_local_monitors_active']), [(Ty.L, tstate), (Ty.L, code)], ty=Ty.W))
     stub.must(b.cmp('ceqw', mon_active, 0, ty=Ty.W))
     b.jmp('no_table')
     b.block('no_table')
-    # Global monitoring clean AND zero pending eval-breaker events in a single compare against `paal_rt_clean_ivers`.
-    stub.must(b.cmp(
-        'ceql',
-        b.load(b.add(tstate, lay.tstate_eval_breaker_offset), atomic='relaxed'),
-        b.load(lay.clean_ivers_addr, atomic='relaxed'),
-        ty=Ty.W))
     # room on the machine stack and in the Python depth; the frame on this thread's copy of the bytecode
     stub.must(b.cmp('cugel', here, b.load(b.add(tstate, lay.tstate_c_stack_soft_limit_offset)), ty=Ty.W))
     depth_at = b.add(tstate, lay.tstate_py_recursion_remaining_offset)

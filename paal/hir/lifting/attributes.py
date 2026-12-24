@@ -596,9 +596,9 @@ class AttributeRules:
         if attr:
             lf.pin(attr)
 
-        # an instance value with nothing of the name on the class, read under `except AttributeError: pass` - a
-        # value made on first use and kept: its absence is the handler's body, entered with no exception made
-        landing = lf.landing(instr, state) if not field.has_default and field.valid_offset else None
+        # an instance value (inline or __slots__) with nothing of the name on the class, read under
+        # `except AttributeError:`: its absence jumps straight to the handler's body with no exception made.
+        landing = lf.landing(instr, state) if not field.has_default else None
         return lf.emit(LoadField(
             args=[owner],
             offset=field.offset,

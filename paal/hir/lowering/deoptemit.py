@@ -925,6 +925,7 @@ class DeoptEmitter:
             *,
             leaf_start: bool,
             dst_tmp: int,
+            virt_cache: dict[Value, int] | None = None,
     ) -> None:
         has_ctors = any(cf.ctor_inst is not None for cf in chain)
         active_ctors = [cf.ctor_inst for cf in chain if cf.ctor_inst is not None]
@@ -950,7 +951,14 @@ class DeoptEmitter:
                 raw = -1
 
             v_off = prog.const_u64(raw)
-            v_ci = self.hir_val(prog, cf.ctor_inst) if (has_ctors and cf.ctor_inst is not None) else VREF_NONE
+            if has_ctors and cf.ctor_inst is not None:
+                v_ci = (
+                    self.emit_materialize_virtual(prog, cf.ctor_inst, virt_cache)
+                    if is_virtual_value(cf.ctor_inst) else
+                    self.hir_val(prog, cf.ctor_inst)
+                )
+            else:
+                v_ci = VREF_NONE
             levels.append((v_off, v_ci))
 
         prog.finish_pushed(
@@ -1117,6 +1125,7 @@ class DeoptEmitter:
                     callee_drops,
                     leaf_start=False,
                     dst_tmp=res_tmp,
+                    virt_cache=virt_cache,
                 )
                 prog.xclose_many(callee_temps)
 
@@ -1132,6 +1141,7 @@ class DeoptEmitter:
             callee_drops,
             leaf_start=True,
             dst_tmp=res_tmp,
+            virt_cache=virt_cache,
         )
         prog.xclose_many(callee_temps)
         for jp in done_jumps:
@@ -1166,11 +1176,13 @@ class DeoptEmitter:
             next_off = lo.next_offset_of(call.offset)
             fo_closes = [self.hir_val(prog, dv) for dv in caller_drops]
             fo_closes.extend(self._collect_owned_vr_closes(prog, state, stack_limit=base))
+            drop_ids = {id(dv) for dv in state.drops}
             for entry in state.stack[base:]:
                 ev = entry.value
                 if isinstance(ev, VirtualBoundMethod):
-                    fo_closes.append(self.hir_val(prog, ev.args[0]))
-                    if ev.obj_owned:
+                    if id(ev.args[0]) not in drop_ids:
+                        fo_closes.append(self.hir_val(prog, ev.args[0]))
+                    if ev.obj_owned and id(ev.args[1]) not in drop_ids:
                         fo_closes.append(self.hir_val(prog, ev.args[1]))
 
                 elif isinstance(ev, VirtualRecord) and entry.owned and not entry.dup and ev.owned_mask:

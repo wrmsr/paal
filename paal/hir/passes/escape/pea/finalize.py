@@ -102,6 +102,11 @@ class _PlanFinalizer:
             if cap_ph.number < 0
         }
 
+    def _cut_active(self, cut: ResumedCut) -> bool:
+        if cut.vids:
+            return any(v in self.active for v in cut.vids)
+        return cut.vid in self.active
+
     def _abort(self, vid: VId, *, root: bool = False) -> bool:
         if vid not in self.active:
             return False
@@ -157,8 +162,10 @@ class _PlanFinalizer:
 
     def _dtor_caps_ok(self, vid: VId, desc: ObjectDesc) -> bool:
         """
-        Verify any vid holding potentially-finalizable captured fields is released exactly once along every
-        normal return path from `desc.alloc_block` and never materialized.
+        Verify any vid holding potentially-finalizable captured fields preserves exact `__del__` timing along every
+        normal return path from `desc.alloc_block`: every path either hits a single explicit `release_dtors` site
+        (`rel_blks`) or transfers every live captured field into a deferred heap materialization (`vid_mats`)
+        before the capture is closed (`rc >= 2 -> rc >= 1`).
         """
 
         ana = self._a
@@ -167,21 +174,38 @@ class _PlanFinalizer:
         if not rem_dtor_caps:
             return True
 
-        has_any_mat = any(
-            mr.vid == vid
+        vid_mats = [
+            mr
             for b in ana.order
             for mr in ana.block_mats.get(b, ())
-        )
-        rel_blks = ana.vid_dtor_rel_blocks.get(vid)
-        if not rel_blks or has_any_mat:
+            if mr.vid == vid
+        ]
+        rel_blks = ana.vid_dtor_rel_blocks.get(vid) or set()
+        if not rel_blks:
             return False
 
-        # 1. Verify no normal Return/Yield/Send path from `desc.alloc_block` bypasses `rel_blks`.
+        alloc_loops = ana.block_loops.get(desc.alloc_block, set())
+        uncond_mat_blks: set[Block] = set()
+        mat_edges: set[tuple[Block, Block]] = set()
+        for mr in vid_mats:
+            if ana.block_loops.get(mr.block, set()) != alloc_loops:
+                return False
+            mr_vals = {sl.val for sl in mr.fields.values()}
+            for cap_v in rem_dtor_caps:
+                cap_def = ana.def_block.get(cap_v)
+                if (cap_def is None or ana.doms(cap_def, mr.block)) and cap_v not in mr_vals:
+                    return False
+            if mr.edge_target is None:
+                uncond_mat_blks.add(mr.block)
+            else:
+                mat_edges.add((mr.block, mr.edge_target))
+
+        # 1. Verify no normal Return/Yield/Send path from `desc.alloc_block` bypasses both `rel_blks` and `vid_mats`.
         seen_d: set[Block] = {desc.alloc_block}
         work_d: list[Block] = [desc.alloc_block]
         while work_d:
             cur_d = work_d.pop()
-            if cur_d in rel_blks:
+            if cur_d in rel_blks or cur_d in uncond_mat_blks:
                 continue
             t_d = cur_d.term
             if isinstance(t_d, (Return, Yield, Send)):
@@ -189,25 +213,58 @@ class _PlanFinalizer:
             if isinstance(t_d, (Leave, Raise)) or t_d is None:
                 continue
             for s_d in t_d.successors():
+                if (cur_d, s_d) in mat_edges:
+                    continue
                 if s_d not in seen_d:
                     seen_d.add(s_d)
                     work_d.append(s_d)
 
-        # 2. Verify no `rel_blk` can reach another `rel_blk` within the same allocation lifetime
-        # (stopping at `desc.alloc_block` so loop back-edges to a fresh iteration aren't flagged).
-        if len(rel_blks) > 1:
-            for rb in rel_blks:
-                seen_r: set[Block] = set()
-                work_r = list(rb.successors())
-                while work_r:
-                    cur_r = work_r.pop()
-                    if cur_r is desc.alloc_block:
-                        continue
-                    if cur_r in rel_blks:
-                        return False
-                    if cur_r not in seen_r:
-                        seen_r.add(cur_r)
-                        work_r.extend(cur_r.successors())
+        # 2. Verify strict mutual exclusion between `rel_blks` and `vid_mats` within the same allocation
+        # lifetime (stopping at `desc.alloc_block` so loop back-edges to a fresh iteration aren't flagged):
+        # no path may release twice, release then materialize, or materialize then release.
+        mat_edge_srcs = {src for src, _ in mat_edges}
+        if any(rb in uncond_mat_blks or rb in mat_edge_srcs for rb in rel_blks):
+            return False
+
+        for rb in rel_blks:
+            seen_r: set[Block] = set()
+            work_r = list(rb.successors())
+            while work_r:
+                cur_r = work_r.pop()
+                if cur_r is desc.alloc_block:
+                    continue
+                if cur_r in rel_blks or cur_r in uncond_mat_blks:
+                    return False
+                if cur_r not in seen_r:
+                    seen_r.add(cur_r)
+                    for succ_r in cur_r.successors():
+                        if (cur_r, succ_r) in mat_edges:
+                            return False
+                        work_r.append(succ_r)
+
+        mat_after_starts: list[Block] = list(uncond_mat_blks)
+        for _, dst_m in mat_edges:
+            if dst_m is not desc.alloc_block:
+                if dst_m in rel_blks:
+                    return False
+                mat_after_starts.append(dst_m)
+        if mat_after_starts:
+            seen_m: set[Block] = set()
+            work_m: list[Block] = []
+            for ms in mat_after_starts:
+                if ms in uncond_mat_blks:
+                    work_m.extend(ms.successors())
+                else:
+                    work_m.append(ms)
+            while work_m:
+                cur_m = work_m.pop()
+                if cur_m is desc.alloc_block:
+                    continue
+                if cur_m in rel_blks:
+                    return False
+                if cur_m not in seen_m:
+                    seen_m.add(cur_m)
+                    work_m.extend(cur_m.successors())
 
         return True
 
@@ -248,6 +305,19 @@ class _PlanFinalizer:
                 self.plan.aborted_vids.add(vid)
                 continue
 
+            if vid_mats and isinstance(desc, AllocDesc):
+                # If every normal return path still materializes an `AllocDesc`, sinking `AllocInstance` +
+                # `StoreField`s across spliced constructors/methods bloats `VirtualRecord` deopt snapshots
+                # without eliminating any heap allocation unless PEA folded an actual read/query.
+                has_value_fold = any(
+                    fo.vid == vid and fo.kind not in ('delete', 'strip_release', 'release_dtors')
+                    for b in ana.order
+                    for fo in ana.block_folds.get(b, ())
+                )
+                if not has_value_fold and not self._has_non_mat_return_path(desc.alloc_block, vid_mats):
+                    self.plan.aborted_vids.add(vid)
+                    continue
+
             has_mat_elsewhere = any(
                 mr.block is not desc.alloc_block or mr.before_op is not None
                 for mr in vid_mats
@@ -258,6 +328,29 @@ class _PlanFinalizer:
                 self.plan.aborted_vids.add(vid)
 
         self.plan.root_aborted_vids.update(self.plan.aborted_vids)
+
+    @staticmethod
+    def _has_non_mat_return_path(alloc_block: Block, vid_mats: list[MatRequest]) -> bool:
+        uncond_mat_blks = {mr.block for mr in vid_mats if mr.edge_target is None}
+        mat_edges = {(mr.block, mr.edge_target) for mr in vid_mats if mr.edge_target is not None}
+        seen: set[Block] = {alloc_block}
+        work: list[Block] = [alloc_block]
+        while work:
+            cur = work.pop()
+            if cur in uncond_mat_blks:
+                continue
+            t = cur.term
+            if isinstance(t, (Return, Yield, Send)):
+                return True
+            if isinstance(t, (Leave, Raise)) or t is None:
+                continue
+            for s in t.successors():
+                if (cur, s) in mat_edges:
+                    continue
+                if s not in seen:
+                    seen.add(s)
+                    work.append(s)
+        return False
 
     ##
     # Phase 2: Universal abort-propagation fixpoint
@@ -380,8 +473,9 @@ class _PlanFinalizer:
                     active_dead_phis.add(dp_phi)
 
         for cut in ana.resumed_cuts.values():
-            if cut.vid in self.active and len(cut.b_join.preds) == 2 and cut.join_phi is not None:
-                del_val_owner[cut.join_phi] = cut.vid
+            if self._cut_active(cut) and len(cut.b_join.preds) == 2 and cut.join_phi is not None:
+                owner_v = next((v for v in (cut.vids or (cut.vid,)) if v in self.active), cut.vid)
+                del_val_owner[cut.join_phi] = owner_v
                 active_dead_phis.add(cut.join_phi)
 
         return del_val_owner, active_dead_phis
@@ -403,7 +497,7 @@ class _PlanFinalizer:
 
         # Verify no active `ResumedCut`'s `Leave` state references a deleted value owned by an active vid.
         for cut in ana.resumed_cuts.values():
-            if cut.vid not in self.active:
+            if not self._cut_active(cut):
                 continue
 
             cut_st: FrameState | None = None
@@ -897,7 +991,7 @@ class _PlanFinalizer:
         active_cuts: list[ResumedCut] = []
         has_aborted = False
         for cut in ana.resumed_cuts.values():
-            if cut.vid in self.active:
+            if self._cut_active(cut):
                 active_cuts.append(cut)
             else:
                 has_aborted = True
@@ -1002,7 +1096,7 @@ class _PlanFinalizer:
                 if t_vid is None or t_vid in self.active
             }
             active_cut_preds: set[Block] = {
-                p_cold for p_cold, cut in ana.resumed_cuts.items() if cut.vid in self.active
+                p_cold for p_cold, cut in ana.resumed_cuts.items() if self._cut_active(cut)
             }
 
             del_val_owner, active_dead_phis = self._build_deleted_value_owners()
@@ -1129,6 +1223,30 @@ class _PlanFinalizer:
             for sn in ana.block_snaps.get(b, ()):
                 fsn = self._filter_snap(sn)
                 if fsn is not None:
+                    # A `Resumed` block being cut to `Leave` is only entered after the spliced call's deopt
+                    # already flushed all live virtual locals to `frame->localsplus`; never re-flush stale
+                    # `pending_locals` snapshots inside it.
+                    if b in ana.resumed_cuts and self._cut_active(ana.resumed_cuts[b]) and fsn.pending_locals:
+                        fsn = SnapshotReq(
+                            block=fsn.block,
+                            op=fsn.op,
+                            value_snaps=fsn.value_snaps,
+                            pending_locals={},
+                            nullable_snaps=fsn.nullable_snaps,
+                            nested_fields=fsn.nested_fields,
+                            escaped_val_repl=fsn.escaped_val_repl,
+                            rewind_state=fsn.rewind_state,
+                            extra_drops=fsn.extra_drops,
+                            strip_drops=fsn.strip_drops,
+                        )
+                        if not (
+                            fsn.value_snaps or
+                            fsn.nullable_snaps or
+                            fsn.escaped_val_repl or
+                            fsn.strip_drops or
+                            fsn.rewind_state is not None
+                        ):
+                            continue
                     plan.snapshots.append(fsn)
 
             for cap in ana.block_captures.get(b, ()):
@@ -1156,7 +1274,7 @@ class _PlanFinalizer:
                     plan.dead_ir_phis.append(dp)
 
         for cut in ana.resumed_cuts.values():
-            if cut.vid in active:
+            if self._cut_active(cut):
                 plan.resumed_cuts.append(cut)
 
         for s_vid, s_op in ana.stolen_scalar_box_loads:

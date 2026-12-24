@@ -187,6 +187,7 @@ class PeaContext:
         self.block_term_rewrites: dict[Block, list[tuple[VId | None, Block, Value, bool | None]]] = {}
         self.block_phi_rewrites: dict[Block, list[tuple[VId, Phi, Block, Value, bool]]] = {}
         self.block_dead_phis: dict[Block, list[tuple[VId, Block, Phi]]] = {}
+        self.block_resumed_exposed: dict[Block, dict[Block, set[VId]]] = {}
 
         # Global bookkeeping across blocks
         self.vid_def_block: dict[VId, Block] = {}
@@ -511,6 +512,14 @@ class PeaContext:
         self.block_term_rewrites[blk] = []
         self.block_phi_rewrites[blk] = []
         self.block_dead_phis[blk] = []
+        self.block_resumed_exposed[blk] = {}
+
+    def exposed_at_resumed(self, rblk: Block) -> set[VId]:
+        out: set[VId] = set()
+        for by_r in self.block_resumed_exposed.values():
+            if (vs := by_r.get(rblk)) is not None:
+                out.update(vs)
+        return out
 
     def add_synth_phi(
             self,

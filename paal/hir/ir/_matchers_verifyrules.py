@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=b992943ffd0394a2)."""
+"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=3a3a6c3a1ee9cb67)."""
 import typing as ta
 
 from .ops import AllocInstance as _T_AllocInstance
@@ -27,6 +27,7 @@ from .ops import IntAbs as _T_IntAbs
 from .ops import IntBinary as _T_IntBinary
 from .ops import IntToFloat as _T_IntToFloat
 from .ops import IntToStr as _T_IntToStr
+from .ops import Item as _T_Item
 from .ops import LoadMember as _T_LoadMember
 from .ops import MakeContainer as _T_MakeContainer
 from .ops import MaterializeLocal as _T_MaterializeLocal
@@ -37,6 +38,7 @@ from .ops import SetDiscard as _T_SetDiscard
 from .ops import StoreArrayDouble as _T_StoreArrayDouble
 from .ops import StoreArrayInt as _T_StoreArrayInt
 from .ops import StoreDictItem as _T_StoreDictItem
+from .ops import StoreListInt as _T_StoreListInt
 from .ops import StoreMember as _T_StoreMember
 from .ops import StrConcat as _T_StrConcat
 from .ops import StructCheckOffset as _T_StructCheckOffset
@@ -67,6 +69,7 @@ from .verifyrules import _v_int_abs as _h__v_int_abs
 from .verifyrules import _v_int_binary as _h__v_int_binary
 from .verifyrules import _v_int_to_float as _h__v_int_to_float
 from .verifyrules import _v_int_to_str as _h__v_int_to_str
+from .verifyrules import _v_item as _h__v_item
 from .verifyrules import _v_load_member as _h__v_load_member
 from .verifyrules import _v_make_container as _h__v_make_container
 from .verifyrules import _v_materialize_local as _h__v_materialize_local
@@ -76,6 +79,7 @@ from .verifyrules import _v_ref_key_3 as _h__v_ref_key_3
 from .verifyrules import _v_release as _h__v_release
 from .verifyrules import _v_store_array_double as _h__v_store_array_double
 from .verifyrules import _v_store_array_int as _h__v_store_array_int
+from .verifyrules import _v_store_list_int as _h__v_store_list_int
 from .verifyrules import _v_store_member as _h__v_store_member
 from .verifyrules import _v_struct_check_offset as _h__v_struct_check_offset
 from .verifyrules import _v_struct_pack as _h__v_struct_pack
@@ -93,7 +97,7 @@ from .verifyrules import _v_virtual_tuple_iter as _h__v_virtual_tuple_iter
 
 MATCHER_NAME: str = 'verify_ops'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = 'b992943ffd0394a21dd55d2f5d37f4db0ce2b8ae1794f95c16b93851d87aa3aa'
+FINGERPRINT: str = '3a3a6c3a1ee9cb6719b824631f61b552aab6778d7c5a0d870ce4249dcd8bfa3d'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_v_virtual_list',
@@ -126,6 +130,8 @@ RULE_NAMES: tuple[str, ...] = (
     '_v_array_unlock',
     '_v_array_cache_load',
     '_v_array_cache_suspend',
+    '_v_item',
+    '_v_store_list_int',
     '_v_array_item',
     '_v_store_array_double',
     '_v_store_array_int',
@@ -174,6 +180,8 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_ArrayUnlock: _h__v_array_unlock,
     _T_ArrayCacheLoad: _h__v_array_cache_load,
     _T_ArrayCacheSuspend: _h__v_array_cache_suspend,
+    _T_Item: _h__v_item,
+    _T_StoreListInt: _h__v_store_list_int,
     _T_ArrayDoubleItem: _h__v_array_item,
     _T_ArrayIntItem: _h__v_array_item,
     _T_StoreArrayDouble: _h__v_store_array_double,

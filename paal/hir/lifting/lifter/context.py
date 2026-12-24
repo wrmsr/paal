@@ -16,6 +16,7 @@ from ....bytecode.decoding import UnsupportedError
 from ....bytecode.decoding import decode
 from ....clean import is_scratch_thread
 from ....sites.handlers import HandlerLandingInfo
+from ....sites.handlers import handler_stop_value_info
 from ....sites.handlers import handler_unseen_info
 from ....utils import check
 from ....utils import dataclasses as dc
@@ -55,6 +56,7 @@ from ...ir.ops import LoadStack
 from ...ir.ops import MaterializeLocal
 from ...ir.ops import Null
 from ...ir.ops import Op
+from ...ir.ops import PopExcept
 from ...ir.ops import Release
 from ...ir.ops import SetFuncAttr
 from ...ir.ops import StoreField
@@ -143,7 +145,10 @@ _VARKW_CLOBBER_OPS = CALL_OPS | frozenset({
 _ELIDABLE_EXCS: tuple[tuple[str, type[BaseException]], ...] = (
     ('AttributeError', AttributeError),
     ('KeyError', KeyError),
+    ('IndexError', IndexError),
+    ('StopIteration', StopIteration),
 )
+_ELIDABLE_EXC_MAP: ta.Mapping[str, type[BaseException]] = frozendict(_ELIDABLE_EXCS)
 
 
 @dc.dataclass(frozen=True, kw_only=True, slots=True)
@@ -202,9 +207,11 @@ class _LiftState:
     dispatch: Dispatch | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     dispatch_at: Block | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     handlers: set[str] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
-    landings: dict[int, tuple[str, str, HandlerLandingInfo]] = (
+    landings: dict[int, tuple[str, frozenset[str], HandlerLandingInfo]] = (
         dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
     )
+    landing_pop_except_offsets: set[int] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
+    in_stopval_landing: bool = False
     landing_entries: dict[str, Block] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
     graph: Graph = dc.field(default=None) | dc.field_options(repr_fn='short')  # type: ignore[assignment]
     blocks: dict[str, Block] = dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
@@ -489,8 +496,16 @@ class LiftContext(Lifting):
         self._st.handlers = value
 
     @property
-    def landings(self) -> dict[int, tuple[str, str, HandlerLandingInfo]]:
+    def landings(self) -> dict[int, tuple[str, frozenset[str], HandlerLandingInfo]]:
         return self._st.landings
+
+    @property
+    def in_stopval_landing(self) -> bool:
+        return self._st.in_stopval_landing
+
+    @in_stopval_landing.setter
+    def in_stopval_landing(self, value: bool) -> None:
+        self._st.in_stopval_landing = value
 
     @property
     def landing_entries(self) -> dict[str, Block]:
@@ -1489,7 +1504,19 @@ class LiftContext(Lifting):
     def delete_fast_in_body(self, index: int, instr: DecodedInstr) -> bool:
         ctx = self._st.inline
         if ctx is None:
-            return False
+            if self._inputs.observed:
+                return False
+            st = self._st.state
+            if any(e.local == index for e in st.stack):
+                return False
+            cur = st.locals[index]
+            stale = bool((st.needs_frame_guard_mask >> index) & 1)
+            if stale or not isinstance(cur, Value) or not st.droppable(cur):
+                return False
+            st.live.pop(index, None)
+            self.emit_at(StoreLocal(index=index, args=[self.emit_at(Null())]))
+            st.locals[index] = UNBOUND
+            return True
         st = self._st.state
         if index >= len(st.locals) or index in ctx.maybe_unbound:
             return False
@@ -1898,6 +1925,29 @@ class LiftContext(Lifting):
                     ways.append(label)
         return tuple(ways)
 
+    def pop_except(self, instr: DecodedInstr) -> bool:
+        if (
+                self._st.inline is not None or
+                self._inputs.observed or
+                (not self._st.in_stopval_landing and instr.offset not in self._st.landing_pop_except_offsets)
+        ):
+            return False
+        st = self._st.state
+        if not st.stack:
+            return False
+        self.settle(1)
+        top = st.stack.pop()
+        val = top.value
+        if val.rep is not Rep.REF:
+            st.stack.append(top)
+            return False
+        if not top.owned:
+            val = self.emit_at(Dup(args=[val], type=val.type))
+        state = self.frame_state(instr)
+        then = self.after(instr)
+        self.emit_at(PopExcept(args=[val], next_offset=then.resume_offset, state=state))
+        return True
+
     def find_landings(self, order: ta.Sequence[DecodedBlock]) -> None:
         if not self.watched or self._inputs.dicts is None or not _rt.global_watch_available():
             return
@@ -1912,8 +1962,16 @@ class LiftContext(Lifting):
         ]
         if not avail:
             return
+        avail_set = frozenset(avail)
 
         st = self._st
+        code = st.code
+        argcount = (
+            code.co_argcount +
+            code.co_kwonlyargcount +
+            bool(code.co_flags & 0x04) +
+            bool(code.co_flags & 0x08)
+        )
         seen: set[int] = set()
         for block in order:
             for instr in block.instrs:
@@ -1925,17 +1983,59 @@ class LiftContext(Lifting):
                 if entry is None or len(entry.successors) != 2:
                     continue
 
+                matched_unseen = False
                 for exc_name in avail:
                     info = handler_unseen_info(
                         st.decoded,
                         h,
-                        st.code.co_names,
-                        st.code.co_consts,
+                        code.co_names,
+                        code.co_consts,
                         exc_name,
                     )
-                    if info is not None and all(g in globals_ or g in builtins_ for g in info.globals_read):
-                        st.landings[h.target] = (entry.successors[1], exc_name, info)
-                        break
+                    if info is None or not all(g in globals_ or g in builtins_ for g in info.globals_read):
+                        continue
+                    exc_names = info.exc_names or (exc_name,)
+                    all_valid_excs = True
+                    for ename in exc_names:
+                        if ename in globals_:
+                            ev = globals_[ename]
+                        elif ename in builtins_:
+                            ev = builtins_[ename]
+                        else:
+                            all_valid_excs = False
+                            break
+                        if (
+                                type(ev) is types.LazyImportType or
+                                not (isinstance(ev, type) and issubclass(ev, BaseException))
+                        ):
+                            all_valid_excs = False
+                            break
+                    if not all_valid_excs:
+                        continue
+                    matched = frozenset(en for en in exc_names if en in avail_set)
+                    st.landings[h.target] = (entry.successors[1], matched, info)
+                    if info.pop_except_offset >= 0:
+                        st.landing_pop_except_offsets.add(info.pop_except_offset)
+                    matched_unseen = True
+                    break
+
+                if not matched_unseen and 'StopIteration' in avail_set and not self.observed:
+                    body_blk = st.by_label.get(entry.successors[1])
+                    if body_blk is not None and self.cut(body_blk) is None:
+                        sinfo = handler_stop_value_info(
+                            st.decoded,
+                            h,
+                            code.co_names,
+                            code.co_consts,
+                            argcount=argcount,
+                            nlocals=code.co_nlocals,
+                        )
+                        if sinfo is not None and all(g in globals_ or g in builtins_ for g in sinfo.globals_read):
+                            st.landings[h.target] = (
+                                f'stopval@{h.target}:{entry.successors[1]}',
+                                frozenset({'StopIteration'}),
+                                sinfo,
+                            )
 
     def landing(self, instr: DecodedInstr, state: FrameState, exc_name: str = 'AttributeError') -> Landing | None:
         st = self._st
@@ -1952,10 +2052,14 @@ class LiftContext(Lifting):
         if h is None:
             return None
         found = st.landings.get(h.target)
-        if found is None or found[1] != exc_name:
+        if found is None or exc_name not in found[1]:
             return None
 
         info = found[2]
+        is_stop_val = info.stop_exc_local >= 0
+        if is_stop_val and (st.inline is not None or self.observed):
+            return None
+
         if info.int_locals or info.scalar_locals:
             if st.inline is not None:
                 return None
@@ -1977,11 +2081,31 @@ class LiftContext(Lifting):
                         )
                 ):
                     return None
+            if (
+                    not is_stop_val and
+                    any((st.state.needs_frame_guard_mask >> idx) & 1 for idx in (*info.int_locals, *info.scalar_locals))
+            ):
+                self.flush_frame_guard(instr)
 
-        exc_cls = AttributeError if exc_name == 'AttributeError' else KeyError
+        exc_cls = _ELIDABLE_EXC_MAP[exc_name]
         globals_, builtins_ = check.not_none(self._inputs.dicts)
-        if exc_name in globals_ and type(globals_[exc_name]) is types.LazyImportType:
-            return None
+        exc_names = info.exc_names or (exc_name,)
+        resolved_excs: list[tuple[str, object]] = []
+        for ename in exc_names:
+            if ename == exc_name:
+                if ename in globals_ and type(globals_[ename]) is types.LazyImportType:
+                    return None
+                resolved_excs.append((ename, exc_cls))
+            else:
+                if ename in globals_:
+                    ev = globals_[ename]
+                elif ename in builtins_:
+                    ev = builtins_[ename]
+                else:
+                    return None
+                if type(ev) is types.LazyImportType or not (isinstance(ev, type) and issubclass(ev, BaseException)):
+                    return None
+                resolved_excs.append((ename, ev))
 
         resolved_globals: list[tuple[str, object]] = []
         for gname in info.globals_read:
@@ -1996,14 +2120,17 @@ class LiftContext(Lifting):
                 return None
             resolved_globals.append((gname, gval))
 
-        self.emit_at(GuardGlobal(
-            global_name=exc_name,
-            obj=exc_cls,
-            globals=globals_,
-            builtins=builtins_,
-            own=True,
-            state=state,
-        ))
+        for ename, eobj in resolved_excs:
+            if eobj is not exc_cls:
+                self.pin(eobj)
+            self.emit_at(GuardGlobal(
+                global_name=ename,
+                obj=eobj,
+                globals=globals_,
+                builtins=builtins_,
+                own=True,
+                state=state,
+            ))
         for gname, gval in resolved_globals:
             self.pin(gval)
             self.emit_at(GuardGlobal(
@@ -2019,6 +2146,8 @@ class LiftContext(Lifting):
             entry=st.landing_entries[found[0]],
             level=h.level,
             lasti=lasti_off if h.lasti else None,
+            exc_value=is_stop_val,
+            exc_needs_int=info.stop_val_needs_int,
         )
 
     @staticmethod

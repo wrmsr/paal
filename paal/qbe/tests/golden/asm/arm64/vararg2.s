@@ -774,8 +774,7 @@ qbeprint6:
 	str	w0, [x29, 20]
 	str	wzr, [x29, 28]
 	add	x19, x8, #1
-	str	wzr, [x29, 60]
-	str	wzr, [x29, 56]
+	stp	wzr, wzr, [x29, #56]
 	add	x0, x29, #80
 	add	x1, x0, #192
 	str	x1, [x29, 48]
@@ -851,8 +850,7 @@ qbecall6:
 	stp	x29, x30, [sp, -48]!
 	mov	x29, sp
 	ldr	x8, [x29, 272]
-	str	wzr, [x29, 44]
-	str	wzr, [x29, 40]
+	stp	wzr, wzr, [x29, #40]
 	add	x0, x29, #48
 	add	x1, x0, #192
 	str	x1, [x29, 32]
@@ -898,8 +896,7 @@ qbeprint7:
 	str	wzr, [x29, 28]
 	add	x19, x8, #1
 	mov	w0, #-128
-	str	w0, [x29, 60]
-	str	wzr, [x29, 56]
+	stp	wzr, w0, [x29, #56]
 	add	x0, x29, #80
 	add	x1, x0, #192
 	str	x1, [x29, 48]
@@ -976,8 +973,7 @@ qbecall7:
 	mov	x29, sp
 	ldr	x8, [x29, 248]
 	mov	w0, #-128
-	str	w0, [x29, 44]
-	str	wzr, [x29, 40]
+	stp	wzr, w0, [x29, #40]
 	add	x0, x29, #48
 	add	x1, x0, #192
 	str	x1, [x29, 32]

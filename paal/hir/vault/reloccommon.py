@@ -503,6 +503,7 @@ def _known_process_independent_imms() -> frozenset[int]:
         _LONG.get('both_compact_limit', 0),
         _LONG.get('sign_mask', 0),
         (raw_ent := _rt.get_entry_layout())['interp_monitors_offset'] + 8,
+        raw_ent['tcs_fl_depth_mask'] + 1,
         _OBJ.monitoring_local_tools_offset + 8,
     }
 

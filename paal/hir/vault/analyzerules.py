@@ -552,7 +552,10 @@ def _an_guard_function(ctx: AnalyzeCtx, op: GuardFunction) -> None:
         _OBJ.function_kwdefaults_offset,
         ent.function_vectorcall_offset,
     ))
-    cref = ctx.register_obj(op.code, extra_offsets=(_OBJ.code_monitoring_offset,))
+    cref = ctx.register_obj(op.code, extra_offsets=(
+        _OBJ.code_monitoring_offset,
+        _OBJ.code_instrumentation_version_offset,
+    ))
     ctx.add_pin(fref)
     ctx.add_pin(cref)
     dref: ObjRef | None = None

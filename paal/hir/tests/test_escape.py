@@ -4604,3 +4604,155 @@ def test_pea_deferred_call_record_unchecked_under_monitoring_contention() -> Non
         for t in threads:
             t.join()
         assert not errors, errors[:5]
+
+
+class _M3SlotCtor:
+    __slots__ = ('a', 'b')
+
+    def __init__(self, log: list[int], a: int, b: ta.Any) -> None:
+        self.a = a
+        log.append(a)
+        self.b = b + 1
+
+    def adjust(self, k: int) -> int:
+        if k > 0:
+            self.a += k
+            return self.a
+        if k < 0:
+            self.b -= k
+            return self.b
+        return self.a + self.b
+
+
+class _M3InlineCtor:
+    def __init__(self, log: list[int], a: int, b: ta.Any) -> None:
+        self.a = a
+        log.append(a)
+        if a < 0:
+            raise ValueError(a)
+        self.b = b + 1
+
+    def adjust(self, k: int) -> int:
+        if k > 0:
+            self.a += k
+            return self.a
+        return self.a + self.b
+
+
+class _M3TrackDel:
+    log: ta.ClassVar[list[str]] = []
+
+    def __init__(self, tag: str) -> None:
+        self.tag = tag
+
+    def __del__(self) -> None:
+        self.log.append(f'del:{self.tag}')
+
+
+class _M3Holder:
+    def __init__(self, item: object, n: int) -> None:
+        self.item = item
+        self.n = n
+
+
+def test_m3_pea_ctor_resumed_cuts_and_partial_escape_dtor_caps() -> None:
+    """
+    M3 PEA widening:
+    1. Virtual `cf.ctor_inst` across non-rewind-clean spliced `__init__` (`!init_rewind_clean` via side effect/guard
+       mid-init), both slotted and inline-values (`__dict__`), preserving `self is ctor_inst` identity, exact
+       `__dict__` order, exception unwind, and zero leaks on cold/Forcing deopt.
+    2. Multi-return value-returning spliced methods (`len(b_join.preds) >= 3`, `len(b_join.phis) == 1`) cut cold
+       `Resumed` blocks to `Leave` cleanly without re-flushing stale pre-call virtual locals.
+    3. Partial-escape `dtor_caps`: objects capturing potentially-finalizable fields can still be partially
+       scalar-replaced when every normal path either releases at `rel_blks` or materializes into a heap object
+       holding every live capture (`rc >= 2 -> rc >= 1`), preserving exact `__del__` ordering on both paths.
+    """
+
+    def run_slot_ctor(a: int, b: ta.Any, k: int) -> tuple[int, list[int]]:
+        log: list[int] = []
+        obj = _M3SlotCtor(log, a, b)
+        res = obj.adjust(k)
+        return res + obj.a + obj.b, log
+
+    def run_inline_ctor(a: int, b: ta.Any, k: int, escape: bool) -> tuple[ta.Any, list[int]]:
+        log: list[int] = []
+        obj = _M3InlineCtor(log, a, b)
+        res = obj.adjust(k)
+        if escape:
+            return (obj.a, obj.b, list(obj.__dict__.keys()), res), log
+        return res + obj.a + obj.b, log
+
+    def partial_escape_holder(flag: bool, tag: str, n: int) -> tuple[ta.Any, list[str]]:
+        _M3TrackDel.log.clear()
+        h = _M3Holder(_M3TrackDel(tag), n)
+        val = h.n + 10
+        if flag:
+            _M3TrackDel.log.append('escape')
+            return h, list(_M3TrackDel.log)
+        del h
+        _M3TrackDel.log.append('after')
+        return val, list(_M3TrackDel.log)
+
+    def partial_escape_tuple(flag: bool, tag: str, n: int) -> tuple[ta.Any, list[str]]:
+        _M3TrackDel.log.clear()
+        t = (_M3TrackDel(tag), n + 5)
+        if flag:
+            _M3TrackDel.log.append('escape')
+            return t, list(_M3TrackDel.log)
+        v = t[1]
+        del t
+        _M3TrackDel.log.append('after')
+        return v, list(_M3TrackDel.log)
+
+    with hir_session(threshold=2, direct_entries=True):
+        drive(run_slot_ctor, [(3, 10, 2), (4, 20, -1), (5, 30, 0)], until=run_slot_ctor)
+        drive(run_inline_ctor, [(3, 10, 2, False), (4, 20, -1, False)], until=run_inline_ctor)
+        drive(partial_escape_holder, [(False, 'a', 7), (True, 'b', 8)], until=partial_escape_holder)
+        drive(partial_escape_tuple, [(False, 'c', 7), (True, 'd', 8)], until=partial_escape_tuple)
+        assert wait_jit_idle()
+
+        g_slot = graph_of(run_slot_ctor)
+        assert 'AllocInstance' not in g_slot and 'VirtualRecord' in g_slot, g_slot
+
+        g_inl = graph_of(run_inline_ctor)
+        assert 'AllocInstance' not in g_inl and 'VirtualRecord' in g_inl, g_inl
+
+        # Hot paths + forced mid-`__init__` deopt (float `b`) + exception inside `__init__` (`a < 0`).
+        assert run_slot_ctor(3, 10, 2) == (5 + 5 + 11, [3])
+        assert run_slot_ctor(3, 10.5, 2) == (5 + 5 + 11.5, [3])
+        assert run_slot_ctor(4, 20, -3) == (24 + 4 + 24, [4])
+
+        assert run_inline_ctor(3, 10, 2, False) == (5 + 5 + 11, [3])
+        assert run_inline_ctor(3, 10.5, 2, True) == ((5, 11.5, ['a', 'b'], 5), [3])
+        with pytest.raises(ValueError, match='-7'):
+            run_inline_ctor(-7, 10, 2, False)
+
+        # Partial-escape `__del__` exact ordering on both escaping and non-escaping branches.
+        val_h, log_h = partial_escape_holder(False, 'hot', 7)
+        assert val_h == 17 and log_h == ['del:hot', 'after'], (val_h, log_h)
+
+        obj_h, log_esc_h = partial_escape_holder(True, 'esc', 9)
+        assert isinstance(obj_h, _M3Holder) and obj_h.n == 9 and log_esc_h == ['escape']
+        assert _M3TrackDel.log == ['escape']
+        del obj_h
+        assert _M3TrackDel.log == ['escape', 'del:esc']
+
+        val_t, log_t = partial_escape_tuple(False, 'thot', 4)
+        assert val_t == 9 and log_t == ['del:thot', 'after'], (val_t, log_t)
+
+        tup_e, log_esc_t = partial_escape_tuple(True, 'tesc', 6)
+        assert isinstance(tup_e, tuple) and tup_e[1] == 11 and log_esc_t == ['escape']
+        assert _M3TrackDel.log == ['escape']
+        del tup_e
+        assert _M3TrackDel.log == ['escape', 'del:tesc']
+
+    check(run_slot_ctor, [(3, 10, 2), (4, 20, -1), (5, 30, 0)], [(3, 10.5, 2)])
+    check(run_inline_ctor, [(3, 10, 2, False), (4, 20, -1, True)], [(3, 10.5, 2, True), (-1, 10, 0, False)])
+    check(
+        lambda flag, n: partial_escape_holder(flag, 'chk', n)[1],
+        [(False, 7), (True, 8)],
+    )
+    check(
+        lambda flag, n: partial_escape_tuple(flag, 'chk', n)[1],
+        [(False, 7), (True, 8)],
+    )

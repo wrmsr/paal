@@ -249,13 +249,25 @@ def test_operands_that_have_been_other_things_stay_the_instruction() -> None:
 
 
 def test_an_index_that_keeps_being_off_the_end_stops_being_wagered_on() -> None:
-    fresh = _fresh(probe)
+    # Locally caught `IndexError` (`probe`) lands natively with zero deopts and stays specialized (`Item list or land`).
+    fresh_probe = _fresh(probe)
+    with hir_session():
+        drive(fresh_probe, [([1, 2], 0), ([1, 2], 1)])
+        assert 'Item list' in graph_of(fresh_probe)
+        for _ in range(40):
+            assert fresh_probe([1, 2], 5) == 'off the end'
+        assert wait_jit_idle()
+        assert 'Item list or land' in graph_of(fresh_probe), graph_of(fresh_probe)
+
+    # Uncaught `IndexError` (`item`, caught by caller) deopts and stops being wagered on after a deopt storm.
+    fresh = _fresh(item)
     with hir_session():
         drive(fresh, [([1, 2], 0), ([1, 2], 1)])
         assert 'Item list' in graph_of(fresh)
         for _ in range(40):
             for _ in range(40):
-                assert fresh([1, 2], 5) == 'off the end'
+                with pytest.raises(IndexError):
+                    fresh([1, 2], 5)
             assert wait_jit_idle()
             if 'Item' not in graph_of(fresh):
                 break

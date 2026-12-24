@@ -140,7 +140,7 @@ tcs_detach_on_thread_exit(ThreadCodeState *tcs) noexcept
         tcs->unlinked = 1;
         _Py_atomic_store_ptr_release(&tcs->tstate, nullptr);
         _Py_atomic_store_uint64_release(&tcs->depth, 0);
-        _Py_atomic_store_uint64_release(&tcs->fl_depth, 0);
+        _Py_atomic_store_uint64_release(&tcs->fl_state, 0);
         int32_t slot = tcs->fast_slot;
         if (slot >= 0 && static_cast<size_t>(slot) < TCS_FAST_SLOTS) {
             if (_Py_atomic_load_ptr_relaxed(&g_tcs_fast[slot]) == tcs) {
@@ -307,8 +307,7 @@ tcs_get_or_init_slow(PyThreadState *tstate)
     _Py_atomic_store_ptr_relaxed(&tcs->slots, tcs->inline_slots);
     _Py_atomic_store_uint64_relaxed(&tcs->depth, 0);
     _Py_atomic_store_uint64_relaxed(&tcs->cap, TCS_INLINE_CAP);
-    _Py_atomic_store_uint64_relaxed(&tcs->fl_depth, 0);
-    _Py_atomic_store_uint64_relaxed(&tcs->fl_zero_epoch, 0);
+    _Py_atomic_store_uint64_relaxed(&tcs->fl_state, 0);
     tcs->thread_id = g_next_tcs_tid++;
     tcs->fast_slot = -1;
     tcs->unlinked = 0;
@@ -510,10 +509,9 @@ reclaim_sweep(bool force_poll)
                 }
             }
         }
-        uint64_t fld = _Py_atomic_load_uint64_acquire(&tcs->fl_depth);
-        if (fld > 0) {
-            uint64_t ep = _Py_atomic_load_uint64_acquire(&tcs->fl_zero_epoch);
-            fl_snaps.push_back(FlSnap{tcs->thread_id, ep});
+        uint64_t fls = _Py_atomic_load_uint64_acquire(&tcs->fl_state);
+        if ((fls & TCS_FL_DEPTH_MASK) > 0) {
+            fl_snaps.push_back(FlSnap{tcs->thread_id, fls >> TCS_FL_DEPTH_BITS});
         }
     }
     PyMutex_Unlock(&g_tcs_mutex);
@@ -913,7 +911,7 @@ sweep_code_cache_impl(RtState *state, bool force)
                     if (is_dead) {
                         continue;
                     }
-                    bool is_transient = (cs->active_pool == CODE_POOL_TRANSIENT);
+                    bool is_transient = (_Py_atomic_load_uint8_relaxed(&cs->active_pool) == CODE_POOL_TRANSIENT);
                     if ((pass == 1) != is_transient) {
                         continue;
                     }
@@ -1089,7 +1087,9 @@ reclaim_build_stats_dict(uint64_t sync_core_count, uint64_t poisoned_count, bool
     live_threads = g_live_tcs_count;
     for (ThreadCodeState *tcs = g_tcs_head; tcs != nullptr; tcs = tcs->next) {
         active_frames += static_cast<size_t>(_Py_atomic_load_uint64_acquire(&tcs->depth));
-        active_frameless += static_cast<size_t>(_Py_atomic_load_uint64_acquire(&tcs->fl_depth));
+        active_frameless += static_cast<size_t>(
+            _Py_atomic_load_uint64_acquire(&tcs->fl_state) & TCS_FL_DEPTH_MASK
+        );
     }
     PyMutex_Unlock(&g_tcs_mutex);
 

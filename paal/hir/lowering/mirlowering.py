@@ -31,6 +31,7 @@ from ...mir.nodes import ColdCall
 from ...mir.nodes import ColdExit
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Function
+from ...mir.nodes import Phi as MirPhi
 from ...mir.nodes import Temp
 from ...mir.nodes import Value as MirValue
 from ...sites.caches import GlobalCacheCells
@@ -60,6 +61,7 @@ from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Op
+from ..ir.ops import PopExcept
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import StoreField
@@ -141,6 +143,9 @@ if ta.TYPE_CHECKING:
 
 
 _OBJ = object_layout()
+_LL = _rt.get_ll_layout()
+_TSTATE_EXC_INFO_OFF: int = _LL['tstate_exc_info_offset']
+_NONE_ADDR: int = _LL['none_addr']
 _LONG = _rt.get_long_layout()
 _FLOAT = _rt.get_float_layout()
 _TYPE = _rt.get_type_layout()
@@ -926,20 +931,29 @@ class Lowerer(Emitter):
     ) -> None:
         self._resuming.callee_periodic(instr, state, cont, deopt_on_pending=deopt_on_pending)
 
-    def land(self, landing: Landing, state: FrameState) -> None:
+    def land(
+            self,
+            landing: Landing,
+            state: FrameState,
+            *,
+            after_call_out: bool = False,
+            exc_val: MirValue | None = None,
+    ) -> None:
         ctx = self._ctx
         b = ctx.b
         if self._fl is not None:
             self._fl.emit_resume_exit(state)
             return
 
-        objects = ctx.flush(state)
-        for depth, entry in enumerate(state.stack):
-            if ctx.held.get(ctx.nlp + depth) != entry:
-                b.store(ctx.frame_form(entry, objects), ctx.slot(ctx.nlp + depth), ty=Ty.L)
+        if not after_call_out:
+            objects = ctx.flush(state)
+            for depth, entry in enumerate(state.stack):
+                if ctx.held.get(ctx.nlp + depth) != entry:
+                    b.store(ctx.frame_form(entry, objects), ctx.slot(ctx.nlp + depth), ty=Ty.L)
 
-        ctx.set_frame_sp(len(state.stack))
-        b.set_instr_ptr(state.instr.offset)
+            ctx.set_frame_sp(len(state.stack))
+            b.set_instr_ptr(state.instr.offset)
+
         above = len(state.stack) - landing.level
         if above > 0:
             b.call(
@@ -953,6 +967,9 @@ class Lowerer(Emitter):
                 for a in entry.value.args:
                     b.sr_xclose(ctx.val(a))
 
+        if after_call_out:
+            ctx.close_owned_vrs(state)
+
         if state.drops:
             ctx.set_frame_sp(landing.level)
             for v in state.drops:
@@ -963,13 +980,24 @@ class Lowerer(Emitter):
             b.store(MirConst(_OBJ.tag_int(landing.lasti // _OBJ.codeunit_size)), ctx.slot(ctx.nlp + slot), ty=Ty.L)
             slot += 1
 
-        handled = check.not_none(b.call(
-            ctx.helper('ll_exc_info_value'),
-            [(Ty.L, ctx.tstate)],
-            ty=Ty.L,
-        ))
-        b.store(b.sr_steal(handled), ctx.slot(ctx.nlp + slot), ty=Ty.L)
-        b.store(ctx.const(None), ctx.slot(ctx.nlp + slot + 1), ty=Ty.L)
+        # Inline `tstate->exc_info->exc_value` load (fast-paths `NULL` -> immortal `None` with zero C calls).
+        ei = b.load(b.add(ctx.tstate, _TSTATE_EXC_INFO_OFF), ty=Ty.L)
+        prev_exc = b.load(ei, ty=Ty.L)
+        no_prev, has_prev, got_prev = ctx.cont(), ctx.cont(cold=True), ctx.cont()
+        b.jnz_nonnull(prev_exc, has_prev, no_prev)
+        b.block(no_prev)
+        none_sr = ctx.const(None)
+        no_prev_lbl = check.not_none(b.cur_block).label
+        b.jmp(got_prev)
+        b.block(has_prev, cold=True)
+        prev_sr = b.sr_new(prev_exc)
+        has_prev_lbl = check.not_none(b.cur_block).label
+        b.jmp(got_prev)
+        b.block(got_prev)
+        handled = b.tmp()
+        b.emit(MirPhi(handled, Ty.L, ((no_prev_lbl, none_sr), (has_prev_lbl, prev_sr))))
+        b.store(handled, ctx.slot(ctx.nlp + slot), ty=Ty.L)
+        b.store(exc_val if exc_val is not None else ctx.const(None), ctx.slot(ctx.nlp + slot + 1), ty=Ty.L)
         ctx.set_frame_sp(slot + 2)
         b.jmp(ctx.label(landing.entry))
 
@@ -1189,7 +1217,7 @@ class Lowerer(Emitter):
             not (type(op) is StoreMember and not op.checked)
         ):
             forced = st.leaves == ctx.inputs.force_leave
-            if forced and type(op) is not Release:
+            if forced and type(op) not in (Release, PopExcept):
                 b.jmp(ctx.leave(op.state))
                 b.block(ctx.cont())
 

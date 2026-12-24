@@ -377,7 +377,14 @@ class Emitter(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def land(self, landing: Landing, state: FrameState) -> None:
+    def land(
+            self,
+            landing: Landing,
+            state: FrameState,
+            *,
+            after_call_out: bool = False,
+            exc_val: MirValue | None = None,
+    ) -> None:
         """Go on past a handler's match, with no exception made (ops.Landing). Ends the block being emitted."""
 
         raise NotImplementedError

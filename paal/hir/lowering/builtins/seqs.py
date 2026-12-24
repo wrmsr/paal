@@ -11,6 +11,7 @@ from ....utils import check
 from ...ir.ops import BisectInt
 from ...ir.ops import BuildList
 from ...ir.ops import BuildTuple
+from ...ir.ops import ConstInt
 from ...ir.ops import Item
 from ...ir.ops import ListAppend
 from ...ir.ops import ListExtend
@@ -221,7 +222,7 @@ def _build_tuple(e: Emitter, op: BuildTuple) -> MirValue | None:
     if n == 1:
         made = check.not_none(b.call(
             e.helper('ll_make_tuple1_steal'),
-            [(Ty.L, steal_ref(e, op.args[0], op.owned[0])), (Ty.L, e.tid)],
+            [(Ty.L, steal_ref(e, op.args[0], op.owned[0])), (Ty.L, e.tstate), (Ty.L, e.tid)],
             ty=Ty.L,
         ))
     elif n == 2:
@@ -230,6 +231,7 @@ def _build_tuple(e: Emitter, op: BuildTuple) -> MirValue | None:
             [
                 (Ty.L, steal_ref(e, op.args[0], op.owned[0])),
                 (Ty.L, steal_ref(e, op.args[1], op.owned[1])),
+                (Ty.L, e.tstate),
                 (Ty.L, e.tid),
             ],
             ty=Ty.L,
@@ -241,6 +243,7 @@ def _build_tuple(e: Emitter, op: BuildTuple) -> MirValue | None:
                 (Ty.L, steal_ref(e, op.args[0], op.owned[0])),
                 (Ty.L, steal_ref(e, op.args[1], op.owned[1])),
                 (Ty.L, steal_ref(e, op.args[2], op.owned[2])),
+                (Ty.L, e.tstate),
                 (Ty.L, e.tid),
             ],
             ty=Ty.L,
@@ -250,7 +253,7 @@ def _build_tuple(e: Emitter, op: BuildTuple) -> MirValue | None:
             b.store(steal_ref(e, arg, owned), b.add(e.scratch, 8 * i), ty=Ty.L)
         made = check.not_none(b.call(
             e.helper('ll_make_tuple_steal'),
-            [(Ty.L, e.scratch), (Ty.L, MirConst(n)), (Ty.L, e.tid)],
+            [(Ty.L, e.scratch), (Ty.L, MirConst(n)), (Ty.L, e.tstate), (Ty.L, e.tid)],
             ty=Ty.L,
         ))
 
@@ -264,13 +267,21 @@ def _build_tuple(e: Emitter, op: BuildTuple) -> MirValue | None:
 def _item(e: Emitter, op: Item) -> MirValue | None:
     b = e.b
     obj, idx = e.obj(op.args[0]), e.val(op.args[1])
+    state = check.not_none(op.state)
     if op.kind is tuple:
         item = check.not_none(emit_ll(
             e,
             _ll_tuple_item_inline,
             [(obj, LL_MTYPES['ptr']), (idx, LL_MTYPES['i64'])],
         ))
-        e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
+        if op.landing is not None:
+            ok, absent = e.cont(), e.cont(cold=True)
+            b.jnz_nonnull(item, ok, absent)
+            b.block(absent, cold=True)
+            e.land(op.landing, state)
+            b.block(ok)
+        else:
+            e.must(b.cmp('cnel', item, 0, ty=Ty.W), state)
         return b.sr_steal(item) if op.borrowed else b.sr_new(item)
 
     if op.kind is str:
@@ -285,7 +296,28 @@ def _item(e: Emitter, op: Item) -> MirValue | None:
         b.jnz_nonnull(fast_item, done, slow)
         b.block(slow, cold=True)
         item = check.not_none(b.call(e.helper('ll_str_item'), [(Ty.L, obj), (Ty.L, idx)], ty=Ty.L))
-        e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
+        if op.landing is not None:
+            slow_hit = e.cont(cold=True)
+            slow_null = e.cont(cold=True)
+            chk_oob = e.cont(cold=True)
+            oob_blk = e.cont(cold=True)
+            b.jnz_nonnull(item, slow_hit, slow_null)
+            b.block(slow_null, cold=True)
+            sz_s = b.load(b.add(obj, OBJ.unicode_length_offset), ty=Ty.L)
+            neg_s = e.cont(cold=True)
+            b.jnz(b.cmp('csltl', idx, 0, ty=Ty.W), neg_s, chk_oob)
+            b.block(neg_s, cold=True)
+            idx_s_adj = b.add(idx, sz_s)
+            b.jmp(chk_oob)
+            b.block(chk_oob, cold=True)
+            eff_s = b.tmp()
+            b.emit(MirPhi(eff_s, Ty.L, ((slow_null, idx), (neg_s, idx_s_adj))))
+            b.jnz(b.cmp('cugel', eff_s, sz_s, ty=Ty.W), oob_blk, e.leave(state))
+            b.block(oob_blk, cold=True)
+            e.land(op.landing, state)
+            b.block(slow_hit, cold=True)
+        else:
+            e.must(b.cmp('cnel', item, 0, ty=Ty.W), state)
         slow_sr = b.sr_steal(item)
         slow_blk = check.not_none(b.cur_block).label
         b.jmp(done)
@@ -295,11 +327,61 @@ def _item(e: Emitter, op: Item) -> MirValue | None:
         return out
 
     check.state(op.kind is list)
-    if not e.inline_fast:
+    if len(op.args) == 4:
+        buf = e.val(op.args[2])
+        n = e.val(op.args[3])
+        miss = e.leave(state)
+        hoist_fast, hoist_ok, slow, done = (
+            e.cont(), e.cont(), e.cont(cold=True), e.cont(),
+        )
+        b.jnz_nonnull(buf, hoist_fast, slow)
+        b.block(hoist_fast)
+        idx_op = op.args[1]
+        if isinstance(idx_op, ConstInt) and idx_op.value >= 0:
+            eff_idx = idx
+        else:
+            hoist_neg, hoist_chk = e.cont(cold=True), e.cont()
+            b.jnz(b.cmp('csltl', idx, 0, ty=Ty.W), hoist_neg, hoist_chk)
+            b.block(hoist_neg, cold=True)
+            idx_adj = b.add(idx, n)
+            b.jmp(hoist_chk)
+            b.block(hoist_chk)
+            eff_idx = b.tmp()
+            b.emit(MirPhi(eff_idx, Ty.L, ((hoist_fast, idx), (hoist_neg, idx_adj))))
+        b.jnz(b.cmp('cultl', eff_idx, n, ty=Ty.W), hoist_ok, miss)
+        b.block(hoist_ok)
+        elem = b.load(b.add(buf, b.shl(eff_idx, 3)), ty=Ty.L)
+        fast_sr = b.sr_new(elem)
+        fast_blk = check.not_none(b.cur_block).label
+        b.jmp(done)
+        b.block(slow, cold=True)
         item = check.not_none(b.call(
             e.helper('ll_list_item'), [(Ty.L, obj), (Ty.L, idx), (Ty.L, e.tid)], ty=Ty.L,
         ))
-        e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
+        e.must(b.cmp('cnel', item, 0, ty=Ty.W), state)
+        slow_sr = b.sr_steal(item)
+        slow_blk = check.not_none(b.cur_block).label
+        b.jmp(done)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((fast_blk, fast_sr), (slow_blk, slow_sr))))
+        return out
+
+    if not e.inline_fast:
+        if op.landing is not None:
+            item = check.not_none(b.call(
+                e.helper('ll_list_item_status'), [(Ty.L, obj), (Ty.L, idx), (Ty.L, e.tid)], ty=Ty.L,
+            ))
+            ok, absent = e.cont(), e.cont(cold=True)
+            b.jnz_nonnull(item, ok, absent)
+            b.block(absent, cold=True)
+            e.land(op.landing, state)
+            b.block(ok)
+            return b.sr_steal(item)
+        item = check.not_none(b.call(
+            e.helper('ll_list_item'), [(Ty.L, obj), (Ty.L, idx), (Ty.L, e.tid)], ty=Ty.L,
+        ))
+        e.must(b.cmp('cnel', item, 0, ty=Ty.W), state)
         return b.sr_steal(item)
 
     list_fast_sr = check.not_none(emit_ll(
@@ -315,10 +397,20 @@ def _item(e: Emitter, op: Item) -> MirValue | None:
     done, slow = e.cont(), e.cont(cold=True)
     b.jnz(b.cmp('cnel', list_fast_sr, OBJ.stackref_null, ty=Ty.W), done, slow)
     b.block(slow, cold=True)
-    item = check.not_none(b.call(
-        e.helper('ll_list_item'), [(Ty.L, obj), (Ty.L, idx), (Ty.L, e.tid)], ty=Ty.L,
-    ))
-    e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
+    if op.landing is not None:
+        item = check.not_none(b.call(
+            e.helper('ll_list_item_status'), [(Ty.L, obj), (Ty.L, idx), (Ty.L, e.tid)], ty=Ty.L,
+        ))
+        slow_hit, absent = e.cont(cold=True), e.cont(cold=True)
+        b.jnz_nonnull(item, slow_hit, absent)
+        b.block(absent, cold=True)
+        e.land(op.landing, state)
+        b.block(slow_hit, cold=True)
+    else:
+        item = check.not_none(b.call(
+            e.helper('ll_list_item'), [(Ty.L, obj), (Ty.L, idx), (Ty.L, e.tid)], ty=Ty.L,
+        ))
+        e.must(b.cmp('cnel', item, 0, ty=Ty.W), state)
     slow_sr = b.sr_steal(item)
     slow_blk = check.not_none(b.cur_block).label
     b.jmp(done)
@@ -432,7 +524,11 @@ def _build_list(e: Emitter, op: BuildList) -> MirValue | None:
     b = e.b
     n = len(op.args)
     if n == 0:
-        made = check.not_none(b.call(e.helper('PyList_New'), [(Ty.L, MirConst(0))], ty=Ty.L))
+        made = check.not_none(b.call(
+            e.helper('ll_new_empty_list'),
+            [(Ty.L, e.tstate), (Ty.L, e.tid)],
+            ty=Ty.L,
+        ))
     else:
         for i, (arg, owned) in enumerate(zip(op.args, op.owned, strict=True)):
             b.store(steal_ref(e, arg, owned), b.add(e.scratch, 8 * i), ty=Ty.L)
@@ -576,17 +672,63 @@ def _list_extend(e: Emitter, op: ListExtend) -> MirValue | None:
 @lowers(StoreListInt)
 def _store_list_int(e: Emitter, op: StoreListInt) -> MirValue | None:
     b = e.b
-    lst, idx, val = op.args
+    lst, idx, val = op.args[0], op.args[1], op.args[2]
     lst_o = e.obj(lst)
     idx_v = e.val(idx)
     val_sr = steal_ref(e, val, op.owned)
+    state = check.not_none(op.state)
+
+    if len(op.args) == 5:
+        buf = e.val(op.args[3])
+        n = e.val(op.args[4])
+        miss = e.leave(state)
+        hoist_fast, hoist_ok, slow, done = (
+            e.cont(), e.cont(), e.cont(cold=True), e.cont(),
+        )
+        b.jnz_nonnull(buf, hoist_fast, slow)
+        b.block(hoist_fast)
+        if isinstance(idx, ConstInt) and idx.value >= 0:
+            eff_idx = idx_v
+        else:
+            hoist_neg, hoist_chk = e.cont(cold=True), e.cont()
+            b.jnz(b.cmp('csltl', idx_v, 0, ty=Ty.W), hoist_neg, hoist_chk)
+            b.block(hoist_neg, cold=True)
+            idx_adj = b.add(idx_v, n)
+            b.jmp(hoist_chk)
+            b.block(hoist_chk)
+            eff_idx = b.tmp()
+            b.emit(MirPhi(eff_idx, Ty.L, ((hoist_fast, idx_v), (hoist_neg, idx_adj))))
+        b.jnz(b.cmp('cultl', eff_idx, n, ty=Ty.W), hoist_ok, miss)
+        b.block(hoist_ok)
+        slot = b.add(buf, b.shl(eff_idx, 3))
+        old_fast = b.load(slot, ty=Ty.L)
+        # Release store keeps concurrent lock-free QSBR readers (`list_get_item_ref` / `UnpackList`) TSan-clean.
+        b.store(b.sr_as_obj_steal(val_sr), slot, ty=Ty.L, op='stlrl')
+        fast_sr = b.sr_steal(old_fast)
+        fast_blk = check.not_none(b.cur_block).label
+        b.jmp(done)
+        b.block(slow, cold=True)
+        old = check.not_none(b.call(
+            e.helper('ll_store_subscr_list_int_keep'),
+            [(Ty.L, lst_o), (Ty.L, idx_v), (Ty.L, val_sr), (Ty.L, e.tid)],
+            ty=Ty.L,
+        ))
+        e.must(b.cmp('cnel', old, 0, ty=Ty.W), state)
+        slow_sr = b.sr_steal(old)
+        slow_blk = check.not_none(b.cur_block).label
+        b.jmp(done)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((fast_blk, fast_sr), (slow_blk, slow_sr))))
+        return out
+
     if not e.inline_fast:
         old = check.not_none(b.call(
             e.helper('ll_store_subscr_list_int_keep'),
             [(Ty.L, lst_o), (Ty.L, idx_v), (Ty.L, val_sr), (Ty.L, e.tid)],
             ty=Ty.L,
         ))
-        e.must(b.cmp('cnel', old, 0, ty=Ty.W), check.not_none(op.state))
+        e.must(b.cmp('cnel', old, 0, ty=Ty.W), state)
         return b.sr_steal(old)
 
     fast_old = check.not_none(emit_ll(
@@ -610,7 +752,7 @@ def _store_list_int(e: Emitter, op: StoreListInt) -> MirValue | None:
         [(Ty.L, lst_o), (Ty.L, idx_v), (Ty.L, val_sr), (Ty.L, e.tid)],
         ty=Ty.L,
     ))
-    e.must(b.cmp('cnel', old, 0, ty=Ty.W), check.not_none(op.state))
+    e.must(b.cmp('cnel', old, 0, ty=Ty.W), state)
     slow_sr = b.sr_steal(old)
     slow_blk = check.not_none(b.cur_block).label
     b.jmp(done)
@@ -635,19 +777,72 @@ def _unpack_list(e: Emitter, op: UnpackList) -> MirValue | None:
         return None
 
     miss = e.leave(state)
-    fast, slow, done = e.cont(), e.cont(cold=True), e.cont()
-    _emit_list_unlocked_guard(e, lst, b.add(lst, LL['ob_mutex_offset']), fast, slow)
+    if op.size == 0:
+        sz0 = b.load(b.add(lst, OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
+        done0 = e.cont()
+        b.jnz(b.cmp('ceql', sz0, 0, ty=Ty.W), done0, miss)
+        b.block(done0)
+        return None
+
+    # Free-threaded lock-free QSBR inline fast path (matching CPython 3.15t `_PyList_GetItemRefNoLock`):
+    # avoids `mutex_trylock`/`mutex_unlock` and out-of-line calls for aliased thread-owned or shared lists.
+    fast, sz_ok, items_ok, cap_ok, slow, done = (
+        e.cont(), e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont(),
+    )
+    rb_lbls = [slow] + [e.cont(cold=True) for _ in range(op.size - 1)]
+
+    owned = b.cmp('ceql', b.load(b.add(lst, OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed'), e.tid, ty=Ty.W)
+    shared = b.and_(
+        b.load(b.add(lst, OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub', atomic='relaxed'),
+        OBJ.gc_bits_shared,
+        ty=Ty.W,
+    )
+    b.jnz(b.or_(owned, shared, ty=Ty.W), fast, slow)
+
     b.block(fast)
     sz = b.load(b.add(lst, OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
-    sz_ok = e.cont()
     b.jnz(b.cmp('ceql', sz, op.size, ty=Ty.W), sz_ok, miss)
+
     b.block(sz_ok)
-    items = b.load(b.add(lst, OBJ.list_items_offset), ty=Ty.L)
+    items = b.load(b.add(lst, OBJ.list_items_offset), ty=Ty.L, op='ldarl')
+    b.jnz_nonnull(items, items_ok, slow)
+
+    b.block(items_ok)
+    cap = b.load(b.sub(items, 8), ty=Ty.L)
+    b.jnz(b.cmp('cugel', cap, op.size, ty=Ty.W), cap_ok, slow)
+
+    b.block(cap_ok)
     for o in range(op.size):
-        elem = b.load(b.add(items, (op.size - 1 - o) * 8), ty=Ty.L)
-        b.store(b.sr_new(elem), b.add(e.scratch, o * 8), ty=Ty.L)
+        elem = b.load(b.add(items, (op.size - 1 - o) * 8), ty=Ty.L, op='ldarl')
+        has_elem, chk_tid, do_imm, do_loc, store_el = (
+            e.cont(), e.cont(), e.cont(cold=True), e.cont(), e.cont(),
+        )
+        b.jnz_nonnull(elem, has_elem, rb_lbls[o])
+        b.block(has_elem)
+        loc_at = b.add(elem, OBJ.ob_ref_local_offset)
+        nxt = b.add(b.load_u32(loc_at, atomic='relaxed'), 1, ty=Ty.W)
+        b.jnz(b.cmp('ceqw', nxt, 0, ty=Ty.W), do_imm, chk_tid)
+        b.block(do_imm, cold=True)
+        imm_ref = b.or_(elem, OBJ.stackref_tag_refcnt)
+        b.jmp(store_el)
+        b.block(chk_tid)
+        etid = b.load(b.add(elem, OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed')
+        b.jnz(b.cmp('ceql', etid, e.tid, ty=Ty.W), do_loc, rb_lbls[o])
+        b.block(do_loc)
+        b.store(nxt, loc_at, ty=Ty.W, atomic='relaxed')
+        loc_ref = b.sr_steal(elem)
+        b.jmp(store_el)
+        b.block(store_el)
+        ref = b.tmp()
+        b.emit(MirPhi(ref, Ty.L, ((do_imm, imm_ref), (do_loc, loc_ref))))
+        b.store(ref, b.add(e.scratch, o * 8), ty=Ty.L)
 
     b.jmp(done)
+    for k in range(op.size - 1, 0, -1):
+        b.block(rb_lbls[k], cold=True)
+        b.sr_xclose(b.load(b.add(e.scratch, (k - 1) * 8), ty=Ty.L))
+        b.jmp(rb_lbls[k - 1])
+
     b.block(slow, cold=True)
     ok = check.not_none(b.call(
         e.helper('ll_unpack_list'),

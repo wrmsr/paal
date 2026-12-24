@@ -1425,3 +1425,151 @@ def test_s4_close_unique_if_nofin_extensions_and_aliasing_soundness() -> None:
             assert observed_locals == [1], f'{label}: frame local acc not visible on release: {observed_locals}'
             wr_refs.clear()
             keep_ref_targets.clear()
+
+
+def test_m6_gc_untracking_freelists_and_fast_dealloc() -> None:
+    """
+    M6 soundness, GC-tracking, freelist, and multi-threaded stress coverage:
+    - Acyclic tuples (1/2/3/4+, nested acyclic tuples, `tuple(list/gen/map/filter)`, slices, concat, splice) are
+      untracked by GC (`not gc.is_tracked(t)`), while tuples containing mutable/GC-tracked objects stay tracked
+      and participate in cyclic GC collection.
+    - Per-thread freelist fast paths for tuples, empty lists, empty dicts, empty-list recycle, direct `_Py_Dealloc`,
+      direct `func_version` init in `ll_make_function`, and `rt_close_shared_quiet` on GC-merged `ob_tid == 0`
+      objects preserve exact values, refcounts, and multi-threaded safety.
+    """
+
+    import threading  # noqa: PLC0415
+
+    from ...testing import wait_jit_idle  # noqa: PLC0415
+
+    class _CycleBox:
+        def __init__(self, tag: int) -> None:
+            self.tag = tag
+            self.ref: ta.Any = None
+
+    def build_acyclic_tuples(a: int, b: str, c: float, xs: list[int]) -> tuple[ta.Any, ...]:
+        t1 = (a,)
+        t2 = (a, b)
+        t3 = (a, b, c)
+        t4 = (a, b, c, True)
+        tn = ((a, b), (c, 'z'))
+        tl = tuple(xs)
+        tg = tuple(i + 1 for i in xs)
+        tg_big = tuple(i + 1 for i in range(20))
+        tm = tuple(map(str, xs))
+        tf = tuple(filter(None, xs))
+        ts = t4[1:3]
+        tc = t1 + t2
+        tp = (*t1, *t2, a)
+        return (t1, t2, t3, t4, tn, tl, tg, tg_big, tm, tf, ts, tc, tp)
+
+    def build_tracked_tuples(x: int) -> tuple[ta.Any, ...]:
+        lst = [x]
+        d = {'k': x}
+        t_list = (lst,)
+        t_dict = (d, x)
+        t_nested = ((lst,), x)
+        t_slice = (lst, x, 2)[0:2]
+        t_left = (x,)
+        t_concat = t_left + t_list
+        src_list: list[ta.Any] = [lst, x]
+        t_from_list = tuple(src_list)
+        return (t_list, t_dict, t_nested, t_slice, t_concat, t_from_list)
+
+    def make_tuple_cycle(tag: int) -> weakref.ref[_CycleBox]:
+        box = _CycleBox(tag)
+        tup = ((box,), tag)
+        box.ref = tup
+        return weakref.ref(box)
+
+    def churn_freelists_and_closures(n: int, shared_objs: tuple[ta.Any, ...]) -> int:
+        acc = 0
+        for i in range(n):
+            e_list: list[int] = []
+            e_dict: dict[str, int] = {}
+            t1 = (i,)
+            t2 = (i, i + 1)
+            t3 = (i, i + 1, i + 2)
+            t4 = (i, i + 1, i + 2, i + 3)
+
+            def adder(k: int, _i: int = i) -> int:
+                return _i + k
+
+            acc += len(e_list) + len(e_dict) + t1[0] + t2[1] + t3[2] + t4[3] + adder(1)
+            # Exercise decref on GC-merged (`ob_tid == 0`) / shared objects from `shared_objs`.
+            s0 = shared_objs[i & 3]
+            s1 = shared_objs[(i + 1) & 3]
+            acc += (1 if s0 is not None else 0) + (1 if s1 is not None else 0)
+            del e_list, e_dict, t1, t2, t3, t4, adder, s0, s1
+        return acc
+
+    # Create objects and run `gc.collect()` so CPython 3.15t merges their refcounts (`ob_tid == 0`).
+    shared_objs = (_CycleBox(1), [10, 20], {'a': 1}, (1.25, 'shared'))
+    gc.collect()
+
+    with hir_session():
+        drive(build_acyclic_tuples, [(1, 'x', 2.5, [0, 1, 2]), (2, 'y', 3.5, [1, 2, 3])])
+        drive(build_tracked_tuples, [(1,), (2,)])
+        drive(make_tuple_cycle, [(1,), (2,)])
+        drive(churn_freelists_and_closures, [(8, shared_objs), (10, shared_objs)])
+        assert wait_jit_idle()
+
+        acyclic = build_acyclic_tuples(7, 'hi', 1.5, [0, 2, 3])
+        assert not gc.is_tracked(acyclic), 'outer tuple of untracked acyclic tuples should be untracked'
+        for idx, t in enumerate(acyclic):
+            assert isinstance(t, tuple), idx
+            assert not gc.is_tracked(t), f'acyclic tuple #{idx} unexpectedly GC-tracked: {t!r}'
+
+        tracked = build_tracked_tuples(9)
+        assert gc.is_tracked(tracked)
+        for idx, t in enumerate(tracked):
+            assert isinstance(t, tuple), idx
+            assert gc.is_tracked(t), f'tracked tuple #{idx} lost GC tracking: {t!r}'
+
+        # Cycles through tuples must still be collected cleanly.
+        wrs = [make_tuple_cycle(i) for i in range(25)]
+        gc.collect()
+        assert all(w() is None for w in wrs), 'tuple cycle leaked past gc.collect()'
+
+        # Zero leaks under freelist + closure + shared-decref churn.
+        for _ in range(20):
+            churn_freelists_and_closures(8, shared_objs)
+        assert wait_jit_idle()
+
+        def run_churn() -> None:
+            for _ in range(80):
+                assert churn_freelists_and_closures(8, shared_objs) > 0
+
+        n_leaked, sample = _count_leaked((list, dict, tuple, _CycleBox), run_churn)
+        assert n_leaked == 0, f'M6 churn leaked {n_leaked} objects: {sample}'
+
+        # Multi-threaded stress: concurrent freelist churn, tuple untracking, shared-obj decref, and GC.
+        errors: list[BaseException] = []
+        barrier = threading.Barrier(4)
+
+        def worker(tid_idx: int) -> None:
+            try:
+                barrier.wait()
+                for j in range(120):
+                    r = churn_freelists_and_closures(10, shared_objs)
+                    assert r > 0
+                    ac = build_acyclic_tuples(j + tid_idx, 'mt', float(j), [0, 1, j & 7])
+                    if j > 0:
+                        assert not gc.is_tracked(ac)
+                    wr = make_tuple_cycle(j)
+                    if (j & 31) == 0:
+                        gc.collect()
+                    del ac, wr
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(4)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        assert not errors, errors
+
+    check(build_acyclic_tuples, [(1, 'a', 1.5, [0, 1, 2])], [(5, 'b', 2.5, [1, 0, 3])])
+    check(build_tracked_tuples, [(1,)], [(42,)])
+    check(churn_freelists_and_closures, [(6, shared_objs)], [(12, shared_objs)])

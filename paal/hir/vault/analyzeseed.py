@@ -396,7 +396,10 @@ def analyze_graph(
             raise UncacheableError('watch_dicts_mismatch', 'watch_dicts do not match compile dicts')
         watch_dicts_refs = (ctx.register_obj(own_globals), ctx.register_obj(own_builtins))
 
-    ctx.register_obj(code, extra_offsets=(_OBJ.code_monitoring_offset,))
+    ctx.register_obj(code, extra_offsets=(
+        _OBJ.code_monitoring_offset,
+        _OBJ.code_instrumentation_version_offset,
+    ))
     for nm in code.co_names:
         ctx.register_obj(nm)
 

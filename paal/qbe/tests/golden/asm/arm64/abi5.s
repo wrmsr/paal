@@ -141,10 +141,8 @@ test:
 	str	x1, [x18]
 	add	x18, x29, #44
 	str	x0, [x18]
-	ldr	w1, [x29, 44]
-	ldr	w2, [x29, 48]
-	ldr	w3, [x29, 52]
-	ldr	w4, [x29, 56]
+	ldp	w1, w2, [x29, #44]
+	ldp	w3, w4, [x29, #52]
 	adrp	x0, fmt8
 	add	x0, x0, #:lo12:fmt8
 	bl	printf

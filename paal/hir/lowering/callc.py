@@ -32,6 +32,7 @@ from .builtinlower import default_frameless_builtin_matcher
 from .callframeless import call_lending
 from .callframeless import call_result
 from .callframeless import call_window
+from .callframeless import emit_stop_iter_landing
 from .callframeless import ensure_partial_setup
 from .callframeless import load_ob_type
 from .rules import Emitter
@@ -62,6 +63,12 @@ _GUARD_TYPE_ADDRS: frozendict[type, int] = frozendict({
 
 _BAIL_PURE_C_HELPERS: frozenset[str] = frozenset({
     'll_bytes_decode_utf8_2',
+})
+
+_TSTATE_NONPURE_C_LL_HELPERS: frozenset[str] = frozenset({
+    'll_str_join_ts',
+    'll_bytes_join_ts',
+    'll_gen_send',
 })
 
 
@@ -279,10 +286,22 @@ def _call_c(e: Emitter, op: CallC) -> MirValue | None:
     if target is not None:
         cself = e.obj(op.args[1]) if target.self_addr is None else MirConst(target.self_addr)
         res: MirValue
+        if op.ll_helper == 'll_gen_send' and op.landing is not None:
+            rc_s = check.not_none(b.call(
+                e.helper('ll_gen_send_val'),
+                [(Ty.L, e.tstate), (Ty.L, cself), (Ty.L, args[0]), (Ty.L, e.scratch)],
+                ty=Ty.W,
+            ))
+            ref_s = emit_stop_iter_landing(e, op, state, e.scratch, rc_s, e.raised(op.instr, state))
+            return call_result(e, op, state, n_in, ref_s, lent=True)
+
         if op.ll_helper is not None:
+            hargs: list[tuple[Ty, MirValue]] = [(Ty.L, cself), *[(Ty.L, a) for a in args]]
+            if op.ll_helper in _TSTATE_NONPURE_C_LL_HELPERS:
+                hargs.insert(0, (Ty.L, e.tstate))
             res = check.not_none(b.call(
                 e.helper(op.ll_helper),
-                [(Ty.L, cself), *[(Ty.L, a) for a in args]],
+                hargs,
                 ty=Ty.L,
             ))
             ok = e.cont()

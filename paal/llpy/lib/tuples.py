@@ -12,6 +12,8 @@ from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..types import NULL
 from ..types import atomic_load_u8_relaxed
+from ..types import atomic_store_u8_relaxed
+from ..types import bool_
 from ..types import cpy
 from ..types import f64
 from ..types import i32
@@ -53,12 +55,32 @@ UNICODE_COMPACT_ASCII_MASK: int = OBJ.unicode_compact_ascii_mask
 UNICODE_COMPACT_ASCII_VALUE: int = OBJ.unicode_compact_ascii_value
 EMPTY_TUPLE_ADDR: int = id(())
 TPFLAGS_HAVE_GC: int = LL['tpflags_have_gc']
+OB_GC_BITS_OFF: int = OBJ.ob_gc_bits_offset
+GC_BITS_TRACKED: int = LL['gc_bits_tracked']
 BYTES_SVAL_OFF: int = LL['bytes_sval_offset']
 PY_SSIZE_T_MAX: int = (1 << 63) - 1
 
 
 ##
 # Tuple helpers & stubs
+
+
+# cpy: Include/internal/pycore_gc.h:_PyObject_GC_MAY_BE_TRACKED
+@mir_inline
+def _obj_may_be_tracked(item: ptr) -> bool_:
+    tp: ptr = PyObj(item).ob_type
+    if (PyType(tp).tp_flags & TPFLAGS_HAVE_GC) == 0:
+        return False
+    if tp == TUPLE_TYPE_ADDR:
+        return (atomic_load_u8_relaxed(item, OB_GC_BITS_OFF) & u8(GC_BITS_TRACKED)) != u8(0)
+    return True
+
+
+# cpy: Include/internal/pycore_gc.h:_PyObject_GC_UNTRACK, Python/gc_free_threading.c:PyObject_GC_UnTrack
+@mir_inline
+def _gc_untrack_fresh(op: ptr) -> None:
+    bits: u8 = atomic_load_u8_relaxed(op, OB_GC_BITS_OFF)
+    atomic_store_u8_relaxed(op, OB_GC_BITS_OFF, bits & u8(~GC_BITS_TRACKED))
 
 
 # cpy: Objects/tupleobject.c:tuple_item, Objects/tupleobject.c:tuple_subscript
@@ -110,17 +132,18 @@ def ll_tuple_slice(t: ptr, start: i64, stop: i64, none_mask: i32, tid: u64) -> p
 
     src: ptr = t + TUPLE_ITEMS_OFF + lo * 8
     dst: ptr = out + TUPLE_ITEMS_OFF
-    gc_flags: u64 = u64(0)
+    track: bool_ = False
     i: i64 = 0
     while i < cnt:
         item: ptr = load_ptr(src, i * 8)
         incref(item, tid)
-        gc_flags |= PyType(PyObj(item).ob_type).tp_flags
+        if _obj_may_be_tracked(item):
+            track = True
         store_ptr(dst, i * 8, item)
         i += 1
 
-    if (gc_flags & u64(TPFLAGS_HAVE_GC)) == u64(0):
-        cpy.PyObject_GC_UnTrack(out)
+    if not track:
+        _gc_untrack_fresh(out)
     return out
 
 
@@ -148,12 +171,13 @@ def ll_tuple_concat(a: ptr, b: ptr, tid: u64) -> ptr:
     dst: ptr = out + TUPLE_ITEMS_OFF
     src_a: ptr = a + TUPLE_ITEMS_OFF
     src_b: ptr = b + TUPLE_ITEMS_OFF
-    gc_flags: u64 = u64(0)
+    track: bool_ = False
     i: i64 = 0
     while i < na:
         item_a: ptr = load_ptr(src_a, i * 8)
         incref(item_a, tid)
-        gc_flags |= PyType(PyObj(item_a).ob_type).tp_flags
+        if _obj_may_be_tracked(item_a):
+            track = True
         store_ptr(dst, i * 8, item_a)
         i += 1
 
@@ -161,12 +185,13 @@ def ll_tuple_concat(a: ptr, b: ptr, tid: u64) -> ptr:
     while j < nb:
         item_b: ptr = load_ptr(src_b, j * 8)
         incref(item_b, tid)
-        gc_flags |= PyType(PyObj(item_b).ob_type).tp_flags
+        if _obj_may_be_tracked(item_b):
+            track = True
         store_ptr(dst, (na + j) * 8, item_b)
         j += 1
 
-    if (gc_flags & u64(TPFLAGS_HAVE_GC)) == u64(0):
-        cpy.PyObject_GC_UnTrack(out)
+    if not track:
+        _gc_untrack_fresh(out)
     return out
 
 
@@ -258,7 +283,7 @@ def ll_tuple_splice(desc: ptr, nparts: i64, tid: u64) -> ptr:
 
     dst: ptr = out + TUPLE_ITEMS_OFF
     pos: i64 = 0
-    gc_flags: u64 = u64(0)
+    track: bool_ = False
     p = 0
     while p < nparts:
         base2: ptr = desc + p * 32
@@ -266,7 +291,8 @@ def ll_tuple_splice(desc: ptr, nparts: i64, tid: u64) -> ptr:
         obj2: ptr = load_ptr(base2, 8)
         if kind2 == -1:
             incref(obj2, tid)
-            gc_flags |= PyType(PyObj(obj2).ob_type).tp_flags
+            if _obj_may_be_tracked(obj2):
+                track = True
             store_ptr(dst, pos * 8, obj2)
             pos += 1
         elif kind2 == -3:
@@ -276,7 +302,8 @@ def ll_tuple_splice(desc: ptr, nparts: i64, tid: u64) -> ptr:
             while il < cnt_l:
                 el_l: ptr = load_ptr(src_l, il * 8)
                 incref(el_l, tid)
-                gc_flags |= PyType(PyObj(el_l).ob_type).tp_flags
+                if _obj_may_be_tracked(el_l):
+                    track = True
                 store_ptr(dst, (pos + il) * 8, el_l)
                 il += 1
             pos += cnt_l
@@ -288,7 +315,8 @@ def ll_tuple_splice(desc: ptr, nparts: i64, tid: u64) -> ptr:
             while i2 < cnt2:
                 el: ptr = load_ptr(src2, i2 * 8)
                 incref(el, tid)
-                gc_flags |= PyType(PyObj(el).ob_type).tp_flags
+                if _obj_may_be_tracked(el):
+                    track = True
                 store_ptr(dst, (pos + i2) * 8, el)
                 i2 += 1
             pos += cnt2
@@ -296,8 +324,8 @@ def ll_tuple_splice(desc: ptr, nparts: i64, tid: u64) -> ptr:
 
     if locked_lst != NULL:
         cpy.PyCriticalSection_End(cs)
-    if (gc_flags & u64(TPFLAGS_HAVE_GC)) == u64(0):
-        cpy.PyObject_GC_UnTrack(out)
+    if not track:
+        _gc_untrack_fresh(out)
     return out
 
 

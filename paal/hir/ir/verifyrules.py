@@ -33,6 +33,7 @@ from .ops import IntAbs
 from .ops import IntBinary
 from .ops import IntToFloat
 from .ops import IntToStr
+from .ops import Item
 from .ops import LoadMember
 from .ops import MakeContainer
 from .ops import MaterializeLocal
@@ -44,6 +45,7 @@ from .ops import SetDiscard
 from .ops import StoreArrayDouble
 from .ops import StoreArrayInt
 from .ops import StoreDictItem
+from .ops import StoreListInt
 from .ops import StoreMember
 from .ops import StrConcat
 from .ops import StructCheckOffset
@@ -407,6 +409,44 @@ def _v_array_cache_load(op: ArrayCacheLoad) -> None:
 def _v_array_cache_suspend(op: ArrayCacheSuspend) -> None:
     if op.lo < 0 or op.count <= 0 or op.args or op.rep is not None:
         raise VerifyError(f'{_what(op)} has invalid ArrayCacheSuspend (lo={op.lo}, count={op.count})')
+
+
+@_rb.on()
+def _v_item(op: Item) -> None:
+    if len(op.args) == 2:
+        if op.args[0].rep is not Rep.REF or op.args[1].rep is not Rep.INT:
+            raise VerifyError(f'{_what(op)} takes (REF, INT), has {[a.rep for a in op.args]}')
+        return
+    if (
+            op.kind is not list or
+            len(op.args) != 4 or
+            op.args[0].rep is not Rep.REF or
+            op.args[1].rep is not Rep.INT or
+            op.args[2].rep is not Rep.INT or
+            op.args[3].rep is not Rep.INT or
+            not isinstance(op.args[2], ArrayBuf) or
+            op.args[2].typecode != 'list'
+    ):
+        raise VerifyError(f'{_what(op)} has invalid hoisted list args {[a.rep for a in op.args]}')
+
+
+@_rb.on()
+def _v_store_list_int(op: StoreListInt) -> None:
+    if len(op.args) == 3:
+        if op.args[0].rep is not Rep.REF or op.args[1].rep is not Rep.INT or op.args[2].rep is not Rep.REF:
+            raise VerifyError(f'{_what(op)} takes (REF, INT, REF), has {[a.rep for a in op.args]}')
+        return
+    if (
+            len(op.args) != 5 or
+            op.args[0].rep is not Rep.REF or
+            op.args[1].rep is not Rep.INT or
+            op.args[2].rep is not Rep.REF or
+            op.args[3].rep is not Rep.INT or
+            op.args[4].rep is not Rep.INT or
+            not isinstance(op.args[3], ArrayBuf) or
+            op.args[3].typecode != 'list'
+    ):
+        raise VerifyError(f'{_what(op)} has invalid hoisted list args {[a.rep for a in op.args]}')
 
 
 @_rb.on()

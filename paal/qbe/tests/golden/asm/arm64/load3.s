@@ -31,8 +31,7 @@ main:
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
 	mov	w0, #1
-	str	w0, [x29, 24]
-	str	wzr, [x29, 28]
+	stp	w0, wzr, [x29, #24]
 	bl	rand
 	movz	w1, #0
 	mov	w0, #1

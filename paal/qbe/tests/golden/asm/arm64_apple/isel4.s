@@ -4,9 +4,7 @@
 _f0:
 	hint	#34
 	add	x1, x1, #2
-	lsl	x1, x1, #2
-	add	x0, x0, x1
-	ldrsw	x0, [x0]
+	ldrsw	x0, [x0, x1, lsl #2]
 	ret
 /* end function f0 */
 
@@ -16,9 +14,7 @@ _f0:
 _f1:
 	hint	#34
 	add	x1, x1, #2
-	lsl	x1, x1, #2
-	add	x0, x0, x1
-	ldrsw	x0, [x0]
+	ldrsw	x0, [x0, x1, lsl #2]
 	ret
 /* end function f1 */
 
@@ -29,8 +25,7 @@ _f2:
 	hint	#34
 	lsl	x1, x1, #2
 	add	x1, x1, #8
-	add	x0, x0, x1
-	ldrsw	x0, [x0]
+	ldrsw	x0, [x0, x1]
 	ret
 /* end function f2 */
 
@@ -41,8 +36,7 @@ _f3:
 	hint	#34
 	lsl	x1, x1, #2
 	add	x1, x1, #8
-	add	x0, x0, x1
-	ldrsw	x0, [x0]
+	ldrsw	x0, [x0, x1]
 	ret
 /* end function f3 */
 
@@ -54,8 +48,7 @@ _f4:
 	add	x1, x1, #1
 	lsl	x1, x1, #2
 	add	x1, x1, #4
-	add	x0, x0, x1
-	ldrsw	x0, [x0]
+	ldrsw	x0, [x0, x1]
 	ret
 /* end function f4 */
 

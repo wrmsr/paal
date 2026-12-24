@@ -20,6 +20,7 @@
 
 #include "internal/pycore_call.h"        // _Py_CheckFunctionResult
 #include "internal/pycore_ceval.h"       // _PyEval_FrameClearAndPop, _PyEval_EvalFrameDefault
+#include "internal/pycore_gc.h"          // _PyObject_GC_MAY_BE_TRACKED, _PyObject_GC_UNTRACK
 #include "internal/pycore_list.h"        // _PyList_ITEMS, _PyList_AppendTakeRef, _PyList_GetItemRef
 #include "internal/pycore_tuple.h"       // _PyTuple_ITEMS
 #include "internal/pycore_typeobject.h"  // _PyType_LookupRef
@@ -2628,6 +2629,26 @@ RT_METHOD(
 // `list` or `tuple`, and `fn` (optionally wrapped in `functools.partial` / bound method / callable instance) targets
 // a compiled direct-entry function, loops directly over `seq` invoking `exec_direct_frame` per element without
 // allocating `map`, `list_iterator`/`tuple_iterator`, or traversing `map_next -> partial_vectorcall -> eval_frame`.
+static inline void
+maybe_untrack_fresh_tuple(PyObject *op)
+{
+    if (op == nullptr || !PyTuple_CheckExact(op) || !_PyObject_GC_IS_TRACKED(op)) {
+        return;
+    }
+    Py_ssize_t n = PyTuple_GET_SIZE(op);
+    if (n == 0) {
+        return;
+    }
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyObject *el = PyTuple_GET_ITEM(op, i);
+        if (el == nullptr || _PyObject_GC_MAY_BE_TRACKED(el)) {
+            return;
+        }
+    }
+    _PyObject_GC_UNTRACK(op);
+}
+
+
 PyObject *
 call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *args_buf)
 {
@@ -2891,6 +2912,9 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
                         }
                     }
                 }
+                if (is_tuple_ctor) {
+                    maybe_untrack_fresh_tuple(result);
+                }
                 return result;
             }
         }
@@ -2905,7 +2929,11 @@ call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *a
     if (!m) {
         return nullptr;
     }
-    return PyObject_CallOneArg(ctor.get(), m.get());
+    PyObject *fallback_res = PyObject_CallOneArg(ctor.get(), m.get());
+    if (is_tuple_ctor) {
+        maybe_untrack_fresh_tuple(fallback_res);
+    }
+    return fallback_res;
 }
 RT_HELPER("rt_call_map_ctor", call_map_ctor);
 
@@ -2941,7 +2969,6 @@ gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **ou
     JitEntry entry = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&code_state->fast_gen_entry));
     uint64_t live_gen = _Py_atomic_load_uint64_relaxed(&live_generation);
     if (
-        entry == nullptr ||
         live_gen == 0 ||
         _Py_atomic_load_uint64_relaxed(&code_state->generation) != live_gen ||
         (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) != 0 ||
@@ -2952,6 +2979,44 @@ gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **ou
         _Py_MakeRecCheck(tstate) || tstate->py_recursion_remaining <= 0
     ) {
         return GEN_NOT_TAKEN;
+    }
+
+    if (entry == nullptr) {
+        // Tier-1 (`hir_first`), `sync_mode`, or `cold_probe_state == 1`: run through `enter_ready` so hookless
+        // sessions still execute compiled generators/coroutines, record profiles, and tier up to Tier-2.
+        RtState *state = static_cast<RtState *>(_Py_atomic_load_ptr_acquire(&hot_state));
+        if (
+            state == nullptr ||
+            _Py_atomic_load_ptr_relaxed(&state->interp) != tstate->interp ||
+            cs_status(code_state) != CODE_READY
+        ) {
+            return GEN_NOT_TAKEN;
+        }
+        JitEntry ready_entry = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
+        if (ready_entry == nullptr) {
+            return GEN_NOT_TAKEN;
+        }
+        int8_t orig_state = frame_state;
+        if (!_Py_atomic_compare_exchange_int8(&gen->gi_frame_state, &frame_state, FRAME_EXECUTING)) {
+            return GEN_NOT_TAKEN;
+        }
+        if (!frame_on_thread_bytecode(tstate, frame)) {
+            FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, orig_state);
+            return GEN_NOT_TAKEN;
+        }
+        _PyFrame_StackPush(frame, PyStackRef_FromPyObjectNew(arg != nullptr ? arg : Py_None));
+        gen->gi_exc_state.previous_item = tstate->exc_info;
+        tstate->exc_info = &gen->gi_exc_state;
+        // Count toward Tier-2 tier-up once per generator/coroutine lifecycle (on FRAME_CREATED), not on every
+        // intermediate yield resume, so multi-yield generators profile all yield sites before tiering up.
+        PyObject *result = enter_ready(
+            tstate, frame, state, code, code_state, ready_entry, orig_state == FRAME_CREATED);
+        *out = result;
+        if (result == nullptr) {
+            return -1;
+        }
+        return reinterpret_cast<_PyThreadStateImpl *>(tstate)->generator_return_kind == _PyThreadStateImpl::GENERATOR_YIELD
+            ? 0 : 1;
     }
 
     // Claim FRAME_EXECUTING atomically before touching the generator's frame (including TLBC switch) or exception

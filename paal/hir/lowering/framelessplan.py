@@ -28,6 +28,7 @@ from ..ir.graphs import Jump
 from ..ir.graphs import Leave
 from ..ir.graphs import Raise
 from ..ir.graphs import Return
+from ..ir.graphs import Send
 from ..ir.graphs import dominates
 from ..ir.graphs import dominators
 from ..ir.ops import UNBOXED_RET_INT
@@ -552,9 +553,43 @@ def can_frameless(graph: Graph, code: types.CodeType) -> bool:
 
 
 def frameless_waiting_states(graph: Graph, code: types.CodeType) -> tuple[int, ...]:
-    """Callee `state_addr`s solely blocking `can_frameless(graph, code)`, or `()` if eligible or otherwise blocked."""
+    """Callee `state_addr`s solely blocking `can_frameless(graph, code)` or coroutine sync-await elision."""
 
-    return _check_frameless(graph, code)[1]
+    waits = _check_frameless(graph, code)[1]
+    if waits:
+        return waits
+
+    if graph.observed or (code.co_flags & _CO_GEN_FLAGS) != _CO_COROUTINE:
+        return ()
+
+    reachable = graph.reachable()
+    if not any(isinstance(blk.term, Send) for blk in reachable):
+        return ()
+
+    self_state_addr = _rt.code_state_addr(code)
+    coro_waits: list[int] = []
+    seen: set[int] = set()
+    for blk in reachable:
+        for op in blk.ops:
+            if (
+                isinstance(op, CallKnown) and
+                op.is_generator and
+                op.exact and
+                op.self_known and
+                not op.await_coro and
+                op.state_addr and
+                op.state_addr != self_state_addr and
+                op.state_addr not in seen and
+                op.args and
+                isinstance(op.args[0], Const) and
+                type(op.args[0].obj) is types.FunctionType and
+                (op.args[0].obj.__code__.co_flags & _CO_GEN_FLAGS) == _CO_COROUTINE and
+                _rt.state_frameless_status(op.state_addr) != -1
+            ):
+                seen.add(op.state_addr)
+                coro_waits.append(op.state_addr)
+
+    return tuple(coro_waits)
 
 
 ##

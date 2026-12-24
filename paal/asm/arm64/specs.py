@@ -26,6 +26,7 @@ from .fields import ImmField
 from .fields import LogicalImmField
 from .fields import MemBaseField
 from .fields import MemPairField
+from .fields import MemRegField
 from .fields import MemSImm9Field
 from .fields import MemUImm12Field
 from .fields import MovImmField
@@ -442,6 +443,26 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('stur', 0x3c800000, _vq(0), MemSImm9Field(Arm64MemOffset)))
     put(_spec('ldur', 0x3cc00000, _vq(0), MemSImm9Field(Arm64MemOffset)))
 
+    # loads and stores - register offset `[Xn, Xm{, lsl #log2(size)}]` (option=0b011)
+
+    put(_spec('strb', 0x38206800, _w(0), MemRegField(1)))
+    put(_spec('ldrb', 0x38606800, _w(0), MemRegField(1)))
+    put(_spec('ldrsb', 0x38a06800, _x(0), MemRegField(1)))
+    put(_spec('ldrsb', 0x38e06800, _w(0), MemRegField(1)))
+    put(_spec('strh', 0x78206800, _w(0), MemRegField(2)))
+    put(_spec('ldrh', 0x78606800, _w(0), MemRegField(2)))
+    put(_spec('ldrsh', 0x78a06800, _x(0), MemRegField(2)))
+    put(_spec('ldrsh', 0x78e06800, _w(0), MemRegField(2)))
+    put(_spec('str', 0xb8206800, _w(0), MemRegField(4)))
+    put(_spec('ldr', 0xb8606800, _w(0), MemRegField(4)))
+    put(_spec('ldrsw', 0xb8a06800, _x(0), MemRegField(4)))
+    put(_spec('str', 0xf8206800, _x(0), MemRegField(8)))
+    put(_spec('ldr', 0xf8606800, _x(0), MemRegField(8)))
+    put(_spec('str', 0xbc206800, _vs(0), MemRegField(4)))
+    put(_spec('ldr', 0xbc606800, _vs(0), MemRegField(4)))
+    put(_spec('str', 0xfc206800, _vd(0), MemRegField(8)))
+    put(_spec('ldr', 0xfc606800, _vd(0), MemRegField(8)))
+
     # loads and stores - single register pre/post-index
 
     put(_spec('str', 0xf8000c00, _x(0), MemSImm9Field(Arm64MemPreIndex)))
@@ -455,6 +476,11 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
 
     # load/store pair
 
+    put(_spec('stp', 0x29000000, _w(0), _w(10), MemPairField(4, Arm64MemOffset)))
+    put(_spec('ldp', 0x29400000, _w(0), _w(10), MemPairField(4, Arm64MemOffset)))
+    put(_spec('ldpsw', 0x69400000, _x(0), _x(10), MemPairField(4, Arm64MemOffset)))
+    put(_spec('stp', 0x2d000000, _vs(0), _vs(10), MemPairField(4, Arm64MemOffset)))
+    put(_spec('ldp', 0x2d400000, _vs(0), _vs(10), MemPairField(4, Arm64MemOffset)))
     put(_spec('stp', 0xa9000000, _x(0), _x(10), MemPairField(8, Arm64MemOffset)))
     put(_spec('ldp', 0xa9400000, _x(0), _x(10), MemPairField(8, Arm64MemOffset)))
     put(_spec('stp', 0xa9800000, _x(0), _x(10), MemPairField(8, Arm64MemPreIndex)))

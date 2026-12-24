@@ -18,6 +18,7 @@ import typing as ta
 
 from ....bytecode.decoding import DecodedCode
 from ....bytecode.decoding import DecodedInstr
+from ....sites.handlers import HandlerLandingInfo
 from ....utils import check
 from ....utils import dataclasses as dc
 from ...ir.graphs import Block
@@ -321,9 +322,17 @@ class Lifter:
         for label in send_resumes:
             ctx.preds[label] = ctx.preds.get(label, 0) + 1
         ctx.find_landings(order)
-        landing_labels = {lbl for lbl, _, _ in ctx.landings.values()}
+        landing_labels = {lbl for lbl, _, info in ctx.landings.values() if info.stop_exc_local < 0}
+        stopval_landings = [
+            (h_target, lbl, lbl.split(':', 1)[1], info)
+            for h_target, (lbl, _, info) in sorted(ctx.landings.items())
+            if info.stop_exc_local >= 0
+        ]
         for label in landing_labels:
             ctx.preds[label] = ctx.preds.get(label, 0) + 1
+        for _, _, orig_body_lbl, _ in stopval_landings:
+            for succ in ctx.by_label[orig_body_lbl].successors:
+                ctx.preds[succ] = ctx.preds.get(succ, 0) + 1
 
         entry_label = ctx.decoded.entry_label
         looped_entry = bool(ctx.preds.get(entry_label))
@@ -404,6 +413,19 @@ class Lifter:
                 ),
             )
 
+        stopval_by_body: dict[str, list[tuple[Block, HandlerLandingInfo]]] = {}
+        for _, key_lbl, orig_body_lbl, sinfo in stopval_landings:
+            s_entry = ctx.landing_entries[key_lbl] = ctx.graph.new_block('landing_stopval')
+            s_entry.preds = [check.not_none(ctx.dispatch_at)]
+            s_entry.loop = ctx.blocks[orig_body_lbl].loop
+            check.not_none(ctx.dispatch).landings.append(
+                ResumePoint(
+                    ctx.by_label[orig_body_lbl].offset,
+                    s_entry,
+                ),
+            )
+            stopval_by_body.setdefault(orig_body_lbl, []).append((s_entry, sinfo))
+
         for label in sorted(send_resumes):
             check.not_none(ctx.dispatch).resumes.append(
                 ResumePoint(
@@ -439,6 +461,9 @@ class Lifter:
             if check_abort is not None:
                 check_abort()
             ctrl.block(block, self.lift_instr)
+            if (sv_list := stopval_by_body.get(block.label)) is not None:
+                for s_entry, sinfo in sv_list:
+                    ctrl.lift_stop_value_landing(s_entry, block, sinfo, self.lift_instr)
 
         for phi, want_cls in ctx.typed_loop_phis.items():
             if not phi.incoming or not all(_phi_preserves_type(inc, phi, want_cls) for inc in phi.incoming):

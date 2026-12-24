@@ -28,7 +28,6 @@ from ...ir.ops import ByteArrayExtendZero
 from ...ir.ops import CallC
 from ...ir.ops import Close
 from ...ir.ops import DeleteField
-from ...ir.ops import DictItem
 from ...ir.ops import Generic
 from ...ir.ops import GetIter
 from ...ir.ops import GuardType
@@ -52,6 +51,7 @@ from ...ir.ops import StructPackInto
 from ...ir.ops import StructUnpackByteArray
 from ...ir.ops import SwapLocal
 from ...ir.ops import VirtualRecord
+from ...ir.ops import op_landing
 from ...ir.optraits import is_array_item_op
 from ...ir.states import FrameState
 from ...ir.values import Value
@@ -928,8 +928,8 @@ def _acache_commit_loop(
                         _register_edge_blk(b, succ, edge)
 
         for bop in b.ops:
-            if isinstance(bop, (LoadField, DeleteField, DictItem)) and bop.landing is not None:
-                le = bop.landing.entry
+            if (land := op_landing(bop)) is not None:
+                le = land.entry
                 if le not in body and le in index and (b, le) not in seen_exit_edges:
                     seen_exit_edges.add((b, le))
                     ins_p = 0

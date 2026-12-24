@@ -15,6 +15,7 @@ from .operands import Arm64Condition
 from .operands import Arm64MemOffset
 from .operands import Arm64MemPostIndex
 from .operands import Arm64MemPreIndex
+from .operands import Arm64MemReg
 from .operands import Arm64Operand
 from .operands import Arm64RegShift
 from .operands import Arm64ShiftedImmediate
@@ -90,6 +91,11 @@ def format_arm64_operand(v: Arm64Operand, *, dialect: AsmDialect = AsmDialect.EL
 
     if isinstance(v, Arm64MemPostIndex):
         return f'[{v.base.name}], #{v.offset}'
+
+    if isinstance(v, Arm64MemReg):
+        if v.shift:
+            return f'[{v.base.name}, {v.index.name}, lsl #{v.shift}]'
+        return f'[{v.base.name}, {v.index.name}]'
 
     if isinstance(v, Arm64Condition):
         return v.name.lower()

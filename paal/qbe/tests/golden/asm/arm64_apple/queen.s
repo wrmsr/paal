@@ -3,10 +3,8 @@
 .globl _chk
 _chk:
 	hint	#34
-	sxtw	x2, w0
-	lsl	x4, x2, #3
-	sxtw	x2, w1
-	lsl	x5, x2, #2
+	sxtw	x4, w0
+	sxtw	x5, w1
 	movz	w3, #0
 	movz	w2, #0
 L1:
@@ -18,18 +16,12 @@ L1:
 	adrp	x6, _glo3@page
 	add	x6, x6, _glo3@pageoff
 	ldr	x7, [x6]
-	add	x6, x7, x4
-	ldr	x8, [x6]
+	ldr	x8, [x7, x4, lsl #3]
 	sxtw	x6, w3
-	lsl	x10, x6, #2
-	add	x8, x8, x10
-	ldr	w8, [x8]
+	ldr	w8, [x8, x6, lsl #2]
 	add	w2, w8, w2
-	lsl	x6, x6, #3
-	add	x6, x7, x6
-	ldr	x6, [x6]
-	add	x6, x6, x5
-	ldr	w6, [x6]
+	ldr	x6, [x7, x6, lsl #3]
+	ldr	w6, [x6, x5, lsl #2]
 	add	w2, w2, w6
 	add	w8, w0, w3
 	cmp	w8, w9
@@ -43,10 +35,8 @@ L1:
 	lsl	x11, x6, #2
 	tst	w10, w12
 	beq	L4
-	add	x6, x7, x8
-	ldr	x6, [x6]
-	add	x6, x6, x11
-	ldr	w6, [x6]
+	ldr	x6, [x7, x8]
+	ldr	w6, [x6, x11]
 	add	w2, w2, w6
 L4:
 	sub	w6, w1, w3
@@ -56,10 +46,8 @@ L4:
 	lsl	x6, x6, #2
 	tst	w10, w9
 	beq	L6
-	add	x8, x7, x8
-	ldr	x8, [x8]
-	add	x8, x8, x6
-	ldr	w8, [x8]
+	ldr	x8, [x7, x8]
+	ldr	w8, [x8, x6]
 	add	w2, w8, w2
 L6:
 	sub	w8, w0, w3
@@ -69,18 +57,14 @@ L6:
 	lsl	x8, x8, #3
 	tst	w12, w10
 	beq	L8
-	add	x12, x7, x8
-	ldr	x12, [x12]
-	add	x11, x11, x12
-	ldr	w11, [x11]
+	ldr	x12, [x7, x8]
+	ldr	w11, [x11, x12]
 	add	w2, w11, w2
 L8:
 	tst	w9, w10
 	beq	L10
-	add	x7, x7, x8
-	ldr	x7, [x7]
-	add	x6, x6, x7
-	ldr	w6, [x6]
+	ldr	x7, [x7, x8]
+	ldr	w6, [x6, x7]
 	add	w2, w6, w2
 L10:
 	add	w3, w3, #1
@@ -125,23 +109,19 @@ L15:
 	ldr	x0, [x0]
 	sxtw	x1, w21
 	lsl	x23, x1, #3
-	add	x0, x0, x23
-	ldr	x0, [x0]
-	add	x1, x0, x20
-	ldr	w0, [x1]
+	ldr	x1, [x0, x23]
+	ldr	w0, [x1, x20]
 	add	w0, w0, #1
-	str	w0, [x1]
+	str	w0, [x1, x20]
 	mov	w0, w22
 	bl	_go
 	adrp	x0, _glo3@page
 	add	x0, x0, _glo3@pageoff
 	ldr	x0, [x0]
-	add	x0, x23, x0
-	ldr	x0, [x0]
-	add	x1, x20, x0
-	ldr	w0, [x1]
+	ldr	x1, [x23, x0]
+	ldr	w0, [x20, x1]
 	sub	w0, w0, #1
-	str	w0, [x1]
+	str	w0, [x20, x1]
 L18:
 	add	w21, w21, #1
 	b	L15
@@ -196,9 +176,7 @@ L23:
 	add	x1, x1, _glo3@pageoff
 	ldr	x1, [x1]
 	sxtw	x2, w19
-	lsl	x2, x2, #3
-	add	x1, x1, x2
-	str	x0, [x1]
+	str	x0, [x1, x2, lsl #3]
 	add	w19, w19, #1
 	b	L23
 L25:

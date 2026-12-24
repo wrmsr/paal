@@ -10,8 +10,12 @@ subclasses or `bool`) fall back to the full spec-table walk in `_FORMS`.
 """
 import itertools
 import struct
+import threading
 import typing as ta
 
+from ...clean import defer_clean_warm
+from ...clean import get_scratch_cache
+from ...clean import is_scratch_thread
 from ..errors import EncodingError
 from ..errors import UnsupportedFeatureError
 from ..relocations import Relocation
@@ -413,21 +417,6 @@ def _field_kinds(f: Arm64OperandField) -> ta.Mapping[ta.Any, tuple[int | None, _
     return None
 
 
-def _build_forms() -> ta.Mapping[str, tuple[tuple[_Form, ...], ...]]:
-    # by mnemonic, then by operand count: the forms to try, in table order (fallback path for non-exact types)
-    out: dict[str, tuple[tuple[_Form, ...], ...]] = {}
-    for mnemonic, specs in ARM64_SPECS_BY_MNEMONIC.items():
-        forms = [
-            _Form(spec.bits, tuple(f.matches for f in spec.operands), tuple(f.encode for f in spec.operands))
-            for spec in specs
-        ]
-        out[mnemonic] = tuple(
-            tuple(f for f in forms if len(f.matchers) == n)
-            for n in range(max(len(f.matchers) for f in forms) + 1)
-        )
-    return frozendict(out)
-
-
 def _build_index_for(specs: ta.Sequence[Arm64InstructionSpec]) -> _Index:
     index: dict[_KindKey, list[_Candidate]] = {}
     for spec in specs:
@@ -452,12 +441,80 @@ def _build_index_for(specs: ta.Sequence[Arm64InstructionSpec]) -> _Index:
     return {k: tuple(v) for k, v in index.items()}
 
 
-def _build_indexes() -> ta.Mapping[str, _Index]:
-    return frozendict({mnemonic: _build_index_for(specs) for mnemonic, specs in ARM64_SPECS_BY_MNEMONIC.items()})
+_INDEX_LOCK = threading.Lock()
+_FORMS: dict[str, tuple[tuple[_Form, ...], ...]] = {}
+_INDEXES: dict[str, _Index] = {}
 
 
-_FORMS: ta.Mapping[str, tuple[tuple[_Form, ...], ...]] = _build_forms()
-_INDEXES: ta.Mapping[str, _Index] = _build_indexes()
+def _warm_index(mnemonic: str) -> None:
+    if mnemonic in _INDEXES:
+        return
+    with _INDEX_LOCK:
+        if mnemonic in _INDEXES:
+            return
+        specs = ARM64_SPECS_BY_MNEMONIC.get(mnemonic)
+        if specs is None:
+            return
+        _INDEXES[mnemonic] = _build_index_for(specs)
+
+
+def _ensure_index(mnemonic: str) -> _Index | None:
+    if (idx := _INDEXES.get(mnemonic)) is not None:
+        return idx
+    if is_scratch_thread():
+        sc = get_scratch_cache('arm64_enc_idx')
+        if sc is not None:
+            if mnemonic in sc:
+                return sc[mnemonic]
+            specs = ARM64_SPECS_BY_MNEMONIC.get(mnemonic)
+            idx = _build_index_for(specs) if specs is not None else None
+            sc[mnemonic] = idx
+            if idx is not None:
+                defer_clean_warm(_warm_index, mnemonic)
+            return idx
+    _warm_index(mnemonic)
+    return _INDEXES.get(mnemonic)
+
+
+def _build_forms_for(mnemonic: str) -> tuple[tuple[_Form, ...], ...]:
+    specs = ARM64_SPECS_BY_MNEMONIC[mnemonic]
+    forms = [
+        _Form(
+            spec.bits,
+            tuple(f.matches for f in spec.operands),
+            tuple(f.encode for f in spec.operands),
+        )
+        for spec in specs
+    ]
+    return tuple(
+        tuple(f for f in forms if len(f.matchers) == n)
+        for n in range(max((len(f.matchers) for f in forms), default=0) + 1)
+    )
+
+
+def _warm_forms(mnemonic: str) -> None:
+    if mnemonic in _FORMS:
+        return
+    with _INDEX_LOCK:
+        if mnemonic in _FORMS:
+            return
+        _FORMS[mnemonic] = _build_forms_for(mnemonic)
+
+
+def _ensure_forms(mnemonic: str) -> tuple[tuple[_Form, ...], ...]:
+    if (by_count := _FORMS.get(mnemonic)) is not None:
+        return by_count
+    if is_scratch_thread():
+        sc = get_scratch_cache('arm64_enc_forms')
+        if sc is not None:
+            if mnemonic in sc:
+                return sc[mnemonic]
+            by_count = _build_forms_for(mnemonic)
+            sc[mnemonic] = by_count
+            defer_clean_warm(_warm_forms, mnemonic)
+            return by_count
+    _warm_forms(mnemonic)
+    return _FORMS[mnemonic]
 
 
 def _pack_regs(word: int, reg_shifts: tuple[tuple[int, int], ...], operands: ta.Sequence[ta.Any]) -> int:
@@ -492,7 +549,9 @@ def encode_arm64(
 
     index = _INDEXES.get(mnemonic)
     if index is None:
-        raise EncodingError(f'unknown arm64 mnemonic: {mnemonic!r}')
+        index = _ensure_index(mnemonic)
+        if index is None:
+            raise EncodingError(f'unknown arm64 mnemonic: {mnemonic!r}')
 
     n = len(operands)
 
@@ -568,7 +627,7 @@ def encode_arm64(
                 return _PACK_U32(_pack_regs(word, reg_shifts, operands)), relocations
 
     else:
-        by_count = _FORMS[mnemonic]
+        by_count = _ensure_forms(mnemonic)
 
         if n < len(by_count):
             for word, matchers, encoders in by_count[n]:

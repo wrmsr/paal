@@ -142,8 +142,7 @@ qfn4:
 	hint	#34
 	stp	x29, x30, [sp, -32]!
 	mov	x29, sp
-	str	s1, [x29, 28]
-	str	s0, [x29, 24]
+	stp	s0, s1, [x29, #24]
 	mov	w1, #4
 	adrp	x0, ctoqbestr
 	add	x0, x0, #:lo12:ctoqbestr

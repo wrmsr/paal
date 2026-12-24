@@ -31,6 +31,7 @@ from ...ir.ops import ByteArrayExtendZero
 from ...ir.ops import ByteArrayNew
 from ...ir.ops import CallC
 from ...ir.ops import Close
+from ...ir.ops import Compare
 from ...ir.ops import Const
 from ...ir.ops import ConstBool
 from ...ir.ops import ConstFloat
@@ -45,6 +46,13 @@ from ...ir.ops import GuardGlobal
 from ...ir.ops import GuardType
 from ...ir.ops import Item
 from ...ir.ops import Length
+from ...ir.ops import ListAppend
+from ...ir.ops import ListExtend
+from ...ir.ops import ListRepeat
+from ...ir.ops import ListReversePrefix
+from ...ir.ops import ListSlice
+from ...ir.ops import ListSliceStep
+from ...ir.ops import ListToTuple
 from ...ir.ops import LoadField
 from ...ir.ops import LoadLocal
 from ...ir.ops import LoadMember
@@ -59,6 +67,8 @@ from ...ir.ops import Resumed
 from ...ir.ops import StoreArrayDouble
 from ...ir.ops import StoreArrayInt
 from ...ir.ops import StoreField
+from ...ir.ops import StoreListInt
+from ...ir.ops import StoreListSlice
 from ...ir.ops import StoreLocal
 from ...ir.ops import StoreMember
 from ...ir.ops import StructPackInto
@@ -221,7 +231,7 @@ def _scan_cond_guard_type_cands(
                     cop.offset not in stored_offsets
             ):
                 gt_has_load.add(cop.args[0])
-            elif isinstance(cop, (LoadMember, Item)):
+            elif isinstance(cop, LoadMember) or (isinstance(cop, Item) and cop.landing is None):
                 gt_has_load.add(cop.args[0])
     return {
         ca: gt_val
@@ -463,6 +473,90 @@ def _hoist_bytearray_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> None:
             op.args.extend(ba_pair)
             hctx.used_nc_hoist = True
             hctx.changed = True
+
+
+_LIST_HOIST_BLOCKING_OPS: tuple[type[Op], ...] = (
+    ListAppend,
+    ListExtend,
+    StoreListSlice,
+    ListReversePrefix,
+    ListToTuple,
+    ListSlice,
+    ListSliceStep,
+    ListRepeat,
+    Compare,
+    Contains,
+)
+
+
+def _hoist_list_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> bool:
+    if any(
+            isinstance(op, _LIST_HOIST_BLOCKING_OPS) or
+            (isinstance(op, Release) and (op.observed or op.state is None or op.state.callee is not None))
+            for b in hctx.body
+            for op in b.ops
+    ):
+        return False
+
+    # Only hoist `list` views when every `StoreListInt` in the loop targets a hoistable invariant exact `list`
+    # (so an unhoisted aliasing `StoreListInt` can never contend with a preheader-locked `ArrayBuf('list')`).
+    list_views: dict[Value, tuple[Op, Op]] = {}
+    pre_list_bufs: dict[Op, Value] = {}
+    for pop in hctx.pre.ops:
+        if isinstance(pop, ArrayBuf) and pop.typecode == 'list':
+            pre_list_bufs[pop] = pop.args[0]
+        elif isinstance(pop, ArrayLen) and isinstance(pop.args[1], ArrayBuf) and pop.args[1] in pre_list_bufs:
+            list_views.setdefault(pre_list_bufs[pop.args[1]], (pop.args[1], pop))
+
+    cands: list[tuple[Op, Value]] = []
+    for b in sorted(hctx.body, key=lambda blk: index[blk]):
+        for op in b.ops:
+            if isinstance(op, StoreListInt) and len(op.args) == 3:
+                lst_base = hctx.invariant_base(op.args[0])
+                if lst_base is None or lst_base in hctx.skipped_guard_types:
+                    return False
+                gt_l = hctx.guarded_types.get(lst_base)
+                if not ((gt_l is not None and gt_l[0] is list) or lst_base.type is list):
+                    return False
+                cands.append((op, lst_base))
+            elif isinstance(op, Item) and op.kind is list and len(op.args) == 2 and op.landing is None:
+                lst_base = hctx.invariant_base(op.args[0])
+                if lst_base is None or lst_base in hctx.skipped_guard_types:
+                    continue
+                gt_l = hctx.guarded_types.get(lst_base)
+                if (gt_l is not None and gt_l[0] is list) or lst_base.type is list:
+                    cands.append((op, lst_base))
+
+    if not cands:
+        return False
+
+    # Only hoist a list if it is written in the loop (`StoreListInt`) or read cleanly in a loop without
+    # `UnpackList` (read-only `Item` on aliased lists is already lock-free QSBR; hoisting removes `ldarl`+`cap`).
+    for op, lst_base in cands:
+        if lst_base is not op.args[0]:
+            op.args[0] = lst_base
+        pair = list_views.get(lst_base)
+        if pair is None:
+            lbuf = ta.cast(
+                Op,
+                hctx.graph.add(ArrayBuf(
+                    typecode='list',
+                    fmt='',
+                    check_type=False,
+                    args=[lst_base],
+                )),
+            )
+            llen = ta.cast(Op, hctx.graph.add(ArrayLen(args=[lst_base, lbuf])))
+            hctx.pre.ops.extend((lbuf, llen))
+            hctx.where[lbuf] = hctx.pre
+            hctx.where[llen] = hctx.pre
+            pair = (lbuf, llen)
+            list_views[lst_base] = pair
+        op.args.extend(pair)
+        hctx.used_nc_hoist = True
+        hctx.changed = True
+
+    return True
 
 
 ##
@@ -921,6 +1015,33 @@ class HoistInvariants(Pass):
 
             if nc_ok and BA.valid and not has_call_c:
                 _hoist_bytearray_views(hctx, index)
+
+            if nc_ok and not has_call_c:
+                _hoist_list_views(hctx, index)
+            elif not graph.observed and not has_call_c:
+                store_rels = [
+                    op
+                    for b in body
+                    for op in b.ops
+                    if (
+                        isinstance(op, Release) and
+                        not op.quiet and
+                        not op.observed and
+                        op.state is not None and
+                        op.state.callee is None and
+                        isinstance(op.args[0], StoreListInt)
+                    )
+                ]
+                if store_rels:
+                    nc_list_ok, list_bes = is_non_clobbering_loop(
+                        body,
+                        quiet_release_vals={rel.args[0] for rel in store_rels},
+                    )
+                    if nc_list_ok and _hoist_list_views(hctx, index):
+                        for rel in store_rels:
+                            rel.quiet = True
+                        for be in list_bes:
+                            be.deopt_on_pending = True
 
             if hctx.used_nc_hoist:
                 for be in back_edges:

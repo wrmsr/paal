@@ -25,18 +25,25 @@ namespace rt {
 inline constexpr size_t TCS_FAST_SLOTS = 256;
 inline constexpr uint64_t TCS_INLINE_CAP = 256;
 
+// Packed Design A frameless state word: low 20 bits hold nesting depth (`fl_depth`, max 1,048,575 >> Python's
+// recursion limit) and high 44 bits hold the monotonic zero-transition epoch (`fl_zero_epoch`). Packing both into a
+// single 64-bit word cuts framed->frameless exit from 2 release stores + 1 load down to 1 release store + 0 loads
+// and gives the reclaimer a single-word atomic snapshot.
+inline constexpr uint64_t TCS_FL_DEPTH_BITS = 20;
+inline constexpr uint64_t TCS_FL_DEPTH_MASK = (uint64_t{1} << TCS_FL_DEPTH_BITS) - 1;
+inline constexpr uint64_t TCS_FL_EPOCH_INC = uint64_t{1} << TCS_FL_DEPTH_BITS;
+
 
 // Cache-line-aligned per-thread execution tracker.
 // Hot fields live on cache line 0 (all 64-bit aligned for uniform Ty.L / ldarl / stlrl access from MIR & llpy).
 struct alignas(64) ThreadCodeState {
-    // --- Hot fields (offset 0..55, exported via layout.cc) ---
+    // --- Hot fields (offset 0..47, exported via layout.cc) ---
     PyThreadState *tstate;        // offset 0: owning PyThreadState* (identity check in fast lookup table)
     void **slots;                 // offset 8: active framed entry addresses (initially &inline_slots[0])
     uint64_t depth;               // offset 16: active framed call depth (release store on push/pop, acquire on sweep)
     uint64_t cap;                 // offset 24: capacity of `slots`
-    uint64_t fl_depth;            // offset 32: nesting depth of framed->frameless calls (release store, acquire sweep)
-    uint64_t fl_zero_epoch;       // offset 40: bumped on every fl_depth -> 0 transition (release store, acquire sweep)
-    uint64_t thread_id;           // offset 48: unique monotonic id assigned on creation
+    uint64_t fl_state;            // offset 32: packed (fl_zero_epoch << 20) | fl_depth (release store, acquire sweep)
+    uint64_t thread_id;           // offset 40: unique monotonic id assigned on creation
 
     // --- Cold management fields ---
     int32_t fast_slot;            // slot index in g_tcs_fast[] (-1 if none)
@@ -121,24 +128,21 @@ public:
 // RAII guard tracking a framed->frameless native transition on the current thread.
 class FramelessGuard {
     ThreadCodeState *tcs_;
-    uint64_t prev_depth_;
+    uint64_t prev_state_;
 
 public:
     __attribute__((always_inline)) explicit FramelessGuard(PyThreadState *tstate) noexcept
         : tcs_(tcs_fast_get(tstate))
     {
-        uint64_t d = _Py_atomic_load_uint64_relaxed(&tcs_->fl_depth);
-        prev_depth_ = d;
-        _Py_atomic_store_uint64_release(&tcs_->fl_depth, d + 1);
+        uint64_t s = _Py_atomic_load_uint64_relaxed(&tcs_->fl_state);
+        prev_state_ = s;
+        _Py_atomic_store_uint64_release(&tcs_->fl_state, s + 1);
     }
 
     __attribute__((always_inline)) ~FramelessGuard() noexcept
     {
-        if (prev_depth_ == 0) {
-            uint64_t ep = _Py_atomic_load_uint64_relaxed(&tcs_->fl_zero_epoch);
-            _Py_atomic_store_uint64_release(&tcs_->fl_zero_epoch, ep + 1);
-        }
-        _Py_atomic_store_uint64_release(&tcs_->fl_depth, prev_depth_);
+        uint64_t next_s = prev_state_ + ((prev_state_ & TCS_FL_DEPTH_MASK) == 0 ? TCS_FL_EPOCH_INC : 0);
+        _Py_atomic_store_uint64_release(&tcs_->fl_state, next_s);
     }
 
     FramelessGuard(const FramelessGuard &) = delete;

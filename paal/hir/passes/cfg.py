@@ -13,9 +13,7 @@ from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
 from ..ir.graphs import Jump
 from ..ir.graphs import Leave
-from ..ir.ops import DeleteField
-from ..ir.ops import DictItem
-from ..ir.ops import LoadField
+from ..ir.ops import op_landing
 from .base import Pass
 
 
@@ -30,8 +28,8 @@ def _protected_blocks(graph: Graph, order: ta.Sequence[Block]) -> set[Block]:
                 for cf in op.state.callee.chain():
                     kept.add(cf.resumed)
 
-            if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
-                kept.add(op.landing.entry)
+            if (land := op_landing(op)) is not None:
+                kept.add(land.entry)
 
         term = b.term
         if isinstance(term, Dispatch):

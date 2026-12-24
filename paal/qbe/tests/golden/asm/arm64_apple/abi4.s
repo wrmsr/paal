@@ -12,8 +12,7 @@ L1:
 	add	w1, w1, #1
 	cmp	x4, x5
 	bne	L1
-	add	x0, x2, x3
-	strb	wzr, [x0]
+	strb	wzr, [x2, x3]
 	ret
 /* end function alpha */
 

@@ -722,10 +722,15 @@ class BuiltinRules:
         lf = self._l
         st = lf.state
         state = lf.frame_state(instr)
+        landing = None
+        if lf.inline is None and instr.handler is not None:
+            landing = lf.landing(instr, state, 'IndexError')
+        elif lf.inline is not None and lf.inline.parent_frame is None and instr.handler is None:
+            landing = lf.landing(instr, state, 'IndexError')
         if not self._exactly(container.value, kind, state):
             return False
         op_cls = BytesItem if kind is bytes else ByteArrayItem
-        val = lf.emit(op_cls(args=[container.value, lf.int_of(index, state)], state=state))
+        val = lf.emit(op_cls(args=[container.value, lf.int_of(index, state)], landing=landing, state=state))
         del st.stack[-2:]
         st.stack.append(Entry(val))
         lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
@@ -856,9 +861,15 @@ class BuiltinRules:
         else:
             return False
 
+        landing = None
+        if lf.inline is None and instr.handler is not None:
+            landing = lf.landing(instr, state, 'IndexError')
+        elif lf.inline is not None and lf.inline.parent_frame is None and instr.handler is None:
+            landing = lf.landing(instr, state, 'IndexError')
         item = lf.emit(Item(
             kind=item_kind,
             args=[container.value, idx_val],
+            landing=landing,
             type=str if item_kind is str else None,
             state=state,
         ))

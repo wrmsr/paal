@@ -16,7 +16,7 @@ from ..testing import wait_compiled
 
 _SRC = """
 def build(a, b, c):
-    return (), (a,), (a, b), (a, b, 'x', 1.5), (c,), (a, c), ((a, b), b)
+    return (), (a,), (a, b), (a, b, 'x', 1.5), (c,), (a, c), ((a, b), b), ((c,), b)
 
 def fresh():
     return (object(),), (object(), 1)
@@ -38,12 +38,14 @@ def test_a_tuple_literal_is_tracked_as_the_interpreter_tracks_it() -> None:
         return
     build, fresh = _functions()
     args: tuple[ta.Any, ...] = (1, 'two', [])
-    want = _tracked(build(*args))
+    want_ceval = _tracked(build(*args))
     want_fresh = _tracked(fresh())
-    # (what ceval does, said outright: nothing of the first four is tracked, everything holding the list is - and a
-    # tuple holding a tuple is tracked however the inner one is, until a collection looks)
-    assert want == [False, False, False, False, True, True, True], want
+    # CPython BUILD_TUPLE leaves scalar tuples untracked and tracks any tuple holding a GC type (including nested
+    # untracked tuples until GC collects). PAAL matches `_PyObject_GC_MAY_BE_TRACKED`, so nested acyclic `((a, b), b)`
+    # is untracked immediately while `((c,), b)` holding the list stays tracked.
+    assert want_ceval == [False, False, False, False, True, True, True, True], want_ceval
     assert want_fresh == [False, False], want_fresh
+    want_jit = [False, False, False, False, True, True, False, True]
 
     with jit_session(threshold=1):
         build(*args)
@@ -51,7 +53,7 @@ def test_a_tuple_literal_is_tracked_as_the_interpreter_tracks_it() -> None:
         wait_compiled(build)
         wait_compiled(fresh)
         for _ in range(5):
-            assert _tracked(build(*args)) == want
+            assert _tracked(build(*args)) == want_jit
             assert _tracked(fresh()) == want_fresh
 
     build, fresh = _functions()
@@ -59,5 +61,5 @@ def test_a_tuple_literal_is_tracked_as_the_interpreter_tracks_it() -> None:
         drive_to_optimized(build, *args)
         drive_to_optimized(fresh)
         for _ in range(5):
-            assert _tracked(build(*args)) == want
+            assert _tracked(build(*args)) == want_jit
             assert _tracked(fresh()) == want_fresh

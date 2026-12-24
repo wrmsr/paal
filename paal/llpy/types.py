@@ -153,6 +153,7 @@ C_SIGS: ta.Mapping[str, tuple[ta.Any, tuple[ta.Any, ...]]] = frozendict({
     # Refcounting & GC
     'Py_IncRef': (void, (ptr,)),
     'Py_DecRef': (void, (ptr,)),
+    '_Py_Dealloc': (void, (ptr,)),
     '_Py_MergeZeroLocalRefcount': (void, (ptr,)),
     'PyObject_GC_Track': (void, (ptr,)),
     'PyObject_GC_UnTrack': (void, (ptr,)),
@@ -242,6 +243,7 @@ C_SIGS: ta.Mapping[str, tuple[ta.Any, tuple[ta.Any, ...]]] = frozendict({
     'PyEval_FormatKwargsError': (void, (ptr, ptr, ptr, ptr)),
     'PyEval_CheckExceptTypeValid': (i32, (ptr, ptr)),
     'PyEval_EvalFrameDefault': (ptr, (ptr, ptr, i32)),
+    'Py_Instrument': (i32, (ptr, ptr)),
     'PyThreadState_GetFrame': (ptr, (ptr,)),
     'PyTraceBack_Here': (i32, (ptr,)),
     'PyException_GetTraceback': (ptr, (ptr,)),
@@ -262,6 +264,7 @@ C_SIGS: ta.Mapping[str, tuple[ta.Any, tuple[ta.Any, ...]]] = frozendict({
     'PyObject_GetIter': (ptr, (ptr,)),
     'PyIter_Check': (i32, (ptr,)),
     'PyGen_FetchStopIterationValue': (i32, (ptr,)),
+    'PyGen_SetStopIterationValue': (i32, (ptr,)),
     'PyObject_LookupSpecialMethod': (i32, (ptr, ptr)),
     'PyEval_SpecialMethodCanSuggest': (i32, (ptr, i32)),
     'Py_HandlePending': (i32, (ptr,)),
@@ -302,6 +305,7 @@ C_SIGS: ta.Mapping[str, tuple[ta.Any, tuple[ta.Any, ...]]] = frozendict({
     'PyErr_ExceptionMatches': (i32, (ptr,)),
     'PyErr_GivenExceptionMatches': (i32, (ptr, ptr)),
     'PyErr_SetString': (void, (ptr, ptr)),
+    'PyErr_SetNone': (void, (ptr,)),
     'PyErr_SetObject': (void, (ptr, ptr)),
     'PyErr_SetRaisedException': (void, (ptr,)),
     'PyErr_SetRaisedExceptionInternal': (void, (ptr, ptr)),
@@ -318,6 +322,7 @@ C_SIGS: ta.Mapping[str, tuple[ta.Any, tuple[ta.Any, ...]]] = frozendict({
 })
 
 RT_SIGS: ta.Mapping[str, tuple[ta.Any, tuple[ta.Any, ...]]] = frozendict({
+    'rt_close_shared_quiet': (i64, (ptr,)),
     'rt_try_incref_compare': (sr, (ptr, ptr)),
     'rt_try_incref_compare_strong': (ptr, (ptr, ptr, ptr)),
     'rt_feedback_note_type': (void, (ptr,)),
@@ -326,6 +331,11 @@ RT_SIGS: ta.Mapping[str, tuple[ta.Any, tuple[ta.Any, ...]]] = frozendict({
     'hir_gen_ended': (ptr, (ptr, ptr, ptr, ptr)),
     'hir_send_ended': (i32, (ptr, ptr, ptr, ptr, ptr)),
     'll_gen_next_fast': (ptr, (ptr, ptr, u64)),
+    'll_gen_send': (ptr, (ptr, ptr, ptr)),
+    'll_gen_send_val': (i32, (ptr, ptr, ptr, ptr)),
+    'll_set_stop_iteration': (void, (ptr, ptr)),
+    'll_gen_drain_buf': (i64, (ptr, ptr, ptr, i64, u64, ptr)),
+    'll_gen_drain_list': (i32, (ptr, ptr, ptr, u64)),
     'll_gen_sum_int': (ptr, (ptr, ptr, i64, u64, ptr, ptr)),
 })
 

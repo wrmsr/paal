@@ -37,9 +37,11 @@ from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..layouts import PyVarObj
 from ..types import NULL
+from ..types import atomic_load_u8_relaxed
 from ..types import atomic_load_u64_acquire
 from ..types import atomic_store_i64_relaxed
 from ..types import atomic_store_ptr_relaxed
+from ..types import atomic_store_u8_relaxed
 from ..types import atomic_store_u64_relaxed
 from ..types import bool_
 from ..types import cpy
@@ -57,6 +59,7 @@ from ..types import load_u64
 from ..types import mir_fn
 from ..types import mir_inline
 from ..types import ptr
+from ..types import rt
 from ..types import sr
 from ..types import sr_as_obj_borrow
 from ..types import sr_as_obj_steal
@@ -199,13 +202,24 @@ LONG_SIGN_MASK: int = LONG['sign_mask']
 LONG_TAG_OFF: int = LONG['tag_offset']
 LONG_DIGIT_OFF: int = LONG['digit_offset']
 FLOAT_FVAL_OFF: int = FLOAT['fval_offset']
+OB_GC_BITS_OFF: int = OBJ.ob_gc_bits_offset
 OB_REF_SHARED_OFF: int = OBJ.ob_ref_shared_offset
+GC_BITS_TRACKED: int = LL['gc_bits_tracked']
+EMPTY_TUPLE_ADDR: int = id(())
 
 TSTATE_FREELISTS_FLOATS_OFF: int = LL['tstate_freelists_floats_offset']
 TSTATE_FREELISTS_INTS_OFF: int = LL['tstate_freelists_ints_offset']
+TSTATE_FREELISTS_TUPLES_OFF: int = LL['tstate_freelists_tuples_offset']
+TSTATE_FREELISTS_LISTS_OFF: int = LL['tstate_freelists_lists_offset']
+TSTATE_FREELISTS_DICTS_OFF: int = LL['tstate_freelists_dicts_offset']
 FREELIST_SIZE_OFF: int = LL['freelist_size_offset']
+FREELIST_STRUCT_SIZE: int = LL['freelist_struct_size']
 FLOATS_MAXFREELIST: int = LL['floats_maxfreelist']
 INTS_MAXFREELIST: int = LL['ints_maxfreelist']
+TUPLE_MAXSAVESIZE: int = LL['tuple_maxsavesize']
+LISTS_MAXFREELIST: int = LL['lists_maxfreelist']
+DICT_EMPTY_KEYS_ADDR: int = LL['dict_empty_keys_addr']
+FREELIST_FAST_OK: int = LL['freelist_fast_ok']
 REF_TRACER_FUNC_ADDR: int = LL['ref_tracer_func_addr']
 
 SMALL_INT_ZERO_ADDR: int = OBJ.small_int_zero_addr
@@ -476,10 +490,55 @@ NAN_F64: float = float('nan')
 # Tuple & list builders (stealing stackrefs for HIR + borrowing for generic opinfo)
 
 
+# cpy: Include/internal/pycore_gc.h:_PyObject_GC_MAY_BE_TRACKED
+@mir_inline
+def _obj_may_be_tracked(item: ptr) -> bool_:
+    tp: ptr = PyObj(item).ob_type
+    if (PyType(tp).tp_flags & TPFLAGS_HAVE_GC) == 0:
+        return False
+    if tp == TUPLE_TYPE_ADDR:
+        return (atomic_load_u8_relaxed(item, OB_GC_BITS_OFF) & u8(GC_BITS_TRACKED)) != u8(0)
+    return True
+
+
+# cpy: Include/internal/pycore_gc.h:_PyObject_GC_UNTRACK, Python/gc_free_threading.c:PyObject_GC_UnTrack
+@mir_inline
+def _gc_untrack_fresh(op: ptr) -> None:
+    bits: u8 = atomic_load_u8_relaxed(op, OB_GC_BITS_OFF)
+    atomic_store_u8_relaxed(op, OB_GC_BITS_OFF, bits & u8(~GC_BITS_TRACKED))
+
+
+# cpy: Objects/tupleobject.c:tuple_alloc, Include/internal/pycore_freelist.h:_PyFreeList_Pop
+# cpy: Objects/object.c:_Py_NewReference
+@mir_inline
+def _alloc_tuple_fast(tstate: ptr, n: i64, tid: u64) -> ptr:
+    if n == 0:
+        return EMPTY_TUPLE_ADDR
+    if (
+            FREELIST_FAST_OK != 0 and
+            u64(n - 1) < u64(TUPLE_MAXSAVESIZE) and
+            likely(load_ptr(REF_TRACER_FUNC_ADDR) == NULL)
+    ):
+        fl: ptr = tstate + TSTATE_FREELISTS_TUPLES_OFF + (n - 1) * FREELIST_STRUCT_SIZE
+        op: ptr = load_ptr(fl)
+        if likely(op != NULL):
+            store_ptr(fl, load_ptr(op))
+            store_i64(fl, FREELIST_SIZE_OFF, load_i64(fl, FREELIST_SIZE_OFF) - 1)
+            atomic_store_u64_relaxed(op, 0, tid)
+            atomic_store_u64_relaxed(op, 8, u64(1) << 32)
+            atomic_store_i64_relaxed(op, 16, 0)
+            PyTuple(op).ob_hash = -1
+            return op
+    return cpy.PyTuple_New(n)
+
+
 # cpy: Objects/tupleobject.c:PyTuple_New, Include/cpython/tupleobject.h:PyTupleObject
+# cpy: Include/internal/pycore_gc.h:_PyObject_GC_MAY_BE_TRACKED
 @mir_fn
-def ll_make_tuple_steal(values: ptr, n: i64, tid: u64) -> ptr:
-    tup: ptr = cpy.PyTuple_New(n)
+def ll_make_tuple_steal(values: ptr, n: i64, tstate: ptr, tid: u64) -> ptr:
+    if unlikely(n == 0):
+        return EMPTY_TUPLE_ADDR
+    tup: ptr = _alloc_tuple_fast(tstate, n, tid)
     if unlikely(tup == NULL):
         return NULL
     t = PyTuple(tup)
@@ -487,33 +546,33 @@ def ll_make_tuple_steal(values: ptr, n: i64, tid: u64) -> ptr:
     i: i64 = 0
     while i < n:
         item: ptr = sr_as_obj_steal(load_sr(values, i * 8), tid)
-        if (PyType(PyObj(item).ob_type).tp_flags & TPFLAGS_HAVE_GC) != 0:
+        if _obj_may_be_tracked(item):
             track = True
         t.ob_item[i] = item
         i += 1
 
-    if not track and n != 0:
-        cpy.PyObject_GC_UnTrack(tup)
+    atomic_store_u8_relaxed(tup, OB_GC_BITS_OFF, u8(GC_BITS_TRACKED) if track else u8(0))
     return tup
 
 
 # cpy: Objects/tupleobject.c:PyTuple_New, Include/cpython/tupleobject.h:PyTupleObject
+# cpy: Include/internal/pycore_gc.h:_PyObject_GC_MAY_BE_TRACKED
 @mir_fn
-def ll_make_tuple1_steal(a0: sr, tid: u64) -> ptr:
-    tup: ptr = cpy.PyTuple_New(1)
+def ll_make_tuple1_steal(a0: sr, tstate: ptr, tid: u64) -> ptr:
+    tup: ptr = _alloc_tuple_fast(tstate, 1, tid)
     if unlikely(tup == NULL):
         return NULL
     i0: ptr = sr_as_obj_steal(a0, tid)
     PyTuple(tup).ob_item[0] = i0
-    if (PyType(PyObj(i0).ob_type).tp_flags & TPFLAGS_HAVE_GC) == 0:
-        cpy.PyObject_GC_UnTrack(tup)
+    atomic_store_u8_relaxed(tup, OB_GC_BITS_OFF, u8(GC_BITS_TRACKED) if _obj_may_be_tracked(i0) else u8(0))
     return tup
 
 
 # cpy: Objects/tupleobject.c:PyTuple_New, Include/cpython/tupleobject.h:PyTupleObject
+# cpy: Include/internal/pycore_gc.h:_PyObject_GC_MAY_BE_TRACKED
 @mir_fn
-def ll_make_tuple2_steal(a0: sr, a1: sr, tid: u64) -> ptr:
-    tup: ptr = cpy.PyTuple_New(2)
+def ll_make_tuple2_steal(a0: sr, a1: sr, tstate: ptr, tid: u64) -> ptr:
+    tup: ptr = _alloc_tuple_fast(tstate, 2, tid)
     if unlikely(tup == NULL):
         return NULL
     t = PyTuple(tup)
@@ -521,16 +580,16 @@ def ll_make_tuple2_steal(a0: sr, a1: sr, tid: u64) -> ptr:
     i1: ptr = sr_as_obj_steal(a1, tid)
     t.ob_item[0] = i0
     t.ob_item[1] = i1
-    gc_flags: u64 = PyType(PyObj(i0).ob_type).tp_flags | PyType(PyObj(i1).ob_type).tp_flags
-    if (gc_flags & TPFLAGS_HAVE_GC) == 0:
-        cpy.PyObject_GC_UnTrack(tup)
+    track: bool_ = _obj_may_be_tracked(i0) or _obj_may_be_tracked(i1)
+    atomic_store_u8_relaxed(tup, OB_GC_BITS_OFF, u8(GC_BITS_TRACKED) if track else u8(0))
     return tup
 
 
 # cpy: Objects/tupleobject.c:PyTuple_New, Include/cpython/tupleobject.h:PyTupleObject
+# cpy: Include/internal/pycore_gc.h:_PyObject_GC_MAY_BE_TRACKED
 @mir_fn
-def ll_make_tuple3_steal(a0: sr, a1: sr, a2: sr, tid: u64) -> ptr:
-    tup: ptr = cpy.PyTuple_New(3)
+def ll_make_tuple3_steal(a0: sr, a1: sr, a2: sr, tstate: ptr, tid: u64) -> ptr:
+    tup: ptr = _alloc_tuple_fast(tstate, 3, tid)
     if unlikely(tup == NULL):
         return NULL
     t = PyTuple(tup)
@@ -540,14 +599,54 @@ def ll_make_tuple3_steal(a0: sr, a1: sr, a2: sr, tid: u64) -> ptr:
     t.ob_item[0] = i0
     t.ob_item[1] = i1
     t.ob_item[2] = i2
-    gc_flags: u64 = (
-        PyType(PyObj(i0).ob_type).tp_flags |
-        PyType(PyObj(i1).ob_type).tp_flags |
-        PyType(PyObj(i2).ob_type).tp_flags
-    )
-    if (gc_flags & TPFLAGS_HAVE_GC) == 0:
-        cpy.PyObject_GC_UnTrack(tup)
+    track: bool_ = _obj_may_be_tracked(i0) or _obj_may_be_tracked(i1) or _obj_may_be_tracked(i2)
+    atomic_store_u8_relaxed(tup, OB_GC_BITS_OFF, u8(GC_BITS_TRACKED) if track else u8(0))
     return tup
+
+
+# cpy: Objects/listobject.c:PyList_New, Include/internal/pycore_freelist.h:_PyFreeList_Pop
+# cpy: Objects/object.c:_Py_NewReference
+@mir_fn
+def ll_new_empty_list(tstate: ptr, tid: u64) -> ptr:
+    if FREELIST_FAST_OK != 0 and likely(load_ptr(REF_TRACER_FUNC_ADDR) == NULL):
+        fl: ptr = tstate + TSTATE_FREELISTS_LISTS_OFF
+        op: ptr = load_ptr(fl)
+        if likely(op != NULL):
+            store_ptr(fl, load_ptr(op))
+            store_i64(fl, FREELIST_SIZE_OFF, load_i64(fl, FREELIST_SIZE_OFF) - 1)
+            atomic_store_u64_relaxed(op, 0, tid)
+            atomic_store_u64_relaxed(op, 8, u64(1) << 32)
+            atomic_store_u8_relaxed(op, OB_GC_BITS_OFF, u8(GC_BITS_TRACKED))
+            atomic_store_i64_relaxed(op, 16, 0)
+            l_obj = PyList(op)
+            l_obj.ob_size = 0
+            l_obj.ob_item = NULL
+            l_obj.allocated = 0
+            return op
+    return cpy.PyList_New(0)
+
+
+# cpy: Objects/dictobject.c:PyDict_New, Objects/dictobject.c:new_dict_impl
+# cpy: Include/internal/pycore_freelist.h:_PyFreeList_Pop, Objects/object.c:_Py_NewReference
+@mir_fn
+def ll_new_empty_dict(tstate: ptr, tid: u64) -> ptr:
+    if FREELIST_FAST_OK != 0 and likely(load_ptr(REF_TRACER_FUNC_ADDR) == NULL):
+        fl: ptr = tstate + TSTATE_FREELISTS_DICTS_OFF
+        mp: ptr = load_ptr(fl)
+        if likely(mp != NULL):
+            store_ptr(fl, load_ptr(mp))
+            store_i64(fl, FREELIST_SIZE_OFF, load_i64(fl, FREELIST_SIZE_OFF) - 1)
+            atomic_store_u64_relaxed(mp, 0, tid)
+            atomic_store_u64_relaxed(mp, 8, u64(1) << 32)
+            atomic_store_u8_relaxed(mp, OB_GC_BITS_OFF, u8(GC_BITS_TRACKED))
+            atomic_store_i64_relaxed(mp, 16, 0)
+            d = PyDict(mp)
+            d.ma_keys = ptr(DICT_EMPTY_KEYS_ADDR)
+            d.ma_values = NULL
+            d.ma_used = 0
+            d.ma_watcher_tag = u64(0)
+            return mp
+    return cpy.PyDict_New()
 
 
 # cpy: Objects/listobject.c:PyList_New, Include/cpython/listobject.h:PyListObject
@@ -584,6 +683,7 @@ def ll_build_list(values: ptr, oparg: i32) -> ptr:
 
 
 # cpy: Python/bytecodes.c:BUILD_TUPLE, Objects/tupleobject.c:PyTuple_New
+# cpy: Include/internal/pycore_gc.h:_PyObject_GC_MAY_BE_TRACKED
 @mir_fn
 def ll_build_tuple(values: ptr, oparg: i32) -> ptr:
     n: i64 = i64(oparg)
@@ -595,14 +695,14 @@ def ll_build_tuple(values: ptr, oparg: i32) -> ptr:
     i: i64 = 0
     while i < n:
         elem: ptr = sr_as_obj_borrow(load_sr(values, i * 8))
-        if (PyType(PyObj(elem).ob_type).tp_flags & TPFLAGS_HAVE_GC) != 0:
+        if _obj_may_be_tracked(elem):
             track = True
         cpy.Py_IncRef(elem)
         t.ob_item[i] = elem
         i += 1
 
     if not track and n != 0:
-        cpy.PyObject_GC_UnTrack(tup)
+        _gc_untrack_fresh(tup)
     return tup
 
 
@@ -1246,6 +1346,8 @@ def ll_close_slots(slots: ptr, n: i64) -> None:
 # cpy: Include/object.h:_object
 @mir_inline
 def box_float_freelist_inline(val: f64, tstate: ptr, tid: u64) -> ptr:
+    if FREELIST_FAST_OK == 0:
+        return NULL
     fl: ptr = tstate + TSTATE_FREELISTS_FLOATS_OFF
     obj: ptr = load_ptr(fl)
     if unlikely(obj == NULL or load_ptr(REF_TRACER_FUNC_ADDR) != NULL):
@@ -1267,6 +1369,8 @@ def box_int_freelist_inline(val: i64, tstate: ptr, tid: u64) -> ptr:
     # Fast-path 1-digit ints |val| < 2**30 (val == 0 returns immortal small int 0).
     if unlikely(val == 0):
         return ptr(SMALL_INT_ZERO_ADDR)
+    if FREELIST_FAST_OK == 0:
+        return NULL
     if unlikely(u64(val + 0x3FFFFFFF) > u64(0x7FFFFFFE)):
         return NULL
     fl: ptr = tstate + TSTATE_FREELISTS_INTS_OFF
@@ -1290,12 +1394,10 @@ def box_int_freelist_inline(val: i64, tstate: ptr, tid: u64) -> ptr:
 
 
 # cpy: Include/internal/pycore_freelist.h:_PyFreeList_Push, Objects/floatobject.c:float_dealloc
-# cpy: Objects/longobject.c:long_dealloc
+# cpy: Objects/longobject.c:long_dealloc, Objects/listobject.c:list_dealloc
 @mir_inline
-def _try_push_freelist_zero(obj: ptr, tp: ptr, tstate: ptr) -> bool_:
-    if unlikely(atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) != u64(0)):
-        return False
-    if unlikely(load_ptr(REF_TRACER_FUNC_ADDR) != NULL):
+def _try_push_freelist_zero_shared0(obj: ptr, tp: ptr, tstate: ptr) -> bool_:
+    if FREELIST_FAST_OK == 0 or unlikely(load_ptr(REF_TRACER_FUNC_ADDR) != NULL):
         return False
 
     if tp == FLOAT_TYPE_ADDR:
@@ -1320,6 +1422,17 @@ def _try_push_freelist_zero(obj: ptr, tp: ptr, tstate: ptr) -> bool_:
                 store_i64(fl_i, FREELIST_SIZE_OFF, sz_i + 1)
                 return True
 
+    elif tp == LIST_TYPE_ADDR and PyList(obj).ob_item == NULL:
+        fl_l: ptr = tstate + TSTATE_FREELISTS_LISTS_OFF
+        sz_l: i64 = load_i64(fl_l, FREELIST_SIZE_OFF)
+        if likely(u64(sz_l) < u64(LISTS_MAXFREELIST)):
+            atomic_store_u8_relaxed(obj, OB_GC_BITS_OFF, u8(0))
+            PyObj(obj).ob_ref_local = u32(0)
+            atomic_store_ptr_relaxed(obj, 0, load_ptr(fl_l))
+            store_ptr(fl_l, obj)
+            store_i64(fl_l, FREELIST_SIZE_OFF, sz_l + 1)
+            return True
+
     return False
 
 
@@ -1332,6 +1445,8 @@ def try_close_float_freelist_inline(ref: sr, tstate: ptr, tid: u64) -> bool_:
     has already ruled out NULL, tagged/borrowed stackrefs, immortals, and `ob_tid == tid && ob_ref_local > 1`.
     """
 
+    if FREELIST_FAST_OK == 0:
+        return False
     obj: ptr = sr_as_obj_borrow(ref)
     o = PyObj(obj)
     if likely(o.ob_type == FLOAT_TYPE_ADDR and o.ob_tid == tid and o.ob_ref_local == u32(1)):
@@ -1351,7 +1466,19 @@ def try_close_float_freelist_inline(ref: sr, tstate: ptr, tid: u64) -> bool_:
     return False
 
 
-# cpy: Include/refcount.h:Py_DECREF, Include/internal/pycore_freelist.h:_PyFreeList_Push
+# cpy: Include/refcount.h:Py_DECREF, Objects/object.c:_Py_MergeZeroLocalRefcount
+# cpy: Objects/object.c:_Py_Dealloc
+@mir_inline
+def _dealloc_unique(obj: ptr) -> None:
+    if FREELIST_FAST_OK != 0:
+        PyObj(obj).ob_ref_local = u32(0)
+        cpy._Py_Dealloc(obj)  # noqa: SLF001
+    else:
+        cpy.Py_DecRef(obj)
+
+
+# cpy: Include/refcount.h:Py_DECREF, Objects/object.c:_Py_MergeZeroLocalRefcount
+# cpy: Objects/object.c:_Py_Dealloc, Include/internal/pycore_freelist.h:_PyFreeList_Push
 @mir_fn
 def ll_decref_fast(tstate: ptr, obj: ptr, tid: u64) -> None:
     o = PyObj(obj)
@@ -1362,7 +1489,10 @@ def ll_decref_fast(tstate: ptr, obj: ptr, tid: u64) -> None:
     if likely(o.ob_tid == tid):
         new_local: u32 = local - u32(1)
         if likely(new_local == u32(0)):
-            if _try_push_freelist_zero(obj, o.ob_type, tstate):
+            if likely(atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) == u64(0)):
+                if _try_push_freelist_zero_shared0(obj, o.ob_type, tstate):
+                    return
+                _dealloc_unique(obj)
                 return
             o.ob_ref_local = u32(0)
             cpy._Py_MergeZeroLocalRefcount(obj)  # noqa: SLF001
@@ -1371,6 +1501,8 @@ def ll_decref_fast(tstate: ptr, obj: ptr, tid: u64) -> None:
         o.ob_ref_local = new_local
         return
 
+    if likely(rt.rt_close_shared_quiet(obj) == 0):
+        return
     cpy.Py_DecRef(obj)
 
 
@@ -1725,7 +1857,7 @@ def ll_close_subtype_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
                     return 1
 
     if _nl_finish(nl):
-        cpy.Py_DecRef(obj)
+        _dealloc_unique(obj)
         return 0
     return 1
 
@@ -1748,7 +1880,7 @@ def ll_close_extra_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
                 _nl_push(nl_a, load_ptr(obj, ACCUMULATE_INITIAL_OFF), tid, u32(36)) and
                 _nl_finish(nl_a)
         ):
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         return 1
 
@@ -1764,14 +1896,14 @@ def ll_close_extra_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
         elif not _nl_push(nl_e, eres, tid, u32(36)):
             return 1
         if _nl_push(nl_e, load_ptr(obj, ENUM_LONGINDEX_OFF), tid, u32(36)) and _nl_finish(nl_e):
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         return 1
 
     if tp in (REVERSED_TYPE_ADDR, LISTREVITER_TYPE_ADDR):
         rseq: ptr = load_ptr(obj, REVERSED_SEQ_OFF if tp == REVERSED_TYPE_ADDR else LISTREVITER_SEQ_OFF)
         if _elem_fast_safe(rseq, tid, u32(1)):
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         if rseq != NULL and _is_unique_obj(rseq, tid):
             rtp: ptr = PyObj(rseq).ob_type
@@ -1779,12 +1911,12 @@ def ll_close_extra_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
             _nl_init(nl_r)
             if rtp == TUPLE_TYPE_ADDR:
                 if _nl_scan_tuple(nl_r, rseq, tid, u32(0)) and _nl_finish(nl_r):
-                    cpy.Py_DecRef(obj)
+                    _dealloc_unique(obj)
                     return 0
                 return 1
             if rtp == LIST_TYPE_ADDR:
                 if _nl_scan_list(nl_r, rseq, tid, u32(0)) and _nl_finish(nl_r):
-                    cpy.Py_DecRef(obj)
+                    _dealloc_unique(obj)
                     return 0
                 return 1
         return 1
@@ -1799,13 +1931,13 @@ def ll_close_extra_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
                 _nl_scan_seq_iter_child(nl_c, load_ptr(obj, CHAIN_ACTIVE_OFF), tid, u32(64)) and
                 _nl_finish(nl_c)
         ):
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         return 1
 
     if tp == DEQUE_ITER_TYPE_ADDR:
         if _type_decref_safe(tp, tstate, tid) and _elem_fast_safe(load_ptr(obj, DEQUE_ITER_DEQUE_OFF), tid, u32(1)):
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         return 1
 
@@ -1815,7 +1947,7 @@ def ll_close_extra_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
             cm: ptr = load_ptr(obj, CFUNCTION_MODULE_OFF)
             cmin: u32 = u32(2) if cs == cm else u32(1)
             if _elem_fast_safe(cs, tid, cmin) and _elem_fast_safe(cm, tid, cmin):
-                cpy.Py_DecRef(obj)
+                _dealloc_unique(obj)
                 return 0
         return 1
 
@@ -1836,48 +1968,48 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
             return 0
         _nl_init(nl)
         if _nl_scan_tuple(nl, obj, tid, u32(0)) and _nl_finish(nl):
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         return 1
 
     if tp == LIST_TYPE_ADDR:
         if PyList(obj).ob_size == 0:
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         _nl_init(nl)
         if _nl_scan_list(nl, obj, tid, u32(0)) and _nl_finish(nl):
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         return 1
 
     if tp == TUPLEITER_TYPE_ADDR:
         tseq: ptr = PyTupleIter(obj).it_seq
         if _elem_fast_safe(tseq, tid, u32(1)):
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         if tseq != NULL and _is_unique_obj(tseq, tid) and PyObj(tseq).ob_type == TUPLE_TYPE_ADDR:
             _nl_init(nl)
             if _nl_scan_tuple(nl, tseq, tid, u32(0)) and _nl_finish(nl):
-                cpy.Py_DecRef(obj)
+                _dealloc_unique(obj)
                 return 0
         return 1
 
     if tp == LISTITER_TYPE_ADDR:
         lseq: ptr = PyListIter(obj).it_seq
         if _elem_fast_safe(lseq, tid, u32(1)):
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         if lseq != NULL and _is_unique_obj(lseq, tid) and PyObj(lseq).ob_type == LIST_TYPE_ADDR:
             _nl_init(nl)
             if _nl_scan_list(nl, lseq, tid, u32(0)) and _nl_finish(nl):
-                cpy.Py_DecRef(obj)
+                _dealloc_unique(obj)
                 return 0
         return 1
 
     if tp == DICT_TYPE_ADDR:
         _nl_init(nl)
         if _nl_scan_dict(nl, obj, tid, u32(0)) and _nl_finish(nl):
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         return 1
 
@@ -1885,7 +2017,7 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
         fn: ptr = load_ptr(obj, CALLITER_CALLABLE_OFF)
         sent: ptr = load_ptr(obj, CALLITER_SENTINEL_OFF)
         if likely(fn == NULL and sent == NULL):
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         _nl_init(nl)
         if fn != NULL and _is_unique_obj(fn, tid):
@@ -1909,7 +2041,7 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
         elif not _nl_push(nl, fn, tid, u32(3)):
             return 1
         if _nl_push(nl, sent, tid, u32(3)) and _nl_finish(nl):
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         return 1
 
@@ -1919,7 +2051,7 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
             ms: ptr = load_ptr(obj, METHOD_SELF_OFF)
             mmin: u32 = u32(2) if mf == ms else u32(1)
             if _elem_fast_safe(mf, tid, mmin) and _elem_fast_safe(ms, tid, mmin):
-                cpy.Py_DecRef(obj)
+                _dealloc_unique(obj)
                 return 0
         return 1
 
@@ -1942,7 +2074,7 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
                     _nl_push(nl, load_ptr(obj, GEN_QUALNAME_OFF), tid, u32(3)) and
                     _nl_finish(nl)
             ):
-                cpy.Py_DecRef(obj)
+                _dealloc_unique(obj)
                 return 0
         return 1
 
@@ -1952,19 +2084,19 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
             ms_p: ptr = load_ptr(obj, SRE_MATCH_PATTERN_OFF)
             smin: u32 = u32(2) if ms_s == ms_p else u32(1)
             if _elem_fast_safe(ms_s, tid, smin) and _elem_fast_safe(ms_p, tid, smin):
-                cpy.Py_DecRef(obj)
+                _dealloc_unique(obj)
                 return 0
         return 1
 
     if tp in (DICT_KEYS_TYPE_ADDR, DICT_ITEMS_TYPE_ADDR, DICT_VALUES_TYPE_ADDR):
         vd: ptr = load_ptr(obj, DICTVIEW_DICT_OFF)
         if _elem_fast_safe(vd, tid, u32(1)):
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         if vd != NULL and _is_unique_obj(vd, tid) and PyObj(vd).ob_type == DICT_TYPE_ADDR:
             _nl_init(nl)
             if _nl_scan_dict(nl, vd, tid, u32(0)) and _nl_finish(nl):
-                cpy.Py_DecRef(obj)
+                _dealloc_unique(obj)
                 return 0
         return 1
 
@@ -1983,13 +2115,13 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
         elif not _nl_push(nl, dres, tid, u32(96)):
             return 1
         if _nl_finish(nl):
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         return 1
 
     if tp in (UNICODE_ASCII_ITER_TYPE_ADDR, UNICODEITER_TYPE_ADDR):
         if _elem_fast_safe(load_ptr(obj, UNICODEITER_SEQ_OFF), tid, u32(1)):
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         return 1
 
@@ -1999,7 +2131,7 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
             return 1
         used: i64 = so.used
         if used == 0:
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         mask: i64 = so.mask
         if used <= 32 and mask < 64:
@@ -2013,7 +2145,7 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
                     return 1
                 si += 1
             if _nl_finish(nl):
-                cpy.Py_DecRef(obj)
+                _dealloc_unique(obj)
                 return 0
         return 1
 
@@ -2025,7 +2157,7 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
                 _nl_push(nl, load_ptr(obj, SLICE_STEP_OFF), tid, u32(3)) and
                 _nl_finish(nl)
         ):
-            cpy.Py_DecRef(obj)
+            _dealloc_unique(obj)
             return 0
         return 1
 
@@ -2056,12 +2188,17 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
     tp: ptr = o.ob_type
     if tp == INT_TYPE_ADDR or tp == FLOAT_TYPE_ADDR:  # noqa: SIM109
         if likely(o.ob_tid == tid and local == u32(1)):
-            if _try_push_freelist_zero(obj, tp, tstate):
+            if likely(atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) == u64(0)):
+                if _try_push_freelist_zero_shared0(obj, tp, tstate):
+                    return 0
+                _dealloc_unique(obj)
                 return 0
             o.ob_ref_local = u32(0)
             cpy._Py_MergeZeroLocalRefcount(obj)  # noqa: SLF001
             return 0
 
+        if likely(rt.rt_close_shared_quiet(obj) == 0):
+            return 0
         cpy.Py_DecRef(obj)
         return 0
 
@@ -2075,10 +2212,21 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
             RANGE_TYPE_ADDR,
             RANGEITER_TYPE_ADDR,
     ):
+        if likely(o.ob_tid == tid and local == u32(1)):
+            if likely(atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) == u64(0)):
+                _dealloc_unique(obj)
+                return 0
+            o.ob_ref_local = u32(0)
+            cpy._Py_MergeZeroLocalRefcount(obj)  # noqa: SLF001
+            return 0
+        if likely(rt.rt_close_shared_quiet(obj) == 0):
+            return 0
         cpy.Py_DecRef(obj)
         return 0
 
     if (o.ob_gc_bits & u8(GC_BITS_DEFERRED)) != u8(0):
+        if o.ob_tid != tid and likely(rt.rt_close_shared_quiet(obj) == 0):
+            return 0
         cpy.Py_DecRef(obj)
         return 0
 
@@ -2093,6 +2241,9 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
             return 0
 
     if likely(o.ob_tid == tid and local == u32(1) and atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) == u64(0)):
+        if tp == LIST_TYPE_ADDR and PyList(obj).ob_item == NULL:
+            if _try_push_freelist_zero_shared0(obj, tp, tstate):
+                return 0
         return stub_call(ll_close_unique_if_nofin, obj, tp, tstate, tid)
 
     return 1
@@ -2234,6 +2385,8 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_make_tuple1_steal', ll_make_tuple1_steal)
     reg.register('ll_make_tuple2_steal', ll_make_tuple2_steal)
     reg.register('ll_make_tuple3_steal', ll_make_tuple3_steal)
+    reg.register('ll_new_empty_list', ll_new_empty_list)
+    reg.register('ll_new_empty_dict', ll_new_empty_dict)
     reg.register('ll_make_list_steal', ll_make_list_steal)
     reg.register('ll_build_list', ll_build_list)
     reg.register('ll_build_tuple', ll_build_tuple)

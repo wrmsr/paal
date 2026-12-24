@@ -1921,10 +1921,8 @@ def _process_dataclass__19ffaec779d0aaece1cf5fd6ae4762bf66b0eeba():
         ('paal.hir.ir.ops', 'BuildEmptySet'),
         ('paal.hir.ir.ops', 'ByteArrayExtend'),
         ('paal.hir.ir.ops', 'ByteArrayExtendZero'),
-        ('paal.hir.ir.ops', 'ByteArrayItem'),
         ('paal.hir.ir.ops', 'ByteArrayNew'),
         ('paal.hir.ir.ops', 'BytesConcat'),
-        ('paal.hir.ir.ops', 'BytesItem'),
         ('paal.hir.ir.ops', 'BytesNew'),
         ('paal.hir.ir.ops', 'Chr'),
         ('paal.hir.ir.ops', 'Close'),
@@ -2533,6 +2531,106 @@ def _process_dataclass__0b59f9e7c84e22adf9fe7a07e276ea60d959b963():
             if (s := __dc_gen__short_repr__(self.state)) is not None:
                 parts.append(f"state={s}")
             parts.append(f"owned={self.owned!r}")
+            return (
+                f"{self.__class__.__qualname__}("
+                f"{', '.join(parts)}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='cb47f249f7ee7cbd01c13b63ba424848f1d4a103',
+    spec_keys=(
+        (
+            "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
+            ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
+            " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('landing', True, True, None, True, True"
+            ", None, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('none',), (False, False), (("
+            "), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.ir.ops', 'ByteArrayItem'),
+        ('paal.hir.ir.ops', 'BytesItem'),
+    ),
+)
+def _process_dataclass__cb47f249f7ee7cbd01c13b63ba424848f1d4a103():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__landing__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
+
+        def __init__(
+            self,
+            *,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            landing=__dc_gen__init__default__landing__,
+        ):
+            self.rep = rep
+            self.type = type
+            self.number = number
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
+            self.state = state
+            self.landing = landing
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'landing',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.landing)) is not None:
+                parts.append(f"landing={s}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
@@ -3217,7 +3315,7 @@ def _process_dataclass__11d6d885e042396dca1359490791baebfa6e1f74():
 
 
 @_register(
-    installer_sha1='44167ba9c55435dfae943a8e48272181a3ab7c88',
+    installer_sha1='dfddc9283f702811015361dda28a970e11f79123',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -3238,15 +3336,16 @@ def _process_dataclass__11d6d885e042396dca1359490791baebfa6e1f74():
             ", False), (('python_call', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
             "(('kind', True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('func_addr', "
             "True, True, None, True, True, None, False, None), 'instance', 'missing', False), (('sure', True, True, Non"
-            "e, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False,"
-            " False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "e, True, True, None, False, None), 'instance', 'value', False), (('landing', True, True, None, True, True,"
+            " None, False, None), 'instance', 'value', 'short')), False), ((False,), (), ('none',), (False, False), (()"
+            ", (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallBuiltin'),
     ),
 )
-def _process_dataclass__44167ba9c55435dfae943a8e48272181a3ab7c88():
+def _process_dataclass__dfddc9283f702811015361dda28a970e11f79123():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3254,6 +3353,7 @@ def _process_dataclass__44167ba9c55435dfae943a8e48272181a3ab7c88():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__landing__ = __dc_gen__spec__.fields[20].default
         __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
         __dc_gen__init__default__python_call__ = __dc_gen__spec__.fields[16].default
@@ -3284,6 +3384,7 @@ def _process_dataclass__44167ba9c55435dfae943a8e48272181a3ab7c88():
             kind,
             func_addr,
             sure=__dc_gen__init__default__sure__,
+            landing=__dc_gen__init__default__landing__,
         ):
             self.rep = rep
             self.type = type
@@ -3298,6 +3399,7 @@ def _process_dataclass__44167ba9c55435dfae943a8e48272181a3ab7c88():
             self.kind = kind
             self.func_addr = func_addr
             self.sure = sure
+            self.landing = landing
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -3319,6 +3421,7 @@ def _process_dataclass__44167ba9c55435dfae943a8e48272181a3ab7c88():
                 'kind',
                 'func_addr',
                 'sure',
+                'landing',
             ),
             return_type=None,
         )
@@ -3342,6 +3445,8 @@ def _process_dataclass__44167ba9c55435dfae943a8e48272181a3ab7c88():
             parts.append(f"kind={self.kind!r}")
             parts.append(f"func_addr={self.func_addr!r}")
             parts.append(f"sure={self.sure!r}")
+            if (s := __dc_gen__short_repr__(self.landing)) is not None:
+                parts.append(f"landing={s}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
@@ -3354,7 +3459,7 @@ def _process_dataclass__44167ba9c55435dfae943a8e48272181a3ab7c88():
 
 
 @_register(
-    installer_sha1='e81b8a3d664d0e1f59eeaeeeb97cc548933755a1',
+    installer_sha1='650bb794d17d4e6d475912df1e7b09ce521c1aff',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -3380,15 +3485,16 @@ def _process_dataclass__44167ba9c55435dfae943a8e48272181a3ab7c88():
             "one), 'instance', 'value', 'or_none'), (('arg_guards', True, True, None, True, True, None, False, None), '"
             "instance', 'value', False), (('bound_descr', True, True, None, True, True, None, False, None), 'instance',"
             " 'value', 'short'), (('bound_ml', True, True, None, True, True, None, False, None), 'instance', 'value', F"
-            "alse)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), "
-            "(None,), (None,)))"
+            "alse), (('landing', True, True, None, True, True, None, False, None), 'instance', 'value', 'short')), Fals"
+            "e), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (No"
+            "ne,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CallC'),
     ),
 )
-def _process_dataclass__e81b8a3d664d0e1f59eeaeeeb97cc548933755a1():
+def _process_dataclass__650bb794d17d4e6d475912df1e7b09ce521c1aff():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -3399,6 +3505,7 @@ def _process_dataclass__e81b8a3d664d0e1f59eeaeeeb97cc548933755a1():
         __dc_gen__init__default__bound_descr__ = __dc_gen__spec__.fields[23].default
         __dc_gen__init__default__bound_ml__ = __dc_gen__spec__.fields[24].default
         __dc_gen__init__default__kw__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__landing__ = __dc_gen__spec__.fields[25].default
         __dc_gen__init__default__ll_helper__ = __dc_gen__spec__.fields[21].default
         __dc_gen__init__default__mutates__ = __dc_gen__spec__.fields[20].default
         __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
@@ -3437,6 +3544,7 @@ def _process_dataclass__e81b8a3d664d0e1f59eeaeeeb97cc548933755a1():
             arg_guards=__dc_gen__init__default__arg_guards__,
             bound_descr=__dc_gen__init__default__bound_descr__,
             bound_ml=__dc_gen__init__default__bound_ml__,
+            landing=__dc_gen__init__default__landing__,
         ):
             self.rep = rep
             self.type = type
@@ -3456,6 +3564,7 @@ def _process_dataclass__e81b8a3d664d0e1f59eeaeeeb97cc548933755a1():
             self.arg_guards = arg_guards
             self.bound_descr = bound_descr
             self.bound_ml = bound_ml
+            self.landing = landing
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -3482,6 +3591,7 @@ def _process_dataclass__e81b8a3d664d0e1f59eeaeeeb97cc548933755a1():
                 'arg_guards',
                 'bound_descr',
                 'bound_ml',
+                'landing',
             ),
             return_type=None,
         )
@@ -3512,6 +3622,8 @@ def _process_dataclass__e81b8a3d664d0e1f59eeaeeeb97cc548933755a1():
             if (s := __dc_gen__short_repr__(self.bound_descr)) is not None:
                 parts.append(f"bound_descr={s}")
             parts.append(f"bound_ml={self.bound_ml!r}")
+            if (s := __dc_gen__short_repr__(self.landing)) is not None:
+                parts.append(f"landing={s}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
@@ -7991,7 +8103,7 @@ def _process_dataclass__c5bc4c289796b7005814d6d8e738cd98421247b2():
 
 
 @_register(
-    installer_sha1='b47a4f5bcaa885396d7aa1ff37a4c8fd4d9bccc5',
+    installer_sha1='debd2ded4cf8bb9497e6d7c7fabe5b6d8f5fa57c',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -8007,15 +8119,16 @@ def _process_dataclass__c5bc4c289796b7005814d6d8e738cd98421247b2():
             "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
             ", True, False, None, False, None), 'class_var', 'value', False), (('kind', True, True, None, True, True, N"
             "one, False, None), 'instance', 'value', False), (('borrowed', True, True, None, True, True, None, False, N"
-            "one), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, Fals"
-            "e), (), (False,), (False,), (None,), (None,)))"
+            "one), 'instance', 'value', False), (('landing', True, True, None, True, True, None, False, None), 'instanc"
+            "e', 'value', 'short')), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (Fal"
+            "se,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'Item'),
     ),
 )
-def _process_dataclass__b47a4f5bcaa885396d7aa1ff37a4c8fd4d9bccc5():
+def _process_dataclass__debd2ded4cf8bb9497e6d7c7fabe5b6d8f5fa57c():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -8024,6 +8137,7 @@ def _process_dataclass__b47a4f5bcaa885396d7aa1ff37a4c8fd4d9bccc5():
     ):
         __dc_gen__init__default__borrowed__ = __dc_gen__spec__.fields[13].default
         __dc_gen__init__default__kind__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__landing__ = __dc_gen__spec__.fields[14].default
         __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
@@ -8044,6 +8158,7 @@ def _process_dataclass__b47a4f5bcaa885396d7aa1ff37a4c8fd4d9bccc5():
             state=__dc_gen__init__default__state__,
             kind=__dc_gen__init__default__kind__,
             borrowed=__dc_gen__init__default__borrowed__,
+            landing=__dc_gen__init__default__landing__,
         ):
             self.rep = rep
             self.type = type
@@ -8052,6 +8167,7 @@ def _process_dataclass__b47a4f5bcaa885396d7aa1ff37a4c8fd4d9bccc5():
             self.state = state
             self.kind = kind
             self.borrowed = borrowed
+            self.landing = landing
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -8067,6 +8183,7 @@ def _process_dataclass__b47a4f5bcaa885396d7aa1ff37a4c8fd4d9bccc5():
                 'state',
                 'kind',
                 'borrowed',
+                'landing',
             ),
             return_type=None,
         )
@@ -8083,6 +8200,8 @@ def _process_dataclass__b47a4f5bcaa885396d7aa1ff37a4c8fd4d9bccc5():
                 parts.append(f"state={s}")
             parts.append(f"kind={self.kind!r}")
             parts.append(f"borrowed={self.borrowed!r}")
+            if (s := __dc_gen__short_repr__(self.landing)) is not None:
+                parts.append(f"landing={s}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
@@ -8095,27 +8214,31 @@ def _process_dataclass__b47a4f5bcaa885396d7aa1ff37a4c8fd4d9bccc5():
 
 
 @_register(
-    installer_sha1='cd09332f14edee68366f0180f95c00d3bc6bacd9',
+    installer_sha1='ee697dcabf4b20289d689c896cd5c4bb5ccdcc9d',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
             " False, False), ((('entry', True, True, None, True, False, None, False, None), 'instance', 'missing', 'sho"
             "rt'), (('level', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('last"
-            "i', True, True, None, True, False, None, False, None), 'instance', 'missing', 'or_none')), False), ((False"
-            ",), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "i', True, True, None, True, False, None, False, None), 'instance', 'missing', 'or_none'), (('exc_value', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'value', False), (('exc_needs_int', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), "
+            "(False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'Landing'),
     ),
 )
-def _process_dataclass__cd09332f14edee68366f0180f95c00d3bc6bacd9():
+def _process_dataclass__ee697dcabf4b20289d689c896cd5c4bb5ccdcc9d():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__exc_needs_int__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__exc_value__ = __dc_gen__spec__.fields[3].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -8132,13 +8255,15 @@ def _process_dataclass__cd09332f14edee68366f0180f95c00d3bc6bacd9():
                 return (
                     self.entry == other.entry and
                     self.level == other.level and
-                    self.lasti == other.lasti
+                    self.lasti == other.lasti and
+                    self.exc_value == other.exc_value and
+                    self.exc_needs_int == other.exc_needs_int
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('entry', 'level', 'lasti'))
+        __dc_gen__frozen_field_names__ = frozenset(('entry', 'level', 'lasti', 'exc_value', 'exc_needs_int'))
 
         def __setattr__(
             self,
@@ -8166,6 +8291,8 @@ def _process_dataclass__cd09332f14edee68366f0180f95c00d3bc6bacd9():
                 self.entry,
                 self.level,
                 self.lasti,
+                self.exc_value,
+                self.exc_needs_int,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -8175,10 +8302,14 @@ def _process_dataclass__cd09332f14edee68366f0180f95c00d3bc6bacd9():
             entry,
             level,
             lasti,
+            exc_value=__dc_gen__init__default__exc_value__,
+            exc_needs_int=__dc_gen__init__default__exc_needs_int__,
         ):
             __dc_gen__object_setattr__(self, 'entry', entry)
             __dc_gen__object_setattr__(self, 'level', level)
             __dc_gen__object_setattr__(self, 'lasti', lasti)
+            __dc_gen__object_setattr__(self, 'exc_value', exc_value)
+            __dc_gen__object_setattr__(self, 'exc_needs_int', exc_needs_int)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -8190,6 +8321,8 @@ def _process_dataclass__cd09332f14edee68366f0180f95c00d3bc6bacd9():
                 'entry',
                 'level',
                 'lasti',
+                'exc_value',
+                'exc_needs_int',
             ),
             return_type=None,
         )
@@ -8202,6 +8335,8 @@ def _process_dataclass__cd09332f14edee68366f0180f95c00d3bc6bacd9():
             parts.append(f"level={self.level!r}")
             if (v := self.lasti) is not None:
                 parts.append(f"lasti={v!r}")
+            parts.append(f"exc_value={self.exc_value!r}")
+            parts.append(f"exc_needs_int={self.exc_needs_int!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
@@ -9642,6 +9777,103 @@ def _process_dataclass__6f7900957dfc489f96fbaa92d515e1dc3eacf014():
                 parts.append(f"state={s}")
             parts.append(f"mode={self.mode!r}")
             parts.append(f"negate={self.negate!r}")
+            return (
+                f"{self.__class__.__qualname__}("
+                f"{', '.join(parts)}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='009d11382572bb2d14d3a3cfeeae25ee7963eac2',
+    spec_keys=(
+        (
+            "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
+            ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
+            " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('next_offset', True, True, None, True, "
+            "True, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('none',), (False, False)"
+            ", ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.ir.ops', 'PopExcept'),
+    ),
+)
+def _process_dataclass__009d11382572bb2d14d3a3cfeeae25ee7963eac2():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
+
+        def __init__(
+            self,
+            *,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            next_offset,
+        ):
+            self.rep = rep
+            self.type = type
+            self.number = number
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
+            self.state = state
+            self.next_offset = next_offset
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'next_offset',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            parts.append(f"next_offset={self.next_offset!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"

@@ -11,6 +11,7 @@ from ..arm64.operands import Arm64Condition
 from ..arm64.operands import Arm64MemOffset
 from ..arm64.operands import Arm64MemPostIndex
 from ..arm64.operands import Arm64MemPreIndex
+from ..arm64.operands import Arm64MemReg
 from ..arm64.operands import Arm64Register
 from ..arm64.operands import Arm64RegShift
 from ..arm64.operands import Arm64ShiftedImmediate
@@ -136,13 +137,24 @@ def _parse_immediate(body: str) -> int | SymbolRef | Arm64ShiftedImmediate:
     return int(body, 0)
 
 
-def _parse_memory(inner: str, *, pre_index: bool) -> Arm64MemOffset | Arm64MemPreIndex:
+def _parse_memory(inner: str, *, pre_index: bool) -> Arm64MemOffset | Arm64MemPreIndex | Arm64MemReg:
     base_s, sep, off_s = inner.partition(',')
     base = _register(base_s.strip())
     if not sep:
         offset: int | SymbolRef = 0
     else:
         off_tok = off_s.strip()
+        if not pre_index:
+            idx_s, sep2, shift_s = off_tok.partition(',')
+            if (index := _REGISTERS.get(idx_s.strip())) is not None:
+                shift = 0
+                if sep2:
+                    sh_tok = shift_s.strip()
+                    op, _, amt = sh_tok.partition('#')
+                    if op.strip().lower() != 'lsl' or not amt:
+                        raise AsmParseError(f'unsupported arm64 memory index shift: {sh_tok!r}')
+                    shift = int(amt.strip(), 0)
+                return Arm64MemReg(base, index, shift)
         if off_tok.startswith('#'):
             off_tok = off_tok[1:].strip()
         if off_tok and off_tok[0] == ':':

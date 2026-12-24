@@ -471,8 +471,10 @@ PURE_C_LL_HELPERS: ta.Mapping[tuple[object, int], str] = frozendict({
 })
 
 NONPURE_C_LL_HELPERS: ta.Mapping[tuple[object, int], str] = frozendict({
-    (str.join, 1): 'll_str_join',
-    (bytes.join, 1): 'll_bytes_join',
+    (str.join, 1): 'll_str_join_ts',
+    (bytes.join, 1): 'll_bytes_join_ts',
+    (types.CoroutineType.send, 1): 'll_gen_send',
+    (types.GeneratorType.send, 1): 'll_gen_send',
 })
 
 _LL_BUILTIN_1: ta.Mapping[object, str] = frozendict({
@@ -483,6 +485,7 @@ _LL_BUILTIN_1: ta.Mapping[object, str] = frozendict({
     builtins.max: 'max1',
     builtins.sorted: 'sorted1',
     builtins.set: 'set1',
+    builtins.next: 'next1',
 })
 
 _LL_KW_BUILTINS: ta.Mapping[tuple[object, bool, int, tuple[str, ...]], str] = frozendict({
@@ -516,8 +519,11 @@ def ll_builtin_kind(obj: object, nargs: int, arg0: Value | None) -> str | None:
                 return None
             return 'list1' if obj is builtins.list else 'tuple1'
         return None
-    if nargs == 2 and obj is builtins.sum:
-        return 'sum2'
+    if nargs == 2:
+        if obj is builtins.sum:
+            return 'sum2'
+        if obj is builtins.next:
+            return 'next2'
     return None
 
 

@@ -12,18 +12,23 @@ import typing as ta
 from ...utils import dataclasses as dc
 from ..load import loadsz
 from ..load import storesz
+from ..ops import J
 from ..ops import O
 from ..ops import is_load
 from ..ops import is_store
 from ..types import CBITS
 from ..types import KD
 from ..types import KL
+from ..types import KS
+from ..types import KW
 from ..types import RCON
 from ..types import RMEM
 from ..types import RSLOT
 from ..types import RTMP
+from ..types import Blk
 from ..types import Fn
 from ..types import Ins
+from ..types import R
 from ..types import Ref
 from ..types import is_reg
 from ..types import kwide
@@ -65,13 +70,27 @@ _PURE_STOP_OPS: ta.AbstractSet[int] = frozenset((
 @dc.dataclass(frozen=True, slots=True)
 class MemPair:
     is_store: bool
-    cls: int     # KL or KD
-    r1: int      # register id at [base, off], or XZR_REG for xzr store
-    r2: int      # register id at [base, off + 8], or XZR_REG for xzr store
+    cls: int     # KL, KD, KW, or KS
+    r1: int      # register id at [base, off], or XZR_REG for xzr/wzr store
+    r2: int      # register id at [base, off + size], or XZR_REG for xzr/wzr store
     base: int    # base register id (R0..LR or SP)
-    off: int     # 8-byte-aligned offset in [-512, 504]
+    off: int     # aligned offset in [-512, 504] (8-byte) or [-256, 252] (4-byte)
+    size: int = 8            # element size in bytes (4 or 8)
+    signed_word: bool = False  # True -> `ldpsw` (32-bit sign-extended into KL)
     is_slot: bool = False
     is_spill: bool = False
+
+
+@dc.dataclass(frozen=True, slots=True)
+class MulAcc:
+    """Post-RA `mul r, a, b; add/sub r, ...` fused into `madd`/`msub r, a, b, c`."""
+
+    is_sub: bool
+    cls: int     # KW or KL
+    rd: int
+    rn: int
+    rm: int
+    ra: int
 
 
 class _Access(ta.NamedTuple):
@@ -80,6 +99,8 @@ class _Access(ta.NamedTuple):
     reg: int      # register id or XZR_REG
     base: int
     off: int
+    size: int     # 4 or 8
+    signed_word: bool
     is_slot: bool
     is_spill: bool
 
@@ -101,7 +122,7 @@ def _resolve_addr(
 
     if rt == RMEM:
         m = fn.mem[ref_val(ref)]
-        if is_reg(m.base) and R0 <= ref_val(m.base) <= SP and m.offset.type == CBITS:
+        if req(m.index, R) and is_reg(m.base) and R0 <= ref_val(m.base) <= SP and m.offset.type == CBITS:
             return ref_val(m.base), m.offset.bits, False, False
 
     return None
@@ -118,9 +139,15 @@ def _is_data_reg(ref: Ref, cls: int) -> bool:
     if not is_reg(ref):
         return False
     rv = ref_val(ref)
-    if cls == KL:
+    if cls in (KL, KW):
         return R0 <= rv <= LR and rv != IP1
     return V0 <= rv <= V30
+
+
+def _off_ok(off: int, sz: int) -> bool:
+    if sz == 8:
+        return (off & 7) == 0 and -512 <= off <= 512
+    return (off & 3) == 0 and -256 <= off <= 256
 
 
 def _classify(
@@ -130,40 +157,62 @@ def _classify(
 ) -> _Access | None:
     op = i.op
     cls = i.cls
-    if op == O.load and cls in (KL, KD) and _is_data_reg(i.to, cls):
+    if op == O.load and cls in (KL, KD, KW, KS) and _is_data_reg(i.to, cls):
         addr = _resolve_addr(i.arg0, fn, slot_fn)
         if addr is None:
             return None
         base, off, is_slot, is_spill = addr
-        if base != IP1 and (off & 7) == 0 and -512 <= off <= 512:
-            return _Access(False, cls, ref_val(i.to), base, off, is_slot, is_spill)
+        sz = 8 if cls in (KL, KD) else 4
+        if base != IP1 and _off_ok(off, sz):
+            return _Access(False, cls, ref_val(i.to), base, off, sz, False, is_slot, is_spill)
         return None
 
-    if op == O.copy and cls in (KL, KD) and not req(i.to, i.arg0):
+    if op == O.loaduw and cls in (KW, KL) and _is_data_reg(i.to, KW):
+        # 32-bit `ldp w1, w2` zero-extends both destinations into x1/x2 just like `ldr w`.
+        addr = _resolve_addr(i.arg0, fn, slot_fn)
+        if addr is None:
+            return None
+        base, off, is_slot, is_spill = addr
+        if base != IP1 and _off_ok(off, 4):
+            return _Access(False, KW, ref_val(i.to), base, off, 4, False, is_slot, is_spill)
+        return None
+
+    if op == O.loadsw and cls in (KW, KL) and _is_data_reg(i.to, cls):
+        addr = _resolve_addr(i.arg0, fn, slot_fn)
+        if addr is None:
+            return None
+        base, off, is_slot, is_spill = addr
+        if base != IP1 and _off_ok(off, 4):
+            return _Access(False, cls, ref_val(i.to), base, off, 4, cls == KL, is_slot, is_spill)
+        return None
+
+    if op == O.copy and cls in (KL, KD, KW, KS) and not req(i.to, i.arg0):
+        sz = 8 if cls in (KL, KD) else 4
         if _is_data_reg(i.to, cls) and ref_type(i.arg0) == RSLOT:
             off = slot_fn(i.arg0)
-            if (off & 7) == 0 and -512 <= off <= 512:
-                return _Access(False, cls, ref_val(i.to), FP, off, True, _is_spill_slot(i.arg0, fn))
+            if _off_ok(off, sz):
+                return _Access(False, cls, ref_val(i.to), FP, off, sz, False, True, _is_spill_slot(i.arg0, fn))
             return None
 
         if ref_type(i.to) == RSLOT:
             off = slot_fn(i.to)
-            if (off & 7) != 0 or not -512 <= off <= 512:
+            if not _off_ok(off, sz):
                 return None
             is_spill = _is_spill_slot(i.to, fn)
             if _is_data_reg(i.arg0, cls):
-                return _Access(True, cls, ref_val(i.arg0), FP, off, True, is_spill)
-            if cls == KL and _is_zero_con(i.arg0, fn):
-                return _Access(True, KL, XZR_REG, FP, off, True, is_spill)
+                return _Access(True, cls, ref_val(i.arg0), FP, off, sz, False, True, is_spill)
+            if cls in (KL, KW) and _is_zero_con(i.arg0, fn):
+                return _Access(True, cls, XZR_REG, FP, off, sz, False, True, is_spill)
 
         return None
 
-    if op in (O.storel, O.stored):
-        scls = KL if op == O.storel else KD
+    if op in (O.storel, O.stored, O.storew, O.stores):
+        scls = KL if op == O.storel else KD if op == O.stored else KW if op == O.storew else KS
+        sz = 8 if scls in (KL, KD) else 4
         if _is_data_reg(i.arg0, scls):
             reg = ref_val(i.arg0)
 
-        elif scls == KL and _is_zero_con(i.arg0, fn):
+        elif scls in (KL, KW) and _is_zero_con(i.arg0, fn):
             reg = XZR_REG
 
         else:
@@ -173,8 +222,8 @@ def _classify(
         if addr is None:
             return None
         base, off, is_slot, is_spill = addr
-        if base != IP1 and (off & 7) == 0 and -512 <= off <= 512:
-            return _Access(True, scls, reg, base, off, is_slot, is_spill)
+        if base != IP1 and _off_ok(off, sz):
+            return _Access(True, scls, reg, base, off, sz, False, is_slot, is_spill)
 
     return None
 
@@ -279,25 +328,35 @@ def _add_regs(i: Ins, fn: Fn, blocked: set[int]) -> None:
 
 
 def _make_pair(c1: _Access, c2: _Access) -> MemPair | None:
-    if c1.is_store != c2.is_store or c1.cls != c2.cls or c1.base != c2.base:
+    if (
+            c1.is_store != c2.is_store or
+            c1.cls != c2.cls or
+            c1.base != c2.base or
+            c1.size != c2.size or
+            c1.signed_word != c2.signed_word
+    ):
         return None
+    sz = c1.size
     diff = c2.off - c1.off
-    if diff == 8:
+    if diff == sz:
         lo = c1.off
         r1, r2 = c1.reg, c2.reg
 
-    elif diff == -8:
+    elif diff == -sz:
         lo = c2.off
         r1, r2 = c2.reg, c1.reg
 
     else:
         return None
 
-    if not -512 <= lo <= 504 or (lo & 7) != 0:
+    if sz == 8:
+        if not -512 <= lo <= 504 or (lo & 7) != 0:
+            return None
+    elif not -256 <= lo <= 252 or (lo & 3) != 0:
         return None
 
     if not c1.is_store:
-        # ARM64 ldp is UNPREDICTABLE when Rt == Rt2; c1 overwriting base invalidates c2's address.
+        # ARM64 ldp/ldpsw is UNPREDICTABLE when Rt == Rt2; c1 overwriting base invalidates c2's address.
         if c1.reg == c2.reg or c1.reg == c1.base:
             return None
 
@@ -308,19 +367,111 @@ def _make_pair(c1: _Access, c2: _Access) -> MemPair | None:
         r2,
         c1.base,
         lo,
+        size=sz,
+        signed_word=c1.signed_word,
         is_slot=c1.is_slot and c2.is_slot,
         is_spill=c1.is_spill and c2.is_spill,
     )
+
+
+def _reg_dead_after(
+        reg: int,
+        work: list[Ins | MemPair | MulAcc],
+        start: int,
+        b: Blk | None,
+        fn: Fn,
+) -> bool:
+    if reg == FP:
+        return False
+    for j in range(start, len(work)):
+        wj = work[j]
+        if isinstance(wj, MemPair):
+            if wj.base == reg or (wj.is_store and reg in (wj.r1, wj.r2)):
+                return False
+            if not wj.is_store and reg in (wj.r1, wj.r2):
+                return True
+            continue
+        if isinstance(wj, MulAcc):
+            if reg in (wj.rn, wj.rm, wj.ra):
+                return False
+            if wj.rd == reg:
+                return True
+            continue
+        if wj.op in (O.call, O.coldmap, O.swap, O.vastart, O.vaarg):
+            return False
+        for a in (wj.arg0, wj.arg1):
+            if is_reg(a) and ref_val(a) == reg:
+                return False
+            if ref_type(a) == RMEM:
+                m = fn.mem[ref_val(a)]
+                if (is_reg(m.base) and ref_val(m.base) == reg) or (is_reg(m.index) and ref_val(m.index) == reg):
+                    return False
+        if is_reg(wj.to) and ref_val(wj.to) == reg:
+            return True
+    if b is None:
+        return False
+    jt = b.jmp.type
+    if jt == J.ret0:
+        return True
+    if jt in (J.retw, J.retl, J.rets, J.retd):
+        if is_reg(b.jmp.arg) and ref_val(b.jmp.arg) == reg:
+            return False
+        return reg != R0
+    return False
+
+
+def _try_mul_acc(
+        i1: Ins,
+        i2: Ins,
+        work: list[Ins | MemPair | MulAcc],
+        after_idx: int,
+        b: Blk | None,
+        fn: Fn,
+) -> MulAcc | None:
+    """Fuse adjacent `mul t, a, b; add/sub d, ...` into `madd`/`msub d, a, b, c` when `t` is dead after `i2`."""
+
+    if i1.op != O.mul or i1.cls not in (KW, KL):
+        return None
+    if i2.op not in (O.add, O.sub) or i2.cls != i1.cls:
+        return None
+    if not (
+            _is_data_reg(i1.to, i1.cls) and
+            _is_data_reg(i1.arg0, i1.cls) and
+            _is_data_reg(i1.arg1, i1.cls) and
+            _is_data_reg(i2.to, i2.cls) and
+            _is_data_reg(i2.arg0, i2.cls) and
+            _is_data_reg(i2.arg1, i2.cls)
+    ):
+        return None
+    if i2.op == O.add:
+        if req(i2.arg0, i1.to) and not req(i2.arg1, i1.to):
+            ra = ref_val(i2.arg1)
+        elif req(i2.arg1, i1.to) and not req(i2.arg0, i1.to):
+            ra = ref_val(i2.arg0)
+        else:
+            return None
+        is_sub = False
+    else:
+        # `msub rd, rn, rm, ra` computes `ra - rn * rm` (so `i2` must be `sub d, ra, t`).
+        if not (req(i2.arg1, i1.to) and not req(i2.arg0, i1.to)):
+            return None
+        ra = ref_val(i2.arg0)
+        is_sub = True
+
+    if not req(i2.to, i1.to) and not _reg_dead_after(ref_val(i1.to), work, after_idx, b, fn):
+        return None
+    return MulAcc(is_sub, i1.cls, ref_val(i2.to), ref_val(i1.arg0), ref_val(i1.arg1), ra)
 
 
 def pair_block(
         ins: list[Ins],
         fn: Fn,
         slot_fn: ta.Callable[[Ref], int],
-) -> list[Ins | MemPair] | None:
+        b: Blk | None = None,
+) -> list[Ins | MemPair | MulAcc] | None:
     """
-    Pair adjacent or nearby 64-bit loads/stores in `ins` into `MemPair` records.
-    Returns None when no pairs are formed (so callers keep the original list untouched).
+    Pair adjacent or nearby 64-bit/32-bit loads/stores in `ins` into `MemPair` records and fuse adjacent
+    `mul + add/sub` into `MulAcc` (`madd`/`msub`). Returns None when nothing changed.
     """
 
     n = len(ins)
@@ -329,14 +480,27 @@ def pair_block(
     # Overlapping windows see the same accesses repeatedly. Classify once and keep the
     # list parallel to work, with None for instructions that cannot start another pair.
     accesses = [_classify(i, fn, slot_fn) for i in ins]
-    if accesses.count(None) > n - 2:
+    has_mul = any(i.op == O.mul for i in ins)
+    if not has_mul and accesses.count(None) > n - 2:
         return None
-    work: list[Ins | MemPair] = list(ins)
+    work: list[Ins | MemPair | MulAcc] = list(ins)
     changed = False
     k = 0
     while k < len(work) - 1:
         c1 = accesses[k]
         if c1 is None:
+            wk = work[k]
+            wk1 = work[k + 1]
+            if (
+                    isinstance(wk, Ins) and
+                    isinstance(wk1, Ins) and
+                    (ma := _try_mul_acc(wk, wk1, work, k + 2, b, fn)) is not None
+            ):
+                work[k] = ma
+                accesses[k] = None
+                del work[k + 1]
+                del accesses[k + 1]
+                changed = True
             k += 1
             continue
 
@@ -358,6 +522,10 @@ def pair_block(
             # Sinking store c1 past work[k+1..j-1] to pair with c2 at work[j].
             for j in range(k + 1, limit):
                 wj = work[j]
+                if isinstance(wj, MulAcc):
+                    if wj.rd == c1.base or wj.rd == c1.reg:
+                        break
+                    continue
                 if isinstance(wj, MemPair):
                     if not wj.is_store and (
                             c1.base in (wj.r1, wj.r2) or
@@ -367,12 +535,12 @@ def pair_block(
                     if _spans_disjoint(
                             c1.base,
                             c1.off,
-                            8,
+                            c1.size,
                             c1.is_slot,
                             c1.is_spill,
                             wj.base,
                             wj.off,
-                            16,
+                            2 * wj.size,
                             wj.is_slot,
                             wj.is_spill,
                     ):
@@ -405,7 +573,7 @@ def pair_block(
                     if _spans_disjoint(
                             c1.base,
                             c1.off,
-                            8,
+                            c1.size,
                             c1.is_slot,
                             c1.is_spill,
                             base_m,
@@ -423,6 +591,14 @@ def pair_block(
             mid_mem_writes: list[tuple[int, int, int, bool, bool]] = []
             for j in range(k + 1, limit):
                 wj = work[j]
+                if isinstance(wj, MulAcc):
+                    if wj.rd == c1.base:
+                        break
+                    blocked.add(wj.rd)
+                    blocked.add(wj.rn)
+                    blocked.add(wj.rm)
+                    blocked.add(wj.ra)
+                    continue
                 if isinstance(wj, MemPair):
                     if not wj.is_store:
                         if c1.base in (wj.r1, wj.r2):
@@ -432,7 +608,7 @@ def pair_block(
                         blocked.add(wj.r2)
                         continue
                     if wj.base == c1.base or (c1.is_spill and not wj.is_slot) or (not c1.is_slot and wj.is_spill):
-                        mid_mem_writes.append((wj.base, wj.off, 16, wj.is_slot, wj.is_spill))
+                        mid_mem_writes.append((wj.base, wj.off, 2 * wj.size, wj.is_slot, wj.is_spill))
                         blocked.add(wj.base)
                         if wj.r1 != XZR_REG:
                             blocked.add(wj.r1)
@@ -449,7 +625,7 @@ def pair_block(
                                 _spans_disjoint(
                                     c2.base,
                                     c2.off,
-                                    8,
+                                    c2.size,
                                     c2.is_slot,
                                     c2.is_spill,
                                     bm,

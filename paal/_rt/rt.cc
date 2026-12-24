@@ -831,8 +831,8 @@ RT_METHOD(
 
 // Quick lock-free probe of a pinned RtCodeState's frameless readiness:
 //  1: has a live fast_frameless_entry
-// -1: already compiled at optimizing tier (READY, tier_up_at == 0) without a frameless entry
-//  0: not yet settled (counting, queued, or first-tier)
+// -1: already settled at optimizing tier (READY, tier_up_at == 0, not transient, no tier-up in flight) without frameless
+//  0: not yet settled (counting, queued, first-tier, or tier-up in flight)
 static PyObject *
 py_state_frameless_status(PyObject *Py_UNUSED(module), PyObject *arg)
 {
@@ -847,9 +847,23 @@ py_state_frameless_status(PyObject *Py_UNUSED(module), PyObject *arg)
     if (_Py_atomic_load_ptr_acquire(&cs->fast_frameless_entry) != nullptr) {
         return PyLong_FromLong(1);
     }
+    if (_Py_atomic_load_int_acquire(&cs->tier_up_queued) != TIER_UP_IDLE) {
+        return PyLong_FromLong(0);
+    }
+    // Re-check after acquiring `tier_up_queued == TIER_UP_IDLE` so we synchronize with `finish_compile_request`
+    // releasing any `set_frameless_entry` installed just before clearing `TIER_UP_IN_FLIGHT`.
+    if (_Py_atomic_load_ptr_acquire(&cs->fast_frameless_entry) != nullptr) {
+        return PyLong_FromLong(1);
+    }
     int status = _Py_atomic_load_int_acquire(&cs->status);
     uint64_t tier_up_at = _Py_atomic_load_uint64_relaxed(&cs->tier_up_at);
-    if (status == CODE_READY && tier_up_at == 0 && _Py_atomic_load_ptr_acquire(&cs->entry) != nullptr) {
+    uint8_t pool = _Py_atomic_load_uint8_relaxed(&cs->active_pool);
+    if (
+        status == CODE_READY &&
+        tier_up_at == 0 &&
+        pool != CODE_POOL_TRANSIENT &&
+        _Py_atomic_load_ptr_acquire(&cs->entry) != nullptr
+    ) {
         return PyLong_FromLong(-1);
     }
     return PyLong_FromLong(0);
@@ -927,8 +941,8 @@ RT_METHOD(
 
 // Quick lock-free probe of a pinned RtCodeState's typed unboxed-int frameless readiness:
 // >0: live signature `sig` of `fast_unboxed_target`
-// -1: already compiled at optimizing tier (READY, tier_up_at == 0) without an unboxed entry
-//  0: not yet settled (counting, queued, or first-tier)
+// -1: already settled at optimizing tier (READY, tier_up_at == 0, not transient, no tier-up in flight) without unboxed
+//  0: not yet settled (counting, queued, first-tier, or tier-up in flight)
 static PyObject *
 py_state_unboxed_sig(PyObject *Py_UNUSED(module), PyObject *arg)
 {
@@ -945,9 +959,22 @@ py_state_unboxed_sig(PyObject *Py_UNUSED(module), PyObject *arg)
     if (ub != nullptr) {
         return PyLong_FromUnsignedLongLong(static_cast<unsigned long long>(ub->sig));
     }
+    if (_Py_atomic_load_int_acquire(&cs->tier_up_queued) != TIER_UP_IDLE) {
+        return PyLong_FromLong(0);
+    }
+    ub = static_cast<UnboxedTarget *>(_Py_atomic_load_ptr_acquire(&cs->fast_unboxed_target));
+    if (ub != nullptr) {
+        return PyLong_FromUnsignedLongLong(static_cast<unsigned long long>(ub->sig));
+    }
     int status = _Py_atomic_load_int_acquire(&cs->status);
     uint64_t tier_up_at = _Py_atomic_load_uint64_relaxed(&cs->tier_up_at);
-    if (status == CODE_READY && tier_up_at == 0 && _Py_atomic_load_ptr_acquire(&cs->entry) != nullptr) {
+    uint8_t pool = _Py_atomic_load_uint8_relaxed(&cs->active_pool);
+    if (
+        status == CODE_READY &&
+        tier_up_at == 0 &&
+        pool != CODE_POOL_TRANSIENT &&
+        _Py_atomic_load_ptr_acquire(&cs->entry) != nullptr
+    ) {
         return PyLong_FromLong(-1);
     }
     return PyLong_FromLong(0);
@@ -1644,7 +1671,7 @@ py_attach_code(PyObject *module, PyObject *args)
         code_state->metadata = metadata;
         code_state->had_frameless = 0;
         code_state->had_unboxed = 0;
-        code_state->active_pool = mem->pool;
+        _Py_atomic_store_uint8_release(&code_state->active_pool, mem->pool);
         _Py_atomic_store_uint8_release(&code_state->cold_probe_state, 0);
         _Py_atomic_store_uint64_relaxed(&code_state->last_used_ns, reclaim_now_ns());
         Py_CLEAR(code_state->failure_reason);

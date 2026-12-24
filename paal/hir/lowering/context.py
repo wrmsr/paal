@@ -1365,7 +1365,9 @@ class LowerContext:
 
     def deps_ok(self) -> MirValue:
         b = self.st.b
-        return b.cmp('cnel', b.load(b.copy(self.st.deps.addr), ty=Ty.L, op='ldarl'), 0, ty=Ty.W)
+        # `DepBlock::valid` is initialized to 1 before `attach_code` release-publishes the entry and only
+        # transitions monotonically 1 -> 0 on invalidation; readers seeing 1 read no newly-published memory.
+        return b.cmp('cnel', b.load(b.copy(self.st.deps.addr), ty=Ty.L, atomic='relaxed'), 0, ty=Ty.W)
 
     def emit_deps_cold_check(self, hand_over: str) -> None:
         if not self.st.cur_cold_deps:
@@ -1799,11 +1801,13 @@ class LowerContext:
                         b.sr_xclose(self.val(a))
 
         if not taken:
+            drop_ids = {id(d) for d in state.drops}
             for entry in state.stack[base:]:
                 v = entry.value
                 if isinstance(v, VirtualBoundMethod):
-                    b.sr_xclose(self.val(v.args[0]))
-                    if v.obj_owned:
+                    if id(v.args[0]) not in drop_ids:
+                        b.sr_xclose(self.val(v.args[0]))
+                    if v.obj_owned and id(v.args[1]) not in drop_ids:
                         b.sr_xclose(self.val(v.args[1]))
 
                 elif isinstance(v, VirtualRecord) and entry.owned and not entry.dup and v.owned_mask:

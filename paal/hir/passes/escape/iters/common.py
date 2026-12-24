@@ -16,13 +16,10 @@ from ....ir.ops import BoxInt
 from ....ir.ops import BuildList
 from ....ir.ops import BuildTuple
 from ....ir.ops import Close
-from ....ir.ops import DeleteField
-from ....ir.ops import DictItem
 from ....ir.ops import Generic
 from ....ir.ops import GuardTupleLen
 from ....ir.ops import GuardType
 from ....ir.ops import ListAppend
-from ....ir.ops import LoadField
 from ....ir.ops import LoadStack
 from ....ir.ops import Null
 from ....ir.ops import Op
@@ -35,6 +32,7 @@ from ....ir.ops import TupleItem
 from ....ir.ops import VirtualEnumIter
 from ....ir.ops import VirtualSeqIter
 from ....ir.ops import VirtualTupleIter
+from ....ir.ops import op_landing
 from ....ir.reps import Rep
 from ....ir.states import FrameState
 from ....ir.values import Phi
@@ -98,8 +96,8 @@ def _check_op_iter_state(op: Op, st: FrameState, iter_val: Value) -> bool:
         ):
             return False
 
-    if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
-        if op.landing.level > d:
+    if (land := op_landing(op)) is not None:
+        if land.level > d:
             return False
 
     return not has_deeper_handler(d, op_instrs(op))

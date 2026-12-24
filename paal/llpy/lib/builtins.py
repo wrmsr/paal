@@ -15,6 +15,7 @@ from ..layouts import LL
 from ..layouts import LONG
 from ..layouts import OBJ
 from ..layouts import ROTE
+from ..layouts import STOP_ITER_VALUE_OFF
 from ..layouts import PyBytes
 from ..layouts import PyCode
 from ..layouts import PyDict
@@ -35,6 +36,7 @@ from ..types import NULL
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_load_u8_relaxed
 from ..types import atomic_load_u64_relaxed
+from ..types import atomic_store_u8_relaxed
 from ..types import bool_
 from ..types import call_ptr
 from ..types import cpy
@@ -130,6 +132,7 @@ VALUE_ERROR_ADDR: int = id(ValueError)
 INDEX_ERROR_ADDR: int = id(IndexError)
 STOP_ITER_ADDR: int = id(StopIteration)
 BUILTIN_SUM_ADDR: int = id(builtins.sum)
+BUILTIN_NEXT_ADDR: int = id(builtins.next)
 LIST_SORT_ADDR: int = id(list.sort)
 _KW_KEY: tuple[str, ...] = ('key',)
 _KW_REV: tuple[str, ...] = ('reverse',)
@@ -187,6 +190,9 @@ TSTATE_EVAL_BREAKER_OFF: int = LL['tstate_eval_breaker_offset']
 TSTATE_C_STACK_SOFT_LIMIT_OFF: int = ENTRY['tstate_c_stack_soft_limit_offset']
 LIST_ITEMS_OFF: int = OBJ.list_items_offset
 GC_BITS_SHARED: int = OBJ.gc_bits_shared
+OB_GC_BITS_OFF: int = OBJ.ob_gc_bits_offset
+GC_BITS_TRACKED: int = LL['gc_bits_tracked']
+TPFLAGS_HAVE_GC: int = LL['tpflags_have_gc']
 OB_MUTEX_OFF: int = LL['ob_mutex_offset']
 _BA_LAY = bytearray_layout()
 BA_VALID: int = 1 if _BA_LAY.valid else 0
@@ -639,39 +645,23 @@ def _ll_builtin_all_any(tstate: ptr, iterable: ptr, is_any: bool_) -> i32:
         return bares
 
     elif tp == GEN_TYPE_ADDR:
-        out_slot: ptr = stack_alloc(8)
         while True:
-            how: i32 = call_ptr(
-                ptr(RT_GEN_RESUME_ADDR),
-                i32,
-                (ptr, tstate),
-                (ptr, iterable),
-                (ptr, NULL),
-                (ptr, out_slot),
-            )
-            if how == i32(0):
-                gitem: ptr = load_ptr(out_slot, 0)
-                gt: i32 = _fast_is_true(gitem)
-                decref(gitem, tid)
-                if unlikely(gt < i32(0)):
+            gitem: ptr = rt.ll_gen_next_fast(tstate, iterable, tid)
+            if gitem == NULL:
+                if unlikely(cpy.PyErr_Occurred() != NULL):
                     return i32(-1)
-
-                if is_any:
-                    if gt != i32(0):
-                        return i32(1)
-                else:
-                    if gt == i32(0):
-                        return i32(0)
-
-            elif how == i32(1):
-                decref(load_ptr(out_slot, 0), tid)
                 return i32(0) if is_any else i32(1)
-
-            elif how == i32(GEN_NOT_TAKEN):
-                break
-
-            else:
+            gt: i32 = _fast_is_true(gitem)
+            decref(gitem, tid)
+            if unlikely(gt < i32(0)):
                 return i32(-1)
+
+            if is_any:
+                if gt != i32(0):
+                    return i32(1)
+            else:
+                if gt == i32(0):
+                    return i32(0)
 
     it: ptr = cpy.PyObject_GetIter(iterable)
     if unlikely(it == NULL):
@@ -998,7 +988,16 @@ def ll_builtin_list(tstate: ptr, iterable: ptr) -> ptr:
 
         return res_t
 
-    elif tp in (GEN_TYPE_ADDR, MAP_TYPE_ADDR, FILTER_TYPE_ADDR):
+    elif tp == GEN_TYPE_ADDR:
+        res_gen: ptr = cpy.PyList_New(0)
+        if unlikely(res_gen == NULL):
+            return NULL
+        if unlikely(rt.ll_gen_drain_list(tstate, iterable, res_gen, tid) < i32(0)):
+            decref(res_gen, tid)
+            return NULL
+        return res_gen
+
+    elif tp in (MAP_TYPE_ADDR, FILTER_TYPE_ADDR):
         res_g: ptr = cpy.PyList_New(0)
         if unlikely(res_g == NULL):
             return NULL
@@ -1017,6 +1016,32 @@ def ll_builtin_list(tstate: ptr, iterable: ptr) -> ptr:
                 return NULL
 
     return cpy.PySequence_List(iterable)
+
+
+# cpy: Objects/tupleobject.c:_PyTuple_MaybeUntrack, Include/internal/pycore_gc.h:_PyObject_GC_MAY_BE_TRACKED
+@mir_inline
+def _maybe_untrack_fresh_tuple(tup: ptr) -> None:
+    if tup == NULL:
+        return
+    n: i64 = PyVarObj(tup).ob_size
+    if n == 0:
+        return
+    i: i64 = 0
+    while i < n:
+        el: ptr = load_ptr(tup, TUPLE_ITEMS_OFF + i * 8)
+        etp: ptr = PyObj(el).ob_type
+        if (PyType(etp).tp_flags & TPFLAGS_HAVE_GC) != 0:
+            if (
+                    etp != TUPLE_TYPE_ADDR or
+                    (atomic_load_u8_relaxed(el, OB_GC_BITS_OFF) & u8(GC_BITS_TRACKED)) != u8(0)
+            ):
+                return
+        i += 1
+    atomic_store_u8_relaxed(
+        tup,
+        OB_GC_BITS_OFF,
+        atomic_load_u8_relaxed(tup, OB_GC_BITS_OFF) & u8(~GC_BITS_TRACKED),
+    )
 
 
 # cpy: Objects/abstract.c:PySequence_Tuple, Objects/listobject.c:PyList_AsTuple
@@ -1046,18 +1071,93 @@ def ll_builtin_tuple(tstate: ptr, iterable: ptr) -> ptr:
                     mutex_unlock(iterable)
                 return NULL
             src: ptr = l_in.ob_item
+            track_l: bool_ = False
             i: i64 = 0
             while i < sz:
                 el: ptr = load_ptr(src, i * 8)
                 incref(el, tid)
+                eltp: ptr = PyObj(el).ob_type
+                if (PyType(eltp).tp_flags & TPFLAGS_HAVE_GC) != 0:
+                    if (
+                            eltp != TUPLE_TYPE_ADDR or
+                            (atomic_load_u8_relaxed(el, OB_GC_BITS_OFF) & u8(GC_BITS_TRACKED)) != u8(0)
+                    ):
+                        track_l = True
                 store_ptr(tup_l, TUPLE_ITEMS_OFF + i * 8, el)
                 i += 1
 
             if not tup_uniq:
                 mutex_unlock(iterable)
+            if not track_l and sz != 0:
+                atomic_store_u8_relaxed(
+                    tup_l,
+                    OB_GC_BITS_OFF,
+                    atomic_load_u8_relaxed(tup_l, OB_GC_BITS_OFF) & u8(~GC_BITS_TRACKED),
+                )
             return tup_l
 
-    elif tp in (GEN_TYPE_ADDR, MAP_TYPE_ADDR, FILTER_TYPE_ADDR):
+    elif tp == GEN_TYPE_ADDR:
+        buf_g: ptr = stack_alloc(128)  # 16 pointers
+        st_g: ptr = stack_alloc(8)
+        ng: i64 = rt.ll_gen_drain_buf(tstate, iterable, buf_g, i64(16), tid, st_g)
+        gst: i32 = load_i32(st_g, 0)
+        if unlikely(gst < i32(0)):
+            kg: i64 = 0
+            while kg < ng:
+                decref(load_ptr(buf_g, kg * 8), tid)
+                kg += 1
+            return NULL
+
+        if likely(gst == i32(0)):
+            tup_g: ptr = cpy.PyTuple_New(ng)
+            if unlikely(tup_g == NULL):
+                kg2: i64 = 0
+                while kg2 < ng:
+                    decref(load_ptr(buf_g, kg2 * 8), tid)
+                    kg2 += 1
+                return NULL
+            jg: i64 = 0
+            track_g: bool_ = False
+            while jg < ng:
+                el_g: ptr = load_ptr(buf_g, jg * 8)
+                egtp: ptr = PyObj(el_g).ob_type
+                if (PyType(egtp).tp_flags & TPFLAGS_HAVE_GC) != 0:
+                    if (
+                            egtp != TUPLE_TYPE_ADDR or
+                            (atomic_load_u8_relaxed(el_g, OB_GC_BITS_OFF) & u8(GC_BITS_TRACKED)) != u8(0)
+                    ):
+                        track_g = True
+                store_ptr(tup_g, TUPLE_ITEMS_OFF + jg * 8, el_g)
+                jg += 1
+            if not track_g and ng != 0:
+                atomic_store_u8_relaxed(
+                    tup_g,
+                    OB_GC_BITS_OFF,
+                    atomic_load_u8_relaxed(tup_g, OB_GC_BITS_OFF) & u8(~GC_BITS_TRACKED),
+                )
+            return tup_g
+
+        lst_g: ptr = cpy.PyList_New(ng)
+        if unlikely(lst_g == NULL):
+            kg3: i64 = 0
+            while kg3 < ng:
+                decref(load_ptr(buf_g, kg3 * 8), tid)
+                kg3 += 1
+            return NULL
+        ldst_g: ptr = PyList(lst_g).ob_item
+        jg2: i64 = 0
+        while jg2 < ng:
+            store_ptr(ldst_g, jg2 * 8, load_ptr(buf_g, jg2 * 8))
+            jg2 += 1
+        if unlikely(rt.ll_gen_drain_list(tstate, iterable, lst_g, tid) < i32(0)):
+            decref(lst_g, tid)
+            return NULL
+        tup_gb: ptr = cpy.PyList_AsTuple(lst_g)
+        decref(lst_g, tid)
+        _maybe_untrack_fresh_tuple(tup_gb)
+        return tup_gb
+
+    elif tp in (MAP_TYPE_ADDR, FILTER_TYPE_ADDR):
         buf: ptr = stack_alloc(128)  # 16 pointers
         n: i64 = 0
         while n < 16:
@@ -1081,10 +1181,25 @@ def ll_builtin_tuple(tstate: ptr, iterable: ptr) -> ptr:
                     return NULL
 
                 j: i64 = 0
+                track_s: bool_ = False
                 while j < n:
-                    store_ptr(tup_s, TUPLE_ITEMS_OFF + j * 8, load_ptr(buf, j * 8))
+                    el_s: ptr = load_ptr(buf, j * 8)
+                    estp: ptr = PyObj(el_s).ob_type
+                    if (PyType(estp).tp_flags & TPFLAGS_HAVE_GC) != 0:
+                        if (
+                                estp != TUPLE_TYPE_ADDR or
+                                (atomic_load_u8_relaxed(el_s, OB_GC_BITS_OFF) & u8(GC_BITS_TRACKED)) != u8(0)
+                        ):
+                            track_s = True
+                    store_ptr(tup_s, TUPLE_ITEMS_OFF + j * 8, el_s)
                     j += 1
 
+                if not track_s and n != 0:
+                    atomic_store_u8_relaxed(
+                        tup_s,
+                        OB_GC_BITS_OFF,
+                        atomic_load_u8_relaxed(tup_s, OB_GC_BITS_OFF) & u8(~GC_BITS_TRACKED),
+                    )
                 return tup_s
 
             store_ptr(buf, n * 8, item)
@@ -1115,6 +1230,7 @@ def ll_builtin_tuple(tstate: ptr, iterable: ptr) -> ptr:
 
                 tup_b: ptr = cpy.PyList_AsTuple(lst)
                 decref(lst, tid)
+                _maybe_untrack_fresh_tuple(tup_b)
                 return tup_b
 
             if unlikely(_fast_list_append_steal(lst, item2, tid) < i32(0)):
@@ -1384,14 +1500,28 @@ def ll_builtin_tuple_frameless(tstate: ptr, iterable: ptr) -> ptr:
                     mutex_unlock(iterable)
                 return NULL
             src: ptr = l_in.ob_item
+            track_fl: bool_ = False
             i: i64 = 0
             while i < sz:
                 el: ptr = load_ptr(src, i * 8)
                 incref(el, tid)
+                eftp: ptr = PyObj(el).ob_type
+                if (PyType(eftp).tp_flags & TPFLAGS_HAVE_GC) != 0:
+                    if (
+                            eftp != TUPLE_TYPE_ADDR or
+                            (atomic_load_u8_relaxed(el, OB_GC_BITS_OFF) & u8(GC_BITS_TRACKED)) != u8(0)
+                    ):
+                        track_fl = True
                 store_ptr(tup_l, TUPLE_ITEMS_OFF + i * 8, el)
                 i += 1
             if not tup_uniq:
                 mutex_unlock(iterable)
+            if not track_fl and sz != 0:
+                atomic_store_u8_relaxed(
+                    tup_l,
+                    OB_GC_BITS_OFF,
+                    atomic_load_u8_relaxed(tup_l, OB_GC_BITS_OFF) & u8(~GC_BITS_TRACKED),
+                )
             return tup_l
         return cpy.PySequence_Tuple(iterable)
 
@@ -1486,6 +1616,111 @@ def ll_builtin_set_frameless(tstate: ptr, iterable: ptr) -> ptr:
     return ptr(1)
 
 
+# cpy: Python/bltinmodule.c:builtin_next
+@mir_fn
+def ll_builtin_next1(tstate: ptr, it: ptr) -> ptr:
+    """Fast `next(it)` driving compiled generators and builtin iterators directly without C-to-Python callbacks."""
+
+    tp: ptr = PyObj(it).ob_type
+    if tp == GEN_TYPE_ADDR:
+        return rt.ll_gen_send(tstate, it, ptr(NONE_ADDR))
+
+    if tp in (LISTITER_TYPE_ADDR, TUPLEITER_TYPE_ADDR, RANGEITER_TYPE_ADDR):
+        tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+        res: ptr = _ll_iter_next_leaf(tstate, it, tid)
+        if likely(res != NULL):
+            return res
+        if cpy.PyErr_Occurred() == NULL:
+            cpy.PyErr_SetNone(ptr(STOP_ITER_ADDR))
+        return NULL
+
+    argv: ptr = stack_alloc(8)
+    store_ptr(argv, 0, it)
+    return cpy.PyObject_Vectorcall(ptr(BUILTIN_NEXT_ADDR), argv, u64(1), NULL)
+
+
+# cpy: Python/bltinmodule.c:builtin_next, Include/cpython/pyerrors.h:PyStopIterationObject
+@mir_fn
+def ll_builtin_next1_val(tstate: ptr, it: ptr, out_slot: ptr) -> i32:
+    """
+    Zero-allocation `StopIteration` variant of `ll_builtin_next1`: returns 0 on item (`*out_slot`), 1 on
+    `StopIteration` (`*out_slot` = owned `.value`, no `StopIteration` or traceback allocated), or -1 on error.
+    """
+
+    tp: ptr = PyObj(it).ob_type
+    if tp == GEN_TYPE_ADDR:
+        return rt.ll_gen_send_val(tstate, it, ptr(NONE_ADDR), out_slot)
+
+    tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+    if tp in (LISTITER_TYPE_ADDR, TUPLEITER_TYPE_ADDR, RANGEITER_TYPE_ADDR):
+        res: ptr = _ll_iter_next_leaf(tstate, it, tid)
+        if likely(res != NULL):
+            store_ptr(out_slot, 0, res)
+            return i32(0)
+        if cpy.PyErr_Occurred() == NULL:
+            store_ptr(out_slot, 0, ptr(NONE_ADDR))
+            return i32(1)
+        return i32(-1)
+
+    argv: ptr = stack_alloc(8)
+    store_ptr(argv, 0, it)
+    res2: ptr = cpy.PyObject_Vectorcall(ptr(BUILTIN_NEXT_ADDR), argv, u64(1), NULL)
+    if res2 != NULL:
+        store_ptr(out_slot, 0, res2)
+        return i32(0)
+
+    if STOP_ITER_VALUE_OFF != 0 and cpy.PyErr_ExceptionMatches(ptr(STOP_ITER_ADDR)) != 0:
+        exc: ptr = cpy.PyErr_GetRaisedException()
+        if likely(PyObj(exc).ob_type == ptr(STOP_ITER_ADDR)):
+            val: ptr = load_ptr(exc, STOP_ITER_VALUE_OFF)
+            if val == NULL:
+                val = ptr(NONE_ADDR)
+            incref(val, tid)
+            decref(exc, tid)
+            store_ptr(out_slot, 0, val)
+            return i32(1)
+        cpy.PyErr_SetRaisedException(exc)
+    return i32(-1)
+
+
+# cpy: Python/bltinmodule.c:builtin_next
+@mir_fn
+def ll_builtin_next2(tstate: ptr, it: ptr, default: ptr) -> ptr:
+    """Fast `next(it, default)` returning `default` with zero `StopIteration` allocation on exhaustion."""
+
+    tp: ptr = PyObj(it).ob_type
+    if tp == GEN_TYPE_ADDR:
+        tid_g: u64 = load_u64(tstate, TSTATE_TID_OFF)
+        res_g: ptr = rt.ll_gen_next_fast(tstate, it, tid_g)
+        if likely(res_g != NULL):
+            return res_g
+        if unlikely(cpy.PyErr_Occurred() != NULL):
+            return NULL
+        incref(default, tid_g)
+        return default
+
+    if tp in (
+            LISTITER_TYPE_ADDR,
+            TUPLEITER_TYPE_ADDR,
+            RANGEITER_TYPE_ADDR,
+            MAP_TYPE_ADDR,
+            FILTER_TYPE_ADDR,
+    ):
+        tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
+        res: ptr = _ll_iter_next_fast(tstate, it, tid)
+        if likely(res != NULL):
+            return res
+        if unlikely(cpy.PyErr_Occurred() != NULL):
+            return NULL
+        incref(default, tid)
+        return default
+
+    argv: ptr = stack_alloc(16)
+    store_ptr(argv, 0, it)
+    store_ptr(argv, 8, default)
+    return cpy.PyObject_Vectorcall(ptr(BUILTIN_NEXT_ADDR), argv, u64(2), NULL)
+
+
 ##
 # Registration
 
@@ -1509,3 +1744,6 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_builtin_set_frameless', ll_builtin_set_frameless)
     reg.register('ll_builtin_min', _ll_builtin_minmax, spec={'is_max': False})
     reg.register('ll_builtin_max', _ll_builtin_minmax, spec={'is_max': True})
+    reg.register('ll_builtin_next1', ll_builtin_next1)
+    reg.register('ll_builtin_next1_val', ll_builtin_next1_val)
+    reg.register('ll_builtin_next2', ll_builtin_next2)

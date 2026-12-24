@@ -22,13 +22,10 @@ from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
-from ..ir.ops import DeleteField
-from ..ir.ops import DictItem
 from ..ir.ops import FloatBinary
 from ..ir.ops import Generic
 from ..ir.ops import IntToFloat
 from ..ir.ops import IsSame
-from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
@@ -36,6 +33,7 @@ from ..ir.ops import Release
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxNumber
+from ..ir.ops import op_landing
 from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
@@ -92,8 +90,8 @@ def _collect_protected_blocks(graph: Graph, order: ta.Sequence[Block], resumed: 
             protected.update(r.block for r in b.term.handlers)
 
         for op in b.ops:
-            if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
-                protected.add(op.landing.entry)
+            if (land := op_landing(op)) is not None:
+                protected.add(land.entry)
     return protected
 
 

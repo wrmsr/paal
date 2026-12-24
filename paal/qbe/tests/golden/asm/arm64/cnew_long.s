@@ -63,8 +63,7 @@ f:
 	mov	x4, x3
 	b	.L1
 .L3:
-	mul	x0, x15, x1
-	add	x0, x4, x0
+	madd	x0, x15, x1, x4
 	add	x0, x5, x0
 	add	x0, x6, x0
 	add	x0, x7, x0

@@ -146,6 +146,8 @@ class ResumedCut:
     leave_op: Op | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     prefix_ops: tuple[Op, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
     extra: ta.Any = dc.field(default=None) | dc.field_options(repr_fn='short')
+    # All virtuals relying on this cut (active iff any vid in `vids` remains active; falls back to `(vid,)`).
+    vids: tuple[VId, ...] = ()
 
 
 @dc.dataclass(slots=True)

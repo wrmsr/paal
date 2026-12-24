@@ -11,14 +11,13 @@ from ..ir.graphs import Yield
 from ..ir.ops import BackEdge
 from ..ir.ops import CallKnown
 from ..ir.ops import Const
-from ..ir.ops import DeleteField
-from ..ir.ops import DictItem
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardFunction
 from ..ir.ops import GuardGlobal
 from ..ir.ops import LoadField
 from ..ir.ops import Op
 from ..ir.ops import Release
+from ..ir.ops import op_landing
 from ..ir.optraits import VIRTUAL_LOOP_ITER_SET
 from ..passes.guards import is_non_clobbering
 from .deps import DepSet
@@ -301,8 +300,8 @@ def plan_deps(
     handler_blocks: set[Block] = set(handler_entries.values())
     for b in order:
         for op in b.ops:
-            if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
-                handler_blocks.add(op.landing.entry)
+            if (land := op_landing(op)) is not None:
+                handler_blocks.add(land.entry)
 
     check_before = _compute_check_barriers(graph, order, in_graph, cands, handler_blocks)
 

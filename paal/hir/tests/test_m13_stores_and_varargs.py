@@ -98,7 +98,12 @@ def test_top_level_store_keeps_and_fresh_ctor_stores() -> None:
         obj = _BranchInit(x, overwrite)
         return (obj.a, obj.b)
 
-    def make_escape(x: int) -> tuple[int, int]:
+    def make_escape(x: int, sink: list[object]) -> tuple[int, int]:
+        obj = _EscapeInit(sink, x)
+        assert sink[0] is obj
+        return (obj.a, obj.b)
+
+    def make_local_escape(x: int) -> tuple[int, int]:
         sink: list[object] = []
         obj = _EscapeInit(sink, x)
         assert sink[0] is obj
@@ -119,7 +124,8 @@ def test_top_level_store_keeps_and_fresh_ctor_stores() -> None:
 
     check(make_point, [(1, 2), ([1, 2], {'k': 'v'}), ('a', None)])
     check(make_branch, [(5, False), (5, True)])
-    check(make_escape, [(7,), (9,)])
+    check(make_escape, [lambda: (7, []), lambda: (9, [])])
+    check(make_local_escape, [(7,), (9,)])
     check(make_fail, [([1], False), ([2], True)])
     check(update_point, [lambda: (_Point(1, 2), 10, 20), lambda: (_Point([1], [2]), [3], [4])])
     check(make_frozen_direct, [(1, 2), ([1], [2])])
@@ -144,11 +150,17 @@ def test_top_level_store_keeps_and_fresh_ctor_stores() -> None:
         assert make_branch(5, False) == (5, 10)
         assert make_branch(5, True) == (15, 10)
 
-        drive(make_escape, [(7,)])
+        drive(make_escape, [(7, []), (9, [])])
         g_me = graph_of(make_escape)
         # First store `self.a` is fresh; second store `self.b` after `sink.append(self)` is NOT fresh.
         assert 'fresh' in g_me, g_me
-        assert make_escape(7) == (7, 8)
+        assert make_escape(7, []) == (7, 8)
+
+        # When `sink` itself is a non-escaping local list, M3 PEA scalar-replaces both `sink` and `_EscapeInit`.
+        drive(make_local_escape, [(7,), (9,)])
+        g_mle = graph_of(make_local_escape)
+        assert 'AllocInstance' not in g_mle and 'BuildList' not in g_mle, g_mle
+        assert make_local_escape(7) == (7, 8)
 
         # Verify __del__ runs immediately on top-level attribute overwrite!
         _Finalizer.log.clear()

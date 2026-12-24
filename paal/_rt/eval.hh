@@ -83,7 +83,7 @@ __attribute__((noinline)) PyObject *
 resume_in_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame, CodeState *entry_code_state);
 
 __attribute__((noinline)) bool
-local_monitors_active(PyCodeObject *code);
+local_monitors_active_locked(PyCodeObject *code);
 
 __attribute__((noinline)) bool
 global_monitors_clean_slow(PyThreadState *tstate);
@@ -199,6 +199,22 @@ finish_yield_of(PyThreadState *tstate, PyGenObject *gen, _PyInterpreterFrame *fr
 
 
 inline bool
+local_monitors_active_tstate(PyThreadState *tstate, PyCodeObject *code, _PyCoMonitoringData *m)
+{
+    uintptr_t civ = _Py_atomic_load_uintptr_acquire(&code->_co_instrumentation_version);
+    uintptr_t tv = _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) &
+        ~static_cast<uintptr_t>(_PY_EVAL_EVENTS_MASK);
+    if (__builtin_expect(civ != 0 && civ == tv, 1)) {
+        static_assert(sizeof(m->local_monitors.tools) == 16, "_Py_LocalMonitors layout changed");
+        uint64_t tools[2];
+        memcpy(tools, m->local_monitors.tools, sizeof tools);
+        return (tools[0] | tools[1]) != 0;
+    }
+    return local_monitors_active_locked(code);
+}
+
+
+inline bool
 monitoring_active(PyInterpreterState *interp, PyCodeObject *code)
 {
     static_assert(sizeof(interp->monitors) == 16, "_Py_GlobalMonitors layout changed");
@@ -209,7 +225,7 @@ monitoring_active(PyInterpreterState *interp, PyCodeObject *code)
         return true;
     }
     _PyCoMonitoringData *m = static_cast<_PyCoMonitoringData *>(_Py_atomic_load_ptr_acquire(&code->_co_monitoring));
-    return m != nullptr && local_monitors_active(code);
+    return m != nullptr && local_monitors_active_locked(code);
 }
 
 
@@ -235,7 +251,7 @@ monitoring_active_tstate(PyThreadState *tstate, PyCodeObject *code)
         return true;
     }
     _PyCoMonitoringData *m = static_cast<_PyCoMonitoringData *>(_Py_atomic_load_ptr_acquire(&code->_co_monitoring));
-    return m != nullptr && local_monitors_active(code);
+    return m != nullptr && local_monitors_active_tstate(tstate, code, m);
 }
 
 
@@ -368,7 +384,8 @@ enter_ready(
     RtState *state,
     PyCodeObject *code,
     CodeState *code_state,
-    JitEntry entry
+    JitEntry entry,
+    bool count_tier_up = true
 ) {
     if (__builtin_expect(_Py_atomic_load_int_relaxed(&state->sync_pending) != 0, 0)) {
         if (!drain_sync_pending(state)) {
@@ -384,11 +401,11 @@ enter_ready(
         reclaim_touch_code_state(code_state);
     }
     uint64_t at = _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at);
-    if ((at != 0 && !tls_self_no_enqueue) || _Py_atomic_load_int_relaxed(&state->call_stats)) {
+    bool do_tier_up = (at != 0 && !tls_self_no_enqueue && count_tier_up);
+    if (do_tier_up || _Py_atomic_load_int_relaxed(&state->call_stats)) {
         uint64_t calls = cs_bump(&code_state->native_calls);
         if (
-            at != 0 &&
-            !tls_self_no_enqueue &&
+            do_tier_up &&
             calls >= at &&
             !budget_compile_paused() &&
             _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)

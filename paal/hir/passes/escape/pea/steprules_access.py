@@ -155,6 +155,8 @@ def _step_tuple_item(ctx: PeaStepCtx, op: TupleItem | LoadTupleItem) -> PeaStepR
 
 @_reads.on(group='reads')
 def _step_item(ctx: PeaStepCtx, op: Item) -> PeaStepResult | None:
+    if op.landing is not None:
+        return None
     st = ctx.st
     recv = op.args[0]
     if recv not in st.aliases:

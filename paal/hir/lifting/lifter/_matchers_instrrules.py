@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'lifter_instr' (fingerprint=e320e291cd14b1d6)."""
+"""Prebuilt compiled matcher for 'lifter_instr' (fingerprint=22d663dc6c0615f8)."""
 import typing as ta
 
 from .instrrules import _r_binary_op as _h__r_binary_op
@@ -47,6 +47,7 @@ from .instrrules import _r_load_small_int as _h__r_load_small_int
 from .instrrules import _r_load_special as _h__r_load_special
 from .instrrules import _r_load_super_attr as _h__r_load_super_attr
 from .instrrules import _r_make_function as _h__r_make_function
+from .instrrules import _r_pop_except as _h__r_pop_except
 from .instrrules import _r_pop_iter as _h__r_pop_iter
 from .instrrules import _r_pop_top as _h__r_pop_top
 from .instrrules import _r_push_null as _h__r_push_null
@@ -71,7 +72,7 @@ from .instrrules import _r_unpack_sequence as _h__r_unpack_sequence
 
 MATCHER_NAME: str = 'lifter_instr'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = 'e320e291cd14b1d665c995dfdeaa9a7e132897f0b656665289be002e79644642'
+FINGERPRINT: str = '22d663dc6c0615f8457439db37c57031e52316a0a973a1aac77f273118fb82e7'
 DISPATCH_BY: ta.Any = ('opinfo', 'name')
 RULE_NAMES: tuple[str, ...] = (
     '_r_load_fast_borrow',
@@ -81,6 +82,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_r_load_fast_pair',
     '_r_load_fast_and_clear',
     '_r_delete_fast',
+    '_r_pop_except',
     '_r_dict_merge',
     '_r_store_fast',
     '_r_store_fast_store_fast',
@@ -169,6 +171,7 @@ DISPATCH: ta.Mapping[ta.Any, ta.Callable[..., ta.Any]] = frozendict({
     'LOAD_FAST_LOAD_FAST': _h__r_load_fast_pair,
     'LOAD_FAST_AND_CLEAR': _h__r_load_fast_and_clear,
     'DELETE_FAST': _h__r_delete_fast,
+    'POP_EXCEPT': _h__r_pop_except,
     'DICT_MERGE': _match_DICT_MERGE,
     'STORE_FAST': _h__r_store_fast,
     'STORE_FAST_STORE_FAST': _h__r_store_fast_store_fast,

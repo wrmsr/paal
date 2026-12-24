@@ -15,18 +15,14 @@ _f:
 	stp	d9, d8, [x29, #48]
 	ldr	d8, [x29, 80]
 	fmov	d9, d6
-	str	s5, [x29, 40]
-	str	s4, [x29, 36]
+	stp	s4, s5, [x29, #36]
 	str	s3, [x29, 32]
-	str	s2, [x29, 24]
-	str	s1, [x29, 20]
+	stp	s1, s2, [x29, #20]
 	str	s0, [x29, 16]
-	ldr	s2, [x29, 24]
-	ldr	s1, [x29, 20]
+	ldp	s1, s2, [x29, #20]
 	ldr	s0, [x29, 16]
 	bl	_phfa3
-	ldr	s2, [x29, 40]
-	ldr	s1, [x29, 36]
+	ldp	s1, s2, [x29, #36]
 	ldr	s0, [x29, 32]
 	bl	_phfa3
 	add	x0, x29, #64

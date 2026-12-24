@@ -21,6 +21,7 @@ from ..fields import ImmField
 from ..fields import LogicalImmField
 from ..fields import MemBaseField
 from ..fields import MemPairField
+from ..fields import MemRegField
 from ..fields import MemSImm9Field
 from ..fields import MemUImm12Field
 from ..fields import MovImmField
@@ -33,6 +34,7 @@ from ..operands import Arm64Barrier
 from ..operands import Arm64BtiKind
 from ..operands import Arm64Condition
 from ..operands import Arm64MemOffset
+from ..operands import Arm64MemReg
 from ..operands import Arm64RegShift
 from ..operands import Arm64ShiftedImmediate
 from ..operands import Arm64ShiftKind
@@ -102,6 +104,11 @@ def _field_samples(f):  # noqa: PLR0911
         return [f.mode(b, o) for b, o in itertools.product(bases, offs)]
     if isinstance(f, MemBaseField):
         return [Arm64MemOffset(find_register(K.X, 3), 0), Arm64MemOffset(find_register(K.SP, 31), 0)]
+    if isinstance(f, MemRegField):
+        bases = [find_register(K.X, 3), find_register(K.SP, 31)]
+        idxs = [find_register(K.X, 4), find_register(K.XZR, 31)]
+        shifts = (0,) if f.scale == 1 else (0, f.scale.bit_length() - 1)
+        return [Arm64MemReg(b, ix, sh) for b, ix, sh in itertools.product(bases, idxs, shifts)]
     if isinstance(f, CondField):
         out = [Arm64Condition.EQ, Arm64Condition.NE, Arm64Condition.HI, Arm64Condition.LE]
         if not f.invert:

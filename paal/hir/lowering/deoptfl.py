@@ -384,12 +384,14 @@ def _emit_fl_coro_sync_deopt(
     fl = check.not_none(lo.fl_state)
     closes: list[int] = []
     seen_vr: set[int] = set()
+    drop_ids = {id(dv) for dv in state.drops}
 
     for entry in state.stack:
         v = entry.value
         if isinstance(v, VirtualBoundMethod):
-            closes.append(emit.hir_val(prog, v.args[0]))
-            if v.obj_owned:
+            if id(v.args[0]) not in drop_ids:
+                closes.append(emit.hir_val(prog, v.args[0]))
+            if v.obj_owned and id(v.args[1]) not in drop_ids:
                 closes.append(emit.hir_val(prog, v.args[1]))
 
         elif (

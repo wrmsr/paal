@@ -93,6 +93,9 @@ class ActiveCallee:
     callee_temps: list[MirValue] = (
         dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     )  # temps kept alive for borrowed callee frame slots
+    virt_ctors: tuple[MirValue | None, ...] = (
+        dc.field(default=()) | dc.field_options(repr_fn='short')
+    )  # materialized virtual ctor_inst refs (stolen by _finish_pushed, closed on normal return)
     has_virt: bool = False    # any frame in chain materialized a pooled VirtualEmptyDict / VirtualTuple
     pops: int = 0             # lent inputs left on ck_frame to close & pop on cold finish
     raised_label: str | None = None
@@ -414,6 +417,7 @@ class CalleeResumer:
             flags: int = 0,
             leaf_start: bool = False,
             leaf_offset: int | None = None,
+            virt_ctors: ta.Sequence[MirValue | None] | None = None,
     ) -> MirValue:
         lo = self._ctx
         b = lo.b
@@ -449,9 +453,15 @@ class CalleeResumer:
 
             b.store(MirConst(raw), b.add(home, 8 * level * stride), ty=Ty.L)
             if has_ctors:
-                ci_word: MirValue = (
-                    b.sr_as_obj_steal(lo.val(cf.ctor_inst)) if cf.ctor_inst is not None else MirConst(0)
-                )
+                orig_idx = len(chain) - 1 - level
+                if cf.ctor_inst is None:
+                    ci_word: MirValue = MirConst(0)
+                elif virt_ctors is not None and orig_idx < len(virt_ctors) and virt_ctors[orig_idx] is not None:
+                    ci_word = b.sr_as_obj_steal(check.not_none(virt_ctors[orig_idx]))
+                elif is_virtual_value(cf.ctor_inst):
+                    ci_word = b.sr_as_obj_steal(lo.materialize_virtual(cf.ctor_inst))
+                else:
+                    ci_word = b.sr_as_obj_steal(lo.val(cf.ctor_inst))
                 b.store(ci_word, b.add(home, 8 * (level * stride + 1)), ty=Ty.L)
 
         return check.not_none(b.call(
@@ -573,6 +583,7 @@ class CalleeResumer:
             b.set_instr_ptr(state.instr.offset)
             prev: MirValue = lo.caller_frame
             callee_temps: list[MirValue] = []
+            virt_ctors: list[MirValue | None] = []
             chain_has_virt = False
             in_cold = aside or bool(b.cur_block and b.cur_block.cold)
             for idx, cf in enumerate(chain):
@@ -597,10 +608,20 @@ class CalleeResumer:
                 if idx == 0:
                     self._emit_resumed_exit(state, outermost, MirConst(0), made, callee_temps)
                 else:
-                    unwound = self._finish_pushed(state, prev, chain[:idx], MirConst(0))
+                    unwound = self._finish_pushed(
+                        state,
+                        prev,
+                        chain[:idx],
+                        MirConst(0),
+                        virt_ctors=virt_ctors,
+                    )
                     self._emit_resumed_exit(state, outermost, unwound, made, callee_temps, dropped=True)
 
                 b.block(ok, cold=in_cold)
+                if cf.ctor_inst is not None and is_virtual_value(cf.ctor_inst):
+                    virt_ctors.append(lo.materialize_virtual(cf.ctor_inst))
+                else:
+                    virt_ctors.append(None)
                 prev = pushed
         finally:
             lo.end_virt_cache()
@@ -615,6 +636,7 @@ class CalleeResumer:
             ck_nlp=ck_nlp,
             made=made,
             callee_temps=callee_temps,
+            virt_ctors=tuple(virt_ctors),
             has_virt=chain_has_virt,
         )
 
@@ -660,13 +682,21 @@ class CalleeResumer:
         else:
             res_arg = b.sr_as_obj_steal(check.not_none(out))
 
-        res_cold = self._finish_pushed(state, ac.ck_frame, chain, res_arg, pops=ac.pops, flags=check_breaker)
+        res_cold = self._finish_pushed(
+            state,
+            ac.ck_frame,
+            chain,
+            res_arg,
+            pops=ac.pops,
+            flags=check_breaker,
+            virt_ctors=ac.virt_ctors,
+        )
         b.store(res_cold, check.not_none(lo.resumed_home), ty=Ty.L)
         b.jmp(finished)
 
         if ac.raised_label is not None:
             b.block(ac.raised_label, cold=True)
-            res_exc = self._finish_pushed(state, ac.ck_frame, chain, MirConst(0))
+            res_exc = self._finish_pushed(state, ac.ck_frame, chain, MirConst(0), virt_ctors=ac.virt_ctors)
             b.store(res_exc, check.not_none(lo.resumed_home), ty=Ty.L)
             b.jmp(finished)
 
@@ -679,6 +709,9 @@ class CalleeResumer:
             b.sr_close(form)
         for tmp in ac.callee_temps:
             b.sr_close(tmp)
+        for vc in ac.virt_ctors:
+            if vc is not None:
+                b.sr_close(vc)
 
     def emit_pure_callee_raised(self, instr: DecodedInstr, state: FrameState) -> None:
         lo = self._ctx
@@ -690,7 +723,7 @@ class CalleeResumer:
         lo.active_callee = None
         outermost = ac.chain[0]
         b.call(lo.helper('PyErr_SetRaisedException'), [(Ty.L, exc)], ty=None)
-        res_exc = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(0))
+        res_exc = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(0), virt_ctors=ac.virt_ctors)
         self._emit_resumed_exit(state, outermost, res_exc, ac.made, ac.callee_temps, dropped=True)
 
     def callee_periodic(
@@ -715,7 +748,7 @@ class CalleeResumer:
         b.jnz_nonnull(went, checked, raised_lbl)
         b.block(raised_lbl, cold=True)
         lo.emit_unlock_all_array_locks()
-        res_exc = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(0))
+        res_exc = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(0), virt_ctors=ac.virt_ctors)
         self._emit_resumed_exit(state, outermost, res_exc, ac.made, ac.callee_temps, dropped=True)
         b.block(checked, cold=True)
         b.jnz(b.cmp('ceql', went, 2, ty=Ty.W), hand_over, go_on)
@@ -744,6 +777,9 @@ class CalleeResumer:
             b.sr_close(form)
         for tmp in ac.callee_temps:
             b.sr_close(tmp)
+        for vc in ac.virt_ctors:
+            if vc is not None:
+                b.sr_close(vc)
         b.jmp(cont)
         b.block(hand_over, cold=True)
         lo.emit_unlock_all_array_locks()
@@ -753,6 +789,7 @@ class CalleeResumer:
             ac.chain,
             MirConst(_NO_RESULT),
             leaf_offset=instr.resume_offset,
+            virt_ctors=ac.virt_ctors,
         )
         self._emit_resumed_exit(state, outermost, res_cold, ac.made, ac.callee_temps, dropped=True)
 
@@ -1167,7 +1204,13 @@ class CalleeResumer:
         if leave or op.quiet:
             for other in op.args[1:]:
                 b.sr_xclose(lo.val(other))
-            res_cold = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(_NO_RESULT))
+            res_cold = self._finish_pushed(
+                state,
+                ac.ck_frame,
+                ac.chain,
+                MirConst(_NO_RESULT),
+                virt_ctors=ac.virt_ctors,
+            )
             self._emit_resumed_exit(state, outermost, res_cold, ac.made, ac.callee_temps, dropped=True)
             b.block(cont)
             return
@@ -1189,7 +1232,13 @@ class CalleeResumer:
         b.block(left_lbl, cold=True)
         for other in op.args[1:]:
             b.sr_xclose(lo.val(other))
-        res_cold = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(_NO_RESULT))
+        res_cold = self._finish_pushed(
+            state,
+            ac.ck_frame,
+            ac.chain,
+            MirConst(_NO_RESULT),
+            virt_ctors=ac.virt_ctors,
+        )
         self._emit_resumed_exit(state, outermost, res_cold, ac.made, ac.callee_temps, dropped=True)
         b.block(back_lbl, cold=True)
         lo.emit_deps_cold_check(left_lbl)
@@ -1197,6 +1246,9 @@ class CalleeResumer:
             b.sr_close(form)
         for tmp in ac.callee_temps:
             b.sr_close(tmp)
+        for vc in ac.virt_ctors:
+            if vc is not None:
+                b.sr_close(vc)
         b.jmp(cont)
         b.block(cont)
 
@@ -1232,7 +1284,14 @@ class CalleeResumer:
 
         lo.sides += 1
         b.block(cold_lbl, cold=True)
-        res = self._finish_pushed(state, ac.ck_frame, ac.chain, finish_result, leaf_offset=leaf_offset)
+        res = self._finish_pushed(
+            state,
+            ac.ck_frame,
+            ac.chain,
+            finish_result,
+            leaf_offset=leaf_offset,
+            virt_ctors=ac.virt_ctors,
+        )
         self._emit_resumed_exit(state, outermost, res, ac.made, ac.callee_temps, dropped=True)
 
         b.block(back_lbl)
@@ -1241,6 +1300,9 @@ class CalleeResumer:
             b.sr_close(form)
         for tmp in ac.callee_temps:
             b.sr_close(tmp)
+        for vc in ac.virt_ctors:
+            if vc is not None:
+                b.sr_close(vc)
         b.jmp(target_lbl)
 
     def for_iter_callee(self, term: ForIter, emitter: Emitter) -> None:
@@ -1283,7 +1345,7 @@ class CalleeResumer:
             raised_lbl, gone = lo.cont(cold=True), lo.cont()
             b.jnz_nonnull(err, raised_lbl, gone)
             b.block(raised_lbl, cold=True)
-            res_exc = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(0))
+            res_exc = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(0), virt_ctors=ac.virt_ctors)
             self._emit_resumed_exit(state, outermost, res_exc, ac.made, ac.callee_temps, dropped=True)
 
             b.block(gone)

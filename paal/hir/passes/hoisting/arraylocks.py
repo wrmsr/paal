@@ -10,10 +10,14 @@ from ...ir.graphs import Leave
 from ...ir.graphs import Return
 from ...ir.graphs import dominators
 from ...ir.ops import ArrayBuf
+from ...ir.ops import ArrayCacheLoad
+from ...ir.ops import ArrayCacheSuspend
 from ...ir.ops import ArrayDoubleItem
 from ...ir.ops import ArrayIntItem
 from ...ir.ops import ArrayLen
 from ...ir.ops import ArrayUnlock
+from ...ir.ops import BackEdge
+from ...ir.ops import BisectInt
 from ...ir.ops import ByteArrayExtend
 from ...ir.ops import ByteArrayExtendZero
 from ...ir.ops import ByteArrayItem
@@ -22,28 +26,37 @@ from ...ir.ops import CallC
 from ...ir.ops import Close
 from ...ir.ops import Compare
 from ...ir.ops import Contains
-from ...ir.ops import DeleteField
-from ...ir.ops import DictItem
 from ...ir.ops import Generic
 from ...ir.ops import GuardNonNull
 from ...ir.ops import GuardType
 from ...ir.ops import IsNone
 from ...ir.ops import IsSame
+from ...ir.ops import Item
 from ...ir.ops import Length
+from ...ir.ops import ListAppend
 from ...ir.ops import ListExtend
+from ...ir.ops import ListRepeat
+from ...ir.ops import ListReversePrefix
+from ...ir.ops import ListSlice
+from ...ir.ops import ListSliceStep
+from ...ir.ops import ListToTuple
 from ...ir.ops import LoadField
 from ...ir.ops import Op
 from ...ir.ops import Release
 from ...ir.ops import StoreArrayDouble
 from ...ir.ops import StoreArrayInt
 from ...ir.ops import StoreByteArrayItem
+from ...ir.ops import StoreListInt
+from ...ir.ops import StoreListSlice
 from ...ir.ops import StructPackInto
 from ...ir.ops import StructUnpackByteArray
+from ...ir.ops import UnpackList
 from ...ir.ops import VirtualRecord
+from ...ir.ops import op_landing
 from ...ir.values import Value
+from ..guards import is_non_clobbering
 from .common import ARR
 from .common import ARRAY_MUT_OPS_TUPLE
-from .common import BA
 from .common import MAX_ARRAY_LOCK_SLOTS
 from .common import dominates
 from .common import is_loop_leave_exit
@@ -278,12 +291,34 @@ _SAFE_LOCKED_ARRAY_USERS: tuple[type[Op], ...] = (
 )
 
 
-def _is_array_lock_unsafe_op(op: Op) -> bool:
+_LIST_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
+    ListAppend,
+    ListExtend,
+    StoreListSlice,
+    ListReversePrefix,
+    ListToTuple,
+    ListSlice,
+    ListSliceStep,
+    ListRepeat,
+    BisectInt,
+    UnpackList,
+)
+
+
+def _is_array_lock_unsafe_op(op: Op, *, has_list_buf: bool = False) -> bool:
     if isinstance(op, StructUnpackByteArray):
         return len(op.args) != 4
 
     if isinstance(op, StructPackInto):
         return len(op.args) != 4 + len(op.plan.fields)
+
+    if has_list_buf:
+        if isinstance(op, StoreListInt) and len(op.args) != 5:
+            return True
+        if isinstance(op, _LIST_LOCK_UNSAFE_OPS):
+            return True
+        if isinstance(op, Release) and (op.observed or op.state is None or op.state.callee is not None):
+            return True
 
     return isinstance(op, _ARRAY_LOCK_UNSAFE_OPS)
 
@@ -360,10 +395,13 @@ def _can_lock_all_bufs(
             elif ub not in body:
                 return False
 
-        # Every use of `arr` inside `body` must be a safe non-locking array op (never escaping or calling C).
+        # Every use of `arr` inside `body` must be a safe non-locking array/list op (never escaping or calling C).
+        is_list_buf = op.typecode == 'list'
         for ub, uop in uses_by_val.get(arr, ()):
             if ub in body and not (
                     isinstance(uop, _SAFE_LOCKED_ARRAY_USERS) or
+                    (is_list_buf and isinstance(uop, Item) and uop.kind is list and len(uop.args) == 4) or
+                    (is_list_buf and isinstance(uop, StoreListInt) and len(uop.args) == 5) or
                     (isinstance(uop, VirtualRecord) and not uop.owned_mask)
             ):
                 return False
@@ -386,8 +424,8 @@ def _emit_loop_array_unlocks(
                 seen_exits.add(s)
                 exit_targets.append(s)
         for bop in b.ops:
-            if isinstance(bop, (LoadField, DeleteField, DictItem)) and bop.landing is not None:
-                le = bop.landing.entry
+            if (land := op_landing(bop)) is not None:
+                le = land.entry
                 if le not in body and le in index and le not in seen_exits:
                     seen_exits.add(le)
                     exit_targets.append(le)
@@ -417,68 +455,194 @@ def _emit_loop_array_unlocks(
             b.ops[ins_at:ins_at] = unlocks
 
 
+def _block_span_op_safe(op: Op, lst: Value) -> bool:
+    if isinstance(op, (BackEdge, ArrayBuf, ArrayUnlock, ArrayCacheLoad, ArrayCacheSuspend)):
+        return False
+    if not is_non_clobbering(op):
+        return False
+    if getattr(op, 'landing', None) is not None:
+        return False
+    if isinstance(op, (_ARRAY_LOCK_UNSAFE_OPS, _LIST_LOCK_UNSAFE_OPS)):
+        return False
+    if isinstance(op, (Close, Release)) and any(a is lst for a in op.args):
+        return False
+    if isinstance(op, Release) and (op.observed or op.state is None or op.state.callee is not None):
+        return False
+    if isinstance(op, StoreListInt):
+        return op.args[0] is lst and len(op.args) == 3
+    return True
+
+
+def _attach_block_list_locks(graph: Graph, order: list[Block]) -> bool:
+    """
+    Batch 2+ consecutive `StoreListInt` (and immediately preceding `Item(list)`) operations targeting the same
+    non-hoisted `list` inside a single basic block under one block-scoped `ArrayBuf('list')` + `ArrayLen` +
+    `ArrayUnlock` span (e.g. `v[0] -= ...; v[1] -= ...; v[2] -= ...` in `nbody`).
+    """
+
+    max_slot = max(
+        (op.lock_slot for b in order for op in b.ops if isinstance(op, ArrayBuf) and op.lock_slot >= 0),
+        default=-1,
+    )
+    block_slot = max_slot + 1
+    if block_slot >= MAX_ARRAY_LOCK_SLOTS:
+        return False
+
+    changed = False
+    for b in order:
+        ops = b.ops
+        n = len(ops)
+        if n < 2:
+            continue
+
+        # Collect non-overlapping safe spans `[lo..hi]` with >= 2 unhoisted `StoreListInt` ops on the same `lst`.
+        spans: list[tuple[int, int, Value]] = []
+        i = 0
+        while i < n:
+            op = ops[i]
+            if not (isinstance(op, StoreListInt) and len(op.args) == 3):
+                i += 1
+                continue
+            lst = op.args[0]
+            first_store = i
+            last_store = i
+            store_cnt = 1
+            j = i + 1
+            while j < n:
+                opj = ops[j]
+                if not _block_span_op_safe(opj, lst):
+                    break
+                if isinstance(opj, StoreListInt) and opj.args[0] is lst and len(opj.args) == 3:
+                    last_store = j
+                    store_cnt += 1
+                j += 1
+
+            if store_cnt >= 2:
+                # Extend `lo` backward across safe ops to include the immediately preceding `Item(list, lst)` if any.
+                lo = first_store
+                prev_limit = spans[-1][1] + 1 if spans else 0
+                k = first_store - 1
+                while k >= prev_limit:
+                    opk = ops[k]
+                    if not _block_span_op_safe(opk, lst):
+                        break
+                    if (
+                        isinstance(opk, Item) and
+                        opk.kind is list and
+                        opk.args[0] is lst and
+                        len(opk.args) == 2 and
+                        opk.landing is None
+                    ):
+                        lo = k
+                    k -= 1
+                spans.append((lo, last_store, lst))
+                i = last_store + 1
+            else:
+                i += 1
+
+        if not spans:
+            continue
+
+        for lo, hi, lst in reversed(spans):
+            lbuf = ta.cast(
+                Op,
+                graph.add(ArrayBuf(
+                    typecode='list',
+                    fmt='',
+                    lock_slot=block_slot,
+                    check_type=False,
+                    args=[lst],
+                )),
+            )
+            llen = ta.cast(Op, graph.add(ArrayLen(args=[lst, lbuf])))
+            unlock = ta.cast(Op, graph.add(ArrayUnlock(slot=block_slot)))
+            for k in range(lo, hi + 1):
+                opk = ops[k]
+                if isinstance(opk, StoreListInt) and opk.args[0] is lst and len(opk.args) == 3:
+                    opk.args.extend((lbuf, llen))
+                elif (
+                    isinstance(opk, Item) and
+                    opk.kind is list and
+                    opk.args[0] is lst and
+                    len(opk.args) == 2 and
+                    opk.landing is None
+                ):
+                    opk.args.extend((lbuf, llen))
+                elif isinstance(opk, Release) and not opk.quiet:
+                    opk.quiet = True
+            ops.insert(hi + 1, unlock)
+            ops[lo:lo] = [lbuf, llen]
+            changed = True
+
+    return changed
+
+
 def attach_array_locks(graph: Graph) -> bool:
     """
     Assign loop-scoped inline `ob_mutex` lock slots to hoisted `ArrayBuf` ops in strictly non-clobbering loops
-    (and insert paired `ArrayUnlock` ops on every normal loop exit and in-body `Return`). When `arr` is thread-unique
-    (`ob_tid == tid`, `ob_ref_local == 1`, `ob_ref_shared == 0`), `ArrayBuf` takes the zero-lock path and leaves
-    `lock_slot == 0`; otherwise `ArrayBuf` acquires `arr->ob_mutex` once in the loop preheader via non-blocking `casb`
-    instead of falling back to out-of-line helpers per item.
+    (and insert paired `ArrayUnlock` ops on every normal loop exit and in-body `Return`), plus batch intra-block
+    same-list `StoreListInt` spans under a block-scoped `ArrayBuf('list')` + `ArrayUnlock`.
     """
 
-    if graph.observed or not (ARR.valid or BA.valid):
+    if graph.observed:
         return False
 
     order = graph.reachable()
-    if not any(isinstance(op, ArrayBuf) and op.lock_slot < 0 for b in order for op in b.ops):
-        return False
-
-    idom = dominators(order)
-    index = {b: i for i, b in enumerate(order)}
-    loops = natural_loops(order, idom)
-    if not loops:
-        return False
-
-    uses_by_val = _collect_uses_by_val(order)
     changed = False
 
-    # Innermost-first: inner loops acquire their own `lock_slot`s first so enclosing outer loops see every inner
-    # `ArrayBuf` already assigned a slot (`lock_slot >= 0`) and can safely lock outer-loop arrays too.
-    for header, body in sorted(loops.items(), key=lambda kv: len(kv[1])):
-        outside = [p for p in header.preds if p in index and p not in body]
-        if len(outside) != 1:
-            continue
-        pre = outside[0]
-        if not isinstance(pre.term, Jump) or not all(dominates(idom, header, b) for b in body):
-            continue
-        nc_ok, back_edges = is_non_clobbering_loop(body)
-        if not nc_ok:
-            continue
-        if any(_is_array_lock_unsafe_op(op) for b in body for op in b.ops):
-            continue
-        if any(isinstance(op, ArrayBuf) and op.lock_slot < 0 for b in body for op in b.ops):
-            continue
+    if any(isinstance(op, ArrayBuf) and op.lock_slot < 0 for b in order for op in b.ops):
+        idom = dominators(order)
+        index = {b: i for i, b in enumerate(order)}
+        loops = natural_loops(order, idom)
+        if loops:
+            uses_by_val = _collect_uses_by_val(order)
 
-        cands = [op for op in pre.ops if isinstance(op, ArrayBuf) and op.lock_slot < 0]
-        if not cands:
-            continue
+            # Innermost-first: inner loops acquire their own `lock_slot`s first so enclosing outer loops see every
+            # inner `ArrayBuf` already assigned a slot (`lock_slot >= 0`) and can safely lock outer-loop arrays too.
+            for header, body in sorted(loops.items(), key=lambda kv: len(kv[1])):
+                outside = [p for p in header.preds if p in index and p not in body]
+                if len(outside) != 1:
+                    continue
+                pre = outside[0]
+                if not isinstance(pre.term, Jump) or not all(dominates(idom, header, b) for b in body):
+                    continue
+                nc_ok, back_edges = is_non_clobbering_loop(body)
+                if not nc_ok:
+                    continue
+                cands = [op for op in pre.ops if isinstance(op, ArrayBuf) and op.lock_slot < 0]
+                if not cands:
+                    continue
+                has_list_buf = any(op.typecode == 'list' for op in cands)
+                if any(_is_array_lock_unsafe_op(op, has_list_buf=has_list_buf) for b in body for op in b.ops):
+                    continue
+                if any(isinstance(op, ArrayBuf) and op.lock_slot < 0 for b in body for op in b.ops):
+                    continue
 
-        base_slot = _first_free_lock_slot(body, pre, loops, index)
-        if base_slot + len(cands) > MAX_ARRAY_LOCK_SLOTS:
-            continue
-        if not _can_lock_all_bufs(cands, pre, body, uses_by_val):
-            continue
+                base_slot = _first_free_lock_slot(body, pre, loops, index)
+                if base_slot + len(cands) > MAX_ARRAY_LOCK_SLOTS:
+                    continue
+                if not _can_lock_all_bufs(cands, pre, body, uses_by_val):
+                    continue
 
-        locked: list[tuple[Value, int]] = []
-        for i, op in enumerate(cands):
-            slot = base_slot + i
-            op.lock_slot = slot
-            locked.append((op.args[0], slot))
+                locked: list[tuple[Value, int]] = []
+                for i, op in enumerate(cands):
+                    slot = base_slot + i
+                    op.lock_slot = slot
+                    locked.append((op.args[0], slot))
 
-        for be in back_edges:
-            be.deopt_on_pending = True
+                if has_list_buf:
+                    for b in body:
+                        for bop in b.ops:
+                            if isinstance(bop, Release) and not bop.quiet:
+                                bop.quiet = True
 
-        _emit_loop_array_unlocks(graph, body, index, locked)
+                for be in back_edges:
+                    be.deopt_on_pending = True
+
+                _emit_loop_array_unlocks(graph, body, index, locked)
+                changed = True
+
+    if _attach_block_list_locks(graph, order):
         changed = True
 
     return changed

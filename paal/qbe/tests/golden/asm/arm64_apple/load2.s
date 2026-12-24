@@ -29,10 +29,9 @@ _f:
 	movz	w0, #21862
 	movk	w0, #0x1122, lsl #16
 	bl	_px
-	str	wzr, [x29, 20]
 	movz	w0, #30600
 	movk	w0, #0x5566, lsl #16
-	str	w0, [x29, 24]
+	stp	wzr, w0, [x29, #20]
 	movz	w0, #34816
 	movk	w0, #0x6677, lsl #16
 	bl	_px

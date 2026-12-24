@@ -89,6 +89,7 @@ from ..util import str_
 from .isel import arm64_logimm
 from .pair import XZR_REG
 from .pair import MemPair
+from .pair import MulAcc
 from .pair import pair_block
 from .types import IP0
 from .types import IP1
@@ -291,12 +292,22 @@ _V31 = 0x1FFFFFFF  # local name for V31
 
 def mem_operand(m: Addr) -> tuple[int, int]:
     """
-    Not in qbe. A load's or a store's memory operand as selection makes them (isel's _seladdr): its base register and
-    its offset from it - which selection has checked against the access's size.
+    Not in qbe. A load's or a store's constant-offset memory operand as selection makes them (isel's _seladdr):
+    its base register and its offset from it - which selection has checked against the access's size.
     """
 
     check(is_reg(m.base) and req(m.index, R) and m.offset.type == CBITS)
     return ref_val(m.base), m.offset.bits
+
+
+def mem_reg_operand(m: Addr) -> tuple[int, int, int] | None:
+    """Return `(base, index, shift)` for a register-offset `Addr`, or `None` for constant-offset."""
+
+    if req(m.index, R):
+        return None
+    check(is_reg(m.base) and is_reg(m.index) and m.offset.type == CBITS and m.offset.bits == 0)
+    check(m.scale in (1, 2, 4, 8))
+    return ref_val(m.base), ref_val(m.index), m.scale.bit_length() - 1
 
 
 def _rname(r: int, k: int) -> str:
@@ -459,8 +470,16 @@ class _Arm64Emitfn:
                     e.f.write(f'[x29, {self._slot(r, e)}]')
 
                 elif rt == RMEM:
-                    base, off = mem_operand(e.fn.mem[ref_val(r)])
-                    e.f.write(f'[{_rname(base, KL)}, #{off}]')
+                    m = e.fn.mem[ref_val(r)]
+                    if (ro := mem_reg_operand(m)) is not None:
+                        base_r, idx_r, sh = ro
+                        if sh:
+                            e.f.write(f'[{_rname(base_r, KL)}, {_rname(idx_r, KL)}, lsl #{sh}]')
+                        else:
+                            e.f.write(f'[{_rname(base_r, KL)}, {_rname(idx_r, KL)}]')
+                    else:
+                        base, off = mem_operand(m)
+                        e.f.write(f'[{_rname(base, KL)}, #{off}]')
 
                 else:
                     die('todo (arm emit): unhandled ref')
@@ -774,12 +793,16 @@ class _Arm64Emitfn:
         # most instructions are just pulled out of the table _OMAP
         unscaled = False
         if is_load(i.op) and ref_type(i.arg0) == RMEM:
-            _, off = mem_operand(e.fn.mem[ref_val(i.arg0)])
-            unscaled = off < 0 or (off % loadsz(i)) != 0
+            m = e.fn.mem[ref_val(i.arg0)]
+            if req(m.index, R):
+                _, off = mem_operand(m)
+                unscaled = off < 0 or (off % loadsz(i)) != 0
 
         elif is_store(i.op) and ref_type(i.arg1) == RMEM:
-            _, off = mem_operand(e.fn.mem[ref_val(i.arg1)])
-            unscaled = off < 0 or (off % storesz(i)) != 0
+            m = e.fn.mem[ref_val(i.arg1)]
+            if req(m.index, R):
+                _, off = mem_operand(m)
+                unscaled = off < 0 or (off % storesz(i)) != 0
 
         if unscaled:
             fmt: str | None = _UNSCALED_FORMATS.get((i.op, i.cls))
@@ -1081,15 +1104,22 @@ class _Arm64Emitfn:
             if b.comments:
                 for note in b.comments:
                     e.f.write(f'\t// {note}\n')
-            paired = pair_block(b.ins, e.fn, slot_offset)
+            paired = pair_block(b.ins, e.fn, slot_offset, b)
             for item in (b.ins if paired is None else paired):
                 if isinstance(item, MemPair):
-                    mnem = 'stp' if item.is_store else 'ldp'
-                    rn1 = 'xzr' if item.r1 == XZR_REG else _rname(item.r1, item.cls)
-                    rn2 = 'xzr' if item.r2 == XZR_REG else _rname(item.r2, item.cls)
+                    mnem = 'stp' if item.is_store else ('ldpsw' if item.signed_word else 'ldp')
+                    zname = 'wzr' if item.cls == KW else 'xzr'
+                    rn1 = zname if item.r1 == XZR_REG else _rname(item.r1, item.cls)
+                    rn2 = zname if item.r2 == XZR_REG else _rname(item.r2, item.cls)
                     bname = _rname(item.base, KL)
                     mem = f'[{bname}]' if item.off == 0 else f'[{bname}, #{item.off}]'
                     e.f.write(f'\t{mnem}\t{rn1}, {rn2}, {mem}\n')
+                elif isinstance(item, MulAcc):
+                    mnem = 'msub' if item.is_sub else 'madd'
+                    e.f.write(
+                        f'\t{mnem}\t{_rname(item.rd, item.cls)}, {_rname(item.rn, item.cls)}, '
+                        f'{_rname(item.rm, item.cls)}, {_rname(item.ra, item.cls)}\n',
+                    )
                 elif item.op == O.coldmap:
                     sidx = rsval(item.arg0)
                     site = fn.cold_sites[sidx]

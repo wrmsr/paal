@@ -1,4 +1,5 @@
 """Allocation, lifecycle (Resumed/Unbox/Dup/Close/Release), and frame-local stepping rules for PEA."""
+from ....ir.graphs import Leave
 from ....ir.ops import AllocInstance
 from ....ir.ops import BoolOf
 from ....ir.ops import BuildDict
@@ -220,6 +221,13 @@ def _step_resumed(ctx: PeaStepCtx, op: Resumed) -> PeaStepResult | None:
     for vid_r, ost_r in ctx.st.objects.items():
         if ost_r.kind in ('virtual', 'half_virtual'):
             a.vid_at_resumed.add((blk, vid_r))
+    # A `Resumed` block that already exits via `Leave` (e.g. cut in an earlier PEA pass) is only entered after
+    # the spliced call's deopt exit flushed all live virtual locals into `frame->localsplus` and ran the callee
+    # in CPython (which may have mutated them). Clear `st.locals_` so ops/`Leave` here never re-flush stale
+    # `VirtualRecord` snapshots over the live materialized frame locals.
+    if isinstance(blk.term, Leave) and ctx.st.locals_:
+        ctx.st.slot_has_real.update(ctx.st.locals_.keys())
+        ctx.st.locals_.clear()
     return None
 
 

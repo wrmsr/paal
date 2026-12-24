@@ -587,7 +587,7 @@ def _process_dataclass__edfb5190b5bf02bc9432beec07fba60a738335d3():
 
 
 @_register(
-    installer_sha1='0d83df2558bb24f6b555dabfd1708126638aa3c1',
+    installer_sha1='307889a77745c12606b1b2cb72774bbbbf538c57',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
@@ -657,58 +657,59 @@ def _process_dataclass__edfb5190b5bf02bc9432beec07fba60a738335d3():
             "ue, False, None, False, None), 'instance', 'missing', False), (('function_builtins_offset', True, True, No"
             "ne, True, False, None, False, None), 'instance', 'missing', False), (('function_version_offset', True, Tru"
             "e, None, True, False, None, False, None), 'instance', 'missing', False), (('code_monitoring_offset', True,"
-            " True, None, True, False, None, False, None), 'instance', 'missing', False), (('monitoring_local_tools_off"
-            "set', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('monitoring_loca"
-            "l_size', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('tstate_inter"
-            "p_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('interp_mon"
-            "itoring_tool_names_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
-            "e), (('own_monitors_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False"
-            "), (('type_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
-            "('super_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('m"
-            "odule_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('mod"
-            "ule_dict_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('lis"
-            "titer_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('tup"
-            "leiter_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('ra"
-            "ngeiter_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('s"
-            "eqiter_index_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'seqiter_seq_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'tupleiter_index_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
-            ", (('tupleiter_seq_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
-            "e), (('rangeiter_start_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', "
-            "False), (('rangeiter_step_offset', True, True, None, True, False, None, False, None), 'instance', 'missing"
-            "', False), (('rangeiter_len_offset', True, True, None, True, False, None, False, None), 'instance', 'missi"
-            "ng', False), (('var_size_offset', True, True, None, True, False, None, False, None), 'instance', 'missing'"
-            ", False), (('list_items_offset', True, True, None, True, False, None, False, None), 'instance', 'missing',"
-            " False), (('tuple_items_offset', True, True, None, True, False, None, False, None), 'instance', 'missing',"
-            " False), (('tuple_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
-            "lse), (('bool_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
-            ", (('none_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (("
-            "'unicode_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('"
-            "list_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('tp_r"
-            "ichcompare_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('o"
-            "bject_richcompare_addr', True, True, None, True, False, None, False, None), 'instance', 'missing', False),"
-            " (('unicode_length_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
-            "e), (('unicode_state_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
-            "lse), (('unicode_compact_ascii_mask', True, True, None, True, False, None, False, None), 'instance', 'miss"
-            "ing', False), (('unicode_compact_ascii_value', True, True, None, True, False, None, False, None), 'instanc"
-            "e', 'missing', False), (('ascii_object_size', True, True, None, True, False, None, False, None), 'instance"
-            "', 'missing', False), (('ascii_strings_addr', True, True, None, True, False, None, False, None), 'instance"
-            "', 'missing', False), (('ascii_strings_stride', True, True, None, True, False, None, False, None), 'instan"
-            "ce', 'missing', False), (('long_sign_mask', True, True, None, True, False, None, False, None), 'instance',"
-            " 'missing', False), (('long_sign_zero', True, True, None, True, False, None, False, None), 'instance', 'mi"
-            "ssing', False), (('small_int_zero_addr', True, True, None, True, False, None, False, None), 'instance', 'm"
-            "issing', False), (('small_int_stride', True, True, None, True, False, None, False, None), 'instance', 'mis"
-            "sing', False), (('small_int_neg_count', True, True, None, True, False, None, False, None), 'instance', 'mi"
-            "ssing', False), (('small_int_pos_count', True, True, None, True, False, None, False, None), 'instance', 'm"
-            "issing', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), ("
-            "False,), (None,), (None,)))"
+            " True, None, True, False, None, False, None), 'instance', 'missing', False), (('code_instrumentation_versi"
+            "on_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('monitorin"
+            "g_local_tools_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', False), ("
+            "('monitoring_local_size', True, True, None, True, False, None, False, None), 'instance', 'missing', False)"
+            ", (('tstate_interp_offset', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('interp_monitoring_tool_names_offset', True, True, None, True, False, None, False, None), 'instance'"
+            ", 'missing', False), (('own_monitors_addr', True, True, None, True, False, None, False, None), 'instance',"
+            " 'missing', False), (('type_type_addr', True, True, None, True, False, None, False, None), 'instance', 'mi"
+            "ssing', False), (('super_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missi"
+            "ng', False), (('module_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missing"
+            "', False), (('module_dict_offset', True, True, None, True, False, None, False, None), 'instance', 'missing"
+            "', False), (('listiter_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missing"
+            "', False), (('tupleiter_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missin"
+            "g', False), (('rangeiter_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missi"
+            "ng', False), (('seqiter_index_offset', True, True, None, True, False, None, False, None), 'instance', 'mis"
+            "sing', False), (('seqiter_seq_offset', True, True, None, True, False, None, False, None), 'instance', 'mis"
+            "sing', False), (('tupleiter_index_offset', True, True, None, True, False, None, False, None), 'instance', "
+            "'missing', False), (('tupleiter_seq_offset', True, True, None, True, False, None, False, None), 'instance'"
+            ", 'missing', False), (('rangeiter_start_offset', True, True, None, True, False, None, False, None), 'insta"
+            "nce', 'missing', False), (('rangeiter_step_offset', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'missing', False), (('rangeiter_len_offset', True, True, None, True, False, None, False, None), '"
+            "instance', 'missing', False), (('var_size_offset', True, True, None, True, False, None, False, None), 'ins"
+            "tance', 'missing', False), (('list_items_offset', True, True, None, True, False, None, False, None), 'inst"
+            "ance', 'missing', False), (('tuple_items_offset', True, True, None, True, False, None, False, None), 'inst"
+            "ance', 'missing', False), (('tuple_type_addr', True, True, None, True, False, None, False, None), 'instanc"
+            "e', 'missing', False), (('bool_type_addr', True, True, None, True, False, None, False, None), 'instance', "
+            "'missing', False), (('none_type_addr', True, True, None, True, False, None, False, None), 'instance', 'mis"
+            "sing', False), (('unicode_type_addr', True, True, None, True, False, None, False, None), 'instance', 'miss"
+            "ing', False), (('list_type_addr', True, True, None, True, False, None, False, None), 'instance', 'missing'"
+            ", False), (('tp_richcompare_offset', True, True, None, True, False, None, False, None), 'instance', 'missi"
+            "ng', False), (('object_richcompare_addr', True, True, None, True, False, None, False, None), 'instance', '"
+            "missing', False), (('unicode_length_offset', True, True, None, True, False, None, False, None), 'instance'"
+            ", 'missing', False), (('unicode_state_offset', True, True, None, True, False, None, False, None), 'instanc"
+            "e', 'missing', False), (('unicode_compact_ascii_mask', True, True, None, True, False, None, False, None), "
+            "'instance', 'missing', False), (('unicode_compact_ascii_value', True, True, None, True, False, None, False"
+            ", None), 'instance', 'missing', False), (('ascii_object_size', True, True, None, True, False, None, False,"
+            " None), 'instance', 'missing', False), (('ascii_strings_addr', True, True, None, True, False, None, False,"
+            " None), 'instance', 'missing', False), (('ascii_strings_stride', True, True, None, True, False, None, Fals"
+            "e, None), 'instance', 'missing', False), (('long_sign_mask', True, True, None, True, False, None, False, N"
+            "one), 'instance', 'missing', False), (('long_sign_zero', True, True, None, True, False, None, False, None)"
+            ", 'instance', 'missing', False), (('small_int_zero_addr', True, True, None, True, False, None, False, None"
+            "), 'instance', 'missing', False), (('small_int_stride', True, True, None, True, False, None, False, None),"
+            " 'instance', 'missing', False), (('small_int_neg_count', True, True, None, True, False, None, False, None)"
+            ", 'instance', 'missing', False), (('small_int_pos_count', True, True, None, True, False, None, False, None"
+            "), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False)"
+            ", (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.cpy.layout', 'ObjectLayout'),
     ),
 )
-def _process_dataclass__0d83df2558bb24f6b555dabfd1708126638aa3c1():
+def _process_dataclass__307889a77745c12606b1b2cb72774bbbbf538c57():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -794,6 +795,7 @@ def _process_dataclass__0d83df2558bb24f6b555dabfd1708126638aa3c1():
                     self.function_builtins_offset == other.function_builtins_offset and
                     self.function_version_offset == other.function_version_offset and
                     self.code_monitoring_offset == other.code_monitoring_offset and
+                    self.code_instrumentation_version_offset == other.code_instrumentation_version_offset and
                     self.monitoring_local_tools_offset == other.monitoring_local_tools_offset and
                     self.monitoring_local_size == other.monitoring_local_size and
                     self.tstate_interp_offset == other.tstate_interp_offset and
@@ -841,7 +843,7 @@ def _process_dataclass__0d83df2558bb24f6b555dabfd1708126638aa3c1():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('ob_tid_offset', 'ob_ref_local_offset', 'ob_ref_shared_offset', 'ob_gc_bits_offset', 'ob_type_offset', 'immortal_refcnt_local', 'gc_bits_deferred', 'stackref_tag_bits', 'stackref_tag_refcnt', 'stackref_null', 'stackref_error', 'stackref_size', 'stackref_int_tag', 'stackref_int_scale', 'frame_localsplus_offset', 'frame_stackpointer_offset', 'frame_instr_ptr_offset', 'frame_funcobj_offset', 'cell_ref_offset', 'frame_frame_obj_offset', 'codeunit_size', 'tstate_eval_breaker_offset', 'eval_events_mask', 'heaptype_cached_keys_offset', 'dictkeys_version_offset', 'frame_globals_offset', 'frame_builtins_offset', 'dict_keys_offset', 'dict_type_addr', 'frozendict_type_addr', 'lazy_import_type_addr', 'sentinel_type_addr', 'bytes_type_addr', 'bytearray_type_addr', 'dict_used_offset', 'set_used_offset', 'gc_bits_shared', 'function_type_addr', 'weakref_type_addr', 'builtin_function_type_addr', 'function_defaults_offset', 'function_kwdefaults_offset', 'function_closure_offset', 'method_type_addr', 'method_func_offset', 'method_self_offset', 'method_descr_type_addr', 'cmethod_type_addr', 'cmethod_class_offset', 'cfunction_ml_offset', 'cfunction_self_offset', 'method_descr_method_offset', 'method_descr_type_offset', 'methoddef_meth_offset', 'methoddef_flags_offset', 'tstate_c_stack_soft_limit_offset', 'meth_o', 'meth_noargs', 'meth_fastcall', 'meth_keywords', 'meth_method', 'function_code_offset', 'function_globals_offset', 'function_builtins_offset', 'function_version_offset', 'code_monitoring_offset', 'monitoring_local_tools_offset', 'monitoring_local_size', 'tstate_interp_offset', 'interp_monitoring_tool_names_offset', 'own_monitors_addr', 'type_type_addr', 'super_type_addr', 'module_type_addr', 'module_dict_offset', 'listiter_type_addr', 'tupleiter_type_addr', 'rangeiter_type_addr', 'seqiter_index_offset', 'seqiter_seq_offset', 'tupleiter_index_offset', 'tupleiter_seq_offset', 'rangeiter_start_offset', 'rangeiter_step_offset', 'rangeiter_len_offset', 'var_size_offset', 'list_items_offset', 'tuple_items_offset', 'tuple_type_addr', 'bool_type_addr', 'none_type_addr', 'unicode_type_addr', 'list_type_addr', 'tp_richcompare_offset', 'object_richcompare_addr', 'unicode_length_offset', 'unicode_state_offset', 'unicode_compact_ascii_mask', 'unicode_compact_ascii_value', 'ascii_object_size', 'ascii_strings_addr', 'ascii_strings_stride', 'long_sign_mask', 'long_sign_zero', 'small_int_zero_addr', 'small_int_stride', 'small_int_neg_count', 'small_int_pos_count'))
+        __dc_gen__frozen_field_names__ = frozenset(('ob_tid_offset', 'ob_ref_local_offset', 'ob_ref_shared_offset', 'ob_gc_bits_offset', 'ob_type_offset', 'immortal_refcnt_local', 'gc_bits_deferred', 'stackref_tag_bits', 'stackref_tag_refcnt', 'stackref_null', 'stackref_error', 'stackref_size', 'stackref_int_tag', 'stackref_int_scale', 'frame_localsplus_offset', 'frame_stackpointer_offset', 'frame_instr_ptr_offset', 'frame_funcobj_offset', 'cell_ref_offset', 'frame_frame_obj_offset', 'codeunit_size', 'tstate_eval_breaker_offset', 'eval_events_mask', 'heaptype_cached_keys_offset', 'dictkeys_version_offset', 'frame_globals_offset', 'frame_builtins_offset', 'dict_keys_offset', 'dict_type_addr', 'frozendict_type_addr', 'lazy_import_type_addr', 'sentinel_type_addr', 'bytes_type_addr', 'bytearray_type_addr', 'dict_used_offset', 'set_used_offset', 'gc_bits_shared', 'function_type_addr', 'weakref_type_addr', 'builtin_function_type_addr', 'function_defaults_offset', 'function_kwdefaults_offset', 'function_closure_offset', 'method_type_addr', 'method_func_offset', 'method_self_offset', 'method_descr_type_addr', 'cmethod_type_addr', 'cmethod_class_offset', 'cfunction_ml_offset', 'cfunction_self_offset', 'method_descr_method_offset', 'method_descr_type_offset', 'methoddef_meth_offset', 'methoddef_flags_offset', 'tstate_c_stack_soft_limit_offset', 'meth_o', 'meth_noargs', 'meth_fastcall', 'meth_keywords', 'meth_method', 'function_code_offset', 'function_globals_offset', 'function_builtins_offset', 'function_version_offset', 'code_monitoring_offset', 'code_instrumentation_version_offset', 'monitoring_local_tools_offset', 'monitoring_local_size', 'tstate_interp_offset', 'interp_monitoring_tool_names_offset', 'own_monitors_addr', 'type_type_addr', 'super_type_addr', 'module_type_addr', 'module_dict_offset', 'listiter_type_addr', 'tupleiter_type_addr', 'rangeiter_type_addr', 'seqiter_index_offset', 'seqiter_seq_offset', 'tupleiter_index_offset', 'tupleiter_seq_offset', 'rangeiter_start_offset', 'rangeiter_step_offset', 'rangeiter_len_offset', 'var_size_offset', 'list_items_offset', 'tuple_items_offset', 'tuple_type_addr', 'bool_type_addr', 'none_type_addr', 'unicode_type_addr', 'list_type_addr', 'tp_richcompare_offset', 'object_richcompare_addr', 'unicode_length_offset', 'unicode_state_offset', 'unicode_compact_ascii_mask', 'unicode_compact_ascii_value', 'ascii_object_size', 'ascii_strings_addr', 'ascii_strings_stride', 'long_sign_mask', 'long_sign_zero', 'small_int_zero_addr', 'small_int_stride', 'small_int_neg_count', 'small_int_pos_count'))
 
         def __setattr__(
             self,
@@ -932,6 +934,7 @@ def _process_dataclass__0d83df2558bb24f6b555dabfd1708126638aa3c1():
                 self.function_builtins_offset,
                 self.function_version_offset,
                 self.code_monitoring_offset,
+                self.code_instrumentation_version_offset,
                 self.monitoring_local_tools_offset,
                 self.monitoring_local_size,
                 self.tstate_interp_offset,
@@ -1046,6 +1049,7 @@ def _process_dataclass__0d83df2558bb24f6b555dabfd1708126638aa3c1():
             function_builtins_offset,
             function_version_offset,
             code_monitoring_offset,
+            code_instrumentation_version_offset,
             monitoring_local_tools_offset,
             monitoring_local_size,
             tstate_interp_offset,
@@ -1155,6 +1159,7 @@ def _process_dataclass__0d83df2558bb24f6b555dabfd1708126638aa3c1():
             __dc_gen__object_setattr__(self, 'function_builtins_offset', function_builtins_offset)
             __dc_gen__object_setattr__(self, 'function_version_offset', function_version_offset)
             __dc_gen__object_setattr__(self, 'code_monitoring_offset', code_monitoring_offset)
+            __dc_gen__object_setattr__(self, 'code_instrumentation_version_offset', code_instrumentation_version_offset)
             __dc_gen__object_setattr__(self, 'monitoring_local_tools_offset', monitoring_local_tools_offset)
             __dc_gen__object_setattr__(self, 'monitoring_local_size', monitoring_local_size)
             __dc_gen__object_setattr__(self, 'tstate_interp_offset', tstate_interp_offset)
@@ -1271,6 +1276,7 @@ def _process_dataclass__0d83df2558bb24f6b555dabfd1708126638aa3c1():
                 'function_builtins_offset',
                 'function_version_offset',
                 'code_monitoring_offset',
+                'code_instrumentation_version_offset',
                 'monitoring_local_tools_offset',
                 'monitoring_local_size',
                 'tstate_interp_offset',
@@ -1387,6 +1393,7 @@ def _process_dataclass__0d83df2558bb24f6b555dabfd1708126638aa3c1():
                 f"function_builtins_offset={self.function_builtins_offset!r}, "
                 f"function_version_offset={self.function_version_offset!r}, "
                 f"code_monitoring_offset={self.code_monitoring_offset!r}, "
+                f"code_instrumentation_version_offset={self.code_instrumentation_version_offset!r}, "
                 f"monitoring_local_tools_offset={self.monitoring_local_tools_offset!r}, "
                 f"monitoring_local_size={self.monitoring_local_size!r}, "
                 f"tstate_interp_offset={self.tstate_interp_offset!r}, "

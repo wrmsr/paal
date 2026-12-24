@@ -565,8 +565,10 @@ py_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("function_builtins_offset", offsetof(PyFunctionObject, func_builtins));
     RT_LAYOUT("function_version_offset", offsetof(PyFunctionObject, func_version));
     // a code object's own monitoring - sys.monitoring.set_local_events - which a body spliced into a caller must
-    // step aside for, as a frame of its own would (docs/74): the data, and in it the tools by local event
+    // step aside for, as a frame of its own would (docs/74): the data, its instrumentation version, and in it the
+    // tools by local event
     RT_LAYOUT("code_monitoring_offset", offsetof(PyCodeObject, _co_monitoring));
+    RT_LAYOUT("code_instrumentation_version_offset", offsetof(PyCodeObject, _co_instrumentation_version));
     RT_LAYOUT("monitoring_local_tools_offset", offsetof(_PyCoMonitoringData, local_monitors));
     RT_LAYOUT("monitoring_local_size", sizeof(_Py_LocalMonitors));
     RT_LAYOUT("tstate_interp_offset", offsetof(PyThreadState, interp));
@@ -904,6 +906,7 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("tstate_freelists_ints_offset", offsetof(_PyThreadStateImpl, freelists.ints));
     RT_LL("tstate_freelists_tuples_offset", offsetof(_PyThreadStateImpl, freelists.tuples));
     RT_LL("tstate_freelists_lists_offset", offsetof(_PyThreadStateImpl, freelists.lists));
+    RT_LL("tstate_freelists_dicts_offset", offsetof(_PyThreadStateImpl, freelists.dicts));
     RT_LL("tstate_freelists_slices_offset", offsetof(_PyThreadStateImpl, freelists.slices));
     RT_LL("freelist_size_offset", offsetof(struct _Py_freelist, size));
     RT_LL("freelist_struct_size", sizeof(struct _Py_freelist));
@@ -912,6 +915,18 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("tuple_maxfreelist", Py_tuple_MAXFREELIST);
     RT_LL("tuple_maxsavesize", PyTuple_MAXSAVESIZE);
     RT_LL("lists_maxfreelist", Py_lists_MAXFREELIST);
+    RT_LL("dicts_maxfreelist", Py_dicts_MAXFREELIST);
+    {
+        PyRef empty_d = PyRef::steal(PyDict_New());
+        if (empty_d) {
+            RT_LL("dict_empty_keys_addr", reinterpret_cast<uintptr_t>(reinterpret_cast<PyDictObject *>(empty_d.get())->ma_keys));
+        }
+    }
+#if !defined(Py_REF_DEBUG) && !defined(Py_TRACE_REFS) && !defined(Py_STATS)
+    RT_LL("freelist_fast_ok", 1);
+#else
+    RT_LL("freelist_fast_ok", 0);
+#endif
     RT_LL("ref_tracer_func_addr", reinterpret_cast<uintptr_t>(&interp_ll->runtime->ref_tracer.tracer_func));
     RT_LL("gc_bits_tracked", _PyGC_BITS_TRACKED);
     // Wave 5: direct calls, frame push, periodic/QSBR, attrs, special methods, for_iter/send, ABC/SGA state
@@ -988,8 +1003,9 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("tcs_slots_offset", offsetof(ThreadCodeState, slots));
     RT_LL("tcs_depth_offset", offsetof(ThreadCodeState, depth));
     RT_LL("tcs_cap_offset", offsetof(ThreadCodeState, cap));
-    RT_LL("tcs_fl_depth_offset", offsetof(ThreadCodeState, fl_depth));
-    RT_LL("tcs_fl_zero_epoch_offset", offsetof(ThreadCodeState, fl_zero_epoch));
+    RT_LL("tcs_fl_state_offset", offsetof(ThreadCodeState, fl_state));
+    RT_LL("tcs_fl_depth_mask", TCS_FL_DEPTH_MASK);
+    RT_LL("tcs_fl_epoch_shift", TCS_FL_DEPTH_BITS);
 #undef RT_LL_S
 #undef RT_LL
     return d.release();
@@ -1062,8 +1078,10 @@ py_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
     // PyFunctionObject, PyCodeObject
     RT_LAYOUT("function_version_offset", offsetof(PyFunctionObject, func_version));
     // a code object's own monitoring - sys.monitoring.set_local_events - which a body spliced into a caller must
-    // step aside for, as a frame of its own would (docs/74): the data, and in it the tools by local event
+    // step aside for, as a frame of its own would (docs/74): the data, its instrumentation version, and in it the
+    // tools by local event
     RT_LAYOUT("code_monitoring_offset", offsetof(PyCodeObject, _co_monitoring));
+    RT_LAYOUT("code_instrumentation_version_offset", offsetof(PyCodeObject, _co_instrumentation_version));
     RT_LAYOUT("monitoring_local_tools_offset", offsetof(_PyCoMonitoringData, local_monitors));
     RT_LAYOUT("monitoring_local_size", sizeof(_Py_LocalMonitors));
     RT_LAYOUT("function_code_offset", offsetof(PyFunctionObject, func_code));
@@ -1282,8 +1300,9 @@ py_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     RT_LAYOUT("tcs_slots_offset", offsetof(ThreadCodeState, slots));
     RT_LAYOUT("tcs_depth_offset", offsetof(ThreadCodeState, depth));
     RT_LAYOUT("tcs_cap_offset", offsetof(ThreadCodeState, cap));
-    RT_LAYOUT("tcs_fl_depth_offset", offsetof(ThreadCodeState, fl_depth));
-    RT_LAYOUT("tcs_fl_zero_epoch_offset", offsetof(ThreadCodeState, fl_zero_epoch));
+    RT_LAYOUT("tcs_fl_state_offset", offsetof(ThreadCodeState, fl_state));
+    RT_LAYOUT("tcs_fl_depth_mask", TCS_FL_DEPTH_MASK);
+    RT_LAYOUT("tcs_fl_epoch_shift", TCS_FL_DEPTH_BITS);
 #undef RT_LAYOUT
     return d.release();
 }

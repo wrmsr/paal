@@ -10,6 +10,7 @@ from ..ir.states import FrameState
 from ..matching import RuleBuilder
 from ..matching import RuleSet
 from ..matching import define_matcher
+from .callframeless import emit_stop_iter_landing
 from .rules import Emitter
 
 
@@ -387,6 +388,34 @@ def _fr_sorted(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
     return b.sr_steal(sd_res)
 
 
+def _fr_next(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
+    e = ctx.e
+    b = e.b
+    if op.kind == 'next1' and op.landing is not None:
+        rc = check.not_none(b.call(
+            e.helper('ll_builtin_next1_val'),
+            [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2])), (Ty.L, e.scratch)],
+            ty=Ty.W,
+        ))
+        return emit_stop_iter_landing(e, op, check.not_none(op.state), e.scratch, rc, ctx.error)
+    if op.kind == 'next1':
+        nxt = check.not_none(b.call(
+            e.helper('ll_builtin_next1'),
+            [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2]))],
+            ty=Ty.L,
+        ))
+    else:
+        nxt = check.not_none(b.call(
+            e.helper('ll_builtin_next2'),
+            [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2])), (Ty.L, e.obj(op.args[3]))],
+            ty=Ty.L,
+        ))
+    got_n = e.cont()
+    b.jnz_nonnull(nxt, got_n, ctx.error)
+    b.block(got_n)
+    return b.sr_steal(nxt)
+
+
 def _fr_object_init(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
     return ctx.e.const(None)
 
@@ -412,6 +441,7 @@ def _framed_builtin_rules() -> RuleSet[FramedBuiltinCtx, MirValue]:
     rb.dispatch_keys(tuple(_LIST_SORT_ARGS), _fr_list_sort)
     rb.dispatch_key('list_clear', _fr_list_clear)
     rb.dispatch_keys(tuple(_SORTED_ARGS), _fr_sorted)
+    rb.dispatch_keys(('next1', 'next2'), _fr_next)
     rb.dispatch_key('object_init', _fr_object_init)
     rb.on_default()(_fr_default)
     return rb.build()

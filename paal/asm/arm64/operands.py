@@ -25,6 +25,7 @@ type Arm64Operand = ta.Union[  # noqa
     Arm64MemOffset,
     Arm64MemPreIndex,
     Arm64MemPostIndex,
+    Arm64MemReg,
 ]
 
 
@@ -135,3 +136,13 @@ class Arm64MemPostIndex:
 
     base: Arm64Register
     offset: int
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_options(no_gc=True, unboxed='auto')
+class Arm64MemReg:
+    """`[base, index]` or `[base, index, lsl #shift]` register-offset addressing."""
+
+    base: Arm64Register
+    index: Arm64Register
+    shift: int = 0

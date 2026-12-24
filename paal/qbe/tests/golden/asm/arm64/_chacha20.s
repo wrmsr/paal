@@ -7,22 +7,14 @@ chacha20_rounds_qbe:
 	mov	x29, sp
 	stp	x20, x19, [x29, #16]
 	mov	x2, x1
-	ldr	w1, [x2]
-	ldr	w4, [x2, #4]
-	ldr	w7, [x2, #8]
-	ldr	w10, [x2, #12]
-	ldr	w19, [x2, #16]
-	ldr	w14, [x2, #20]
-	ldr	w15, [x2, #24]
-	ldr	w16, [x2, #28]
-	ldr	w9, [x2, #32]
-	ldr	w12, [x2, #36]
-	ldr	w3, [x2, #40]
-	ldr	w6, [x2, #44]
-	ldr	w5, [x2, #48]
-	ldr	w8, [x2, #52]
-	ldr	w11, [x2, #56]
-	ldr	w2, [x2, #60]
+	ldp	w1, w4, [x2]
+	ldp	w7, w10, [x2, #8]
+	ldp	w19, w14, [x2, #16]
+	ldp	w15, w16, [x2, #24]
+	ldp	w9, w12, [x2, #32]
+	ldp	w3, w6, [x2, #40]
+	ldp	w5, w8, [x2, #48]
+	ldp	w11, w2, [x2, #56]
 	movz	w13, #10
 .L1:
 	add	w1, w19, w1
@@ -187,22 +179,14 @@ chacha20_rounds_qbe:
 	eor	w19, w19, w20
 	sub	w13, w13, #10
 	cbnz	w13, .L1
-	str	w1, [x0]
-	str	w4, [x0, #4]
-	str	w7, [x0, #8]
-	str	w10, [x0, #12]
-	str	w19, [x0, #16]
-	str	w14, [x0, #20]
-	str	w15, [x0, #24]
-	str	w16, [x0, #28]
-	str	w9, [x0, #32]
-	str	w12, [x0, #36]
-	str	w3, [x0, #40]
-	str	w6, [x0, #44]
-	str	w5, [x0, #48]
-	str	w8, [x0, #52]
-	str	w11, [x0, #56]
-	str	w2, [x0, #60]
+	stp	w1, w4, [x0]
+	stp	w7, w10, [x0, #8]
+	stp	w19, w14, [x0, #16]
+	stp	w15, w16, [x0, #24]
+	stp	w9, w12, [x0, #32]
+	stp	w3, w6, [x0, #40]
+	stp	w5, w8, [x0, #48]
+	stp	w11, w2, [x0, #56]
 	ldp	x20, x19, [x29, #16]
 	ldp	x29, x30, [sp], 32
 	ret

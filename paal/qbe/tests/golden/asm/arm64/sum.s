@@ -9,9 +9,7 @@ sum:
 	ble	.L3
 	sub	w1, w1, #1
 	sxtw	x3, w1
-	lsl	x3, x3, #2
-	add	x3, x0, x3
-	ldr	w3, [x3]
+	ldr	w3, [x0, x3, lsl #2]
 	add	w2, w2, w3
 	b	.L1
 .L3:

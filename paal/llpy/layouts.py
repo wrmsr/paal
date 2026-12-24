@@ -26,6 +26,8 @@ TYPE = _rt.get_type_layout()
 LL = _rt.get_ll_layout()
 ENTRY = _rt.get_entry_layout()
 ROTE = _rt.get_rote_layout()
+_STOP_ITER_SLOT = _rt.plan_slot_attr(StopIteration, 'value')
+STOP_ITER_VALUE_OFF: int = _STOP_ITER_SLOT[1] if _STOP_ITER_SLOT is not None else 0
 
 
 class PyObj(CStruct):
@@ -224,6 +226,7 @@ class PyFunction(CStruct):
     func_closure = Field(OBJ.function_closure_offset, ptr)
     func_builtins = Field(OBJ.function_builtins_offset, ptr)
     func_qualname = Field(LL['function_qualname_offset'], ptr, atomic='relaxed')
+    func_version = Field(OBJ.function_version_offset, u32)
     vectorcall = Field(ENTRY['function_vectorcall_offset'], ptr, atomic='relaxed')
 
 

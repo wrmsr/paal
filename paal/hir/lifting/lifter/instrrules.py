@@ -70,6 +70,12 @@ def _r_delete_fast(lf: Lifter, instr: DecodedInstr) -> None:
         lf.leaves.as_itself(instr)
 
 
+@_rb.on_key('POP_EXCEPT')
+def _r_pop_except(lf: Lifter, instr: DecodedInstr) -> None:
+    if not lf.ctx.pop_except(instr):
+        lf.leaves.as_itself(instr)
+
+
 @_rb.on_key('DICT_MERGE', attrs={'oparg': 1})
 def _r_dict_merge(lf: Lifter, instr: DecodedInstr) -> None:
     if not lf.containers.dict_merge(instr):

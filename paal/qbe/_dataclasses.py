@@ -146,7 +146,7 @@ def _process_dataclass__8830383aab5971911bd20d627e19b0399e1d3792():
 
 
 @_register(
-    installer_sha1='ec3adecec92a3ff417a108ba49651a0ea23d40e8',
+    installer_sha1='de5b888ccf416d0bbf002a4a1828340e10c4c3fc',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
@@ -155,25 +155,28 @@ def _process_dataclass__8830383aab5971911bd20d627e19b0399e1d3792():
             " True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('r2', True, True, Non"
             "e, True, False, None, False, None), 'instance', 'missing', False), (('base', True, True, None, True, False"
             ", None, False, None), 'instance', 'missing', False), (('off', True, True, None, True, False, None, False, "
-            "None), 'instance', 'missing', False), (('is_slot', True, True, None, True, False, None, False, None), 'ins"
-            "tance', 'value', False), (('is_spill', True, True, None, True, False, None, False, None), 'instance', 'val"
-            "ue', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (Fals"
-            "e,), (None,), (None,)))"
+            "None), 'instance', 'missing', False), (('size', True, True, None, True, False, None, False, None), 'instan"
+            "ce', 'value', False), (('signed_word', True, True, None, True, False, None, False, None), 'instance', 'val"
+            "ue', False), (('is_slot', True, True, None, True, False, None, False, None), 'instance', 'value', False), "
+            "(('is_spill', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((F"
+            "alse,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.arm64.pair', 'MemPair'),
     ),
 )
-def _process_dataclass__ec3adecec92a3ff417a108ba49651a0ea23d40e8():
+def _process_dataclass__de5b888ccf416d0bbf002a4a1828340e10c4c3fc():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__is_slot__ = __dc_gen__spec__.fields[6].default
-        __dc_gen__init__default__is_spill__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__is_slot__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__is_spill__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__signed_word__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__size__ = __dc_gen__spec__.fields[6].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -193,6 +196,8 @@ def _process_dataclass__ec3adecec92a3ff417a108ba49651a0ea23d40e8():
                     self.r2 == other.r2 and
                     self.base == other.base and
                     self.off == other.off and
+                    self.size == other.size and
+                    self.signed_word == other.signed_word and
                     self.is_slot == other.is_slot and
                     self.is_spill == other.is_spill
                 )
@@ -200,7 +205,7 @@ def _process_dataclass__ec3adecec92a3ff417a108ba49651a0ea23d40e8():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('is_store', 'cls', 'r1', 'r2', 'base', 'off', 'is_slot', 'is_spill'))
+        __dc_gen__frozen_field_names__ = frozenset(('is_store', 'cls', 'r1', 'r2', 'base', 'off', 'size', 'signed_word', 'is_slot', 'is_spill'))
 
         def __setattr__(
             self,
@@ -231,6 +236,8 @@ def _process_dataclass__ec3adecec92a3ff417a108ba49651a0ea23d40e8():
                 self.r2,
                 self.base,
                 self.off,
+                self.size,
+                self.signed_word,
                 self.is_slot,
                 self.is_spill,
             ))
@@ -245,6 +252,8 @@ def _process_dataclass__ec3adecec92a3ff417a108ba49651a0ea23d40e8():
             r2,
             base,
             off,
+            size=__dc_gen__init__default__size__,
+            signed_word=__dc_gen__init__default__signed_word__,
             is_slot=__dc_gen__init__default__is_slot__,
             is_spill=__dc_gen__init__default__is_spill__,
         ):
@@ -254,6 +263,8 @@ def _process_dataclass__ec3adecec92a3ff417a108ba49651a0ea23d40e8():
             __dc_gen__object_setattr__(self, 'r2', r2)
             __dc_gen__object_setattr__(self, 'base', base)
             __dc_gen__object_setattr__(self, 'off', off)
+            __dc_gen__object_setattr__(self, 'size', size)
+            __dc_gen__object_setattr__(self, 'signed_word', signed_word)
             __dc_gen__object_setattr__(self, 'is_slot', is_slot)
             __dc_gen__object_setattr__(self, 'is_spill', is_spill)
 
@@ -270,6 +281,8 @@ def _process_dataclass__ec3adecec92a3ff417a108ba49651a0ea23d40e8():
                 'r2',
                 'base',
                 'off',
+                'size',
+                'signed_word',
                 'is_slot',
                 'is_spill',
             ),
@@ -286,8 +299,145 @@ def _process_dataclass__ec3adecec92a3ff417a108ba49651a0ea23d40e8():
                 f"r2={self.r2!r}, "
                 f"base={self.base!r}, "
                 f"off={self.off!r}, "
+                f"size={self.size!r}, "
+                f"signed_word={self.signed_word!r}, "
                 f"is_slot={self.is_slot!r}, "
                 f"is_spill={self.is_spill!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='5ac1e5225af4e1b16a76f647e40eb12fe457c0fe',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
+            ", False, False), ((('is_sub', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse), (('cls', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('rd', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('rn', True, True, None,"
+            " True, False, None, False, None), 'instance', 'missing', False), (('rm', True, True, None, True, False, No"
+            "ne, False, None), 'instance', 'missing', False), (('ra', True, True, None, True, False, None, False, None)"
+            ", 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False),"
+            " (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.qbe.arm64.pair', 'MulAcc'),
+    ),
+)
+def _process_dataclass__5ac1e5225af4e1b16a76f647e40eb12fe457c0fe():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.is_sub == other.is_sub and
+                    self.cls == other.cls and
+                    self.rd == other.rd and
+                    self.rn == other.rn and
+                    self.rm == other.rm and
+                    self.ra == other.ra
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('is_sub', 'cls', 'rd', 'rn', 'rm', 'ra'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.is_sub,
+                self.cls,
+                self.rd,
+                self.rn,
+                self.rm,
+                self.ra,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            is_sub,
+            cls,
+            rd,
+            rn,
+            rm,
+            ra,
+        ):
+            __dc_gen__object_setattr__(self, 'is_sub', is_sub)
+            __dc_gen__object_setattr__(self, 'cls', cls)
+            __dc_gen__object_setattr__(self, 'rd', rd)
+            __dc_gen__object_setattr__(self, 'rn', rn)
+            __dc_gen__object_setattr__(self, 'rm', rm)
+            __dc_gen__object_setattr__(self, 'ra', ra)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'is_sub',
+                'cls',
+                'rd',
+                'rn',
+                'rm',
+                'ra',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"is_sub={self.is_sub!r}, "
+                f"cls={self.cls!r}, "
+                f"rd={self.rd!r}, "
+                f"rn={self.rn!r}, "
+                f"rm={self.rm!r}, "
+                f"ra={self.ra!r}"
                 ")"
             )
 

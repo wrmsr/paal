@@ -2316,7 +2316,7 @@ def _process_dataclass__1afbd35c28b38a4b8930065484bd2fdbbaac8fdb():
 
 
 @_register(
-    installer_sha1='1d1e9e7877875191aa56b4037cd99940c469db8f',
+    installer_sha1='da5275b08fd8bddc0b8024dd7d0ad586af68fd24',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
@@ -2334,84 +2334,88 @@ def _process_dataclass__1afbd35c28b38a4b8930065484bd2fdbbaac8fdb():
             "nstance', 'value', 'short'), (('dispatch_at', True, True, None, True, False, None, False, None), 'instance"
             "', 'value', 'short'), (('handlers', True, True, None, True, False, None, False, None), 'instance', 'factor"
             "y', 'short'), (('landings', True, True, None, True, False, None, False, None), 'instance', 'factory', 'sho"
-            "rt'), (('landing_entries', True, True, None, True, False, None, False, None), 'instance', 'factory', 'shor"
-            "t'), (('graph', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('block"
-            "s', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('preds', True, T"
-            "rue, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('phi_home', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'factory', 'short'), (('typed_loop_phis', True, True, None"
-            ", True, False, None, False, None), 'instance', 'factory', 'short'), (('entry_states', True, True, None, Tr"
-            "ue, False, None, False, None), 'instance', 'factory', 'short'), (('joins', True, True, None, True, False, "
-            "None, False, None), 'instance', 'factory', 'short'), (('loops', True, True, None, True, False, None, False"
-            ", None), 'instance', 'factory', 'short'), (('loop_unprofiled_ints', True, True, None, True, False, None, F"
-            "alse, None), 'instance', 'factory', 'short'), (('loop_members', True, True, None, True, False, None, False"
-            ", None), 'instance', 'factory', 'short'), (('loop_reentered', True, True, None, True, False, None, False, "
-            "None), 'instance', 'factory', 'short'), (('loop_number_locals', True, True, None, True, False, None, False"
-            ", None), 'instance', 'value', 'short'), (('cur', True, True, None, True, False, None, False, None), 'insta"
-            "nce', 'value', 'short'), (('state', True, True, None, True, False, None, False, None), 'instance', 'value'"
-            ", 'short'), (('sites_of', True, True, None, True, False, None, False, None), 'instance', 'value', 'short')"
-            ", (('sites', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('null_d"
-            "one', True, True, None, True, False, None, False, None), 'instance', 'value', 'or_none'), (('resumed', Tru"
-            "e, True, None, True, False, None, False, None), 'instance', 'value', False), (('await_end', True, True, No"
-            "ne, True, False, None, False, None), 'instance', 'value', 'short'), (('await_done', True, True, None, True"
-            ", False, None, False, None), 'instance', 'value', False), (('taken', True, True, None, True, False, None, "
-            "False, None), 'instance', 'factory', 'short'), (('fresh_varkw_dicts', True, True, None, True, False, None,"
-            " False, None), 'instance', 'factory', 'short'), (('local_funcs', True, True, None, True, False, None, Fals"
-            "e, None), 'instance', 'factory', 'short'), (('local_genexprs', True, True, None, True, False, None, False,"
-            " None), 'instance', 'factory', 'short'), (('range_args', True, True, None, True, False, None, False, None)"
-            ", 'instance', 'factory', 'short'), (('hint_types', True, True, None, True, False, None, False, None), 'ins"
-            "tance', 'factory', 'short'), (('callee_plans', True, True, None, True, False, None, False, None), 'instanc"
-            "e', 'factory', 'short'), (('budget', True, True, None, True, False, None, False, None), 'instance', 'facto"
-            "ry', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), "
-            "(False,), (None,), (None,)))"
+            "rt'), (('landing_pop_except_offsets', True, True, None, True, False, None, False, None), 'instance', 'fact"
+            "ory', 'short'), (('in_stopval_landing', True, True, None, True, False, None, False, None), 'instance', 'va"
+            "lue', False), (('landing_entries', True, True, None, True, False, None, False, None), 'instance', 'factory"
+            "', 'short'), (('graph', True, True, None, True, False, None, False, None), 'instance', 'value', 'short'), "
+            "(('blocks', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('preds',"
+            " True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('phi_home', True, T"
+            "rue, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('typed_loop_phis', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'factory', 'short'), (('entry_states', True, True, "
+            "None, True, False, None, False, None), 'instance', 'factory', 'short'), (('joins', True, True, None, True,"
+            " False, None, False, None), 'instance', 'factory', 'short'), (('loops', True, True, None, True, False, Non"
+            "e, False, None), 'instance', 'factory', 'short'), (('loop_unprofiled_ints', True, True, None, True, False,"
+            " None, False, None), 'instance', 'factory', 'short'), (('loop_members', True, True, None, True, False, Non"
+            "e, False, None), 'instance', 'factory', 'short'), (('loop_reentered', True, True, None, True, False, None,"
+            " False, None), 'instance', 'factory', 'short'), (('loop_number_locals', True, True, None, True, False, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('cur', True, True, None, True, False, None, False, None)"
+            ", 'instance', 'value', 'short'), (('state', True, True, None, True, False, None, False, None), 'instance',"
+            " 'value', 'short'), (('sites_of', True, True, None, True, False, None, False, None), 'instance', 'value', "
+            "'short'), (('sites', True, True, None, True, False, None, False, None), 'instance', 'factory', 'short'), ("
+            "('null_done', True, True, None, True, False, None, False, None), 'instance', 'value', 'or_none'), (('resum"
+            "ed', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('await_end', True, "
+            "True, None, True, False, None, False, None), 'instance', 'value', 'short'), (('await_done', True, True, No"
+            "ne, True, False, None, False, None), 'instance', 'value', False), (('taken', True, True, None, True, False"
+            ", None, False, None), 'instance', 'factory', 'short'), (('fresh_varkw_dicts', True, True, None, True, Fals"
+            "e, None, False, None), 'instance', 'factory', 'short'), (('local_funcs', True, True, None, True, False, No"
+            "ne, False, None), 'instance', 'factory', 'short'), (('local_genexprs', True, True, None, True, False, None"
+            ", False, None), 'instance', 'factory', 'short'), (('range_args', True, True, None, True, False, None, Fals"
+            "e, None), 'instance', 'factory', 'short'), (('hint_types', True, True, None, True, False, None, False, Non"
+            "e), 'instance', 'factory', 'short'), (('callee_plans', True, True, None, True, False, None, False, None), "
+            "'instance', 'factory', 'short'), (('budget', True, True, None, True, False, None, False, None), 'instance'"
+            ", 'factory', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (F"
+            "alse,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.lifting.lifter.context', '_LiftState'),
     ),
 )
-def _process_dataclass__1d1e9e7877875191aa56b4037cd99940c469db8f():
+def _process_dataclass__da5275b08fd8bddc0b8024dd7d0ad586af68fd24():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__await_done__ = __dc_gen__spec__.fields[35].default
-        __dc_gen__init__default__await_end__ = __dc_gen__spec__.fields[34].default
+        __dc_gen__init__default__await_done__ = __dc_gen__spec__.fields[37].default
+        __dc_gen__init__default__await_end__ = __dc_gen__spec__.fields[36].default
         __dc_gen__init__default__callee_despecialized__ = __dc_gen__spec__.fields[8].default
         __dc_gen__init__default__callee_managed_dict__ = __dc_gen__spec__.fields[9].default
-        __dc_gen__init__default__cur__ = __dc_gen__spec__.fields[28].default
+        __dc_gen__init__default__cur__ = __dc_gen__spec__.fields[30].default
         __dc_gen__init__default__dispatch__ = __dc_gen__spec__.fields[11].default
         __dc_gen__init__default__dispatch_at__ = __dc_gen__spec__.fields[12].default
-        __dc_gen__init__default__graph__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__graph__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__in_stopval_landing__ = __dc_gen__spec__.fields[16].default
         __dc_gen__init__default__inline__ = __dc_gen__spec__.fields[10].default
-        __dc_gen__init__default__loop_number_locals__ = __dc_gen__spec__.fields[27].default
-        __dc_gen__init__default__null_done__ = __dc_gen__spec__.fields[32].default
-        __dc_gen__init__default__resumed__ = __dc_gen__spec__.fields[33].default
-        __dc_gen__init__default__sites_of__ = __dc_gen__spec__.fields[30].default
-        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[29].default
-        __dc_gen__init__factory__blocks__ = __dc_gen__spec__.fields[17].default_factory
-        __dc_gen__init__factory__budget__ = __dc_gen__spec__.fields[43].default_factory
-        __dc_gen__init__factory__callee_plans__ = __dc_gen__spec__.fields[42].default_factory
-        __dc_gen__init__factory__entry_states__ = __dc_gen__spec__.fields[21].default_factory
-        __dc_gen__init__factory__fresh_varkw_dicts__ = __dc_gen__spec__.fields[37].default_factory
+        __dc_gen__init__default__loop_number_locals__ = __dc_gen__spec__.fields[29].default
+        __dc_gen__init__default__null_done__ = __dc_gen__spec__.fields[34].default
+        __dc_gen__init__default__resumed__ = __dc_gen__spec__.fields[35].default
+        __dc_gen__init__default__sites_of__ = __dc_gen__spec__.fields[32].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[31].default
+        __dc_gen__init__factory__blocks__ = __dc_gen__spec__.fields[19].default_factory
+        __dc_gen__init__factory__budget__ = __dc_gen__spec__.fields[45].default_factory
+        __dc_gen__init__factory__callee_plans__ = __dc_gen__spec__.fields[44].default_factory
+        __dc_gen__init__factory__entry_states__ = __dc_gen__spec__.fields[23].default_factory
+        __dc_gen__init__factory__fresh_varkw_dicts__ = __dc_gen__spec__.fields[39].default_factory
         __dc_gen__init__factory__handlers__ = __dc_gen__spec__.fields[13].default_factory
-        __dc_gen__init__factory__hint_types__ = __dc_gen__spec__.fields[41].default_factory
-        __dc_gen__init__factory__joins__ = __dc_gen__spec__.fields[22].default_factory
-        __dc_gen__init__factory__landing_entries__ = __dc_gen__spec__.fields[15].default_factory
+        __dc_gen__init__factory__hint_types__ = __dc_gen__spec__.fields[43].default_factory
+        __dc_gen__init__factory__joins__ = __dc_gen__spec__.fields[24].default_factory
+        __dc_gen__init__factory__landing_entries__ = __dc_gen__spec__.fields[17].default_factory
+        __dc_gen__init__factory__landing_pop_except_offsets__ = __dc_gen__spec__.fields[15].default_factory
         __dc_gen__init__factory__landings__ = __dc_gen__spec__.fields[14].default_factory
-        __dc_gen__init__factory__local_funcs__ = __dc_gen__spec__.fields[38].default_factory
-        __dc_gen__init__factory__local_genexprs__ = __dc_gen__spec__.fields[39].default_factory
-        __dc_gen__init__factory__loop_members__ = __dc_gen__spec__.fields[25].default_factory
-        __dc_gen__init__factory__loop_reentered__ = __dc_gen__spec__.fields[26].default_factory
-        __dc_gen__init__factory__loop_unprofiled_ints__ = __dc_gen__spec__.fields[24].default_factory
-        __dc_gen__init__factory__loops__ = __dc_gen__spec__.fields[23].default_factory
-        __dc_gen__init__factory__phi_home__ = __dc_gen__spec__.fields[19].default_factory
-        __dc_gen__init__factory__preds__ = __dc_gen__spec__.fields[18].default_factory
-        __dc_gen__init__factory__range_args__ = __dc_gen__spec__.fields[40].default_factory
-        __dc_gen__init__factory__sites__ = __dc_gen__spec__.fields[31].default_factory
-        __dc_gen__init__factory__taken__ = __dc_gen__spec__.fields[36].default_factory
-        __dc_gen__init__factory__typed_loop_phis__ = __dc_gen__spec__.fields[20].default_factory
+        __dc_gen__init__factory__local_funcs__ = __dc_gen__spec__.fields[40].default_factory
+        __dc_gen__init__factory__local_genexprs__ = __dc_gen__spec__.fields[41].default_factory
+        __dc_gen__init__factory__loop_members__ = __dc_gen__spec__.fields[27].default_factory
+        __dc_gen__init__factory__loop_reentered__ = __dc_gen__spec__.fields[28].default_factory
+        __dc_gen__init__factory__loop_unprofiled_ints__ = __dc_gen__spec__.fields[26].default_factory
+        __dc_gen__init__factory__loops__ = __dc_gen__spec__.fields[25].default_factory
+        __dc_gen__init__factory__phi_home__ = __dc_gen__spec__.fields[21].default_factory
+        __dc_gen__init__factory__preds__ = __dc_gen__spec__.fields[20].default_factory
+        __dc_gen__init__factory__range_args__ = __dc_gen__spec__.fields[42].default_factory
+        __dc_gen__init__factory__sites__ = __dc_gen__spec__.fields[33].default_factory
+        __dc_gen__init__factory__taken__ = __dc_gen__spec__.fields[38].default_factory
+        __dc_gen__init__factory__typed_loop_phis__ = __dc_gen__spec__.fields[22].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
@@ -2440,6 +2444,8 @@ def _process_dataclass__1d1e9e7877875191aa56b4037cd99940c469db8f():
                     self.dispatch_at == other.dispatch_at and
                     self.handlers == other.handlers and
                     self.landings == other.landings and
+                    self.landing_pop_except_offsets == other.landing_pop_except_offsets and
+                    self.in_stopval_landing == other.in_stopval_landing and
                     self.landing_entries == other.landing_entries and
                     self.graph == other.graph and
                     self.blocks == other.blocks and
@@ -2493,6 +2499,8 @@ def _process_dataclass__1d1e9e7877875191aa56b4037cd99940c469db8f():
             dispatch_at=__dc_gen__init__default__dispatch_at__,
             handlers=__dc_gen__HAS_DEFAULT_FACTORY__,
             landings=__dc_gen__HAS_DEFAULT_FACTORY__,
+            landing_pop_except_offsets=__dc_gen__HAS_DEFAULT_FACTORY__,
+            in_stopval_landing=__dc_gen__init__default__in_stopval_landing__,
             landing_entries=__dc_gen__HAS_DEFAULT_FACTORY__,
             graph=__dc_gen__init__default__graph__,
             blocks=__dc_gen__HAS_DEFAULT_FACTORY__,
@@ -2538,6 +2546,8 @@ def _process_dataclass__1d1e9e7877875191aa56b4037cd99940c469db8f():
             self.dispatch_at = dispatch_at
             self.handlers = __dc_gen__init__factory__handlers__() if handlers is __dc_gen__HAS_DEFAULT_FACTORY__ else handlers
             self.landings = __dc_gen__init__factory__landings__() if landings is __dc_gen__HAS_DEFAULT_FACTORY__ else landings
+            self.landing_pop_except_offsets = __dc_gen__init__factory__landing_pop_except_offsets__() if landing_pop_except_offsets is __dc_gen__HAS_DEFAULT_FACTORY__ else landing_pop_except_offsets
+            self.in_stopval_landing = in_stopval_landing
             self.landing_entries = __dc_gen__init__factory__landing_entries__() if landing_entries is __dc_gen__HAS_DEFAULT_FACTORY__ else landing_entries
             self.graph = graph
             self.blocks = __dc_gen__init__factory__blocks__() if blocks is __dc_gen__HAS_DEFAULT_FACTORY__ else blocks
@@ -2590,6 +2600,8 @@ def _process_dataclass__1d1e9e7877875191aa56b4037cd99940c469db8f():
                 'dispatch_at',
                 'handlers',
                 'landings',
+                'landing_pop_except_offsets',
+                'in_stopval_landing',
                 'landing_entries',
                 'graph',
                 'blocks',
@@ -2655,6 +2667,9 @@ def _process_dataclass__1d1e9e7877875191aa56b4037cd99940c469db8f():
                 parts.append(f"handlers={s}")
             if (s := __dc_gen__short_repr__(self.landings)) is not None:
                 parts.append(f"landings={s}")
+            if (s := __dc_gen__short_repr__(self.landing_pop_except_offsets)) is not None:
+                parts.append(f"landing_pop_except_offsets={s}")
+            parts.append(f"in_stopval_landing={self.in_stopval_landing!r}")
             if (s := __dc_gen__short_repr__(self.landing_entries)) is not None:
                 parts.append(f"landing_entries={s}")
             if (s := __dc_gen__short_repr__(self.graph)) is not None:
@@ -5713,7 +5728,7 @@ def _process_dataclass__234cf71e556162e00ab888fe68447161f73b16b2():
 
 
 @_register(
-    installer_sha1='24189a85e401f3fa9beab61e8ec8242bef31c588',
+    installer_sha1='3aa49642ea859f405a3fa119761d0d8ac275c282',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
@@ -5723,27 +5738,29 @@ def _process_dataclass__234cf71e556162e00ab888fe68447161f73b16b2():
             "ue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('ck_nlp', True, True, No"
             "ne, True, False, None, False, None), 'instance', 'missing', False), (('made', True, True, None, True, Fals"
             "e, None, False, None), 'instance', 'missing', 'short'), (('callee_temps', True, True, None, True, False, N"
-            "one, False, None), 'instance', 'factory', 'short'), (('has_virt', True, True, None, True, False, None, Fal"
-            "se, None), 'instance', 'value', False), (('pops', True, True, None, True, False, None, False, None), 'inst"
-            "ance', 'value', False), (('raised_label', True, True, None, True, False, None, False, None), 'instance', '"
-            "value', False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,"
-            "), (False,), (None,), (None,)))"
+            "one, False, None), 'instance', 'factory', 'short'), (('virt_ctors', True, True, None, True, False, None, F"
+            "alse, None), 'instance', 'value', 'short'), (('has_virt', True, True, None, True, False, None, False, None"
+            "), 'instance', 'value', False), (('pops', True, True, None, True, False, None, False, None), 'instance', '"
+            "value', False), (('raised_label', True, True, None, True, False, None, False, None), 'instance', 'value', "
+            "False)), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (Fals"
+            "e,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.lowering.resuming', 'ActiveCallee'),
     ),
 )
-def _process_dataclass__24189a85e401f3fa9beab61e8ec8242bef31c588():
+def _process_dataclass__3aa49642ea859f405a3fa119761d0d8ac275c282():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__has_virt__ = __dc_gen__spec__.fields[7].default
-        __dc_gen__init__default__pops__ = __dc_gen__spec__.fields[8].default
-        __dc_gen__init__default__raised_label__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__has_virt__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__pops__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__raised_label__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__init__default__virt_ctors__ = __dc_gen__spec__.fields[7].default
         __dc_gen__init__factory__callee_temps__ = __dc_gen__spec__.fields[6].default_factory
         __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -5765,6 +5782,7 @@ def _process_dataclass__24189a85e401f3fa9beab61e8ec8242bef31c588():
                     self.ck_nlp == other.ck_nlp and
                     self.made == other.made and
                     self.callee_temps == other.callee_temps and
+                    self.virt_ctors == other.virt_ctors and
                     self.has_virt == other.has_virt and
                     self.pops == other.pops and
                     self.raised_label == other.raised_label
@@ -5784,6 +5802,7 @@ def _process_dataclass__24189a85e401f3fa9beab61e8ec8242bef31c588():
             ck_nlp,
             made,
             callee_temps=__dc_gen__HAS_DEFAULT_FACTORY__,
+            virt_ctors=__dc_gen__init__default__virt_ctors__,
             has_virt=__dc_gen__init__default__has_virt__,
             pops=__dc_gen__init__default__pops__,
             raised_label=__dc_gen__init__default__raised_label__,
@@ -5795,6 +5814,7 @@ def _process_dataclass__24189a85e401f3fa9beab61e8ec8242bef31c588():
             self.ck_nlp = ck_nlp
             self.made = made
             self.callee_temps = __dc_gen__init__factory__callee_temps__() if callee_temps is __dc_gen__HAS_DEFAULT_FACTORY__ else callee_temps
+            self.virt_ctors = virt_ctors
             self.has_virt = has_virt
             self.pops = pops
             self.raised_label = raised_label
@@ -5813,6 +5833,7 @@ def _process_dataclass__24189a85e401f3fa9beab61e8ec8242bef31c588():
                 'ck_nlp',
                 'made',
                 'callee_temps',
+                'virt_ctors',
                 'has_virt',
                 'pops',
                 'raised_label',
@@ -5834,6 +5855,8 @@ def _process_dataclass__24189a85e401f3fa9beab61e8ec8242bef31c588():
                 parts.append(f"made={s}")
             if (s := __dc_gen__short_repr__(self.callee_temps)) is not None:
                 parts.append(f"callee_temps={s}")
+            if (s := __dc_gen__short_repr__(self.virt_ctors)) is not None:
+                parts.append(f"virt_ctors={s}")
             parts.append(f"has_virt={self.has_virt!r}")
             parts.append(f"pops={self.pops!r}")
             parts.append(f"raised_label={self.raised_label!r}")
@@ -7021,7 +7044,7 @@ def _process_dataclass__ab7297e4d3c922d4cd33578c1cb110f2e32ac310():
 
 
 @_register(
-    installer_sha1='04667b9c0e486eb806f4c9ab50ba861b8d137f11',
+    installer_sha1='683fb3089f8a66231f8f9f95897828caebd5faf4',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, None, False, False, False, Fals"
@@ -7034,15 +7057,16 @@ def _process_dataclass__ab7297e4d3c922d4cd33578c1cb110f2e32ac310():
             " False, None), 'instance', 'missing', False), (('leave_op', True, True, None, True, False, None, False, No"
             "ne), 'instance', 'value', 'short'), (('prefix_ops', True, True, None, True, False, None, False, None), 'in"
             "stance', 'value', 'short'), (('extra', True, True, None, True, False, None, False, None), 'instance', 'val"
-            "ue', 'short')), False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,)"
-            ", (False,), (None,), (None,)))"
+            "ue', 'short'), (('vids', True, True, None, True, False, None, False, None), 'instance', 'value', False)), "
+            "False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (Non"
+            "e,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.passes.escape.pea.effects', 'ResumedCut'),
     ),
 )
-def _process_dataclass__04667b9c0e486eb806f4c9ab50ba861b8d137f11():
+def _process_dataclass__683fb3089f8a66231f8f9f95897828caebd5faf4():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -7052,6 +7076,7 @@ def _process_dataclass__04667b9c0e486eb806f4c9ab50ba861b8d137f11():
         __dc_gen__init__default__extra__ = __dc_gen__spec__.fields[9].default
         __dc_gen__init__default__leave_op__ = __dc_gen__spec__.fields[7].default
         __dc_gen__init__default__prefix_ops__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__vids__ = __dc_gen__spec__.fields[10].default
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
         __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
@@ -7073,7 +7098,8 @@ def _process_dataclass__04667b9c0e486eb806f4c9ab50ba861b8d137f11():
                     self.cut_idx == other.cut_idx and
                     self.leave_op == other.leave_op and
                     self.prefix_ops == other.prefix_ops and
-                    self.extra == other.extra
+                    self.extra == other.extra and
+                    self.vids == other.vids
                 )
             return NotImplemented
 
@@ -7093,6 +7119,7 @@ def _process_dataclass__04667b9c0e486eb806f4c9ab50ba861b8d137f11():
             leave_op=__dc_gen__init__default__leave_op__,
             prefix_ops=__dc_gen__init__default__prefix_ops__,
             extra=__dc_gen__init__default__extra__,
+            vids=__dc_gen__init__default__vids__,
         ):
             self.vid = vid
             self.mode = mode
@@ -7104,6 +7131,7 @@ def _process_dataclass__04667b9c0e486eb806f4c9ab50ba861b8d137f11():
             self.leave_op = leave_op
             self.prefix_ops = prefix_ops
             self.extra = extra
+            self.vids = vids
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -7122,6 +7150,7 @@ def _process_dataclass__04667b9c0e486eb806f4c9ab50ba861b8d137f11():
                 'leave_op',
                 'prefix_ops',
                 'extra',
+                'vids',
             ),
             return_type=None,
         )
@@ -7145,6 +7174,7 @@ def _process_dataclass__04667b9c0e486eb806f4c9ab50ba861b8d137f11():
                 parts.append(f"prefix_ops={s}")
             if (s := __dc_gen__short_repr__(self.extra)) is not None:
                 parts.append(f"extra={s}")
+            parts.append(f"vids={self.vids!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"

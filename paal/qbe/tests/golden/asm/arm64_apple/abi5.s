@@ -177,10 +177,8 @@ _test:
 	str	x1, [x17]
 	add	x17, x29, #44
 	str	x0, [x17]
-	ldr	w0, [x29, 44]
-	ldr	w1, [x29, 48]
-	ldr	w2, [x29, 52]
-	ldr	w3, [x29, 56]
+	ldp	w0, w1, [x29, #44]
+	ldp	w2, w3, [x29, #52]
 	sub	sp, sp, #32
 	add	x4, sp, #24
 	str	w3, [x4]

@@ -540,11 +540,44 @@ def _array_buf_tagged_int(
     return out
 
 
+def _array_buf_list(e: Emitter, op: ArrayBuf) -> MirValue:
+    b = e.b
+    lst = e.obj(op.args[0])
+    fail_unlocked = e.cont(cold=True)
+    if op.check_type:
+        type_ok = e.cont()
+        tp = b.load(b.add(lst, OBJ.ob_type_offset), ty=Ty.L)
+        b.jnz(b.cmp('ceql', tp, OBJ.list_type_addr, ty=Ty.W), type_ok, fail_unlocked)
+        b.block(type_ok)
+
+    ok_lbl, fail_locked, done = e.cont(), e.cont(cold=True), e.cont()
+    use_lock = _emit_array_buf_guard(e, lst, op.lock_slot, ok_lbl, fail_unlocked)
+
+    b.block(ok_lbl)
+    buf = b.load(b.add(lst, OBJ.list_items_offset), ty=Ty.L)
+    b.jnz_nonnull(buf, done, fail_locked if use_lock else fail_unlocked)
+
+    if use_lock:
+        b.block(fail_locked, cold=True)
+        _emit_unlock_slot_fast(e, op.lock_slot)
+        b.jmp(fail_unlocked)
+
+    b.block(fail_unlocked, cold=True)
+    zero = b.copy(0)
+    b.jmp(done)
+    b.block(done)
+    out = b.tmp()
+    b.emit(MirPhi(out, Ty.L, ((ok_lbl, buf), (fail_unlocked, zero))))
+    return out
+
+
 @lowers(ArrayBuf)
 def _array_buf(e: Emitter, op: ArrayBuf) -> MirValue | None:
     b = e.b
     if op.typecode == 'ba':
         return _array_buf_bytearray(e, op)
+    if op.typecode == 'list':
+        return _array_buf_list(e, op)
 
     if not ARR.valid or op.typecode not in ('d', 'i') or (op.typecode == 'i' and ARR.sizeof_c_int != 4):
         return b.copy(0)
@@ -596,11 +629,14 @@ def _array_buf(e: Emitter, op: ArrayBuf) -> MirValue | None:
 @lowers(ArrayLen)
 def _array_len(e: Emitter, op: ArrayLen) -> MirValue | None:
     b = e.b
-    is_ba = isinstance(op.args[1], ArrayBuf) and op.args[1].typecode == 'ba'
-    if is_ba:
+    abuf_op = op.args[1]
+    tc = abuf_op.typecode if isinstance(abuf_op, ArrayBuf) else ''
+    if tc == 'ba':
         if not BA.valid:
             return b.copy(0)
         size_off = BA.ob_size_offset
+    elif tc == 'list':
+        size_off = OBJ.var_size_offset
     else:
         if not ARR.valid:
             return b.copy(0)

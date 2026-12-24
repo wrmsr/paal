@@ -21,6 +21,7 @@ from ..types import atomic_load_i64_relaxed
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_load_u8_relaxed
 from ..types import atomic_store_ptr_release
+from ..types import atomic_store_u8_relaxed
 from ..types import bool_
 from ..types import call_ptr
 from ..types import cpy
@@ -31,6 +32,7 @@ from ..types import incref
 from ..types import likely
 from ..types import load_i64
 from ..types import load_ptr
+from ..types import load_sr
 from ..types import mir_fn
 from ..types import mir_inline
 from ..types import mutex_trylock
@@ -42,6 +44,7 @@ from ..types import sr_borrow
 from ..types import sr_new
 from ..types import sr_steal
 from ..types import sr_try_new_compare_strong
+from ..types import sr_xclose
 from ..types import stack_alloc
 from ..types import store_ptr
 from ..types import store_sr
@@ -90,6 +93,8 @@ STACKREF_NULL: int = OBJ.stackref_null
 LIST_SQ_REPEAT: int = LL['list_sq_repeat_addr']
 EMPTY_TUPLE_ADDR: int = id(())
 TPFLAGS_HAVE_GC: int = LL['tpflags_have_gc']
+OB_GC_BITS_OFF: int = OBJ.ob_gc_bits_offset
+GC_BITS_TRACKED: int = LL['gc_bits_tracked']
 _ARR_LAY = array_layout()
 ARR_VALID: int = 1 if _ARR_LAY.valid else 0
 ARR_SIZE_OFF: int = _ARR_LAY.ob_size_offset
@@ -281,6 +286,44 @@ def ll_list_item(lst: ptr, idx: i64, tid: u64) -> ptr:
     return sr_try_new_compare_strong(slot, obj, tid)
 
 
+# cpy: Objects/listobject.c:list_subscript, Include/cpython/critical_section.h:PyCriticalSection_Begin
+@mir_fn
+def ll_list_item_status(lst: ptr, idx: i64, tid: u64) -> ptr:
+    """
+    Exact `list[idx]` for `IndexError` landings: returns a new ref on hit, or `NULL` strictly on out-of-bounds
+    (never on contention — falls back to `PyCriticalSection` for shared lists).
+    """
+
+    hdr = PyObj(lst)
+    if likely(
+            hdr.ob_tid == tid and
+            hdr.ob_ref_shared == i64(0) and
+            atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0),
+    ):
+        l_obj = PyList(lst)
+        sz: i64 = l_obj.ob_size
+        if idx < 0:
+            idx += sz
+        if unlikely(u64(idx) >= u64(sz)):
+            return NULL
+        item: ptr = load_ptr(l_obj.ob_item, idx * 8)
+        incref(item, tid)
+        return item
+
+    cs: ptr = stack_alloc(CS_SIZE)
+    cpy.PyCriticalSection_Begin(cs, lst)
+    l_obj2 = PyList(lst)
+    sz2: i64 = l_obj2.ob_size
+    if idx < 0:
+        idx += sz2
+    out: ptr = NULL
+    if likely(u64(idx) < u64(sz2)):
+        out = load_ptr(l_obj2.ob_item, idx * 8)
+        incref(out, tid)
+    cpy.PyCriticalSection_End(cs)
+    return out
+
+
 # cpy: Objects/listobject.c:PyList_AsTuple, Objects/tupleobject.c:PyTuple_FromArray
 @mir_fn
 def ll_list_to_tuple(lst: ptr, tid: u64) -> ptr:
@@ -301,17 +344,27 @@ def ll_list_to_tuple(lst: ptr, tid: u64) -> ptr:
 
         src: ptr = l_obj.ob_item
         dst: ptr = out + TUPLE_ITEMS_OFF
-        gc_flags: u64 = u64(0)
+        track: bool_ = False
         i: i64 = 0
         while i < n:
             item: ptr = load_ptr(src, i * 8)
             incref(item, tid)
-            gc_flags |= PyType(PyObj(item).ob_type).tp_flags
+            itp: ptr = PyObj(item).ob_type
+            if (PyType(itp).tp_flags & TPFLAGS_HAVE_GC) != 0:
+                if (
+                        itp != TUPLE_TYPE_ADDR or
+                        (atomic_load_u8_relaxed(item, OB_GC_BITS_OFF) & u8(GC_BITS_TRACKED)) != u8(0)
+                ):
+                    track = True
             store_ptr(dst, i * 8, item)
             i += 1
 
-        if (gc_flags & u64(TPFLAGS_HAVE_GC)) == u64(0):
-            cpy.PyObject_GC_UnTrack(out)
+        if not track:
+            atomic_store_u8_relaxed(
+                out,
+                OB_GC_BITS_OFF,
+                atomic_load_u8_relaxed(out, OB_GC_BITS_OFF) & u8(~GC_BITS_TRACKED),
+            )
         return out
 
     res: ptr = cpy.PyList_AsTuple(lst)
@@ -1021,27 +1074,50 @@ def ll_unpack_list_locked(lst: ptr, n: i64, out: ptr) -> i32:
     return 1
 
 
-# cpy: Python/bytecodes.c:UNPACK_SEQUENCE_LIST
+# cpy: Python/bytecodes.c:UNPACK_SEQUENCE_LIST, Objects/listobject.c:_PyList_GetItemRefNoLock
 @mir_fn
 def ll_unpack_list(lst: ptr, n: i64, out: ptr, tid: u64) -> i32:
     l_obj = PyList(lst)
-    if (
-            atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0) and
-            l_obj.ob_ref_local == u32(1) and
-            l_obj.ob_tid == tid and
-            l_obj.ob_ref_shared == 0
-    ):
+    if unlikely(n == 0):
+        return 1 if l_obj.ob_size == 0 else 0
+
+    # Lock-free QSBR path matching CPython 3.15t `_PyList_GetItemRefNoLock`: works for aliased thread-owned
+    # (`ob_tid == tid`) and shared (`GC_BITS_SHARED`) lists without taking `ob_mutex`.
+    if likely(l_obj.ob_tid == tid or (l_obj.ob_gc_bits & GC_BITS_SHARED) != u8(0)):
         if unlikely(l_obj.ob_size != n):
             return 0
-        items0: ptr = l_obj.ob_item
-        i0: i64 = n
-        o0: i64 = 0
-        while i0 > 0:
-            i0 -= 1
-            store_sr(out, o0 * 8, sr_new(load_ptr(items0, i0 * 8), tid))
-            o0 += 1
+        items0: ptr = atomic_load_ptr_acquire(lst + LIST_ITEMS_OFF)
+        if likely(items0 != NULL and load_i64(items0, -8) >= n):
+            i0: i64 = n
+            o0: i64 = 0
+            ok0: bool_ = True
+            while i0 > 0:
+                i0 -= 1
+                slot0: ptr = items0 + i0 * 8
+                elem0: ptr = atomic_load_ptr_acquire(slot0)
+                if unlikely(elem0 == NULL):
+                    ok0 = False
+                    break
+                eo = PyObj(elem0)
+                nxt: u32 = eo.ob_ref_local + u32(1)
+                if nxt == u32(0):
+                    store_sr(out, o0 * 8, sr_borrow(elem0))
+                elif likely(eo.ob_tid == tid):
+                    eo.ob_ref_local = nxt
+                    store_sr(out, o0 * 8, sr_steal(elem0))
+                else:
+                    got0: ptr = sr_try_new_compare_strong(slot0, elem0, tid)
+                    if unlikely(got0 == NULL):
+                        ok0 = False
+                        break
+                    store_sr(out, o0 * 8, sr_steal(got0))
+                o0 += 1
 
-        return 1
+            if likely(ok0):
+                return 1
+            while o0 > 0:
+                o0 -= 1
+                sr_xclose(load_sr(out, o0 * 8), tid)
 
     if unlikely(not mutex_trylock(lst)):
         return 0
@@ -1177,6 +1253,7 @@ def ll_type_call3(cls: ptr, a0: ptr, a1: ptr, a2: ptr) -> ptr:
 
 def register(reg: StubRegistry) -> None:
     reg.register('ll_list_item', ll_list_item)
+    reg.register('ll_list_item_status', ll_list_item_status)
     reg.register('ll_list_to_tuple', ll_list_to_tuple)
     reg.register('ll_list_slice_locked', ll_list_slice_locked)
     reg.register('ll_list_slice', ll_list_slice)

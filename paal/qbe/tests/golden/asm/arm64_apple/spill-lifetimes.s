@@ -72,12 +72,10 @@ L1:
 	mov	w0, #7
 	bl	_makew
 	mov	w10, w0
-	ldr	w9, [x29, 16]
+	ldp	w9, w7, [x29, #16]
 	ldp	x8, x6, [x29, #24]
-	ldr	w7, [x29, 20]
-	ldr	w5, [x29, 40]
+	ldp	w5, w3, [x29, #40]
 	ldp	x4, x2, [x29, #48]
-	ldr	w3, [x29, 44]
 	ldr	w1, [x29, 64]
 	ldr	x0, [x29, 72]
 	sub	sp, sp, #64
@@ -156,15 +154,12 @@ L1:
 	mov	w0, #15
 	bl	_makew
 	mov	w10, w0
-	ldr	w9, [x29, 16]
+	ldp	w9, w7, [x29, #16]
 	ldp	x8, x6, [x29, #24]
-	ldr	w7, [x29, 20]
-	ldr	w5, [x29, 40]
+	ldp	w5, w3, [x29, #40]
 	ldp	x4, x2, [x29, #48]
-	ldr	w3, [x29, 44]
-	ldr	w1, [x29, 64]
+	ldp	w1, w20, [x29, #64]
 	ldp	x0, x23, [x29, #72]
-	ldr	w20, [x29, 68]
 	sub	sp, sp, #64
 	add	x11, sp, #56
 	str	w10, [x11]

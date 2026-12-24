@@ -1,4 +1,5 @@
 """`bytes` and `bytearray` operation lowering."""
+from ....llpy.lib.bytes_ import BA_VALID as _BA_VALID
 from ....llpy.lib.seqs import bytearray_item_inline as _ll_bytearray_item_inline
 from ....llpy.lib.seqs import bytearray_store_inline as _ll_bytearray_store_inline
 from ....llpy.lib.seqs import bytes_item_inline as _ll_bytes_item_inline
@@ -174,12 +175,20 @@ def _bytes_equal(e: Emitter, op: BytesEqual) -> MirValue | None:
 @lowers(BytesItem)
 def _bytes_item(e: Emitter, op: BytesItem) -> MirValue | None:
     b = e.b
+    state = check.not_none(op.state)
     val = check.not_none(emit_ll(
         e,
         _ll_bytes_item_inline,
         [(e.obj(op.args[0]), LL_MTYPES['ptr']), (e.val(op.args[1]), LL_MTYPES['i64'])],
     ))
-    e.must(b.cmp('csgel', val, 0, ty=Ty.W), check.not_none(op.state))
+    if op.landing is not None:
+        ok, absent = e.cont(), e.cont(cold=True)
+        b.jnz(b.cmp('csgel', val, 0, ty=Ty.W), ok, absent)
+        b.block(absent, cold=True)
+        e.land(op.landing, state)
+        b.block(ok)
+    else:
+        e.must(b.cmp('csgel', val, 0, ty=Ty.W), state)
     return val
 
 
@@ -188,9 +197,17 @@ def _bytearray_item(e: Emitter, op: ByteArrayItem) -> MirValue | None:
     b = e.b
     ba, idx = e.obj(op.args[0]), e.val(op.args[1])
     state = check.not_none(op.state)
+    use_land = op.landing is not None and bool(_BA_VALID)
     if not e.inline_fast:
         val = check.not_none(b.call(e.helper('ll_bytearray_item'), [(Ty.L, ba), (Ty.L, idx)], ty=Ty.L))
-        e.must(b.cmp('csgel', val, 0, ty=Ty.W), state)
+        if use_land:
+            ok, absent = e.cont(), e.cont(cold=True)
+            b.jnz(b.cmp('csgel', val, 0, ty=Ty.W), ok, absent)
+            b.block(absent, cold=True)
+            e.land(check.not_none(op.landing), state)
+            b.block(ok)
+        else:
+            e.must(b.cmp('csgel', val, 0, ty=Ty.W), state)
         return val
 
     fast = check.not_none(emit_ll(
@@ -203,10 +220,21 @@ def _bytearray_item(e: Emitter, op: ByteArrayItem) -> MirValue | None:
     done, slow_or_oob, contended = e.cont(), e.cont(cold=True), e.cont(cold=True)
     b.jnz(b.cmp('csgel', fast, 0, ty=Ty.W), done, slow_or_oob)
     b.block(slow_or_oob, cold=True)
-    b.jnz(b.cmp('ceql', fast, -2, ty=Ty.W), contended, e.leave(state))
-    b.block(contended, cold=True)
-    slow = check.not_none(b.call(e.helper('ll_bytearray_item'), [(Ty.L, ba), (Ty.L, idx)], ty=Ty.L))
-    e.must(b.cmp('csgel', slow, 0, ty=Ty.W), state)
+    if use_land:
+        absent = e.cont(cold=True)
+        b.jnz(b.cmp('ceql', fast, -2, ty=Ty.W), contended, absent)
+        b.block(contended, cold=True)
+        slow = check.not_none(b.call(e.helper('ll_bytearray_item'), [(Ty.L, ba), (Ty.L, idx)], ty=Ty.L))
+        slow_hit = e.cont(cold=True)
+        b.jnz(b.cmp('csgel', slow, 0, ty=Ty.W), slow_hit, absent)
+        b.block(absent, cold=True)
+        e.land(check.not_none(op.landing), state)
+        b.block(slow_hit, cold=True)
+    else:
+        b.jnz(b.cmp('ceql', fast, -2, ty=Ty.W), contended, e.leave(state))
+        b.block(contended, cold=True)
+        slow = check.not_none(b.call(e.helper('ll_bytearray_item'), [(Ty.L, ba), (Ty.L, idx)], ty=Ty.L))
+        e.must(b.cmp('csgel', slow, 0, ty=Ty.W), state)
     slow_blk = check.not_none(b.cur_block).label
     b.jmp(done)
     b.block(done)

@@ -169,6 +169,83 @@ def build_block_entry_state(ana: PeaContext, step: _Stepper, blk: Block) -> Virt
     )
     if has_irred_back:
         st = merge_predecessors(ana, step, blk, live_preds, skip_ir_phis=True)
+        # Drop already-released dead virtuals before materializing loop-live virtuals on `live_preds`,
+        # avoiding dead leaked materializations or post-release double-closes at loop preheaders.
+        live_vids: set[VId] = set()
+        for vid_l, ost_l in st.objects.items():
+            if ost_l.kind == 'virtual' and ost_l.live_refs:
+                live_vids.add(vid_l)
+        for lb_l in st.locals_.values():
+            if lb_l.vid is not None:
+                live_vids.add(lb_l.vid)
+            elif lb_l.nullable is not None:
+                live_vids.add(lb_l.nullable.vid)
+        for ne_l in st.nullables.values():
+            live_vids.add(ne_l.vid)
+
+        dead_cands = {
+            vid_d for vid_d, ost_d in st.objects.items()
+            if ost_d.kind == 'virtual' and vid_d not in live_vids
+        }
+        if dead_cands:
+            def _propagate_live(seeds: set[VId]) -> None:
+                work_lv = list(seeds)
+                while work_lv:
+                    cur_lv = work_lv.pop()
+                    ost_lv = st.objects.get(cur_lv)
+                    if ost_lv is not None and ost_lv.fields is not None:
+                        for sl_lv in ost_lv.fields.values():
+                            if sl_lv.vid is not None and sl_lv.vid not in live_vids:
+                                live_vids.add(sl_lv.vid)
+                                work_lv.append(sl_lv.vid)
+
+            _propagate_live(live_vids)
+            dead_cands -= live_vids
+            if dead_cands:
+                # Defensively keep any virtual whose alias is still referenced in blocks reachable from `blk`.
+                dead_alias_vals = {v_a: vid_a for v_a, vid_a in st.aliases.items() if vid_a in dead_cands}
+                if dead_alias_vals:
+                    seen_rb: set[Block] = {blk}
+                    work_rb: list[Block] = [blk]
+                    revived: set[VId] = set()
+                    while work_rb and dead_alias_vals:
+                        cur_rb = work_rb.pop()
+                        for phi_rb in cur_rb.phis:
+                            for inc_rb in phi_rb.incoming:
+                                if (rvid := dead_alias_vals.get(inc_rb)) is not None:
+                                    revived.add(rvid)
+                        for op_rb in cur_rb.ops:
+                            for arg_rb in op_rb.args:
+                                if (rvid := dead_alias_vals.get(arg_rb)) is not None:
+                                    revived.add(rvid)
+                            if op_rb.state is not None:
+                                for sv_rb in op_rb.state.values():
+                                    if (rvid := dead_alias_vals.get(sv_rb)) is not None:
+                                        revived.add(rvid)
+                        term_rb = cur_rb.term
+                        if term_rb is not None:
+                            for arg_rb in term_rb.operands():
+                                if (rvid := dead_alias_vals.get(arg_rb)) is not None:
+                                    revived.add(rvid)
+                            tstate_rb = getattr(term_rb, 'state', None)
+                            if tstate_rb is not None:
+                                for sv_rb in tstate_rb.values():
+                                    if (rvid := dead_alias_vals.get(sv_rb)) is not None:
+                                        revived.add(rvid)
+                            for s_rb in term_rb.successors():
+                                if s_rb not in seen_rb:
+                                    seen_rb.add(s_rb)
+                                    work_rb.append(s_rb)
+                    if revived:
+                        live_vids.update(revived)
+                        _propagate_live(revived)
+                        dead_cands -= live_vids
+                for dvid in dead_cands:
+                    st.objects.pop(dvid, None)
+                if dead_cands:
+                    for val_k in [v_a for v_a, vid_a in st.aliases.items() if vid_a in dead_cands]:
+                        st.aliases.pop(val_k, None)
+
         for vid, ost in list(st.objects.items()):
             if ost.kind == 'virtual':
                 step.materialize_on_preds(vid, live_preds, blk, st)
@@ -214,6 +291,8 @@ def build_block_entry_state(ana: PeaContext, step: _Stepper, blk: Block) -> Virt
                         st.aliases[phi] = st.aliases[inc]
                     elif inc in st.nullables:
                         st.nullables[phi] = st.nullables[inc]
+                    elif inc in st.folded_vals:
+                        st.folded_vals[phi] = st.folded_vals[inc]
                 return st
             return merge_predecessors(ana, step, blk, rem_preds)
 
@@ -873,17 +952,18 @@ def try_resumed_join_cut(ana: PeaContext, b_join: Block, live_preds: list[Block]
 
         cut = _plan_resumed_cut(ana, hot_vid, b_join, hot_idx, cold_p, phi, hot_v, cold_v)
         if cut is not None:
+            cut.vids = tuple(dict.fromkeys(v_i for _, _, _, v_i in virt_arms))
             ana.resumed_cuts[cold_p] = cut
             ana.skipped_cold_blocks.add(cold_p)
             for _, _, _, v_i in virt_arms:
                 ana.folded_vids.add(v_i)
             return cold_p
 
-    # Phi-less 2-pred cold `Resumed` merge (e.g. a spliced `@property.setter` or void mutator returning `None`
-    # that mutated a live virtual object on the hot arm).
-    if len(b_join.preds) == 2 and not b_join.phis:
-        for cold_idx in (0, 1):
-            cold_p = b_join.preds[cold_idx]
+    # 2+ pred cold `Resumed` merge (phi-less void/setter OR non-virtual return phi from a spliced method,
+    # including multi-return spliced callees with >= 2 hot arms) where a live virtual object on a hot arm
+    # was mutated or exposed inside the spliced call.
+    if len(b_join.preds) >= 2:
+        for cold_idx, cold_p in enumerate(b_join.preds):
             if not (cold_p.ops and isinstance(cold_p.ops[0], Resumed)):
                 continue
             if len(cold_p.preds) != 1:
@@ -896,29 +976,37 @@ def try_resumed_join_cut(ana: PeaContext, b_join: Block, live_preds: list[Block]
                 cpred.term.cond.value
             ):
                 continue
-            hot_idx = 1 - cold_idx
-            hot_p = b_join.preds[hot_idx]
-            pst_hot = ana.out_states[hot_p]
+            hot_arms = [(idx, p) for idx, p in enumerate(b_join.preds) if idx != cold_idx]
             pst_cold = ana.out_states[cold_p]
-            mut_vid: VId | None = None
-            for vid_h, ost_h in pst_hot.objects.items():
-                if ost_h.kind != 'virtual':
-                    continue
-                ost_c = pst_cold.objects.get(vid_h)
-                if ost_c is None or ost_c.kind != 'virtual':
-                    mut_vid = vid_h
-                    break
-                mut_blks = ana.vid_mutated_blocks.get(vid_h)
-                if mut_blks and any(not ana.doms(mb, cold_p) for mb in mut_blks):
-                    mut_vid = vid_h
-                    break
-            if mut_vid is None:
+            exposed_cold = ana.exposed_at_resumed(cold_p)
+            mut_vids: list[VId] = []
+            hot_idx = hot_arms[0][0]
+            for h_idx, hot_p in hot_arms:
+                pst_hot = ana.out_states[hot_p]
+                for vid_h, ost_h in pst_hot.objects.items():
+                    if ost_h.kind != 'virtual' or vid_h in ana.never_virtual_vids:
+                        continue
+                    ost_c = pst_cold.objects.get(vid_h)
+                    mut_blks = ana.vid_mutated_blocks.get(vid_h)
+                    needs_cut = (
+                        ost_c is None or
+                        ost_c.kind != 'virtual' or
+                        bool(mut_blks and any(not ana.doms(mb, cold_p) for mb in mut_blks)) or
+                        vid_h in exposed_cold
+                    )
+                    if needs_cut:
+                        if not mut_vids:
+                            hot_idx = h_idx
+                        if vid_h not in mut_vids:
+                            mut_vids.append(vid_h)
+            if not mut_vids:
                 continue
-            cut = _plan_resumed_cut(ana, mut_vid, b_join, hot_idx, cold_p, None, None, cold_p.ops[0])
+            cut = _plan_resumed_cut(ana, mut_vids[0], b_join, hot_idx, cold_p, None, None, cold_p.ops[0])
             if cut is not None:
+                cut.vids = tuple(mut_vids)
                 ana.resumed_cuts[cold_p] = cut
                 ana.skipped_cold_blocks.add(cold_p)
-                ana.folded_vids.add(mut_vid)
+                ana.folded_vids.update(mut_vids)
                 return cold_p
 
     return None
@@ -945,6 +1033,8 @@ def _plan_resumed_cut(
                 v_ost = pst_cold.objects.get(v_id)
                 if v_ost is not None and v_ost.kind in ('virtual', 'half_virtual'):
                     return True
+            if pst_cold is not None and v in pst_cold.nullables:
+                return True
         return False
 
     # Mode 1 ('cut'): cut inside `p_cold` at `CheckBreaker`, `GuardNoFrameObject`, or `GuardType(cold_v)`.

@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'lower_core' (fingerprint=8f9b2d5caa40699d)."""
+"""Prebuilt compiled matcher for 'lower_core' (fingerprint=0ffde8c9d2dbde37)."""
 import typing as ta
 
 from ..ir.ops import BoolNot as _T_BoolNot
@@ -43,6 +43,7 @@ from ..ir.ops import LoadLocal as _T_LoadLocal
 from ..ir.ops import LoadStack as _T_LoadStack
 from ..ir.ops import MaterializeLocal as _T_MaterializeLocal
 from ..ir.ops import Null as _T_Null
+from ..ir.ops import PopExcept as _T_PopExcept
 from ..ir.ops import RangeIdx as _T_RangeIdx
 from ..ir.ops import ReadGlobal as _T_ReadGlobal
 from ..ir.ops import Release as _T_Release
@@ -102,6 +103,7 @@ from .corerules import _lower_load_local as _h__lower_load_local
 from .corerules import _lower_load_stack as _h__lower_load_stack
 from .corerules import _lower_materialize_local as _h__lower_materialize_local
 from .corerules import _lower_null as _h__lower_null
+from .corerules import _lower_pop_except as _h__lower_pop_except
 from .corerules import _lower_range_idx as _h__lower_range_idx
 from .corerules import _lower_read_global as _h__lower_read_global
 from .corerules import _lower_release as _h__lower_release
@@ -125,13 +127,14 @@ from .corerules import _lower_virtual_tuple_iter as _h__lower_virtual_tuple_iter
 
 MATCHER_NAME: str = 'lower_core'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '8f9b2d5caa40699d82e0b8642a2f51fee27123091941986467b4031db9edc3fa'
+FINGERPRINT: str = '0ffde8c9d2dbde37487f372f054600a7956d06e91b68378a7ba323cb5ea888a2'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_lower_load_local',
     '_lower_load_stack',
     '_lower_store_local',
     '_lower_swap_local',
+    '_lower_pop_except',
     '_lower_materialize_local',
     '_lower_const',
     '_lower_const_int',
@@ -190,6 +193,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_LoadStack: _h__lower_load_stack,
     _T_StoreLocal: _h__lower_store_local,
     _T_SwapLocal: _h__lower_swap_local,
+    _T_PopExcept: _h__lower_pop_except,
     _T_MaterializeLocal: _h__lower_materialize_local,
     _T_Const: _h__lower_const,
     _T_ConstInt: _h__lower_const_int,

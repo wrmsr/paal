@@ -58,6 +58,7 @@ from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
 from ..ir.values import Value
+from .entries import emit_code_local_monitors_check
 from .entries import layout as entry_layout
 from .framelessplan import DEFAULT_FRAMELESS_CONFIG  # noqa: F401
 from .framelessplan import FRAMELESS_DEOPT
@@ -332,14 +333,14 @@ class FramelessHelper:
         b.block(d_ok)
 
         # 3. Local code monitoring inactive
-        mon = b.load(b.copy(id(lo.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
-        mon_ok, has_mon = lo.cont(), lo.cont(cold=True)
-        b.jnz(b.cmp('ceql', mon, 0, ty=Ty.W), mon_ok, has_mon)
-        b.block(has_mon, cold=True)
-        mon_active = check.not_none(b.call(
-            lo.helper('ll_code_local_monitors_active'), [(Ty.L, b.copy(id(lo.code)))], ty=Ty.W))
-        b.jnz(b.cmp('ceqw', mon_active, 0, ty=Ty.W), mon_ok, miss)
-        b.block(mon_ok)
+        emit_code_local_monitors_check(
+            b,
+            lo.cont,
+            lo.tstate,
+            id(lo.code),
+            lo.helper('ll_code_local_monitors_active'),
+            miss,
+        )
 
         # 4. Watched globals/builtins match (checked on `func` directly, no `_PyInterpreterFrame`)
         if (watched := lo.watch_dicts) is not None:
@@ -478,7 +479,7 @@ class FramelessHelper:
 
             tup = check.not_none(b.call(
                 lo.helper('ll_make_tuple_steal'),
-                [(Ty.L, sc_arg), (Ty.L, MirConst(len(v.args))), (Ty.L, b.tid)],
+                [(Ty.L, sc_arg), (Ty.L, MirConst(len(v.args))), (Ty.L, lo.tstate), (Ty.L, b.tid)],
                 ty=Ty.L,
             ))
             tup_ok = lo.cont(cold=True)
@@ -662,11 +663,13 @@ class FramelessHelper:
         lo = self._ctx
         b = lo.b
         seen_vr: set[int] = set()
+        drop_ids = {id(dv) for dv in state.drops}
         for entry in state.stack:
             v = entry.value
             if isinstance(v, VirtualBoundMethod):
-                b.sr_xclose(lo.val(v.args[0]))
-                if v.obj_owned:
+                if id(v.args[0]) not in drop_ids:
+                    b.sr_xclose(lo.val(v.args[0]))
+                if v.obj_owned and id(v.args[1]) not in drop_ids:
                     b.sr_xclose(lo.val(v.args[1]))
 
             elif (

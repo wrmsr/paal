@@ -411,6 +411,10 @@ class Landing:
     level: int  # the handler's stack depth
     # the read's own bytecode offset, where the handler wants it below the exception
     lasti: int | None = dc.field() | dc.field_options(repr_fn='or_none')
+    # True when `entry` is a dedicated `except StopIteration as e:` value-extracting landing expecting `e.value`
+    # directly at `slot + 1` (skipping `StopIteration` allocation, `POP_EXCEPT`, and `DELETE_FAST e`).
+    exc_value: bool = False
+    exc_needs_int: bool = False
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1727,22 +1731,26 @@ class Truth(Op):
 class Item(Op):
     """
     `args[0][args[1]]`: args[0] exactly a `kind` - a tuple, a list, a str - by a guard before it, args[1] a machine
-    int, counted from the end where negative (CPython's BINARY_OP_SUBSCR_TUPLE_INT, _LIST_INT, _STR_INT). A new
-    reference to the item. Where there is none to be had this way - the index out of range, a list another thread
-    is changing - the code leaves through `state`, and the interpreter answers: the item, or the type's IndexError.
-    Nothing runs.
+    int, counted from the end where negative (CPython's BINARY_OP_SUBSCR_TUPLE_INT, _LIST_INT, _STR_INT). When
+    `kind is list`, optional `args[2]` (`ArrayBuf('list')`) and `args[3]` (`ArrayLen`) provide a locked/unique
+    loop- or block-hoisted `ob_item` buffer and length. A new reference to the item. Where there is none to be had
+    this way - the index out of range, a list another thread is changing - the code leaves through `state`, and the
+    interpreter answers: the item, or the type's IndexError. Nothing runs.
     """
 
     kind: type = object
     borrowed: bool = False
+    landing: Landing | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     rep: Rep | None = Rep.REF
 
-    ARG_REPS = (Rep.REF, Rep.INT)
     LEAVES = True
     MEETS = True
 
     def attrs(self) -> str:
-        return f'{self.kind.__name__} borrowed' if self.borrowed else self.kind.__name__
+        return (
+            (f'{self.kind.__name__} borrowed' if self.borrowed else self.kind.__name__) +
+            (f' or land in {self.landing.entry.name}' if self.landing is not None else '')
+        )
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1750,13 +1758,17 @@ class Item(Op):
 class BytesItem(Op):
     """
     `args[0][args[1]]` for exact `bytes` and a machine int: returns the byte `0..255` as an unboxed machine int
-    (zero boxing), or leaves through `state` on out-of-bounds.
+    (zero boxing), or leaves through `state` (or lands on `landing`) on out-of-bounds.
     """
 
+    landing: Landing | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     rep: Rep | None = Rep.INT
 
     ARG_REPS = (Rep.REF, Rep.INT)
     LEAVES = True
+
+    def attrs(self) -> str:
+        return f'or land in {self.landing.entry.name}' if self.landing is not None else ''
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1764,13 +1776,17 @@ class BytesItem(Op):
 class ByteArrayItem(Op):
     """
     `args[0][args[1]]` for exact `bytearray` and a machine int: free-threaded inline byte load returning `0..255`
-    as an unboxed machine int, or leaves through `state` on out-of-bounds.
+    as an unboxed machine int, or leaves through `state` (or lands on `landing`) on out-of-bounds.
     """
 
+    landing: Landing | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     rep: Rep | None = Rep.INT
 
     ARG_REPS = (Rep.REF, Rep.INT)
     LEAVES = True
+
+    def attrs(self) -> str:
+        return f'or land in {self.landing.entry.name}' if self.landing is not None else ''
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1888,10 +1904,10 @@ class TupleSplice(Op):
 @dc.class_options(no_gc=True)
 class ArrayBuf(Op):
     """
-    Raw C buffer pointer (`ob_item` / `ob_start`) of a guarded `array.array` or `bytearray` `args[0]` when
-    uncontended/thread-unique (or locked via `lock_slot >= 0`) and matching `typecode` (`'d'`, `'i'`, or `'ba'`),
-    else `0`. Pure within a non-clobbering loop that cannot resize the container. When `check_type` is True, also
-    verifies exact type (returning `0` on mismatch with zero deopt).
+    Raw C buffer pointer (`ob_item` / `ob_start`) of a guarded `array.array`, `bytearray`, or `list` `args[0]` when
+    uncontended/thread-unique (or locked via `lock_slot >= 0`) and matching `typecode` (`'d'`, `'i'`, `'ba'`, or
+    `'list'`), else `0`. Pure within a non-clobbering loop/span that cannot resize the container. When `check_type`
+    is True, also verifies exact type (returning `0` on mismatch with zero deopt).
     """
 
     typecode: str
@@ -2715,6 +2731,7 @@ class CallC(Call):
     arg_guards: tuple[tuple[int, tuple[type, ...]], ...] = ()
     bound_descr: object | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     bound_ml: int = 0
+    landing: Landing | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     MEETS = True
     SCRATCH = 10  # the argument vector (8), then the function's PyMethodDef and its self where they are read
@@ -2724,7 +2741,8 @@ class CallC(Call):
             f'{super().attrs()} {"method" if self.method else "builtin"}' +
             (' known' if self.target else '') +
             (' pure' if self.pure else '') +
-            (f' {self.ll_helper}' if self.ll_helper else '')
+            (f' {self.ll_helper}' if self.ll_helper else '') +
+            (f' or land in {self.landing.entry.name}' if self.landing is not None else '')
         )
 
 
@@ -2758,12 +2776,16 @@ class CallBuiltin(Call):
     kind: str
     func_addr: int
     sure: bool = False
+    landing: Landing | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     MEETS = True
     SCRATCH = 1  # a length, on its way to being an int
 
     def attrs(self) -> str:
-        return f'{self.kind} {super().attrs()}'
+        return (
+            f'{self.kind} {super().attrs()}' +
+            (f' or land in {self.landing.entry.name}' if self.landing is not None else '')
+        )
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -3059,15 +3081,16 @@ class ListExtend(Op):
 class StoreListInt(Op):
     """
     `args[0][args[1]] = args[2]` for an exact `list` (guarded before it), a machine int `args[1]` (negative counts
-    from the end), and an object `args[2]` (stolen when `owned` is True). Returns the overwritten element as a new
-    owned reference so the caller releases it outside the lock without syncing the frame on the fast path; leaves
-    through `state` without modifying the list on contended lock or out-of-bounds index. Runs no Python.
+    from the end), and an object `args[2]` (stolen when `owned` is True). Optional `args[3]` (`ArrayBuf('list')`)
+    and `args[4]` (`ArrayLen`) provide a locked/unique loop- or block-hoisted `ob_item` buffer and length. Returns
+    the overwritten element as a new owned reference so the caller releases it outside the lock without syncing the
+    frame on the fast path; leaves through `state` without modifying the list on contended lock or out-of-bounds
+    index. Runs no Python.
     """
 
     owned: bool = False
     rep: Rep | None = Rep.REF
 
-    ARG_REPS = (Rep.REF, Rep.INT, Rep.REF)
     LEAVES = True
 
 
@@ -3571,6 +3594,22 @@ class MakeContainer(Op):
         return f'{self.instr.opinfo.name} {self.instr.oparg} @{self.instr.offset}'
 
 
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class PopExcept(Op):
+    """
+    POP_EXCEPT: restore `tstate->exc_info->exc_value` from `args[0]` (`None` -> `NULL`), closing the previous
+    value. Fast-paths `exc_info->exc_value == NULL and args[0] is None` inline without touching the frame or
+    boxing pending unboxed locals.
+    """
+
+    next_offset: int
+    rep: Rep | None = None
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = False
+
+
 # a bytecode instruction, as it is
 
 
@@ -3586,3 +3625,23 @@ class Generic(Op):
 
     def attrs(self) -> str:
         return f'{self.instr.opinfo.name} {self.instr.oparg} @{self.instr.offset}'
+
+
+LANDING_OPS: tuple[type[Op], ...] = (
+    LoadField,
+    DeleteField,
+    DictItem,
+    Item,
+    BytesItem,
+    ByteArrayItem,
+    CallBuiltin,
+    CallC,
+)
+
+
+def op_landing(op: Op) -> Landing | None:
+    """Return `op.landing` for any HIR op that supports zero-overhead exception landings, else `None`."""
+
+    if isinstance(op, (LoadField, DeleteField, DictItem, Item, BytesItem, ByteArrayItem, CallBuiltin, CallC)):
+        return op.landing
+    return None

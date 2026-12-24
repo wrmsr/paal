@@ -49,7 +49,7 @@ _OPT_BOOL: tuple[type, type] = (bool, _NONE_TYPE)
 _OPT_INT: tuple[type, type] = (int, _NONE_TYPE)
 
 
-@dc.dataclass(frozen=True, kw_only=True)
+@dc.dataclass(frozen=True, kw_only=True, slots=True)
 class ClassOptions:
     """Stackable class-level options (all default to `None` for clean merging)."""
 
@@ -84,7 +84,7 @@ class ClassOptions:
             _check_repr_fn(self.default_repr_fn)
 
 
-@dc.dataclass(frozen=True, kw_only=True)
+@dc.dataclass(frozen=True, kw_only=True, slots=True)
 class FieldOptions:
     """Stackable field-level options (all default to `None` for clean merging)."""
 

@@ -16,6 +16,7 @@
 #include "rt.hh"
 
 #include "internal/pycore_ceval.h"
+#include "internal/pycore_code.h"             // _Py_Instrument
 #include "internal/pycore_function.h"         // FUNC_VERSION_CLEARED, FUNC_VERSION_FIRST_VALID
 #include "internal/pycore_instruments.h"
 #include "internal/pycore_opcode_metadata.h"  // _PyOpcode_Deopt
@@ -74,19 +75,37 @@ frame_to_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *frame)
 }
 
 
-// Switch `frame` to the current thread's TLBC copy, allocating one via _PyCode_GetTLBC when this thread has never
-// executed RESUME on `code` (mid-function resumes from frameless/spliced deopts or cross-thread generator resumes
-// cannot wait for RESUME!). Preserves any active exception on `tstate`.
+// Prepare `frame` for mid-function resumption in `_PyEval_EvalFrameDefault` (bypassing RESUME's _LOAD_BYTECODE and
+// _MAYBE_INSTRUMENT): sync `_co_instrumentation_version` / instrumented opcodes (mirroring ceval.c's throwflag path)
+// and switch `frame` to the current thread's TLBC copy (allocating one via _PyCode_GetTLBC when this thread has never
+// executed RESUME on `code`). `frame` must be linked on `tstate->current_frame` so any concurrent STW monitoring
+// update also refreshes `code`. Preserves any active exception on `tstate`.
 __attribute__((noinline)) bool
 frame_ensure_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    if (!(code->co_flags & CO_NO_MONITORING_EVENTS)) {
+        uintptr_t global_ver =
+            _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & ~static_cast<uintptr_t>(_PY_EVAL_EVENTS_MASK);
+        uintptr_t code_ver = _Py_atomic_load_uintptr_acquire(&code->_co_instrumentation_version);
+        if (__builtin_expect(code_ver != global_ver, 0)) {
+            PyObject *saved_exc = PyErr_GetRaisedException();
+            int err = _Py_Instrument(code, tstate->interp);
+            if (err < 0) {
+                Py_XDECREF(saved_exc);
+                return false;
+            }
+            if (saved_exc != nullptr) {
+                PyErr_SetRaisedException(saved_exc);
+            }
+        }
+    }
     if (frame->tlbc_index == reinterpret_cast<_PyThreadStateImpl *>(tstate)->tlbc_index) {
         return true;
     }
     if (frame_to_thread_bytecode(tstate, frame)) {
         return true;
     }
-    PyCodeObject *code = _PyFrame_GetCode(frame);
     ptrdiff_t off = frame->instr_ptr - frame_bytecode(frame, code);
     PyObject *saved_exc = PyErr_GetRaisedException();
     _Py_CODEUNIT *bytecode = _PyCode_GetTLBC(code);
@@ -236,7 +255,7 @@ resume_in_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame, CodeSta
 
 
 __attribute__((noinline)) bool
-local_monitors_active(PyCodeObject *code)
+local_monitors_active_locked(PyCodeObject *code)
 {
     bool active = false;
     Py_BEGIN_CRITICAL_SECTION(code);

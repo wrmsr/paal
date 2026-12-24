@@ -8,6 +8,7 @@ M10 tests:
 - Varargs thin-wrapper splicing with exact traceback / `sys._getframe` visibility
 """
 import dis
+import sys
 import types
 
 import pytest
@@ -550,9 +551,14 @@ def test_top_level_closure_getattr_call_ex_bound() -> None:
         # >8 positional args -> rt_call_ex bound_self fallback via PyMethod_New + paal_helpers_call_ex
         assert disp(t1, 'sum_many', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10) == 65
         assert disp(t1, 'sum_many', 1, 2, bonus=100) == 113
-        # Exception inside resolved method -> exact unwind & traceback
+        # Exception inside resolved method -> exact unwind & traceback, and zero refcount underflow on `Target.add`
+        # (VirtualBoundMethod's func/obj are in `state.drops` and must not be double-closed by `close_popped_inputs`).
+        rc_before = sys.getrefcount(Target.add)
         with pytest.raises(ValueError, match='neg:-3'):
             disp(t1, -3, 1)
+        with pytest.raises(TypeError):
+            disp(t1, 1, 2, 3)
+        assert sys.getrefcount(Target.add) == rc_before
         # Property fallback, instance dict shadowing (invalidates absent-key cache), missing attr
         assert disp(t1, 'prop_fn', 4) == 104
         t_shadow = Target(5)
