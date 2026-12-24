@@ -11,13 +11,14 @@ from ...cpy.layout import object_layout
 from ...mir.asan import asan_addrs
 from ...qbe.bits import wrap64
 from ...utils import dataclasses as dc
-from ..lowering import mirlowering as _mirlowering
 from ..lowering import resuming as _resuming
-from ..lowering.context import OOM_MESSAGE
 from ..lowering.entries import layout as entry_layout
 from ..lowering.frameless import UNBOXED_INT_DEOPT
 from ..lowering.frameless import UNBOXED_INT_OK_MIN
 from ..lowering.frameless import UNBOXED_INT_RESUME
+from ..lowering.lowerrecords import ONE_FLOAT
+from ..lowering.lowerrecords import OOM_MESSAGE
+from ..lowering.lowerrecords import ZERO_FLOAT
 from .artifact import CStrSlot
 from .artifact import FloatBitsSlot
 from .artifact import HelperSlot
@@ -281,11 +282,9 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
 
     m[DEOPT_SENTINEL] = RuntimeAddrSlot('deopt_sentinel')
     m[ct.addressof(OOM_MESSAGE)] = RuntimeAddrSlot('oom_message')
-    for fl_name in ('_ZERO_FLOAT', '_ONE_FLOAT'):
-        fobj = getattr(_mirlowering, fl_name, None)
-        if type(fobj) is float:
-            bits = int.from_bytes(struct.pack('<d', fobj), 'little')
-            m.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
+    for fobj in (ZERO_FLOAT, ONE_FLOAT):
+        bits = int.from_bytes(struct.pack('<d', fobj), 'little')
+        m.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
 
     abc_addr = _rt.abc_counter_addr()
     if abc_addr:

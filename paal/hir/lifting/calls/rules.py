@@ -56,8 +56,15 @@ from ...ir.reps import Rep
 from ...ir.values import Value
 from ...matching import CompiledMatcher
 from ...profiling.kinds.callees import Callees
+from ..capabilities.branchpolicy import LandingBranchPolicy
+from ..capabilities.cfgstate import CfgState
+from ..capabilities.coercer import ValueCoercer
+from ..capabilities.effects import FrameEffects
+from ..capabilities.framemodel import FrameStateModel
+from ..capabilities.graphemit import GraphEmitter
+from ..capabilities.policy import CompilePolicy
+from ..capabilities.scopes import LiftScopeStack
 from ..inlining.common import LiftInstrFn
-from ..rules import Lifting
 from ..tracking import Entry
 from ..tracking import TypeFact
 from ..tracking import fixed_type
@@ -152,7 +159,14 @@ class CallRules:
 
     def __init__(
             self,
-            lifting: Lifting,
+            graph: GraphEmitter,
+            scopes: LiftScopeStack,
+            policy: CompilePolicy,
+            frames: FrameStateModel,
+            coercer: ValueCoercer,
+            effects: FrameEffects,
+            branches: LandingBranchPolicy,
+            cfg: CfgState,
             splicer: Splicer,
             *,
             method_matcher: CompiledMatcher[BuiltinOpEmitters, bool] | None = None,
@@ -162,12 +176,24 @@ class CallRules:
     ) -> None:
         super().__init__()
 
-        self._l = lifting
+        self._graph = graph
+        self._scopes = scopes
+        self._policy = policy
+        self._frames = frames
+        self._coercer = coercer
+        self._effects = effects
+        self._branches = branches
+        self._cfg = cfg
         self._splicer = splicer
-        self._ops = builtin_ops if builtin_ops is not None else BuiltinOpEmitters(lifting, splicer)
-        self._struct = struct_rules if struct_rules is not None else StructCallRules(
-            lifting,
-            self._ops.observed_call_args,
+        self._ops = (
+            builtin_ops
+            if builtin_ops is not None else
+            BuiltinOpEmitters(graph, scopes, policy, frames, coercer, effects, splicer)
+        )
+        self._struct = (
+            struct_rules
+            if struct_rules is not None else
+            StructCallRules(graph, scopes, policy, frames, coercer, effects, self._ops.observed_call_args)
         )
         m_matcher = method_matcher if method_matcher is not None else default_builtin_method_matcher()
         p_matcher = plain_matcher if plain_matcher is not None else default_builtin_plain_matcher()
@@ -175,19 +201,20 @@ class CallRules:
         self._plain_dispatch = p_matcher.table
 
     def has_record(self, offset: int) -> bool:
-        return offset in self._l.call_plans.records
+        return offset in self._scopes.call_plans.records
 
     # Inline specialized builtins & C method descriptors
 
     def builtin(self, instr: DecodedInstr, lift_instr: LiftInstrFn) -> bool:
         """CALL of specialized builtins (`type`, `isinstance`, `len`, `abs`, ...) or C method descriptors."""
 
-        st = self._l.state
+        frames = self._frames
+        st = frames.state
         nargs = instr.oparg
         if len(st.stack) < nargs + 2:
             return False
 
-        callee, nothing = self._l.settle(nargs + 2), self._l.settle(nargs + 1)
+        callee, nothing = frames.settle(nargs + 2), frames.settle(nargs + 1)
 
         if isinstance(callee, Const) and not may_be_null(nothing, st):
             mfn = _lookup_dispatch(self._method_dispatch, callee.obj)
@@ -197,7 +224,7 @@ class CallRules:
         if not isinstance(nothing, Null):
             return False
 
-        if nargs == 0 and self._l.profile.called_instance(instr.offset) is weakref.ref:
+        if nargs == 0 and self._scopes.profile.called_instance(instr.offset) is weakref.ref:
             return self._ops.weakref_get(instr)
 
         if not isinstance(callee, Const):
@@ -213,19 +240,23 @@ class CallRules:
     def call_kw(self, instr: DecodedInstr) -> bool:
         """CALL_KW: the runtime's call, which binds the keywords (the window's last entry is their names)."""
 
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        scopes = self._scopes
+        policy = self._policy
+        effects = self._effects
+        graph = self._graph
+        st = frames.state
         n_in = instr.oparg + 3
-        if not lf.can_call_out(instr) or len(st.stack) < n_in:
+        if not policy.can_call_out(instr) or len(st.stack) < n_in:
             return False
-        lf.call_out()
+        effects.call_out()
         window = st.stack[len(st.stack) - n_in:]
-        then = lf.after(instr)
+        then = scopes.after(instr)
         callee_kw, recv_kw, kw_names = window[0].value, window[1].value, window[-1].value
         has_self_kw = self._has_self(recv_kw)
         op_kw: Call
         if (
-            not lf.observed and
+            not policy.observed and
             isinstance(callee_kw, Const) and
             has_self_kw is not None and
             isinstance(kw_names, Const) and
@@ -239,26 +270,26 @@ class CallRules:
                 type=LL_BUILTIN_TYPES.get(kw_kind),
                 args=[e.value for e in window],
                 instr=instr,
-                state=lf.frame_state(instr, next_instr=then),
+                state=frames.frame_state(instr, next_instr=then),
                 observed=False,
             )
         else:
             op_kw = Call(
                 args=[e.value for e in window],
                 instr=instr,
-                state=lf.frame_state(instr, next_instr=then),
-                observed=lf.observed,
+                state=frames.frame_state(instr, next_instr=then),
+                observed=policy.observed,
                 kw=True,
             )
 
-        result = lf.emit(op_kw)
+        result = graph.emit(op_kw)
         del st.stack[len(st.stack) - n_in:]
         st.stack.append(Entry(result, owned=True))
-        if lf.inline is not None or isinstance(op_kw, CallBuiltin):
-            lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
-        if lf.inline is None:
-            lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
-        lf.ran_python(then)
+        if scopes.inline is not None or isinstance(op_kw, CallBuiltin):
+            effects.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
+        if scopes.inline is None:
+            graph.emit(CheckBreaker(instr=instr, state=frames.frame_state(then)))
+        effects.ran_python(then)
         return True
 
     # Pre-callout pure call specializations
@@ -275,8 +306,11 @@ class CallRules:
             many: bool,
             speculate: bool,
     ) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        scopes = self._scopes
+        policy = self._policy
+        graph = self._graph
+        st = frames.state
         pure_target = target
         if (
             pure_target is None and
@@ -285,23 +319,23 @@ class CallRules:
             isinstance(receiver, Null) and
             (
                 callee.obj in (array.array, bytes, bytearray) or
-                (callee.obj is range and lf.inline is None)
+                (callee.obj is range and scopes.inline is None)
             )
         ):
             pure_target = CTarget(0, _OBJ.meth_fastcall | _OBJ.meth_keywords, id(callee.obj), 0)
 
         if not (
             pure_target is not None and
-            not lf.observed and
+            not policy.observed and
             isinstance(callee, Const) and
-            (lf.inline is None or lf.inline.resumed is not None)
+            (scopes.inline is None or scopes.inline.resumed is not None)
         ):
             return False
 
         arg_entries = st.stack[len(st.stack) - nargs:] if nargs else []
-        arg_types = tuple(lf.taken_for(e, None) for e in arg_entries)
+        arg_types = tuple(frames.taken_for(e, None) for e in arg_entries)
         arg_vals = tuple(e.value for e in arg_entries)
-        allow_guards = speculate and lf.speculates
+        allow_guards = speculate and policy.speculates
         obs_args = self._ops.observed_call_args(instr.offset, nargs) if allow_guards and nargs else ()
         info = pure_c_info(
             callee.obj,
@@ -316,13 +350,13 @@ class CallRules:
         mutates, ret_type, arg_guards = info
         base_idx = len(st.stack) - n_in
         for idx in range(base_idx, len(st.stack)):
-            st.stack[idx] = lf.as_object(st.stack[idx])
+            st.stack[idx] = frames.as_object(st.stack[idx])
         window = st.stack[base_idx:]
-        then = lf.after(instr)
+        then = scopes.after(instr)
         if target is None:
-            lf.pin(callee.obj)
+            graph.pin(callee.obj)
         ll_helper = PURE_C_LL_HELPERS.get((callee.obj, nargs))
-        result = lf.emit(CallC(
+        result = graph.emit(CallC(
             method=pure_target.self_addr is None,
             target=pure_target,
             pure=True,
@@ -331,15 +365,15 @@ class CallRules:
             arg_guards=arg_guards,
             args=[e.value for e in window],
             instr=instr,
-            state=lf.frame_state(instr, next_instr=then),
+            state=frames.frame_state(instr, next_instr=then),
             observed=False,
             type=ret_type,
         ))
         del st.stack[base_idx:]
         st.stack.append(Entry(result, owned=True))
-        if mutates and lf.inline is not None:
-            lf.inline.done = True
-        lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
+        if mutates and scopes.inline is not None:
+            scopes.inline.done = True
+        self._effects.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
         return True
 
     def _try_bound_pure_c_call(
@@ -353,19 +387,22 @@ class CallRules:
             many: bool,
             speculate: bool,
     ) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        scopes = self._scopes
+        policy = self._policy
+        graph = self._graph
+        st = frames.state
         if not (
             target is None and
             not many and
             speculate and
-            not lf.observed and
+            not policy.observed and
             not isinstance(callee, Const) and
-            (lf.inline is None or lf.inline.resumed is not None)
+            (scopes.inline is None or scopes.inline.resumed is not None)
         ):
             return False
 
-        cal = lf.profile.read(Callees, instr.offset)
+        cal = scopes.profile.read(Callees, instr.offset)
         if not (
             cal is not None and
             cal.kind == 'builtin' and
@@ -387,7 +424,7 @@ class CallRules:
             return False
 
         arg_entries = st.stack[len(st.stack) - nargs:] if nargs else []
-        arg_types = tuple(lf.taken_for(e, None) for e in arg_entries)
+        arg_types = tuple(frames.taken_for(e, None) for e in arg_entries)
         arg_vals = tuple(e.value for e in arg_entries)
         obs_args = self._ops.observed_call_args(instr.offset, nargs, cal=cal) if nargs else ()
         info = pure_c_info(bdescr, arg_types, arg_vals=arg_vals, allow_guards=True, observed_args=obs_args)
@@ -397,11 +434,11 @@ class CallRules:
         mutates, ret_type, arg_guards = info
         base_idx = len(st.stack) - n_in
         for idx in range(base_idx, len(st.stack)):
-            st.stack[idx] = lf.as_object(st.stack[idx])
+            st.stack[idx] = frames.as_object(st.stack[idx])
         window = st.stack[base_idx:]
-        then = lf.after(instr)
-        lf.pin(bdescr)
-        result = lf.emit(CallC(
+        then = scopes.after(instr)
+        graph.pin(bdescr)
+        result = graph.emit(CallC(
             method=False,
             target=btarget,
             pure=True,
@@ -412,76 +449,78 @@ class CallRules:
             bound_ml=cal.addr,
             args=[e.value for e in window],
             instr=instr,
-            state=lf.frame_state(instr, next_instr=then),
+            state=frames.frame_state(instr, next_instr=then),
             observed=False,
             type=ret_type,
         ))
         del st.stack[base_idx:]
         st.stack.append(Entry(result, owned=True))
-        if mutates and lf.inline is not None:
-            lf.inline.done = True
-        lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
+        if mutates and scopes.inline is not None:
+            scopes.inline.done = True
+        self._effects.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
         return True
 
     def _try_object_new(self, instr: DecodedInstr, n_in: int) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        graph = self._graph
+        st = frames.state
         cls_e = st.stack[-1]
         if not (isinstance(cls_e.value, Const) and type(cls_e.value.obj) is type):
             return False
         cls_t = cls_e.value.obj
         if not (_rt.plan_ctor_alloc(cls_t) and (ver := _rt.type_version(cls_t))):
             return False
-        state = lf.frame_state(instr)
-        lf.emit(GuardClassVersion(args=[cls_e.value], version=ver, state=state))
-        lf.pin(cls_t)
-        inst = lf.emit(AllocInstance(cls=cls_t, version=ver, instr=instr, state=state))
+        state = frames.frame_state(instr)
+        graph.emit(GuardClassVersion(args=[cls_e.value], version=ver, state=state))
+        graph.pin(cls_t)
+        inst = graph.emit(AllocInstance(cls=cls_t, version=ver, instr=instr, state=state))
         del st.stack[-n_in:]
         st.stack.append(Entry(inst, owned=True))
         st.types[inst] = TypeFact(cls_t, ver)
         return True
 
     def _try_bisect(self, instr: DecodedInstr, callee: Const, n_in: int) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        st = frames.state
         base_idx = len(st.stack) - n_in
         lst_e = st.stack[-2]
         x_e = st.stack[-1]
         if not (
             lst_e.value.rep is Rep.REF and
             not isinstance(lst_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
-            lf.known_type(lst_e.value) in (None, list, tuple) and
+            frames.known_type(lst_e.value) in (None, list, tuple) and
             (
                 x_e.value.rep is Rep.INT or
                 (
                     x_e.value.rep is Rep.REF and
                     not isinstance(x_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
-                    lf.known_type(x_e.value) in (None, int)
+                    frames.known_type(x_e.value) in (None, int)
                 )
             )
         ):
             return False
 
         if lst_e.local is not None:
-            lst_e = st.stack[-2] = lf.as_object(lst_e)
+            lst_e = st.stack[-2] = frames.as_object(lst_e)
         if x_e.value.rep is not Rep.INT and x_e.local is not None:
-            x_e = st.stack[-1] = lf.as_object(x_e)
-        state = lf.frame_state(instr)
-        x_i64 = lf.int_of(x_e, state)
+            x_e = st.stack[-1] = frames.as_object(x_e)
+        state = frames.frame_state(instr)
+        x_i64 = self._coercer.int_of(x_e, state)
         window = st.stack[base_idx:]
-        res = lf.emit(BisectInt(
+        res = self._graph.emit(BisectInt(
             right=(callee.obj is bisect.bisect_right),
             args=[lst_e.value, x_i64],
             state=state,
         ))
         del st.stack[base_idx:]
         st.stack.append(Entry(res, owned=False))
-        lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
+        self._effects.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
         return True
 
     def _try_lru_cache(self, instr: DecodedInstr, callee: Const, n_in: int) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        graph = self._graph
+        st = frames.state
         lru_lay = lru_cache_layout()
         wobj = callee.obj
         w_any: ta.Any = wobj
@@ -496,24 +535,24 @@ class CallRules:
 
         base_idx = len(st.stack) - n_in
         for idx in range(base_idx, len(st.stack)):
-            st.stack[idx] = lf.as_object(st.stack[idx])
+            st.stack[idx] = frames.as_object(st.stack[idx])
         window = st.stack[base_idx:]
-        arg_cls = lf.known_type(window[2].value)
+        arg_cls = frames.known_type(window[2].value)
         if arg_cls not in (str, int):
             arg_cls = None
-        then = lf.after(instr)
-        lf.pin(wobj)
-        result = lf.emit(CallLruCache(
+        then = self._scopes.after(instr)
+        graph.pin(wobj)
+        result = graph.emit(CallLruCache(
             wrapper=wobj,
             key_cls=arg_cls,
             args=[e.value for e in window],
             instr=instr,
-            state=lf.frame_state(instr, next_instr=then),
+            state=frames.frame_state(instr, next_instr=then),
             observed=False,
         ))
         del st.stack[base_idx:]
         st.stack.append(Entry(result, owned=True))
-        lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
+        self._effects.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
         return True
 
     def _try_pure_record(
@@ -523,27 +562,27 @@ class CallRules:
             record: tuple[ta.Any, ta.Any],
             n_in: int,
     ) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        st = frames.state
         base_idx = len(st.stack) - n_in
         for idx in range(base_idx, len(st.stack)):
-            st.stack[idx] = lf.as_object(st.stack[idx])
+            st.stack[idx] = frames.as_object(st.stack[idx])
         window = st.stack[base_idx:]
-        then = lf.after(instr)
-        result = lf.emit(CallRecord(
+        then = self._scopes.after(instr)
+        result = self._graph.emit(CallRecord(
             ctor=record[0],
             cell=record[1],
             pure=True,
             type=callee.obj,
             args=[e.value for e in window],
             instr=instr,
-            state=lf.frame_state(instr, next_instr=then),
+            state=frames.frame_state(instr, next_instr=then),
             observed=False,
         ))
         del st.stack[base_idx:]
         st.stack.append(Entry(result, owned=True))
         st.types[result] = TypeFact(callee.obj, record[0].version)
-        lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
+        self._effects.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
         return True
 
     # Post-callout helpers
@@ -561,14 +600,14 @@ class CallRules:
             *,
             many: bool,
     ) -> tuple[bool, int]:
-        lf = self._l
-        st = lf.state
+        policy = self._policy
+        st = self._frames.state
         if not (
             not many and
-            not lf.observed and
-            lf.inline is None and
-            lf.speculates and
-            lf.direct_entries and
+            not policy.observed and
+            self._scopes.inline is None and
+            policy.speculates and
+            policy.direct_entries and
             then is not None and
             record is None and
             builtin is None and
@@ -598,7 +637,7 @@ class CallRules:
         ):
             return False, 0
 
-        cand_ub_pre = lf.state_unboxed_sig(known.state_addr)
+        cand_ub_pre = policy.state_unboxed_sig(known.state_addr)
         if cand_ub_pre > 0:
             pre_mask, _, pre_np = unpack_unboxed_sig(cand_ub_pre)
             if pre_np == nargs + known.expected_self and pre_mask:
@@ -612,41 +651,44 @@ class CallRules:
             callee: Value,
             n_in: int,
     ) -> bool:
-        lf = self._l
-        st = lf.state
+        scopes = self._scopes
+        policy = self._policy
+        cfg = self._cfg
+        graph = self._graph
+        st = self._frames.state
         if not (
             op.is_generator and
             op.exact and
             op.self_known and
-            lf.await_end is not None and
-            lf.inline is None and
-            lf.speculates and
-            lf.direct_entries and
-            not lf.observed and
+            cfg.await_end is not None and
+            scopes.inline is None and
+            policy.speculates and
+            policy.direct_entries and
+            not policy.observed and
             0 <= instr.oparg + (1 if op.has_self else 0) <= 7
         ):
             return False
 
         target_code: types.CodeType | None = (
-            lf.code if op.code_addr == id(lf.code) else
+            scopes.code if op.code_addr == id(scopes.code) else
             callee.obj.__code__ if isinstance(callee, Const) and type(callee.obj) is types.FunctionType
             else None
         )
         if not (
             target_code is not None and
             _is_coro_sync_candidate(target_code) and
-            (target_code is lf.code or _rt.state_frameless_status(op.state_addr) == 1)
+            (target_code is scopes.code or _rt.state_frameless_status(op.state_addr) == 1)
         ):
             return False
 
         sync_op = dc.replace(op, await_coro=True)
-        result = lf.emit(sync_op)
+        result = graph.emit(sync_op)
         del st.stack[len(st.stack) - n_in:]
-        st.stack.append(Entry(lf.emit(Const(obj=None, type=type(None))), owned=False))
-        st.stack.append(Entry(lf.emit(Null()), owned=False))
+        st.stack.append(Entry(graph.emit(Const(obj=None, type=type(None))), owned=False))
+        st.stack.append(Entry(graph.emit(Null()), owned=False))
         st.stack.append(Entry(result, owned=True))
         st.clear_types()
-        lf.await_done = True
+        cfg.await_done = True
         return True
 
     def _try_specialize_unboxed_int_call(
@@ -654,15 +696,15 @@ class CallRules:
             op: CallKnown,
             then: DecodedInstr | None,
     ) -> None:
-        lf = self._l
+        policy = self._policy
         if not (
             not op.is_generator and
             op.exact and
             op.self_known and
             not op.observed and
-            lf.inline is None and
-            lf.speculates and
-            lf.direct_entries and
+            self._scopes.inline is None and
+            policy.speculates and
+            policy.direct_entries and
             then is not None
         ):
             return
@@ -670,7 +712,7 @@ class CallRules:
         ub_call_args = [op.args[1], *op.args[2:]] if op.has_self else list(op.args[2:])
         if not (0 <= len(ub_call_args) <= 7):
             return
-        ub_sig = lf.state_unboxed_sig(op.state_addr)
+        ub_sig = policy.state_unboxed_sig(op.state_addr)
         if ub_sig <= 0:
             return
         ub_mask, ub_ret, ub_nparams = unpack_unboxed_sig(ub_sig)
@@ -710,7 +752,7 @@ class CallRules:
                 ):
                     new_ub_args.append(a.args[0])
                 else:
-                    new_ub_args.append(lf.emit(UnboxInt(args=[a], state=ub_state)))
+                    new_ub_args.append(self._graph.emit(UnboxInt(args=[a], state=ub_state)))
             else:
                 new_ub_args.append(a)
 
@@ -737,7 +779,8 @@ class CallRules:
             known_fn: types.FunctionType | None,
             c_plan: ta.Any,
     ) -> Call | None:
-        lf = self._l
+        policy = self._policy
+        scopes = self._scopes
         if record is not None and has_self is not True and (
             not isinstance(callee, Const) or id(callee.obj) == record[0].type_addr
         ):
@@ -749,7 +792,7 @@ class CallRules:
         if (
             not many and
             isinstance(callee, Const) and
-            not lf.observed and
+            not policy.observed and
             has_self is True and
             nargs == 0 and
             callee.obj is list.sort
@@ -765,11 +808,11 @@ class CallRules:
         if (
             not many and
             isinstance(callee, Const) and
-            not lf.observed and
+            not policy.observed and
             has_self is True and
             nargs == 0 and
             callee.obj is list.clear and
-            (recv_cls_clr := lf.known_type(receiver)) is not None and
+            (recv_cls_clr := self._frames.known_type(receiver)) is not None and
             issubclass(recv_cls_clr, list)
         ):
             return CallBuiltin(
@@ -784,12 +827,12 @@ class CallRules:
             not many and
             isinstance(callee, Const) and
             has_self is False and
-            not lf.observed and
+            not policy.observed and
             (ll_kind := ll_builtin_kind(callee.obj, nargs, window[2].value if nargs >= 1 else None)) is not None
         ):
             landing_b = (
-                lf.landing(instr, common['state'], 'StopIteration')
-                if ll_kind == 'next1' and lf.inline is None and instr.handler is not None else None
+                self._branches.landing(instr, common['state'], 'StopIteration')
+                if ll_kind == 'next1' and scopes.inline is None and instr.handler is not None else None
             )
             return CallBuiltin(
                 kind=ll_kind,
@@ -806,11 +849,11 @@ class CallRules:
                 if (isinstance(callee, Const) and target.self_addr is None) else None
             )
             landing_c = (
-                lf.landing(instr, common['state'], 'StopIteration')
+                self._branches.landing(instr, common['state'], 'StopIteration')
                 if (
                     np_helper == 'll_gen_send' and
-                    lf.inline is None and
-                    not lf.observed and
+                    scopes.inline is None and
+                    not policy.observed and
                     instr.handler is not None
                 ) else None
             )
@@ -848,22 +891,26 @@ class CallRules:
         storm named - nothing that leaves where the callable is not the one it was.
         """
 
-        lf = self._l
-        plans = lf.call_plans
-        st = lf.state
+        scopes = self._scopes
+        policy = self._policy
+        frames = self._frames
+        graph = self._graph
+        effects = self._effects
+        plans = scopes.call_plans
+        st = frames.state
         nargs = instr.oparg
         n_in = nargs + 2
         many = nargs > _C_ARGS_MAX
         if len(st.stack) < n_in:
             return False
 
-        callee, receiver = lf.settle(n_in), lf.settle(n_in - 1)
+        callee, receiver = frames.settle(n_in), frames.settle(n_in - 1)
 
         if (
             speculate and
-            not lf.observed and
+            not policy.observed and
             isinstance(callee, Const) and
-            (lf.inline is None or lf.inline.resumed is not None) and
+            (scopes.inline is None or scopes.inline.resumed is not None) and
             self._struct.try_lower(instr, callee, receiver)
         ):
             return True
@@ -876,7 +923,7 @@ class CallRules:
 
         if (
             speculate and
-            not lf.observed and
+            not policy.observed and
             isinstance(callee, Const) and
             isinstance(receiver, Null)
         ):
@@ -885,13 +932,13 @@ class CallRules:
             if (
                 nargs == 2 and
                 callee.obj in (bisect.bisect_right, bisect.bisect_left) and
-                (lf.inline is None or lf.inline.resumed is not None) and
+                (scopes.inline is None or scopes.inline.resumed is not None) and
                 self._try_bisect(instr, callee, n_in)
             ):
                 return True
             if (
                 nargs == 1 and
-                (lf.inline is None or lf.inline.resumed is not None) and
+                (scopes.inline is None or scopes.inline.resumed is not None) and
                 self._try_lru_cache(instr, callee, n_in)
             ):
                 return True
@@ -899,15 +946,15 @@ class CallRules:
         record = plans.records.get(instr.offset) if speculate and not many else None
         if (
             record is not None and
-            (lf.inline is None or lf.inline.resumed is not None) and
-            not lf.observed and
+            (scopes.inline is None or scopes.inline.resumed is not None) and
+            not policy.observed and
             isinstance(callee, Const) and
             id(callee.obj) == record[0].type_addr and
             isinstance(receiver, Null)
         ):
             return self._try_pure_record(instr, callee, record, n_in)
 
-        if not lf.can_call_out(instr):
+        if not policy.can_call_out(instr):
             return False
 
         if (
@@ -918,10 +965,10 @@ class CallRules:
         ):
             m_func = callee.obj.__func__
             m_self = callee.obj.__self__
-            lf.pin(m_func)
-            lf.pin(m_self)
-            st.stack[-n_in] = Entry(lf.emit(Const(obj=m_func, type=fixed_type(m_func))))
-            st.stack[-n_in + 1] = Entry(lf.emit(Const(obj=m_self, type=fixed_type(m_self))))
+            graph.pin(m_func)
+            graph.pin(m_self)
+            st.stack[-n_in] = Entry(graph.emit(Const(obj=m_func, type=fixed_type(m_func))))
+            st.stack[-n_in + 1] = Entry(graph.emit(Const(obj=m_self, type=fixed_type(m_self))))
             callee, receiver = st.stack[-n_in].value, st.stack[-n_in + 1].value
 
         builtin = plans.builtin.get(instr.offset) if speculate else None
@@ -930,19 +977,19 @@ class CallRules:
         dunder = plans.dunder.get(instr.offset) if speculate else None
         if dunder is not None and isinstance(receiver, Null):
             cls, version, func = dunder
-            lf.guard_type(callee, cls, version, lf.frame_state(instr))
-            lf.record_class_assumption('dunder', cls, '__call__', func)
-            lf.pin(cls)
-            lf.pin(func)
+            frames.guard_type(callee, cls, version, frames.frame_state(instr))
+            graph.record_class_assumption('dunder', cls, '__call__', func)
+            graph.pin(cls)
+            graph.pin(func)
             st.stack[-n_in + 1] = st.stack[-n_in]
-            st.stack[-n_in] = Entry(lf.emit(Const(obj=func, type=fixed_type(func))))
+            st.stack[-n_in] = Entry(graph.emit(Const(obj=func, type=fixed_type(func))))
             callee, receiver = st.stack[-n_in].value, st.stack[-n_in + 1].value
             if self._splicer.splice(instr, func, nargs + 1, n_in, lift_instr=lift_instr):
                 return True
             target = None if many else self._c_target(callee, receiver, nargs)
 
         has_self_pre = self._has_self(receiver)
-        then = lf.after(instr)
+        then = scopes.after(instr)
         known = plans.known.get(instr.offset) if speculate and not many else None
         if known is None and not many and known_fn is not None:
             known = self._known_for_func(known_fn, nargs)
@@ -962,7 +1009,7 @@ class CallRules:
         )
 
         if fl_skip_ub_mask:
-            lf.call_out(keep_locals=True, skip_top=n_in)
+            effects.call_out(keep_locals=True, skip_top=n_in)
             base_w = len(st.stack) - n_in
             arg_start = 1 if has_self_pre else 2
             for j in range(n_in):
@@ -970,9 +1017,9 @@ class CallRules:
                 arg_i = j - arg_start
                 if arg_i >= 0 and ((fl_skip_ub_mask >> arg_i) & 1) and ent.value.rep is Rep.INT:
                     continue
-                st.stack[base_w + j] = lf.as_object(ent)
+                st.stack[base_w + j] = frames.as_object(ent)
         else:
-            lf.call_out(keep_locals=fl_keep_locals)
+            effects.call_out(keep_locals=fl_keep_locals)
 
         window = st.stack[len(st.stack) - n_in:]
         callee, receiver = window[0].value, window[1].value
@@ -980,8 +1027,8 @@ class CallRules:
         common: dict[str, ta.Any] = dict(
             args=[e.value for e in window],
             instr=instr,
-            state=lf.frame_state(instr, next_instr=then),
-            observed=lf.observed,
+            state=frames.frame_state(instr, next_instr=then),
+            observed=policy.observed,
         )
 
         c_plan = plans.c.get(instr.offset) if speculate else None
@@ -1012,31 +1059,31 @@ class CallRules:
         if op is None:
             vc = (
                 _rt.immutable_vectorcall(callee.obj)
-                if not lf.observed and isinstance(callee, Const) and has_self is False else 0
+                if not policy.observed and isinstance(callee, Const) and has_self is False else 0
             )
             py_hint = False
-            if not vc and not lf.observed and isinstance(receiver, Null):
+            if not vc and not policy.observed and isinstance(receiver, Null):
                 if callee.type in (types.FunctionType, types.MethodType):
                     py_hint = True
-                elif (cal_h := lf.profile.read(Callees, instr.offset)) is not None:
+                elif (cal_h := scopes.profile.read(Callees, instr.offset)) is not None:
                     py_hint = (
                         cal_h.kind in ('function', 'bound', 'poly') or
                         (cal_h.kind == 'several' and bool(cal_h.funcs))
                     )
             op = Call(vectorcall=vc, python_call=py_hint, **common)
-        elif lf.inline is not None and isinstance(callee, Const):
-            seen_callee = lf.profile.read(Callees, instr.offset)
+        elif scopes.inline is not None and isinstance(callee, Const):
+            seen_callee = scopes.profile.read(Callees, instr.offset)
             if seen_callee is None or seen_callee.kind == 'several':
-                lf.inline.monomorphized = True
+                scopes.inline.monomorphized = True
 
-        result = lf.emit(op)
+        result = graph.emit(op)
         del st.stack[len(st.stack) - n_in:]
         st.stack.append(Entry(result, owned=result.rep is Rep.REF))
-        if lf.inline is not None or isinstance(op, (CallC, CallBuiltin, CallRecord)):
-            lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
-        if lf.inline is None:
-            lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
-        lf.ran_python(then, defer_frame_guard=fl_keep_locals and isinstance(op, CallKnown))
+        if scopes.inline is not None or isinstance(op, (CallC, CallBuiltin, CallRecord)):
+            effects.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
+        if scopes.inline is None:
+            graph.emit(CheckBreaker(instr=instr, state=frames.frame_state(then)))
+        effects.ran_python(then, defer_frame_guard=fl_keep_locals and isinstance(op, CallKnown))
         return True
 
     # Call classification helpers
@@ -1046,7 +1093,7 @@ class CallRules:
             return False
         if isinstance(receiver, MaterializeLocal) and len(receiver.args) > 1:
             return None
-        if isinstance(receiver, _NEVER_NULL_TYPES) or not may_be_null(receiver, self._l.state):
+        if isinstance(receiver, _NEVER_NULL_TYPES) or not may_be_null(receiver, self._frames.state):
             return True
         return None
 
@@ -1062,7 +1109,7 @@ class CallRules:
         addr = _rt.code_state_addr(code)
         if not addr:
             return None
-        self._l.pin(code)
+        self._graph.pin(code)
         return KnownCall(id(code), addr, expected_self, bool(code.co_flags & 0x2A0))
 
     def _known_function(self, callee: Value, nargs: int) -> KnownCall | None:
@@ -1137,7 +1184,7 @@ class CallRules:
                 cls_addr = _word(id(obj) + _OBJ.cmethod_class_offset)
         elif (
             tp is types.MethodDescriptorType and
-            (recv_cls := self._l.known_type(receiver)) is not None and
+            (recv_cls := self._frames.known_type(receiver)) is not None and
             issubclass(recv_cls, obj.__objclass__)
         ):
             ml = _word(id(obj) + _OBJ.method_descr_method_offset)
@@ -1168,5 +1215,5 @@ class CallRules:
         ):
             return None
 
-        self._l.pin(obj)
+        self._graph.pin(obj)
         return CTarget(meth, flags, self_addr, cls_addr if meth_fast else 0)

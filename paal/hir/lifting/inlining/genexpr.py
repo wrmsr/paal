@@ -40,6 +40,14 @@ from ...ir.reps import Rep
 from ...ir.states import FrameState
 from ...ir.values import Phi
 from ...ir.values import Value
+from ..capabilities.cfgstate import CfgState
+from ..capabilities.coercer import ValueCoercer
+from ..capabilities.effects import FrameEffects
+from ..capabilities.framemodel import FrameStateModel
+from ..capabilities.graphemit import GraphEmitter
+from ..capabilities.inliningstate import InliningState
+from ..capabilities.policy import CompilePolicy
+from ..capabilities.scopes import LiftScopeStack
 from ..errors import HirUnsupportedError
 from ..plans import NO_CALL_PLANS
 from ..tracking import UNBOUND
@@ -51,15 +59,10 @@ from .common import COMPACT_LIMIT
 from .common import BodyArrival
 from .common import BodyJoin
 from .common import LiftInstrFn
-from .common import install_callee_env
-from .common import restore_lifter_outer
-from .common import rollback_lifter
-from .common import save_lifter_state
 from .splicecfg import lift_body_instr
 
 
 if ta.TYPE_CHECKING:
-    from ..lifter.context import LiftContext
     from ..lifter.joins import JoinAndLoopLifter
 
 
@@ -82,7 +85,8 @@ class _GenexprPlan:
 
 
 def _detect_genexpr_source(
-        lf: LiftContext,
+        policy: CompilePolicy,
+        frames: FrameStateModel,
         gen_code: types.CodeType,
         get_iter_ins: DecodedInstr,
         src_val: Value,
@@ -97,11 +101,11 @@ def _detect_genexpr_source(
     if is_range:
         return True, None, 0
 
-    kt = lf.known_type(src_val)
+    kt = frames.known_type(src_val)
     if kt in (list, tuple):
         return False, kt, 0
 
-    gen_prof = lf.profiles(gen_code) if lf.profiles is not None else None
+    gen_prof = policy.profiles(gen_code) if policy.profiles is not None else None
     seen_it = gen_prof.operand_types(get_iter_ins.offset) if gen_prof is not None else None
     if seen_it and seen_it[0] in (list, tuple) and (ver := _rt.type_version(seen_it[0])):
         return False, seen_it[0], ver
@@ -161,7 +165,12 @@ def _collect_genexpr_body(
     return post_b
 
 
-def _validate_genexpr_shape(lf: LiftContext, gen_code: types.CodeType, src_val: Value) -> _GenexprPlan | None:
+def _validate_genexpr_shape(
+        policy: CompilePolicy,
+        frames: FrameStateModel,
+        gen_code: types.CodeType,
+        src_val: Value,
+) -> _GenexprPlan | None:
     """
     Decode and validate CPython 3.15 single-loop `<genexpr>` shape:
       entry: [COPY_FREE_VARS?, LOAD_FAST[_BORROW] 0, GET_ITER 0, RETURN_GENERATOR]
@@ -169,7 +178,7 @@ def _validate_genexpr_shape(lf: LiftContext, gen_code: types.CodeType, src_val: 
     """
 
     try:
-        decoded = decode(gen_code, refuse_instrumented=not lf.allow_instrumented)
+        decoded = decode(gen_code, refuse_instrumented=not policy.allow_instrumented)
     except UnsupportedError:
         return None
 
@@ -200,7 +209,7 @@ def _validate_genexpr_shape(lf: LiftContext, gen_code: types.CodeType, src_val: 
         if mid.opinfo.name not in ('COPY_FREE_VARS', 'RESUME'):
             return None
 
-    src_info = _detect_genexpr_source(lf, gen_code, ent_tail[1], src_val)
+    src_info = _detect_genexpr_source(policy, frames, gen_code, ent_tail[1], src_val)
     if src_info is None:
         return None
     is_range, seq_cls, need_guard_ver = src_info
@@ -224,7 +233,7 @@ def _validate_genexpr_shape(lf: LiftContext, gen_code: types.CodeType, src_val: 
         for_lbl,
         ex_lbl,
         body_lbl,
-        max_instrs=lf.inlining.max_inline_instrs,
+        max_instrs=policy.inlining.max_inline_instrs,
     )
     if body_order is None:
         return None
@@ -257,14 +266,20 @@ class _GenexprFuser:
         '_call0_ins',
         '_call0_state',
         '_cells',
+        '_cfg',
+        '_coercer',
+        '_effects',
+        '_frames',
         '_gen_code',
+        '_graph',
         '_joins',
         '_latch_in',
-        '_lf',
         '_lift_instr',
         '_plan',
+        '_policy',
         '_reducer',
         '_release_ins',
+        '_scopes',
         '_short_in',
         '_src_val',
         '_start_blk',
@@ -273,7 +288,13 @@ class _GenexprFuser:
 
     def __init__(
             self,
-            lf: LiftContext,
+            graph: GraphEmitter,
+            scopes: LiftScopeStack,
+            policy: CompilePolicy,
+            frames: FrameStateModel,
+            coercer: ValueCoercer,
+            effects: FrameEffects,
+            cfg: CfgState,
             joins: JoinAndLoopLifter,
             plan: _GenexprPlan,
             call0_ins: DecodedInstr,
@@ -287,7 +308,13 @@ class _GenexprFuser:
             window: int,
             branch_targets: tuple[str, str] | None,
     ) -> None:
-        self._lf = lf
+        self._graph = graph
+        self._scopes = scopes
+        self._policy = policy
+        self._frames = frames
+        self._coercer = coercer
+        self._effects = effects
+        self._cfg = cfg
         self._joins = joins
         self._lift_instr = lift_instr
         self._plan = plan
@@ -299,7 +326,7 @@ class _GenexprFuser:
         self._src_val = src_val
         self._window = window
         self._branch_targets = branch_targets
-        self._start_blk = lf.cur
+        self._start_blk = graph.cur
         self._call0_state: FrameState | None = None
         self._acc_phi: Phi | None = None
         self._b_preds: dict[str, int] = {}
@@ -311,36 +338,37 @@ class _GenexprFuser:
         self._short_in: list[tuple[Block, bool]] = []
 
     def _emit_bounds(self, call0_state: FrameState) -> tuple[Value, Value, int, Value]:
-        lf = self._lf
+        graph = self._graph
+        coercer = self._coercer
         plan = self._plan
         if plan.is_range:
             r_call = ta.cast(Call, self._src_val)
             rargs = r_call.args[2:]
             if len(rargs) == 1:
-                start_v: Value = lf.emit_at(ConstInt(value=0))
-                stop_v: Value = lf.int_of(Entry(rargs[0]), call0_state)
-                return start_v, stop_v, 1, lf.emit_at(ConstInt(value=1))
+                start_v: Value = graph.emit_at(ConstInt(value=0))
+                stop_v: Value = coercer.int_of(Entry(rargs[0]), call0_state)
+                return start_v, stop_v, 1, graph.emit_at(ConstInt(value=1))
             if len(rargs) == 2:
-                start_v = lf.int_of(Entry(rargs[0]), call0_state)
-                stop_v = lf.int_of(Entry(rargs[1]), call0_state)
-                return start_v, stop_v, 1, lf.emit_at(ConstInt(value=1))
+                start_v = coercer.int_of(Entry(rargs[0]), call0_state)
+                stop_v = coercer.int_of(Entry(rargs[1]), call0_state)
+                return start_v, stop_v, 1, graph.emit_at(ConstInt(value=1))
 
             if not (isinstance(rargs[2], Const) and type(rargs[2].obj) is int and rargs[2].obj != 0):
                 raise NotInlinedError('non-constant range step')
             step_const = rargs[2].obj
             if not (-COMPACT_LIMIT < step_const < COMPACT_LIMIT):
                 raise NotInlinedError('big range step')
-            start_v = lf.int_of(Entry(rargs[0]), call0_state)
-            stop_v = lf.int_of(Entry(rargs[1]), call0_state)
-            step_v: Value = lf.emit_at(ConstInt(value=step_const))
+            start_v = coercer.int_of(Entry(rargs[0]), call0_state)
+            stop_v = coercer.int_of(Entry(rargs[1]), call0_state)
+            step_v: Value = graph.emit_at(ConstInt(value=step_const))
             return start_v, stop_v, step_const, step_v
 
         seq_k = check.not_none(plan.seq_cls)
         if plan.need_guard_ver:
-            lf.guard_type(self._src_val, seq_k, plan.need_guard_ver, call0_state)
-        start_v = lf.emit_at(ConstInt(value=0))
-        stop_v = lf.emit_at(Length(kind=seq_k, args=[self._src_val], state=call0_state))
-        step_v = lf.emit_at(ConstInt(value=1))
+            self._frames.guard_type(self._src_val, seq_k, plan.need_guard_ver, call0_state)
+        start_v = graph.emit_at(ConstInt(value=0))
+        stop_v = graph.emit_at(Length(kind=seq_k, args=[self._src_val], state=call0_state))
+        step_v = graph.emit_at(ConstInt(value=1))
         return start_v, stop_v, 1, step_v
 
     def _emit_preheader(
@@ -348,29 +376,29 @@ class _GenexprFuser:
             call0_state: FrameState,
             sum_rep: Rep,
     ) -> tuple[Value, Block, Phi, Block, Block]:
-        lf = self._lf
+        graph = self._graph
         start_blk = self._start_blk
         start_v, stop_v, step_const, step_v = self._emit_bounds(call0_state)
 
         init_acc: Value | None = None
         if self._reducer is sum:
             init_acc = (
-                lf.emit_at(ConstFloat(obj=0.0))
+                graph.emit_at(ConstFloat(obj=0.0))
                 if sum_rep is Rep.FLOAT else
-                lf.emit_at(ConstInt(value=0))
+                graph.emit_at(ConstInt(value=0))
             )
 
-        hdr = lf.graph.new_block('genexpr hdr')
+        hdr = graph.graph.new_block('genexpr hdr')
         hdr.loop = True
         cmp_cond = 'lt' if step_const > 0 else 'gt'
         if self._reducer is sum and sum_rep is Rep.FLOAT:
             # `sum(float_expr for x in empty)` must return `int(0)`, not `0.0`: bail cleanly on empty.
-            non_empty = lf.emit_at(IntCompare(cond=cmp_cond, args=[start_v, stop_v]))
-            pre_hdr = lf.graph.new_block('genexpr pre')
+            non_empty = graph.emit_at(IntCompare(cond=cmp_cond, args=[start_v, stop_v]))
+            pre_hdr = graph.graph.new_block('genexpr pre')
             pre_hdr.loop = start_blk.loop
             pre_hdr.preds = [start_blk]
             pre_hdr.term = Jump(target=hdr)
-            empty_bail = lf.graph.new_block('genexpr empty float')
+            empty_bail = graph.graph.new_block('genexpr empty float')
             empty_bail.loop = start_blk.loop
             empty_bail.preds = [start_blk]
             empty_bail.term = Leave(state=call0_state)
@@ -380,60 +408,60 @@ class _GenexprFuser:
             start_blk.term = Jump(target=hdr)
             hdr.preds = [start_blk]
 
-        idx_phi = ta.cast(Phi, lf.graph.add(Phi(rep=Rep.INT)))
+        idx_phi = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.INT)))
         idx_phi.incoming.append(start_v)
         hdr.phis.append(idx_phi)
 
         if self._reducer is sum:
-            acc_phi = ta.cast(Phi, lf.graph.add(Phi(rep=sum_rep)))
+            acc_phi = ta.cast(Phi, graph.graph.add(Phi(rep=sum_rep)))
             acc_phi.incoming.append(check.not_none(init_acc))
             hdr.phis.append(acc_phi)
             self._acc_phi = acc_phi
         else:
             self._acc_phi = None
 
-        body_entry = lf.graph.new_block('genexpr body')
+        body_entry = graph.graph.new_block('genexpr body')
         body_entry.loop = True
         body_entry.preds = [hdr]
-        exhausted_blk = lf.graph.new_block('genexpr done')
+        exhausted_blk = graph.graph.new_block('genexpr done')
         exhausted_blk.loop = start_blk.loop
         exhausted_blk.preds = [hdr]
 
-        cond_v = lf.emit_at(IntCompare(cond=cmp_cond, args=[idx_phi, stop_v]), block=hdr)
+        cond_v = graph.emit_at(IntCompare(cond=cmp_cond, args=[idx_phi, stop_v]), block=hdr)
         hdr.term = Branch(cond=cond_v, then=body_entry, orelse=exhausted_blk)
         return step_v, hdr, idx_phi, body_entry, exhausted_blk
 
     def _release_body_locals(self, blk_r: Block, st_r: State, ctx_r: Inline) -> None:
-        lf = self._lf
-        lf.cur, lf.state, lf.inline = blk_r, st_r, ctx_r
+        graph = self._graph
+        graph.cur, self._frames.state, self._scopes.inline = blk_r, st_r, ctx_r
         for v_d in ctx_r.deferred:
             if not isinstance(v_d, (Const, Null, BoxBool)):
-                lf.emit_at(Close(args=[v_d]))
+                graph.emit_at(Close(args=[v_d]))
         ctx_r.deferred.clear()
         for li in sorted(ctx_r.owned_locals):
             lv = st_r.locals[li]
             if isinstance(lv, Value) and lv.rep is Rep.REF and not isinstance(lv, (Const, Null, BoxBool)):
-                lf.emit_at(Close(args=[lv]))
+                graph.emit_at(Close(args=[lv]))
         ctx_r.owned_locals.clear()
 
     def _bool_of_entry(self, en: Entry) -> Value:
-        lf = self._lf
+        graph = self._graph
         v = en.value
         if v.rep is Rep.BOOL:
             return v
         if v.rep is Rep.INT:
-            z = lf.emit_at(ConstInt(value=0))
-            return lf.emit_at(IntCompare(cond='ne', args=[v, z]))
+            z = graph.emit_at(ConstInt(value=0))
+            return graph.emit_at(IntCompare(cond='ne', args=[v, z]))
         if v.rep is Rep.FLOAT:
-            z_f = lf.emit_at(ConstFloat(obj=0.0))
-            return lf.emit_at(FloatCompare(cond='ne', args=[v, z_f]))
+            z_f = graph.emit_at(ConstFloat(obj=0.0))
+            return graph.emit_at(FloatCompare(cond='ne', args=[v, z_f]))
         if isinstance(v, Const) and type(v.obj) in (bool, int, float, str, type(None)):
-            return lf.emit_at(ConstBool(value=bool(v.obj)))
-        kt_y = lf.known_type(v)
+            return graph.emit_at(ConstBool(value=bool(v.obj)))
+        kt_y = self._frames.known_type(v)
         if kt_y is bool:
-            return lf.emit_at(IsTrue(args=[v]))
+            return graph.emit_at(IsTrue(args=[v]))
         if kt_y in (int, float, str, list, tuple, dict, set, bytes):
-            return lf.emit_at(Truth(kind=kt_y, args=[v]))
+            return graph.emit_at(Truth(kind=kt_y, args=[v]))
         raise NotInlinedError('genexpr non-trivial truth')
 
     def _send_edge(
@@ -445,10 +473,10 @@ class _GenexprFuser:
             *,
             from_branch: bool = False,
     ) -> Block:
-        lf = self._lf
+        graph = self._graph
         if dst_lbl == self._plan.for_lbl:
             # Filter skip: release owned locals and jump to latch with unchanged accumulator
-            skip_b = lf.graph.new_block('gx_skip')
+            skip_b = graph.graph.new_block('gx_skip')
             skip_b.loop = True
             skip_b.preds = [src_b]
             self._release_body_locals(skip_b, st_e, ctx_e)
@@ -463,7 +491,7 @@ class _GenexprFuser:
             return dst_h
 
         if from_branch:
-            edge_b = lf.graph.new_block('gx_edge')
+            edge_b = graph.graph.new_block('gx_edge')
             edge_b.loop = True
             edge_b.preds = [src_b]
             edge_b.term = Jump(target=dst_h)
@@ -482,7 +510,7 @@ class _GenexprFuser:
             a0 = jn.arrivals[0]
             return a0.state, a0.ctx
 
-        lf = self._lf
+        graph = self._graph
         a0 = jn.arrivals[0]
         if any(len(a.state.stack) != len(a0.state.stack) for a in jn.arrivals):
             raise NotInlinedError('genexpr mismatched stack diamond')
@@ -506,7 +534,7 @@ class _GenexprFuser:
             reps_s = {a.state.stack[si_k].value.rep for a in jn.arrivals}
             if len(reps_s) != 1 or any(a.state.stack[si_k].owned for a in jn.arrivals):
                 raise NotInlinedError('genexpr diamond stack phi')
-            phi_s = ta.cast(Phi, lf.graph.add(Phi(rep=next(iter(reps_s)))))
+            phi_s = ta.cast(Phi, graph.graph.add(Phi(rep=next(iter(reps_s)))))
             phi_s.incoming.extend(a.state.stack[si_k].value for a in jn.arrivals)
             hb.phis.append(phi_s)
             st_cur.stack[si_k] = Entry(phi_s)
@@ -521,7 +549,7 @@ class _GenexprFuser:
             reps_l = {v.rep for v in v_l}
             if len(reps_l) != 1:
                 raise NotInlinedError('genexpr diamond local rep')
-            phi_l = ta.cast(Phi, lf.graph.add(Phi(rep=next(iter(reps_l)))))
+            phi_l = ta.cast(Phi, graph.graph.add(Phi(rep=next(iter(reps_l)))))
             phi_l.incoming.extend(v_l)
             hb.phis.append(phi_l)
             st_cur.locals[li_k] = phi_l
@@ -529,7 +557,8 @@ class _GenexprFuser:
         return st_cur, ctx_cur
 
     def _handle_branch(self, bb: DecodedBlock, last_b: DecodedInstr, ctx_cur: Inline) -> None:
-        lf = self._lf
+        graph = self._graph
+        frames = self._frames
         taken_l, fall_l = bb.successors
         bname = last_b.opinfo.name
         if bname not in (
@@ -540,22 +569,22 @@ class _GenexprFuser:
         ):
             raise NotInlinedError('genexpr unsupported branch')
 
-        top_b = lf.state.stack.pop()
+        top_b = frames.state.stack.pop()
         if bname in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE'):
             cond_b: Value = (
                 top_b.value if top_b.value.rep is Rep.BOOL else
-                lf.emit_at(IsTrue(args=[top_b.value]))
+                graph.emit_at(IsTrue(args=[top_b.value]))
             )
             t_lbl, f_lbl = (taken_l, fall_l) if bname == 'POP_JUMP_IF_TRUE' else (fall_l, taken_l)
         else:
             if top_b.value.rep is not Rep.REF:
                 raise NotInlinedError('genexpr non-ref none branch')
-            cond_b = lf.emit_at(IsNone(args=[top_b.value]))
+            cond_b = graph.emit_at(IsNone(args=[top_b.value]))
             if top_b.owned:
-                lf.emit_at(Close(args=[top_b.value]))
+                graph.emit_at(Close(args=[top_b.value]))
             t_lbl, f_lbl = (taken_l, fall_l) if bname == 'POP_JUMP_IF_NONE' else (fall_l, taken_l)
 
-        hb_now = lf.cur
+        hb_now = graph.cur
         ctx_f = Inline(
             check.not_none(self._call0_state),
             0,
@@ -568,33 +597,35 @@ class _GenexprFuser:
             owned_locals=set(ctx_cur.owned_locals),
             deferred=list(ctx_cur.deferred),
         )
-        t_blk = self._send_edge(hb_now, t_lbl, lf.state.copy(), ctx_cur, from_branch=True)
-        f_blk = self._send_edge(hb_now, f_lbl, lf.state.copy(), ctx_f, from_branch=True)
+        t_blk = self._send_edge(hb_now, t_lbl, frames.state.copy(), ctx_cur, from_branch=True)
+        f_blk = self._send_edge(hb_now, f_lbl, frames.state.copy(), ctx_f, from_branch=True)
         hb_now.term = Branch(cond=cond_b, then=t_blk, orelse=f_blk)
 
     def _handle_yield(self, ctx_cur: Inline, sum_rep: Rep, call0_state: FrameState) -> None:
-        lf = self._lf
+        graph = self._graph
+        frames = self._frames
+        coercer = self._coercer
         if ctx_cur.ran_python or ctx_cur.done or ctx_cur.callouts > 0:
             raise NotInlinedError('genexpr body not pure')
-        y_entry = lf.state.stack.pop()
-        hb_now = lf.cur
+        y_entry = frames.state.stack.pop()
+        hb_now = graph.cur
         if self._reducer is sum:
             if sum_rep is Rep.INT:
-                if y_entry.value.rep is Rep.FLOAT or lf.known_type(y_entry.value) is float:
+                if y_entry.value.rep is Rep.FLOAT or frames.known_type(y_entry.value) is float:
                     raise _RetryFloatError
-                yv = lf.int_of(y_entry, call0_state)
-                lf.release_number(y_entry)
-                acc_next: Value = lf.emit_at(IntBinary(
+                yv = coercer.int_of(y_entry, call0_state)
+                coercer.release_number(y_entry)
+                acc_next: Value = graph.emit_at(IntBinary(
                     op='add', args=[check.not_none(self._acc_phi), yv], state=call0_state,
                 ))
             else:
-                yv = lf.float_of(y_entry, float, call0_state)
-                lf.release_number(y_entry)
-                acc_next = lf.emit_at(FloatBinary(
+                yv = coercer.float_of(y_entry, float, call0_state)
+                coercer.release_number(y_entry)
+                acc_next = graph.emit_at(FloatBinary(
                     op='add', args=[check.not_none(self._acc_phi), yv],
                 ))
 
-            self._release_body_locals(hb_now, lf.state, ctx_cur)
+            self._release_body_locals(hb_now, frames.state, ctx_cur)
             self._latch_in.append((hb_now, acc_next))
             return
 
@@ -604,13 +635,13 @@ class _GenexprFuser:
             y_entry.value.rep is Rep.REF and
             not isinstance(y_entry.value, (Const, Null, BoxBool))
         ):
-            lf.emit_at(Close(args=[y_entry.value]))
+            graph.emit_at(Close(args=[y_entry.value]))
 
-        self._release_body_locals(hb_now, lf.state, ctx_cur)
-        short_b = lf.graph.new_block('gx_short')
+        self._release_body_locals(hb_now, frames.state, ctx_cur)
+        short_b = graph.graph.new_block('gx_short')
         short_b.loop = self._start_blk.loop
         short_b.preds = [hb_now]
-        cont_b = lf.graph.new_block('gx_cont')
+        cont_b = graph.graph.new_block('gx_cont')
         cont_b.loop = True
         cont_b.preds = [hb_now]
         if self._reducer is any:
@@ -630,7 +661,9 @@ class _GenexprFuser:
             ctx: Inline,
             body_entry: Block,
     ) -> None:
-        lf = self._lf
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
         plan = self._plan
         self._b_preds = {}
         for bb in plan.body_order:
@@ -645,7 +678,7 @@ class _GenexprFuser:
         self._b_joins = {}
         self._b_hir = {plan.body_lbl: body_entry}
         for bb in plan.body_order[1:]:
-            hb = lf.graph.new_block(f'gx_{bb.label}')
+            hb = graph.graph.new_block(f'gx_{bb.label}')
             hb.loop = True
             self._b_hir[bb.label] = hb
 
@@ -664,24 +697,24 @@ class _GenexprFuser:
             else:
                 continue
 
-            lf.cur, lf.state, lf.inline = hb, st_cur, ctx_cur
+            graph.cur, frames.state, scopes.inline = hb, st_cur, ctx_cur
             for ins_b in bb.instrs[:-1]:
-                if not lift_body_instr(lf, ins_b, lift_instr=self._lift_instr):
+                if not lift_body_instr(graph, scopes, frames, ins_b, lift_instr=self._lift_instr):
                     raise NotInlinedError('genexpr body instr left')
 
             last_b = bb.instrs[-1]
             ctrl_b = last_b.opinfo.control
             if ctrl_b == 'next':
-                if not lift_body_instr(lf, last_b, lift_instr=self._lift_instr):
+                if not lift_body_instr(graph, scopes, frames, last_b, lift_instr=self._lift_instr):
                     raise NotInlinedError('genexpr body last left')
-                hb_now = lf.cur
+                hb_now = graph.cur
                 hb_now.term = Jump(
-                    target=self._send_edge(hb_now, bb.successors[0], lf.state, ctx_cur),
+                    target=self._send_edge(hb_now, bb.successors[0], frames.state, ctx_cur),
                 )
             elif ctrl_b == 'jump':
-                hb_now = lf.cur
+                hb_now = graph.cur
                 hb_now.term = Jump(
-                    target=self._send_edge(hb_now, bb.successors[0], lf.state, ctx_cur),
+                    target=self._send_edge(hb_now, bb.successors[0], frames.state, ctx_cur),
                 )
             elif ctrl_b == 'branch':
                 self._handle_branch(bb, last_b, ctx_cur)
@@ -697,11 +730,11 @@ class _GenexprFuser:
             step_v: Value,
             exhausted_blk: Block,
     ) -> tuple[Block, Value]:
-        lf = self._lf
+        graph = self._graph
         if not self._latch_in:
             raise NotInlinedError('genexpr has no loop back-edge')
 
-        latch = lf.graph.new_block('genexpr latch')
+        latch = graph.graph.new_block('genexpr latch')
         latch.loop = True
         latch.preds = [b_l for b_l, _ in self._latch_in]
         for b_l, _ in self._latch_in:
@@ -712,39 +745,39 @@ class _GenexprFuser:
             if len(self._latch_in) == 1:
                 acc_latch: Value = check.not_none(self._latch_in[0][1])
             else:
-                acc_lphi = ta.cast(Phi, lf.graph.add(Phi(rep=sum_rep)))
+                acc_lphi = ta.cast(Phi, graph.graph.add(Phi(rep=sum_rep)))
                 acc_lphi.incoming.extend(check.not_none(v_a) for _, v_a in self._latch_in)
                 latch.phis.append(acc_lphi)
                 acc_latch = acc_lphi
             acc_phi_s.incoming.append(acc_latch)
 
-        lf.cur, lf.inline = latch, None
-        idx_next = lf.emit_at(IntBinary(op='add', args=[idx_phi, step_v], state=call0_state))
-        lf.emit_at(BackEdge(instr=self._call0_ins, state=call0_state, deopt_on_pending=True))
+        graph.cur, self._scopes.inline = latch, None
+        idx_next = graph.emit_at(IntBinary(op='add', args=[idx_phi, step_v], state=call0_state))
+        graph.emit_at(BackEdge(instr=self._call0_ins, state=call0_state, deopt_on_pending=True))
         idx_phi.incoming.append(idx_next)
         hdr.preds.append(latch)
         latch.term = Jump(target=hdr)
 
         if self._branch_targets is not None:
-            res_val: Value = lf.emit_at(
+            res_val: Value = graph.emit_at(
                 ConstBool(value=(self._reducer is all)), block=exhausted_blk,
             )
             return exhausted_blk, res_val
         if self._reducer is sum:
             return exhausted_blk, check.not_none(self._acc_phi)
         if not self._short_in:
-            res_val = lf.emit_at(ConstBool(value=(self._reducer is all)), block=exhausted_blk)
+            res_val = graph.emit_at(ConstBool(value=(self._reducer is all)), block=exhausted_blk)
             return exhausted_blk, res_val
 
-        done_blk = lf.graph.new_block('genexpr join')
+        done_blk = graph.graph.new_block('genexpr join')
         done_blk.loop = self._start_blk.loop
-        ex_val = lf.emit_at(ConstBool(value=(self._reducer is all)), block=exhausted_blk)
+        ex_val = graph.emit_at(ConstBool(value=(self._reducer is all)), block=exhausted_blk)
         exhausted_blk.term = Jump(target=done_blk)
         done_blk.preds = [exhausted_blk]
-        res_phi = ta.cast(Phi, lf.graph.add(Phi(rep=Rep.BOOL)))
+        res_phi = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.BOOL)))
         res_phi.incoming.append(ex_val)
         for sb, sval in self._short_in:
-            sv = lf.emit_at(ConstBool(value=sval), block=sb)
+            sv = graph.emit_at(ConstBool(value=sval), block=sb)
             sb.term = Jump(target=done_blk)
             done_blk.preds.append(sb)
             res_phi.incoming.append(sv)
@@ -752,38 +785,44 @@ class _GenexprFuser:
         return done_blk, res_phi
 
     def _finish_branch_target(self, caller: State, blk: Block, target_lbl: str) -> None:
-        lf = self._lf
+        graph = self._graph
+        frames = self._frames
         after = caller.copy()
         ops_win = after.stack[len(after.stack) - self._window:]
         del after.stack[len(after.stack) - self._window:]
-        lf.cur, lf.state = blk, after
-        after.stack.append(Entry(lf.emit_at(Const(obj=None, type=type(None))), owned=False))
-        after.stack.append(Entry(lf.emit_at(Null()), owned=False))
-        lf.release_at(
+        graph.cur, frames.state = blk, after
+        after.stack.append(Entry(graph.emit_at(Const(obj=None, type=type(None))), owned=False))
+        after.stack.append(Entry(graph.emit_at(Null()), owned=False))
+        self._effects.release(
             self._release_ins,
             [e.value for e in ops_win if e.owned and e.value.rep is Rep.REF],
-            then=lf.by_label[target_lbl].instrs[0],
+            then=self._cfg.by_label[target_lbl].instrs[0],
         )
-        target = self._joins.edge(lf.cur, target_lbl, after, two_way=False)
-        lf.cur.term = Jump(target=target)
+        target = self._joins.edge(graph.cur, target_lbl, after, two_way=False)
+        graph.cur.term = Jump(target=target)
 
     def try_emit(self, sum_rep: Rep) -> bool:
-        lf = self._lf
-        snap = save_lifter_state(lf)
-        self._start_blk = snap.start
-        caller = lf.state.copy()
-        lf.state = caller
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
+        policy = self._policy
+        mark = graph.mark()
+        self._start_blk = mark.start
+        saved_state = frames.state
+        saved_taken = set(scopes.taken)
+        caller = saved_state.copy()
+        frames.state = caller
         try:
-            call0_state = lf.frame_state(self._call0_ins)
+            call0_state = frames.frame_state(self._call0_ins)
             self._call0_state = call0_state
             step_v, hdr, idx_phi, body_entry, exhausted_blk = self._emit_preheader(call0_state, sum_rep)
 
-            lf.cur = body_entry
+            graph.cur = body_entry
             if self._plan.is_range:
                 elem_entry = Entry(idx_phi)
             else:
                 seq_k = check.not_none(self._plan.seq_cls)
-                item_v = lf.emit_at(Item(
+                item_v = graph.emit_at(Item(
                     kind=seq_k, args=[self._src_val, idx_phi], state=call0_state,
                 ))
                 elem_entry = Entry(item_v, owned=True)
@@ -805,27 +844,38 @@ class _GenexprFuser:
                 dict(caller.floats),
                 dict(caller.types),
             )
-            profile = lf.profiles(self._gen_code) if lf.profiles is not None else None
-            install_callee_env(lf, inner_init, self._gen_code, ctx, self._plan.decoded, profile, NO_CALL_PLANS)
-
-            self._walk_body(call0_state, sum_rep, inner_init, ctx, body_entry)
-            done_blk, res_val = self._emit_latch_and_join(
-                call0_state,
-                sum_rep,
-                hdr,
-                idx_phi,
-                step_v,
-                exhausted_blk,
-            )
+            profile = policy.profiles(self._gen_code) if policy.profiles is not None else None
+            with scopes.enter_callee(
+                code=self._gen_code,
+                decoded=self._plan.decoded,
+                inline=ctx,
+                profile=profile,
+                call_plans=NO_CALL_PLANS,
+            ):
+                frames.state = inner_init
+                self._walk_body(call0_state, sum_rep, inner_init, ctx, body_entry)
+                done_blk, res_val = self._emit_latch_and_join(
+                    call0_state,
+                    sum_rep,
+                    hdr,
+                    idx_phi,
+                    step_v,
+                    exhausted_blk,
+                )
         except _RetryFloatError:
-            rollback_lifter(lf, snap)
+            graph.rollback(mark)
+            scopes.null_done = None
+            scopes.taken = saved_taken
+            frames.state = saved_state
             raise
         except (NotInlinedError, HirUnsupportedError):
-            rollback_lifter(lf, snap)
+            graph.rollback(mark)
+            scopes.null_done = None
+            scopes.taken = saved_taken
+            frames.state = saved_state
             return False
 
-        restore_lifter_outer(lf, snap)
-        lf.graph.pins.append(self._gen_code)
+        graph.pin(self._gen_code)
         if self._branch_targets is not None:
             ex_lbl_t, short_lbl_t = self._branch_targets
             self._finish_branch_target(caller, exhausted_blk, ex_lbl_t)
@@ -833,7 +883,7 @@ class _GenexprFuser:
                 if len(self._short_in) == 1:
                     short_blk = self._short_in[0][0]
                 else:
-                    short_blk = lf.graph.new_block('genexpr short')
+                    short_blk = graph.graph.new_block('genexpr short')
                     short_blk.loop = self._start_blk.loop
                     short_blk.preds = [sb for sb, _ in self._short_in]
                     for sb, _ in self._short_in:
@@ -845,13 +895,19 @@ class _GenexprFuser:
         operands = after.stack[len(after.stack) - self._window:]
         del after.stack[len(after.stack) - self._window:]
         after.stack.append(Entry(res_val))
-        lf.cur, lf.state = done_blk, after
-        lf.release_at(self._release_ins, [e.value for e in operands if e.owned and e.value.rep is Rep.REF])
+        graph.cur, frames.state = done_blk, after
+        self._effects.release(self._release_ins, [e.value for e in operands if e.owned and e.value.rep is Rep.REF])
         return True
 
 
 def _fuse_genexpr_core(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        policy: CompilePolicy,
+        frames: FrameStateModel,
+        coercer: ValueCoercer,
+        effects: FrameEffects,
+        cfg: CfgState,
         joins: JoinAndLoopLifter,
         call0_ins: DecodedInstr,
         release_ins: DecodedInstr,
@@ -864,12 +920,18 @@ def _fuse_genexpr_core(
         window: int,
         branch_targets: tuple[str, str] | None,
 ) -> bool:
-    plan = _validate_genexpr_shape(lf, gen_code, src_val)
+    plan = _validate_genexpr_shape(policy, frames, gen_code, src_val)
     if plan is None:
         return False
 
     fuser = _GenexprFuser(
-        lf,
+        graph,
+        scopes,
+        policy,
+        frames,
+        coercer,
+        effects,
+        cfg,
         joins,
         plan,
         call0_ins,
@@ -892,7 +954,14 @@ def _fuse_genexpr_core(
 
 
 def try_fuse_any_all_genexpr(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        policy: CompilePolicy,
+        frames: FrameStateModel,
+        coercer: ValueCoercer,
+        effects: FrameEffects,
+        cfg: CfgState,
+        inlining_state: InliningState,
         joins: JoinAndLoopLifter,
         call0_ins: DecodedInstr,
         reducer: object,
@@ -908,12 +977,12 @@ def try_fuse_any_all_genexpr(
     `POP_ITER`).
     """
 
-    st = lf.state
+    st = frames.state
     if len(st.stack) < 2:
         return False
-    fn_val = lf.settle(2)
-    ginfo = lf.local_genexpr(fn_val)
-    if ginfo is None or not lf.is_local_func_unescaped(fn_val):
+    fn_val = frames.settle(2)
+    ginfo = inlining_state.local_genexpr(fn_val)
+    if ginfo is None or not graph.is_local_func_unescaped(fn_val, observed=policy.observed):
         return False
     gen_code, cells = ginfo
     if len(code_freevars(gen_code)) != (len(cells) if cells is not None else 0):
@@ -922,7 +991,13 @@ def try_fuse_any_all_genexpr(
     if src_val.rep is not Rep.REF or isinstance(src_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
         return False
     return _fuse_genexpr_core(
-        lf,
+        graph,
+        scopes,
+        policy,
+        frames,
+        coercer,
+        effects,
+        cfg,
         joins,
         call0_ins,
         call0_ins,
@@ -937,7 +1012,14 @@ def try_fuse_any_all_genexpr(
 
 
 def try_fuse_genexpr(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        policy: CompilePolicy,
+        frames: FrameStateModel,
+        coercer: ValueCoercer,
+        effects: FrameEffects,
+        cfg: CfgState,
+        inlining_state: InliningState,
         joins: JoinAndLoopLifter,
         call0_ins: DecodedInstr,
         call1_ins: DecodedInstr,
@@ -950,9 +1032,9 @@ def try_fuse_genexpr(
     zero `PyGenObject` allocation and zero generator resumptions.
     """
 
-    if lf.inline is not None or lf.observed:
+    if scopes.inline is not None or policy.observed:
         return False
-    st = lf.state
+    st = frames.state
     if len(st.stack) < 4:
         return False
     reducer_v = st.stack[-4].value
@@ -960,9 +1042,9 @@ def try_fuse_genexpr(
         return False
     if not isinstance(st.stack[-3].value, Null):
         return False
-    fn_val = lf.settle(2)
-    ginfo = lf.local_genexpr(fn_val)
-    if ginfo is None or not lf.is_local_func_unescaped(fn_val):
+    fn_val = frames.settle(2)
+    ginfo = inlining_state.local_genexpr(fn_val)
+    if ginfo is None or not graph.is_local_func_unescaped(fn_val, observed=policy.observed):
         return False
     gen_code, cells = ginfo
     if len(code_freevars(gen_code)) != (len(cells) if cells is not None else 0):
@@ -971,7 +1053,13 @@ def try_fuse_genexpr(
     if src_val.rep is not Rep.REF or isinstance(src_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
         return False
     return _fuse_genexpr_core(
-        lf,
+        graph,
+        scopes,
+        policy,
+        frames,
+        coercer,
+        effects,
+        cfg,
         joins,
         call0_ins,
         call1_ins,

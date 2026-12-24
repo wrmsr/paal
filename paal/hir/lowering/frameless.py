@@ -58,6 +58,9 @@ from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
 from ..ir.values import Value
+from .arraylocks import ArrayLocks
+from .assets import RuntimeAssets
+from .depstracker import DepsTracker
 from .entries import emit_code_local_monitors_check
 from .entries import layout as entry_layout
 from .framelessplan import DEFAULT_FRAMELESS_CONFIG  # noqa: F401
@@ -86,12 +89,14 @@ from .framelessplan import op_never_leaves as _op_never_leaves
 from .framelessplan import reachable_from  # noqa: F401
 from .framelessplan import unboxed_waiting_states  # noqa: F401
 from .framelessrules import FRAMELESS_MAX_ARGS  # noqa: F401
+from .framesync import FrameSync
+from .lowerrecords import FramelessState
+from .lowerrecords import MissTarget
+from .materializer import ValueMaterializer
+from .mirstate import MirEmitter
 
 
 if ta.TYPE_CHECKING:
-    from .context import FramelessState
-    from .context import LowerContext
-    from .context import MissTarget
     from .deoptemit import DeoptEmitter
 
 
@@ -108,14 +113,24 @@ class FramelessHelper:
 
     def __init__(
             self,
-            ctx: LowerContext,
+            mir: MirEmitter,
+            assets: RuntimeAssets,
+            deps: DepsTracker,
+            locks: ArrayLocks,
+            mat: ValueMaterializer,
+            frames: FrameSync,
             deopt_emit: DeoptEmitter,
     ) -> None:
         super().__init__()
 
-        self._ctx = ctx
+        self._mir = mir
+        self._assets = assets
+        self._deps = deps
+        self._locks = locks
+        self._mat = mat
+        self._frames = frames
         self._deopt_emit = deopt_emit
-        self._st: FramelessState = check.not_none(ctx.fl_state)
+        self._st: FramelessState = check.not_none(mir.fl_state)
 
     #
     # Read-only state accessors
@@ -207,7 +222,7 @@ class FramelessHelper:
         return self._st.next_offset_of(offset)
 
     def load_local(self, index: int) -> MirValue:
-        return self._st.load_local(self._ctx.b, index)
+        return self._st.load_local(self._mir.b, index)
 
     def slot(self, index: int) -> Temp:
         return self._st.slot(index)
@@ -221,11 +236,11 @@ class FramelessHelper:
             written: set[int],
             max_slots: int,
     ) -> int:
-        lo = self._ctx
+        mir = self._mir
         for idx, _ in st.pending:
             written.add(idx)
 
-        max_slots = max(max_slots, lo.nlp + len(st.stack))
+        max_slots = max(max_slots, mir.nlp + len(st.stack))
         if st.callee is not None:
             for cf in st.callee.chain():
                 max_slots = max(max_slots, len(cf.locals) + len(cf.stack))
@@ -235,12 +250,12 @@ class FramelessHelper:
     def init_slots(self, order: ta.Sequence[ta.Any]) -> None:
         """Analyze written locals and allocate C-stack homes for them plus the cold deopt packing buffer."""
 
-        lo = self._ctx
+        mir = self._mir
         st = self._st
-        b = lo.b
+        b = mir.b
         written: set[int] = set()
         stack_depths: set[int] = set()
-        max_slots = lo.nlp
+        max_slots = mir.nlp
 
         for blk in order:
             bailed = False
@@ -261,7 +276,7 @@ class FramelessHelper:
                         written.add(idx)
 
                 elif isinstance(op, LoadStack):
-                    stack_depths.add(lo.nlp + op.depth)
+                    stack_depths.add(mir.nlp + op.depth)
 
                 if (op_st := op.state) is not None and not _op_never_leaves(op):
                     max_slots = self._record_state_slots(op_st, written, max_slots)
@@ -273,14 +288,14 @@ class FramelessHelper:
                 len(term.state.stack) >= 2 and
                 type(term.state.stack[-2].value) in VIRTUAL_NON_RANGE_ITER_OPS
             ):
-                stack_depths.add(lo.nlp + term.instr.stack_depth)
+                stack_depths.add(mir.nlp + term.instr.stack_depth)
 
             if not bailed and isinstance(term, (Leave, Raise, ForIter)) and (t_st := term.state) is not None:
                 max_slots = self._record_state_slots(t_st, written, max_slots)
 
         st.written_locals = tuple(sorted(written))
         st.here = b.alloc8(8)
-        if not lo.use_deopt_vm:
+        if not self._assets.use_deopt_vm:
             st.deopt_buf = b.alloc8(8 * max(1, max_slots))
 
         for idx in st.written_locals:
@@ -305,46 +320,49 @@ class FramelessHelper:
 
     def _prologue_deopt(self) -> str:
         if self._st.deopt_prologue_lbl is None:
-            self._st.deopt_prologue_lbl = self._ctx.cont(cold=True)
+            self._st.deopt_prologue_lbl = self._mir.cont(cold=True)
         return self._st.deopt_prologue_lbl
 
     def emit_prologue(self) -> None:
         """Emit compact frameless guards, commit recursion depth, and initialize written local slots."""
 
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        assets = self._assets
+        deps = self._deps
+        b = mir.b
         lay = entry_layout()
         miss = self._prologue_deopt()
 
         # 1. C stack soft limit
-        c_ok = lo.cont()
+        c_ok = mir.cont()
+        soft_lim = b.load(b.add(mir.tstate, lay.tstate_c_stack_soft_limit_offset), ty=Ty.L)
         b.jnz(
-            b.cmp('cugel', self.here, b.load(b.add(lo.tstate, lay.tstate_c_stack_soft_limit_offset), ty=Ty.L), ty=Ty.W),
+            b.cmp('cugel', self.here, soft_lim, ty=Ty.W),
             c_ok,
             miss,
         )
         b.block(c_ok)
 
         # 2. Python recursion depth remaining
-        depth_at = b.add(lo.tstate, lay.tstate_py_recursion_remaining_offset)
+        depth_at = b.add(mir.tstate, lay.tstate_py_recursion_remaining_offset)
         depth = b.load(depth_at, ty=Ty.W)
-        d_ok = lo.cont()
+        d_ok = mir.cont()
         b.jnz(b.cmp('csgtw', depth, 0, ty=Ty.W), d_ok, miss)
         b.block(d_ok)
 
         # 3. Local code monitoring inactive
         emit_code_local_monitors_check(
             b,
-            lo.cont,
-            lo.tstate,
-            id(lo.code),
-            lo.helper('ll_code_local_monitors_active'),
+            mir.cont,
+            mir.tstate,
+            id(mir.code),
+            assets.helper('ll_code_local_monitors_active'),
             miss,
         )
 
         # 4. Watched globals/builtins match (checked on `func` directly, no `_PyInterpreterFrame`)
-        if (watched := lo.watch_dicts) is not None:
-            same_g, same_b = lo.cont(), lo.cont()
+        if (watched := deps.watch_dicts) is not None:
+            same_g, same_b = mir.cont(), mir.cont()
             g = b.load(b.add(self.func, lay.function_globals_offset), ty=Ty.L)
             b.jnz(b.cmp('ceql', g, watched[0], ty=Ty.W), same_g, miss)
             b.block(same_g)
@@ -353,9 +371,9 @@ class FramelessHelper:
             b.block(same_b)
 
         # 5. DepSet validity
-        if lo.deps.has_deps:
-            deps_ok = lo.cont()
-            b.jnz(lo.deps_ok(), deps_ok, miss)
+        if deps.deps.has_deps:
+            deps_ok = mir.cont()
+            b.jnz(deps.deps_ok(), deps_ok, miss)
             b.block(deps_ok)
 
         # Commit: decrement py_recursion_remaining and initialize written local slots
@@ -369,42 +387,43 @@ class FramelessHelper:
 
     def emit_prologue_deopt_block(self) -> None:
         if self._st.deopt_prologue_lbl is not None:
-            b = self._ctx.b
+            b = self._mir.b
             b.block(self._st.deopt_prologue_lbl, cold=True)
             b.ret(MirConst(UNBOXED_INT_DEOPT if self.unboxed_ret_int else FRAMELESS_DEOPT))
 
     def emit_epilogue_cleanup(self) -> None:
         """Close every written local slot and restore `tstate->py_recursion_remaining`."""
 
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        b = mir.b
         lay = entry_layout()
         for idx in self.written_locals:
             b.sr_xclose(b.load(self.local_slots[idx], ty=Ty.L))
 
-        depth_at = b.add(lo.tstate, lay.tstate_py_recursion_remaining_offset)
+        depth_at = b.add(mir.tstate, lay.tstate_py_recursion_remaining_offset)
         b.store(b.add(b.load(depth_at, ty=Ty.W), 1, ty=Ty.W), depth_at, ty=Ty.W)
 
     #
     # Cold deopt value packing (non-deopt-VM fallback path)
 
     def _steal_nonnull(self, obj: MirValue, temps: list[MirValue]) -> MirValue:
-        lo = self._ctx
-        b = lo.b
-        ok = lo.cont(cold=True)
-        b.jnz_nonnull(obj, ok, lo.oom())
+        mir = self._mir
+        b = mir.b
+        ok = mir.cont(cold=True)
+        b.jnz_nonnull(obj, ok, mir.oom())
         b.block(ok, cold=True)
         ref = b.sr_steal(obj)
         temps.append(ref)
         return ref
 
     def _pack_virtual_iter(self, v: Value, temps: list[MirValue]) -> MirValue | None:
-        lo = self._ctx
-        b = lo.b
-        vi = lo.viter
+        mir = self._mir
+        assets = self._assets
+        b = mir.b
+        vi = mir.viter
 
         if isinstance(v, VirtualSeqIter):
-            raw_seq = lo.val(v.args[0])
+            raw_seq = mir.val(v.args[0])
             idx = b.load(vi.idx[v], ty=Ty.L)
             if v.sliced:
                 end_v = b.load(vi.end[v], ty=Ty.L)
@@ -414,36 +433,36 @@ class FramelessHelper:
                     'll_make_list_slice_iter_steal'
                 )
                 it = check.not_none(b.call(
-                    lo.helper(sl_helper),
+                    assets.helper(sl_helper),
                     [(Ty.L, b.sr_borrow(raw_seq)), (Ty.L, idx), (Ty.L, end_v)],
                     ty=Ty.L,
                 ))
             else:
                 helper = 'll_make_rev_iter_steal' if v.reverse else 'll_make_seq_iter_steal'
                 it = check.not_none(b.call(
-                    lo.helper(helper),
+                    assets.helper(helper),
                     [(Ty.L, b.sr_borrow(raw_seq)), (Ty.L, idx)],
                     ty=Ty.L,
                 ))
             return self._steal_nonnull(it, temps)
 
         if isinstance(v, VirtualEnumIter):
-            raw_seq = lo.val(v.args[0])
+            raw_seq = mir.val(v.args[0])
             idx = b.load(vi.idx[v], ty=Ty.L)
             it = check.not_none(b.call(
-                lo.helper('ll_make_enum_iter_steal'),
+                assets.helper('ll_make_enum_iter_steal'),
                 [(Ty.L, b.sr_borrow(raw_seq)), (Ty.L, idx)],
                 ty=Ty.L,
             ))
             return self._steal_nonnull(it, temps)
 
         if isinstance(v, VirtualDictIter):
-            raw_d = lo.val(v.args[0])
+            raw_d = mir.val(v.args[0])
             pos = b.load(vi.dict_pos[v], ty=Ty.L)
             used = b.load(vi.dict_used[v], ty=Ty.L)
             rem = b.load(vi.dict_rem[v], ty=Ty.L)
             it = check.not_none(b.call(
-                lo.helper('ll_make_dict_iter_steal'),
+                assets.helper('ll_make_dict_iter_steal'),
                 [
                     (Ty.L, b.sr_borrow(raw_d)),
                     (Ty.W, MirConst(v.mode | (4 if v.frozen else 0))),
@@ -456,12 +475,12 @@ class FramelessHelper:
             return self._steal_nonnull(it, temps)
 
         if isinstance(v, VirtualSetIter):
-            raw_s = lo.val(v.args[0])
+            raw_s = mir.val(v.args[0])
             pos = b.load(vi.set_pos[v], ty=Ty.L)
             used = b.load(vi.set_used[v], ty=Ty.L)
             rem = b.load(vi.set_rem[v], ty=Ty.L)
             it = check.not_none(b.call(
-                lo.helper('ll_make_set_iter_steal'),
+                assets.helper('ll_make_set_iter_steal'),
                 [(Ty.L, b.sr_borrow(raw_s)), (Ty.L, pos), (Ty.L, used), (Ty.L, rem)],
                 ty=Ty.L,
             ))
@@ -470,24 +489,24 @@ class FramelessHelper:
         if isinstance(v, VirtualTupleIter):
             idx = b.load(vi.idx[v], ty=Ty.L)
             if v.args:
-                scratch = lo.scratch
+                scratch = mir.scratch
                 for k, a in enumerate(v.args):
-                    b.store(b.sr_borrow(lo.val(a)), b.add(scratch, 8 * k), ty=Ty.L)
+                    b.store(b.sr_borrow(mir.val(a)), b.add(scratch, 8 * k), ty=Ty.L)
                 sc_arg: MirValue = scratch
             else:
                 sc_arg = MirConst(0)
 
             tup = check.not_none(b.call(
-                lo.helper('ll_make_tuple_steal'),
-                [(Ty.L, sc_arg), (Ty.L, MirConst(len(v.args))), (Ty.L, lo.tstate), (Ty.L, b.tid)],
+                assets.helper('ll_make_tuple_steal'),
+                [(Ty.L, sc_arg), (Ty.L, MirConst(len(v.args))), (Ty.L, mir.tstate), (Ty.L, b.tid)],
                 ty=Ty.L,
             ))
-            tup_ok = lo.cont(cold=True)
-            b.jnz_nonnull(tup, tup_ok, lo.oom())
+            tup_ok = mir.cont(cold=True)
+            b.jnz_nonnull(tup, tup_ok, mir.oom())
             b.block(tup_ok, cold=True)
             helper = 'll_make_rev_iter_steal' if v.reverse else 'll_make_seq_iter_steal'
             it = check.not_none(b.call(
-                lo.helper(helper),
+                assets.helper(helper),
                 [(Ty.L, b.sr_steal(tup)), (Ty.L, idx)],
                 ty=Ty.L,
             ))
@@ -502,7 +521,7 @@ class FramelessHelper:
                 b.load(vi.range_step[v], ty=Ty.L)
             )
             it = check.not_none(b.call(
-                lo.helper('ll_make_range_iter'),
+                assets.helper('ll_make_range_iter'),
                 [(Ty.L, cur), (Ty.L, rem), (Ty.L, step_v)],
                 ty=Ty.L,
             ))
@@ -511,11 +530,12 @@ class FramelessHelper:
         return None
 
     def _pack_value(self, v: Value, temps: list[MirValue]) -> MirValue:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        mat = self._mat
+        b = mir.b
 
         if is_virtual_value(v):
-            ref = lo.materialize_virtual(v)
+            ref = mat.materialize_virtual(v)
             temps.append(ref)
             return ref
 
@@ -523,22 +543,22 @@ class FramelessHelper:
             return viter_ref
 
         if isinstance(v, LoadLocal) and v.index in self.unboxed_arg_set:
-            ref = lo.box_int_sr(self.arg_params[v.index])
+            ref = mat.box_int_sr(self.arg_params[v.index])
             temps.append(ref)
             return ref
 
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:
-            ref = b.sr_steal(lo.box(lo.val(v), v.rep))
+            ref = b.sr_steal(mat.box(mir.val(v), v.rep))
             temps.append(ref)
             return ref
 
         if v.rep is Rep.BOOL:
-            return lo.bool_ref(lo.val(v))
+            return mir.bool_ref(mir.val(v))
 
         if isinstance(v, Null):
             return b.sr_null()
 
-        return lo.val(v)
+        return mir.val(v)
 
     def _pack_and_push_callee(
             self,
@@ -550,8 +570,8 @@ class FramelessHelper:
             pending_drop: MirValue,
             pop_stack: int = 0,
     ) -> None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        b = mir.b
         buf = self.deopt_buf
         temps: list[MirValue] = []
         at = 0
@@ -570,9 +590,9 @@ class FramelessHelper:
 
         shape = len(cf.locals) | (len(stk) << 16) | (offset << 32) | ((1 << 63) if is_leaf else 0)
         b.call(
-            lo.helper('hir_frameless_push_deopt'),
+            self._assets.helper('hir_frameless_push_deopt'),
             [
-                (Ty.L, lo.tstate),
+                (Ty.L, mir.tstate),
                 (Ty.L, b.copy(id(cf.func))),
                 (Ty.L, buf),
                 (Ty.L, MirConst(shape)),
@@ -594,29 +614,31 @@ class FramelessHelper:
             pending_drop: MirValue,
             pop_stack: int = 0,
     ) -> None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        mat = self._mat
+        b = mir.b
         buf = self.deopt_buf
         temps: list[MirValue] = []
 
         # For unboxed int params that have a `local_slots[idx]` (solely due to `state.pending` writes), lazily seed
-        # `local_slots[idx]` with the boxed initial arg before `lo.flush(state)` whenever `idx` is not unconditionally
-        # overwritten by `state.pending` (closed by `emit_epilogue_cleanup` after `hir_frameless_push_deopt`).
+        # `local_slots[idx]` with the boxed initial arg before `frames.flush(state)` whenever `idx` is not
+        # unconditionally overwritten by `state.pending` (closed by `emit_epilogue_cleanup` after
+        # `hir_frameless_push_deopt`).
         if self.unboxed_arg_set:
             pending_set = {i for i, _ in state.pending}
             live_set = {i for i, _ in state.live}
             for idx in self.written_locals:
                 if idx in self.unboxed_arg_set and (idx not in pending_set or idx in live_set):
-                    b.store(lo.box_int_sr(self.arg_params[idx]), self.local_slots[idx], ty=Ty.L)
+                    b.store(mat.box_int_sr(self.arg_params[idx]), self.local_slots[idx], ty=Ty.L)
 
         # Flush pending numeric locals into self.local_slots first so deopt_buf[idx] has exact values.
-        objects = lo.flush(state)
-        for idx in range(lo.nlp):
+        objects = self._frames.flush(state)
+        for idx in range(mir.nlp):
             if idx in objects:
                 b.store(objects[idx], b.add(buf, 8 * idx), ty=Ty.L)
 
             elif idx in self.unboxed_arg_set and idx not in self.local_slots:
-                ref = lo.box_int_sr(self.arg_params[idx])
+                ref = mat.box_int_sr(self.arg_params[idx])
                 temps.append(ref)
                 b.store(ref, b.add(buf, 8 * idx), ty=Ty.L)
 
@@ -630,13 +652,13 @@ class FramelessHelper:
             else:
                 ref = self._pack_value(entry.value, temps)
 
-            b.store(ref, b.add(buf, 8 * (lo.nlp + depth)), ty=Ty.L)
+            b.store(ref, b.add(buf, 8 * (mir.nlp + depth)), ty=Ty.L)
 
-        shape = lo.nlp | (len(stk) << 16) | (offset << 32) | ((1 << 63) if is_leaf else 0)
+        shape = mir.nlp | (len(stk) << 16) | (offset << 32) | ((1 << 63) if is_leaf else 0)
         b.call(
-            lo.helper('hir_frameless_push_deopt'),
+            self._assets.helper('hir_frameless_push_deopt'),
             [
-                (Ty.L, lo.tstate),
+                (Ty.L, mir.tstate),
                 (Ty.L, self.func),
                 (Ty.L, buf),
                 (Ty.L, MirConst(shape)),
@@ -660,17 +682,17 @@ class FramelessHelper:
         # Pure sync-await coroutine entry: zero heap/global mutations occurred, so close live owned values
         # on the virtual stack + drops + written locals, restore recursion depth, and return FRAMELESS_DEOPT
         # so the outermost framed caller falls back to normal coroutine creation (`CALL -> GET_AWAITABLE -> SEND`).
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        b = mir.b
         seen_vr: set[int] = set()
         drop_ids = {id(dv) for dv in state.drops}
         for entry in state.stack:
             v = entry.value
             if isinstance(v, VirtualBoundMethod):
                 if id(v.args[0]) not in drop_ids:
-                    b.sr_xclose(lo.val(v.args[0]))
+                    b.sr_xclose(mir.val(v.args[0]))
                 if v.obj_owned and id(v.args[1]) not in drop_ids:
-                    b.sr_xclose(lo.val(v.args[1]))
+                    b.sr_xclose(mir.val(v.args[1]))
 
             elif (
                 entry.owned and
@@ -682,7 +704,7 @@ class FramelessHelper:
                 seen_vr.add(id(v))
                 for k, a in enumerate(v.args[1:]):
                     if v.owned_mask & (1 << k):
-                        b.sr_xclose(lo.val(a))
+                        b.sr_xclose(mir.val(a))
 
             elif (
                 entry.owned and
@@ -691,17 +713,17 @@ class FramelessHelper:
                 v.rep is Rep.REF and
                 type(v) not in NO_RELEASE_REF_OPS
             ):
-                b.sr_xclose(lo.val(v))
+                b.sr_xclose(mir.val(v))
 
         for _, v in state.pending:
             if isinstance(v, VirtualRecord) and v.owned_mask and id(v) not in seen_vr:
                 seen_vr.add(id(v))
                 for k, a in enumerate(v.args[1:]):
                     if v.owned_mask & (1 << k):
-                        b.sr_xclose(lo.val(a))
+                        b.sr_xclose(mir.val(a))
 
         for v in state.drops:
-            b.sr_xclose(lo.val(v))
+            b.sr_xclose(mir.val(v))
 
         if pending_drop is not None:
             b.sr_xclose(pending_drop)
@@ -722,11 +744,11 @@ class FramelessHelper:
             pop_stack: int,
             is_leaf: bool,
     ) -> None:
-        lo = self._ctx
-        b = lo.b
+        b = self._mir.b
+        mat = self._mat
         drop_sr: MirValue = pending_drop if pending_drop is not None else b.sr_null()
 
-        lo.begin_virt_cache()
+        mat.begin_virt_cache()
         try:
             if (
                 state.callee is not None and
@@ -808,7 +830,7 @@ class FramelessHelper:
                     pop_stack=pop_stack,
                 )
         finally:
-            lo.end_virt_cache()
+            mat.end_virt_cache()
 
     def _emit_close_deopt_stack(
             self,
@@ -818,8 +840,8 @@ class FramelessHelper:
             close_popped: bool,
             extra_drops: ta.Sequence[MirValue],
     ) -> None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        b = mir.b
         drop_ids: set[int] = {id(v) for v in state.drops}
         stack_to_close = (
             state.stack[:len(state.stack) - pop_stack]
@@ -834,15 +856,15 @@ class FramelessHelper:
                 seen_vr_n.add(id(v))
                 for k, a in enumerate(v.args[1:]):
                     if (v.owned_mask & (1 << k)) and id(a) not in drop_ids:
-                        b.sr_xclose(lo.val(a))
+                        b.sr_xclose(mir.val(a))
 
         for entry in stack_to_close:
             v = entry.value
             if isinstance(v, VirtualBoundMethod):
                 if id(v.args[0]) not in drop_ids:
-                    b.sr_xclose(lo.val(v.args[0]))
+                    b.sr_xclose(mir.val(v.args[0]))
                 if v.obj_owned and id(v.args[1]) not in drop_ids:
-                    b.sr_xclose(lo.val(v.args[1]))
+                    b.sr_xclose(mir.val(v.args[1]))
 
             elif (
                 entry.owned and
@@ -854,7 +876,7 @@ class FramelessHelper:
                 seen_vr_n.add(id(v))
                 for k, a in enumerate(v.args[1:]):
                     if (v.owned_mask & (1 << k)) and id(a) not in drop_ids:
-                        b.sr_xclose(lo.val(a))
+                        b.sr_xclose(mir.val(a))
 
             elif (
                 entry.owned and
@@ -864,13 +886,13 @@ class FramelessHelper:
             ):
                 seen_viter.add(id(v))
                 if id(v.args[0]) not in drop_ids:
-                    b.sr_xclose(lo.val(v.args[0]))
+                    b.sr_xclose(mir.val(v.args[0]))
 
             elif entry.owned and not entry.dup and isinstance(v, VirtualTupleIter) and id(v) not in seen_viter:
                 seen_viter.add(id(v))
                 for a in v.args:
                     if id(a) not in drop_ids:
-                        b.sr_xclose(lo.val(a))
+                        b.sr_xclose(mir.val(a))
 
             elif (
                 entry.owned and
@@ -881,10 +903,10 @@ class FramelessHelper:
                 not (isinstance(v, LoadLocal) and v.index in self.unboxed_arg_set) and
                 type(v) not in NO_RELEASE_REF_OR_RANGE_OPS
             ):
-                b.sr_xclose(lo.val(v))
+                b.sr_xclose(mir.val(v))
 
         for v in state.drops:
-            b.sr_xclose(lo.val(v))
+            b.sr_xclose(mir.val(v))
 
         for d in extra_drops:
             b.sr_xclose(d)
@@ -907,8 +929,7 @@ class FramelessHelper:
         stack, close owned local slots and drops, restore `py_recursion_remaining`, and return `FRAMELESS_RESUME`.
         """
 
-        lo = self._ctx
-        if lo.use_deopt_vm:
+        if self._assets.use_deopt_vm:
             self._deopt_emit.emit_frameless_resume_exit(
                 state,
                 offset=offset,
@@ -922,7 +943,7 @@ class FramelessHelper:
             )
             return
 
-        lo.emit_unlock_all_array_locks()
+        self._locks.emit_unlock_all_array_locks()
         if self.coro_sync:
             self._emit_coro_sync_deopt(state, pending_drop, extra_drops)
             return
@@ -942,4 +963,4 @@ class FramelessHelper:
             extra_drops=extra_drops,
         )
         self.emit_epilogue_cleanup()
-        lo.b.ret(MirConst(UNBOXED_INT_RESUME if self.unboxed_ret_int else FRAMELESS_RESUME))
+        self._mir.b.ret(MirConst(UNBOXED_INT_RESUME if self.unboxed_ret_int else FRAMELESS_RESUME))

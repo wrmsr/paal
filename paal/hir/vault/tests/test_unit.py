@@ -53,6 +53,9 @@ from ..refs import SymbolizeError
 from ..refs import TypeAttrRef
 from ..refs import resolve_ref
 from ..store import DiskCacheStore
+from ..store import PackCompactionConfig
+from ..store import PackStoreConfig
+from ..store import PackStoreIdentity
 from ..validation import ClassAttrCheck
 from ..validation import GlobalValueCheck
 from ..validation import ValidationError
@@ -301,7 +304,13 @@ def test_disk_store_variants_and_resilience() -> None:
     import os
 
     with tempfile.TemporaryDirectory() as d:
-        store = DiskCacheStore(d, epoch='epoch_a', max_variants=2)
+        store = DiskCacheStore(
+            d,
+            PackStoreConfig(
+                identity=PackStoreIdentity(epoch='epoch_a'),
+                compaction=PackCompactionConfig(max_variants=2),
+            ),
+        )
         a1 = _dummy_artifact(epoch='epoch_a', observed=False)
         a2 = _dummy_artifact(epoch='epoch_a', observed=True)
         store.save_artifact(a1)
@@ -315,7 +324,7 @@ def test_disk_store_variants_and_resilience() -> None:
         assert usage['code_entries'] == 2
 
         # Different epoch sees empty cache.
-        store_b = DiskCacheStore(d, epoch='epoch_b')
+        store_b = DiskCacheStore(d, PackStoreConfig(identity=PackStoreIdentity(epoch='epoch_b')))
         assert store_b.load_variants(a1.code_digest.hex()) == ()
 
         # Corrupt packfile on disk returns empty tuple cleanly (fail-closed).
@@ -332,8 +341,14 @@ def test_disk_store_gc_and_epoch_pruning() -> None:
     import time
 
     with tempfile.TemporaryDirectory() as d:
-        s_old = DiskCacheStore(d, epoch='0000000000000001')
-        s_cur = DiskCacheStore(d, epoch='0000000000000002', auto_compact=False)
+        s_old = DiskCacheStore(d, PackStoreConfig(identity=PackStoreIdentity(epoch='0000000000000001')))
+        s_cur = DiskCacheStore(
+            d,
+            PackStoreConfig(
+                identity=PackStoreIdentity(epoch='0000000000000002'),
+                compaction=PackCompactionConfig(auto_compact=False),
+            ),
+        )
         # Unrelated user directory must NOT be touched by prune_stale_epochs!
         unrelated = os.path.join(d, 'keep_me')
         os.makedirs(unrelated, exist_ok=True)

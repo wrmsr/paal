@@ -9,11 +9,14 @@ from ....cpy.layout import array_layout
 from ....cpy.layout import bytearray_layout
 from ....cpy.layout import object_layout
 from ....llpy import emit_inline
+from ....llpy.lib.mappings import dict_probe0_contains_gen_inline as _ll_dict_probe0_contains_gen_inline
+from ....llpy.lib.mappings import dict_probe0_contains_str_inline as _ll_dict_probe0_contains_str_inline
 from ....llpy.lib.mappings import int_hash_inline as _ll_int_hash_inline
 from ....llpy.lib.mappings import ptr_hash_inline as _ll_ptr_hash_inline
 from ....llpy.lib.mappings import str_hash_inline as _ll_str_hash_inline
 from ....llpy.types import MTYPES as LL_MTYPES
 from ....mir.nodes import Const as MirConst
+from ....mir.nodes import Temp as MirTemp
 from ....mir.nodes import Ty
 from ....mir.nodes import Value as MirValue
 from ....utils import check
@@ -21,7 +24,11 @@ from ...ir.ops import BoxBool
 from ...ir.ops import Const
 from ...ir.ops import Null
 from ...ir.states import FrameState
-from ..rules import Emitter
+from ..arraylocks import ArrayLocks
+from ..assets import RuntimeAssets
+from ..callouts import CallOutCoordinator
+from ..guardsink import GuardDeoptSink
+from ..mirstate import MirEmitter
 
 
 ##
@@ -57,7 +64,7 @@ def exact(**types: type | None) -> dict[str, type] | None:
 
 
 def emit_ll(
-        e: Emitter,
+        mir: MirEmitter,
         fn: ta.Callable[..., ta.Any],
         args: ta.Sequence[tuple[MirValue, ta.Any]],
         *,
@@ -70,18 +77,18 @@ def emit_ll(
     emit = getattr(sys.modules[__package__ or __name__], 'emit_inline', emit_inline)
     return emit(
         fn,
-        e.b,
+        mir.b,
         {} if syms is None else syms,
         args,
         spec=spec,
-        arch=e.arch,
-        label_prefix=e.cont(),
+        arch=mir.arch,
+        label_prefix=mir.cont(),
         exact=exact,
     )
 
 
-def deque_len_call(e: Emitter, obj: MirValue) -> MirValue:
-    b = e.b
+def deque_len_call(mir: MirEmitter, obj: MirValue) -> MirValue:
+    b = mir.b
     seq_methods = b.load(MirConst(id(collections.deque) + LL['type_as_sequence_offset']), ty=Ty.L)
     sq_len = b.load(b.add(seq_methods, LL['sq_length_offset']), ty=Ty.L)
     return check.not_none(b.call(sq_len, [(Ty.L, obj)], ty=Ty.L))
@@ -91,8 +98,8 @@ def i64(u: int) -> int:
     return u - (1 << 64) if u >= (1 << 63) else u
 
 
-def is_compact_ascii(e: Emitter, obj: MirValue) -> MirValue:
-    b = e.b
+def is_compact_ascii(mir: MirEmitter, obj: MirValue) -> MirValue:
+    b = mir.b
     state = b.load_u32(b.add(obj, OBJ.unicode_state_offset))
     return b.cmp(
         'ceql',
@@ -102,16 +109,16 @@ def is_compact_ascii(e: Emitter, obj: MirValue) -> MirValue:
     )
 
 
-def steal_ref(e: Emitter, arg: object, owned: bool) -> MirValue:
+def steal_ref(mir: MirEmitter, arg: object, owned: bool) -> MirValue:
     """
     Owned stackrefs (or already deferred `Const`/`Null`/`BoxBool`) pass straight through; borrowed locals/refs are
     tagged borrowed so `PyStackRef_AsPyObjectSteal` takes a fresh ref without touching the caller's borrow.
     """
 
-    v = e.val(arg)  # type: ignore[arg-type]
+    v = mir.val(arg)  # type: ignore[arg-type]
     if owned or isinstance(arg, (Const, Null, BoxBool)):
         return v
-    return e.b.sr_borrow(v)
+    return mir.b.sr_borrow(v)
 
 
 def key_suffix(v: object, key_type: type | None = None) -> str:
@@ -123,17 +130,17 @@ def key_suffix(v: object, key_type: type | None = None) -> str:
     return ''
 
 
-def const_key_hash(e: Emitter, v: object) -> tuple[str, int] | None:
+def const_key_hash(mir: MirEmitter, v: object) -> tuple[str, int] | None:
     if isinstance(v, Const):
         tp = type(v.obj)
         if tp is str:
-            if not e.relocating:
+            if not mir.relocating:
                 return ('_str_kh', hash(v.obj))
             return None
 
         if tp is int:
             h = hash(v.obj)
-            if not e.relocating or abs(h) <= 0x10000:
+            if not mir.relocating or abs(h) <= 0x10000:
                 return ('_int_kh', h)
             return None
 
@@ -141,7 +148,7 @@ def const_key_hash(e: Emitter, v: object) -> tuple[str, int] | None:
 
 
 def inline_dict_hash(
-        e: Emitter,
+        mir: MirEmitter,
         key_v: object,
         key_obj: MirValue,
         key_type: type | None,
@@ -152,18 +159,18 @@ def inline_dict_hash(
     if isinstance(key_v, Const):
         tp = type(key_v.obj)
         if tp is str:
-            if not e.relocating:
+            if not mir.relocating:
                 return MirConst(hash(key_v.obj)), True, False
             ktp = str
 
         elif tp is int:
             h_int = hash(key_v.obj)
-            if not e.relocating or abs(h_int) <= 0x10000:
+            if not mir.relocating or abs(h_int) <= 0x10000:
                 return MirConst(h_int), False, True
             ktp = int
 
         elif tp in (type, sentinel):
-            if not e.relocating:
+            if not mir.relocating:
                 return MirConst(hash(key_v.obj)), False, False
             ktp = tp
 
@@ -173,22 +180,88 @@ def inline_dict_hash(
         ktp = key_type or getattr(key_v, 'type', None)
 
     if ktp is str:
-        h = check.not_none(emit_ll(e, _ll_str_hash_inline, [(key_obj, LL_MTYPES['ptr'])]))
+        h = check.not_none(emit_ll(mir, _ll_str_hash_inline, [(key_obj, LL_MTYPES['ptr'])]))
         return h, True, False
 
     if ktp is int:
-        h = check.not_none(emit_ll(e, _ll_int_hash_inline, [(key_obj, LL_MTYPES['ptr'])]))
+        h = check.not_none(emit_ll(mir, _ll_int_hash_inline, [(key_obj, LL_MTYPES['ptr'])]))
         return h, False, True
 
     if ktp in (type, sentinel):
-        h = check.not_none(emit_ll(e, _ll_ptr_hash_inline, [(key_obj, LL_MTYPES['ptr'])]))
+        h = check.not_none(emit_ll(mir, _ll_ptr_hash_inline, [(key_obj, LL_MTYPES['ptr'])]))
         return h, False, False
 
     return None
 
 
+def emit_dict_probe0_contains(
+        mir: MirEmitter,
+        dict_cls: type,
+        dict_obj: MirValue,
+        key_obj: MirValue,
+        h: MirValue,
+        is_str: bool,
+        is_int: bool,
+) -> MirValue:
+    """`dict_cls`: what `dict_obj` is exactly - `dict` or `frozendict`, by the instruction's guard."""
+
+    if is_str:
+        return check.not_none(emit_ll(
+            mir,
+            _ll_dict_probe0_contains_str_inline,
+            [
+                (dict_obj, LL_MTYPES['ptr']),
+                (key_obj, LL_MTYPES['ptr']),
+                (h, LL_MTYPES['i64']),
+                (mir.tid, LL_MTYPES['u64']),
+            ],
+            exact=exact(dict_obj=dict_cls),
+        ))
+
+    return check.not_none(emit_ll(
+        mir,
+        _ll_dict_probe0_contains_gen_inline,
+        [
+            (dict_obj, LL_MTYPES['ptr']),
+            (key_obj, LL_MTYPES['ptr']),
+            (h, LL_MTYPES['i64']),
+            (MirConst(1 if is_int else 0), LL_MTYPES['i32']),
+            (mir.tid, LL_MTYPES['u64']),
+        ],
+        exact=exact(dict_obj=dict_cls),
+    ))
+
+
+def call_keyed_helper(
+        mir: MirEmitter,
+        assets: RuntimeAssets,
+        prefix: str,
+        cont_obj: MirValue,
+        key_v: object,
+        key_obj: MirValue,
+        key_type: type | None,
+        *,
+        extra_args: list[tuple[Ty, MirValue]] | None = None,
+        ty: Ty = Ty.L,
+        kh: tuple[str, int] | None = None,
+) -> MirTemp:
+    """Call `prefix + suffix` with `(cont_obj, key_obj, [MirConst(h)], *extra_args, mir.tid)`."""
+
+    tail = extra_args or []
+    if kh is not None:
+        suf, h = kh
+        args = [(Ty.L, cont_obj), (Ty.L, key_obj), (Ty.L, MirConst(h)), *tail, (Ty.L, mir.tid)]
+    else:
+        suf = key_suffix(key_v, key_type)
+        args = [(Ty.L, cont_obj), (Ty.L, key_obj), *tail, (Ty.L, mir.tid)]
+    return check.not_none(mir.b.call(assets.helper(f'{prefix}{suf}'), args, ty=ty))
+
+
 def emit_array_slow_guard(
-        e: Emitter,
+        mir: MirEmitter,
+        locks: ArrayLocks,
+        guards: GuardDeoptSink,
+        callouts: CallOutCoordinator,
         state: FrameState,
         arr: MirValue | None = None,
         *,
@@ -200,15 +273,15 @@ def emit_array_slow_guard(
     """
 
     if check_type and arr is not None:
-        tp = e.b.load(e.b.add(arr, OBJ.ob_type_offset), ty=Ty.L)
-        e.must(e.b.cmp('ceql', tp, id(array.array), ty=Ty.W), state)
-    if e.array_cache_count > 0:
-        e.emit_clear_array_cache(0, e.array_cache_count)
-    if e.array_lock_count <= 0:
+        tp = mir.b.load(mir.b.add(arr, OBJ.ob_type_offset), ty=Ty.L)
+        guards.must(mir.b.cmp('ceql', tp, id(array.array), ty=Ty.W), state)
+    if locks.array_cache_count > 0:
+        locks.emit_clear_array_cache(0, locks.array_cache_count)
+    if locks.array_lock_count <= 0:
         return
-    b = e.b
-    go_leave, go_call = e.cont(cold=True), e.cont(cold=True)
-    b.jnz_nonnull(e.emit_has_any_array_lock(), go_leave, go_call)
+    b = mir.b
+    go_leave, go_call = mir.cont(cold=True), mir.cont(cold=True)
+    b.jnz_nonnull(locks.emit_has_any_array_lock(), go_leave, go_call)
     b.block(go_leave, cold=True)
-    e.emit_leave_or_resume(state)
+    callouts.emit_leave_or_resume(state)
     b.block(go_call, cold=True)

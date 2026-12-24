@@ -47,16 +47,16 @@ _allocs = RuleBuilder[PeaStepCtx, PeaStepResult](name='pea_allocs')
 
 @_allocs.on(group='allocs')
 def _step_alloc_instance(ctx: PeaStepCtx, op: AllocInstance) -> PeaStepResult | None:
-    a = ctx.analyzer
-    if op in a.skip_allocs or a.next_vid >= a.config.max_candidates:
+    vt = ctx.vtable
+    if op in vt.skip_allocs or vt.next_vid >= vt.config.max_candidates:
         return None
 
     desc = make_desc(ctx.blk, op)
     if desc is None:
         return None
 
-    vid = a.alloc_vid(desc, op)
-    if vid in a.never_virtual_vids:
+    vid = vt.alloc_vid(desc, op)
+    if vid in ctx.tracker.never_virtual_vids:
         return None
 
     return finish_alloc(ctx, op, vid, desc, {})
@@ -64,23 +64,24 @@ def _step_alloc_instance(ctx: PeaStepCtx, op: AllocInstance) -> PeaStepResult | 
 
 @_allocs.on(group='allocs')
 def _step_alloc_record(ctx: PeaStepCtx, op: CallRecord) -> PeaStepResult | None:
-    a = ctx.analyzer
-    if op in a.skip_allocs or a.next_vid >= a.config.max_candidates:
+    vt = ctx.vtable
+    tr = ctx.tracker
+    if op in vt.skip_allocs or vt.next_vid >= vt.config.max_candidates:
         return None
 
     desc = make_desc(ctx.blk, op)
     if desc is None:
         return None
 
-    vid = a.alloc_vid(desc, op)
-    if vid in a.never_virtual_vids:
+    vid = vt.alloc_vid(desc, op)
+    if vid in tr.never_virtual_vids:
         return None
 
     fields: dict[FieldKey, FieldSlot] = {}
     for k, arg in enumerate(op.args[2:]):
         slot = ctx.stepper._capture_ref_slot(vid, ctx.blk, op, arg, ctx.st, stolen=False)  # noqa: SLF001
         if slot is None:
-            a.never_virtual_vids.add(vid)
+            tr.never_virtual_vids.add(vid)
             return None
         fields[('r', k)] = slot
 
@@ -89,23 +90,24 @@ def _step_alloc_record(ctx: PeaStepCtx, op: CallRecord) -> PeaStepResult | None:
 
 @_allocs.on(group='allocs')
 def _step_alloc_tuple(ctx: PeaStepCtx, op: BuildTuple) -> PeaStepResult | None:
-    a = ctx.analyzer
-    if op in a.skip_allocs or a.next_vid >= a.config.max_candidates:
+    vt = ctx.vtable
+    tr = ctx.tracker
+    if op in vt.skip_allocs or vt.next_vid >= vt.config.max_candidates:
         return None
 
     desc = make_desc(ctx.blk, op)
     if desc is None:
         return None
 
-    vid = a.alloc_vid(desc, op)
-    if vid in a.never_virtual_vids:
+    vid = vt.alloc_vid(desc, op)
+    if vid in tr.never_virtual_vids:
         return None
 
     fields: dict[FieldKey, FieldSlot] = {}
     for k, (arg, own) in enumerate(zip(op.args, op.owned)):
         slot = ctx.stepper._capture_ref_slot(vid, ctx.blk, op, arg, ctx.st, stolen=own)  # noqa: SLF001
         if slot is None:
-            a.never_virtual_vids.add(vid)
+            tr.never_virtual_vids.add(vid)
             return None
         fields[('t', k)] = slot
 
@@ -114,23 +116,24 @@ def _step_alloc_tuple(ctx: PeaStepCtx, op: BuildTuple) -> PeaStepResult | None:
 
 @_allocs.on(group='allocs')
 def _step_alloc_list(ctx: PeaStepCtx, op: BuildList) -> PeaStepResult | None:
-    a = ctx.analyzer
-    if op in a.skip_allocs or a.next_vid >= a.config.max_candidates:
+    vt = ctx.vtable
+    tr = ctx.tracker
+    if op in vt.skip_allocs or vt.next_vid >= vt.config.max_candidates:
         return None
 
     desc = make_desc(ctx.blk, op)
     if desc is None:
         return None
 
-    vid = a.alloc_vid(desc, op)
-    if vid in a.never_virtual_vids:
+    vid = vt.alloc_vid(desc, op)
+    if vid in tr.never_virtual_vids:
         return None
 
     fields: dict[FieldKey, FieldSlot] = {}
     for k, (arg, own) in enumerate(zip(op.args, op.owned)):
         slot = ctx.stepper._capture_ref_slot(vid, ctx.blk, op, arg, ctx.st, stolen=own)  # noqa: SLF001
         if slot is None:
-            a.never_virtual_vids.add(vid)
+            tr.never_virtual_vids.add(vid)
             return None
         fields[('l', k)] = slot
 
@@ -139,16 +142,16 @@ def _step_alloc_list(ctx: PeaStepCtx, op: BuildList) -> PeaStepResult | None:
 
 @_allocs.on(group='allocs')
 def _step_alloc_empty_dict(ctx: PeaStepCtx, op: BuildEmptyDict) -> PeaStepResult | None:
-    a = ctx.analyzer
-    if op in a.skip_allocs or a.next_vid >= a.config.max_candidates:
+    vt = ctx.vtable
+    if op in vt.skip_allocs or vt.next_vid >= vt.config.max_candidates:
         return None
 
     desc = make_desc(ctx.blk, op)
     if desc is None:
         return None
 
-    vid = a.alloc_vid(desc, op)
-    if vid in a.never_virtual_vids:
+    vid = vt.alloc_vid(desc, op)
+    if vid in ctx.tracker.never_virtual_vids:
         return None
 
     return finish_alloc(ctx, op, vid, desc, {})
@@ -156,16 +159,17 @@ def _step_alloc_empty_dict(ctx: PeaStepCtx, op: BuildEmptyDict) -> PeaStepResult
 
 @_allocs.on(group='allocs')
 def _step_alloc_dict(ctx: PeaStepCtx, op: BuildDict) -> PeaStepResult | None:
-    a = ctx.analyzer
-    if op in a.skip_allocs or a.next_vid >= a.config.max_candidates:
+    vt = ctx.vtable
+    tr = ctx.tracker
+    if op in vt.skip_allocs or vt.next_vid >= vt.config.max_candidates:
         return None
 
     desc = make_desc(ctx.blk, op)
     if desc is None:
         return None
 
-    vid = a.alloc_vid(desc, op)
-    if vid in a.never_virtual_vids:
+    vid = vt.alloc_vid(desc, op)
+    if vid in tr.never_virtual_vids:
         return None
 
     fields: dict[FieldKey, FieldSlot] = {}
@@ -176,7 +180,7 @@ def _step_alloc_dict(ctx: PeaStepCtx, op: BuildDict) -> PeaStepResult | None:
         v_own = op.owned[2 * k_i + 1]
         ck = canon_dict_key(k_val)
         if ck is None:
-            a.never_virtual_vids.add(vid)
+            tr.never_virtual_vids.add(vid)
             return None
 
         fk_d: FieldKey = ('d', ck)
@@ -184,10 +188,10 @@ def _step_alloc_dict(ctx: PeaStepCtx, op: BuildDict) -> PeaStepResult | None:
         # Duplicate key in a dict literal overwriting a non-nofin value -> bail to preserve `__del__`.
         if (
                 fk_d in fields and
-                vid in a.vid_dtor_caps and
-                fields[fk_d].val in a.vid_dtor_caps[vid]
+                vid in tr.vid_dtor_caps and
+                fields[fk_d].val in tr.vid_dtor_caps[vid]
         ):
-            a.never_virtual_vids.add(vid)
+            tr.never_virtual_vids.add(vid)
             return None
 
         slot = ctx.stepper._capture_ref_slot(  # noqa: SLF001
@@ -200,7 +204,7 @@ def _step_alloc_dict(ctx: PeaStepCtx, op: BuildDict) -> PeaStepResult | None:
             meta=orig_key_meta,
         )
         if slot is None:
-            a.never_virtual_vids.add(vid)
+            tr.never_virtual_vids.add(vid)
             return None
         fields[fk_d] = slot
 
@@ -215,12 +219,12 @@ _lifecycle = RuleBuilder[PeaStepCtx, PeaStepResult](name='pea_lifecycle')
 
 @_lifecycle.on(group='lifecycle')
 def _step_resumed(ctx: PeaStepCtx, op: Resumed) -> PeaStepResult | None:
-    a = ctx.analyzer
+    tr = ctx.tracker
     blk = ctx.blk
-    a.resumed_blocks.add(blk)
+    tr.resumed_blocks.add(blk)
     for vid_r, ost_r in ctx.st.objects.items():
         if ost_r.kind in ('virtual', 'half_virtual'):
-            a.vid_at_resumed.add((blk, vid_r))
+            tr.vid_at_resumed.add((blk, vid_r))
     # A `Resumed` block that already exits via `Leave` (e.g. cut in an earlier PEA pass) is only entered after
     # the spliced call's deopt exit flushed all live virtual locals into `frame->localsplus` and ran the callee
     # in CPython (which may have mutated them). Clear `st.locals_` so ops/`Leave` here never re-flush stale
@@ -245,13 +249,13 @@ def _step_unbox_scalar(
                 (type(op) in (UnboxFloat, UnboxNumber) and raw.rep is Rep.FLOAT) or
                 (type(op) is BoolOf and raw.rep is Rep.BOOL)
         ):
-            ctx.analyzer.block_folds[ctx.blk].append(
+            ctx.effects.block_folds[ctx.blk].append(
                 FoldOp(block=ctx.blk, op=op, kind='replace_val', vid=u_vid, val=raw),
             )
             st.folded_vals[op] = (raw, u_vid)
             return HANDLED
 
-    if ctx.analyzer.dtor_cap_owners and not (isinstance(op, (UnboxInt, UnboxFloat)) and op.maybe_null):
+    if ctx.tracker.dtor_cap_owners and not (isinstance(op, (UnboxInt, UnboxFloat)) and op.maybe_null):
         note_post_capture_nofin(ctx, op)
 
     return None
@@ -261,7 +265,7 @@ def _step_unbox_scalar(
 def _step_dup(ctx: PeaStepCtx, op: Dup) -> PeaStepResult | None:
     st = ctx.st
     blk = ctx.blk
-    a = ctx.analyzer
+    eff = ctx.effects
     src = op.args[0]
 
     if src in st.aliases:
@@ -270,13 +274,13 @@ def _step_dup(ctx: PeaStepCtx, op: Dup) -> PeaStepResult | None:
         if ost is not None and ost.kind in ('virtual', 'half_virtual'):
             st.aliases[op] = vid
             ost.live_refs.add(op)
-            a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
-            a.folded_vids.add(vid)
+            eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
+            ctx.tracker.folded_vids.add(vid)
             return HANDLED
 
     elif src in st.nullables:
         st.nullables[op] = st.nullables[src]
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=st.nullables[src].vid))
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=st.nullables[src].vid))
         return HANDLED
 
     return None
@@ -286,11 +290,13 @@ def _step_dup(ctx: PeaStepCtx, op: Dup) -> PeaStepResult | None:
 def _step_close(ctx: PeaStepCtx, op: Close) -> PeaStepResult | None:
     st = ctx.st
     blk = ctx.blk
-    a = ctx.analyzer
+    cfg = ctx.cfg
+    tr = ctx.tracker
+    eff = ctx.effects
     arg = op.args[0]
 
     if arg in st.null_markers:
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=st.null_markers[arg]))
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=st.null_markers[arg]))
         return HANDLED
 
     if arg in st.aliases:
@@ -298,25 +304,25 @@ def _step_close(ctx: PeaStepCtx, op: Close) -> PeaStepResult | None:
         ost = st.objects.get(vid)
         if ost is not None and ost.kind in ('virtual', 'half_virtual'):
             ost.live_refs.discard(arg)
-            dtor_caps = a.vid_dtor_caps.get(vid)
+            dtor_caps = tr.vid_dtor_caps.get(vid)
             if (
                     dtor_caps and
                     ost.kind == 'virtual' and
-                    a.doms(ost.desc.alloc_block, blk) and
-                    a.block_loops.get(blk, set()) == a.block_loops.get(ost.desc.alloc_block, set()) and
-                    blk not in a.vid_dtor_rel_blocks.get(vid, ())
+                    cfg.doms(ost.desc.alloc_block, blk) and
+                    cfg.block_loops.get(blk, set()) == cfg.block_loops.get(ost.desc.alloc_block, set()) and
+                    blk not in tr.vid_dtor_rel_blocks.get(vid, ())
             ):
-                a.vid_dtor_rel_blocks.setdefault(vid, set()).add(blk)
-                a.block_folds[blk].append(
+                tr.vid_dtor_rel_blocks.setdefault(vid, set()).add(blk)
+                eff.block_folds[blk].append(
                     FoldOp(block=blk, op=op, kind='release_dtors', vid=vid, extra=list(dtor_caps)),
                 )
             else:
-                a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
-            a.folded_vids.add(vid)
+                eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
+            tr.folded_vids.add(vid)
             return HANDLED
 
     if arg in st.nullables:
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=st.nullables[arg].vid))
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=st.nullables[arg].vid))
         return HANDLED
 
     return None
@@ -329,7 +335,9 @@ def _step_release(ctx: PeaStepCtx, op: Release) -> PeaStepResult | None:
 
     st = ctx.st
     blk = ctx.blk
-    a = ctx.analyzer
+    cfg = ctx.cfg
+    tr = ctx.tracker
+    eff = ctx.effects
 
     strip: set[Value] = set()
     strip_vids: dict[Value, VId] = {}
@@ -345,13 +353,13 @@ def _step_release(ctx: PeaStepCtx, op: Release) -> PeaStepResult | None:
             if ost is not None and ost.kind in ('virtual', 'half_virtual'):
                 strip.add(arg)
                 strip_vids[arg] = vid
-                a.folded_vids.add(vid)
+                tr.folded_vids.add(vid)
 
         elif arg in st.nullables:
             nvid = st.nullables[arg].vid
             strip.add(arg)
             strip_vids[arg] = nvid
-            a.folded_vids.add(nvid)
+            tr.folded_vids.add(nvid)
 
     if not strip:
         return None
@@ -363,7 +371,7 @@ def _step_release(ctx: PeaStepCtx, op: Release) -> PeaStepResult | None:
         if post is not None and post.kind in ('virtual', 'half_virtual'):
             post.live_refs.discard(op.args[0])
 
-        dtor_caps = a.vid_dtor_caps.get(pvid)
+        dtor_caps = tr.vid_dtor_caps.get(pvid)
         still_live_in_state = (
             op.state is not None and
             any(st.aliases.get(sv) == pvid for sv in op.state.values())
@@ -373,13 +381,13 @@ def _step_release(ctx: PeaStepCtx, op: Release) -> PeaStepResult | None:
                 post is not None and
                 post.kind == 'virtual' and
                 not still_live_in_state and
-                a.doms(post.desc.alloc_block, blk) and
-                a.block_loops.get(blk, set()) == a.block_loops.get(post.desc.alloc_block, set()) and
-                blk not in a.vid_dtor_rel_blocks.get(pvid, ())
+                cfg.doms(post.desc.alloc_block, blk) and
+                cfg.block_loops.get(blk, set()) == cfg.block_loops.get(post.desc.alloc_block, set()) and
+                blk not in tr.vid_dtor_rel_blocks.get(pvid, ())
         ):
-            a.vid_dtor_rel_blocks.setdefault(pvid, set()).add(blk)
+            tr.vid_dtor_rel_blocks.setdefault(pvid, set()).add(blk)
             ctx.stepper._record_state_snapshot(blk, op, st, exclude_vid=pvid)  # noqa: SLF001
-            a.block_folds[blk].append(
+            eff.block_folds[blk].append(
                 FoldOp(
                     block=blk,
                     op=op,
@@ -393,7 +401,7 @@ def _step_release(ctx: PeaStepCtx, op: Release) -> PeaStepResult | None:
             return HANDLED
 
     ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
-    a.block_folds[blk].append(
+    eff.block_folds[blk].append(
         FoldOp(block=blk, op=op, kind='strip_release', strip_args=strip, strip_arg_vids=strip_vids),
     )
     return HANDLED
@@ -407,12 +415,12 @@ _locals = RuleBuilder[PeaStepCtx, PeaStepResult](name='pea_locals')
 
 @_locals.on(group='locals')
 def _step_load_local(ctx: PeaStepCtx, op: LoadLocal) -> PeaStepResult | None:
-    a = ctx.analyzer
-    if op.state is not None or a.has_local_touch_generic:
+    if op.state is not None or ctx.cfg.has_local_touch_generic:
         return None
 
     st = ctx.st
     blk = ctx.blk
+    eff = ctx.effects
     lb = st.locals_.get(op.index)
     if lb is None:
         return None
@@ -421,13 +429,13 @@ def _step_load_local(ctx: PeaStepCtx, op: LoadLocal) -> PeaStepResult | None:
         ost = st.objects.get(lb.vid)
         if ost is not None and ost.kind in ('virtual', 'half_virtual'):
             st.aliases[op] = lb.vid
-            a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=lb.vid))
-            a.folded_vids.add(lb.vid)
+            eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=lb.vid))
+            ctx.tracker.folded_vids.add(lb.vid)
             return HANDLED
 
     elif lb.nullable is not None:
         st.nullables[op] = lb.nullable
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=lb.nullable.vid))
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=lb.nullable.vid))
         return HANDLED
 
     return None
@@ -437,7 +445,8 @@ def _step_load_local(ctx: PeaStepCtx, op: LoadLocal) -> PeaStepResult | None:
 def _step_store_or_swap_local(ctx: PeaStepCtx, op: StoreLocal | SwapLocal) -> PeaStepResult:
     st = ctx.st
     blk = ctx.blk
-    a = ctx.analyzer
+    tr = ctx.tracker
+    eff = ctx.effects
     idx = op.index
     val = op.args[0]
 
@@ -445,7 +454,7 @@ def _step_store_or_swap_local(ctx: PeaStepCtx, op: StoreLocal | SwapLocal) -> Pe
         if other_ost.init_rewind_clean:
             other_ost.init_rewind_clean = False
 
-    if not a.has_local_touch_generic:
+    if not ctx.cfg.has_local_touch_generic:
         # Case A: storing a virtual object into a fresh (non-real-holding) local
         if val in st.aliases:
             vid = st.aliases[val]
@@ -462,8 +471,8 @@ def _step_store_or_swap_local(ctx: PeaStepCtx, op: StoreLocal | SwapLocal) -> Pe
                     # Slot was guaranteed NULL (fresh local) -> `SwapLocal` returned NULL.
                     st.null_markers[op] = vid
                 st.locals_[idx] = LocalBinding(vid=vid, store_op=op)
-                a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
-                a.folded_vids.add(vid)
+                eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
+                tr.folded_vids.add(vid)
                 return HANDLED
 
         # Case B: storing a `NullableEntry` into a fresh local
@@ -472,7 +481,7 @@ def _step_store_or_swap_local(ctx: PeaStepCtx, op: StoreLocal | SwapLocal) -> Pe
             st.locals_[idx] = LocalBinding(nullable=entry, store_op=op)
             if type(op) is SwapLocal:
                 st.nullables[op] = entry
-            a.block_folds[blk].append(
+            eff.block_folds[blk].append(
                 FoldOp(block=blk, op=op, kind='store_none', vid=entry.vid, val=entry.none_val, extra=idx),
             )
             return HANDLED
@@ -485,9 +494,9 @@ def _step_store_or_swap_local(ctx: PeaStepCtx, op: StoreLocal | SwapLocal) -> Pe
             ctx.stepper._escape_at_op(vid, blk, op, st)  # noqa: SLF001
             ost = st.objects.get(vid)
         if ost is not None and ost.kind == 'escaped' and ost.mat_val is not None:
-            a.block_arg_rewrites[blk].append((vid, op, 0, ost.mat_val))
+            eff.block_arg_rewrites[blk].append((vid, op, 0, ost.mat_val))
     elif val in st.nullables:
-        a.never_virtual_vids.add(st.nullables[val].vid)
+        tr.never_virtual_vids.add(st.nullables[val].vid)
 
     st.locals_.pop(idx, None)
     st.slot_has_real.add(idx)

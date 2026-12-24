@@ -43,6 +43,22 @@ from ...ir.values import Value
 from ...profiling.kinds.empty_dicts import EmptyDicts
 from ..builtins import SUBSCR
 from ..calls import is_truthy_or_none
+from ..capabilities.coercer import ValueCoercer
+from ..capabilities.constants import _CO_VARARGS
+from ..capabilities.constants import _CO_VARKEYWORDS
+from ..capabilities.constants import _COMPACT_LIMIT
+from ..capabilities.constants import _COMPARE
+from ..capabilities.constants import _LIST_TO_TUPLE
+from ..capabilities.constants import _VIRTUAL_CONTAINER_OPS
+from ..capabilities.constants import _VIRTUAL_STACK_OPS
+from ..capabilities.constants import _build_dict_has_unique_str_keys
+from ..capabilities.constants import is_plain_ref_entry
+from ..capabilities.effects import FrameEffects
+from ..capabilities.framemodel import FrameStateModel
+from ..capabilities.graphemit import GraphEmitter
+from ..capabilities.inliningstate import InliningState
+from ..capabilities.policy import CompilePolicy
+from ..capabilities.scopes import LiftScopeStack
 from ..inlining.common import is_plain_code
 from ..tracking import IMMUTABLE_TYPES
 from ..tracking import NUMBERS
@@ -50,21 +66,12 @@ from ..tracking import Entry
 from ..tracking import fixed_type
 from ..tracking import is_definition
 from .arith import ArithLifter
-from .constants import _CO_VARARGS
-from .constants import _CO_VARKEYWORDS
-from .constants import _COMPACT_LIMIT
-from .constants import _COMPARE
-from .constants import _LIST_TO_TUPLE
-from .constants import _VIRTUAL_CONTAINER_OPS
-from .constants import _VIRTUAL_STACK_OPS
-from .constants import _build_dict_has_unique_str_keys
-from .constants import is_plain_ref_entry
+from .locals import LocalsLifter
 
 
 if ta.TYPE_CHECKING:
     from ..builtins import BuiltinRules
     from ..leaves import LeafRules
-    from .context import LiftContext
 
 
 ##
@@ -75,12 +82,27 @@ class ContainerAndOpLifter:
 
     def __init__(
             self,
-            ctx: LiftContext,
+            graph: GraphEmitter,
+            scopes: LiftScopeStack,
+            policy: CompilePolicy,
+            frames: FrameStateModel,
+            coercer: ValueCoercer,
+            effects: FrameEffects,
+            inlining_state: InliningState,
+            locals_lifter: LocalsLifter,
             builtins: BuiltinRules,
             leaves: LeafRules,
     ) -> None:
         super().__init__()
-        self._ctx = ctx
+
+        self._graph = graph
+        self._scopes = scopes
+        self._policy = policy
+        self._frames = frames
+        self._coercer = coercer
+        self._effects = effects
+        self._inlining_state = inlining_state
+        self._locals = locals_lifter
         self._builtins = builtins
         self._leaves = leaves
 
@@ -92,12 +114,15 @@ class ContainerAndOpLifter:
         or read, else generic load + identity guard.
         """
 
-        ctx = self._ctx
-        if ctx.inline is not None or ctx.dicts is None:
+        scopes = self._scopes
+        policy = self._policy
+        graph = self._graph
+        frames = self._frames
+        if scopes.inline is not None or policy.dicts is None:
             return False
 
-        name = ctx.code.co_names[instr.oparg >> 1]
-        globals_, builtins_ = ctx.dicts
+        name = scopes.code.co_names[instr.oparg >> 1]
+        globals_, builtins_ = policy.dicts
         in_globals = name in globals_
         found = globals_[name] if in_globals else builtins_.get(name)
         if type(found) is types.LazyImportType:
@@ -105,7 +130,7 @@ class ContainerAndOpLifter:
 
         const_range = (
             type(found) is range and
-            (nxt_g := ctx.next_in_block(instr)) is not None and
+            (nxt_g := scopes.next_in_block(instr)) is not None and
             nxt_g.opinfo.name == 'GET_ITER' and
             found.step != 0 and
             -_COMPACT_LIMIT < found.start < _COMPACT_LIMIT and
@@ -119,61 +144,61 @@ class ContainerAndOpLifter:
         )
         const_struct = type(found) is struct.Struct
         if (
-                ctx.watched and
+                policy.watched and
                 (is_definition(found) or const_range or const_ascii_frozenset or const_struct) and
                 type(globals_) is dict and
                 type(builtins_) is dict and
                 _rt.global_watch_available()
         ):
-            st = ctx.state
-            ctx.emit(GuardGlobal(
+            st = frames.state
+            graph.emit(GuardGlobal(
                 global_name=name,
                 obj=found,
                 globals=globals_,
                 builtins=builtins_,
                 own=True,
-                state=ctx.frame_state(instr),
+                state=frames.frame_state(instr),
             ))
-            ctx.pin(found)
-            st.stack.append(Entry(ctx.emit(Const(obj=found, type=fixed_type(found)))))
+            graph.pin(found)
+            st.stack.append(Entry(graph.emit(Const(obj=found, type=fixed_type(found)))))
             if instr.oparg & 1:
-                st.stack.append(Entry(ctx.emit(Null())))
+                st.stack.append(Entry(graph.emit(Null())))
             return True
 
         if (
-                ctx.watched and
+                policy.watched and
                 (name in globals_ or name in builtins_) and
                 type(globals_) is dict and
                 type(builtins_) is dict and
                 _rt.global_watch_available()
         ):
-            st = ctx.state
-            value = ctx.emit(ReadGlobal(
+            st = frames.state
+            value = graph.emit(ReadGlobal(
                 global_name=name,
                 globals=globals_,
                 builtins=builtins_,
                 own=True,
-                state=ctx.frame_state(instr),
+                state=frames.frame_state(instr),
             ))
             st.stack.append(Entry(value, owned=True))
             if instr.oparg & 1:
-                st.stack.append(Entry(ctx.emit(Null())))
+                st.stack.append(Entry(graph.emit(Null())))
             return True
 
         if type(found) is not types.FunctionType or not is_plain_code(found.__code__):
             return False
 
         self._leaves.as_itself(instr)
-        st = ctx.state
+        st = frames.state
         with_null = instr.oparg & 1
         at = len(st.stack) - 1 - with_null
         loaded = st.stack[at].value
-        ctx.emit(GuardIs(args=[loaded], obj=found, state=ctx.frame_state(ctx.after(instr))))
-        ctx.pin(found)
-        ctx.emit(Close(args=[loaded]))
-        st.stack[at] = Entry(ctx.emit(Const(obj=found, type=type(found))))
+        graph.emit(GuardIs(args=[loaded], obj=found, state=frames.frame_state(scopes.after(instr))))
+        graph.pin(found)
+        graph.emit(Close(args=[loaded]))
+        st.stack[at] = Entry(graph.emit(Const(obj=found, type=type(found))))
         if with_null:
-            st.stack[at + 1] = Entry(ctx.emit(Null()))
+            st.stack[at + 1] = Entry(graph.emit(Null()))
         return True
 
     # kwargs elision & DICT_MERGE
@@ -184,10 +209,12 @@ class ContainerAndOpLifter:
         empty dict allocation and pass `Null` (or forward unmutated spliced `BuildDict` as `VirtualDict`).
         """
 
-        ctx = self._ctx
-        if not ctx.speculates or instr.oparg != 0:
+        scopes = self._scopes
+        frames = self._frames
+        graph = self._graph
+        if not self._policy.speculates or instr.oparg != 0:
             return False
-        site = ctx.site(instr)
+        site = scopes.site(instr)
         if site is None or site[1] + 3 >= len(site[0].instrs):
             return False
         load, merge, call = site[0].instrs[site[1] + 1:site[1] + 4]
@@ -198,41 +225,41 @@ class ContainerAndOpLifter:
         ):
             return False
 
-        st = ctx.state
-        state = ctx.frame_state(instr)
-        if ctx.inline is not None:
+        st = frames.state
+        state = frames.frame_state(instr)
+        if scopes.inline is not None:
             cur = st.locals[load.oparg]
-            if isinstance(cur, BuildDict) and cur in ctx.fresh_varkw_dicts:
-                st.stack.append(Entry(ctx.emit(VirtualDict(args=list(cur.args)))))
-                ctx.take(load)
-                ctx.take(merge)
+            if isinstance(cur, BuildDict) and cur in self._inlining_state.fresh_varkw_dicts:
+                st.stack.append(Entry(graph.emit(VirtualDict(args=list(cur.args)))))
+                scopes.take(load)
+                scopes.take(merge)
                 return True
             if not isinstance(cur, VirtualEmptyDict):
                 return False
         else:
-            if not (ctx.code.co_flags & _CO_VARKEYWORDS):
+            code = scopes.code
+            if not (code.co_flags & _CO_VARKEYWORDS):
                 return False
-            varkw_idx = ctx.code.co_argcount + ctx.code.co_kwonlyargcount + bool(ctx.code.co_flags & _CO_VARARGS)
+            varkw_idx = code.co_argcount + code.co_kwonlyargcount + bool(code.co_flags & _CO_VARARGS)
             if load.oparg != varkw_idx:
                 return False
-            seen_kw = ctx.profile.read(EmptyDicts, merge.offset)
+            seen_kw = scopes.profile.read(EmptyDicts, merge.offset)
             if seen_kw is not None and (seen_kw & 2):
                 return False
 
-        ctx.load_fast(load.oparg, borrow=True, instr=instr)
+        self._locals.load_fast(load.oparg, borrow=True, instr=instr)
         entry = st.stack.pop()
         if entry.value.rep is not Rep.REF or entry.local is not None or isinstance(entry.value, VirtualTuple):
             return False
         if not isinstance(entry.value, VirtualEmptyDict):
-            ctx.emit(GuardEmptyDict(args=[entry.value], state=state))
-        st.stack.append(Entry(ctx.emit(Null())))
-        ctx.take(load)
-        ctx.take(merge)
+            graph.emit(GuardEmptyDict(args=[entry.value], state=state))
+        st.stack.append(Entry(graph.emit(Null())))
+        scopes.take(load)
+        scopes.take(merge)
         return True
 
     def dict_merge(self, instr: DecodedInstr) -> bool:
-        ctx = self._ctx
-        st = ctx.state
+        st = self._frames.state
         if len(st.stack) < 2:
             return False
         if isinstance(st.stack[-1].value, VirtualEmptyDict):
@@ -243,13 +270,13 @@ class ContainerAndOpLifter:
                 isinstance(st.stack[-2].value, BuildEmptyDict) and
                 st.stack[-1].owned and
                 isinstance(st.stack[-1].value, BuildDict) and
-                (nxt_dm := ctx.next_in_block(instr)) is not None and
+                (nxt_dm := self._scopes.next_in_block(instr)) is not None and
                 nxt_dm.opinfo.name == 'CALL_FUNCTION_EX' and
                 _build_dict_has_unique_str_keys(st.stack[-1].value)
         ):
             src_e = st.stack.pop()
             dst_e = st.stack.pop()
-            ctx.emit(Close(args=[dst_e.value]))
+            self._graph.emit(Close(args=[dst_e.value]))
             st.stack.append(src_e)
             return True
         return False
@@ -257,20 +284,22 @@ class ContainerAndOpLifter:
     # container building
 
     def _try_empty_container_cmp(self, instr: DecodedInstr, opname: str) -> bool:
-        ctx = self._ctx
-        st = ctx.state
-        despec = ctx.callee_despecialized if ctx.inline is not None else ctx.despecialized
+        scopes = self._scopes
+        policy = self._policy
+        frames = self._frames
+        st = frames.state
+        despec = scopes.despecialized
         if (
                 instr.oparg != 0 or
                 len(st.stack) < 1 or
-                ctx.observed or
-                not ctx.speculates or
-                ctx.is_recording or
+                policy.observed or
+                not policy.speculates or
+                policy.is_recording or
                 instr.offset in despec
         ):
             return False
 
-        nxt = ctx.next_in_block(instr)
+        nxt = scopes.next_in_block(instr)
         if (
                 nxt is None or
                 nxt.opinfo.name != 'COMPARE_OP' or
@@ -283,13 +312,13 @@ class ContainerAndOpLifter:
         if not is_plain_ref_entry(lhs):
             return False
 
-        prof_cmp = ctx.profile.operand_types(nxt.offset) or (None, None)
-        lhs_t = ctx.guess(lhs, prof_cmp[0])
+        prof_cmp = scopes.profile.operand_types(nxt.offset) or (None, None)
+        lhs_t = frames.taken_for(lhs, prof_cmp[0])
         if lhs_t is not None and not ArithLifter.is_poly_eq_safe_cls(lhs_t):
             return False
 
-        state = ctx.frame_state(instr)
-        res = ctx.emit(PolyEq(
+        state = frames.frame_state(instr)
+        res = self._graph.emit(PolyEq(
             mode='empty_list' if opname == 'BUILD_LIST' else 'empty_dict',
             negate=cmp_cond == 'ne',
             args=[lhs.value],
@@ -297,20 +326,22 @@ class ContainerAndOpLifter:
         ))
         st.stack[-1] = Entry(res)
         if lhs.owned:
-            ctx.release(nxt, [lhs.value])
-        ctx.take(nxt)
+            self._effects.release(nxt, [lhs.value])
+        scopes.take(nxt)
         return True
 
     def _build_small_seq(self, instr: DecodedInstr, opname: str) -> bool:
-        ctx = self._ctx
-        st = ctx.state
+        scopes = self._scopes
+        frames = self._frames
+        graph = self._graph
+        st = frames.state
         n = instr.oparg
         if n > 8 or len(st.stack) < n:
             return False
 
         want_bl_state = False
-        if opname == 'BUILD_LIST' and not ctx.observed and ctx.inline is None:
-            site = ctx.site(instr)
+        if opname == 'BUILD_LIST' and not self._policy.observed and scopes.inline is None:
+            site = scopes.site(instr)
             if site is not None and any(
                     bi.opinfo.name == 'CALL_INTRINSIC_1' and bi.oparg == _LIST_TO_TUPLE
                     for bi in site[0].instrs[site[1] + 1:]
@@ -318,17 +349,17 @@ class ContainerAndOpLifter:
                 want_bl_state = True
 
         if n == 0:
-            bl_state = ctx.frame_state(instr) if want_bl_state else None
-            made = ctx.emit(BuildList(args=[], owned=(), state=bl_state))
+            bl_state = frames.frame_state(instr) if want_bl_state else None
+            made = graph.emit(BuildList(args=[], owned=(), state=bl_state))
             st.stack.append(Entry(made, owned=True))
             return True
 
-        taken = [ctx.boxed(e) for e in st.stack[len(st.stack) - n:]]
+        taken = [frames.boxed(e) for e in st.stack[len(st.stack) - n:]]
         st.stack[len(st.stack) - n:] = taken
-        bl_state = ctx.frame_state(instr) if want_bl_state else None
+        bl_state = frames.frame_state(instr) if want_bl_state else None
         del st.stack[len(st.stack) - n:]
         op_cls = BuildTuple if opname == 'BUILD_TUPLE' else BuildList
-        made = ctx.emit(op_cls(
+        made = graph.emit(op_cls(
             args=[e.value for e in taken],
             owned=tuple(e.owned for e in taken),
             state=bl_state,
@@ -337,60 +368,63 @@ class ContainerAndOpLifter:
         return True
 
     def make_container_fallback(self, instr: DecodedInstr) -> bool:
-        ctx = self._ctx
-        if ctx.inline is None or not ctx.can_call_out(instr):
+        scopes = self._scopes
+        if scopes.inline is None or not self._policy.can_call_out(instr):
             return False
         shape = next((i for i in instr.opinfo.recipe if isinstance(i, BuildContainer)), None)
         if shape is None:
             return False
-        st = ctx.state
+        frames = self._frames
+        effects = self._effects
+        st = frames.state
         n_in = instr.opinfo.pops(instr.oparg)
         if len(st.stack) < n_in:
             return False
 
-        ctx.call_out()
+        effects.call_out()
         taken = st.stack[len(st.stack) - n_in:]
-        then = ctx.after(instr)
-        made = ctx.emit(MakeContainer(
+        then = scopes.after(instr)
+        made = self._graph.emit(MakeContainer(
             args=[e.value for e in taken],
             instr=instr,
             shim=shape.shim,
-            state=ctx.frame_state(instr, next_instr=then),
+            state=frames.frame_state(instr, next_instr=then),
         ))
         del st.stack[len(st.stack) - n_in:]
         st.stack.append(Entry(made, owned=True))
-        ctx.release(instr, [e.value for e in taken if e.owned and e.value.rep is Rep.REF])
-        ctx.ran_python(then)
+        effects.release(instr, [e.value for e in taken if e.owned and e.value.rep is Rep.REF])
+        effects.ran_python(then)
         return True
 
     def build_string(self, instr: DecodedInstr) -> bool:
-        ctx = self._ctx
-        st = ctx.state
+        frames = self._frames
+        st = frames.state
         n = instr.oparg
         if 2 <= n <= 16 and len(st.stack) >= n:
             pieces = st.stack[len(st.stack) - n:]
-            if all(is_plain_ref_entry(e) and ctx.known_type(e.value) is str for e in pieces):
+            if all(is_plain_ref_entry(e) and frames.known_type(e.value) is str for e in pieces):
                 del st.stack[len(st.stack) - n:]
-                res = ctx.emit(StrConcat(args=[e.value for e in pieces], type=str))
+                res = self._graph.emit(StrConcat(args=[e.value for e in pieces], type=str))
                 st.stack.append(Entry(res, owned=True))
-                ctx.release(instr, [e.value for e in pieces if e.owned])
+                self._effects.release(instr, [e.value for e in pieces if e.owned])
                 return True
 
         return self.make_container_fallback(instr)
 
     def build_tuple(self, instr: DecodedInstr) -> bool:
-        ctx = self._ctx
+        graph = self._graph
+        policy = self._policy
         if self._builtins.classes_asked_about(instr):
             return True
 
-        st = ctx.state
+        st = self._frames.state
         n = instr.oparg
         if n == 0:
-            st.stack.append(Entry(ctx.emit(Const(obj=(), type=tuple))))
+            st.stack.append(Entry(graph.emit(Const(obj=(), type=tuple))))
             return True
 
-        if 1 <= n <= 8 and len(st.stack) >= n and not ctx.observed and not ctx.is_recording:
-            nxt = ctx.next_in_block(instr)
+        if 1 <= n <= 8 and len(st.stack) >= n and not policy.observed and not policy.is_recording:
+            nxt = self._scopes.next_in_block(instr)
             if (
                     nxt is not None and
                     (
@@ -402,7 +436,7 @@ class ContainerAndOpLifter:
                 elems = st.stack[len(st.stack) - n:]
                 if all(not e.owned and type(e.value) not in _VIRTUAL_STACK_OPS for e in elems):
                     del st.stack[len(st.stack) - n:]
-                    st.stack.append(Entry(ctx.emit(VirtualTuple(args=[e.value for e in elems]))))
+                    st.stack.append(Entry(graph.emit(VirtualTuple(args=[e.value for e in elems]))))
                     return True
 
         if self._build_small_seq(instr, 'BUILD_TUPLE'):
@@ -417,24 +451,25 @@ class ContainerAndOpLifter:
         return self.make_container_fallback(instr)
 
     def build_map(self, instr: DecodedInstr) -> bool:
-        ctx = self._ctx
         if self.no_keywords(instr):
             return True
         if self._try_empty_container_cmp(instr, 'BUILD_MAP'):
             return True
 
-        st = ctx.state
+        frames = self._frames
+        graph = self._graph
+        st = frames.state
         n = instr.oparg
         if n == 0:
-            st.stack.append(Entry(ctx.emit(BuildEmptyDict()), owned=True))
+            st.stack.append(Entry(graph.emit(BuildEmptyDict()), owned=True))
             return True
 
         if 1 <= n <= 8 and len(st.stack) >= 2 * n:
             raw_kv = st.stack[len(st.stack) - 2 * n:]
-            if all(ctx.type_of(raw_kv[2 * ki]) in (str, int, bytes, bool, type(None)) for ki in range(n)):
-                taken_kv = [ctx.boxed(e) for e in raw_kv]
+            if all(frames.type_of(raw_kv[2 * ki]) in (str, int, bytes, bool, type(None)) for ki in range(n)):
+                taken_kv = [frames.boxed(e) for e in raw_kv]
                 del st.stack[len(st.stack) - 2 * n:]
-                made_bd = ctx.emit(BuildDict(
+                made_bd = graph.emit(BuildDict(
                     args=[e.value for e in taken_kv],
                     owned=tuple(e.owned for e in taken_kv),
                 ))
@@ -447,32 +482,36 @@ class ContainerAndOpLifter:
         return self.make_container_fallback(instr)
 
     def build_slice(self, instr: DecodedInstr) -> bool:
-        ctx = self._ctx
-        st = ctx.state
+        scopes = self._scopes
+        policy = self._policy
+        frames = self._frames
+        graph = self._graph
+        coercer = self._coercer
+        st = frames.state
         if (
                 instr.oparg == 3 and
                 len(st.stack) >= 4 and
-                not ctx.observed and
-                ctx.inline is None and
-                not ctx.is_recording and
-                instr.offset not in ctx.despecialized
+                not policy.observed and
+                scopes.inline is None and
+                not policy.is_recording and
+                instr.offset not in scopes.despecialized
         ):
-            nxt = ctx.next_in_block(instr)
+            nxt = scopes.next_in_block(instr)
             if (
                     nxt is not None and
                     nxt.opinfo.name == 'BINARY_OP' and
                     nxt.oparg == SUBSCR and
-                    nxt.offset not in ctx.despecialized
+                    nxt.offset not in scopes.despecialized
             ):
                 container, start, stop, step = st.stack[-4], st.stack[-3], st.stack[-2], st.stack[-1]
                 if is_plain_ref_entry(container):
-                    prof_sub = ctx.profile.operand_types(nxt.offset) or (None, None)
-                    c_cls = ctx.guess(container, prof_sub[0])
+                    prof_sub = scopes.profile.operand_types(nxt.offset) or (None, None)
+                    c_cls = frames.taken_for(container, prof_sub[0])
                     start_none = isinstance(start.value, Const) and start.value.obj is None
                     stop_none = isinstance(stop.value, Const) and stop.value.obj is None
-                    st_t = None if start_none else ctx.guess(start, None)
-                    sp_t = None if stop_none else ctx.guess(stop, None)
-                    step_t = ctx.guess(step, None)
+                    st_t = None if start_none else frames.taken_for(start, None)
+                    sp_t = None if stop_none else frames.taken_for(stop, None)
+                    step_t = frames.taken_for(step, None)
                     if (
                             c_cls is list and
                             (start_none or st_t in (None, int)) and
@@ -480,14 +519,14 @@ class ContainerAndOpLifter:
                             step_t in (None, int) and
                             (ver := _rt.type_version(list))
                     ):
-                        state = ctx.frame_state(instr)
-                        if ctx.type_of(container) is not list:
-                            ctx.guard_type(container.value, list, ver, state)
-                        start_v = ctx.emit(ConstInt(value=0)) if start_none else ctx.int_of(start, state)
-                        stop_v = ctx.emit(ConstInt(value=0)) if stop_none else ctx.int_of(stop, state)
-                        step_v = ctx.int_of(step, state)
+                        state = frames.frame_state(instr)
+                        if frames.type_of(container) is not list:
+                            frames.guard_type(container.value, list, ver, state)
+                        start_v = graph.emit(ConstInt(value=0)) if start_none else coercer.int_of(start, state)
+                        stop_v = graph.emit(ConstInt(value=0)) if stop_none else coercer.int_of(stop, state)
+                        step_v = coercer.int_of(step, state)
                         none_mask = (1 if start_none else 0) | (2 if stop_none else 0)
-                        res = ctx.emit(ListSliceStep(
+                        res = graph.emit(ListSliceStep(
                             args=[container.value, start_v, stop_v, step_v],
                             none_mask=none_mask,
                             state=state,
@@ -495,13 +534,13 @@ class ContainerAndOpLifter:
                         del st.stack[-4:]
                         st.stack.append(Entry(res, owned=True))
                         if container.owned:
-                            ctx.release(nxt, [container.value])
+                            self._effects.release(nxt, [container.value])
                         if not start_none:
-                            ctx.release_number(start)
+                            coercer.release_number(start)
                         if not stop_none:
-                            ctx.release_number(stop)
-                        ctx.release_number(step)
-                        ctx.take(nxt)
+                            coercer.release_number(stop)
+                        coercer.release_number(step)
+                        scopes.take(nxt)
                         return True
 
         return self.make_container_fallback(instr)
@@ -509,25 +548,24 @@ class ContainerAndOpLifter:
     # small single-opcode helpers
 
     def copy_slot(self, instr: DecodedInstr) -> None:
-        ctx = self._ctx
-        st = ctx.state
+        frames = self._frames
+        st = frames.state
         arg = instr.oparg
         entry = st.stack[-arg]
-        nxt = ctx.next_in_block(instr)
+        nxt = self._scopes.next_in_block(instr)
         value_only = nxt is not None and nxt.opinfo.name == 'COMPARE_OP' and (nxt.oparg >> 5) in _COMPARE
         if entry.value.rep is Rep.BOOL or (entry.value.rep in NUMBERS and entry.local is None and value_only):
             st.stack.append(Entry(entry.value))
         else:
-            st.stack[-arg] = entry = ctx.boxed(entry)
-            st.stack.append(Entry(ctx.owned(Entry(entry.value, owned=False)), owned=True))
+            st.stack[-arg] = entry = frames.boxed(entry)
+            st.stack.append(Entry(frames.owned(Entry(entry.value, owned=False)), owned=True))
 
     def make_function(self, instr: DecodedInstr) -> None:
-        ctx = self._ctx
-        st = ctx.state
+        st = self._frames.state
         code_top = st.stack[-1].value if st.stack else None
         self._leaves.as_itself(instr)
         if (
-                ctx.inline is None and
+                self._scopes.inline is None and
                 isinstance(code_top, Const) and
                 type(code_top.obj) is types.CodeType and
                 st.stack
@@ -535,7 +573,7 @@ class ContainerAndOpLifter:
             fn_val = st.stack[-1].value
             co = code_top.obj
             if is_plain_code(co):
-                ctx.local_funcs[fn_val] = (co, None)
+                self._inlining_state.local_funcs[fn_val] = (co, None)
             elif (
                     (co.co_flags & 0x2AF) == 0x23 and
                     co.co_argcount == 1 and
@@ -543,106 +581,111 @@ class ContainerAndOpLifter:
                     not has_cellvars(co) and
                     len(code_bytes(co)) >= 4
             ):
-                ctx.local_genexprs[fn_val] = (co, None)
+                self._inlining_state.local_genexprs[fn_val] = (co, None)
 
     def unary_not(self, instr: DecodedInstr) -> bool:
-        ctx = self._ctx
-        st = ctx.state
+        st = self._frames.state
         top_v = st.stack[-1].value
         if top_v.rep is not Rep.BOOL:
             return False
         if isinstance(top_v, ConstBool):
-            st.stack[-1] = Entry(ctx.emit(ConstBool(value=not top_v.value)))
+            st.stack[-1] = Entry(self._graph.emit(ConstBool(value=not top_v.value)))
         else:
-            st.stack[-1] = Entry(ctx.emit(BoolNot(args=[top_v])))
+            st.stack[-1] = Entry(self._graph.emit(BoolNot(args=[top_v])))
         return True
 
     def list_to_tuple(self, instr: DecodedInstr) -> bool:
         """CALL_INTRINSIC_1 6 (INTRINSIC_LIST_TO_TUPLE): exact `list` -> `ListToTuple`."""
 
-        ctx = self._ctx
-        st = ctx.state
-        if ctx.observed or not st.stack:
+        frames = self._frames
+        st = frames.state
+        if self._policy.observed or not st.stack:
             return False
         top = st.stack[-1]
         if not is_plain_ref_entry(top):
             return False
         v = top.value
-        state = ctx.frame_state(instr)
-        if ctx.type_of(top) is not list:
+        state = frames.frame_state(instr)
+        if frames.type_of(top) is not list:
             ver = _rt.type_version(list)
             if not ver:
                 return False
-            ctx.guard_type(v, list, ver, state)
-        res = ctx.emit(ListToTuple(args=[v], state=state))
+            frames.guard_type(v, list, ver, state)
+        res = self._graph.emit(ListToTuple(args=[v], state=state))
         st.stack.pop()
         st.stack.append(Entry(res, owned=True))
         if top.owned:
-            ctx.release(instr, [v])
+            self._effects.release(instr, [v])
         return True
 
     def unary_negative(self, instr: DecodedInstr) -> bool:
-        ctx = self._ctx
-        st = ctx.state
+        scopes = self._scopes
+        frames = self._frames
+        graph = self._graph
+        coercer = self._coercer
+        st = frames.state
         top = st.stack[-1]
-        profiled = ctx.profile.operand_types(instr.offset) or (None,)
-        lt = ctx.guess(top, profiled[0])
-        state = ctx.frame_state(instr)
+        profiled = scopes.profile.operand_types(instr.offset) or (None,)
+        lt = frames.taken_for(top, profiled[0])
+        state = frames.frame_state(instr)
         if lt is int:
-            force_big = instr.offset in ctx.big_ints or ctx.profile.operand_big_int(instr.offset)
+            force_big = instr.offset in scopes.big_ints or scopes.profile.operand_big_int(instr.offset)
             if (
                     not force_big and
                     not ArithLifter.is_big_int_val(top.value) and
                     ArithLifter.is_compact_entry(top, st)
             ):
-                zero = ctx.emit(ConstInt(value=0))
-                res = ctx.emit(IntBinary(op='sub', args=[zero, ctx.int_of(top, state)], state=state))
+                zero = graph.emit(ConstInt(value=0))
+                res = graph.emit(IntBinary(op='sub', args=[zero, coercer.int_of(top, state)], state=state))
                 st.stack.pop()
-                ctx.release_number(top)
+                coercer.release_number(top)
                 st.stack.append(Entry(res))
                 return True
 
             if type(top.value) not in _VIRTUAL_STACK_OPS:
-                tb = ctx.boxed(top)
-                res_u = ctx.emit(IntUnary(op='neg', args=[tb.value], state=state))
+                tb = frames.boxed(top)
+                res_u = graph.emit(IntUnary(op='neg', args=[tb.value], state=state))
                 st.stack.pop()
-                ctx.release_number(tb)
+                coercer.release_number(tb)
                 st.stack.append(Entry(res_u, owned=True))
                 return True
 
         if lt is float:
-            res_f = ctx.emit(FloatNeg(args=[ctx.float_of(top, lt, state)]))
+            res_f = graph.emit(FloatNeg(args=[coercer.float_of(top, lt, state)]))
             st.stack.pop()
-            ctx.release_number(top)
+            coercer.release_number(top)
             st.stack.append(Entry(res_f))
             return True
 
         return False
 
     def unary_invert(self, instr: DecodedInstr) -> bool:
-        ctx = self._ctx
-        st = ctx.state
+        scopes = self._scopes
+        frames = self._frames
+        graph = self._graph
+        coercer = self._coercer
+        st = frames.state
         top = st.stack[-1]
-        profiled = ctx.profile.operand_types(instr.offset) or (None,)
-        lt = ctx.guess(top, profiled[0])
+        profiled = scopes.profile.operand_types(instr.offset) or (None,)
+        lt = frames.taken_for(top, profiled[0])
         if lt is not int:
             return False
 
-        state = ctx.frame_state(instr)
-        force_big = instr.offset in ctx.big_ints or ctx.profile.operand_big_int(instr.offset)
+        state = frames.frame_state(instr)
+        force_big = instr.offset in scopes.big_ints or scopes.profile.operand_big_int(instr.offset)
         if not force_big and not ArithLifter.is_big_int_val(top.value):
-            neg1 = ctx.emit(ConstInt(value=-1))
-            res = ctx.emit(IntBinary(op='xor', args=[ctx.int_of(top, state), neg1], state=state))
+            neg1 = graph.emit(ConstInt(value=-1))
+            res = graph.emit(IntBinary(op='xor', args=[coercer.int_of(top, state), neg1], state=state))
             st.stack.pop()
-            ctx.release_number(top)
+            coercer.release_number(top)
             st.stack.append(Entry(res))
             return True
 
         if type(top.value) not in _VIRTUAL_STACK_OPS:
-            tb = ctx.boxed(top)
-            res_u = ctx.emit(IntUnary(op='invert', args=[tb.value], state=state))
+            tb = frames.boxed(top)
+            res_u = graph.emit(IntUnary(op='invert', args=[tb.value], state=state))
             st.stack.pop()
-            ctx.release_number(tb)
+            coercer.release_number(tb)
             st.stack.append(Entry(res_u, owned=True))
             return True
 
@@ -651,8 +694,7 @@ class ContainerAndOpLifter:
     def end_send(self, instr: DecodedInstr) -> bool:
         """END_SEND (receiver, index_or_null, value -- value): close the finished sub-iterator and keep value on top."""
 
-        ctx = self._ctx
-        st = ctx.state
+        st = self._frames.state
         if len(st.stack) < 3:
             return False
         recv = st.stack[-3]
@@ -663,38 +705,39 @@ class ContainerAndOpLifter:
         st.stack.pop()
         st.stack.append(val)
         if recv.owned:
-            ctx.release(instr, [recv.value])
+            self._effects.release(instr, [recv.value])
         return True
 
     def set_func_attr(self, instr: DecodedInstr) -> bool:
         """SET_FUNCTION_ATTRIBUTE (attr, func -- func): pure C install of closure/defaults/kwdefaults/annotations."""
 
-        ctx = self._ctx
-        st = ctx.state
+        frames = self._frames
+        ist = self._inlining_state
+        st = frames.state
         if len(st.stack) < 2:
             return False
         func = st.stack[-1]
         if func.value.rep is not Rep.REF or func.local is not None:
             return False
         orig_attr = st.stack[-2].value
-        attr = ctx.boxed(st.stack[-2])
-        ctx.emit(SetFuncAttr(
+        attr = frames.boxed(st.stack[-2])
+        self._graph.emit(SetFuncAttr(
             args=[func.value, attr.value],
             oparg=instr.oparg,
             owned=attr.owned,
         ))
-        if func.value in ctx.local_funcs:
+        if func.value in ist.local_funcs:
             if instr.oparg == 8 and isinstance(orig_attr, (VirtualTuple, BuildTuple)):
-                ctx.local_funcs[func.value] = (ctx.local_funcs[func.value][0], tuple(orig_attr.args))
+                ist.local_funcs[func.value] = (ist.local_funcs[func.value][0], tuple(orig_attr.args))
             else:
-                del ctx.local_funcs[func.value]
+                del ist.local_funcs[func.value]
 
-        if func.value in ctx.local_genexprs:
+        if func.value in ist.local_genexprs:
             if instr.oparg == 8 and isinstance(orig_attr, (VirtualTuple, BuildTuple)):
-                lgen = ctx.local_genexprs
+                lgen = ist.local_genexprs
                 lgen[func.value] = (lgen[func.value][0], tuple(orig_attr.args))
             else:
-                del ctx.local_genexprs[func.value]
+                del ist.local_genexprs[func.value]
 
         del st.stack[-2:]
         st.stack.append(func)
@@ -703,17 +746,17 @@ class ContainerAndOpLifter:
     def format_str_noop(self, instr: DecodedInstr) -> bool:
         """FORMAT_SIMPLE / CONVERT_VALUE 1 (`!s`) on an exact `str` is a pure identity no-op."""
 
-        ctx = self._ctx
-        top = ctx.state.stack[-1]
+        frames = self._frames
+        top = frames.state.stack[-1]
         if not is_plain_ref_entry(top):
             return False
 
         v = top.value
-        if ctx.known_type(v) is str:
+        if frames.known_type(v) is str:
             return True
-        seen = ctx.profile.operand_types(instr.offset)
+        seen = self._scopes.profile.operand_types(instr.offset)
         if seen and seen[0] is str and (version := _rt.type_version(str)):
-            ctx.guard_type(v, str, version, ctx.frame_state(instr))
+            frames.guard_type(v, str, version, frames.frame_state(instr))
             return True
 
         return False
@@ -721,30 +764,31 @@ class ContainerAndOpLifter:
     def format_int(self, instr: DecodedInstr) -> bool:
         """FORMAT_SIMPLE / CONVERT_VALUE 1 (`!s`) on an exact `int` -> pure `IntToStr` (no frame sync, frameless)."""
 
-        ctx = self._ctx
-        st = ctx.state
+        frames = self._frames
+        graph = self._graph
+        st = frames.state
         top = st.stack[-1]
         v = top.value
         if v.rep is Rep.INT:
-            res = ctx.emit(IntToStr(args=[v]))
+            res = graph.emit(IntToStr(args=[v]))
             st.stack.pop()
-            ctx.release_number(top)
+            self._coercer.release_number(top)
             st.stack.append(Entry(res, owned=True))
             return True
 
         if not is_plain_ref_entry(top):
             return False
 
-        if ctx.known_type(v) is not int:
-            seen = ctx.profile.operand_types(instr.offset)
+        if frames.known_type(v) is not int:
+            seen = self._scopes.profile.operand_types(instr.offset)
             if not (seen and seen[0] is int and (version := _rt.type_version(int))):
                 return False
-            ctx.guard_type(v, int, version, ctx.frame_state(instr))
+            frames.guard_type(v, int, version, frames.frame_state(instr))
 
-        res = ctx.emit(IntToStr(args=[v]))
+        res = graph.emit(IntToStr(args=[v]))
         st.stack[-1] = Entry(res, owned=True)
         if top.owned:
-            ctx.release(instr, [v])
+            self._effects.release(instr, [v])
         return True
 
     def _is_exact_type(self, entry: Entry) -> type | None:
@@ -759,7 +803,7 @@ class ContainerAndOpLifter:
             return tuple
         if isinstance(v, VirtualEmptyDict):
             return dict
-        return self._ctx.known_type(v)
+        return self._frames.known_type(v)
 
     @staticmethod
     def _types_disjoint(
@@ -786,8 +830,10 @@ class ContainerAndOpLifter:
     def is_op(self, instr: DecodedInstr) -> bool:
         """IS_OP of two references: which objects they are, compared; then each given up as the instruction does."""
 
-        ctx = self._ctx
-        st = ctx.state
+        frames = self._frames
+        graph = self._graph
+        effects = self._effects
+        st = frames.state
         left, right = st.stack[-2], st.stack[-1]
 
         pre_disjoint = self._types_disjoint(
@@ -807,65 +853,66 @@ class ContainerAndOpLifter:
                 type(right.value) not in _VIRTUAL_CONTAINER_OPS
         ):
             del st.stack[-2:]
-            flag = ctx.emit(ConstBool(value=bool(instr.oparg & 1)))
+            flag = graph.emit(ConstBool(value=bool(instr.oparg & 1)))
             st.stack.append(Entry(flag))
             rels = [entry.value for entry in (left, right) if entry.owned and entry.value.rep is Rep.REF]
             if rels:
-                ctx.release(instr, rels)
+                effects.release(instr, rels)
             return True
 
         if left.value.rep is Rep.BOOL or type(left.value) in _VIRTUAL_CONTAINER_OPS:
-            left = ctx.boxed(left)
+            left = frames.boxed(left)
         if right.value.rep is Rep.BOOL or type(right.value) in _VIRTUAL_CONTAINER_OPS:
-            right = ctx.boxed(right)
+            right = frames.boxed(right)
         if left.value.rep is not Rep.REF or right.value.rep is not Rep.REF:
             return False
 
         del st.stack[-2:]
         disjoint = self._types_disjoint(
-            ctx.known_type(left.value),
-            ctx.known_type(right.value),
+            frames.known_type(left.value),
+            frames.known_type(right.value),
             left.value,
             right.value,
             include_object_const=True,
         )
         if isinstance(left.value, Const) and isinstance(right.value, Const):
-            flag = ctx.emit(ConstBool(
+            flag = graph.emit(ConstBool(
                 value=(left.value.obj is right.value.obj) ^ bool(instr.oparg & 1),
             ))
         elif disjoint:
-            flag = ctx.emit(ConstBool(value=bool(instr.oparg & 1)))
+            flag = graph.emit(ConstBool(value=bool(instr.oparg & 1)))
         else:
-            flag = ctx.emit(IsSame(args=[left.value, right.value]))
+            flag = graph.emit(IsSame(args=[left.value, right.value]))
             if instr.oparg & 1:
-                flag = ctx.emit(BoolNot(args=[flag]))
+                flag = graph.emit(BoolNot(args=[flag]))
 
         st.stack.append(Entry(flag))
-        ctx.release(instr, [entry.value for entry in (left, right) if entry.owned])
+        effects.release(instr, [entry.value for entry in (left, right) if entry.owned])
         return True
 
     def to_bool(self, instr: DecodedInstr) -> bool:
         """TO_BOOL of what is a bool already (TO_BOOL_BOOL): known to be one, or seen to be and asked."""
 
-        ctx = self._ctx
-        st = ctx.state
+        frames = self._frames
+        graph = self._graph
+        st = frames.state
         top = st.stack[-1]
         if isinstance(top.value, Const) and type(top.value.obj) is bool:
-            st.stack[-1] = Entry(ctx.emit(ConstBool(value=top.value.obj)))
+            st.stack[-1] = Entry(graph.emit(ConstBool(value=top.value.obj)))
             return True
 
-        if ctx.type_of(top) is bool:
+        if frames.type_of(top) is bool:
             return True
         if is_truthy_or_none(top.value):
-            flag = ctx.emit(BoolNot(args=[ctx.emit(IsNone(args=[top.value]))]))
+            flag = graph.emit(BoolNot(args=[graph.emit(IsNone(args=[top.value]))]))
             st.stack[-1] = Entry(flag)
             if top.owned:
-                ctx.release(instr, [top.value])
+                self._effects.release(instr, [top.value])
             return True
 
-        seen = ctx.profile.operand_types(instr.offset)
+        seen = self._scopes.profile.operand_types(instr.offset)
         if not seen or seen[0] is not bool or top.value.rep is not Rep.REF or top.local is not None:
             return False
-        flag = ctx.emit(BoolOf(args=[top.value], state=ctx.frame_state(instr)))
+        flag = graph.emit(BoolOf(args=[top.value], state=frames.frame_state(instr)))
         st.stack[-1] = Entry(flag)
         return True

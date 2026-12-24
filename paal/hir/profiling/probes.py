@@ -20,7 +20,8 @@ from ...opinfo import eval_size
 from ...opinfo import slot_size_expr
 from ...utils.abstract import Abstract
 from ..ir.values import Value
-from ..lowering.rules import Emitter
+from ..lowering.assets import RuntimeAssets
+from ..lowering.mirstate import MirEmitter
 
 
 T = ta.TypeVar('T')
@@ -60,7 +61,13 @@ class Probe(Abstract, ta.Generic[T]):
         return len(self.watches(instr) or ())
 
     @abc.abstractmethod
-    def record(self, e: Emitter, seen: ta.Sequence[Value], words: int) -> None:
+    def record(
+            self,
+            mir: MirEmitter,
+            assets: RuntimeAssets,
+            seen: ta.Sequence[Value],
+            words: int,
+    ) -> None:
         """
         Emit the code that records: `seen` are the watched operands, as the graph has them where the instruction
         is about to run; `words` is the address of its words. The code runs no Python, takes no reference and

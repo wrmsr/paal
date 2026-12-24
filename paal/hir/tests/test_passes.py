@@ -2134,7 +2134,7 @@ def test_guard_empty_dict_and_spliced_virtual_empty_dict_mutations() -> None:
     Regression (`HIR-B3` + `VirtualEmptyDict` detached-materialization fix):
     1. `EliminateGuards` must invalidate `('emptydict', ...)` facts on `StoreDictItem` so a second
        `GuardEmptyDict` after `kw['k'] = 1` is preserved and raises `TypeError` when forwarding `**kw`.
-    2. `LiftContext.materialize_virtual_empty_dict` must update aliased locals and stack slots in place when
+    2. `FrameStateModel.materialize_virtual_empty_dict` must update aliased locals and stack slots in place when
        a spliced `**kw` `VirtualEmptyDict` materializes on mutation, preserving mutations, identity (`x is kw`),
        and CFG diamond/loop merges.
     """

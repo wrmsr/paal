@@ -39,15 +39,19 @@ from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
 from ..ir.states import StackEntry
 from ..ir.values import Value
+from .arraylocks import ArrayLocks
+from .assets import RuntimeAssets
+from .depstracker import DepsTracker
 from .entries import FOR_ITER_STUB
+from .excpads import ExceptionPads
+from .frameaddr import FrameAddressing
+from .framesync import FrameSync
 from .loops import Step
 from .loops import for_iter
+from .materializer import ValueMaterializer
+from .mirstate import MirEmitter
+from .releases import emit_close_if_nofin
 from .releases import release_val_type
-
-
-if ta.TYPE_CHECKING:
-    from .context import LowerContext
-    from .rules import Emitter
 
 
 ##
@@ -104,10 +108,27 @@ class ActiveCallee:
 class CalleeResumer:
     """Lowering helpers for spliced-callee frame chains, call-outs, releases, loops, and resuming exits."""
 
-    def __init__(self, ctx: LowerContext) -> None:
+    def __init__(
+            self,
+            mir: MirEmitter,
+            assets: RuntimeAssets,
+            addr: FrameAddressing,
+            deps: DepsTracker,
+            locks: ArrayLocks,
+            mat: ValueMaterializer,
+            frames: FrameSync,
+            exc: ExceptionPads,
+    ) -> None:
         super().__init__()
 
-        self._ctx = ctx
+        self._mir = mir
+        self._assets = assets
+        self._addr = addr
+        self._deps = deps
+        self._locks = locks
+        self._mat = mat
+        self._frames = frames
+        self._exc = exc
         self._shared_exits: dict[ta.Any, tuple[str, FrameState, CalleeFrame, tuple[Value, ...], bool]] = {}
         self._emitted_exits: set[str] = set()
 
@@ -119,7 +140,7 @@ class CalleeResumer:
             *,
             vm_fo_handled: bool = False,
     ) -> str:
-        lo = self._ctx
+        mir = self._mir
         call = state.instr
         window = outermost.window
         base = len(state.stack) - window
@@ -172,7 +193,7 @@ class CalleeResumer:
         )
         existing = self._shared_exits.get(key)
         if existing is None:
-            lbl = lo.cont(cold=True)
+            lbl = mir.cont(cold=True)
             self._shared_exits[key] = (lbl, state, outermost, caller_drops, vm_fo_handled)
             return lbl
         return existing[0]
@@ -185,8 +206,8 @@ class CalleeResumer:
             *,
             skip_bound_method: bool = False,
     ) -> None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        b = mir.b
         call = state.instr
         window = outermost.window
         base = len(state.stack) - window
@@ -199,7 +220,7 @@ class CalleeResumer:
                 seen_vr.add(id(v))
                 for k, a in enumerate(v.args[1:]):
                     if v.owned_mask & (1 << k):
-                        b.sr_xclose(lo.val(a))
+                        b.sr_xclose(mir.val(a))
                         closed_vals.add(id(a))
 
         for _, v in state.pending:
@@ -220,20 +241,20 @@ class CalleeResumer:
                 type(v) not in no_rel and
                 (not skip_bound_method or not isinstance(v, VirtualBoundMethod))
             ):
-                b.sr_xclose(lo.val(v))
+                b.sr_xclose(mir.val(v))
                 closed_vals.add(id(v))
 
         for v in caller_drops:
             if id(v) not in closed_vals:
-                b.sr_xclose(lo.val(v))
+                b.sr_xclose(mir.val(v))
 
-        b.jmp(lo.raised(call, state, taken=window, vrs_closed=True, drops_closed=True))
+        b.jmp(self._exc.raised(call, state, taken=window, vrs_closed=True, drops_closed=True))
 
     def emit_shared_exits(self) -> None:
         """Emit deduplicated cold resumed-exit tails shared across all exits of each outermost spliced call site."""
 
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        b = mir.b
         for lbl, state, outermost, caller_drops, vm_fo_handled in list(self._shared_exits.values()):
             if lbl in self._emitted_exits:
                 continue
@@ -241,31 +262,31 @@ class CalleeResumer:
             call = state.instr
             window = outermost.window
             b.block(lbl, cold=True)
-            result = b.load(check.not_none(lo.resumed_home), ty=Ty.L)
-            raised = lo.cont(cold=True)
+            result = b.load(check.not_none(mir.resumed_home), ty=Ty.L)
+            raised = mir.cont(cold=True)
             if (
-                lo.fl_state is None and
+                mir.fl_state is None and
                 state.pending and
                 not isinstance(outermost.resumed.term, Leave) and
                 call.opinfo.pushes(call.oparg) in (0, 1)
             ):
                 if vm_fo_handled:
-                    not_deopt = lo.cont(cold=True)
-                    b.jnz(b.cmp('ceql', result, DEOPT_SENTINEL, ty=Ty.W), lo.ret_deopt_label(), not_deopt)
+                    not_deopt = mir.cont(cold=True)
+                    b.jnz(b.cmp('ceql', result, DEOPT_SENTINEL, ty=Ty.W), mir.ret_deopt_label(), not_deopt)
                     b.block(not_deopt, cold=True)
-                    b.jnz_nonnull(result, lo.label(outermost.resumed), raised)
+                    b.jnz_nonnull(result, mir.label(outermost.resumed), raised)
                 else:
-                    ret_chk = lo.cont(cold=True)
-                    fo_leave = lo.cont(cold=True)
+                    ret_chk = mir.cont(cold=True)
+                    fo_leave = mir.cont(cold=True)
                     b.jnz_nonnull(result, ret_chk, raised)
                     b.block(ret_chk, cold=True)
-                    frame_obj = b.load(b.add(lo.caller_frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
-                    b.jnz_nonnull(frame_obj, fo_leave, lo.label(outermost.resumed))
+                    frame_obj = b.load(b.add(mir.caller_frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+                    b.jnz_nonnull(frame_obj, fo_leave, mir.label(outermost.resumed))
                     b.block(fo_leave, cold=True)
                     for v in caller_drops:
-                        b.sr_xclose(lo.val(v))
+                        b.sr_xclose(mir.val(v))
                     if call.opinfo.pushes(call.oparg) == 1:
-                        lo.emit_leave_after_op(
+                        self._frames.emit_leave_after_op(
                             call,
                             state,
                             window,
@@ -275,7 +296,7 @@ class CalleeResumer:
                         )
                     else:
                         b.sr_xclose(b.sr_steal(result))
-                        lo.emit_leave_after_op(
+                        self._frames.emit_leave_after_op(
                             call,
                             state,
                             window,
@@ -284,32 +305,33 @@ class CalleeResumer:
                             drops_closed=True,
                         )
             else:
-                b.jnz_nonnull(result, lo.label(outermost.resumed), raised)
+                b.jnz_nonnull(result, mir.label(outermost.resumed), raised)
             b.block(raised, cold=True)
             self._emit_raised_window_cleanup(state, outermost, caller_drops)
 
     def _own(self, v: Value) -> MirValue:
         """A reference to what `v` is, for a frame to own: a new one to an object, a machine number's own object."""
 
-        lo = self._ctx
+        mir = self._mir
+        mat = self._mat
         if is_virtual_value(v):
-            return lo.materialize_virtual(v)
+            return mat.materialize_virtual(v)
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:
-            return lo.b.sr_steal(lo.box(lo.val(v), v.rep))
+            return mir.b.sr_steal(mat.box(mir.val(v), v.rep))
         if v.rep is Rep.BOOL:
-            return lo.bool_ref(lo.val(v))
+            return mir.bool_ref(mir.val(v))
         if isinstance(v, Null):
-            return lo.b.sr_null()
+            return mir.b.sr_null()
 
         # A call window's self/kwargs slot can hold runtime PyStackRef_NULL through a Phi or generic LOAD_ATTR.
         # `_own` runs exclusively in cold resuming/deopt stubs: one helper call avoids expanding hot refcount blocks.
-        b = lo.b
-        return check.not_none(b.call(lo.helper('ll_sr_new_nullable'), [(Ty.L, lo.obj(v))], ty=Ty.L))
+        return check.not_none(mir.b.call(self._assets.helper('ll_sr_new_nullable'), [(Ty.L, mir.obj(v))], ty=Ty.L))
 
     def _push_form(self, v: Value, extras: list[MirValue]) -> tuple[MirValue, MirValue | None]:
         """A stackref to pass in `values[]` to `hir_push_callee`, plus a temporary boxed ref to close after."""
 
-        lo = self._ctx
+        mir = self._mir
+        mat = self._mat
         if isinstance(v, VirtualEmptyDict):
             return MirConst(_VIRT_EMPTY_DICT), None
 
@@ -323,25 +345,25 @@ class CalleeResumer:
                 )
             ):
                 for a in v.args:
-                    extras.append(lo.val(a))
+                    extras.append(mir.val(a))
                 return MirConst(_VIRT_TUPLE1 if len(v.args) == 1 else _VIRT_TUPLE2), None
 
-            ref = lo.materialize_virtual(v)
+            ref = mat.materialize_virtual(v)
             return ref, ref
 
         if isinstance(v, (VirtualBoundMethod, VirtualRecord, VirtualList, VirtualDict)):
-            ref = lo.materialize_virtual(v)
+            ref = mat.materialize_virtual(v)
             return ref, ref
 
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:
-            ref = lo.b.sr_steal(lo.box(lo.val(v), v.rep))
+            ref = mir.b.sr_steal(mat.box(mir.val(v), v.rep))
             return ref, ref
 
         if v.rep is Rep.BOOL:
-            return lo.bool_ref(lo.val(v)), None
+            return mir.bool_ref(mir.val(v)), None
         if isinstance(v, Null):
-            return lo.b.sr_null(), None
-        return lo.val(v), None
+            return mir.b.sr_null(), None
+        return mir.val(v), None
 
     def _push_callee_frame(
             self,
@@ -353,9 +375,9 @@ class CalleeResumer:
             pop: int = 0,
             temps_out: list[MirValue],
     ) -> tuple[MirValue, bool]:
-        lo = self._ctx
-        b = lo.b
-        home = check.not_none(lo.callee_home)
+        mir = self._mir
+        b = mir.b
+        home = check.not_none(mir.callee_home)
         extras: list[MirValue] = []
         has_virt = False
         at = 0
@@ -394,9 +416,9 @@ class CalleeResumer:
             ((1 << 62) if has_virt else 0)
         )
         frame = check.not_none(b.call(
-            lo.helper('hir_push_callee'),
+            self._assets.helper('hir_push_callee'),
             [
-                (Ty.L, lo.tstate),
+                (Ty.L, mir.tstate),
                 (Ty.L, prev),
                 (Ty.L, b.copy(id(cf.func))),
                 (Ty.L, home),
@@ -419,20 +441,21 @@ class CalleeResumer:
             leaf_offset: int | None = None,
             virt_ctors: ta.Sequence[MirValue | None] | None = None,
     ) -> MirValue:
-        lo = self._ctx
-        b = lo.b
-        home = check.not_none(lo.callee_home)
+        mir = self._mir
+        assets = self._assets
+        b = mir.b
+        home = check.not_none(mir.callee_home)
         has_ctors = any(cf.ctor_inst is not None for cf in chain)
         stride = 2 if has_ctors else 1
         active_ctors = [cf.ctor_inst for cf in chain if cf.ctor_inst is not None]
-        b.call(lo.helper('hir_own_pushed'), [(Ty.L, lo.caller_frame), (Ty.L, ck_frame)], ty=None)
-        callee_drops, _ = lo.resumed_liveness.split_drops(state, chain[0])
+        b.call(assets.helper('hir_own_pushed'), [(Ty.L, mir.caller_frame), (Ty.L, ck_frame)], ty=None)
+        callee_drops, _ = mir.resumed_liveness.split_drops(state, chain[0])
         skipped: set[int] = set()
         for v in callee_drops:
             if any(v is ci for ci in active_ctors) and id(v) not in skipped:
                 skipped.add(id(v))
             else:
-                b.sr_xclose(lo.val(v))
+                b.sr_xclose(mir.val(v))
 
         for level, cf in enumerate(reversed(chain)):
             if level == 0 and leaf_start:
@@ -459,16 +482,16 @@ class CalleeResumer:
                 elif virt_ctors is not None and orig_idx < len(virt_ctors) and virt_ctors[orig_idx] is not None:
                     ci_word = b.sr_as_obj_steal(check.not_none(virt_ctors[orig_idx]))
                 elif is_virtual_value(cf.ctor_inst):
-                    ci_word = b.sr_as_obj_steal(lo.materialize_virtual(cf.ctor_inst))
+                    ci_word = b.sr_as_obj_steal(self._mat.materialize_virtual(cf.ctor_inst))
                 else:
-                    ci_word = b.sr_as_obj_steal(lo.val(cf.ctor_inst))
+                    ci_word = b.sr_as_obj_steal(mir.val(cf.ctor_inst))
                 b.store(ci_word, b.add(home, 8 * (level * stride + 1)), ty=Ty.L)
 
         return check.not_none(b.call(
-            lo.helper('hir_finish_pushed'),
+            assets.helper('hir_finish_pushed'),
             [
-                (Ty.L, lo.tstate),
-                (Ty.L, lo.caller_frame),
+                (Ty.L, mir.tstate),
+                (Ty.L, mir.caller_frame),
                 (Ty.L, ck_frame),
                 (Ty.L, result),
                 (Ty.W, MirConst(pops)),
@@ -488,44 +511,44 @@ class CalleeResumer:
             *,
             dropped: bool = False,
     ) -> None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        b = mir.b
         call = state.instr
         window = outermost.window
         for tmp in callee_temps:
             b.sr_close(tmp)
 
-        callee_drops, caller_drops = lo.resumed_liveness.split_drops(state, outermost)
+        callee_drops, caller_drops = mir.resumed_liveness.split_drops(state, outermost)
         if not dropped:
             for v in callee_drops:
-                b.sr_xclose(lo.val(v))
+                b.sr_xclose(mir.val(v))
 
         if not made:
             lbl = self.shared_exit_label(state, outermost, caller_drops, vm_fo_handled=False)
-            b.store(result, check.not_none(lo.resumed_home), ty=Ty.L)
+            b.store(result, check.not_none(mir.resumed_home), ty=Ty.L)
             b.jmp(lbl)
             return
 
-        returned, raised = lo.cont(cold=True), lo.cont(cold=True)
+        returned, raised = mir.cont(cold=True), mir.cont(cold=True)
         b.jnz_nonnull(result, returned, raised)
         b.block(raised, cold=True)
         self._emit_raised_window_cleanup(state, outermost, caller_drops, skip_bound_method=True)
         b.block(returned, cold=True)
         if (
-                lo.fl_state is None and
+                mir.fl_state is None and
                 state.pending and
                 not isinstance(outermost.resumed.term, Leave) and
                 call.opinfo.pushes(call.oparg) in (0, 1)
         ):
-            fo_leave = lo.cont(cold=True)
-            fo_ok = lo.cont(cold=True)
-            frame_obj = b.load(b.add(lo.caller_frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+            fo_leave = mir.cont(cold=True)
+            fo_ok = mir.cont(cold=True)
+            frame_obj = b.load(b.add(mir.caller_frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
             b.jnz_nonnull(frame_obj, fo_leave, fo_ok)
             b.block(fo_leave, cold=True)
             for v in caller_drops:
-                b.sr_xclose(lo.val(v))
+                b.sr_xclose(mir.val(v))
             if call.opinfo.pushes(call.oparg) == 1:
-                lo.emit_leave_after_op(
+                self._frames.emit_leave_after_op(
                     call,
                     state,
                     window,
@@ -535,12 +558,12 @@ class CalleeResumer:
                 )
             else:
                 b.sr_xclose(b.sr_steal(result))
-                lo.emit_leave_after_op(call, state, window, (), taken=False, drops_closed=True)
+                self._frames.emit_leave_after_op(call, state, window, (), taken=False, drops_closed=True)
             b.block(fo_ok, cold=True)
         for form in made:
             b.sr_close(form)  # (the stack's machine numbers stay machine numbers, where the code goes on)
-        b.store(result, check.not_none(lo.resumed_home), ty=Ty.L)
-        b.jmp(lo.label(outermost.resumed))
+        b.store(result, check.not_none(mir.resumed_home), ty=Ty.L)
+        b.jmp(mir.label(outermost.resumed))
 
     def begin_call_out(
             self,
@@ -551,19 +574,22 @@ class CalleeResumer:
             aside: bool = False,
             saved_exc: MirValue | None = None,
     ) -> None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        addr = self._addr
+        mat = self._mat
+        frames = self._frames
+        b = mir.b
         chain = check.not_none(state.callee).chain()
         outermost = chain[0]
         base = len(state.stack) - outermost.window
-        lo.begin_virt_cache()
+        mat.begin_virt_cache()
         try:
-            objects = lo.flush(state)
+            objects = frames.flush(state)
             made: list[MirValue] = []
             for depth, entry in enumerate(state.stack[:base]):
-                if lo.held.get(lo.nlp + depth) != entry:
-                    form = lo.frame_form(entry, objects)
-                    b.store(form, lo.slot(lo.nlp + depth), ty=Ty.L)
+                if frames.held.get(mir.nlp + depth) != entry:
+                    form = mat.frame_form(entry, objects)
+                    b.store(form, addr.slot(mir.nlp + depth), ty=Ty.L)
                     if (
                         entry.dup or
                         (
@@ -577,11 +603,11 @@ class CalleeResumer:
                         made.append(form)
 
             if not aside:
-                lo.forget_from(base)
-            lo.set_sp(base)
-            lo.materialize_viter_slots(state, limit=base, sliced_only=True)
+                frames.forget_from(base)
+            addr.set_sp(base)
+            mat.materialize_viter_slots(state, limit=base, sliced_only=True)
             b.set_instr_ptr(state.instr.offset)
-            prev: MirValue = lo.caller_frame
+            prev: MirValue = mir.caller_frame
             callee_temps: list[MirValue] = []
             virt_ctors: list[MirValue | None] = []
             chain_has_virt = False
@@ -599,7 +625,7 @@ class CalleeResumer:
                 )
                 if frame_has_virt:
                     chain_has_virt = True
-                ok, fail = lo.cont(cold=in_cold), lo.cont(cold=True)
+                ok, fail = mir.cont(cold=in_cold), mir.cont(cold=True)
                 b.jnz_nonnull(pushed, ok, fail)
                 b.block(fail, cold=True)
                 if saved_exc is not None:
@@ -619,16 +645,16 @@ class CalleeResumer:
 
                 b.block(ok, cold=in_cold)
                 if cf.ctor_inst is not None and is_virtual_value(cf.ctor_inst):
-                    virt_ctors.append(lo.materialize_virtual(cf.ctor_inst))
+                    virt_ctors.append(mat.materialize_virtual(cf.ctor_inst))
                 else:
                     virt_ctors.append(None)
                 prev = pushed
         finally:
-            lo.end_virt_cache()
+            mat.end_virt_cache()
 
         ck_lp = b.add(prev, _OBJ.frame_localsplus_offset)
         ck_nlp = code_nlocalsplus(chain[-1].func.__code__)
-        lo.active_callee = ActiveCallee(
+        mir.active_callee = ActiveCallee(
             state=state,
             chain=chain,
             ck_frame=prev,
@@ -641,43 +667,43 @@ class CalleeResumer:
         )
 
     def end_call_out(self, op: Op, out: MirValue | None) -> None:
-        lo = self._ctx
-        ac = check.not_none(lo.active_callee)
-        lo.active_callee = None
-        b = lo.b
+        mir = self._mir
+        ac = check.not_none(mir.active_callee)
+        mir.active_callee = None
+        b = mir.b
         state = ac.state
         chain = ac.chain
         outermost = chain[0]
         check_breaker = 1 if isinstance(op, (Call, CallGetter)) else 0
-        flags = check_breaker | (0 if lo.graph.observed else 2) | (4 if ac.has_virt else 0)
-        cont = lo.cont()
-        cold = lo.cont(cold=True)
-        if lo.sides == lo.force_side:
+        flags = check_breaker | (0 if mir.graph.observed else 2) | (4 if ac.has_virt else 0)
+        cont = mir.cont()
+        cold = mir.cont(cold=True)
+        if mir.sides == mir.force_side:
             b.jmp(cold)
         else:
             left = check.not_none(b.call(
-                lo.helper('hir_leave_callee'),
+                self._assets.helper('hir_leave_callee'),
                 [
-                    (Ty.L, lo.tstate),
-                    (Ty.L, lo.caller_frame),
+                    (Ty.L, mir.tstate),
+                    (Ty.L, mir.caller_frame),
                     (Ty.L, ac.ck_frame),
-                    (Ty.L, lo.entry_breaker),
+                    (Ty.L, mir.entry_breaker),
                     (Ty.W, MirConst(flags)),
                 ],
                 ty=Ty.W,
             ))
             b.jnz(left, cold, cont)
 
-        lo.sides += 1
+        mir.sides += 1
 
-        finished = lo.cont(cold=True)
+        finished = mir.cont(cold=True)
         b.block(cold, cold=True)
         res_arg: MirValue
         if op.rep is None:
             res_arg = MirConst(_NO_RESULT)
 
         elif op.rep is Rep.BOOL:
-            res_arg = b.sr_as_obj_steal(lo.bool_ref(check.not_none(out)))
+            res_arg = b.sr_as_obj_steal(mir.bool_ref(check.not_none(out)))
 
         else:
             res_arg = b.sr_as_obj_steal(check.not_none(out))
@@ -691,17 +717,17 @@ class CalleeResumer:
             flags=check_breaker,
             virt_ctors=ac.virt_ctors,
         )
-        b.store(res_cold, check.not_none(lo.resumed_home), ty=Ty.L)
+        b.store(res_cold, check.not_none(mir.resumed_home), ty=Ty.L)
         b.jmp(finished)
 
         if ac.raised_label is not None:
             b.block(ac.raised_label, cold=True)
             res_exc = self._finish_pushed(state, ac.ck_frame, chain, MirConst(0), virt_ctors=ac.virt_ctors)
-            b.store(res_exc, check.not_none(lo.resumed_home), ty=Ty.L)
+            b.store(res_exc, check.not_none(mir.resumed_home), ty=Ty.L)
             b.jmp(finished)
 
         b.block(finished, cold=True)
-        final_res = b.load(check.not_none(lo.resumed_home), ty=Ty.L)
+        final_res = b.load(check.not_none(mir.resumed_home), ty=Ty.L)
         self._emit_resumed_exit(state, outermost, final_res, ac.made, ac.callee_temps, dropped=True)
 
         b.block(cont)
@@ -714,15 +740,16 @@ class CalleeResumer:
                 b.sr_close(vc)
 
     def emit_pure_callee_raised(self, instr: DecodedInstr, state: FrameState) -> None:
-        lo = self._ctx
-        b = lo.b
-        lo.emit_unlock_all_array_locks()
-        exc = check.not_none(b.call(lo.helper('PyErr_GetRaisedException'), [], ty=Ty.L))
+        mir = self._mir
+        assets = self._assets
+        b = mir.b
+        self._locks.emit_unlock_all_array_locks()
+        exc = check.not_none(b.call(assets.helper('PyErr_GetRaisedException'), [], ty=Ty.L))
         self.begin_call_out(state, aside=True, saved_exc=exc)
-        ac = check.not_none(lo.active_callee)
-        lo.active_callee = None
+        ac = check.not_none(mir.active_callee)
+        mir.active_callee = None
         outermost = ac.chain[0]
-        b.call(lo.helper('PyErr_SetRaisedException'), [(Ty.L, exc)], ty=None)
+        b.call(assets.helper('PyErr_SetRaisedException'), [(Ty.L, exc)], ty=None)
         res_exc = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(0), virt_ctors=ac.virt_ctors)
         self._emit_resumed_exit(state, outermost, res_exc, ac.made, ac.callee_temps, dropped=True)
 
@@ -734,45 +761,46 @@ class CalleeResumer:
             *,
             deopt_on_pending: bool = False,
     ) -> None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        assets = self._assets
+        b = mir.b
         self.begin_call_out(state, aside=True)
-        ac = check.not_none(lo.active_callee)
-        lo.active_callee = None
+        ac = check.not_none(mir.active_callee)
+        mir.active_callee = None
         outermost = ac.chain[0]
         periodic_sym = 'll_check_periodic_no_python' if deopt_on_pending else 'll_check_periodic'
         went = check.not_none(b.call(
-            lo.helper(periodic_sym), [(Ty.L, lo.tstate), (Ty.L, ac.ck_frame)], ty=Ty.L))
+            assets.helper(periodic_sym), [(Ty.L, mir.tstate), (Ty.L, ac.ck_frame)], ty=Ty.L))
         checked, raised_lbl, hand_over, go_on = (
-            lo.cont(cold=True), lo.cont(cold=True), lo.cont(cold=True), lo.cont(cold=True))
+            mir.cont(cold=True), mir.cont(cold=True), mir.cont(cold=True), mir.cont(cold=True))
         b.jnz_nonnull(went, checked, raised_lbl)
         b.block(raised_lbl, cold=True)
-        lo.emit_unlock_all_array_locks()
+        self._locks.emit_unlock_all_array_locks()
         res_exc = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(0), virt_ctors=ac.virt_ctors)
         self._emit_resumed_exit(state, outermost, res_exc, ac.made, ac.callee_temps, dropped=True)
         b.block(checked, cold=True)
         b.jnz(b.cmp('ceql', went, 2, ty=Ty.W), hand_over, go_on)
         b.block(go_on, cold=True)
-        back_lbl = lo.cont(cold=True)
-        if lo.sides == lo.force_side:
+        back_lbl = mir.cont(cold=True)
+        if mir.sides == mir.force_side:
             b.jmp(hand_over)
         else:
             left = check.not_none(b.call(
-                lo.helper('hir_leave_callee'),
+                assets.helper('hir_leave_callee'),
                 [
-                    (Ty.L, lo.tstate),
-                    (Ty.L, lo.caller_frame),
+                    (Ty.L, mir.tstate),
+                    (Ty.L, mir.caller_frame),
                     (Ty.L, ac.ck_frame),
-                    (Ty.L, lo.entry_breaker),
-                    (Ty.W, MirConst((0 if lo.graph.observed else 2) | (4 if ac.has_virt else 0))),
+                    (Ty.L, mir.entry_breaker),
+                    (Ty.W, MirConst((0 if mir.graph.observed else 2) | (4 if ac.has_virt else 0))),
                 ],
                 ty=Ty.W,
             ))
             b.jnz(left, hand_over, back_lbl)
 
-        lo.sides += 1
+        mir.sides += 1
         b.block(back_lbl, cold=True)
-        lo.emit_deps_cold_check(hand_over)
+        self._deps.emit_deps_cold_check(hand_over)
         for form in ac.made:
             b.sr_close(form)
         for tmp in ac.callee_temps:
@@ -782,7 +810,7 @@ class CalleeResumer:
                 b.sr_close(vc)
         b.jmp(cont)
         b.block(hand_over, cold=True)
-        lo.emit_unlock_all_array_locks()
+        self._locks.emit_unlock_all_array_locks()
         res_cold = self._finish_pushed(
             state,
             ac.ck_frame,
@@ -796,18 +824,18 @@ class CalleeResumer:
     def _emit_note_resume(self, callee: CalleeFrame, outermost: CalleeFrame) -> None:
         if outermost.quiet:
             return
-        lo = self._ctx
+        mir = self._mir
         # (counted as a leave of this code is, at the call - until the engine has held the count against
         # the site's executions and kept the splice: docs/81; also credit the spliced callee's own site
         # so cold-branch / guard exits inside spliced bodies propagate despecialization cleanly, except
         # under synthetic `Forcing` test builds so forced leaves do not pollute shared callee states!)
-        callee_sa = 0 if lo.is_forced else _rt.code_state_addr(callee.func.__code__)
-        lo.b.call(
-            lo.helper('hir_note_resume'),
+        callee_sa = 0 if mir.is_forced else _rt.code_state_addr(callee.func.__code__)
+        mir.b.call(
+            self._assets.helper('hir_note_resume'),
             [
-                (Ty.L, lo.tstate),
-                (Ty.L, lo.caller_frame),
-                (Ty.L, lo.b.copy(callee_sa) if callee_sa else MirConst(0)),
+                (Ty.L, mir.tstate),
+                (Ty.L, mir.caller_frame),
+                (Ty.L, mir.b.copy(callee_sa) if callee_sa else MirConst(0)),
                 (Ty.W, MirConst(callee.instr.offset if callee_sa else 0)),
             ],
             ty=None,
@@ -822,12 +850,14 @@ class CalleeResumer:
             base: int,
             window: int,
     ) -> MirValue | None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        assets = self._assets
+        addr = self._addr
+        b = mir.b
         call = state.instr
         check.state(window == 2)
         cmp_res = check.not_none(b.call(
-            lo.helper('PyObject_RichCompare'),
+            assets.helper('PyObject_RichCompare'),
             [
                 (Ty.L, b.sr_as_obj_borrow(made_window[0])),
                 (Ty.L, b.sr_as_obj_borrow(made_window[1])),
@@ -835,24 +865,24 @@ class CalleeResumer:
             ],
             ty=Ty.L,
         ))
-        b.call(lo.helper('ll_close_slots'), [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))], ty=None)
-        lo.set_sp(base)
+        b.call(assets.helper('ll_close_slots'), [(Ty.L, addr.slot(mir.nlp + base)), (Ty.L, MirConst(window))], ty=None)
+        addr.set_sp(base)
         if not (call.oparg & 16):
             return cmp_res
 
-        ok_cmp, bad_cmp = lo.cont(cold=True), lo.cont(cold=True)
+        ok_cmp, bad_cmp = mir.cont(cold=True), mir.cont(cold=True)
         b.jnz_nonnull(cmp_res, ok_cmp, bad_cmp)
         b.block(bad_cmp, cold=True)
         self._emit_resumed_exit(state, outermost, MirConst(0), made)
         b.block(ok_cmp, cold=True)
-        truth = check.not_none(b.call(lo.helper('PyObject_IsTrue'), [(Ty.L, cmp_res)], ty=Ty.W))
-        b.call(lo.helper('Py_DecRef'), [(Ty.L, cmp_res)], ty=None)
-        good_t, err_t = lo.cont(cold=True), lo.cont(cold=True)
+        truth = check.not_none(b.call(assets.helper('PyObject_IsTrue'), [(Ty.L, cmp_res)], ty=Ty.W))
+        b.call(assets.helper('Py_DecRef'), [(Ty.L, cmp_res)], ty=None)
+        good_t, err_t = mir.cont(cold=True), mir.cont(cold=True)
         b.jnz(b.cmp('csltw', truth, 0, ty=Ty.W), err_t, good_t)
         b.block(err_t, cold=True)
         self._emit_resumed_exit(state, outermost, MirConst(0), made)
         b.block(good_t, cold=True)
-        true_lbl, false_lbl = lo.cont(cold=True), lo.cont(cold=True)
+        true_lbl, false_lbl = mir.cont(cold=True), mir.cont(cold=True)
         b.jnz(truth, true_lbl, false_lbl)
         b.block(true_lbl, cold=True)
         self._emit_resumed_exit(state, outermost, b.copy(id(True)), made)
@@ -869,21 +899,23 @@ class CalleeResumer:
             base: int,
             window: int,
     ) -> None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        assets = self._assets
+        addr = self._addr
+        b = mir.b
         call = state.instr
         check.state(window == 2)
         present = check.not_none(b.call(
-            lo.helper('PySequence_Contains'),
+            assets.helper('PySequence_Contains'),
             [
                 (Ty.L, b.sr_as_obj_borrow(made_window[1])),
                 (Ty.L, b.sr_as_obj_borrow(made_window[0])),
             ],
             ty=Ty.W,
         ))
-        b.call(lo.helper('ll_close_slots'), [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))], ty=None)
-        lo.set_sp(base)
-        good_c, err_c = lo.cont(cold=True), lo.cont(cold=True)
+        b.call(assets.helper('ll_close_slots'), [(Ty.L, addr.slot(mir.nlp + base)), (Ty.L, MirConst(window))], ty=None)
+        addr.set_sp(base)
+        good_c, err_c = mir.cont(cold=True), mir.cont(cold=True)
         b.jnz(b.cmp('csltw', present, 0, ty=Ty.W), err_c, good_c)
         b.block(err_c, cold=True)
         self._emit_resumed_exit(state, outermost, MirConst(0), made)
@@ -891,7 +923,7 @@ class CalleeResumer:
         flag = b.cmp('cnew', present, 0, ty=Ty.W)
         if call.oparg & 1:
             flag = b.cmp('ceqw', flag, 0, ty=Ty.W)
-        true_lbl, false_lbl = lo.cont(cold=True), lo.cont(cold=True)
+        true_lbl, false_lbl = mir.cont(cold=True), mir.cont(cold=True)
         b.jnz(flag, true_lbl, false_lbl)
         b.block(true_lbl, cold=True)
         self._emit_resumed_exit(state, outermost, b.copy(id(True)), made)
@@ -906,14 +938,11 @@ class CalleeResumer:
             base: int,
             window: int,
     ) -> MirValue:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        assets = self._assets
+        addr = self._addr
+        b = mir.b
         call = state.instr
-        # ... or, the body being a property's getter, the getter called after all: its frame pushed with
-        # the owner moved in, through its code's runtime state (CPython's LOAD_ATTR_PROPERTY, as the
-        # built-in tier calls a getter it does not splice: docs/55) - the guards this code has made are
-        # the read's. Where that code has no state to be entered through, the interpreter's own attribute
-        # read of the owner, lent to it: the reference made for it given up after, its slot emptied first.
         check.state(
             (call.opinfo.name == 'LOAD_ATTR' and window == 1) or
             (call.opinfo.name == 'LOAD_SUPER_ATTR' and window == 3),
@@ -921,18 +950,18 @@ class CalleeResumer:
         entered_through = _rt.code_state_addr(outermost.func.__code__)
         if call.opinfo.name == 'LOAD_SUPER_ATTR':
             check.state(bool(entered_through))
-            b.call(lo.helper('ll_close_slots'), [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(2))], ty=None)
-            me_sr = b.load(lo.slot(lo.nlp + base + 2), ty=Ty.L)
-            b.store(b.sr_null(), lo.slot(lo.nlp + base + 2), ty=Ty.L)
-            b.store(me_sr, lo.slot(lo.nlp + base), ty=Ty.L)
+            b.call(assets.helper('ll_close_slots'), [(Ty.L, addr.slot(mir.nlp + base)), (Ty.L, MirConst(2))], ty=None)
+            me_sr = b.load(addr.slot(mir.nlp + base + 2), ty=Ty.L)
+            b.store(b.sr_null(), addr.slot(mir.nlp + base + 2), ty=Ty.L)
+            b.store(me_sr, addr.slot(mir.nlp + base), ty=Ty.L)
 
         if entered_through:
             return check.not_none(b.call(
-                lo.helper('ll_call_getter'),
+                assets.helper('ll_call_getter'),
                 [
-                    (Ty.L, lo.tstate),
-                    (Ty.L, lo.caller_frame),
-                    (Ty.L, lo.slot(lo.nlp + base)),
+                    (Ty.L, mir.tstate),
+                    (Ty.L, mir.caller_frame),
+                    (Ty.L, addr.slot(mir.nlp + base)),
                     (Ty.L, b.copy(id(outermost.func))),
                     (Ty.L, b.copy(entered_through)),
                 ],
@@ -940,17 +969,17 @@ class CalleeResumer:
             ))
 
         result = check.not_none(b.call(
-            lo.helper('ll_getattr'),
+            assets.helper('ll_getattr'),
             [
-                (Ty.L, lo.tstate),
-                (Ty.L, lo.caller_frame),
-                (Ty.L, lo.obj(state.stack[base].value)),
+                (Ty.L, mir.tstate),
+                (Ty.L, mir.caller_frame),
+                (Ty.L, mir.obj(state.stack[base].value)),
                 (Ty.W, MirConst(call.oparg)),
             ],
             ty=Ty.L,
         ))
-        b.store(b.sr_null(), lo.slot(lo.nlp + base), ty=Ty.L)
-        lo.set_sp(base)
+        b.store(b.sr_null(), addr.slot(mir.nlp + base), ty=Ty.L)
+        addr.set_sp(base)
         b.sr_close(made_window[0])
         return result
 
@@ -962,27 +991,33 @@ class CalleeResumer:
             base: int,
             window: int,
     ) -> MirValue | None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        assets = self._assets
+        addr = self._addr
+        b = mir.b
         if opname == 'STORE_ATTR':
             check.state(window == 2)
             rc = check.not_none(b.call(
-                lo.helper('PyObject_SetAttr'),
+                assets.helper('PyObject_SetAttr'),
                 [
                     (Ty.L, b.sr_as_obj_borrow(made_window[1])),
-                    (Ty.L, b.copy(id(lo.names[oparg]))),
+                    (Ty.L, b.copy(id(mir.names[oparg]))),
                     (Ty.L, b.sr_as_obj_borrow(made_window[0])),
                 ],
                 ty=Ty.W,
             ))
-            b.call(lo.helper('ll_close_slots'), [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))], ty=None)
-            lo.set_sp(base)
+            b.call(
+                assets.helper('ll_close_slots'),
+                [(Ty.L, addr.slot(mir.nlp + base)), (Ty.L, MirConst(window))],
+                ty=None,
+            )
+            addr.set_sp(base)
             return b.mul(b.cmp('ceqw', rc, 0, ty=Ty.L), b.copy(id(None)))
 
         if opname == 'STORE_SUBSCR':
             check.state(window == 3)
             rc = check.not_none(b.call(
-                lo.helper('PyObject_SetItem'),
+                assets.helper('PyObject_SetItem'),
                 [
                     (Ty.L, b.sr_as_obj_borrow(made_window[1])),
                     (Ty.L, b.sr_as_obj_borrow(made_window[2])),
@@ -990,22 +1025,30 @@ class CalleeResumer:
                 ],
                 ty=Ty.W,
             ))
-            b.call(lo.helper('ll_close_slots'), [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))], ty=None)
-            lo.set_sp(base)
+            b.call(
+                assets.helper('ll_close_slots'),
+                [(Ty.L, addr.slot(mir.nlp + base)), (Ty.L, MirConst(window))],
+                ty=None,
+            )
+            addr.set_sp(base)
             return b.mul(b.cmp('ceqw', rc, 0, ty=Ty.L), b.copy(id(None)))
 
         if opname == 'BINARY_OP' and (binop_sym := _RESUMING_BINOPS.get(oparg)) is not None:
             check.state(window == 2)
             result = check.not_none(b.call(
-                lo.helper(binop_sym),
+                assets.helper(binop_sym),
                 [
                     (Ty.L, b.sr_as_obj_borrow(made_window[0])),
                     (Ty.L, b.sr_as_obj_borrow(made_window[1])),
                 ],
                 ty=Ty.L,
             ))
-            b.call(lo.helper('ll_close_slots'), [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))], ty=None)
-            lo.set_sp(base)
+            b.call(
+                assets.helper('ll_close_slots'),
+                [(Ty.L, addr.slot(mir.nlp + base)), (Ty.L, MirConst(window))],
+                ty=None,
+            )
+            addr.set_sp(base)
             return result
 
         return None
@@ -1019,43 +1062,46 @@ class CalleeResumer:
             base: int,
             window: int,
     ) -> None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        assets = self._assets
+        addr = self._addr
+        b = mir.b
         call = state.instr
-        tstate, frame = lo.tstate, lo.caller_frame
-        # Nothing the body did can be seen: the call is made after all, by the runtime's own call - the callee's
-        # code runs it from its start. The window it takes is one made for it (the caller's own references to
-        # the callable and the arguments are given up where every way out of the body gives them up).
+        tstate, frame = mir.tstate, mir.caller_frame
         made_window = [self._own(entry.value) for entry in state.stack[base:]]
         for at, ref in enumerate(made_window):
-            b.store(ref, lo.slot(lo.nlp + base + at), ty=Ty.L)
-        lo.set_sp(len(state.stack))
+            b.store(ref, addr.slot(mir.nlp + base + at), ty=Ty.L)
+        addr.set_sp(len(state.stack))
         self._emit_note_resume(callee, outermost)
 
         opname = call.opinfo.name
         result: MirValue
         if opname == 'CALL':
             result = check.not_none(b.call(
-                lo.helper('rt_call_py'),
-                [(Ty.L, tstate), (Ty.L, frame), (Ty.L, lo.slot(lo.nlp + base)), (Ty.W, MirConst(call.oparg))],
+                assets.helper('rt_call_py'),
+                [(Ty.L, tstate), (Ty.L, frame), (Ty.L, addr.slot(mir.nlp + base)), (Ty.W, MirConst(call.oparg))],
                 ty=Ty.L,
             ))
 
         elif opname == 'CALL_KW':
             result = check.not_none(b.call(
-                lo.helper('rt_call_kw_py'),
-                [(Ty.L, tstate), (Ty.L, frame), (Ty.L, lo.slot(lo.nlp + base)), (Ty.W, MirConst(call.oparg))],
+                assets.helper('rt_call_kw_py'),
+                [(Ty.L, tstate), (Ty.L, frame), (Ty.L, addr.slot(mir.nlp + base)), (Ty.W, MirConst(call.oparg))],
                 ty=Ty.L,
             ))
 
         elif opname == 'CALL_FUNCTION_EX':
             result = check.not_none(b.call(
-                lo.helper('rt_call_function_ex'),
-                [(Ty.L, tstate), (Ty.L, frame), (Ty.L, lo.slot(lo.nlp + base))],
+                assets.helper('rt_call_function_ex'),
+                [(Ty.L, tstate), (Ty.L, frame), (Ty.L, addr.slot(mir.nlp + base))],
                 ty=Ty.L,
             ))
-            b.call(lo.helper('ll_close_slots'), [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))], ty=None)
-            lo.set_sp(base)
+            b.call(
+                assets.helper('ll_close_slots'),
+                [(Ty.L, addr.slot(mir.nlp + base)), (Ty.L, MirConst(window))],
+                ty=None,
+            )
+            addr.set_sp(base)
 
         elif (sb_res := self._emit_replay_store_or_binop(opname, call.oparg, made_window, base, window)) is not None:
             result = sb_res
@@ -1084,16 +1130,16 @@ class CalleeResumer:
             base: int,
             made: list[MirValue],
     ) -> None:
-        lo = self._ctx
-        b = lo.b
-        lo.set_sp(base)
+        mir = self._mir
+        b = mir.b
+        self._addr.set_sp(base)
         self._emit_note_resume(callee, outermost)
-        prev: MirValue = lo.caller_frame
+        prev: MirValue = mir.caller_frame
         callee_temps: list[MirValue] = []
         for idx, cf in enumerate(chain):
             off = cf.instr.resume_offset if idx == len(chain) - 1 else cf.instr.offset
             pushed, _ = self._push_callee_frame(prev, cf, off, temps_out=callee_temps)
-            ok, fail = lo.cont(cold=True), lo.cont(cold=True)
+            ok, fail = mir.cont(cold=True), mir.cont(cold=True)
             b.jnz_nonnull(pushed, ok, fail)
             b.block(fail, cold=True)
             if idx == 0:
@@ -1115,18 +1161,10 @@ class CalleeResumer:
             held: ta.Mapping[int, StackEntry],
             refill: tuple[int, int, int, int] | None,
     ) -> None:
-        """
-        A way out of the body of a call spliced in, which says where the body has got to (states.CalleeFrame, docs/79).
-        This frame is put in order as it stands while the call is being made - its stack below the call's window, the
-        call the instruction being run. Then the call's result is had another way: the call made after all, where
-        nothing the body did can be seen; otherwise the callee's frame described - its locals and its stack, each a
-        reference made for it - and made by the runtime, the interpreter finishing the callee from it. Then the body's
-        own references are given up, and this code goes on where the graph says, with the result; or, the callee having
-        raised, where the call's errors go - the window, which a call would have taken, given up first.
-        """
-
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        addr = self._addr
+        mat = self._mat
+        b = mir.b
         callee = check.not_none(state.callee)
         chain = callee.chain()
         outermost = chain[0]
@@ -1136,15 +1174,15 @@ class CalleeResumer:
 
         b.heading('hir (way out)', here=False)
         b.block(label, cold=True)
-        lo.emit_unlock_all_array_locks()
-        lo.begin_virt_cache()
+        self._locks.emit_unlock_all_array_locks()
+        mat.begin_virt_cache()
         try:
-            objects = lo.flush(state)
+            objects = self._frames.flush(state)
             made: list[MirValue] = []  # the objects made of the stack's machine numbers, for as long as the callee runs
             for depth, entry in enumerate(state.stack[:base]):
-                if held.get(lo.nlp + depth) != entry:
-                    form = lo.frame_form(entry, objects)
-                    b.store(form, lo.slot(lo.nlp + depth), ty=Ty.L)
+                if held.get(mir.nlp + depth) != entry:
+                    form = mat.frame_form(entry, objects)
+                    b.store(form, addr.slot(mir.nlp + depth), ty=Ty.L)
                     if (
                         entry.dup or
                         (
@@ -1158,12 +1196,12 @@ class CalleeResumer:
                         made.append(form)
 
             b.set_instr_ptr(call.offset)
-            lo.materialize_viter_slots(state, limit=base, sliced_only=True)
+            mat.materialize_viter_slots(state, limit=base, sliced_only=True)
             if refill is not None:
                 globals_addr, builtins_addr, name_addr, cell = refill
-                lo.set_sp(base)
+                addr.set_sp(base)
                 b.call(
-                    lo.helper('rt_global_watch_refill_in'),
+                    self._assets.helper('rt_global_watch_refill_in'),
                     [
                         (Ty.L, b.copy(globals_addr)),
                         (Ty.L, b.copy(builtins_addr)),
@@ -1179,31 +1217,32 @@ class CalleeResumer:
 
             self._emit_push_done_chain(state, callee, chain, outermost, base, made)
         finally:
-            lo.end_virt_cache()
+            mat.end_virt_cache()
 
     def release_in_body(self, op: Release, *, leave: bool) -> None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        assets = self._assets
+        b = mir.b
         state = check.not_none(op.state)
-        ref = lo.val(op.args[0])
-        slow = lo.cont(cold=True)
-        cont = lo.cont()
-        if leave or lo.sides == lo.force_side:
+        ref = mir.val(op.args[0])
+        slow = mir.cont(cold=True)
+        cont = mir.cont()
+        if leave or mir.sides == mir.force_side:
             b.jmp(slow)
         else:
-            lo.emit_close_if_nofin(ref, slow, cont, val_type=release_val_type(op.args[0]))
+            emit_close_if_nofin(mir, assets, ref, slow, cont, val_type=release_val_type(op.args[0]))
 
-        lo.sides += 1
+        mir.sides += 1
 
         b.block(slow, cold=True)
         self.begin_call_out(state, aside=True)
-        ac = check.not_none(lo.active_callee)
-        lo.active_callee = None
+        ac = check.not_none(mir.active_callee)
+        mir.active_callee = None
         outermost = ac.chain[0]
         b.sr_xclose(ref)
         if leave or op.quiet:
             for other in op.args[1:]:
-                b.sr_xclose(lo.val(other))
+                b.sr_xclose(mir.val(other))
             res_cold = self._finish_pushed(
                 state,
                 ac.ck_frame,
@@ -1215,15 +1254,15 @@ class CalleeResumer:
             b.block(cont)
             return
 
-        left_lbl, back_lbl = lo.cont(cold=True), lo.cont(cold=True)
+        left_lbl, back_lbl = mir.cont(cold=True), mir.cont(cold=True)
         went = check.not_none(b.call(
-            lo.helper('hir_leave_callee'),
+            assets.helper('hir_leave_callee'),
             [
-                (Ty.L, lo.tstate),
-                (Ty.L, lo.caller_frame),
+                (Ty.L, mir.tstate),
+                (Ty.L, mir.caller_frame),
                 (Ty.L, ac.ck_frame),
-                (Ty.L, lo.entry_breaker),
-                (Ty.W, MirConst((0 if lo.graph.observed else 2) | (4 if ac.has_virt else 0))),
+                (Ty.L, mir.entry_breaker),
+                (Ty.W, MirConst((0 if mir.graph.observed else 2) | (4 if ac.has_virt else 0))),
             ],
             ty=Ty.W,
         ))
@@ -1231,7 +1270,7 @@ class CalleeResumer:
 
         b.block(left_lbl, cold=True)
         for other in op.args[1:]:
-            b.sr_xclose(lo.val(other))
+            b.sr_xclose(mir.val(other))
         res_cold = self._finish_pushed(
             state,
             ac.ck_frame,
@@ -1241,7 +1280,7 @@ class CalleeResumer:
         )
         self._emit_resumed_exit(state, outermost, res_cold, ac.made, ac.callee_temps, dropped=True)
         b.block(back_lbl, cold=True)
-        lo.emit_deps_cold_check(left_lbl)
+        self._deps.emit_deps_cold_check(left_lbl)
         for form in ac.made:
             b.sr_close(form)
         for tmp in ac.callee_temps:
@@ -1261,28 +1300,28 @@ class CalleeResumer:
             leaf_offset: int,
             target_lbl: str,
     ) -> None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        b = mir.b
         outermost = ac.chain[0]
-        cold_lbl, back_lbl = lo.cont(cold=True), lo.cont()
+        cold_lbl, back_lbl = mir.cont(cold=True), mir.cont()
 
-        if lo.sides == lo.force_side:
+        if mir.sides == mir.force_side:
             b.jmp(cold_lbl)
         else:
             went = check.not_none(b.call(
-                lo.helper('hir_leave_callee'),
+                self._assets.helper('hir_leave_callee'),
                 [
-                    (Ty.L, lo.tstate),
-                    (Ty.L, lo.caller_frame),
+                    (Ty.L, mir.tstate),
+                    (Ty.L, mir.caller_frame),
                     (Ty.L, ac.ck_frame),
-                    (Ty.L, lo.entry_breaker),
-                    (Ty.W, MirConst((0 if lo.graph.observed else 2) | (4 if ac.has_virt else 0))),
+                    (Ty.L, mir.entry_breaker),
+                    (Ty.W, MirConst((0 if mir.graph.observed else 2) | (4 if ac.has_virt else 0))),
                 ],
                 ty=Ty.W,
             ))
             b.jnz(went, cold_lbl, back_lbl)
 
-        lo.sides += 1
+        mir.sides += 1
         b.block(cold_lbl, cold=True)
         res = self._finish_pushed(
             state,
@@ -1295,7 +1334,7 @@ class CalleeResumer:
         self._emit_resumed_exit(state, outermost, res, ac.made, ac.callee_temps, dropped=True)
 
         b.block(back_lbl)
-        lo.emit_deps_cold_check(cold_lbl)
+        self._deps.emit_deps_cold_check(cold_lbl)
         for form in ac.made:
             b.sr_close(form)
         for tmp in ac.callee_temps:
@@ -1305,29 +1344,30 @@ class CalleeResumer:
                 b.sr_close(vc)
         b.jmp(target_lbl)
 
-    def for_iter_callee(self, term: ForIter, emitter: Emitter) -> None:
-        lo = self._ctx
-        b = lo.b
+    def for_iter_callee(self, term: ForIter) -> None:
+        mir = self._mir
+        assets = self._assets
+        b = mir.b
         state = term.state
         callee = check.not_none(state.callee)
-        iter_val = lo.val(callee.stack[-2].value)
-        iter_home = check.not_none(lo.iter_home)
-        iter_idx_home = check.not_none(lo.iter_idx_home)
-        exhausted, body = lo.label(term.exhausted), lo.label(term.body)
+        iter_val = mir.val(callee.stack[-2].value)
+        iter_home = check.not_none(mir.iter_home)
+        iter_idx_home = check.not_none(mir.iter_idx_home)
+        exhausted, body = mir.label(term.exhausted), mir.label(term.body)
 
         def callee_generic(iter_ref: MirValue) -> None:
             self.begin_call_out(state, aside=True)
-            ac = check.not_none(lo.active_callee)
-            lo.active_callee = None
+            ac = check.not_none(mir.active_callee)
+            mir.active_callee = None
             outermost = ac.chain[0]
             b.store(b.sr_null(), iter_idx_home, ty=Ty.L)
-            helper = FOR_ITER_STUB if term.kind == 'generator' and lo.has_helper(FOR_ITER_STUB) else 'll_for_iter'
+            helper = FOR_ITER_STUB if term.kind == 'generator' and assets.has_helper(FOR_ITER_STUB) else 'll_for_iter'
             next_o = check.not_none(b.call(
-                lo.helper(helper),
-                [(Ty.L, lo.tstate), (Ty.L, ac.ck_frame), (Ty.L, iter_ref), (Ty.L, iter_idx_home)],
+                assets.helper(helper),
+                [(Ty.L, mir.tstate), (Ty.L, ac.ck_frame), (Ty.L, iter_ref), (Ty.L, iter_idx_home)],
                 ty=Ty.L,
             ))
-            got, no_next = lo.cont(), lo.cont()
+            got, no_next = mir.cont(), mir.cont()
             b.jnz_nonnull(next_o, got, no_next)
 
             b.block(got)
@@ -1341,8 +1381,8 @@ class CalleeResumer:
             )
 
             b.block(no_next)
-            err = check.not_none(b.call(lo.helper('ll_err_occurred'), [(Ty.L, lo.tstate)], ty=Ty.L))
-            raised_lbl, gone = lo.cont(cold=True), lo.cont()
+            err = check.not_none(b.call(assets.helper('ll_err_occurred'), [(Ty.L, mir.tstate)], ty=Ty.L))
+            raised_lbl, gone = mir.cont(cold=True), mir.cont()
             b.jnz_nonnull(err, raised_lbl, gone)
             b.block(raised_lbl, cold=True)
             res_exc = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(0), virt_ctors=ac.virt_ctors)
@@ -1357,18 +1397,26 @@ class CalleeResumer:
                 target_lbl=exhausted,
             )
 
-        for_iter(emitter, Step(
-            instr=term.instr,
-            depth=term.instr.stack_depth,
-            exhausted=exhausted,
-            body=body,
-            exhausted_at=term.exhausted_at,
-            body_at=term.body_at,
-            kind=term.kind,
-            raised=lo.oom(),
-            flush=None,
-            iter_ref=iter_val,
-            idx_slot=iter_idx_home,
-            next_slot=iter_home,
-            callee_generic=callee_generic,
-        ))
+        for_iter(
+            mir,
+            assets,
+            self._addr,
+            self._deps,
+            self._locks,
+            self._mat,
+            Step(
+                instr=term.instr,
+                depth=term.instr.stack_depth,
+                exhausted=exhausted,
+                body=body,
+                exhausted_at=term.exhausted_at,
+                body_at=term.body_at,
+                kind=term.kind,
+                raised=mir.oom(),
+                flush=None,
+                iter_ref=iter_val,
+                idx_slot=iter_idx_home,
+                next_slot=iter_home,
+                callee_generic=callee_generic,
+            ),
+        )

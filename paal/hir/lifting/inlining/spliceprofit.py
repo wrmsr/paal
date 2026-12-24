@@ -29,6 +29,9 @@ from ...ir.ops import UnboxInt
 from ...ir.reps import Rep
 from ...ir.states import FrameState
 from ...ir.values import Value
+from ..capabilities.graphemit import GraphEmitter
+from ..capabilities.inliningstate import SpliceBudget
+from ..capabilities.policy import CompilePolicy
 from ..tracking import Entry
 from ..tracking import Inline
 from ..tracking import NotInlinedError
@@ -39,11 +42,6 @@ from .common import PURE_LEAF_ABORT_OPS
 from .common import PURE_LOCAL_CONTAINER_OPS
 from .common import SPECULATED
 from .common import Exit
-from .common import SpliceBudget
-
-
-if ta.TYPE_CHECKING:
-    from ..lifter.context import LiftContext
 
 
 ##
@@ -158,7 +156,7 @@ def _has_post_mutation_exit(blocks: list[Block], ext_mut_ops: set[_ops.Op]) -> b
 
 
 def try_drop_pure_leaf_resumed(
-        lf: LiftContext,
+        graph: GraphEmitter,
         resumed_at: Block,
         live_instrs: int,
         eff_ops: int,
@@ -196,7 +194,7 @@ def try_drop_pure_leaf_resumed(
     ext_mut_ops: set[_ops.Op] = set()
     to_strip_ops: list[_ops.Op] = []
     to_strip_leaves: list[Leave] = []
-    blocks = lf.graph.blocks[resumed_at.number:]
+    blocks = graph.graph.blocks[resumed_at.number:]
 
     for b in blocks:
         for op in b.ops:
@@ -255,7 +253,7 @@ def try_drop_pure_leaf_resumed(
 
 
 def check_forbid_not_implemented(
-        lf: LiftContext,
+        graph: GraphEmitter,
         instr: DecodedInstr,
         exits: list[Exit],
         blocks_mark: int,
@@ -270,7 +268,7 @@ def check_forbid_not_implemented(
             op.state is not None and op.state.callee is not None and op.state.callee.done
             for op in b.ops
         )
-        for b in lf.graph.blocks[blocks_mark:]
+        for b in graph.graph.blocks[blocks_mark:]
     ):
         raise NotInlinedError('dunder binop ran python / done leave')
 
@@ -310,7 +308,7 @@ def check_forbid_not_implemented(
 
 
 def enforce_nonneg_int_exits(
-        lf: LiftContext,
+        graph: GraphEmitter,
         exits: list[Exit],
         blocks_mark: int,
         call_state: FrameState,
@@ -322,10 +320,10 @@ def enforce_nonneg_int_exits(
             b.term.state is not None and
             b.term.state.callee is not None and
             b.term.state.callee.done
-            for b in lf.graph.blocks[blocks_mark:]
+            for b in graph.graph.blocks[blocks_mark:]
         )
     )
-    saved_cur = lf.cur
+    saved_cur = graph.cur
     try:
         for wi, way in enumerate(exits):
             val = way.result.value
@@ -339,8 +337,8 @@ def enforce_nonneg_int_exits(
 
             if isinstance(val, Const):
                 if type(val.obj) is int and 0 <= val.obj < (1 << 59) and not way.result.owned:
-                    lf.cur = way.block
-                    ci = lf.emit_at(ConstInt(value=val.obj))
+                    graph.cur = way.block
+                    ci = graph.emit_at(ConstInt(value=val.obj))
                     exits[wi] = Exit(way.block, way.state, way.held, Entry(ci))
                     continue
                 raise NotInlinedError('dunder __len__ returns invalid const')
@@ -356,29 +354,29 @@ def enforce_nonneg_int_exits(
                 )
                 if isinstance(v, Value) and v.rep is Rep.REF
             )
-            lf.cur = way.block
+            graph.cur = way.block
             if val.rep is Rep.REF:
                 pre_drops = (
                     *call_state.drops,
                     *way_leftovers,
                     *((val,) if way.result.owned else ()),
                 )
-                unboxed = lf.emit_at(UnboxInt(
+                unboxed = graph.emit_at(UnboxInt(
                     args=[val],
                     state=dc.replace(call_state, drops=pre_drops),
                 ))
                 if way.result.owned:
-                    lf.emit_at(Close(args=[val]))
+                    graph.emit_at(Close(args=[val]))
                 int_val: Value = unboxed
             elif val.rep is Rep.INT:
                 int_val = val
             else:
                 raise NotInlinedError('dunder __len__ returns non-int')
 
-            zero = lf.emit_at(ConstInt(value=0))
-            is_neg = lf.emit_at(IntCompare(cond='lt', args=[int_val, zero]))
-            bail_blk = lf.graph.new_block('len_neg')
-            ok_blk = lf.graph.new_block('len_ok')
+            zero = graph.emit_at(ConstInt(value=0))
+            is_neg = graph.emit_at(IntCompare(cond='lt', args=[int_val, zero]))
+            bail_blk = graph.graph.new_block('len_neg')
+            ok_blk = graph.graph.new_block('len_ok')
             bail_blk.preds = [way.block]
             ok_blk.preds = [way.block]
             bail_blk.loop = ok_blk.loop = way.block.loop
@@ -388,11 +386,11 @@ def enforce_nonneg_int_exits(
             way.block.term = Branch(cond=is_neg, then=bail_blk, orelse=ok_blk)
             exits[wi] = Exit(ok_blk, way.state, way.held, Entry(int_val))
     finally:
-        lf.cur = saved_cur
+        graph.cur = saved_cur
 
 
 def check_unprofiled_callee(
-        lf: LiftContext,
+        graph: GraphEmitter,
         body_cur: Block,
         body_ops_mark: int,
         body_blocks_mark: int,
@@ -403,7 +401,7 @@ def check_unprofiled_callee(
     profile and optimize the callee (which then wakes this caller).
     """
 
-    spliced_blocks = lf.graph.blocks[body_blocks_mark:]
+    spliced_blocks = graph.graph.blocks[body_blocks_mark:]
     if any(
         (
             isinstance(term, Leave) and
@@ -426,7 +424,8 @@ def check_unprofiled_callee(
 
 
 def check_splice_budget(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        policy: CompilePolicy,
         budget: SpliceBudget,
         outer_inline: Inline | None,
         exits: list[Exit],
@@ -440,7 +439,7 @@ def check_splice_budget(
         cfg_loop_callouts: int,
         cfg_mono: bool,
 ) -> tuple[int, int]:
-    spliced_all_ops = [op for b in lf.graph.blocks[blocks_mark:] for op in b.ops]
+    spliced_all_ops = [op for b in graph.graph.blocks[blocks_mark:] for op in b.ops]
     lifted_ops = len(spliced_all_ops)
     eff_ops = sum(1 for op in spliced_all_ops if not isinstance(op, BOOKKEEPING_INLINE_OPS))
     has_virtual_arg = bool(virtual_arg_roots)
@@ -468,7 +467,7 @@ def check_splice_budget(
             )
         )
 
-    cfg = lf.inlining
+    cfg = policy.inlining
     soft_lifted_cap = cfg.max_inline_lifted_ops_virtual if has_virtual_arg else cfg.max_inline_lifted_ops
     soft_ops_val = pea_eff_ops if has_virtual_arg else lifted_ops
     if live_instrs > cfg.max_inline_soft_instrs and soft_ops_val > soft_lifted_cap:
@@ -481,11 +480,11 @@ def check_splice_budget(
             raise NotInlinedError('nested too many call-outs')
         return lifted_ops, eff_ops
 
-    op_budget = cfg.max_total_spliced_ops_loop if lf.cur.loop else cfg.max_total_spliced_ops_straight
+    op_budget = cfg.max_total_spliced_ops_loop if graph.cur.loop else cfg.max_total_spliced_ops_straight
     if has_virtual_arg and pea_eff_ops <= cfg.virtual_arg_budget_max_eff_ops:
         op_budget += (
             cfg.virtual_arg_budget_bonus_loop
-            if lf.cur.loop else
+            if graph.cur.loop else
             cfg.virtual_arg_budget_bonus_straight
         )
 
@@ -497,16 +496,16 @@ def check_splice_budget(
     ):
         raise NotInlinedError('caller splice budget exceeded')
 
-    max_uncond, max_mono, max_cond, max_loop, max_varargs = lf.inlining_limits()
+    max_uncond, max_mono, max_cond, max_loop, max_varargs = policy.inlining_limits()
     if is_await_coro and any(w.held.ran_python or w.held.done or w.held.callouts > 0 for w in exits):
         raise NotInlinedError('await coro not pure')
-    if lf.observed and any(w.held.ran_python for w in exits):
+    if policy.observed and any(w.held.ran_python for w in exits):
         raise NotInlinedError('observed')
     if cfg_loop_callouts > max_loop:
         raise NotInlinedError('loop call-outs')
     if cfg_loop_callouts > 0 and any(
         type(op) is Call and not op.vectorcall
-        for b in lf.graph.blocks[blocks_mark:]
+        for b in graph.graph.blocks[blocks_mark:]
         if b.loop
         for op in b.ops
     ):
@@ -525,7 +524,7 @@ def check_splice_budget(
                 lifted_ops <= 20 and
                 not has_unspec_call and
                 bool(fl_calls) and
-                all(lf.is_state_frameless(op.state_addr) for op in fl_calls)
+                all(policy.is_state_frameless(op.state_addr) for op in fl_calls)
             )
             callee_has_loop = any(isinstance(op, BackEdge) for op in spliced_all_ops)
             pea_non_escaping_wrapper = (

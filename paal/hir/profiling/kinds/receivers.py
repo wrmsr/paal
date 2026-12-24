@@ -13,7 +13,8 @@ from ....bytecode.decoding import DecodedInstr
 from ....mir.nodes import Ty
 from ....utils import dataclasses as dc
 from ...ir.values import Value
-from ...lowering.rules import Emitter
+from ...lowering.assets import RuntimeAssets
+from ...lowering.mirstate import MirEmitter
 from ..emitting import SEVERAL
 from ..emitting import known_type
 from ..emitting import type_of
@@ -64,15 +65,21 @@ class Receivers(Probe[Receiver]):
     def words(self, instr: DecodedInstr) -> int:
         return MAX_RECEIVERS
 
-    def record(self, e: Emitter, seen: ta.Sequence[Value], words: int) -> None:
+    def record(
+            self,
+            mir: MirEmitter,
+            assets: RuntimeAssets,
+            seen: ta.Sequence[Value],
+            words: int,
+    ) -> None:
         # Delegate directly to `ll_profile_owner` / `ll_profile_seen_six` (0 extra CFG blocks in `hir_first`).
-        b = e.b
+        b = mir.b
         owner = seen[0]
         w = b.copy(words)
         if known_type(owner) is None:
-            b.call(e.helper('ll_profile_owner'), [(Ty.L, w), (Ty.L, e.obj(owner))], ty=None)
+            b.call(assets.helper('ll_profile_owner'), [(Ty.L, w), (Ty.L, mir.obj(owner))], ty=None)
         else:
-            b.call(e.helper('ll_profile_seen_six'), [(Ty.L, w), (Ty.L, type_of(e, owner))], ty=None)
+            b.call(assets.helper('ll_profile_seen_six'), [(Ty.L, w), (Ty.L, type_of(mir, owner))], ty=None)
 
     def read(self, words: ta.Sequence[int], look: Lookup) -> Receiver:
         raw: list[int] = []

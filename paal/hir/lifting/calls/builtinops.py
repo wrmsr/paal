@@ -66,7 +66,12 @@ from ...profiling.kinds.callees import Callee
 from ...profiling.kinds.callees import Callees
 from ...profiling.kinds.operand_types import Seen
 from ..builtins import TRUTHS
-from ..rules import Lifting
+from ..capabilities.coercer import ValueCoercer
+from ..capabilities.effects import FrameEffects
+from ..capabilities.framemodel import FrameStateModel
+from ..capabilities.graphemit import GraphEmitter
+from ..capabilities.policy import CompilePolicy
+from ..capabilities.scopes import LiftScopeStack
 from ..tracking import IMMUTABLE_TYPES
 from ..tracking import NUMBERS
 from ..tracking import Entry
@@ -136,23 +141,41 @@ def _abc_or_sga_kind(asked: object) -> tuple[str, type] | None:
 class BuiltinOpEmitters:
     """Focused inline emitters for specialized builtins and scalar/type/ABC/weakref descriptors."""
 
-    def __init__(self, lifting: Lifting, splicer: Splicer) -> None:
+    def __init__(
+            self,
+            graph: GraphEmitter,
+            scopes: LiftScopeStack,
+            policy: CompilePolicy,
+            frames: FrameStateModel,
+            coercer: ValueCoercer,
+            effects: FrameEffects,
+            splicer: Splicer,
+    ) -> None:
         super().__init__()
 
-        self._l = lifting
+        self._graph = graph
+        self._scopes = scopes
+        self._policy = policy
+        self._frames = frames
+        self._coercer = coercer
+        self._effects = effects
         self._splicer = splicer
-        self._containers = BuiltinContainerEmitters(lifting, splicer)
-
-    @property
-    def lifting(self) -> Lifting:
-        return self._l
+        self._containers = BuiltinContainerEmitters(
+            graph,
+            scopes,
+            policy,
+            frames,
+            coercer,
+            effects,
+            splicer,
+        )
 
     @property
     def containers(self) -> BuiltinContainerEmitters:
         return self._containers
 
     def all_ref_args(self, nargs: int) -> bool:
-        return all_ref_args(self._l, nargs)
+        return all_ref_args(self._frames, nargs)
 
     def observed_call_args(
             self,
@@ -163,29 +186,29 @@ class BuiltinOpEmitters:
     ) -> tuple[Seen | None, ...]:
         """Recorded argument types for a CALL site from OperandTypes (1..2 args) / Callees.arg0_cls (1..3 args)."""
 
-        return observed_call_args(self._l, offset, nargs, cal=cal)
+        return observed_call_args(self._scopes, offset, nargs, cal=cal)
 
     # Scalar / numeric / text inline emitters
 
     def int_bitop(self, instr: DecodedInstr, op_cls: type[IntBitLength | IntBitCount]) -> bool:
-        lf = self._l
-        st = lf.state
-        if lf.observed:
+        frames = self._frames
+        st = frames.state
+        if self._policy.observed:
             return False
 
         recv = st.stack[-1]
         if recv.value.rep is Rep.INT:
-            res_i = lf.emit(op_cls(args=[recv.value], unboxed=True, state=lf.frame_state(instr)))
+            res_i = self._graph.emit(op_cls(args=[recv.value], unboxed=True, state=frames.frame_state(instr)))
             del st.stack[-2:]
             st.stack.append(Entry(res_i))
             return True
 
-        if recv.value.rep is Rep.REF and recv.local is None and lf.known_type(recv.value) in (int, bool):
-            res_i = lf.emit(op_cls(args=[recv.value], unboxed=False, state=lf.frame_state(instr)))
+        if recv.value.rep is Rep.REF and recv.local is None and frames.known_type(recv.value) in (int, bool):
+            res_i = self._graph.emit(op_cls(args=[recv.value], unboxed=False, state=frames.frame_state(instr)))
             del st.stack[-2:]
             st.stack.append(Entry(res_i))
             if recv.owned:
-                lf.release(instr, [recv.value])
+                self._effects.release(instr, [recv.value])
             return True
 
         return False
@@ -193,73 +216,83 @@ class BuiltinOpEmitters:
     def math_sqrt(self, instr: DecodedInstr) -> bool:
         """Pure inline hardware `sqrtsd`/`fsqrt` for `math.sqrt(x)` on float, int, or polymorphic int|float inputs."""
 
-        lf = self._l
-        if lf.observed:
+        if self._policy.observed:
             return False
 
-        st = lf.state
+        frames = self._frames
+        prof = self._scopes.profile
+        st = frames.state
         arg = st.stack[-1]
-        seen = lf.profile.operand_types(instr.offset)
-        at = lf.taken_for(arg, seen[0] if seen else None)
-        nums = lf.profile.operand_numbers(instr.offset)
+        seen = prof.operand_types(instr.offset)
+        at = frames.taken_for(arg, seen[0] if seen else None)
+        nums = prof.operand_numbers(instr.offset)
         is_num = bool(nums and nums[0])
         if arg.value.rep not in (Rep.FLOAT, Rep.INT) and at not in (float, int) and not is_num:
             return False
 
-        state = lf.frame_state(instr)
-        fval = lf.number_val(arg, at, state) if (is_num and at is None) else lf.float_of(arg, at, state)
-        res = lf.emit(FloatSqrt(args=[fval], state=state))
+        state = frames.frame_state(instr)
+        fval = (
+            self._coercer.number_val(arg, at, state)
+            if (is_num and at is None) else
+            self._coercer.float_of(arg, at, state)
+        )
+        res = self._graph.emit(FloatSqrt(args=[fval], state=state))
         del st.stack[-3:]
         st.stack.append(Entry(res))
         if arg.owned and arg.value.rep is Rep.REF:
-            lf.release(instr, [arg.value])
+            self._effects.release(instr, [arg.value])
         return True
 
     def math_trig(self, instr: DecodedInstr, op_name: str) -> bool:
         """Direct unboxed libm `sin`/`cos` for `math.sin(x)` / `math.cos(x)` on float, int, or int|float inputs."""
 
-        lf = self._l
-        if lf.observed:
+        if self._policy.observed:
             return False
 
-        st = lf.state
+        frames = self._frames
+        prof = self._scopes.profile
+        st = frames.state
         arg = st.stack[-1]
-        seen = lf.profile.operand_types(instr.offset)
-        at = lf.taken_for(arg, seen[0] if seen else None)
-        nums = lf.profile.operand_numbers(instr.offset)
+        seen = prof.operand_types(instr.offset)
+        at = frames.taken_for(arg, seen[0] if seen else None)
+        nums = prof.operand_numbers(instr.offset)
         is_num = bool(nums and nums[0])
         if arg.value.rep not in (Rep.FLOAT, Rep.INT) and at not in (float, int) and not is_num:
             return False
 
-        state = lf.frame_state(instr)
-        fval = lf.number_val(arg, at, state) if (is_num and at is None) else lf.float_of(arg, at, state)
-        res = lf.emit(FloatTrig(op=op_name, args=[fval], state=state))
+        state = frames.frame_state(instr)
+        fval = (
+            self._coercer.number_val(arg, at, state)
+            if (is_num and at is None) else
+            self._coercer.float_of(arg, at, state)
+        )
+        res = self._graph.emit(FloatTrig(op=op_name, args=[fval], state=state))
         del st.stack[-3:]
         st.stack.append(Entry(res))
         if arg.owned and arg.value.rep is Rep.REF:
-            lf.release(instr, [arg.value])
+            self._effects.release(instr, [arg.value])
         return True
 
     def abs_of(self, instr: DecodedInstr) -> bool:
         """Inline unboxed `abs(x)` for exact `int` (s59) or `float` (sign-bit clear)."""
 
-        lf = self._l
-        if lf.observed:
+        if self._policy.observed:
             return False
 
-        st = lf.state
+        frames = self._frames
+        st = frames.state
         arg = st.stack[-1]
-        seen = lf.profile.operand_types(instr.offset)
-        at = lf.taken_for(arg, seen[0] if seen else None)
+        seen = self._scopes.profile.operand_types(instr.offset)
+        at = frames.taken_for(arg, seen[0] if seen else None)
         if arg.value.rep is Rep.INT or (arg.value.rep is Rep.REF and at is int):
-            state = lf.frame_state(instr)
-            iv = lf.int_of(arg, state)
-            res = lf.emit(IntAbs(args=[iv], state=state))
+            state = frames.frame_state(instr)
+            iv = self._coercer.int_of(arg, state)
+            res = self._graph.emit(IntAbs(args=[iv], state=state))
 
         elif arg.value.rep is Rep.FLOAT or (arg.value.rep is Rep.REF and at is float):
-            state = lf.frame_state(instr)
-            fv = lf.float_of(arg, at, state)
-            res = lf.emit(FloatAbs(args=[fv]))
+            state = frames.frame_state(instr)
+            fv = self._coercer.float_of(arg, at, state)
+            res = self._graph.emit(FloatAbs(args=[fv]))
 
         else:
             return False
@@ -267,36 +300,36 @@ class BuiltinOpEmitters:
         del st.stack[-3:]
         st.stack.append(Entry(res))
         if arg.owned and arg.value.rep is Rep.REF:
-            lf.release(instr, [arg.value])
+            self._effects.release(instr, [arg.value])
         return True
 
     def minmax2_of(self, instr: DecodedInstr, kind: str) -> bool:
         """Inline unboxed 2-arg `min(a, b)` / `max(a, b)` when both operands are exact `int` or both `float`."""
 
-        lf = self._l
-        if lf.observed:
+        if self._policy.observed:
             return False
 
-        st = lf.state
+        frames = self._frames
+        st = frames.state
         left, right = st.stack[-2], st.stack[-1]
-        seen = lf.profile.operand_types(instr.offset)
-        lt = lf.taken_for(left, seen[0] if seen and len(seen) >= 2 else None)
-        rt = lf.taken_for(right, seen[1] if seen and len(seen) >= 2 else None)
+        seen = self._scopes.profile.operand_types(instr.offset)
+        lt = frames.taken_for(left, seen[0] if seen and len(seen) >= 2 else None)
+        rt = frames.taken_for(right, seen[1] if seen and len(seen) >= 2 else None)
         is_int_l = left.value.rep is Rep.INT or (left.value.rep is Rep.REF and lt is int)
         is_int_r = right.value.rep is Rep.INT or (right.value.rep is Rep.REF and rt is int)
         is_flt_l = left.value.rep is Rep.FLOAT or (left.value.rep is Rep.REF and lt is float)
         is_flt_r = right.value.rep is Rep.FLOAT or (right.value.rep is Rep.REF and rt is float)
         if is_int_l and is_int_r:
-            state = lf.frame_state(instr)
-            lv = lf.int_of(left, state)
-            rv = lf.int_of(right, state)
-            res = lf.emit(IntBinary(op=kind, args=[lv, rv], state=state))
+            state = frames.frame_state(instr)
+            lv = self._coercer.int_of(left, state)
+            rv = self._coercer.int_of(right, state)
+            res = self._graph.emit(IntBinary(op=kind, args=[lv, rv], state=state))
 
         elif is_flt_l and is_flt_r:
-            state = lf.frame_state(instr)
-            lv = lf.float_of(left, lt, state)
-            rv = lf.float_of(right, rt, state)
-            res = lf.emit(FloatBinary(op=kind, args=[lv, rv], state=state))
+            state = frames.frame_state(instr)
+            lv = self._coercer.float_of(left, lt, state)
+            rv = self._coercer.float_of(right, rt, state)
+            res = self._graph.emit(FloatBinary(op=kind, args=[lv, rv], state=state))
 
         else:
             return False
@@ -305,29 +338,29 @@ class BuiltinOpEmitters:
         st.stack.append(Entry(res))
         rels = [e.value for e in (left, right) if e.owned and e.value.rep is Rep.REF]
         if rels:
-            lf.release(instr, rels)
+            self._effects.release(instr, rels)
         return True
 
     def ord_of(self, instr: DecodedInstr) -> bool:
         """Inline `ord(c)` for 1-char compact `str` or 1-byte `bytes` returning unboxed `Rep.INT`."""
 
-        lf = self._l
-        if lf.observed or not self.all_ref_args(1):
+        if self._policy.observed or not self.all_ref_args(1):
             return False
 
-        st = lf.state
+        frames = self._frames
+        st = frames.state
         arg = st.stack[-1]
-        seen = lf.profile.operand_types(instr.offset)
-        at = lf.taken_for(arg, seen[0] if seen else None)
+        seen = self._scopes.profile.operand_types(instr.offset)
+        at = frames.taken_for(arg, seen[0] if seen else None)
         if at is not None and at not in (str, bytes):
             return False
 
-        state = lf.frame_state(instr)
-        res = lf.emit(Ord(args=[arg.value], state=state))
+        state = frames.frame_state(instr)
+        res = self._graph.emit(Ord(args=[arg.value], state=state))
         del st.stack[-3:]
         st.stack.append(Entry(res))
         if arg.owned:
-            lf.release(instr, [arg.value])
+            self._effects.release(instr, [arg.value])
         return True
 
     def int_from_bytes(
@@ -338,10 +371,11 @@ class BuiltinOpEmitters:
     ) -> bool:
         """Unsigned `int.from_bytes(b[, 'big'|'little'])` on exact `bytes` -> unboxed `Rep.INT` (`BytesToInt`)."""
 
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        graph = self._graph
+        st = frames.state
         nargs = instr.oparg
-        if lf.observed or not self.all_ref_args(nargs):
+        if self._policy.observed or not self.all_ref_args(nargs):
             return False
 
         b_e = st.stack[-nargs]
@@ -359,41 +393,41 @@ class BuiltinOpEmitters:
                 return False
             big_endian = ord_e.value.obj == 'big'
 
-        seen = lf.profile.operand_types(instr.offset)
-        bt = lf.taken_for(b_e, seen[0] if seen else None)
+        seen = self._scopes.profile.operand_types(instr.offset)
+        bt = frames.taken_for(b_e, seen[0] if seen else None)
         if bt is not bytes:
             return False
 
         ver = _rt.type_version(bytes)
-        if lf.known_type(b_e.value) is not bytes and not ver:
+        if frames.known_type(b_e.value) is not bytes and not ver:
             return False
 
-        state = lf.frame_state(instr)
+        state = frames.frame_state(instr)
         if guard_callee is not None:
-            lf.pin(guard_callee[1])
-            lf.emit(GuardCFunction(
+            graph.pin(guard_callee[1])
+            graph.emit(GuardCFunction(
                 args=[guard_callee[0].value],
                 func=guard_callee[1],
                 state=state,
             ))
 
-        if lf.known_type(b_e.value) is not bytes:
-            lf.guard_type(b_e.value, bytes, ver, state)
+        if frames.known_type(b_e.value) is not bytes:
+            frames.guard_type(b_e.value, bytes, ver, state)
 
-        res = lf.emit(BytesToInt(big_endian=big_endian, args=[b_e.value], state=state))
+        res = graph.emit(BytesToInt(big_endian=big_endian, args=[b_e.value], state=state))
         n_in = nargs + 2
         popped = st.stack[len(st.stack) - n_in:]
         del st.stack[len(st.stack) - n_in:]
         st.stack.append(Entry(res))
         rels = [e.value for e in popped if e.owned and e.value.rep is Rep.REF]
         if rels:
-            lf.release(instr, rels)
+            self._effects.release(instr, rels)
         return True
 
     def int_from_bytes_classmethod(self, instr: DecodedInstr) -> bool:
         """Classmethod-descriptor `int.from_bytes(b[, 'big'|'little'])` when receiver is exact `int`."""
 
-        st = self._l.state
+        st = self._frames.state
         recv = st.stack[-(instr.oparg + 1)]
         if not (isinstance(recv.value, Const) and recv.value.obj is int):
             return False
@@ -402,31 +436,32 @@ class BuiltinOpEmitters:
     def chr_of(self, instr: DecodedInstr) -> bool:
         """Inline `chr(i)` returning immortal ASCII singleton for `0 <= i < 128`."""
 
-        lf = self._l
-        if lf.observed:
+        if self._policy.observed:
             return False
 
-        st = lf.state
+        frames = self._frames
+        st = frames.state
         arg = st.stack[-1]
-        seen = lf.profile.operand_types(instr.offset)
-        at = lf.taken_for(arg, seen[0] if seen else None)
+        seen = self._scopes.profile.operand_types(instr.offset)
+        at = frames.taken_for(arg, seen[0] if seen else None)
         if arg.value.rep is not Rep.INT and at is not int:
             return False
 
-        state = lf.frame_state(instr)
-        iv = lf.int_of(arg, state)
-        res = lf.emit(Chr(args=[iv], state=state))
+        state = frames.frame_state(instr)
+        iv = self._coercer.int_of(arg, state)
+        res = self._graph.emit(Chr(args=[iv], state=state))
         del st.stack[-3:]
         st.stack.append(Entry(res, owned=True))
         if arg.owned and arg.value.rep is Rep.REF:
-            lf.release(instr, [arg.value])
+            self._effects.release(instr, [arg.value])
         return True
 
     def identity_ctor(self, instr: DecodedInstr, cls: type) -> bool:
         """Pure identity fast-path for `str(s)`, `int(i)`, `float(f)`, `bytes(b)`, `tuple(t)`, and `float(int)`."""
 
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        graph = self._graph
+        st = frames.state
         arg = st.stack[-1]
         v = arg.value
         if arg.local is not None:
@@ -438,22 +473,22 @@ class BuiltinOpEmitters:
                 st.stack.append(arg)
                 return True
             if cls is float:
-                f = lf.emit(IntToFloat(args=[v]))
+                f = graph.emit(IntToFloat(args=[v]))
                 del st.stack[-3:]
                 st.stack.append(Entry(f))
                 return True
             if cls is str:
-                s = lf.emit(IntToStr(args=[v]))
+                s = graph.emit(IntToStr(args=[v]))
                 del st.stack[-3:]
                 st.stack.append(Entry(s, owned=True))
                 return True
             if cls is bytes:
-                b_obj = lf.emit(BytesNew(args=[v], state=lf.frame_state(instr)))
+                b_obj = graph.emit(BytesNew(args=[v], state=frames.frame_state(instr)))
                 del st.stack[-3:]
                 st.stack.append(Entry(b_obj, owned=True))
                 return True
             if cls is bytearray:
-                ba_obj = lf.emit(ByteArrayNew(args=[v], state=lf.frame_state(instr)))
+                ba_obj = graph.emit(ByteArrayNew(args=[v], state=frames.frame_state(instr)))
                 del st.stack[-3:]
                 st.stack.append(Entry(ba_obj, owned=True))
                 return True
@@ -465,7 +500,7 @@ class BuiltinOpEmitters:
                 st.stack.append(arg)
                 return True
             if cls is int:
-                iv = lf.emit(FloatToInt(args=[v], state=lf.frame_state(instr)))
+                iv = graph.emit(FloatToInt(args=[v], state=frames.frame_state(instr)))
                 del st.stack[-3:]
                 st.stack.append(Entry(iv))
                 return True
@@ -474,9 +509,9 @@ class BuiltinOpEmitters:
         if v.rep is not Rep.REF or isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return False
 
-        known = lf.known_type(v)
+        known = frames.known_type(v)
         if known is None:
-            cal = lf.profile.read(Callees, instr.offset)
+            cal = self._scopes.profile.read(Callees, instr.offset)
             seen_cls = cal.arg0_cls if cal is not None else None
         else:
             seen_cls = known
@@ -486,41 +521,41 @@ class BuiltinOpEmitters:
                 ver = _rt.type_version(cls)
                 if not ver:
                     return False
-                lf.guard_type(v, cls, ver, lf.frame_state(instr))
+                frames.guard_type(v, cls, ver, frames.frame_state(instr))
             del st.stack[-3:]
             if arg.owned:
                 st.stack.append(arg)
             else:
-                st.stack.append(Entry(lf.emit(Dup(args=[v], type=cls)), owned=True))
+                st.stack.append(Entry(graph.emit(Dup(args=[v], type=cls)), owned=True))
             return True
 
         if cls is float and seen_cls is int:
-            u = lf.emit(UnboxInt(args=[v], state=lf.frame_state(instr)))
-            f = lf.emit(IntToFloat(args=[u]))
+            u = graph.emit(UnboxInt(args=[v], state=frames.frame_state(instr)))
+            f = graph.emit(IntToFloat(args=[u]))
             del st.stack[-3:]
             st.stack.append(Entry(f))
             if arg.owned:
-                lf.release(instr, [v])
+                self._effects.release(instr, [v])
             return True
 
         if cls in (bytes, bytearray) and seen_cls is int:
-            state = lf.frame_state(instr)
-            u = lf.emit(UnboxInt(args=[v], state=state))
-            res_b = lf.emit((BytesNew if cls is bytes else ByteArrayNew)(args=[u], state=state))
+            state = frames.frame_state(instr)
+            u = graph.emit(UnboxInt(args=[v], state=state))
+            res_b = graph.emit((BytesNew if cls is bytes else ByteArrayNew)(args=[u], state=state))
             del st.stack[-3:]
             st.stack.append(Entry(res_b, owned=True))
             if arg.owned:
-                lf.release(instr, [v])
+                self._effects.release(instr, [v])
             return True
 
         if cls is int and seen_cls is float:
-            state = lf.frame_state(instr)
-            fv = lf.float_of(arg, float, state)
-            iv = lf.emit(FloatToInt(args=[fv], state=state))
+            state = frames.frame_state(instr)
+            fv = self._coercer.float_of(arg, float, state)
+            iv = graph.emit(FloatToInt(args=[fv], state=state))
             del st.stack[-3:]
             st.stack.append(Entry(iv))
             if arg.owned:
-                lf.release(instr, [v])
+                self._effects.release(instr, [v])
             return True
 
         if cls is str and seen_cls is int:
@@ -528,67 +563,69 @@ class BuiltinOpEmitters:
                 ver = _rt.type_version(int)
                 if not ver:
                     return False
-                lf.guard_type(v, int, ver, lf.frame_state(instr))
-            s = lf.emit(IntToStr(args=[v]))
+                frames.guard_type(v, int, ver, frames.frame_state(instr))
+            s = graph.emit(IntToStr(args=[v]))
             del st.stack[-3:]
             st.stack.append(Entry(s, owned=True))
             if arg.owned:
-                lf.release(instr, [v])
+                self._effects.release(instr, [v])
             return True
 
         return False
 
     def bool_of(self, instr: DecodedInstr) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        graph = self._graph
+        scopes = self._scopes
+        st = frames.state
         x = st.stack[-1]
         if isinstance(x.value, VirtualTuple):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(Const(obj=bool(x.value.args), type=bool))))
+            st.stack.append(Entry(graph.emit(Const(obj=bool(x.value.args), type=bool))))
             return True
 
         if isinstance(x.value, VirtualEmptyDict):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(Const(obj=False, type=bool))))
+            st.stack.append(Entry(graph.emit(Const(obj=False, type=bool))))
             return True
 
         if x.value.rep is Rep.INT:
-            flag = lf.emit(IntCompare(
+            flag = graph.emit(IntCompare(
                 cond='ne',
-                args=[x.value, lf.emit(ConstInt(value=0))],
+                args=[x.value, graph.emit(ConstInt(value=0))],
             ))
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(BoxBool(args=[flag]))))
+            st.stack.append(Entry(graph.emit(BoxBool(args=[flag]))))
             return True
 
         if x.value.rep is Rep.BOOL:
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(BoxBool(args=[x.value]))))
+            st.stack.append(Entry(graph.emit(BoxBool(args=[x.value]))))
             return True
 
         if x.value.rep is not Rep.REF or x.local is not None:
             return False
 
         if is_truthy_or_none(x.value):
-            flag = lf.emit(BoolNot(args=[lf.emit(IsNone(args=[x.value]))]))
+            flag = graph.emit(BoolNot(args=[graph.emit(IsNone(args=[x.value]))]))
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(BoxBool(args=[flag]))))
+            st.stack.append(Entry(graph.emit(BoxBool(args=[flag]))))
             if x.owned:
-                lf.release(instr, [x.value])
+                self._effects.release(instr, [x.value])
             return True
 
-        cls = lf.known_type(x.value)
-        if cls is None and lf.inline is None and not lf.observed:
-            cal = lf.profile.read(Callees, instr.offset)
+        cls = frames.known_type(x.value)
+        if cls is None and scopes.inline is None and not self._policy.observed:
+            cal = scopes.profile.read(Callees, instr.offset)
             arg_cls = cal.arg0_cls if cal is not None else None
             if arg_cls is _NONE_TYPE:
-                lf.emit(GuardIs(args=[x.value], obj=None, state=lf.frame_state(instr)))
+                graph.emit(GuardIs(args=[x.value], obj=None, state=frames.frame_state(instr)))
                 cls = _NONE_TYPE
 
             elif arg_cls is bool or (arg_cls is not None and arg_cls in TRUTHS):
                 ver = _rt.type_version(arg_cls)
                 if ver:
-                    lf.guard_type(x.value, arg_cls, ver, lf.frame_state(instr))
+                    frames.guard_type(x.value, arg_cls, ver, frames.frame_state(instr))
                     cls = arg_cls
 
         if cls is bool:
@@ -598,17 +635,17 @@ class BuiltinOpEmitters:
 
         if cls is _NONE_TYPE:
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(Const(obj=False, type=bool))))
+            st.stack.append(Entry(graph.emit(Const(obj=False, type=bool))))
             if x.owned:
-                lf.release(instr, [x.value])
+                self._effects.release(instr, [x.value])
             return True
 
         if cls in TRUTHS:
-            flag = lf.emit(Truth(kind=cls, args=[x.value]))
+            flag = graph.emit(Truth(kind=cls, args=[x.value]))
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(BoxBool(args=[flag]))))
+            st.stack.append(Entry(graph.emit(BoxBool(args=[flag]))))
             if x.owned:
-                lf.release(instr, [x.value])
+                self._effects.release(instr, [x.value])
             return True
 
         return False
@@ -616,48 +653,54 @@ class BuiltinOpEmitters:
     # Type queries, weakref, ABC, and dynamic callees
 
     def weakref_new(self, instr: DecodedInstr) -> bool:
-        lf = self._l
-        if lf.observed or (lf.inline is not None and lf.inline.resumed is None) or not self.all_ref_args(1):
+        scopes = self._scopes
+        if (
+            self._policy.observed or
+            (scopes.inline is not None and scopes.inline.resumed is None) or
+            not self.all_ref_args(1)
+        ):
             return False
 
-        st = lf.state
+        frames = self._frames
+        st = frames.state
         arg = st.stack[-1]
         if isinstance(arg.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
-            arg = st.stack[-1] = lf.as_object(arg)
+            arg = st.stack[-1] = frames.as_object(arg)
 
-        ref = lf.emit(WeakrefNew(
+        ref = self._graph.emit(WeakrefNew(
             args=[arg.value],
             instr=instr,
             type=weakref.ReferenceType,
-            state=lf.frame_state(instr),
+            state=frames.frame_state(instr),
         ))
         del st.stack[-3:]
         st.stack.append(Entry(ref, owned=True))
         if arg.owned:
-            lf.release(instr, [arg.value])
+            self._effects.release(instr, [arg.value])
         return True
 
     def weakref_get(self, instr: DecodedInstr) -> bool:
         """A weak reference called with nothing: what it refers to, or None (`self._owner()`)."""
 
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        st = frames.state
         ref = st.stack[-2]
         version = _rt.type_version(weakref.ref)
         if ref.value.rep is not Rep.REF or ref.local is not None or not version:
             return False
 
-        lf.guard_type(ref.value, weakref.ref, version, lf.frame_state(instr))
-        got = lf.emit(WeakrefGet(args=[ref.value]))
+        frames.guard_type(ref.value, weakref.ref, version, frames.frame_state(instr))
+        got = self._graph.emit(WeakrefGet(args=[ref.value]))
         del st.stack[-2:]
         st.stack.append(Entry(got, owned=True))
         if ref.owned:
-            lf.release(instr, [ref.value])
+            self._effects.release(instr, [ref.value])
         return True
 
     def type_of(self, instr: DecodedInstr, callee: Entry | None = None) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        graph = self._graph
+        st = frames.state
         x = st.stack[-1]
         if x.value.rep not in NUMBERS and (x.value.rep is not Rep.REF or x.local is not None):
             return False
@@ -673,72 +716,73 @@ class BuiltinOpEmitters:
 
         if num_cls is not None:
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(Const(obj=num_cls, type=type))))
+            st.stack.append(Entry(graph.emit(Const(obj=num_cls, type=type))))
             if callee is not None and callee.owned:
-                lf.emit(Close(args=[callee.value]))
+                graph.emit(Close(args=[callee.value]))
             return True
 
         if isinstance(x.value, VirtualTuple):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(Const(obj=tuple, type=type))))
+            st.stack.append(Entry(graph.emit(Const(obj=tuple, type=type))))
             if callee is not None and callee.owned:
-                lf.emit(Close(args=[callee.value]))
+                graph.emit(Close(args=[callee.value]))
             return True
 
         if isinstance(x.value, VirtualEmptyDict):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(Const(obj=dict, type=type))))
+            st.stack.append(Entry(graph.emit(Const(obj=dict, type=type))))
             if callee is not None and callee.owned:
-                lf.emit(Close(args=[callee.value]))
+                graph.emit(Close(args=[callee.value]))
             return True
 
-        known = lf.known_type(x.value)
+        known = frames.known_type(x.value)
         if known is None and isinstance(x.value, Const) and type(x.value.obj) is type:
             # A class whose metaclass is `type` cannot have its `__class__` reassigned in CPython.
             known = type
 
         if known is not None:
-            lf.pin(known)
+            graph.pin(known)
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(Const(obj=known, type=type))))
+            st.stack.append(Entry(graph.emit(Const(obj=known, type=type))))
             if callee is not None and callee.owned:
-                lf.emit(Close(args=[callee.value]))
+                graph.emit(Close(args=[callee.value]))
             if x.owned:
-                lf.release(instr, [x.value])
+                self._effects.release(instr, [x.value])
             return True
 
-        found = lf.emit(TypeOf(args=[x.value]))
+        found = graph.emit(TypeOf(args=[x.value]))
         del st.stack[-3:]
         st.stack.append(Entry(found, owned=True))
         if callee is not None and callee.owned:
-            lf.emit(Close(args=[callee.value]))
+            graph.emit(Close(args=[callee.value]))
         if x.owned:
-            lf.release(instr, [x.value])
+            self._effects.release(instr, [x.value])
         return True
 
     def _guard_abc_types(self, origin: type, state: FrameState) -> bool:
-        lf = self._l
+        graph = self._graph
         meta_ver = _rt.type_version(abc.ABCMeta)
         abc_ver = _rt.type_version(origin)
         if not meta_ver or not abc_ver:
             return False
 
-        lf.emit(GuardClassVersion(
-            args=[lf.emit(Const(obj=abc.ABCMeta))],
+        graph.emit(GuardClassVersion(
+            args=[graph.emit(Const(obj=abc.ABCMeta))],
             version=meta_ver,
             state=state,
         ))
-        lf.emit(GuardClassVersion(
-            args=[lf.emit(Const(obj=origin))],
+        graph.emit(GuardClassVersion(
+            args=[graph.emit(Const(obj=origin))],
             version=abc_ver,
             state=state,
         ))
-        lf.pin(abc.ABCMeta)
-        lf.pin(origin)
+        graph.pin(abc.ABCMeta)
+        graph.pin(origin)
         return True
 
     def _kept(self, asked: Value, state: FrameState) -> tuple[bool, bool, tuple[type, ...]]:
-        lf = self._l
+        graph = self._graph
+        frames = self._frames
         if isinstance(asked, Const):
             if _plain_classes(asked.obj):
                 return True, False, _exact_plain_types(asked.obj)
@@ -750,8 +794,8 @@ class BuiltinOpEmitters:
                 if ak[0] == 'sga_abc' and (lay := _rt.sga_origin_layout()) is not None:
                     if self._guard_abc_types(ak[1], state):
                         sga_ver, val_off, valid_off = lay
-                        lf.guard_type(asked, type(asked.obj), sga_ver, state)
-                        lf.emit(GuardFieldIs(
+                        frames.guard_type(asked, type(asked.obj), sga_ver, state)
+                        graph.emit(GuardFieldIs(
                             args=[asked],
                             offset=val_off,
                             valid_offset=valid_off,
@@ -764,14 +808,14 @@ class BuiltinOpEmitters:
         if isinstance(asked, ReadGlobal):
             now = asked.globals.get(asked.global_name, asked.builtins.get(asked.global_name))
             if _plain_classes(now):
-                lf.emit(GuardIs(args=[asked], obj=now, state=state))
-                lf.pin(now)
+                graph.emit(GuardIs(args=[asked], obj=now, state=state))
+                graph.pin(now)
                 return True, False, _exact_plain_types(now)
 
             if (ak := _abc_or_sga_kind(now)) is not None:
                 if ak[0] == 'abc' and _rt.type_version(abc.ABCMeta) and _rt.type_version(ak[1]):
-                    lf.emit(GuardIs(args=[asked], obj=now, state=state))
-                    lf.pin(now)
+                    graph.emit(GuardIs(args=[asked], obj=now, state=state))
+                    graph.pin(now)
                     self._guard_abc_types(ak[1], state)
                     return False, True, ()
 
@@ -782,11 +826,11 @@ class BuiltinOpEmitters:
                     _rt.type_version(ak[1])
                 ):
                     sga_ver, val_off, valid_off = lay
-                    lf.emit(GuardIs(args=[asked], obj=now, state=state))
-                    lf.pin(now)
+                    graph.emit(GuardIs(args=[asked], obj=now, state=state))
+                    graph.pin(now)
                     self._guard_abc_types(ak[1], state)
-                    lf.guard_type(asked, type(now), sga_ver, state)
-                    lf.emit(GuardFieldIs(
+                    frames.guard_type(asked, type(now), sga_ver, state)
+                    graph.emit(GuardFieldIs(
                         args=[asked],
                         offset=val_off,
                         valid_offset=valid_off,
@@ -798,8 +842,12 @@ class BuiltinOpEmitters:
         return False, False, ()
 
     def is_instance(self, instr: DecodedInstr) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        graph = self._graph
+        scopes = self._scopes
+        effects = self._effects
+        policy = self._policy
+        st = frames.state
         if st.stack[-1].value.rep is not Rep.REF or st.stack[-1].local is not None:
             return False
         if (
@@ -810,11 +858,11 @@ class BuiltinOpEmitters:
 
         ensure_abc_setup()
         if isinstance(st.stack[-2].value, (VirtualTuple, VirtualEmptyDict)):
-            st.stack[-2] = lf.as_object(st.stack[-2])
+            st.stack[-2] = frames.as_object(st.stack[-2])
         if isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict)):
-            st.stack[-1] = lf.as_object(st.stack[-1])
+            st.stack[-1] = frames.as_object(st.stack[-1])
 
-        if not lf.observed:
+        if not policy.observed:
             obj, cls = st.stack[-2], st.stack[-1]
             obj_t: type | None
             if obj.value.rep is Rep.INT:
@@ -824,7 +872,7 @@ class BuiltinOpEmitters:
             elif obj.value.rep is Rep.BOOL:
                 obj_t = bool
             else:
-                obj_t = lf.known_type(obj.value)
+                obj_t = frames.known_type(obj.value)
 
             if obj_t is not None and isinstance(cls.value, Const):
                 target_cls = cls.value.obj
@@ -835,10 +883,10 @@ class BuiltinOpEmitters:
                 if plain_target:
                     ans = issubclass(obj_t, target_cls)
                     if ans or obj_t in IMMUTABLE_TYPES:
-                        answer = lf.emit(ConstBool(value=ans))
+                        answer = graph.emit(ConstBool(value=ans))
                         del st.stack[-4:]
                         st.stack.append(Entry(answer))
-                        lf.release(
+                        effects.release(
                             instr,
                             [e.value for e in (obj, cls) if e.owned and e.value.rep is Rep.REF],
                         )
@@ -847,11 +895,11 @@ class BuiltinOpEmitters:
         if st.stack[-2].value.rep is not Rep.REF:
             return False
 
-        if lf.inline is not None:
+        if scopes.inline is not None:
             obj, cls = st.stack[-2], st.stack[-1]
-            state = lf.frame_state(instr)
+            state = frames.frame_state(instr)
             cached, abc_cached, exact_types = self._kept(cls.value, state)
-            answer = lf.emit(IsInstanceKnown(
+            answer = graph.emit(IsInstanceKnown(
                 args=[obj.value, cls.value],
                 cached=cached,
                 abc_cached=abc_cached,
@@ -860,17 +908,17 @@ class BuiltinOpEmitters:
             ))
             del st.stack[-4:]
             st.stack.append(Entry(answer))
-            lf.release(instr, [e.value for e in (obj, cls) if e.owned])
+            effects.release(instr, [e.value for e in (obj, cls) if e.owned])
             return True
 
-        if lf.observed:
+        if policy.observed:
             return False
 
-        lf.call_out()
+        effects.call_out()
         obj, cls = st.stack[-2], st.stack[-1]
-        state = lf.frame_state(instr)
+        state = frames.frame_state(instr)
         cached, abc_cached, exact_types = self._kept(cls.value, state)
-        answer = lf.emit(IsInstance(
+        answer = graph.emit(IsInstance(
             args=[obj.value, cls.value],
             instr=instr,
             cached=cached,
@@ -880,8 +928,8 @@ class BuiltinOpEmitters:
         ))
         del st.stack[-4:]
         st.stack.append(Entry(answer))
-        lf.release(instr, [e.value for e in (obj, cls) if e.owned])
-        lf.ran_python(lf.after(instr))
+        effects.release(instr, [e.value for e in (obj, cls) if e.owned])
+        effects.ran_python(scopes.after(instr))
         return True
 
     def is_subclass(self, instr: DecodedInstr) -> bool:
@@ -889,38 +937,40 @@ class BuiltinOpEmitters:
             return False
 
         ensure_abc_setup()
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        graph = self._graph
+        scopes = self._scopes
+        effects = self._effects
+        st = frames.state
         if isinstance(st.stack[-2].value, (VirtualTuple, VirtualEmptyDict)):
-            st.stack[-2] = lf.as_object(st.stack[-2])
+            st.stack[-2] = frames.as_object(st.stack[-2])
         if isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict)):
-            st.stack[-1] = lf.as_object(st.stack[-1])
+            st.stack[-1] = frames.as_object(st.stack[-1])
 
-        if lf.inline is not None:
+        if scopes.inline is not None:
             derived, cls = st.stack[-2], st.stack[-1]
-            state = lf.frame_state(instr)
-            answer = lf.emit(IsSubclassKnown(args=[derived.value, cls.value], state=state))
+            state = frames.frame_state(instr)
+            answer = graph.emit(IsSubclassKnown(args=[derived.value, cls.value], state=state))
             del st.stack[-4:]
             st.stack.append(Entry(answer))
-            lf.release(instr, [e.value for e in (derived, cls) if e.owned])
+            effects.release(instr, [e.value for e in (derived, cls) if e.owned])
             return True
 
-        if lf.observed:
+        if self._policy.observed:
             return False
 
-        lf.call_out()
+        effects.call_out()
         derived, cls = st.stack[-2], st.stack[-1]
-        state = lf.frame_state(instr)
-        answer = lf.emit(IsSubclass(args=[derived.value, cls.value], instr=instr, state=state))
+        state = frames.frame_state(instr)
+        answer = graph.emit(IsSubclass(args=[derived.value, cls.value], instr=instr, state=state))
         del st.stack[-4:]
         st.stack.append(Entry(answer))
-        lf.release(instr, [e.value for e in (derived, cls) if e.owned])
-        lf.ran_python(lf.after(instr))
+        effects.release(instr, [e.value for e in (derived, cls) if e.owned])
+        effects.ran_python(scopes.after(instr))
         return True
 
     def abc_cache_token(self, instr: DecodedInstr) -> bool:
-        lf = self._l
-        if lf.observed:
+        if self._policy.observed:
             return False
 
         ensure_abc_setup()
@@ -928,8 +978,8 @@ class BuiltinOpEmitters:
         if not counter_addr:
             return False
 
-        st = lf.state
-        tok = lf.emit(AbcToken(addr=counter_addr, state=lf.frame_state(instr)))
+        st = self._frames.state
+        tok = self._graph.emit(AbcToken(addr=counter_addr, state=self._frames.frame_state(instr)))
         del st.stack[-2:]
         st.stack.append(Entry(tok))
         return True
@@ -937,18 +987,21 @@ class BuiltinOpEmitters:
     def dynamic_callee(self, instr: DecodedInstr, callee: Value) -> bool:
         """Profile-guarded inline lowering when a builtin arrives via closure cell or attribute rather than Const."""
 
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        graph = self._graph
+        prof = self._scopes.profile
+        policy = self._policy
+        st = frames.state
         nargs = instr.oparg
 
         if nargs == 1 and st.stack[-1].value.rep in NUMBERS:
             if (
                 callee.rep is Rep.REF and
                 st.stack[-3].local is None and
-                lf.profile.called_class(instr.offset) is type
+                prof.called_class(instr.offset) is type
             ):
                 held_t = st.stack[-3]
-                lf.emit(GuardIs(args=[callee], obj=type, state=lf.frame_state(instr)))
+                graph.emit(GuardIs(args=[callee], obj=type, state=frames.frame_state(instr)))
                 return self.type_of(instr, held_t)
             return False
 
@@ -959,8 +1012,8 @@ class BuiltinOpEmitters:
         if callee.rep is not Rep.REF or held.local is not None:
             return False
 
-        if nargs == 3 and not lf.observed:
-            seen_callee = lf.profile.read(Callees, instr.offset)
+        if nargs == 3 and not policy.observed:
+            seen_callee = prof.read(Callees, instr.offset)
             if (
                 seen_callee is not None and
                 seen_callee.kind == 'instance' and
@@ -969,14 +1022,14 @@ class BuiltinOpEmitters:
             ):
                 return self._containers.object_setattr(instr, guard_callee=(held, object.__setattr__))
 
-        if nargs in (1, 2) and not lf.observed:
-            seen_callee = lf.profile.read(Callees, instr.offset)
+        if nargs in (1, 2) and not policy.observed:
+            seen_callee = prof.read(Callees, instr.offset)
             if seen_callee is not None and seen_callee.kind == 'builtin' and seen_callee.addr == _INT_FROM_BYTES_ML:
                 if self.int_from_bytes(instr, guard_callee=(held, _INT_FROM_BYTES_REF)):
                     return True
 
-        if nargs == 2 and not lf.observed:
-            seen_callee = lf.profile.read(Callees, instr.offset)
+        if nargs == 2 and not policy.observed:
+            seen_callee = prof.read(Callees, instr.offset)
             if seen_callee is not None and seen_callee.kind == 'builtin' and seen_callee.addr == _GETATTR_ML:
                 return self._containers.getattr_method(instr, guard_callee=(held, builtins.getattr))
 
@@ -988,8 +1041,8 @@ class BuiltinOpEmitters:
             ):
                 return self._containers.object_delattr(instr, guard_callee=(held, object.__delattr__))
 
-        if nargs == 1 and lf.profile.called_class(instr.offset) is type:
-            lf.emit(GuardIs(args=[callee], obj=type, state=lf.frame_state(instr)))
+        if nargs == 1 and prof.called_class(instr.offset) is type:
+            graph.emit(GuardIs(args=[callee], obj=type, state=frames.frame_state(instr)))
             return self.type_of(instr, held)
 
         return False

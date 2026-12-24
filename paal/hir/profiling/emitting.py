@@ -19,7 +19,8 @@ from ...mir.nodes import Value as MirValue
 from ..ir.ops import Const
 from ..ir.reps import Rep
 from ..ir.values import Value
-from ..lowering.rules import Emitter
+from ..lowering.assets import RuntimeAssets
+from ..lowering.mirstate import MirEmitter
 
 
 ##
@@ -156,7 +157,12 @@ def record_now(word: int, tp: type, *, big_int: bool = False, impure_tuple: bool
             _rt.atomic_write_u64(word, SEVERAL)
 
 
-def record_operand_seen(e: Emitter, word: int, v: Value) -> None:
+def record_operand_seen(
+        mir: MirEmitter,
+        assets: RuntimeAssets,
+        word: int,
+        v: Value,
+) -> None:
     """
     Record an operand's type (plus `BIG_INT` when exact `int` values reach >= 3 digits / >= 2**60, and
     `IMPURE_TUPLE` when exact `tuple` values contain non-pure-key elements).
@@ -178,8 +184,8 @@ def record_operand_seen(e: Emitter, word: int, v: Value) -> None:
         record_now(word, known, big_int=is_big, impure_tuple=is_impure_tup)
         return
 
-    b = e.b
-    b.call(e.helper('ll_profile_seen_operand'), [(Ty.L, b.copy(word)), (Ty.L, e.obj(v))], ty=None)
+    b = mir.b
+    b.call(assets.helper('ll_profile_seen_operand'), [(Ty.L, b.copy(word)), (Ty.L, mir.obj(v))], ty=None)
 
 
 def check_rep(v: Value) -> Rep:
@@ -188,16 +194,23 @@ def check_rep(v: Value) -> Rep:
     return v.rep
 
 
-def type_of(e: Emitter, v: Value) -> MirValue:
+def type_of(mir: MirEmitter, v: Value) -> MirValue:
     """The address of the type of what `v` is: read from the object, or known from how the value is held."""
 
     tp = known_type(v)
     if tp is not None:
         return MirConst(id(tp))
-    return e.b.load(e.b.add(e.obj(v), _OBJ.ob_type_offset), ty=Ty.L)
+    return mir.b.load(mir.b.add(mir.obj(v), _OBJ.ob_type_offset), ty=Ty.L)
 
 
-def one_or_several(e: Emitter, word: int, value: MirValue, *, a_type: bool) -> None:
+def one_or_several(
+        mir: MirEmitter,
+        assets: RuntimeAssets,
+        word: int,
+        value: MirValue,
+        *,
+        a_type: bool,
+) -> None:
     """
     The one-word machine, on the word at address `word`: nothing seen -> `value`; `value` again -> as it is;
     anything else -> SEVERAL. `a_type`: the value is a type's address (marked or not), noted as it is first kept.
@@ -205,16 +218,16 @@ def one_or_several(e: Emitter, word: int, value: MirValue, *, a_type: bool) -> N
     runtime for a word that changes (ll_profile_seen) - once or twice in its life.
     """
 
-    b = e.b
+    b = mir.b
     w = b.copy(word)
-    done = e.cont()
-    other = e.cont(cold=True)
+    done = mir.cont()
+    other = mir.cont(cold=True)
     cur = b.load(w, ty=Ty.L, atomic='relaxed')
     b.jnz(b.cmp('cnel', cur, value, ty=Ty.W), other, done)
     b.block(other)
-    changes = e.cont()
+    changes = mir.cont()
     b.jnz(b.cmp('ceql', cur, SEVERAL, ty=Ty.W), done, changes)
     b.block(changes)
-    b.call(e.helper('ll_profile_seen'), [(Ty.L, w), (Ty.L, value), (Ty.L, MirConst(int(a_type)))], ty=None)
+    b.call(assets.helper('ll_profile_seen'), [(Ty.L, w), (Ty.L, value), (Ty.L, MirConst(int(a_type)))], ty=None)
     b.jmp(done)
     b.block(done)

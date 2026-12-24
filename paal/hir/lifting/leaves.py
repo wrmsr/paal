@@ -29,7 +29,11 @@ from ...opinfo.intrinsics import XClose
 from ..ir.ops import Leaf
 from ..ir.ops import Null
 from ..ir.reps import Rep
-from .rules import Lifting
+from .capabilities.effects import FrameEffects
+from .capabilities.framemodel import FrameStateModel
+from .capabilities.graphemit import GraphEmitter
+from .capabilities.policy import CompilePolicy
+from .capabilities.scopes import LiftScopeStack
 from .tracking import Entry
 
 
@@ -188,24 +192,35 @@ _LOCAL_WRITERS = frozenset({
 
 
 class LeafRules:
-    def __init__(self, lifting: Lifting) -> None:
+    def __init__(
+            self,
+            graph: GraphEmitter,
+            scopes: LiftScopeStack,
+            policy: CompilePolicy,
+            frames: FrameStateModel,
+            effects: FrameEffects,
+    ) -> None:
         super().__init__()
 
-        self._l = lifting
+        self._graph = graph
+        self._scopes = scopes
+        self._policy = policy
+        self._frames = frames
+        self._effects = effects
 
     def as_itself(self, instr: DecodedInstr) -> None:
         """`instr` with no typed form: by its recipe where that is one call (`leaf`), else `generic`."""
 
         if instr.opinfo.name in _LOCAL_WRITERS or not self.leaf(instr):
-            self._l.generic(instr)
+            self._effects.generic(instr)
 
     def leaf(self, instr: DecodedInstr) -> bool:
-        lf = self._l
-        if not lf.can_call_out(instr):
+        policy = self._policy
+        if not policy.can_call_out(instr):
             return False
 
         shape = shape_of(instr)
-        st = lf.state
+        st = self._frames.state
         if shape is None or len(st.stack) < shape.pops:
             return False
 
@@ -214,18 +229,18 @@ class LeafRules:
 
         # (a reference the stack owns, given up by the instruction: its release may run a finalizer)
         owned = any(e.owned and e.value.rep is Rep.REF for e in st.stack[base + shape.kept:])
-        quiet = lf.runs_no_python(instr) and not owned
-        lf.call_out(quiet=quiet)
+        quiet = policy.runs_no_python(instr) and not owned
+        self._effects.call_out(quiet=quiet)
 
         taken = st.stack[base:]
         rep = shape.rep
-        if rep is Rep.BOOL and lf.observed:
+        if rep is Rep.BOOL and policy.observed:
             rep = Rep.REF  # (the frame is read again after it: what it leaves there is True or False itself)
 
-        then = lf.after(instr)
-        in_body = lf.inline is not None
+        then = self._scopes.after(instr)
+        in_body = self._scopes.inline is not None
 
-        result = lf.emit(Leaf(
+        result = self._graph.emit(Leaf(
             args=[taken[shape.inputs[name]].value for name in names],
             instr=instr,
             names=tuple(names),
@@ -239,8 +254,8 @@ class LeafRules:
                     taken[shape.inputs[name]].value.rep is Rep.REF
                 )
             ),
-            state=lf.frame_state(instr, next_instr=then),
-            observed=lf.observed,
+            state=self._frames.frame_state(instr, next_instr=then),
+            observed=policy.observed,
             rep=rep,
         ))
 
@@ -250,10 +265,10 @@ class LeafRules:
             # (a flag is nobody's to give up; nor is the True or False an observed compile makes of it)
             st.stack.append(Entry(result, owned=shape.rep is Rep.REF))
         if instr.opinfo.name == 'GET_ITER':
-            st.stack.append(Entry(lf.emit(Null()), owned=False))
+            st.stack.append(Entry(self._graph.emit(Null()), owned=False))
 
         if in_body:
-            lf.release(instr, [
+            self._effects.release(instr, [
                 taken[shape.inputs[name]].value
                 for name in names
                 if (
@@ -264,6 +279,6 @@ class LeafRules:
             ])
 
         if not quiet:
-            lf.ran_python(then)
+            self._effects.ran_python(then)
 
         return True

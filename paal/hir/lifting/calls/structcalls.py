@@ -38,7 +38,12 @@ from ...ir.structs import parse_struct_format
 from ...ir.values import Value
 from ...profiling.kinds.callees import Callees
 from ...profiling.kinds.operand_types import Seen
-from ..rules import Lifting
+from ..capabilities.coercer import ValueCoercer
+from ..capabilities.effects import FrameEffects
+from ..capabilities.framemodel import FrameStateModel
+from ..capabilities.graphemit import GraphEmitter
+from ..capabilities.policy import CompilePolicy
+from ..capabilities.scopes import LiftScopeStack
 from ..tracking import Entry
 
 
@@ -146,12 +151,22 @@ class StructCallRules:
 
     def __init__(
             self,
-            lifting: Lifting,
+            graph: GraphEmitter,
+            scopes: LiftScopeStack,
+            policy: CompilePolicy,
+            frames: FrameStateModel,
+            coercer: ValueCoercer,
+            effects: FrameEffects,
             observed_args_fn: ta.Callable[[int, int], tuple[Seen | None, ...]],
     ) -> None:
         super().__init__()
 
-        self._l = lifting
+        self._graph = graph
+        self._scopes = scopes
+        self._policy = policy
+        self._frames = frames
+        self._coercer = coercer
+        self._effects = effects
         self._observed_args = observed_args_fn
 
     def _can_int_arg(self, e: Entry, *, allow_wide_ref: bool = False) -> bool:
@@ -164,7 +179,7 @@ class StructCallRules:
             return False
         if isinstance(v, Const):
             return type(v.obj) is int and (allow_wide_ref or is_s59_int(v.obj))
-        return self._l.known_type(v) in (None, int)
+        return self._frames.known_type(v) in (None, int)
 
     def _can_field_arg(self, e: Entry, fkind: str) -> bool:
         v = e.value
@@ -189,13 +204,13 @@ class StructCallRules:
                         return False
                     return True
                 return False
-            return self._l.known_type(v) in (None, float, int)
+            return self._frames.known_type(v) in (None, float, int)
 
         # bool ('?')
         if v.rep in (Rep.BOOL, Rep.INT):
             return True
         if v.rep is Rep.REF:
-            return (isinstance(v, Const) and type(v.obj) is bool) or self._l.known_type(v) is bool
+            return (isinstance(v, Const) and type(v.obj) is bool) or self._frames.known_type(v) is bool
         return False
 
     def _prep_int(self, e: Entry, state: FrameState) -> Value:
@@ -203,11 +218,11 @@ class StructCallRules:
         if v.rep is Rep.INT:
             return v
         if v.rep is Rep.BOOL:
-            return self._l.emit(BoolToInt(args=[v]))
-        return self._l.int_of(e, state)
+            return self._graph.emit(BoolToInt(args=[v]))
+        return self._coercer.int_of(e, state)
 
     def _prep_field(self, e: Entry, fkind: str, state: FrameState) -> Value:
-        lf = self._l
+        graph = self._graph
         v = e.value
         if fkind in _NARROW_INT_FKINDS:
             return self._prep_int(e, state)
@@ -216,9 +231,9 @@ class StructCallRules:
             if v.rep is Rep.INT:
                 return v
             if v.rep is Rep.BOOL:
-                return lf.emit(BoolToInt(args=[v]))
+                return graph.emit(BoolToInt(args=[v]))
             if isinstance(v, Const) and is_s59_int(v.obj):
-                return lf.emit(ConstInt(value=v.obj))
+                return graph.emit(ConstInt(value=v.obj))
             # Keep wide/unknown REF int as Rep.REF so full 64-bit values never deopt on 59-bit UnboxInt.
             return v
 
@@ -226,24 +241,25 @@ class StructCallRules:
             if v.rep is Rep.FLOAT:
                 return v
             if v.rep is Rep.INT:
-                return lf.emit(IntToFloat(args=[v], exact=False))
+                return graph.emit(IntToFloat(args=[v], exact=False))
             if isinstance(v, Const) and type(v.obj) is int:
                 fobj = float(v.obj)
-                lf.pin(fobj)
-                return lf.emit(ConstFloat(obj=fobj))
-            kt = lf.known_type(v)
-            return lf.number_val(e, kt if kt in (float, int) else None, state)
+                graph.pin(fobj)
+                return graph.emit(ConstFloat(obj=fobj))
+            kt = self._frames.known_type(v)
+            return self._coercer.number_val(e, kt if kt in (float, int) else None, state)
 
         # bool ('?')
         if v.rep is Rep.BOOL:
             return v
         if v.rep is Rep.INT:
-            return lf.emit(IntCompare(
-                cond='ne', args=[v, lf.emit(ConstInt(value=0))],
+            return graph.emit(IntCompare(
+                cond='ne',
+                args=[v, graph.emit(ConstInt(value=0))],
             ))
         if isinstance(v, Const) and type(v.obj) is bool:
-            return lf.emit(ConstBool(value=v.obj))
-        return lf.emit(BoolOf(args=[v], state=state))
+            return graph.emit(ConstBool(value=v.obj))
+        return graph.emit(BoolOf(args=[v], state=state))
 
     def _emit_pack(
             self,
@@ -254,15 +270,14 @@ class StructCallRules:
             window: list[Entry],
             state: FrameState,
     ) -> bool:
-        lf = self._l
-        st = lf.state
+        st = self._frames.state
         if len(vals) != len(plan.fields):
             return False
         if not all(self._can_field_arg(e, f.kind) for e, f in zip(vals, plan.fields)):
             return False
 
         prepared = [self._prep_field(e, f.kind, state) for e, f in zip(vals, plan.fields)]
-        res = lf.emit(StructPack(
+        res = self._graph.emit(StructPack(
             plan=plan,
             checked_mask=(1 << len(plan.fields)) - 1,
             args=prepared,
@@ -272,7 +287,7 @@ class StructCallRules:
         st.stack.append(Entry(res, owned=True))
         rels = [e.value for e in window if e.owned and e.value.rep is Rep.REF]
         if rels:
-            lf.release(instr, rels)
+            self._effects.release(instr, rels)
         return True
 
     def _emit_pack_into(
@@ -285,8 +300,8 @@ class StructCallRules:
             window: list[Entry],
             state: FrameState,
     ) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        st = frames.state
         if len(vals) != 2 + len(plan.fields):
             return False
         buf_e, off_e = vals[0], vals[1]
@@ -294,11 +309,11 @@ class StructCallRules:
         if buf_e.value.rep is not Rep.REF or buf_e.local is not None or type(buf_e.value) in VIRTUAL_STATIC_VALUE_OPS:
             return False
 
-        buf_kt = lf.known_type(buf_e.value)
+        buf_kt = frames.known_type(buf_e.value)
         if buf_kt is not None and buf_kt is not bytearray:
             return False
         if buf_kt is None:
-            if not lf.speculates:
+            if not self._policy.speculates:
                 return False
             obs = self._observed_args(instr.offset, instr.oparg)
             if arg_start < len(obs) and obs[arg_start] is not None:
@@ -312,25 +327,25 @@ class StructCallRules:
             ba_ver = _rt.type_version(bytearray)
             if not ba_ver:
                 return False
-            lf.guard_type(buf_e.value, bytearray, ba_ver, state)
+            frames.guard_type(buf_e.value, bytearray, ba_ver, state)
 
         off_v = self._prep_int(off_e, state)
         non_neg = isinstance(off_v, ConstInt) and off_v.value >= 0
         prepared = [self._prep_field(e, f.kind, state) for e, f in zip(fvals, plan.fields)]
-        lf.emit(StructPackInto(
+        self._graph.emit(StructPackInto(
             plan=plan,
             checked_mask=(1 << len(plan.fields)) - 1,
             non_neg=non_neg,
             args=[buf_e.value, off_v, *prepared],
             state=state,
         ))
-        if lf.inline is not None:
-            lf.inline.done = True
+        if (inline := self._scopes.inline) is not None:
+            inline.done = True
         del st.stack[base_idx:]
-        st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE)), owned=False))
+        st.stack.append(Entry(self._graph.emit(Const(obj=None, type=_NONE_TYPE)), owned=False))
         rels = [e.value for e in window if e.owned and e.value.rep is Rep.REF]
         if rels:
-            lf.release(instr, rels)
+            self._effects.release(instr, rels)
         return True
 
     def _emit_unpack(
@@ -345,8 +360,9 @@ class StructCallRules:
             *,
             exact: bool,
     ) -> bool:
-        lf = self._l
-        st = lf.state
+        graph = self._graph
+        frames = self._frames
+        st = frames.state
         u_off_e: Entry | None
         if exact:
             if len(vals) != 1:
@@ -363,9 +379,9 @@ class StructCallRules:
         if u_off_e is not None and not self._can_int_arg(u_off_e):
             return False
 
-        buf_cls = lf.known_type(buf_e.value)
+        buf_cls = frames.known_type(buf_e.value)
         if buf_cls is None:
-            if not lf.speculates:
+            if not self._policy.speculates:
                 return False
             obs = self._observed_args(instr.offset, instr.oparg)
             seen_buf = obs[arg_start] if arg_start < len(obs) else None
@@ -373,7 +389,7 @@ class StructCallRules:
                 if seen_buf.types != 1 or seen_buf.cls not in (bytes, bytearray):
                     return False
                 buf_cls = seen_buf.cls
-            elif arg_start == 1 and lf.profile.read(Callees, instr.offset) is not None:
+            elif arg_start == 1 and self._scopes.profile.read(Callees, instr.offset) is not None:
                 # `Callees` only records `arg0_cls` (`fmt`/`Struct`), never `arg1` (`buf`).
                 buf_cls = bytes
             else:
@@ -384,21 +400,21 @@ class StructCallRules:
         if buf_cls is bytearray and len(plan.fields) != 1:
             return False
 
-        if lf.known_type(buf_e.value) is not buf_cls:
+        if frames.known_type(buf_e.value) is not buf_cls:
             bver = _rt.type_version(buf_cls)
             if not bver:
                 return False
-            lf.guard_type(buf_e.value, buf_cls, bver, state)
+            frames.guard_type(buf_e.value, buf_cls, bver, state)
 
         off_v = (
-            lf.emit(ConstInt(value=0))
+            graph.emit(ConstInt(value=0))
             if u_off_e is None else self._prep_int(u_off_e, state)
         )
         non_neg = u_off_e is None or (isinstance(off_v, ConstInt) and off_v.value >= 0)
 
         field_vals: list[Value] = []
         if buf_cls is bytes:
-            eff_off = lf.emit(StructCheckOffset(
+            eff_off = graph.emit(StructCheckOffset(
                 size=plan.size,
                 exact=exact,
                 non_neg=non_neg,
@@ -406,7 +422,7 @@ class StructCallRules:
                 state=state,
             ))
             for f in plan.fields:
-                field_vals.append(lf.emit(StructUnpackBytes(
+                field_vals.append(graph.emit(StructUnpackBytes(
                     offset=f.offset,
                     kind=f.kind,
                     big_endian=f.big_endian,
@@ -416,7 +432,7 @@ class StructCallRules:
                 )))
         else:
             f0 = plan.fields[0]
-            field_vals.append(lf.emit(StructUnpackByteArray(
+            field_vals.append(graph.emit(StructUnpackByteArray(
                 total_size=plan.size,
                 offset=f0.offset,
                 kind=f0.kind,
@@ -428,17 +444,16 @@ class StructCallRules:
                 state=state,
             )))
 
-        vt = lf.emit(VirtualTuple(args=field_vals))
+        vt = graph.emit(VirtualTuple(args=field_vals))
         del st.stack[base_idx:]
         st.stack.append(Entry(vt, owned=False))
         rels = [e.value for e in window if e.owned and e.value.rep is Rep.REF]
         if rels:
-            lf.release(instr, rels)
+            self._effects.release(instr, rels)
         return True
 
     def try_lower(self, instr: DecodedInstr, callee: Const, receiver: Value) -> bool:
-        lf = self._l
-        st = lf.state
+        st = self._frames.state
         nargs = instr.oparg
         n_in = nargs + 2
         base_idx = len(st.stack) - n_in
@@ -454,7 +469,7 @@ class StructCallRules:
             return False
 
         vals = arg_entries[arg_start:]
-        state = lf.frame_state(instr)
+        state = self._frames.frame_state(instr)
         window = list(st.stack[base_idx:])
 
         if op_kind == 'pack':

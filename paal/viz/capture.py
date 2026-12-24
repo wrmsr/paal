@@ -27,6 +27,9 @@ from ..hir.lowering.entries import SEND_STUB
 from ..hir.lowering.entries import layout as entry_layout
 from ..hir.lowering.entries import stubs
 from ..hir.lowering.frameless import can_frameless
+from ..hir.lowering.inputs import LowerOptions
+from ..hir.lowering.inputs import LowerTarget
+from ..hir.lowering.inputs import LowerVariant
 from ..hir.lowering.mirlowering import Lowerer
 from ..hir.runtime.compiling import Inputs
 from ..hir.runtime.compiling import build_graph
@@ -407,22 +410,21 @@ def capture_function(
     header = f'paal {tier.kind} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({tgt_arch})'
     notes = bytecode_notes(code)
     lowerer = Lowerer(
-        graph,
-        code,
-        helpers=helpers,
-        name=sym_name(code, tier.kind),
-        notes=notes,
-        header=header,
-        site_plans=made.site_plans,
-        direct_entries=direct_entries,
-        use_deps=use_deps,
-        arch=tgt_arch,
-        fast=fast,
+        LowerTarget(graph=graph, code=code, helpers=helpers, name=sym_name(code, tier.kind)),
+        LowerOptions(
+            notes=notes,
+            header=header,
+            site_plans=made.site_plans,
+            direct_entries=direct_entries,
+            use_deps=use_deps,
+            arch=tgt_arch,
+            fast=fast,
+        ),
     )
     ir = lowerer.lower()
-    leaves = lowerer.leaves
-    sides = lowerer.sides
-    deps_count = _count_deps(lowerer.deps) if lowerer.deps.has_deps else 0
+    leaves = lowerer.mir.leaves
+    sides = lowerer.mir.sides
+    deps_count = _count_deps(lowerer.deps.deps) if lowerer.deps.deps.has_deps else 0
 
     inline_rc = inline_refcounts_for(ir, tier.speculates)
     mir = legalize(ir, helpers, inline_refcounts=inline_rc)
@@ -444,17 +446,16 @@ def capture_function(
             can_frameless(graph, code)
     ):
         fl_lowerer = Lowerer(
-            graph,
-            code,
-            helpers=helpers,
-            name=sym_name(code, tier.kind) + '_fl',
-            notes=notes,
-            header=f'{header}  [frameless]',
-            site_plans=made.site_plans,
-            direct_entries=direct_entries,
-            use_deps=use_deps,
-            arch=tgt_arch,
-            frameless=True,
+            LowerTarget(graph=graph, code=code, helpers=helpers, name=sym_name(code, tier.kind) + '_fl'),
+            LowerOptions(
+                notes=notes,
+                header=f'{header}  [frameless]',
+                site_plans=made.site_plans,
+                direct_entries=direct_entries,
+                use_deps=use_deps,
+                arch=tgt_arch,
+            ),
+            LowerVariant(frameless=True),
         )
         try:
             fl_ir: ta.Any = fl_lowerer.lower()

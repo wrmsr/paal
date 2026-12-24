@@ -3,13 +3,50 @@ Instructions on objects of the builtin types: strs compared, a dict known to be 
 an item of a sequence by a machine int, a cell that holds what it held.
 """
 from ....llpy import emit_inline  # noqa: F401
-from . import arrays as _arrays  # noqa: F401
-from . import bytes as _bytes  # noqa: F401
-from . import contains as _contains  # noqa: F401
-from . import dicts as _dicts  # noqa: F401
-from . import guards as _guards  # noqa: F401
-from . import ints as _ints  # noqa: F401
-from . import seqs as _seqs  # noqa: F401
-from . import sets as _sets  # noqa: F401
-from . import strings as _strings  # noqa: F401
-from . import structops as _structops  # noqa: F401
+from ..arraylocks import ArrayLocks
+from ..assets import RuntimeAssets
+from ..callouts import CallOutCoordinator
+from ..excpads import ExceptionPads
+from ..frameaddr import FrameAddressing
+from ..guardsink import GuardDeoptSink
+from ..mirstate import MirEmitter
+from .arrays import ArrayLowering
+from .bytes import BytesLowering
+from .contains import ContainsLowering
+from .dicts import DictLowering
+from .guards import GuardLowering
+from .ints import IntLowering
+from .seqs import SeqLowering
+from .sets import SetLowering
+from .strings import StringLowering
+from .structops import StructLowering
+
+
+##
+
+
+class BuiltinLowering:
+    """Composes the ten narrow builtin-type lowering collaborators over Layer 1-6 capabilities."""
+
+    def __init__(
+            self,
+            mir: MirEmitter,
+            assets: RuntimeAssets,
+            addr: FrameAddressing,
+            locks: ArrayLocks,
+            guards: GuardDeoptSink,
+            exc: ExceptionPads,
+            callouts: CallOutCoordinator,
+    ) -> None:
+        super().__init__()
+
+        self.arrays = ArrayLowering(mir, assets, locks, guards, callouts)
+        self.bytes = BytesLowering(mir, assets, guards, callouts)
+        self.contains = ContainsLowering(mir, assets, guards)
+        self.dicts = DictLowering(mir, assets, guards, callouts)
+        self.guards = GuardLowering(mir, assets, guards)
+        self.ints = IntLowering(mir, assets, addr, guards, exc, callouts)
+        self.seqs = SeqLowering(mir, assets, guards, callouts)
+        self.sets = SetLowering(mir, assets, guards)
+        self.strings = StringLowering(mir, assets, guards)
+        self.structs = StructLowering(mir, assets, locks, guards, callouts)

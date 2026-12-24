@@ -14,7 +14,8 @@ from ...bytecode.decoding import DecodedInstr
 from ...bytecode.decoding import decode
 from ...mir.nodes import Ty
 from ..ir.values import Value
-from ..lowering.rules import Emitter
+from ..lowering.assets import RuntimeAssets
+from ..lowering.mirstate import MirEmitter
 from ..profiling import probes
 from ..profiling.kinds.callees import Callee
 from ..profiling.kinds.callees import Callees
@@ -326,8 +327,14 @@ class Trips(Probe[int]):
     def words(self, instr: DecodedInstr) -> int:
         return 1
 
-    def record(self, e: Emitter, seen: ta.Sequence[Value], words: int) -> None:
-        b = e.b
+    def record(
+            self,
+            mir: MirEmitter,
+            assets: RuntimeAssets,
+            seen: ta.Sequence[Value],
+            words: int,
+    ) -> None:
+        b = mir.b
         w = b.copy(words)
         b.store(b.add(b.load(w, ty=Ty.L), 1), w, ty=Ty.L)
 

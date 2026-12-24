@@ -37,6 +37,14 @@ from ...profiling.kinds.operand_types import OperandTypes
 from ...profiling.kinds.receivers import Receivers
 from ...profiling.profile import EmptyProfile
 from ...profiling.profile import Profile
+from ..capabilities.branchpolicy import LandingBranchPolicy
+from ..capabilities.cfgstate import CfgState
+from ..capabilities.effects import FrameEffects
+from ..capabilities.framemodel import FrameStateModel
+from ..capabilities.graphemit import GraphEmitter
+from ..capabilities.inliningstate import InliningState
+from ..capabilities.policy import CompilePolicy
+from ..capabilities.scopes import LiftScopeStack
 from ..plans import NO_CALL_PLANS
 from ..plans import CallPlans
 from ..tracking import IMMUTABLE_TYPES
@@ -65,7 +73,6 @@ from .common import phi_preserves_type
 
 
 if ta.TYPE_CHECKING:
-    from ..lifter.context import LiftContext
     from ..lifter.joins import JoinAndLoopLifter
 
 
@@ -82,13 +89,13 @@ class _BranchCond:
     pre_state: FrameState | None = dc.field() | dc.field_options(repr_fn='short')
 
 
-def resumes_at(lf: LiftContext, block: Block) -> bool:
+def resumes_at(graph: GraphEmitter, block: Block) -> bool:
     """Whether any frame state made so far says the interpreter may finish a callee and go on at `block`."""
 
     def there(state: FrameState | None) -> bool:
         return state is not None and state.callee is not None and state.callee.resumed is block
 
-    for b in lf.graph.blocks[block.number:]:
+    for b in graph.graph.blocks[block.number:]:
         if (
             any(
                 there(op.state) and
@@ -105,7 +112,7 @@ def resumes_at(lf: LiftContext, block: Block) -> bool:
     return False
 
 
-def callee_instr_observed(lf: LiftContext, instr: DecodedInstr) -> bool:
+def callee_instr_observed(scopes: LiftScopeStack, instr: DecodedInstr) -> bool:
     """
     Whether the callee's own Tier-1 profile already proved a non-call instruction `instr` executes at runtime.
     (Un-inlined CALLs on cold arms are intentionally left to docs/81 `counted_sites` / `quiet_sites` so rare
@@ -116,10 +123,10 @@ def callee_instr_observed(lf: LiftContext, instr: DecodedInstr) -> bool:
         return False
 
     off = instr.offset
-    if off in lf.callee_despecialized:
+    if off in scopes.despecialized:
         return True
 
-    prof = lf.profile
+    prof = scopes.profile
     if isinstance(prof, EmptyProfile):
         return False
 
@@ -135,7 +142,9 @@ def callee_instr_observed(lf: LiftContext, instr: DecodedInstr) -> bool:
 
 
 def lift_body_instr(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        frames: FrameStateModel,
         instr: DecodedInstr,
         *,
         lift_instr: LiftInstrFn,
@@ -147,13 +156,13 @@ def lift_body_instr(
     the body can say where it has got to (docs/79); else from the body's call, which it makes itself.
     """
 
-    ctx = lf.inline
+    ctx = scopes.inline
     if ctx is None:
         lift_instr(instr)
         return True
 
-    cur, mark = lf.cur, len(lf.cur.ops)
-    before = lf.state.copy()
+    cur, mark = graph.cur, len(graph.cur.ops)
+    before = frames.state.copy()
     held = (
         set(ctx.owned_locals),
         set(ctx.maybe_unbound),
@@ -167,7 +176,7 @@ def lift_body_instr(
     try:
         lift_instr(instr)
     except NotInlinedError:
-        if lf.cur is not cur or lf.inline is not ctx:
+        if graph.cur is not cur or scopes.inline is not ctx:
             raise  # (not undone from here)
 
         is_call = instr.opinfo.name in ('CALL', 'CALL_KW')
@@ -175,14 +184,14 @@ def lift_body_instr(
             not ctx.quiet and
             not ctx.counting and
             not is_call and
-            (block_live or callee_instr_observed(lf, instr))
+            (block_live or callee_instr_observed(scopes, instr))
         ):
             # Do not silently turn a profile-proven live instruction inside a callee into a hot Leave trap:
             # abort the splice so the caller emits a direct fast call to the callee's own compiled code.
             raise
 
         del cur.ops[mark:]
-        lf.state = before
+        frames.state = before
         (
             ctx.owned_locals,
             ctx.maybe_unbound,
@@ -193,7 +202,7 @@ def lift_body_instr(
             ctx.loop_callouts,
             ctx.monomorphized,
         ) = held
-        cur.term = Leave(state=lf.frame_state(instr))
+        cur.term = Leave(state=frames.frame_state(instr))
         return False
 
     return True
@@ -278,7 +287,14 @@ def body_of(
     return post
 
 
-def body_number_of(lf: LiftContext, index: int, rep: Rep, arrival: BodyArrival, first: DecodedInstr) -> Value:
+def body_number_of(
+        graph: GraphEmitter,
+        frames: FrameStateModel,
+        index: int,
+        rep: Rep,
+        arrival: BodyArrival,
+        first: DecodedInstr,
+) -> Value:
     st, blk, ctx = arrival.state, arrival.block, arrival.ctx
     cur = st.locals[index]
     if isinstance(cur, Value) and cur.rep is rep:
@@ -297,26 +313,26 @@ def body_number_of(lf: LiftContext, index: int, rep: Rep, arrival: BodyArrival, 
             type(cur.obj) is int and
             -COMPACT_LIMIT < cur.obj < COMPACT_LIMIT
         ):
-            twin = lf.emit_at(ConstInt(value=cur.obj), block=blk)
+            twin = graph.emit_at(ConstInt(value=cur.obj), block=blk)
         elif rep is Rep.FLOAT and isinstance(cur, Const) and type(cur.obj) is float:
-            twin = lf.emit_at(ConstFloat(obj=cur.obj), block=blk)
+            twin = graph.emit_at(ConstFloat(obj=cur.obj), block=blk)
         else:
             unbox = UnboxInt if rep is Rep.INT else UnboxFloat
-            twin = lf.emit_at(unbox(args=[cur], state=lf.frame_state_at(first, st)), block=blk)
+            twin = graph.emit_at(unbox(args=[cur], state=frames.frame_state_at(first, st)), block=blk)
 
         twins[cur] = twin
 
     if index in ctx.owned_locals:
         if any(e.value is cur and not e.owned for e in st.stack):
             raise NotInlinedError('borrowed numeric local on stack')
-        lf.emit_at(Close(args=[cur]), block=blk)
+        graph.emit_at(Close(args=[cur]), block=blk)
         ctx.owned_locals.discard(index)
 
     return twin
 
 
 def scan_body_loops(
-        lf: LiftContext,
+        scopes: LiftScopeStack,
         joins: JoinAndLoopLifter,
         order: list[DecodedBlock],
         by_label: ta.Mapping[str, DecodedBlock],
@@ -359,7 +375,7 @@ def scan_body_loops(
                 elif name in SLOT_WRITERS:
                     note(instr.oparg, None)
                 elif name in LOCAL_WRITERS:
-                    for index in range(lf.code.co_nlocals):
+                    for index in range(scopes.code.co_nlocals):
                         note(index, None)
 
         stores[header] = found
@@ -368,16 +384,17 @@ def scan_body_loops(
 
 
 def get_callee_plans(
-        lf: LiftContext,
+        policy: CompilePolicy,
+        inlining_state: InliningState,
         code: types.CodeType,
         profile: Profile,
         decoded: DecodedCode,
 ) -> tuple[CallPlans, ta.Sequence[object]]:
-    if lf.plan_callee is None:
+    if policy.plan_callee is None:
         return NO_CALL_PLANS, ()
-    cached = lf.callee_plans.get(code)
+    cached = inlining_state.callee_plans.get(code)
     if cached is None:
-        cached = lf.callee_plans[code] = lf.plan_callee(code, profile, decoded)
+        cached = inlining_state.callee_plans[code] = policy.plan_callee(code, profile, decoded)
     return cached
 
 
@@ -390,14 +407,18 @@ class _CfgSplicer:
     __slots__ = (
         '_any_mono',
         '_body_blocks',
+        '_branches',
         '_by_label',
+        '_cfg',
+        '_effects',
         '_entry_label',
         '_entry_looped',
         '_entry_states',
         '_exits',
+        '_frames',
+        '_graph',
         '_in_loop_blocks',
         '_joins',
-        '_lf',
         '_lift_instr',
         '_live_blocks',
         '_loop_members',
@@ -407,13 +428,19 @@ class _CfgSplicer:
         '_order',
         '_outer_in_loop',
         '_preds',
+        '_scopes',
         '_start',
         '_typed_body_phis',
     )
 
     def __init__(
             self,
-            lf: LiftContext,
+            graph: GraphEmitter,
+            scopes: LiftScopeStack,
+            frames: FrameStateModel,
+            effects: FrameEffects,
+            branches: LandingBranchPolicy,
+            cfg: CfgState,
             joins: JoinAndLoopLifter,
             order: list[DecodedBlock],
             exits: list[Exit],
@@ -422,7 +449,12 @@ class _CfgSplicer:
             outer_in_loop: bool,
             only_raises_blks: set[Block] | None,
     ) -> None:
-        self._lf = lf
+        self._graph = graph
+        self._scopes = scopes
+        self._frames = frames
+        self._effects = effects
+        self._branches = branches
+        self._cfg = cfg
         self._lift_instr = lift_instr
         self._order = order
         self._exits = exits
@@ -430,13 +462,13 @@ class _CfgSplicer:
         self._only_raises_blks = only_raises_blks
         self._by_label = {b.label: b for b in order}
         self._loop_members, self._in_loop_blocks, self._loop_stores = scan_body_loops(
-            lf,
+            scopes,
             joins,
             order,
             self._by_label,
         )
         self._entry_label = order[0].label
-        self._start = lf.cur
+        self._start = graph.cur
 
         preds: dict[str, int] = {}
         for b in order:
@@ -453,7 +485,7 @@ class _CfgSplicer:
             if b.label == self._entry_label and not self._entry_looped:
                 hb = self._start
             else:
-                hb = lf.graph.new_block(f'spliced {b.label}')
+                hb = graph.graph.new_block(f'spliced {b.label}')
             hb.loop = self._start.loop or (b.label in self._in_loop_blocks)
             body_blocks[b.label] = hb
         self._body_blocks = body_blocks
@@ -473,9 +505,11 @@ class _CfgSplicer:
 
     def _feed(self, label: str, join: BodyJoin, arrival: BodyArrival) -> None:
         self._note_ctx(arrival.ctx)
-        lf = self._lf
-        saved = (lf.cur, lf.state, lf.inline)
-        lf.cur, lf.state, lf.inline = arrival.block, arrival.state, arrival.ctx
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
+        saved = (graph.cur, frames.state, scopes.inline)
+        graph.cur, frames.state, scopes.inline = arrival.block, arrival.state, arrival.ctx
         try:
             target = self._body_blocks[label]
             first_instr = self._by_label[label].instrs[0]
@@ -484,7 +518,7 @@ class _CfgSplicer:
             for at, phi in enumerate(join.stack_phis):
                 if phi is not None:
                     if phi.rep is Rep.REF:
-                        owned_v = lf.owned(arrival.state.stack[at], block=arrival.block, state=arrival.state)
+                        owned_v = frames.owned(arrival.state.stack[at], block=arrival.block, state=arrival.state)
                         arrival.state.stack[at] = Entry(owned_v, owned=True)
                     phi.incoming.append(arrival.state.stack[at].value)
 
@@ -493,7 +527,7 @@ class _CfgSplicer:
                     val = (
                         arrival.ctx.deferred[j]
                         if j < len(arrival.ctx.deferred) else
-                        lf.emit_at(Null(), block=arrival.block)
+                        graph.emit_at(Null(), block=arrival.block)
                     )
                     dphi.incoming.append(val)
 
@@ -501,13 +535,13 @@ class _CfgSplicer:
                 cur = arrival.state.locals[index]
                 if local_phi.rep is not Rep.REF:
                     rep = check.not_none(local_phi.rep)
-                    local_phi.incoming.append(body_number_of(lf, index, rep, arrival, first_instr))
+                    local_phi.incoming.append(body_number_of(graph, frames, index, rep, arrival, first_instr))
                 elif cur is UNBOUND:
-                    local_phi.incoming.append(lf.emit_at(Null(), block=arrival.block))
+                    local_phi.incoming.append(graph.emit_at(Null(), block=arrival.block))
                 elif index in arrival.ctx.owned_locals:
                     local_phi.incoming.append(ta.cast(Value, cur))
                 elif isinstance(cur, VirtualEmptyDict):
-                    d_v, _ = lf.materialize_virtual_empty_dict(
+                    d_v, _ = frames.materialize_virtual_empty_dict(
                         cur,
                         block=arrival.block,
                         state=arrival.state,
@@ -516,7 +550,7 @@ class _CfgSplicer:
                     )
                     local_phi.incoming.append(d_v)
                 else:
-                    owned_l = lf.owned(
+                    owned_l = frames.owned(
                         Entry(ta.cast(Value, cur), owned=False),
                         block=arrival.block,
                         state=arrival.state,
@@ -529,7 +563,7 @@ class _CfgSplicer:
                     if cur is not want:
                         raise NotInlinedError(f'body join invariant local {index}')
         finally:
-            lf.cur, lf.state, lf.inline = saved
+            graph.cur, frames.state, scopes.inline = saved
 
     def _edge(self, source: Block, label: str, state: State, ctx: Inline, *, two_way: bool) -> Block:
         target = self._body_blocks[label]
@@ -543,7 +577,7 @@ class _CfgSplicer:
 
         join = self._joins.setdefault(label, BodyJoin())
         if two_way:
-            edge = self._lf.graph.new_block('edge')
+            edge = self._graph.graph.new_block('edge')
             edge.preds = [source]
             edge.loop = source.loop
             edge.term = Jump(target=target)
@@ -557,7 +591,7 @@ class _CfgSplicer:
         return edge if two_way else target
 
     def _phi_of(self, target: Block, rep: Rep) -> Phi:
-        phi = ta.cast(Phi, self._lf.graph.add(Phi(rep=rep)))
+        phi = ta.cast(Phi, self._graph.graph.add(Phi(rep=rep)))
         target.phis.append(phi)
         return phi
 
@@ -783,17 +817,18 @@ class _CfgSplicer:
         if len(st.stack) != 1:
             raise NotInlinedError('stack')
 
+        frames = self._frames
         entry = st.stack.pop()
         if isinstance(entry.value, (VirtualTuple, VirtualEmptyDict)):
-            result = self._lf.boxed(entry)
+            result = frames.boxed(entry)
         elif entry.value.rep is not Rep.REF or entry.local is not None:
             result = Entry(entry.value)
         elif entry.owned:
             result = entry
         else:
-            result = Entry(self._lf.owned(entry), owned=True)
+            result = Entry(frames.owned(entry), owned=True)
 
-        self._exits.append(Exit(self._lf.cur, st, ctx, result))
+        self._exits.append(Exit(self._graph.cur, st, ctx, result))
 
     def _finish_for_iter(
             self,
@@ -803,16 +838,17 @@ class _CfgSplicer:
             ctx: Inline,
             resumable: bool,
     ) -> None:
-        lf = self._lf
-        if not resumable or len(st.stack) < 2 or not lf.is_static_null(st.stack[-1].value):
+        graph = self._graph
+        frames = self._frames
+        if not resumable or len(st.stack) < 2 or not self._cfg.is_static_null(st.stack[-1].value, self._scopes.inline):
             raise NotInlinedError('FOR_ITER')
 
         st.clear_types()
         ctx.done = True
         ctx.ran_python = True
-        source = lf.cur
-        state = lf.frame_state(last)
-        kind = lf.loop_kind(last)
+        source = graph.cur
+        state = frames.frame_state(last)
+        kind = self._branches.loop_kind(last)
         it_v = st.stack[-2].value
         if kind is None:
             if it_v.type is not None and it_v.type in ITER_LOOP_KINDS:
@@ -837,10 +873,10 @@ class _CfgSplicer:
 
         exhausted_label, body_label = block.successors
         body_state = st.copy()
-        body_edge_blk = lf.graph.new_block('for body')
+        body_edge_blk = graph.graph.new_block('for body')
         body_edge_blk.preds = [source]
         body_edge_blk.loop = source.loop
-        item_v_f = lf.emit_at(IterItem(type=elem_cls), block=body_edge_blk)
+        item_v_f = graph.emit_at(IterItem(type=elem_cls), block=body_edge_blk)
         body_state.stack.append(Entry(item_v_f, owned=True))
         if elem_cls is not None and (ever_f := _rt.type_version(elem_cls)):
             body_state.types[item_v_f] = TypeFact(elem_cls, ever_f)
@@ -848,7 +884,7 @@ class _CfgSplicer:
             target=self._edge(body_edge_blk, body_label, body_state, ctx, two_way=False),
         )
 
-        exh_edge_blk = lf.graph.new_block('for exhausted')
+        exh_edge_blk = graph.graph.new_block('for exhausted')
         exh_edge_blk.preds = [source]
         exh_edge_blk.loop = self._start.loop or (exhausted_label in self._in_loop_blocks)
         exh_edge_blk.term = Jump(
@@ -872,7 +908,9 @@ class _CfgSplicer:
             st: State,
             resumable: bool,
     ) -> _BranchCond | None:
-        lf = self._lf
+        graph = self._graph
+        frames = self._frames
+        branches = self._branches
         name = last.opinfo.name
         top = st.stack[-1]
         ways = (taken, fall)
@@ -886,19 +924,19 @@ class _CfgSplicer:
                 ways = (fall, taken)
 
             if resumable and not isinstance(top.value, (Const, ConstBool)):
-                cold_way = lf.cold_branch_way(last, ways[0], ways[1], self._by_label, in_inline=True)
+                cold_way = branches.cold_branch_way(last, ways[0], ways[1], self._by_label, in_inline=True)
                 if cold_way is not None and only_raises(self._by_label, self._by_label[ways[cold_way]]):
                     cold_way = None
                 if cold_way is not None:
-                    pre_state = lf.frame_state(last)
+                    pre_state = frames.frame_state(last)
 
             st.stack.pop()
             if top.value.rep is Rep.BOOL:
                 cond: Value = top.value
             elif isinstance(top.value, Const) and type(top.value.obj) is bool:
-                cond = lf.emit_at(ConstBool(value=top.value.obj))
+                cond = graph.emit_at(ConstBool(value=top.value.obj))
             else:
-                cond = lf.emit_at(IsTrue(args=[top.value]))
+                cond = graph.emit_at(IsTrue(args=[top.value]))
             return _BranchCond(cond, ways, given_up, close_on_hot, cold_way, pre_state)
 
         if (
@@ -910,30 +948,30 @@ class _CfgSplicer:
                 ways = (fall, taken)
 
             if resumable and not isinstance(top.value, (Const, VirtualTuple, VirtualEmptyDict)):
-                cold_way = lf.cold_branch_way(last, ways[0], ways[1], self._by_label, in_inline=True)
+                cold_way = branches.cold_branch_way(last, ways[0], ways[1], self._by_label, in_inline=True)
                 if cold_way is not None:
-                    pre_state = lf.frame_state(last)
+                    pre_state = frames.frame_state(last)
 
             st.stack.pop()
             if isinstance(top.value, Const):
-                cond = lf.emit_at(ConstBool(value=top.value.obj is None))
+                cond = graph.emit_at(ConstBool(value=top.value.obj is None))
             elif isinstance(top.value, (VirtualTuple, VirtualEmptyDict)):
-                cond = lf.emit_at(ConstBool(value=False))
+                cond = graph.emit_at(ConstBool(value=False))
             else:
-                cond = lf.emit_at(IsNone(args=[top.value]))
+                cond = graph.emit_at(IsNone(args=[top.value]))
 
             if top.owned:
-                if lf.type_of(top) in NO_FINALIZER:
+                if frames.type_of(top) in NO_FINALIZER:
                     if cold_way is not None:
                         close_on_hot = top.value
                     else:
-                        lf.emit_at(Close(args=[top.value]))
+                        graph.emit_at(Close(args=[top.value]))
                 else:
                     given_up = top.value
             return _BranchCond(cond, ways, given_up, close_on_hot, cold_way, pre_state)
 
         if resumable:
-            lf.cur.term = Leave(state=lf.frame_state(last))
+            graph.cur.term = Leave(state=frames.frame_state(last))
             return None
 
         raise NotInlinedError(name)
@@ -957,20 +995,23 @@ class _CfgSplicer:
         cold_way = branch_info.cold_way
         pre_state = branch_info.pre_state
 
-        lf = self._lf
-        source = lf.cur
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
+        effects = self._effects
+        source = graph.cur
         if isinstance(cond, ConstBool):
             way_i = 0 if cond.value else 1
             chosen = ways[way_i]
             if given_up is not None and way_i == 1:
-                lf.release_at(last, [given_up], then=self._by_label[chosen].instrs[0])
+                effects.release(last, [given_up], then=self._by_label[chosen].instrs[0])
             source.term = Jump(
-                target=self._edge(source, chosen, lf.state, ctx, two_way=False),
+                target=self._edge(source, chosen, frames.state, ctx, two_way=False),
             )
             return
 
         name = last.opinfo.name
-        br_counts = lf.profile.read(Branches, last.offset)
+        br_counts = scopes.profile.read(Branches, last.offset)
         arm_counts: tuple[int, int] | None = None
         if br_counts is not None:
             if name in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE'):
@@ -984,34 +1025,34 @@ class _CfgSplicer:
                 self._live_blocks.add(label)
 
             if way_i == cold_way and pre_state is not None:
-                cold_blk = lf.graph.new_block('cold branch')
+                cold_blk = graph.graph.new_block('cold branch')
                 cold_blk.preds = [source]
                 cold_blk.loop = source.loop
                 cold_blk.term = Leave(state=pre_state)
                 targets.append(cold_blk)
 
             elif given_up is not None and way_i == 1:
-                edge = lf.graph.new_block('edge')
+                edge = graph.graph.new_block('edge')
                 edge.preds = [source]
                 edge.loop = source.loop
                 edge_st = st.copy()
                 edge_ctx = copy_inline(ctx)
-                saved = (lf.cur, lf.state, lf.inline)
-                lf.cur, lf.state, lf.inline = edge, edge_st, edge_ctx
+                saved = (graph.cur, frames.state, scopes.inline)
+                graph.cur, frames.state, scopes.inline = edge, edge_st, edge_ctx
                 try:
-                    lf.release_at(last, [given_up], then=self._by_label[label].instrs[0])
-                    lf.cur.term = Jump(
-                        target=self._edge(lf.cur, label, lf.state, edge_ctx, two_way=False),
+                    effects.release(last, [given_up], then=self._by_label[label].instrs[0])
+                    graph.cur.term = Jump(
+                        target=self._edge(graph.cur, label, frames.state, edge_ctx, two_way=False),
                     )
                 finally:
-                    lf.cur, lf.state, lf.inline = saved
+                    graph.cur, frames.state, scopes.inline = saved
                 targets.append(edge)
 
             elif close_on_hot is not None and way_i == 1:
-                edge = lf.graph.new_block('edge')
+                edge = graph.graph.new_block('edge')
                 edge.preds = [source]
                 edge.loop = source.loop
-                lf.emit_at(Close(args=[close_on_hot]), block=edge)
+                graph.emit_at(Close(args=[close_on_hot]), block=edge)
                 edge.term = Jump(
                     target=self._edge(edge, label, st, ctx, two_way=False),
                 )
@@ -1030,7 +1071,9 @@ class _CfgSplicer:
             ctx: Inline,
             block_live: bool,
     ) -> None:
-        lf = self._lf
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
         control = last.opinfo.control
         resumable = ctx.resumed is not None
 
@@ -1038,28 +1081,28 @@ class _CfgSplicer:
             self._finish_return(st, ctx)
 
         elif control == 'next':
-            if not lift_body_instr(lf, last, lift_instr=self._lift_instr, block_live=block_live):
+            if not lift_body_instr(graph, scopes, frames, last, lift_instr=self._lift_instr, block_live=block_live):
                 return
-            ctx = check.not_none(lf.inline)
+            ctx = check.not_none(scopes.inline)
             self._note_ctx(ctx)
             if block_live:
                 self._live_blocks.add(block.successors[0])
-            lf.cur.term = Jump(
-                target=self._edge(lf.cur, block.successors[0], lf.state, ctx, two_way=False),
+            graph.cur.term = Jump(
+                target=self._edge(graph.cur, block.successors[0], frames.state, ctx, two_way=False),
             )
 
         elif control == 'jump':
             if last.opinfo.name == 'JUMP_BACKWARD':
-                lf.emit_at(BackEdge(
+                graph.emit_at(BackEdge(
                     instr=last,
-                    state=lf.frame_state(last, next_instr=last),
+                    state=frames.frame_state(last, next_instr=last),
                 ))
                 ctx.done = True
                 ctx.ran_python = True
             if block_live:
                 self._live_blocks.add(block.successors[0])
-            lf.cur.term = Jump(
-                target=self._edge(lf.cur, block.successors[0], st, ctx, two_way=False),
+            graph.cur.term = Jump(
+                target=self._edge(graph.cur, block.successors[0], st, ctx, two_way=False),
             )
 
         elif control == 'for_iter':
@@ -1071,17 +1114,19 @@ class _CfgSplicer:
         else:
             if not resumable:
                 raise NotInlinedError(last.opinfo.name)
-            lf.cur.term = Leave(state=lf.frame_state(last))
+            graph.cur.term = Leave(state=frames.frame_state(last))
 
     def run(self) -> tuple[int, bool]:
-        lf = self._lf
-        init_ctx = check.not_none(lf.inline)
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
+        init_ctx = check.not_none(scopes.inline)
         if self._entry_looped:
             self._start.term = Jump(
-                target=self._edge(self._start, self._entry_label, lf.state, init_ctx, two_way=False),
+                target=self._edge(self._start, self._entry_label, frames.state, init_ctx, two_way=False),
             )
         else:
-            self._entry_states[self._entry_label] = (lf.state, init_ctx)
+            self._entry_states[self._entry_label] = (frames.state, init_ctx)
 
         for block in self._order:
             if block.label in self._joins:
@@ -1091,30 +1136,37 @@ class _CfgSplicer:
             else:
                 continue  # (unreachable: every predecessor left via Leave or only_raises)
 
-            lf.cur = self._body_blocks[block.label]
-            lf.state = st
-            lf.inline = ctx
+            graph.cur = self._body_blocks[block.label]
+            frames.state = st
+            scopes.inline = ctx
             ctx.in_loop = self._outer_in_loop or (block.label in self._in_loop_blocks)
             if len(st.stack) != block.entry_depth:
                 raise NotInlinedError('body stack depth mismatch')
 
             if only_raises(self._by_label, block):
-                lf.cur.term = Leave(state=lf.frame_state(block.instrs[0]))
+                graph.cur.term = Leave(state=frames.frame_state(block.instrs[0]))
                 if self._only_raises_blks is not None:
-                    self._only_raises_blks.add(lf.cur)
+                    self._only_raises_blks.add(graph.cur)
                 continue
 
             block_live = block.label in self._live_blocks
             left_early = False
             for instr in block.instrs[:-1]:
-                if not lift_body_instr(lf, instr, lift_instr=self._lift_instr, block_live=block_live):
+                if not lift_body_instr(
+                    graph,
+                    scopes,
+                    frames,
+                    instr,
+                    lift_instr=self._lift_instr,
+                    block_live=block_live,
+                ):
                     left_early = True
                     break
             if left_early:
                 continue
 
-            st = lf.state
-            ctx = check.not_none(lf.inline)
+            st = frames.state
+            ctx = check.not_none(scopes.inline)
             self._note_ctx(ctx)
             self._step_terminator(block, block.instrs[-1], st, ctx, block_live)
 
@@ -1126,7 +1178,12 @@ class _CfgSplicer:
 
 
 def splice_cfg(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        frames: FrameStateModel,
+        effects: FrameEffects,
+        branches: LandingBranchPolicy,
+        cfg: CfgState,
         joins: JoinAndLoopLifter,
         order: list[DecodedBlock],
         exits: list[Exit],
@@ -1142,7 +1199,12 @@ def splice_cfg(
     """
 
     return _CfgSplicer(
-        lf,
+        graph,
+        scopes,
+        frames,
+        effects,
+        branches,
+        cfg,
         joins,
         order,
         exits,

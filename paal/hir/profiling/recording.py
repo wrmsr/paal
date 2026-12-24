@@ -19,11 +19,16 @@ from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
 from ..ir.traits import OpTraits
-from ..lifting.rules import Lifting
-from ..lowering.rules import Emitter
 from ..lowering.rules import lowers
 from .probes import Probe
 from .store import ProfileStore
+
+
+if ta.TYPE_CHECKING:
+    from ..lifting.capabilities.framemodel import FrameStateModel
+    from ..lifting.capabilities.graphemit import GraphEmitter
+    from ..lifting.capabilities.scopes import LiftScopeStack
+    from ..lowering.mirlowering import Lowerer
 
 
 ##
@@ -45,8 +50,8 @@ class Record(Op):
 
 
 @lowers(Record)
-def _record(e: Emitter, op: Record) -> MirValue | None:
-    op.probe.record(e, op.args, op.words)
+def _record(lo: Lowerer, op: Record) -> MirValue | None:
+    op.probe.record(lo.mir, lo.assets, op.args, op.words)
     return None
 
 
@@ -84,7 +89,7 @@ _TYPED_CALL_OBJS: tuple[object, ...] = (
 )
 
 
-def _is_typed_call(lf: Lifting, callee: object) -> bool:
+def _is_typed_call(scopes: LiftScopeStack, callee: object) -> bool:
     if isinstance(callee, Const):
         return callee.obj in _TYPED_CALL_OBJS
     if isinstance(callee, ReadGlobal):
@@ -92,7 +97,7 @@ def _is_typed_call(lf: Lifting, callee: object) -> bool:
 
     if isinstance(callee, Generic) and callee.instr.opinfo.name in ('LOAD_GLOBAL', 'LOAD_ATTR'):
         idx = callee.instr.oparg >> 1
-        names = lf.code.co_names
+        names = scopes.code.co_names
         return 0 <= idx < len(names) and names[idx] in _TYPED_CALL_NAMES
 
     return False
@@ -101,10 +106,18 @@ def _is_typed_call(lf: Lifting, callee: object) -> bool:
 class Recorder:
     """A compile's recording, woven in: the lifter calls `before` at every instruction."""
 
-    def __init__(self, lifting: Lifting, recording: Recording) -> None:
+    def __init__(
+            self,
+            graph: GraphEmitter,
+            scopes: LiftScopeStack,
+            frames: FrameStateModel,
+            recording: Recording,
+    ) -> None:
         super().__init__()
 
-        self._l = lifting
+        self._graph = graph
+        self._scopes = scopes
+        self._frames = frames
         self._probes = recording.probes
         self._store = recording.store
         self._only = recording.only
@@ -114,18 +127,19 @@ class Recorder:
         return self._only.get(probe_name, frozenset())
 
     def before(self, instr: DecodedInstr) -> None:
-        lf = self._l
-        if lf.inline is not None:
+        scopes = self._scopes
+        if scopes.inline is not None:
             return  # (a body spliced in: its instructions are its own code object's, whose store is another)
-        stack = lf.state.stack
+        st = self._frames.state
+        stack = st.stack
         opname = instr.opinfo.name
         base = len(stack) - instr.opinfo.pops(instr.oparg)
-        blk = id(lf.state)
+        blk = id(st)
         is_typed = False
 
         if opname in ('LOAD_GLOBAL', 'LOAD_ATTR'):
             idx = instr.oparg >> 1
-            names = lf.code.co_names
+            names = scopes.code.co_names
             if 0 <= idx < len(names) and names[idx] in _TYPED_CALL_NAMES:
                 self._call_depth_names[(blk, base)] = names[idx]
             else:
@@ -134,7 +148,7 @@ class Recorder:
         elif opname == 'CALL' and instr.oparg in (1, 2):
             is_typed = (
                 self._call_depth_names.pop((blk, base), None) is not None or
-                (base >= 0 and _is_typed_call(lf, stack[base].value))
+                (base >= 0 and _is_typed_call(scopes, stack[base].value))
             )
 
         elif base >= 0:
@@ -152,4 +166,4 @@ class Recorder:
             if any(isinstance(v, Null) for v in seen):
                 continue
             words = self._store.words(probe.name, instr.offset, probe.words(instr))
-            lf.emit(Record(probe=probe, instr=instr, args=seen, words=words))
+            self._graph.emit(Record(probe=probe, instr=instr, args=seen, words=words))

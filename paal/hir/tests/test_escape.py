@@ -4381,6 +4381,8 @@ def test_s2_build_tuple_contains_and_inline_values_virtual_record() -> None:
     from ... import _rt  # noqa: PLC0415
     from ...symbols import SymbolTable  # noqa: PLC0415
     from ..ir.ops import VirtualRecord  # noqa: PLC0415
+    from ..lowering.inputs import LowerOptions  # noqa: PLC0415
+    from ..lowering.inputs import LowerTarget  # noqa: PLC0415
     from ..lowering.mirlowering import Lowerer  # noqa: PLC0415
     from ..runtime.compiling import Inputs  # noqa: PLC0415
     from ..runtime.compiling import build_graph  # noqa: PLC0415
@@ -4407,13 +4409,15 @@ def test_s2_build_tuple_contains_and_inline_values_virtual_record() -> None:
         assert vrs_fb and all(k == 'inline_obj' for _, k, _ in vrs_fb[0].alloc_stores), vrs_fb
         assert [a for _, _, a in vrs_fb[0].alloc_stores] == ['z', 'x', 'y'], vrs_fb[0].alloc_stores
         lo_fb = Lowerer(
-            g_fb,
-            deopt_insertion_order.__code__,
-            helpers=no_vm_helpers,
-            name='s2_no_vm_fb',
-            site_plans=sp_fb,
+            LowerTarget(
+                graph=g_fb,
+                code=deopt_insertion_order.__code__,
+                helpers=no_vm_helpers,
+                name='s2_no_vm_fb',
+            ),
+            LowerOptions(site_plans=sp_fb),
         )
-        assert not lo_fb.use_deopt_vm
+        assert not lo_fb.assets.use_deopt_vm
         mir_fb = lo_fb.lower()
         assert mir_fb is not None
         mir_fb.dispose()

@@ -38,7 +38,6 @@ from ...utils import dataclasses as dc
 from ..lifting.subtypes import collect_subtype_versions
 from ..lifting.subtypes import populate_version_table
 from ..lifting.subtypes import versions_fit_mask
-from ..lowering.context import OOM_MESSAGE
 from ..lowering.deoptvm import DeoptTableBuilder
 from ..lowering.deps import DepSet
 from ..lowering.entries import CALL_BOUND
@@ -49,6 +48,7 @@ from ..lowering.entries import FOR_ITER_STUB
 from ..lowering.entries import SEND_STUB
 from ..lowering.entries import layout as entry_layout
 from ..lowering.entries import stubs as entry_stubs
+from ..lowering.lowerrecords import OOM_MESSAGE
 from ..lowering.sitewords import SiteWords
 from ..matching import CompiledMatcher
 from ..profiling.store import ProfileStore

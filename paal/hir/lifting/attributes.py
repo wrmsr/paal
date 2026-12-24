@@ -49,6 +49,13 @@ from .attrspecial import SpecialAttrRules
 from .attrstore import AttributeStoreRules
 from .attrstore import can_unbox_for_member  # noqa: F401
 from .attrstore import unbox_for_member  # noqa: F401
+from .capabilities.branchpolicy import LandingBranchPolicy
+from .capabilities.coercer import ValueCoercer
+from .capabilities.effects import FrameEffects
+from .capabilities.framemodel import FrameStateModel
+from .capabilities.graphemit import GraphEmitter
+from .capabilities.policy import CompilePolicy
+from .capabilities.scopes import LiftScopeStack
 from .inlining.common import LiftInstrFn
 from .plans import FieldPlan
 from .plans import plan_class_attr
@@ -62,7 +69,6 @@ from .plans import plan_method_behind_dict
 from .plans import plan_own_value
 from .plans import plan_property
 from .plans import uses_object_class
-from .rules import Lifting
 from .subtypes import plan_subtype_load
 from .tracking import Entry
 from .tracking import TypeFact
@@ -108,37 +114,54 @@ def _one_parameter(code: types.CodeType) -> bool:
 
 
 class AttributeRules:
-    def __init__(self, lifting: Lifting, splicer: Splicer) -> None:
+    def __init__(
+            self,
+            graph: GraphEmitter,
+            scopes: LiftScopeStack,
+            policy: CompilePolicy,
+            frames: FrameStateModel,
+            coercer: ValueCoercer,
+            effects: FrameEffects,
+            branches: LandingBranchPolicy,
+            splicer: Splicer,
+    ) -> None:
         super().__init__()
 
-        self._l = lifting
+        self._graph = graph
+        self._scopes = scopes
+        self._policy = policy
+        self._frames = frames
+        self._effects = effects
+        self._branches = branches
         self._splicer = splicer
-        self._special = SpecialAttrRules(lifting, splicer)
-        self._stores = AttributeStoreRules(lifting, splicer)
+        self._special = SpecialAttrRules(graph, scopes, policy, frames, effects, splicer)
+        self._stores = AttributeStoreRules(graph, scopes, policy, frames, coercer, effects, branches, splicer)
 
     def load(self, instr: DecodedInstr, lift_instr: LiftInstrFn) -> bool:
         """LOAD_ATTR, either form."""
 
-        lf = self._l
-        st = lf.state
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
+        st = frames.state
         owner = st.stack[-1]
-        name = lf.code.co_names[instr.oparg >> 1]
+        name = scopes.code.co_names[instr.oparg >> 1]
         if (
                 owner.value.rep is Rep.INT and
                 (instr.oparg & 1) and
                 name in ('bit_length', 'bit_count') and
-                not lf.observed
+                not self._policy.observed
         ):
             method = getattr(int, name)
-            lf.pin(method)
-            st.stack[-1] = Entry(lf.emit(Const(obj=method, type=type(method))))
+            graph.pin(method)
+            st.stack[-1] = Entry(graph.emit(Const(obj=method, type=type(method))))
             st.stack.append(owner)
             return True
 
         if owner.value.rep is not Rep.REF or owner.local is not None:
             return False
         if isinstance(owner.value, (VirtualTuple, VirtualEmptyDict)):
-            owner = st.stack[-1] = lf.as_object(owner)
+            owner = st.stack[-1] = frames.as_object(owner)
 
         v = owner.value
         if isinstance(v, Const) and type(v.obj) is types.ModuleType:
@@ -147,51 +170,51 @@ class AttributeRules:
         # the owner is a class, itself: known to be (a constant), or seen to be and asked
         if isinstance(v, Const) and isinstance(v.obj, type):
             if self._off_class(instr, owner, name, v.obj, known=True):
-                if lf.inline is not None and lf.profile.receiver(instr.offset) is None:
-                    lf.inline.monomorphized = True
+                if scopes.inline is not None and scopes.profile.receiver(instr.offset) is None:
+                    scopes.inline.monomorphized = True
                 return True
 
             return False
 
-        itself = lf.profile.receiver(instr.offset)
+        itself = scopes.profile.receiver(instr.offset)
         if itself is not None:
             return self._off_class(instr, owner, name, itself, known=False)
 
-        poly_classes = lf.profile.receiver_classes(instr.offset)
+        poly_classes = scopes.profile.receiver_classes(instr.offset)
         if poly_classes is not None:
             if self._polymorphic_class(instr, owner, name, poly_classes):
                 return True
 
-        known = lf.known_type(v)
-        seen = lf.profile.operand_types(instr.offset)
+        known = frames.known_type(v)
+        seen = scopes.profile.operand_types(instr.offset)
         cls = known if known is not None else seen[0] if seen else None
         if cls is None:
-            if name == '__class__' and not (instr.oparg & 1) and lf.paired_null(instr) is None:
-                res = lf.emit(LoadClass(args=[v], state=lf.frame_state(instr)))
+            if name == '__class__' and not (instr.oparg & 1) and scopes.paired_null(instr) is None:
+                res = graph.emit(LoadClass(args=[v], state=frames.frame_state(instr)))
                 st.stack[-1] = Entry(res, owned=True)
                 if owner.owned:
-                    lf.release(instr, [v])
+                    self._effects.release(instr, [v])
                 return True
 
             if (
                     name in ('__name__', '__qualname__') and not (instr.oparg & 1) and
-                    lf.paired_null(instr) is None and isinstance(v, TypeOf) and
+                    scopes.paired_null(instr) is None and isinstance(v, TypeOf) and
                     (tver := _rt.type_version(type))
             ):
-                lf.guard_type(v, type, tver, lf.frame_state(instr))
-                res = lf.emit(LoadTypeName(args=[v], qualname=(name == '__qualname__')))
+                frames.guard_type(v, type, tver, frames.frame_state(instr))
+                res = graph.emit(LoadTypeName(args=[v], qualname=(name == '__qualname__')))
                 st.stack[-1] = Entry(res, owned=True)
                 if owner.owned:
-                    lf.release(instr, [v])
+                    self._effects.release(instr, [v])
                 return True
 
-            poly = lf.profile.receiver_types(instr.offset)
-            samples = lf.profile.receiver_sample_types(instr.offset)
+            poly = scopes.profile.receiver_types(instr.offset)
+            samples = scopes.profile.receiver_sample_types(instr.offset)
             if samples is not None and self._subtype_load(instr, owner, name, samples, allow_method=poly is None):
                 return True
             if poly is not None:
                 return self._polymorphic(instr, owner, name, poly, lift_instr)
-            hint_cls = lf.hint_type(v)
+            hint_cls = frames.hint_type(v)
             if hint_cls is not None:
                 return self._off_instance(instr, owner, name, hint_cls, lift_instr)
             return False
@@ -200,20 +223,20 @@ class AttributeRules:
                 cls is type and
                 name in ('__name__', '__qualname__') and
                 not (instr.oparg & 1) and
-                lf.paired_null(instr) is None and
+                scopes.paired_null(instr) is None and
                 (tver := _rt.type_version(type))
         ):
-            lf.guard_type(v, type, tver, lf.frame_state(instr))
-            res = lf.emit(LoadTypeName(args=[v], qualname=(name == '__qualname__')))
+            frames.guard_type(v, type, tver, frames.frame_state(instr))
+            res = graph.emit(LoadTypeName(args=[v], qualname=(name == '__qualname__')))
             st.stack[-1] = Entry(res, owned=True)
             if owner.owned:
-                lf.release(instr, [v])
+                self._effects.release(instr, [v])
             return True
 
         if not self._off_instance(instr, owner, name, cls, lift_instr):
             return False
-        if lf.inline is not None and known is not None and (not seen or seen[0] is None):
-            lf.inline.monomorphized = True
+        if scopes.inline is not None and known is not None and (not seen or seen[0] is None):
+            scopes.inline.monomorphized = True
         return True
 
     def _polymorphic_class(self, instr: DecodedInstr, owner: Entry, name: str, classes: tuple[type, ...]) -> bool:
@@ -221,9 +244,11 @@ class AttributeRules:
 
         if len(classes) < 2 or len(set(classes)) != len(classes):
             return False
-        lf = self._l
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
         method_form = bool(instr.oparg & 1)
-        null = None if method_form else lf.paired_null(instr)
+        null = None if method_form else scopes.paired_null(instr)
         use_paired_null = (
             null is not None and
             all(plan_class_member(c, name) is not None for c in classes)
@@ -234,15 +259,15 @@ class AttributeRules:
         last_i = len(classes) - 1
         for i, cls in enumerate(classes):
             def make_cond(c: type = cls) -> Value:
-                lf.pin(c)
-                return lf.emit(IsSame(
-                    args=[owner_v, lf.emit(Const(obj=c, type=type))],
+                graph.pin(c)
+                return graph.emit(IsSame(
+                    args=[owner_v, graph.emit(Const(obj=c, type=type))],
                 ))
 
             def run_arm(c: type = cls, checked: bool = i < last_i) -> bool:
                 return self._off_class(
                     instr,
-                    lf.state.stack[-1],
+                    frames.state.stack[-1],
                     name,
                     c,
                     known=checked,
@@ -255,7 +280,7 @@ class AttributeRules:
         if not self._splicer.split_polymorphic(arms, join_note='cls attr join'):
             return False
         if use_paired_null and null is not None:
-            lf.skip(null)
+            scopes.skip(null)
         return True
 
     def _polymorphic(
@@ -273,9 +298,11 @@ class AttributeRules:
         versions = tuple(_rt.type_version(c) for c in classes)
         if not all(versions):
             return False
-        lf = self._l
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
         method_form = bool(instr.oparg & 1)
-        null = None if method_form else lf.paired_null(instr)
+        null = None if method_form else scopes.paired_null(instr)
         use_paired_null = (
             null is not None and
             all(
@@ -289,15 +316,15 @@ class AttributeRules:
         last_i = len(classes) - 1
         for i, (cls, ver) in enumerate(zip(classes, versions)):
             def make_cond(c: type = cls, v: int = ver) -> Value:
-                lf.pin(c)
-                return lf.emit(IsTypeVersion(args=[owner_v], cls=c, version=v))
+                graph.pin(c)
+                return graph.emit(IsTypeVersion(args=[owner_v], cls=c, version=v))
 
             def run_arm(c: type = cls, v: int = ver, checked: bool = i < last_i) -> bool:
                 if checked:
-                    lf.state.types[owner_v] = TypeFact(c, v)
+                    frames.state.types[owner_v] = TypeFact(c, v)
                 return self._off_instance(
                     instr,
-                    lf.state.stack[-1],
+                    frames.state.stack[-1],
                     name,
                     c,
                     lift_instr,
@@ -310,15 +337,15 @@ class AttributeRules:
         if not self._splicer.split_polymorphic(arms, join_note='attr join'):
             return False
         if use_paired_null and null is not None:
-            lf.skip(null)
+            scopes.skip(null)
 
         if method_form or use_paired_null:
-            fn_val = lf.state.stack[-2].value
+            fn_val = frames.state.stack[-2].value
             if (
                     isinstance(fn_val, Phi) and len(fn_val.incoming) == len(classes) and
                     all(isinstance(c, Const) for c in fn_val.incoming)
             ):
-                lf.state.poly_types[fn_val] = tuple(
+                frames.state.poly_types[fn_val] = tuple(
                     (c.obj, owner_v, TypeFact(cls, ver))
                     for c, cls, ver in zip(fn_val.incoming, classes, versions)
                     if isinstance(c, Const)
@@ -340,10 +367,12 @@ class AttributeRules:
         or megamorphic unshadowable inherited methods sharing a common base class.
         """
 
-        lf = self._l
-        st = lf.state
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
+        st = frames.state
         method_form = bool(instr.oparg & 1)
-        null = None if method_form else lf.paired_null(instr)
+        null = None if method_form else scopes.paired_null(instr)
         can_method = allow_method and (method_form or null is not None)
         sp = plan_subtype_load(samples, name, allow_method=can_method)
         if sp is None:
@@ -351,10 +380,10 @@ class AttributeRules:
         if sp.kind == 'member' and method_form:
             return False
 
-        state = lf.frame_state(instr)
+        state = frames.frame_state(instr)
         v = owner.value
-        lf.pin(sp.base)
-        lf.emit(GuardVersionSet(
+        graph.pin(sp.base)
+        graph.emit(GuardVersionSet(
             base=sp.base,
             attr=name,
             kind=sp.kind,
@@ -367,7 +396,7 @@ class AttributeRules:
             state=state,
         ))
         if sp.kind == 'member':
-            val = lf.emit(LoadMember(
+            val = graph.emit(LoadMember(
                 args=[v],
                 offset=sp.offset,
                 kind=sp.member_kind,
@@ -378,12 +407,12 @@ class AttributeRules:
             ))
             st.stack[-1] = Entry(val)
             if owner.owned:
-                lf.release(instr, [v])
+                self._effects.release(instr, [v])
             return True
 
         if sp.kind == 'slot':
-            lf.pin(name)
-            val = lf.emit(LoadField(
+            graph.pin(name)
+            val = graph.emit(LoadField(
                 args=[v],
                 offset=sp.offset,
                 valid_offset=0,
@@ -393,50 +422,43 @@ class AttributeRules:
             ))
             st.stack[-1] = Entry(val, owned=True)
             if method_form:
-                st.stack.append(Entry(lf.emit(Null())))
+                st.stack.append(Entry(graph.emit(Null())))
             if owner.owned:
-                lf.release(instr, [v])
+                self._effects.release(instr, [v])
             return True
 
-        lf.pin(sp.method_func)
-        st.stack[-1] = Entry(lf.emit(Const(obj=sp.method_func, type=fixed_type(sp.method_func))))
+        graph.pin(sp.method_func)
+        st.stack[-1] = Entry(graph.emit(Const(obj=sp.method_func, type=fixed_type(sp.method_func))))
         st.stack.append(owner)
         if null is not None:
-            lf.skip(null)
+            scopes.skip(null)
         return True
 
     # a module
 
     def _off_module(self, instr: DecodedInstr, name: str, module: types.ModuleType) -> bool:
-        """
-        A name read off a module that is itself a constant here - `check.state`, `os.path`: the module's dict is
-        the module's for good, so the name is read as a global of that dict is. A definition is a guard on the
-        name's watched cell and the object as a constant (a function so read is one a call can splice); anything
-        else is the value from the cell. Only a name the dict has now: one it lacks is the module's `__getattr__`'s,
-        or an error, and the interpreter's either way.
-        """
-
-        lf = self._l
-        st = lf.state
+        graph = self._graph
+        frames = self._frames
+        st = frames.state
         names = module.__dict__
         if type(names) is not dict or name not in names or not _rt.global_watch_available():
             return False
         found = names[name]
         if type(found) is types.LazyImportType:
             return False
-        state = lf.frame_state(instr)
+        state = frames.frame_state(instr)
         if is_definition(found):
-            lf.emit(GuardGlobal(
+            graph.emit(GuardGlobal(
                 global_name=name,
                 obj=found,
                 globals=names,
                 builtins=names,
                 state=state,
             ))
-            lf.pin(found)
-            value = Entry(lf.emit(Const(obj=found, type=fixed_type(found))))
+            graph.pin(found)
+            value = Entry(graph.emit(Const(obj=found, type=fixed_type(found))))
         else:
-            read = lf.emit(ReadGlobal(
+            read = graph.emit(ReadGlobal(
                 global_name=name,
                 globals=names,
                 builtins=names,
@@ -445,10 +467,10 @@ class AttributeRules:
             ))
             value = Entry(read, owned=True)
 
-        lf.pin(module)
+        graph.pin(module)
         st.stack[-1] = value  # (the module was a constant: nothing of it to give up)
         if instr.oparg & 1:
-            st.stack.append(Entry(lf.emit(Null())))
+            st.stack.append(Entry(graph.emit(Null())))
         return True
 
     # a class, itself
@@ -463,15 +485,15 @@ class AttributeRules:
             *,
             known: bool,
     ) -> None:
-        lf = self._l
+        graph = self._graph
         if not known:
-            lf.emit(GuardIs(args=[owner], obj=cls, state=state))
-            lf.pin(cls)
+            graph.emit(GuardIs(args=[owner], obj=cls, state=state))
+            graph.pin(cls)
 
-        lf.emit(GuardClassVersion(args=[owner], version=version, state=state))
+        graph.emit(GuardClassVersion(args=[owner], version=version, state=state))
         if meta_version:
             # (a metaclass other than `type`: it has nothing of the name while it is as it was)
-            lf.guard_type(owner, type(cls), meta_version, state)
+            self._frames.guard_type(owner, type(cls), meta_version, state)
 
     def _off_class(
             self,
@@ -484,30 +506,36 @@ class AttributeRules:
             allow_paired_null: bool = True,
             skip_paired_null: bool = True,
     ) -> bool:
-        lf = self._l
-        st = lf.state
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
+        st = frames.state
         method_form = bool(instr.oparg & 1)
-        null = None if (method_form or not allow_paired_null) else lf.paired_null(instr)
-        state = lf.frame_state(instr)
+        null = None if (method_form or not allow_paired_null) else scopes.paired_null(instr)
+        state = frames.frame_state(instr)
 
         if method_form or null is not None:
             # for a call: (what the class has, the class or nothing)
             member = plan_class_member(cls, name)
             if member is not None:
                 self._guard_class(owner.value, cls, member.version, member.meta_version, state, known=known)
-                lf.record_class_assumption('class_member', cls, name, member.member, flag=member.bound)
-                lf.pin(member.member)
-                func = lf.emit(Const(obj=member.member, type=fixed_type(member.member)))
+                graph.record_class_assumption('class_member', cls, name, member.member, flag=member.bound)
+                graph.pin(member.member)
+                func = graph.emit(Const(obj=member.member, type=fixed_type(member.member)))
                 st.stack[-1] = Entry(func)
                 if null is not None and skip_paired_null:
-                    lf.skip(null)
+                    scopes.skip(null)
 
                 if member.bound:
                     st.stack.append(owner)  # (a classmethod's function, and the class)
                 else:
-                    st.stack.append(Entry(lf.emit(Null())))
+                    st.stack.append(Entry(graph.emit(Null())))
                     if owner.owned:
-                        lf.release(instr, [owner.value], then=lf.after(null) if null is not None else None)
+                        self._effects.release(
+                            instr,
+                            [owner.value],
+                            then=scopes.after(null) if null is not None else None,
+                        )
 
                 return True
 
@@ -519,15 +547,19 @@ class AttributeRules:
                         break
                 if found_new is object.__new__:
                     self._guard_class(owner.value, cls, ver, 0, state, known=known)
-                    lf.record_class_assumption('ctor_new', cls, '__new__', object.__new__)
-                    lf.pin(object.__new__)
-                    func = lf.emit(Const(obj=object.__new__, type=fixed_type(object.__new__)))
+                    graph.record_class_assumption('ctor_new', cls, '__new__', object.__new__)
+                    graph.pin(object.__new__)
+                    func = graph.emit(Const(obj=object.__new__, type=fixed_type(object.__new__)))
                     st.stack[-1] = Entry(func)
                     if null is not None and skip_paired_null:
-                        lf.skip(null)
-                    st.stack.append(Entry(lf.emit(Null())))
+                        scopes.skip(null)
+                    st.stack.append(Entry(graph.emit(Null())))
                     if owner.owned:
-                        lf.release(instr, [owner.value], then=lf.after(null) if null is not None else None)
+                        self._effects.release(
+                            instr,
+                            [owner.value],
+                            then=scopes.after(null) if null is not None else None,
+                        )
                     return True
 
             if method_form:
@@ -537,22 +569,22 @@ class AttributeRules:
         if attr is None:
             return False
         self._guard_class(owner.value, cls, attr.version, attr.meta_version, state, known=known)
-        lf.record_class_assumption('class_attr', cls, name, attr.value)
-        lf.pin(attr.value)
+        graph.record_class_assumption('class_attr', cls, name, attr.value)
+        graph.pin(attr.value)
         if attr.value_version:
             # (the value's own type, where that can change: given a `__get__`, the read would be its to answer)
-            held = lf.emit(Const(obj=attr.value))
-            lf.emit(GuardType(
+            held = graph.emit(Const(obj=attr.value))
+            graph.emit(GuardType(
                 args=[held],
                 cls=type(attr.value),
                 version=attr.value_version,
                 state=state,
             ))
-            lf.pin(type(attr.value))
+            graph.pin(type(attr.value))
 
-        st.stack[-1] = Entry(lf.emit(Const(obj=attr.value, type=fixed_type(attr.value))))
+        st.stack[-1] = Entry(graph.emit(Const(obj=attr.value, type=fixed_type(attr.value))))
         if owner.owned:
-            lf.release(instr, [owner.value])
+            self._effects.release(instr, [owner.value])
         return True
 
     # an instance
@@ -570,36 +602,32 @@ class AttributeRules:
             cold_method_form: bool = False,
             cold_next_offset: int = -1,
     ) -> Value:
-        lf = self._l
-        lf.guard_type(owner, cls, field.version, state)
+        graph = self._graph
+        self._frames.guard_type(owner, cls, field.version, state)
         if field.default_version:
-            # What the class has of the name, behind the instance's own value, is of a type that can change: given
-            # a `__set__` it would win over the instance's value. Its type is held to the version it was planned at.
-            held = lf.emit(Const(obj=field.default))
-            lf.emit(GuardType(
+            held = graph.emit(Const(obj=field.default))
+            graph.emit(GuardType(
                 args=[held],
                 cls=type(field.default),
                 version=field.default_version,
                 state=state,
             ))
-            lf.pin(field.default)
-            lf.pin(type(field.default))
+            graph.pin(field.default)
+            graph.pin(type(field.default))
 
         if field.tuple_index >= 0:
-            return lf.emit(LoadTupleItem(args=[owner], index=field.tuple_index, state=state))
+            return graph.emit(LoadTupleItem(args=[owner], index=field.tuple_index, state=state))
         if field.fallback:
-            lf.pin(field.default)
+            graph.pin(field.default)
         if cold_attr:
-            lf.pin(cold_attr)
-        use_md = bool(field.valid_offset) and lf.use_managed_dict(instr, cls)
+            graph.pin(cold_attr)
+        use_md = bool(field.valid_offset) and self._policy.use_managed_dict(instr, cls)
         attr = name if use_md else ''
         if attr:
-            lf.pin(attr)
+            graph.pin(attr)
 
-        # an instance value (inline or __slots__) with nothing of the name on the class, read under
-        # `except AttributeError:`: its absence jumps straight to the handler's body with no exception made.
-        landing = lf.landing(instr, state) if not field.has_default else None
-        return lf.emit(LoadField(
+        landing = self._branches.landing(instr, state) if not field.has_default else None
+        return graph.emit(LoadField(
             args=[owner],
             offset=field.offset,
             valid_offset=field.valid_offset,
@@ -625,18 +653,19 @@ class AttributeRules:
             null: DecodedInstr | None,
             skip_paired_null: bool,
     ) -> bool:
-        lf = self._l
-        st = lf.state
-        # for a call: (what the type has, the owner) - the callable and its first argument, no bound method made
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
+        st = frames.state
         method = plan_method(cls, name)
         if method is not None:
-            lf.guard_type(owner.value, cls, method.version, state)
-            lf.record_class_assumption('method', cls, name, method.member, extra_obj=method.bound_cls)
+            frames.guard_type(owner.value, cls, method.version, state)
+            graph.record_class_assumption('method', cls, name, method.member, extra_obj=method.bound_cls)
             if method.keys_version:
-                use_md = lf.use_managed_dict(instr, cls)
+                use_md = self._policy.use_managed_dict(instr, cls)
                 if use_md:
-                    lf.pin(name)
-                lf.emit(GuardUnshadowed(
+                    graph.pin(name)
+                graph.emit(GuardUnshadowed(
                     args=[owner.value],
                     cls=cls,
                     keys_version=method.keys_version,
@@ -646,36 +675,38 @@ class AttributeRules:
                     state=state,
                 ))
 
-            lf.pin(method.member)
-            st.stack[-1] = Entry(lf.emit(Const(
+            graph.pin(method.member)
+            st.stack[-1] = Entry(graph.emit(Const(
                 obj=method.member, type=fixed_type(method.member),
             )))
             if method.bound_cls is not None:
-                lf.pin(method.bound_cls)
-                st.stack.append(Entry(lf.emit(Const(
+                graph.pin(method.bound_cls)
+                st.stack.append(Entry(graph.emit(Const(
                     obj=method.bound_cls, type=fixed_type(method.bound_cls),
                 ))))
                 if owner.owned:
-                    lf.release(instr, [owner.value], then=lf.after(null) if null is not None else None)
+                    self._effects.release(
+                        instr,
+                        [owner.value],
+                        then=scopes.after(null) if null is not None else None,
+                    )
             else:
                 st.stack.append(owner)
 
             if null is not None and skip_paired_null:
-                lf.skip(null)
+                scopes.skip(null)
             return True
 
         lazy = plan_method_behind_dict(cls, name)
         if lazy is not None:
-            # (a type whose instances get a dict on first use - `io.StringIO`: the type's method, while the
-            # instance has none)
-            lf.guard_type(owner.value, cls, lazy.version, state)
-            lf.record_class_assumption('method_lazy', cls, name, lazy.member)
-            lf.emit(GuardNoDict(args=[owner.value], offset=lazy.dict_offset, state=state))
-            lf.pin(lazy.member)
-            st.stack[-1] = Entry(lf.emit(Const(obj=lazy.member, type=fixed_type(lazy.member))))
+            frames.guard_type(owner.value, cls, lazy.version, state)
+            graph.record_class_assumption('method_lazy', cls, name, lazy.member)
+            graph.emit(GuardNoDict(args=[owner.value], offset=lazy.dict_offset, state=state))
+            graph.pin(lazy.member)
+            st.stack[-1] = Entry(graph.emit(Const(obj=lazy.member, type=fixed_type(lazy.member))))
             st.stack.append(owner)
             if null is not None and skip_paired_null:
-                lf.skip(null)
+                scopes.skip(null)
             return True
 
         return False
@@ -690,10 +721,12 @@ class AttributeRules:
             method_form: bool,
             lift_instr: LiftInstrFn,
     ) -> bool:
-        lf = self._l
-        # a property: the getter's body, in place of the read (docs/79) - a call of the getter with the
-        # owner, which the read's one stack entry is
-        if not lf.can_call_out(instr):
+        graph = self._graph
+        scopes = self._scopes
+        policy = self._policy
+        frames = self._frames
+        effects = self._effects
+        if not policy.can_call_out(instr):
             return False
         guard_prop = (
             (prop.prop_obj, prop.prop_version, prop.fget_offset, prop.fget_valid_offset, prop.getter)
@@ -708,61 +741,56 @@ class AttributeRules:
             guard_self=(owner.value, cls, prop.version),
             guard_prop=guard_prop,
         ):
-            lf.pin(cls)
-            lf.record_class_assumption(
+            graph.pin(cls)
+            graph.record_class_assumption(
                 'property',
                 cls,
-                lf.code.co_names[instr.oparg >> 1],
+                scopes.code.co_names[instr.oparg >> 1],
                 prop.getter,
                 extra_obj=prop.prop_obj,
             )
             if method_form:
-                lf.state.stack.append(Entry(lf.emit(Null())))
+                frames.state.stack.append(Entry(graph.emit(Null())))
             return True
 
         if prop.prop_obj is not None:
             return False
 
-        # ... or, a body that is not spliced, the getter called - with the owner, which its stack entry is, and
-        # no detour through the descriptor (docs/82: CPython's LOAD_ATTR_PROPERTY). A getter of one parameter
-        # and nothing to bind, whose code has a state to be entered through.
-        # (the plain form only: in the method form a NULL goes on top of the result, which the frame does not
-        # have when what ran is asked after - that read stays the instruction it is)
         code = prop.getter.__code__
         entered = _rt.code_state_addr(code) if _one_parameter(code) and not method_form else 0
         if not entered:
             return False
-        lf.guard_type(owner.value, cls, prop.version, state)
-        lf.record_class_assumption(
+        frames.guard_type(owner.value, cls, prop.version, state)
+        graph.record_class_assumption(
             'property',
             cls,
-            lf.code.co_names[instr.oparg >> 1],
+            scopes.code.co_names[instr.oparg >> 1],
             prop.getter,
             extra_obj=prop.prop_obj,
         )
-        lf.call_out()
-        st = lf.state
+        effects.call_out()
+        st = frames.state
         owner_entry = st.stack[-1]
-        then = lf.after(instr)
-        result = lf.emit(CallGetter(
+        then = scopes.after(instr)
+        result = graph.emit(CallGetter(
             args=[owner_entry.value],
             instr=instr,
             func_addr=id(prop.getter),
             state_addr=entered,
-            state=lf.frame_state(instr, next_instr=then),
-            observed=lf.observed,
+            state=frames.frame_state(instr, next_instr=then),
+            observed=policy.observed,
         ))
         st.stack[-1] = Entry(result, owned=True)
         for kept in (cls, prop.getter, code):
-            lf.pin(kept)
+            graph.pin(kept)
 
-        if lf.inline is not None:
+        if scopes.inline is not None:
             if owner_entry.owned and owner_entry.value.rep is Rep.REF:
-                lf.release(instr, [owner_entry.value])
+                effects.release(instr, [owner_entry.value])
         else:
-            lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
+            graph.emit(CheckBreaker(instr=instr, state=frames.frame_state(then)))
 
-        lf.ran_python(then)
+        effects.ran_python(then)
         return True
 
     def _off_instance_field(
@@ -775,18 +803,16 @@ class AttributeRules:
             state: FrameState,
             method_form: bool,
     ) -> bool:
-        lf = self._l
-        st = lf.state
-        # Non-data descriptor on the class (e.g. `@cached_property`, `@dispatch.method(instance_cache=True)`):
-        # on first access per instance the inline slot is NULL; call `PyObject_GetAttr` on a cold side path so
-        # fresh instances populate the cache without triggering deopt storms.
+        graph = self._graph
+        scopes = self._scopes
+        st = self._frames.state
         use_cold = (
             field.has_default and
             not field.fallback and
             field.valid_offset > 0 and
             field.tuple_index < 0 and
-            not lf.observed and
-            lf.inline is None and
+            not self._policy.observed and
+            scopes.inline is None and
             not (type(field.default).__flags__ & _METHOD_DESCRIPTOR_FLAG)
         )
         value = self._field(
@@ -798,10 +824,10 @@ class AttributeRules:
             state,
             cold_attr=name if use_cold else '',
             cold_method_form=method_form if use_cold else False,
-            cold_next_offset=lf.after(instr).resume_offset if use_cold else -1,
+            cold_next_offset=scopes.after(instr).resume_offset if use_cold else -1,
         )
         if (
-            lf.inline is not None and
+            scopes.inline is not None and
             isinstance(owner.value, Const) and
             type(owner.value.obj) is cls and
             not field.has_default
@@ -817,31 +843,31 @@ class AttributeRules:
                     is_definition(cur) or
                     (
                         not method_form and
-                        (nxt := lf.next_in_block(instr)) is not None and
+                        (nxt := scopes.next_in_block(instr)) is not None and
                         nxt.opinfo.name == 'LOAD_ATTR'
                     )
                 )
             ):
-                lf.emit(GuardIs(
+                graph.emit(GuardIs(
                     args=[value],
                     obj=cur,
                     state=dc.replace(state, drops=(*state.drops, value)),
                 ))
-                lf.pin(cur)
-                lf.emit(Close(args=[value]))
-                lf.inline.monomorphized = True
-                st.stack[-1] = Entry(lf.emit(Const(obj=cur, type=fixed_type(cur))))
+                graph.pin(cur)
+                graph.emit(Close(args=[value]))
+                scopes.inline.monomorphized = True
+                st.stack[-1] = Entry(graph.emit(Const(obj=cur, type=fixed_type(cur))))
                 if method_form:
-                    st.stack.append(Entry(lf.emit(Null())))
+                    st.stack.append(Entry(graph.emit(Null())))
                 return True
 
         if use_cold:
             st.clear_types()
         st.stack[-1] = Entry(value, owned=True)
         if method_form:
-            st.stack.append(Entry(lf.emit(Null())))
+            st.stack.append(Entry(graph.emit(Null())))
         if owner.owned:
-            lf.release(instr, [owner.value])
+            self._effects.release(instr, [owner.value])
         return True
 
     def _off_instance_shared(
@@ -854,28 +880,26 @@ class AttributeRules:
             state: FrameState,
             method_form: bool,
     ) -> bool:
-        lf = self._l
-        st = lf.state
-        # a plain value the class has, which no instance has one of its own over: `self.LIMIT`, `self.Nested(...)`
-        lf.guard_type(owner.value, cls, shared.version, state)
-        lf.record_class_assumption('class_value', cls, name, shared.value)
-        lf.pin(shared.value)
+        graph = self._graph
+        frames = self._frames
+        st = frames.state
+        frames.guard_type(owner.value, cls, shared.version, state)
+        graph.record_class_assumption('class_value', cls, name, shared.value)
+        graph.pin(shared.value)
         if shared.value_version:
-            held = lf.emit(Const(obj=shared.value))
-            lf.emit(GuardType(
+            held = graph.emit(Const(obj=shared.value))
+            graph.emit(GuardType(
                 args=[held],
                 cls=type(shared.value),
                 version=shared.value_version,
                 state=state,
             ))
-            lf.pin(type(shared.value))
+            graph.pin(type(shared.value))
 
-        if shared.keys_version and lf.use_managed_dict(instr, cls):
-            # Materialized `__dict__` (`valid == 0`) may hold an instance value shadowing the class default:
-            # probe the managed dict via `ll_load_managed_dict` with `shared.value` as fallback (0 deopts!).
-            lf.pin(name)
-            lf.pin(cls)
-            got = lf.emit(LoadField(
+        if shared.keys_version and self._policy.use_managed_dict(instr, cls):
+            graph.pin(name)
+            graph.pin(cls)
+            got = graph.emit(LoadField(
                 args=[owner.value],
                 offset=0,
                 valid_offset=shared.valid_offset,
@@ -890,7 +914,7 @@ class AttributeRules:
             st.stack[-1] = Entry(got, owned=True)
         else:
             if shared.keys_version:
-                lf.emit(GuardUnshadowed(
+                graph.emit(GuardUnshadowed(
                     args=[owner.value],
                     cls=cls,
                     keys_version=shared.keys_version,
@@ -900,14 +924,14 @@ class AttributeRules:
                     state=state,
                 ))
 
-            st.stack[-1] = Entry(lf.emit(Const(
+            st.stack[-1] = Entry(graph.emit(Const(
                 obj=shared.value, type=fixed_type(shared.value),
             )))
 
         if method_form:
-            st.stack.append(Entry(lf.emit(Null())))
+            st.stack.append(Entry(graph.emit(Null())))
         if owner.owned:
-            lf.release(instr, [owner.value])
+            self._effects.release(instr, [owner.value])
         return True
 
     def _off_instance(
@@ -921,21 +945,23 @@ class AttributeRules:
             allow_paired_null: bool = True,
             skip_paired_null: bool = True,
     ) -> bool:
-        lf = self._l
-        st = lf.state
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
+        st = frames.state
         method_form = bool(instr.oparg & 1)
-        null = None if (method_form or not allow_paired_null) else lf.paired_null(instr)
-        state = lf.frame_state(instr)
+        null = None if (method_form or not allow_paired_null) else scopes.paired_null(instr)
+        state = frames.frame_state(instr)
 
         if name == '__class__' and not method_form and null is None and uses_object_class(cls):
             ver = _rt.type_version(cls)
             if ver:
-                lf.guard_type(owner.value, cls, ver, state)
-                lf.record_class_assumption('object_class', cls, '__class__')
-                lf.pin(cls)
-                st.stack[-1] = Entry(lf.emit(Const(obj=cls, type=fixed_type(cls))))
+                frames.guard_type(owner.value, cls, ver, state)
+                graph.record_class_assumption('object_class', cls, '__class__')
+                graph.pin(cls)
+                st.stack[-1] = Entry(graph.emit(Const(obj=cls, type=fixed_type(cls))))
                 if owner.owned:
-                    lf.release(instr, [owner.value])
+                    self._effects.release(instr, [owner.value])
                 return True
 
         if (method_form or null is not None) and self._off_instance_method(
@@ -956,8 +982,8 @@ class AttributeRules:
             return self._off_instance_field(instr, owner, name, cls, field, state, method_form)
 
         if (getset := plan_getset(cls, name)) is not None and not method_form:
-            lf.guard_type(owner.value, cls, getset.version, state)
-            got = lf.emit(LoadGetSet(
+            frames.guard_type(owner.value, cls, getset.version, state)
+            got = graph.emit(LoadGetSet(
                 args=[owner.value],
                 attr=name,
                 getter_addr=getset.getter_addr,
@@ -965,12 +991,12 @@ class AttributeRules:
             ))
             st.stack[-1] = Entry(got, owned=True)
             if owner.owned:
-                lf.release(instr, [owner.value])
+                self._effects.release(instr, [owner.value])
             return True
 
         if (member := plan_member(cls, name)) is not None and not method_form and null is None:
-            lf.guard_type(owner.value, cls, member.version, state)
-            got = lf.emit(LoadMember(
+            frames.guard_type(owner.value, cls, member.version, state)
+            got = graph.emit(LoadMember(
                 args=[owner.value],
                 offset=member.offset,
                 kind=member.kind,
@@ -980,10 +1006,10 @@ class AttributeRules:
                 type=_member_py_type(member.kind),
                 state=state if member.kind in MEMBER_LOAD_LEAVES else None,
             ))
-            lf.pin(cls)
+            graph.pin(cls)
             st.stack[-1] = Entry(got, owned=False)
             if owner.owned:
-                lf.release(instr, [owner.value])
+                self._effects.release(instr, [owner.value])
             return True
 
         if (shared := plan_class_value(cls, name)) is not None:
@@ -992,13 +1018,13 @@ class AttributeRules:
         if not method_form and null is None:
             method = plan_method(cls, name)
             if method is not None and type(method.member) is types.FunctionType:
-                lf.guard_type(owner.value, cls, method.version, state)
-                lf.record_class_assumption('method', cls, name, method.member, extra_obj=method.bound_cls)
+                frames.guard_type(owner.value, cls, method.version, state)
+                graph.record_class_assumption('method', cls, name, method.member, extra_obj=method.bound_cls)
                 if method.keys_version:
-                    use_md = lf.use_managed_dict(instr, cls)
+                    use_md = self._policy.use_managed_dict(instr, cls)
                     if use_md:
-                        lf.pin(name)
-                    lf.emit(GuardUnshadowed(
+                        graph.pin(name)
+                    graph.emit(GuardUnshadowed(
                         args=[owner.value],
                         cls=cls,
                         keys_version=method.keys_version,
@@ -1008,19 +1034,19 @@ class AttributeRules:
                         state=state,
                     ))
 
-                lf.pin(method.member)
+                graph.pin(method.member)
                 if method.bound_cls is not None:
-                    lf.pin(method.bound_cls)
-                    recv: Value = lf.emit(Const(
+                    graph.pin(method.bound_cls)
+                    recv: Value = graph.emit(Const(
                         obj=method.bound_cls, type=fixed_type(method.bound_cls),
                     ))
                 else:
                     recv = owner.value
 
-                bm = lf.emit(MakeBoundMethod(args=[recv], func=method.member))
+                bm = graph.emit(MakeBoundMethod(args=[recv], func=method.member))
                 st.stack[-1] = Entry(bm, owned=True)
                 if owner.owned:
-                    lf.release(instr, [owner.value])
+                    self._effects.release(instr, [owner.value])
                 return True
 
         return False
@@ -1028,44 +1054,37 @@ class AttributeRules:
     # an instance's own value, read through its dict
 
     def own_value(self, instr: DecodedInstr) -> bool:
-        """
-        `obj.__dict__['name']` - LOAD_ATTR `__dict__`, a constant str, BINARY_OP `[]`, one after another: the
-        instance's own value of the name, whatever the class has of it. (How a property that shadows its field
-        reads the field: a dataclass library's generated getters are this one line, and with it an instruction of
-        the graph their bodies are spliced where they are read.) Read as an instance value is, past the type's
-        guard; an instance with no value of the name, or whose values are no longer inline, leaves at the read of
-        `__dict__` - the interpreter makes the dict and finds the value, or raises KeyError.
-        """
-
-        lf = self._l
-        st = lf.state
-        if instr.oparg & 1 or lf.code.co_names[instr.oparg >> 1] != '__dict__':
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
+        st = frames.state
+        if instr.oparg & 1 or scopes.code.co_names[instr.oparg >> 1] != '__dict__':
             return False
-        const = lf.next_in_block(instr)
-        subscr = lf.next_in_block(const) if const is not None else None
+        const = scopes.next_in_block(instr)
+        subscr = scopes.next_in_block(const) if const is not None else None
         if const is None or subscr is None or const.opinfo.name != 'LOAD_CONST' or \
                 subscr.opinfo.name != 'BINARY_OP' or subscr.oparg != _SUBSCR:
             return False
 
-        name = lf.code.co_consts[const.oparg]
+        name = scopes.code.co_consts[const.oparg]
         owner = st.stack[-1]
         if type(name) is not str or owner.value.rep is not Rep.REF or owner.local is not None:
             return False
         fact = st.types.get(owner.value)
-        seen = lf.profile.operand_types(instr.offset)
+        seen = scopes.profile.operand_types(instr.offset)
         cls = fact.cls if fact is not None else seen[0] if seen else None
         if cls is None:
             return False
         plan = plan_own_value(cls, sys.intern(name))
         if plan is None:
             return False
-        state = lf.frame_state(instr)
-        lf.guard_type(owner.value, cls, plan.version, state)
-        use_md = bool(plan.valid_offset) and lf.use_managed_dict(instr, cls)
+        state = frames.frame_state(instr)
+        frames.guard_type(owner.value, cls, plan.version, state)
+        use_md = bool(plan.valid_offset) and self._policy.use_managed_dict(instr, cls)
         iname = sys.intern(name) if use_md else ''
         if iname:
-            lf.pin(iname)
-        value = lf.emit(LoadField(
+            graph.pin(iname)
+        value = graph.emit(LoadField(
             args=[owner.value],
             offset=plan.offset,
             valid_offset=plan.valid_offset,
@@ -1074,10 +1093,10 @@ class AttributeRules:
             state=state,
         ))
         st.stack[-1] = Entry(value, owned=True)
-        lf.take(const)
-        lf.take(subscr)
+        scopes.take(const)
+        scopes.take(subscr)
         if owner.owned:
-            lf.release(instr, [owner.value], then=lf.after(subscr))
+            self._effects.release(instr, [owner.value], then=scopes.after(subscr))
         return True
 
     # special methods, super(), stores and deletes

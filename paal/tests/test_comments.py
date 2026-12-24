@@ -14,6 +14,8 @@ from .. import get_compiled_metadata
 from ..bytecode.naming import bytecode_notes
 from ..bytecode.naming import sym_name
 from ..cpy.pipeline import legalize
+from ..hir.lowering.inputs import LowerOptions
+from ..hir.lowering.inputs import LowerTarget
 from ..hir.lowering.mirlowering import Lowerer
 from ..hir.runtime.compiling import INLINE_REFCOUNTS
 from ..hir.runtime.compiling import build_graph
@@ -47,15 +49,14 @@ def _compile_mir(fn, arch: str, monkeypatch: pytest.MonkeyPatch, *, comments: bo
     graph = build_graph(code, made)
     helpers = SymbolTable(_rt.get_helper_addrs())
     lowerer = Lowerer(
-        graph,
-        code,
-        helpers=helpers,
-        name=sym_name(code, made.tier.kind),
-        notes=bytecode_notes(code) if comments else None,
-        header=(
-            f'jit {made.tier.kind} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({arch})'
-        ) if comments else None,
-        site_plans=made.site_plans,
+        LowerTarget(graph=graph, code=code, helpers=helpers, name=sym_name(code, made.tier.kind)),
+        LowerOptions(
+            notes=bytecode_notes(code) if comments else None,
+            header=(
+                f'jit {made.tier.kind} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({arch})'
+            ) if comments else None,
+            site_plans=made.site_plans,
+        ),
     )
     mir = legalize(lowerer.lower(), helpers, inline_refcounts=INLINE_REFCOUNTS)
     if comments:

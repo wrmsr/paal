@@ -53,12 +53,13 @@ _guards = RuleBuilder[PeaStepCtx, PeaStepResult](name='pea_guards')
 
 @_guards.on(group='guards')
 def _step_guard_type(ctx: PeaStepCtx, op: GuardType) -> PeaStepResult | None:
-    if ctx.analyzer.dtor_cap_owners and op.cls in IMMUTABLE_TYPES and op.cls in NO_FINALIZER:
+    if ctx.tracker.dtor_cap_owners and op.cls in IMMUTABLE_TYPES and op.cls in NO_FINALIZER:
         note_post_capture_nofin(ctx, op)
 
     st = ctx.st
     blk = ctx.blk
-    a = ctx.analyzer
+    eff = ctx.effects
+    tr = ctx.tracker
     arg0 = op.args[0]
 
     if arg0 in st.aliases:
@@ -68,11 +69,11 @@ def _step_guard_type(ctx: PeaStepCtx, op: GuardType) -> PeaStepResult | None:
             desc = ost.desc
             if desc.cls is op.cls:
                 if not op.version or op.version == desc.version or desc.cls in (tuple, list, dict):
-                    a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
+                    eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
                 else:
                     ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
-                    a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='guard_cls_ver', vid=vid))
-                a.folded_vids.add(vid)
+                    eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='guard_cls_ver', vid=vid))
+                tr.folded_vids.add(vid)
                 return HANDLED
             return None
 
@@ -87,7 +88,7 @@ def _step_guard_type(ctx: PeaStepCtx, op: GuardType) -> PeaStepResult | None:
                 (not op.version or op.version == ost.desc.version or op.cls in (tuple, list, dict))
         ):
             ctx.stepper._record_state_snapshot(blk, op, st, exclude_vid=entry.vid)  # noqa: SLF001
-            a.block_folds[blk].append(FoldOp(
+            eff.block_folds[blk].append(FoldOp(
                 block=blk,
                 op=op,
                 kind='guard_not_none',
@@ -101,7 +102,7 @@ def _step_guard_type(ctx: PeaStepCtx, op: GuardType) -> PeaStepResult | None:
             for li_n, lb_n in list(st.locals_.items()):
                 if lb_n.nullable is entry:
                     st.locals_[li_n] = LocalBinding(vid=entry.vid, live_flag=None)
-            a.folded_vids.add(entry.vid)
+            tr.folded_vids.add(entry.vid)
             return HANDLED
 
     return None
@@ -114,8 +115,8 @@ def _step_guard_non_null(ctx: PeaStepCtx, op: GuardNonNull) -> PeaStepResult | N
         vid = st.aliases[op.args[0]]
         ost = st.objects.get(vid)
         if ost is not None and ost.kind in ('virtual', 'half_virtual'):
-            ctx.analyzer.block_folds[ctx.blk].append(FoldOp(block=ctx.blk, op=op, kind='delete', vid=vid))
-            ctx.analyzer.folded_vids.add(vid)
+            ctx.effects.block_folds[ctx.blk].append(FoldOp(block=ctx.blk, op=op, kind='delete', vid=vid))
+            ctx.tracker.folded_vids.add(vid)
             return HANDLED
     return None
 
@@ -131,8 +132,8 @@ def _step_guard_no_dict(ctx: PeaStepCtx, op: GuardNoDict) -> PeaStepResult | Non
                 ost.kind in ('virtual', 'half_virtual') and
                 (ost.desc.cls.__dictoffset__ == 0 or isinstance(ost.desc, RecordDesc))
         ):
-            ctx.analyzer.block_folds[ctx.blk].append(FoldOp(block=ctx.blk, op=op, kind='delete', vid=vid))
-            ctx.analyzer.folded_vids.add(vid)
+            ctx.effects.block_folds[ctx.blk].append(FoldOp(block=ctx.blk, op=op, kind='delete', vid=vid))
+            ctx.tracker.folded_vids.add(vid)
             return HANDLED
     return None
 
@@ -171,8 +172,8 @@ def _step_guard_unshadowed(ctx: PeaStepCtx, op: GuardUnshadowed) -> PeaStepResul
                         (ost.desc.cls.__dictoffset__ == 0 or _alloc_attr_unshadowed(ost, op.attr))
                     )
             ):
-                ctx.analyzer.block_folds[ctx.blk].append(FoldOp(block=ctx.blk, op=op, kind='delete', vid=vid))
-                ctx.analyzer.folded_vids.add(vid)
+                ctx.effects.block_folds[ctx.blk].append(FoldOp(block=ctx.blk, op=op, kind='delete', vid=vid))
+                ctx.tracker.folded_vids.add(vid)
                 return HANDLED
     return None
 
@@ -189,8 +190,8 @@ def _step_guard_tuple_len(ctx: PeaStepCtx, op: GuardTupleLen) -> PeaStepResult |
                 isinstance(ost.desc, TupleDesc) and
                 op.size == ost.desc.size
         ):
-            ctx.analyzer.block_folds[ctx.blk].append(FoldOp(block=ctx.blk, op=op, kind='delete', vid=vid))
-            ctx.analyzer.folded_vids.add(vid)
+            ctx.effects.block_folds[ctx.blk].append(FoldOp(block=ctx.blk, op=op, kind='delete', vid=vid))
+            ctx.tracker.folded_vids.add(vid)
             return HANDLED
     return None
 
@@ -206,8 +207,8 @@ def _step_guard_list_or_tuple(ctx: PeaStepCtx, op: GuardListOrTuple) -> PeaStepR
                 ost.kind in ('virtual', 'half_virtual') and
                 isinstance(ost.desc, (TupleDesc, ListDesc))
         ):
-            ctx.analyzer.block_folds[ctx.blk].append(FoldOp(block=ctx.blk, op=op, kind='delete', vid=vid))
-            ctx.analyzer.folded_vids.add(vid)
+            ctx.effects.block_folds[ctx.blk].append(FoldOp(block=ctx.blk, op=op, kind='delete', vid=vid))
+            ctx.tracker.folded_vids.add(vid)
             return HANDLED
     return None
 
@@ -225,8 +226,8 @@ def _step_guard_empty_dict(ctx: PeaStepCtx, op: GuardEmptyDict) -> PeaStepResult
                 isinstance(ost.desc, DictDesc) and
                 len(ost.fields) == 0
         ):
-            ctx.analyzer.block_folds[ctx.blk].append(FoldOp(block=ctx.blk, op=op, kind='delete', vid=vid))
-            ctx.analyzer.folded_vids.add(vid)
+            ctx.effects.block_folds[ctx.blk].append(FoldOp(block=ctx.blk, op=op, kind='delete', vid=vid))
+            ctx.tracker.folded_vids.add(vid)
             return HANDLED
     return None
 
@@ -235,7 +236,8 @@ def _step_guard_empty_dict(ctx: PeaStepCtx, op: GuardEmptyDict) -> PeaStepResult
 def _step_contains(ctx: PeaStepCtx, op: Contains) -> PeaStepResult | None:
     st = ctx.st
     blk = ctx.blk
-    a = ctx.analyzer
+    eff = ctx.effects
+    tr = ctx.tracker
 
     # 1. Virtual dict membership query (`k in vdict`)
     if len(op.args) == 2 and op.args[1] in st.aliases and op.kind in (None, dict):
@@ -249,10 +251,10 @@ def _step_contains(ctx: PeaStepCtx, op: Contains) -> PeaStepResult | None:
                 (ck := canon_dict_key(op.args[0])) is not None
         ):
             present = ('d', ck) in ost.fields
-            a.block_folds[blk].append(
+            eff.block_folds[blk].append(
                 FoldOp(block=blk, op=op, kind='const_bool', vid=vid, const_val=(present ^ op.negate)),
             )
-            a.folded_vids.add(vid)
+            tr.folded_vids.add(vid)
             return HANDLED
 
     # 1b. Virtual tuple membership query (`needle in (e0, ..., e_{n-1})`, len <= 4)
@@ -272,10 +274,10 @@ def _step_contains(ctx: PeaStepCtx, op: Contains) -> PeaStepResult | None:
                 ost.desc.size <= 4
         ):
             if ost.desc.size == 0:
-                a.block_folds[blk].append(
+                eff.block_folds[blk].append(
                     FoldOp(block=blk, op=op, kind='const_bool', vid=vid, const_val=bool(op.negate)),
                 )
-                a.folded_vids.add(vid)
+                tr.folded_vids.add(vid)
                 return HANDLED
 
             elem_vals: list[Value] = []
@@ -292,14 +294,14 @@ def _step_contains(ctx: PeaStepCtx, op: Contains) -> PeaStepResult | None:
                 if esc is not None:
                     eneedle, *eelems = esc
                     ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
-                    a.block_folds[blk].append(FoldOp(
+                    eff.block_folds[blk].append(FoldOp(
                         block=blk,
                         op=op,
                         kind='tuple_contains',
                         vid=vid,
                         extra=(eneedle, tuple(eelems), op.negate),
                     ))
-                    a.folded_vids.add(vid)
+                    tr.folded_vids.add(vid)
                     return HANDLED
 
     # 2. Virtual 2-tuple key lookup (`(k0, k1) in dict_or_frozendict`)
@@ -311,14 +313,14 @@ def _step_contains(ctx: PeaStepCtx, op: Contains) -> PeaStepResult | None:
             if esc is not None:
                 edct, er0, er1 = esc
                 ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
-                a.block_folds[blk].append(FoldOp(
+                eff.block_folds[blk].append(FoldOp(
                     block=blk,
                     op=op,
                     kind='tuple2_dict',
                     vid=vid,
                     extra=('contains', edct, er0, er1, None, op.kind is frozendict, op.negate),
                 ))
-                a.folded_vids.add(vid)
+                tr.folded_vids.add(vid)
                 return HANDLED
 
     return None
@@ -328,22 +330,23 @@ def _step_contains(ctx: PeaStepCtx, op: Contains) -> PeaStepResult | None:
 def _step_is_none(ctx: PeaStepCtx, op: IsNone) -> PeaStepResult | None:
     st = ctx.st
     blk = ctx.blk
-    a = ctx.analyzer
+    eff = ctx.effects
+    tr = ctx.tracker
     arg = op.args[0]
 
     if arg in st.aliases:
         vid = st.aliases[arg]
         ost = st.objects.get(vid)
         if ost is not None and ost.kind in ('virtual', 'half_virtual'):
-            a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_bool', vid=vid, const_val=False))
-            a.folded_vids.add(vid)
+            eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_bool', vid=vid, const_val=False))
+            tr.folded_vids.add(vid)
             return HANDLED
 
     if arg in st.nullables:
         entry = st.nullables[arg]
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=entry.vid, val=entry.is_none))
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=entry.vid, val=entry.is_none))
         st.folded_vals[op] = (entry.is_none, entry.vid)
-        a.folded_vids.add(entry.vid)
+        tr.folded_vids.add(entry.vid)
         return HANDLED
 
     return None
@@ -353,19 +356,20 @@ def _step_is_none(ctx: PeaStepCtx, op: IsNone) -> PeaStepResult | None:
 def _step_is_same(ctx: PeaStepCtx, op: IsSame) -> PeaStepResult | None:
     st = ctx.st
     blk = ctx.blk
-    a = ctx.analyzer
+    eff = ctx.effects
+    tr = ctx.tracker
     lhs, rhs = op.args[0], op.args[1]
 
     # Nullable `is None`
     if lhs in st.nullables and is_const_none(rhs):
         entry = st.nullables[lhs]
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=entry.vid, val=entry.is_none))
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=entry.vid, val=entry.is_none))
         st.folded_vals[op] = (entry.is_none, entry.vid)
         return HANDLED
 
     if rhs in st.nullables and is_const_none(lhs):
         entry = st.nullables[rhs]
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=entry.vid, val=entry.is_none))
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=entry.vid, val=entry.is_none))
         st.folded_vals[op] = (entry.is_none, entry.vid)
         return HANDLED
 
@@ -379,16 +383,16 @@ def _step_is_same(ctx: PeaStepCtx, op: IsSame) -> PeaStepResult | None:
     if a_virt and b_virt:
         va = check.not_none(va)
         vb = check.not_none(vb)
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_bool', vid=va, const_val=(va == vb)))
-        a.folded_vids.add(va)
-        a.folded_vids.add(vb)
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_bool', vid=va, const_val=(va == vb)))
+        tr.folded_vids.add(va)
+        tr.folded_vids.add(vb)
         return HANDLED
 
     if a_virt or b_virt:
         # Fresh unescaped virtual object can never be identical to any pre-existing/escaped object.
         v_hit = check.not_none(va if a_virt else vb)
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_bool', vid=v_hit, const_val=False))
-        a.folded_vids.add(v_hit)
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_bool', vid=v_hit, const_val=False))
+        tr.folded_vids.add(v_hit)
         return HANDLED
 
     return None
@@ -401,10 +405,10 @@ def _step_type_of(ctx: PeaStepCtx, op: TypeOf) -> PeaStepResult | None:
         vid = st.aliases[op.args[0]]
         ost = st.objects.get(vid)
         if ost is not None and ost.kind in ('virtual', 'half_virtual'):
-            ctx.analyzer.block_folds[ctx.blk].append(
+            ctx.effects.block_folds[ctx.blk].append(
                 FoldOp(block=ctx.blk, op=op, kind='const_ref', vid=vid, const_val=ost.desc.cls),
             )
-            ctx.analyzer.folded_vids.add(vid)
+            ctx.tracker.folded_vids.add(vid)
             return HANDLED
     return None
 
@@ -423,10 +427,10 @@ def _step_isinstance(ctx: PeaStepCtx, op: IsInstance | IsInstanceKnown) -> PeaSt
                 not op.abc_cached
         ):
             res = issubclass(ost.desc.cls, op.args[1].obj)
-            ctx.analyzer.block_folds[ctx.blk].append(
+            ctx.effects.block_folds[ctx.blk].append(
                 FoldOp(block=ctx.blk, op=op, kind='const_bool', vid=vid, const_val=res),
             )
-            ctx.analyzer.folded_vids.add(vid)
+            ctx.tracker.folded_vids.add(vid)
             return HANDLED
     return None
 
@@ -443,20 +447,21 @@ def _step_length(ctx: PeaStepCtx, op: Length) -> PeaStepResult | None:
         return None
 
     blk = ctx.blk
-    a = ctx.analyzer
+    eff = ctx.effects
+    tr = ctx.tracker
     if isinstance(ost.desc, TupleDesc) and op.kind in (None, tuple):
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_int', vid=vid, const_val=ost.desc.size))
-        a.folded_vids.add(vid)
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_int', vid=vid, const_val=ost.desc.size))
+        tr.folded_vids.add(vid)
         return HANDLED
 
     if isinstance(ost.desc, ListDesc) and op.kind in (None, list):
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_int', vid=vid, const_val=len(ost.fields)))
-        a.folded_vids.add(vid)
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_int', vid=vid, const_val=len(ost.fields)))
+        tr.folded_vids.add(vid)
         return HANDLED
 
     if isinstance(ost.desc, DictDesc) and op.kind in (None, dict):
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_int', vid=vid, const_val=len(ost.fields)))
-        a.folded_vids.add(vid)
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_int', vid=vid, const_val=len(ost.fields)))
+        tr.folded_vids.add(vid)
         return HANDLED
 
     return None
@@ -474,20 +479,21 @@ def _step_truth(ctx: PeaStepCtx, op: Truth) -> PeaStepResult | None:
         return None
 
     blk = ctx.blk
-    a = ctx.analyzer
+    eff = ctx.effects
+    tr = ctx.tracker
     if isinstance(ost.desc, TupleDesc):
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_bool', vid=vid, const_val=bool(ost.desc.size)))
-        a.folded_vids.add(vid)
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_bool', vid=vid, const_val=bool(ost.desc.size)))
+        tr.folded_vids.add(vid)
         return HANDLED
 
     if isinstance(ost.desc, (ListDesc, DictDesc)) and ost.fields is not None:
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_bool', vid=vid, const_val=bool(ost.fields)))
-        a.folded_vids.add(vid)
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_bool', vid=vid, const_val=bool(ost.fields)))
+        tr.folded_vids.add(vid)
         return HANDLED
 
     if cls_always_truthy(ost.desc.cls):
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_bool', vid=vid, const_val=True))
-        a.folded_vids.add(vid)
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='const_bool', vid=vid, const_val=True))
+        tr.folded_vids.add(vid)
         return HANDLED
 
     return None

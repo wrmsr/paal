@@ -53,31 +53,36 @@ from ...ir.states import FrameState
 from ...ir.values import Phi
 from ...ir.values import Value
 from ..builtins import SUBSCR
+from ..capabilities.coercer import ValueCoercer
+from ..capabilities.constants import _ARITH
+from ..capabilities.constants import _COMPACT_LIMIT
+from ..capabilities.constants import _COMPARE
+from ..capabilities.constants import _DUNDER_BINOPS
+from ..capabilities.constants import _DUNDER_COMPARES
+from ..capabilities.constants import _IDENTITY_EQ_TYPES
+from ..capabilities.constants import _INT_ARITH
+from ..capabilities.constants import _INT_ONLY_OPS
+from ..capabilities.constants import _POLY_EQ_BUILTINS
+from ..capabilities.constants import _POLY_EQ_CONTAINER_SKIP
+from ..capabilities.constants import _POLY_EQ_SAME_SKIP
+from ..capabilities.constants import _SET_BINOPS
+from ..capabilities.constants import is_plain_ref_entry
+from ..capabilities.effects import FrameEffects
+from ..capabilities.framemodel import FrameStateModel
+from ..capabilities.graphemit import GraphEmitter
+from ..capabilities.policy import CompilePolicy
+from ..capabilities.scopes import LiftScopeStack
 from ..inlining.common import LiftInstrFn
 from ..plans import plan_dunder_method
 from ..tracking import Entry
 from ..tracking import State
 from ..tracking import TypeFact
-from .constants import _ARITH
-from .constants import _COMPACT_LIMIT
-from .constants import _COMPARE
-from .constants import _DUNDER_BINOPS
-from .constants import _DUNDER_COMPARES
-from .constants import _IDENTITY_EQ_TYPES
-from .constants import _INT_ARITH
-from .constants import _INT_ONLY_OPS
-from .constants import _POLY_EQ_BUILTINS
-from .constants import _POLY_EQ_CONTAINER_SKIP
-from .constants import _POLY_EQ_SAME_SKIP
-from .constants import _SET_BINOPS
-from .constants import is_plain_ref_entry
 
 
 if ta.TYPE_CHECKING:
     from ..builtins import BuiltinRules
     from ..inlining.core import Splicer
     from ..leaves import LeafRules
-    from .context import LiftContext
 
 
 ##
@@ -117,13 +122,24 @@ class ArithLifter:
 
     def __init__(
             self,
-            ctx: LiftContext,
+            graph: GraphEmitter,
+            scopes: LiftScopeStack,
+            policy: CompilePolicy,
+            frames: FrameStateModel,
+            coercer: ValueCoercer,
+            effects: FrameEffects,
             splicer: Splicer,
             builtins: BuiltinRules,
             leaves: LeafRules,
     ) -> None:
         super().__init__()
-        self._ctx = ctx
+
+        self._graph = graph
+        self._scopes = scopes
+        self._policy = policy
+        self._frames = frames
+        self._coercer = coercer
+        self._effects = effects
         self._splicer = splicer
         self._builtins = builtins
         self._leaves = leaves
@@ -247,7 +263,7 @@ class ArithLifter:
     ) -> bool:
         """Hold two REF operands to being exact instances of `cls` (and optional `rhs_cls`). False if unguardable."""
 
-        ctx = self._ctx
+        frames = self._frames
         r_cls = cls if rhs_cls is None else rhs_cls
         l_ver = _rt.type_version(cls)
         r_ver = l_ver if r_cls is cls else _rt.type_version(r_cls)
@@ -258,17 +274,18 @@ class ArithLifter:
                 (left, cls, l_ver),
                 (right, r_cls, r_ver),
         ):
-            if ctx.type_of(entry) is not want_cls:
-                ctx.guard_type(entry.value, want_cls, want_ver, state)
+            if frames.type_of(entry) is not want_cls:
+                frames.guard_type(entry.value, want_cls, want_ver, state)
 
         return True
 
     def _finish_binary_num(self, left: Entry, right: Entry, result: Value, *, owned: bool = False) -> None:
-        ctx = self._ctx
-        del ctx.state.stack[-2:]
-        ctx.release_number(left)
-        ctx.release_number(right)
-        ctx.state.stack.append(Entry(result, owned=owned))
+        st = self._frames.state
+        coercer = self._coercer
+        del st.stack[-2:]
+        coercer.release_number(left)
+        coercer.release_number(right)
+        st.stack.append(Entry(result, owned=owned))
 
     # binary ops
 
@@ -283,7 +300,9 @@ class ArithLifter:
     ) -> bool:
         """Polymorphic `int | float` `+`, `-`, `*` preserving exact Python result type (`int` iff both `int`)."""
 
-        ctx = self._ctx
+        graph = self._graph
+        frames = self._frames
+        coercer = self._coercer
         fver = _rt.type_version(float)
         if not fver:
             return False
@@ -306,19 +325,19 @@ class ArithLifter:
         arms: list[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]] = []
         if lt is None:
             def cond_left() -> Value:
-                ctx.pin(float)
-                return ctx.emit(IsTypeVersion(args=[left.value], cls=float, version=fver))
+                graph.pin(float)
+                return graph.emit(IsTypeVersion(args=[left.value], cls=float, version=fver))
 
             def arm_left_float() -> bool:
-                st_arm = ctx.state
+                st_arm = frames.state
                 st_arm.types[left.value] = TypeFact(float, fver)
                 if same_val:
                     st_arm.types[right.value] = TypeFact(float, fver)
-                s = ctx.frame_state(instr)
+                s = frames.frame_state(instr)
                 al, ar = st_arm.stack[-2], st_arm.stack[-1]
-                lv = ctx.float_of(al, float, s)
-                rv = lv if same_val else ctx.number_val(ar, rt, s)
-                res = ctx.emit(FloatBinary(op=op, args=[lv, rv], state=s))
+                lv = coercer.float_of(al, float, s)
+                rv = lv if same_val else coercer.number_val(ar, rt, s)
+                res = graph.emit(FloatBinary(op=op, args=[lv, rv], state=s))
                 self._finish_binary_num(al, ar, res)
                 return True
 
@@ -326,29 +345,29 @@ class ArithLifter:
 
         if rt is None and not same_val:
             def cond_right() -> Value:
-                ctx.pin(float)
-                return ctx.emit(IsTypeVersion(args=[right.value], cls=float, version=fver))
+                graph.pin(float)
+                return graph.emit(IsTypeVersion(args=[right.value], cls=float, version=fver))
 
             def arm_right_float() -> bool:
-                st_arm = ctx.state
+                st_arm = frames.state
                 st_arm.types[right.value] = TypeFact(float, fver)
-                s = ctx.frame_state(instr)
+                s = frames.frame_state(instr)
                 al, ar = st_arm.stack[-2], st_arm.stack[-1]
-                lv = ctx.int_to_float(ctx.int_of(al, s))
-                rv = ctx.float_of(ar, float, s)
-                res = ctx.emit(FloatBinary(op=op, args=[lv, rv], state=s))
+                lv = coercer.int_to_float(coercer.int_of(al, s))
+                rv = coercer.float_of(ar, float, s)
+                res = graph.emit(FloatBinary(op=op, args=[lv, rv], state=s))
                 self._finish_binary_num(al, ar, res)
                 return True
 
             arms.append((cond_right, arm_right_float, f'num {op} rf'))
 
         def arm_both_int() -> bool:
-            st_arm = ctx.state
-            s = ctx.frame_state(instr)
+            st_arm = frames.state
+            s = frames.frame_state(instr)
             al, ar = st_arm.stack[-2], st_arm.stack[-1]
-            lv = ctx.int_of(al, s)
-            rv = lv if same_val else ctx.int_of(ar, s)
-            res = ctx.emit(IntBinary(op=op, args=[lv, rv], state=s))
+            lv = coercer.int_of(al, s)
+            rv = lv if same_val else coercer.int_of(ar, s)
+            res = graph.emit(IntBinary(op=op, args=[lv, rv], state=s))
             self._finish_binary_num(al, ar, res)
             return True
 
@@ -362,36 +381,38 @@ class ArithLifter:
             left: Entry,
             right: Entry,
     ) -> bool:
-        ctx = self._ctx
+        graph = self._graph
+        frames = self._frames
+        coercer = self._coercer
         iver = _rt.type_version(int)
         if not iver:
             return False
 
         def cond_li() -> Value:
-            return ctx.emit(IsTypeVersion(args=[left.value], cls=int, version=iver))
+            return graph.emit(IsTypeVersion(args=[left.value], cls=int, version=iver))
 
         def cond_ri() -> Value:
-            return ctx.emit(IsTypeVersion(args=[right.value], cls=int, version=iver))
+            return graph.emit(IsTypeVersion(args=[right.value], cls=int, version=iver))
 
         def arm_ii() -> bool:
-            st_arm = ctx.state
+            st_arm = frames.state
             st_arm.types[left.value] = TypeFact(int, iver)
             st_arm.types[right.value] = TypeFact(int, iver)
-            s = ctx.frame_state(instr)
+            s = frames.frame_state(instr)
             al, ar = st_arm.stack[-2], st_arm.stack[-1]
-            lv = ctx.int_of(al, s)
-            rv = ctx.int_of(ar, s)
-            res = ctx.emit(IntBinary(op=op, args=[lv, rv], state=s))
+            lv = coercer.int_of(al, s)
+            rv = coercer.int_of(ar, s)
+            res = graph.emit(IntBinary(op=op, args=[lv, rv], state=s))
             self._finish_binary_num(al, ar, res)
             return True
 
         def arm_ff() -> bool:
-            st_arm = ctx.state
-            s = ctx.frame_state(instr)
+            st_arm = frames.state
+            s = frames.frame_state(instr)
             al, ar = st_arm.stack[-2], st_arm.stack[-1]
-            lv = ctx.number_val(al, None, s)
-            rv = ctx.number_val(ar, None, s)
-            res = ctx.emit(FloatBinary(op=op, args=[lv, rv], state=s))
+            lv = coercer.number_val(al, None, s)
+            rv = coercer.number_val(ar, None, s)
+            res = graph.emit(FloatBinary(op=op, args=[lv, rv], state=s))
             self._finish_binary_num(al, ar, res)
             return True
 
@@ -415,15 +436,17 @@ class ArithLifter:
             force_big: bool,
             state: FrameState,
     ) -> None:
-        ctx = self._ctx
+        graph = self._graph
+        frames = self._frames
+        coercer = self._coercer
         if lt is bool and rt is bool and int_only in ('and', 'or', 'xor'):
-            lb_v = left.value if left.value.rep is Rep.BOOL else ctx.emit(
-                BoolOf(args=[ctx.boxed(left).value], state=state),
+            lb_v = left.value if left.value.rep is Rep.BOOL else graph.emit(
+                BoolOf(args=[frames.boxed(left).value], state=state),
             )
-            rb_v = right.value if right.value.rep is Rep.BOOL else ctx.emit(
-                BoolOf(args=[ctx.boxed(right).value], state=state),
+            rb_v = right.value if right.value.rep is Rep.BOOL else graph.emit(
+                BoolOf(args=[frames.boxed(right).value], state=state),
             )
-            res_bool = ctx.emit(BoolBitop(op=int_only, args=[lb_v, rb_v]))
+            res_bool = graph.emit(BoolBitop(op=int_only, args=[lb_v, rb_v]))
             self._finish_binary_num(left, right, res_bool)
             return
 
@@ -434,15 +457,15 @@ class ArithLifter:
         is_big_input = force_big or self.is_big_int_val(left.value) or self.is_big_int_val(right.value)
         if int_only in ('floordiv', 'mod'):
             if is_big_input:
-                lb = ctx.boxed(left)
-                rb = ctx.boxed(right)
-                res_a = ctx.emit(IntArithObj(op=int_only, args=[lb.value, rb.value], state=state))
+                lb = frames.boxed(left)
+                rb = frames.boxed(right)
+                res_a = graph.emit(IntArithObj(op=int_only, args=[lb.value, rb.value], state=state))
                 self._finish_binary_num(lb, rb, res_a, owned=True)
                 return
 
-            res = ctx.emit(IntBinary(
+            res = graph.emit(IntBinary(
                 op=int_only,
-                args=[ctx.int_of(left, state), ctx.int_of(right, state)],
+                args=[coercer.int_of(left, state), coercer.int_of(right, state)],
                 state=state,
             ))
             self._finish_binary_num(left, right, res)
@@ -456,15 +479,15 @@ class ArithLifter:
                 bad_const_shift = not (0 <= right.value.value < 59)
 
         if not is_big_input and not bad_const_shift:
-            lv = ctx.int_of(left, state)
-            rv = ctx.int_of(right, state)
+            lv = coercer.int_of(left, state)
+            rv = coercer.int_of(right, state)
             no_leave = (
-                ctx.inline is not None and (
+                self._scopes.inline is not None and (
                     int_only in ('and', 'or', 'xor') or
                     (int_only == 'rshift' and isinstance(rv, ConstInt) and 0 <= rv.value < 59)
                 )
             )
-            res = ctx.emit(IntBinary(
+            res = graph.emit(IntBinary(
                 op=int_only,
                 args=[lv, rv],
                 checked=not no_leave,
@@ -475,20 +498,20 @@ class ArithLifter:
 
         if int_only == 'and':
             if (mask_r := _compact_nonneg_mask(right)) is not None:
-                lb = ctx.boxed(left)
-                res_m = ctx.emit(IntMask(mask=mask_r, args=[lb.value], state=state))
+                lb = frames.boxed(left)
+                res_m = graph.emit(IntMask(mask=mask_r, args=[lb.value], state=state))
                 self._finish_binary_num(lb, right, res_m)
                 return
 
             if (mask_l := _compact_nonneg_mask(left)) is not None:
-                rb = ctx.boxed(right)
-                res_m = ctx.emit(IntMask(mask=mask_l, args=[rb.value], state=state))
+                rb = frames.boxed(right)
+                res_m = graph.emit(IntMask(mask=mask_l, args=[rb.value], state=state))
                 self._finish_binary_num(left, rb, res_m)
                 return
 
-        lb = ctx.boxed(left)
-        rb = ctx.boxed(right)
-        res_b = ctx.emit(IntBitop(op=int_only, args=[lb.value, rb.value], state=state))
+        lb = frames.boxed(left)
+        rb = frames.boxed(right)
+        res_b = graph.emit(IntBitop(op=int_only, args=[lb.value, rb.value], state=state))
         self._finish_binary_num(lb, rb, res_b, owned=True)
 
     def _binary_seq_repeat(
@@ -501,7 +524,7 @@ class ArithLifter:
             op_cls: type[ListRepeat | StrRepeat],
             state: FrameState,
     ) -> None:
-        ctx = self._ctx
+        frames = self._frames
         seq_e, n_e = (left, right) if lt is seq_cls else (right, left)
         n_ok = (
             seq_cls is list or
@@ -510,11 +533,11 @@ class ArithLifter:
         )
         if is_plain_ref_entry(seq_e) and n_ok:
             ver = _rt.type_version(seq_cls)
-            if ctx.type_of(seq_e) is seq_cls or ver:
-                if ctx.type_of(seq_e) is not seq_cls:
-                    ctx.guard_type(seq_e.value, seq_cls, ver, state)
-                n_val = ctx.int_of(n_e, state)
-                res = ctx.emit(op_cls(args=[seq_e.value, n_val], state=state))
+            if frames.type_of(seq_e) is seq_cls or ver:
+                if frames.type_of(seq_e) is not seq_cls:
+                    frames.guard_type(seq_e.value, seq_cls, ver, state)
+                n_val = self._coercer.int_of(n_e, state)
+                res = self._graph.emit(op_cls(args=[seq_e.value, n_val], state=state))
                 self._finish_binary_num(left, right, res, owned=True)
                 return
 
@@ -527,25 +550,26 @@ class ArithLifter:
             right: Entry,
             state: FrameState,
     ) -> None:
-        ctx = self._ctx
-        st = ctx.state
+        frames = self._frames
+        graph = self._graph
+        st = frames.state
         ba_ver = _rt.type_version(bytearray)
         b_ver = _rt.type_version(bytes)
-        if (ctx.type_of(left) is bytearray or ba_ver) and (ctx.type_of(right) is bytes or b_ver):
-            if ctx.type_of(left) is not bytearray:
-                ctx.guard_type(left.value, bytearray, ba_ver, state)
-            if ctx.type_of(right) is not bytes:
-                ctx.guard_type(right.value, bytes, b_ver, state)
-            ctx.emit(ByteArrayExtend(args=[left.value, right.value], state=state))
+        if (frames.type_of(left) is bytearray or ba_ver) and (frames.type_of(right) is bytes or b_ver):
+            if frames.type_of(left) is not bytearray:
+                frames.guard_type(left.value, bytearray, ba_ver, state)
+            if frames.type_of(right) is not bytes:
+                frames.guard_type(right.value, bytes, b_ver, state)
+            graph.emit(ByteArrayExtend(args=[left.value, right.value], state=state))
             del st.stack[-2:]
             if right.owned:
-                ctx.release(instr, [right.value])
+                self._effects.release(instr, [right.value])
             if left.owned:
                 st.stack.append(Entry(left.value, owned=True))
             else:
-                st.stack.append(Entry(ctx.emit(Dup(args=[left.value], type=bytearray)), owned=True))
-            if ctx.inline is not None:
-                ctx.inline.done = True
+                st.stack.append(Entry(graph.emit(Dup(args=[left.value], type=bytearray)), owned=True))
+            if self._scopes.inline is not None:
+                self._scopes.inline.done = True
             return
 
         self._leaves.as_itself(instr)
@@ -560,10 +584,11 @@ class ArithLifter:
             rt: type | None,
             lift_instr: LiftInstrFn,
     ) -> bool:
-        ctx = self._ctx
+        policy = self._policy
+        graph = self._graph
         if (
-                ctx.observed or
-                not ctx.can_call_out(instr) or
+                policy.observed or
+                not policy.can_call_out(instr) or
                 lt is None or
                 rt is None or
                 (rt is not lt and issubclass(rt, lt)) or
@@ -576,7 +601,7 @@ class ArithLifter:
             return False
 
         guard_other: tuple[type, int] | None = None
-        if right.value.rep is Rep.REF and right.local is None and ctx.type_of(right) is not rt:
+        if right.value.rep is Rep.REF and right.local is None and self._frames.type_of(right) is not rt:
             rt_ver = _rt.type_version(rt)
             if not rt_ver:
                 return False
@@ -594,15 +619,19 @@ class ArithLifter:
         ):
             return False
 
-        ctx.pin(lt)
-        ctx.record_class_assumption('dunder', lt, dunder_name, dunder.func)
+        graph.pin(lt)
+        graph.record_class_assumption('dunder', lt, dunder_name, dunder.func)
         if guard_other is not None:
-            ctx.pin(rt)
+            graph.pin(rt)
         return True
 
     def binary_op(self, instr: DecodedInstr, lift_instr: LiftInstrFn) -> None:
-        ctx = self._ctx
-        st = ctx.state
+        graph = self._graph
+        scopes = self._scopes
+        policy = self._policy
+        frames = self._frames
+        coercer = self._coercer
+        st = frames.state
         op = _ARITH.get(instr.oparg)
         int_only = _INT_ONLY_OPS.get(instr.oparg) if op is None else None
         if op is None and int_only is None:
@@ -611,23 +640,23 @@ class ArithLifter:
             return
 
         left, right = st.stack[-2], st.stack[-1]
-        profiled = ctx.profile.operand_types(instr.offset) or (None, None)
-        lt, rt = ctx.guess(left, profiled[0]), ctx.guess(right, profiled[1])
-        state = ctx.frame_state(instr)
+        profiled = scopes.profile.operand_types(instr.offset) or (None, None)
+        lt, rt = frames.taken_for(left, profiled[0]), frames.taken_for(right, profiled[1])
+        state = frames.frame_state(instr)
 
         set_op = _SET_BINOPS.get(instr.oparg)
         if (
                 set_op is not None and
                 lt is set and
                 rt in (set, frozenset) and
-                not ctx.observed and
+                not policy.observed and
                 self.exact_pair(left, right, set, state, rhs_cls=rt)
         ):
-            res_set = ctx.emit(SetBinop(op=set_op, args=[left.value, right.value], state=state))
+            res_set = graph.emit(SetBinop(op=set_op, args=[left.value, right.value], state=state))
             self._finish_binary_num(left, right, res_set, owned=True)
             return
 
-        force_big = instr.offset in ctx.big_ints or ctx.profile.operand_big_int(instr.offset)
+        force_big = instr.offset in scopes.big_ints or scopes.profile.operand_big_int(instr.offset)
         if int_only is not None:
             self._binary_int_only(instr, int_only, left, right, lt, rt, force_big, state)
             return
@@ -635,15 +664,15 @@ class ArithLifter:
         op = check.not_none(op)
         if lt is int and rt is int and op in _INT_ARITH:
             if force_big or self.is_big_int_val(left.value) or self.is_big_int_val(right.value):
-                lb = ctx.boxed(left)
-                rb = ctx.boxed(right)
-                res_a = ctx.emit(IntArithObj(op=op, args=[lb.value, rb.value], state=state))
+                lb = frames.boxed(left)
+                rb = frames.boxed(right)
+                res_a = graph.emit(IntArithObj(op=op, args=[lb.value, rb.value], state=state))
                 self._finish_binary_num(lb, rb, res_a, owned=True)
                 return
 
-            res = ctx.emit(IntBinary(
+            res = graph.emit(IntBinary(
                 op=op,
-                args=[ctx.int_of(left, state), ctx.int_of(right, state)],
+                args=[coercer.int_of(left, state), coercer.int_of(right, state)],
                 state=state,
             ))
             self._finish_binary_num(left, right, res)
@@ -652,13 +681,13 @@ class ArithLifter:
         if {lt, rt} <= {int, bool} and bool in (lt, rt) and op in ('add', 'sub', 'mul'):
             lv = self._int_or_bool_val(left, lt, state)
             rv = self._int_or_bool_val(right, rt, state)
-            res = ctx.emit(IntBinary(op=op, args=[lv, rv], state=state))
+            res = graph.emit(IntBinary(op=op, args=[lv, rv], state=state))
             self._finish_binary_num(left, right, res)
             return
 
         if (
                 instr.oparg == 5 and
-                not ctx.observed and
+                not policy.observed and
                 ((lt is list and rt is int) or (lt is int and rt is list))
         ):
             self._binary_seq_repeat(instr, left, right, lt, list, ListRepeat, state)
@@ -666,7 +695,7 @@ class ArithLifter:
 
         if (
                 instr.oparg in (5, 18) and
-                not ctx.observed and
+                not policy.observed and
                 ((lt is str and rt in (int, None)) or (lt in (int, None) and rt is str))
         ):
             self._binary_seq_repeat(instr, left, right, lt, str, StrRepeat, state)
@@ -674,35 +703,35 @@ class ArithLifter:
 
         if {lt, rt} <= {int, float} and (float in (lt, rt) or op == 'div'):
             exact_div = op == 'div' and lt is int and rt is int
-            res = ctx.emit(FloatBinary(
+            res = graph.emit(FloatBinary(
                 op=op,
                 args=[
-                    ctx.float_of(left, lt, state, exact=exact_div),
-                    ctx.float_of(right, rt, state, exact=exact_div),
+                    coercer.float_of(left, lt, state, exact=exact_div),
+                    coercer.float_of(right, rt, state, exact=exact_div),
                 ],
                 state=state,
             ))
             self._finish_binary_num(left, right, res)
             return
 
-        if op == 'add' and not ctx.observed:
+        if op == 'add' and not policy.observed:
             if lt is str and rt is str and self.strs(left, right, state):
-                res = ctx.emit(StrConcat(args=[left.value, right.value]))
+                res = graph.emit(StrConcat(args=[left.value, right.value]))
                 self._finish_binary_num(left, right, res, owned=True)
                 return
 
             if lt is bytes and rt is bytes and self.exact_pair(left, right, bytes, state):
-                res = ctx.emit(BytesConcat(args=[left.value, right.value]))
+                res = graph.emit(BytesConcat(args=[left.value, right.value]))
                 self._finish_binary_num(left, right, res, owned=True)
                 return
 
             if lt is tuple and rt is tuple and self.exact_pair(left, right, tuple, state):
-                res_tc = ctx.emit(TupleConcat(args=[left.value, right.value], state=state))
+                res_tc = graph.emit(TupleConcat(args=[left.value, right.value], state=state))
                 del st.stack[-2:]
                 st.stack.append(Entry(res_tc, owned=True))
                 to_rel = [e.value for e in (left, right) if e.owned and e.value.rep is Rep.REF]
                 if to_rel:
-                    ctx.release(instr, to_rel)
+                    self._effects.release(instr, to_rel)
                 return
 
             if (
@@ -715,7 +744,7 @@ class ArithLifter:
                 self._binary_bytearray_iadd(instr, left, right, state)
                 return
 
-        nums = ctx.profile.operand_numbers(instr.offset)
+        nums = scopes.profile.operand_numbers(instr.offset)
         if (
                 nums is not None and
                 len(nums) == 2 and
@@ -726,11 +755,11 @@ class ArithLifter:
         ):
             if op == 'div' or lt is float or rt is float:
                 exact_num = op == 'div'
-                res = ctx.emit(FloatBinary(
+                res = graph.emit(FloatBinary(
                     op=op,
                     args=[
-                        ctx.number_val(left, lt, state, exact=exact_num),
-                        ctx.number_val(right, rt, state, exact=exact_num),
+                        coercer.number_val(left, lt, state, exact=exact_num),
+                        coercer.number_val(right, rt, state, exact=exact_num),
                     ],
                     state=state,
                 ))
@@ -757,35 +786,36 @@ class ArithLifter:
         self._leaves.as_itself(instr)
 
     def _int_or_bool_val(self, entry: Entry, tp: type | None, state: FrameState) -> Value:
-        ctx = self._ctx
         if tp is bool:
-            bv = entry.value if entry.value.rep is Rep.BOOL else ctx.emit(
-                BoolOf(args=[ctx.boxed(entry).value], state=state),
+            bv = entry.value if entry.value.rep is Rep.BOOL else self._graph.emit(
+                BoolOf(args=[self._frames.boxed(entry).value], state=state),
             )
-            return ctx.emit(BoolToInt(args=[bv]))
+            return self._graph.emit(BoolToInt(args=[bv]))
 
-        return ctx.int_of(entry, state)
+        return self._coercer.int_of(entry, state)
 
     # slices
 
     def binary_slice(self, instr: DecodedInstr) -> bool:
-        ctx = self._ctx
-        if ctx.observed:
+        if self._policy.observed:
             return False
-        st = ctx.state
+        graph = self._graph
+        frames = self._frames
+        coercer = self._coercer
+        st = frames.state
         container, start, stop = st.stack[-3], st.stack[-2], st.stack[-1]
         if not is_plain_ref_entry(container):
             return False
 
-        profiled = ctx.profile.operand_types(instr.offset) or (None, None, None)
-        cls = ctx.guess(container, profiled[0])
+        profiled = self._scopes.profile.operand_types(instr.offset) or (None, None, None)
+        cls = frames.taken_for(container, profiled[0])
         if cls not in (str, list, bytes, bytearray, tuple):
             return False
 
         start_none = isinstance(start.value, Const) and start.value.obj is None
         stop_none = isinstance(stop.value, Const) and stop.value.obj is None
-        st_t = None if start_none else ctx.guess(start, profiled[1])
-        sp_t = None if stop_none else ctx.guess(stop, profiled[2])
+        st_t = None if start_none else frames.taken_for(start, profiled[1])
+        sp_t = None if stop_none else frames.taken_for(stop, profiled[2])
         if (not start_none and st_t is not int) or (not stop_none and sp_t is not int):
             return False
 
@@ -793,60 +823,63 @@ class ArithLifter:
         if not ver:
             return False
 
-        state = ctx.frame_state(instr)
-        if ctx.type_of(container) is not cls:
-            ctx.guard_type(container.value, cls, ver, state)
+        state = frames.frame_state(instr)
+        if frames.type_of(container) is not cls:
+            frames.guard_type(container.value, cls, ver, state)
 
-        start_v = ctx.emit(ConstInt(value=0)) if start_none else ctx.int_of(start, state)
+        start_v = graph.emit(ConstInt(value=0)) if start_none else coercer.int_of(start, state)
         if cls is str:
             stop_v = (
-                ctx.emit(Length(kind=str, args=[container.value], state=state))
+                graph.emit(Length(kind=str, args=[container.value], state=state))
                 if stop_none else
-                ctx.int_of(stop, state)
+                coercer.int_of(stop, state)
             )
-            res: Value = ctx.emit(StrSlice(args=[container.value, start_v, stop_v]))
+            res: Value = graph.emit(StrSlice(args=[container.value, start_v, stop_v]))
         else:
-            stop_v = ctx.emit(ConstInt(value=0)) if stop_none else ctx.int_of(stop, state)
+            stop_v = graph.emit(ConstInt(value=0)) if stop_none else coercer.int_of(stop, state)
             none_mask = (1 if start_none else 0) | (2 if stop_none else 0)
             op_cls, pass_state = _SLICE_OPS[cls]
             if pass_state:
-                res = ctx.emit(op_cls(
+                res = graph.emit(op_cls(
                     args=[container.value, start_v, stop_v], none_mask=none_mask, state=state,
                 ))
             else:
-                res = ctx.emit(op_cls(
+                res = graph.emit(op_cls(
                     args=[container.value, start_v, stop_v], none_mask=none_mask,
                 ))
 
         del st.stack[-3:]
         st.stack.append(Entry(res, owned=True))
         if container.owned:
-            ctx.release(instr, [container.value])
+            self._effects.release(instr, [container.value])
         if not start_none:
-            ctx.release_number(start)
+            coercer.release_number(start)
         if not stop_none:
-            ctx.release_number(stop)
+            coercer.release_number(stop)
         return True
 
     def store_slice(self, instr: DecodedInstr) -> bool:
-        ctx = self._ctx
-        if ctx.observed or ctx.inline is not None:
+        scopes = self._scopes
+        if self._policy.observed or scopes.inline is not None:
             return False
 
-        st = ctx.state
+        graph = self._graph
+        frames = self._frames
+        coercer = self._coercer
+        st = frames.state
         value, container, start, stop = st.stack[-4], st.stack[-3], st.stack[-2], st.stack[-1]
         if not is_plain_ref_entry(container) or not is_plain_ref_entry(value):
             return False
 
-        profiled = ctx.profile.operand_types(instr.offset)
+        profiled = scopes.profile.operand_types(instr.offset)
         start_none = isinstance(start.value, Const) and start.value.obj is None
         stop_none = isinstance(stop.value, Const) and stop.value.obj is None
-        st_t = None if start_none else ctx.guess(start, profiled[2] if profiled else None)
-        sp_t = None if stop_none else ctx.guess(stop, profiled[3] if profiled else None)
+        st_t = None if start_none else frames.taken_for(start, profiled[2] if profiled else None)
+        sp_t = None if stop_none else frames.taken_for(stop, profiled[3] if profiled else None)
         if (not start_none and st_t not in (None, int)) or (not stop_none and sp_t not in (None, int)):
             return False
 
-        cls = ctx.type_of(container)
+        cls = frames.type_of(container)
         if cls is not None and cls is not list:
             return False
         if cls is None and profiled is not None and profiled[1] is not None and profiled[1] is not list:
@@ -856,14 +889,14 @@ class ArithLifter:
         if not ver:
             return False
 
-        state = ctx.frame_state(instr)
+        state = frames.frame_state(instr)
         if cls is not list:
-            ctx.guard_type(container.value, list, ver, state)
+            frames.guard_type(container.value, list, ver, state)
 
-        start_v = ctx.emit(ConstInt(value=0)) if start_none else ctx.int_of(start, state)
-        stop_v = ctx.emit(ConstInt(value=0)) if stop_none else ctx.int_of(stop, state)
+        start_v = graph.emit(ConstInt(value=0)) if start_none else coercer.int_of(start, state)
+        stop_v = graph.emit(ConstInt(value=0)) if stop_none else coercer.int_of(stop, state)
         none_mask = (1 if start_none else 0) | (2 if stop_none else 0)
-        ctx.emit(StoreListSlice(
+        graph.emit(StoreListSlice(
             args=[container.value, start_v, stop_v, value.value],
             none_mask=none_mask,
             state=state,
@@ -871,11 +904,11 @@ class ArithLifter:
         del st.stack[-4:]
         to_rel = [e.value for e in (value, container) if e.owned]
         if to_rel:
-            ctx.release(instr, to_rel)
+            self._effects.release(instr, to_rel)
         if not start_none:
-            ctx.release_number(start)
+            coercer.release_number(start)
         if not stop_none:
-            ctx.release_number(stop)
+            coercer.release_number(stop)
         return True
 
     # comparisons
@@ -888,11 +921,14 @@ class ArithLifter:
             right: Entry,
             state: FrameState,
     ) -> None:
-        ctx = self._ctx
-        st = ctx.state
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
+        coercer = self._coercer
+        st = frames.state
         is_big_cmp = (
-            instr.offset in ctx.big_ints or
-            ctx.profile.operand_big_int(instr.offset) or
+            instr.offset in scopes.big_ints or
+            scopes.profile.operand_big_int(instr.offset) or
             self.is_big_int_val(left.value) or
             self.is_big_int_val(right.value)
         )
@@ -903,20 +939,20 @@ class ArithLifter:
             r_unbox = right.value.rep is Rep.INT or right.value in st.ints
             if (l_unbox and r_i64_const) or (r_unbox and l_i64_const):
                 lv = (
-                    ctx.int_of(left, state) if l_unbox else
-                    ctx.emit(ConstInt(value=ta.cast(Const, left.value).obj))
+                    coercer.int_of(left, state) if l_unbox else
+                    graph.emit(ConstInt(value=ta.cast(Const, left.value).obj))
                 )
                 rv = (
-                    ctx.int_of(right, state) if r_unbox else
-                    ctx.emit(ConstInt(value=ta.cast(Const, right.value).obj))
+                    coercer.int_of(right, state) if r_unbox else
+                    graph.emit(ConstInt(value=ta.cast(Const, right.value).obj))
                 )
-                res = ctx.emit(IntCompare(cond=cond, args=[lv, rv]))
+                res = graph.emit(IntCompare(cond=cond, args=[lv, rv]))
                 self._finish_binary_num(left, right, res)
                 return
 
-            lb = ctx.boxed(left)
-            rb = ctx.boxed(right)
-            res = ctx.emit(IntCompareObj(
+            lb = frames.boxed(left)
+            rb = frames.boxed(right)
+            res = graph.emit(IntCompareObj(
                 cond=cond,
                 cls_l=int,
                 cls_r=int,
@@ -933,7 +969,7 @@ class ArithLifter:
             for e in (left, right)
         )
         if has_huge_const and is_plain_ref_entry(left) and is_plain_ref_entry(right):
-            res = ctx.emit(IntCompareObj(
+            res = graph.emit(IntCompareObj(
                 cond=cond,
                 cls_l=int,
                 cls_r=int,
@@ -944,16 +980,16 @@ class ArithLifter:
             return
 
         lv = (
-            ctx.emit(ConstInt(value=ta.cast(Const, left.value).obj))
+            graph.emit(ConstInt(value=ta.cast(Const, left.value).obj))
             if l_i64_const else
-            ctx.int_of(left, state)
+            coercer.int_of(left, state)
         )
         rv = (
-            ctx.emit(ConstInt(value=ta.cast(Const, right.value).obj))
+            graph.emit(ConstInt(value=ta.cast(Const, right.value).obj))
             if r_i64_const else
-            ctx.int_of(right, state)
+            coercer.int_of(right, state)
         )
-        res = ctx.emit(IntCompare(cond=cond, args=[lv, rv]))
+        res = graph.emit(IntCompare(cond=cond, args=[lv, rv]))
         self._finish_binary_num(left, right, res)
 
     def _compare_plain_int_subclasses(
@@ -966,8 +1002,11 @@ class ArithLifter:
             rt: type | None,
             state: FrameState,
     ) -> None:
-        ctx = self._ctx
-        st = ctx.state
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
+        coercer = self._coercer
+        st = frames.state
         plain_hints = tuple(dict.fromkeys(
             c_hint for c_hint in (lt, rt)
             if c_hint is not None and c_hint not in (int, bool)
@@ -981,17 +1020,17 @@ class ArithLifter:
             vers.append((c_hint, ver))
 
         for c_hint, ver in vers:
-            ctx.emit(GuardClassVersion(
-                args=[ctx.emit(Const(obj=c_hint, type=type))],
+            graph.emit(GuardClassVersion(
+                args=[graph.emit(Const(obj=c_hint, type=type))],
                 version=ver,
                 state=state,
             ))
-            ctx.pin(c_hint)
+            graph.pin(c_hint)
 
         has_unboxed = any(e.value.rep in (Rep.INT, Rep.BOOL) or e.value in st.ints for e in (left, right))
         is_big_cmp = (
-            instr.offset in ctx.big_ints or
-            ctx.profile.operand_big_int(instr.offset) or
+            instr.offset in scopes.big_ints or
+            scopes.profile.operand_big_int(instr.offset) or
             self.is_big_int_val(left.value) or
             self.is_big_int_val(right.value)
         )
@@ -1004,7 +1043,7 @@ class ArithLifter:
         if has_unboxed and not is_big_cmp and not has_huge_const:
             lv = self._unbox_plain_int_cmp(left, lt, rt, state)
             rv = self._unbox_plain_int_cmp(right, rt, lt, state)
-            res = ctx.emit(IntCompare(cond=cond, args=[lv, rv]))
+            res = graph.emit(IntCompare(cond=cond, args=[lv, rv]))
             del st.stack[-2:]
             owned_sub = [
                 e.value
@@ -1015,17 +1054,17 @@ class ArithLifter:
                 st.stack.append(Entry(res))
                 for e, tp in ((left, lt), (right, rt)):
                     if e.owned and e.value.rep is Rep.REF and tp in (int, bool):
-                        ctx.release_number(e)
-                ctx.release(instr, owned_sub)
+                        coercer.release_number(e)
+                self._effects.release(instr, owned_sub)
             else:
-                ctx.release_number(left)
-                ctx.release_number(right)
+                coercer.release_number(left)
+                coercer.release_number(right)
                 st.stack.append(Entry(res))
             return
 
-        lb = ctx.boxed(left) if left.value.rep is not Rep.REF else left
-        rb = ctx.boxed(right) if right.value.rep is not Rep.REF else right
-        res = ctx.emit(IntCompareObj(
+        lb = frames.boxed(left) if left.value.rep is not Rep.REF else left
+        rb = frames.boxed(right) if right.value.rep is not Rep.REF else right
+        res = graph.emit(IntCompareObj(
             cond=cond,
             cls_l=lt if lt is not None else rt,
             cls_r=rt if rt is not None else lt,
@@ -1041,21 +1080,22 @@ class ArithLifter:
             other_tp: type | None,
             state: FrameState,
     ) -> Value:
-        ctx = self._ctx
-        if entry.value.rep is Rep.INT or entry.value in ctx.state.ints:
-            return ctx.int_of(entry, state)
+        graph = self._graph
+        coercer = self._coercer
+        if entry.value.rep is Rep.INT or entry.value in self._frames.state.ints:
+            return coercer.int_of(entry, state)
         if entry.value.rep is Rep.BOOL:
-            return ctx.emit(BoolToInt(args=[entry.value]))
+            return graph.emit(BoolToInt(args=[entry.value]))
         if (
                 isinstance(entry.value, Const) and
                 self.is_plain_int_cmp(type(entry.value.obj)) and
                 -(1 << 63) <= int(entry.value.obj) < (1 << 63)
         ):
-            return ctx.emit(ConstInt(value=int(entry.value.obj)))
+            return graph.emit(ConstInt(value=int(entry.value.obj)))
         if tp is int:
-            return ctx.int_of(entry, state)
+            return coercer.int_of(entry, state)
         cls_hint = tp if tp is not None else other_tp
-        return ctx.emit(UnboxIntIndex(cls=cls_hint, args=[entry.value], state=state))
+        return graph.emit(UnboxIntIndex(cls=cls_hint, args=[entry.value], state=state))
 
     def _compare_fallbacks(
             self,
@@ -1068,8 +1108,12 @@ class ArithLifter:
             state: FrameState,
             lift_instr: LiftInstrFn,
     ) -> None:
-        ctx = self._ctx
-        st = ctx.state
+        graph = self._graph
+        scopes = self._scopes
+        policy = self._policy
+        frames = self._frames
+        effects = self._effects
+        st = frames.state
         if (
                 cond is not None and
                 cond in _DUNDER_COMPARES and
@@ -1079,17 +1123,17 @@ class ArithLifter:
                 top = st.stack[-1]
                 if top.value.rep is not Rep.BOOL:
                     if isinstance(top.value, Const):
-                        st.stack[-1] = Entry(ctx.emit(ConstBool(value=bool(top.value.obj))))
+                        st.stack[-1] = Entry(graph.emit(ConstBool(value=bool(top.value.obj))))
                     else:
-                        st.stack[-1] = Entry(ctx.emit(IsTrue(args=[top.value])))
+                        st.stack[-1] = Entry(graph.emit(IsTrue(args=[top.value])))
             return
 
         if (
                 cond in ('eq', 'ne') and
-                not ctx.observed and
+                not policy.observed and
                 bool(instr.oparg & 16) and
-                ctx.inline is None and
-                ctx.can_call_out(instr) and
+                scopes.inline is None and
+                policy.can_call_out(instr) and
                 is_plain_ref_entry(left) and
                 is_plain_ref_entry(right) and
                 (id_info := self.identity_const(right, 1) or self.identity_const(left, 0)) is not None
@@ -1097,33 +1141,32 @@ class ArithLifter:
             side, const_cls, const_ver = id_info
             if const_ver:
                 const_v = right.value if side == 1 else left.value
-                ctx.guard_type(const_v, const_cls, const_ver, state)
-                ctx.pin(const_cls)
+                frames.guard_type(const_v, const_cls, const_ver, state)
+                graph.pin(const_cls)
 
-            ctx.call_out()
+            effects.call_out()
             left, right = st.stack[-2], st.stack[-1]
-            then = ctx.after(instr)
-            res = ctx.emit(Compare(
+            then = scopes.after(instr)
+            res = graph.emit(Compare(
                 args=[left.value, right.value],
                 instr=instr,
                 op=instr.oparg >> 5,
                 as_bool=True,
                 identity_side=side,
-                state=ctx.frame_state(instr),
+                state=frames.frame_state(instr),
                 rep=Rep.BOOL,
             ))
             del st.stack[-2:]
             st.stack.append(Entry(res))
-            ctx.release(instr, [e.value for e in (left, right) if e.owned and e.value.rep is Rep.REF])
-            ctx.ran_python(then)
+            effects.release(instr, [e.value for e in (left, right) if e.owned and e.value.rep is Rep.REF])
+            effects.ran_python(then)
             return
 
-        despec = ctx.callee_despecialized if ctx.inline is not None else ctx.despecialized
         if (
                 cond in ('eq', 'ne') and
-                not ctx.observed and
-                ctx.speculates and
-                instr.offset not in despec and
+                not policy.observed and
+                policy.speculates and
+                instr.offset not in scopes.despecialized and
                 is_plain_ref_entry(left) and
                 is_plain_ref_entry(right) and
                 self.can_poly_eq(lt, rt)
@@ -1131,23 +1174,23 @@ class ArithLifter:
             self._emit_poly_eq(instr, cond == 'ne', left, right, state)
             return
 
-        if ctx.inline is not None and ctx.can_call_out(instr):
-            ctx.call_out()
+        if scopes.inline is not None and policy.can_call_out(instr):
+            effects.call_out()
             left, right = st.stack[-2], st.stack[-1]
             as_bool = bool(instr.oparg & 16)
-            then = ctx.after(instr)
-            res = ctx.emit(Compare(
+            then = scopes.after(instr)
+            res = graph.emit(Compare(
                 args=[left.value, right.value],
                 instr=instr,
                 op=instr.oparg >> 5,
                 as_bool=as_bool,
-                state=ctx.frame_state(instr, next_instr=then),
+                state=frames.frame_state(instr, next_instr=then),
                 rep=Rep.BOOL if as_bool else Rep.REF,
             ))
             del st.stack[-2:]
             st.stack.append(Entry(res, owned=not as_bool))
-            ctx.release(instr, [e.value for e in (left, right) if e.owned and e.value.rep is Rep.REF])
-            ctx.ran_python(then)
+            effects.release(instr, [e.value for e in (left, right) if e.owned and e.value.rep is Rep.REF])
+            effects.ran_python(then)
             return
 
         self._leaves.as_itself(instr)
@@ -1160,30 +1203,35 @@ class ArithLifter:
             right: Entry,
             state: FrameState,
     ) -> None:
-        ctx = self._ctx
-        st = ctx.state
+        graph = self._graph
+        frames = self._frames
+        st = frames.state
         if isinstance(right.value, Const) and right.value.obj is None:
-            res_pe = ctx.emit(PolyEq(mode='none', negate=neg, args=[left.value], state=state))
+            res_pe = graph.emit(PolyEq(mode='none', negate=neg, args=[left.value], state=state))
         elif isinstance(left.value, Const) and left.value.obj is None:
-            res_pe = ctx.emit(PolyEq(mode='none', negate=neg, args=[right.value], state=state))
-        elif ctx.known_type(right.value) is str:
-            res_pe = ctx.emit(PolyEq(mode='str', negate=neg, args=[left.value, right.value], state=state))
-        elif ctx.known_type(left.value) is str:
-            res_pe = ctx.emit(PolyEq(mode='str', negate=neg, args=[right.value, left.value], state=state))
+            res_pe = graph.emit(PolyEq(mode='none', negate=neg, args=[right.value], state=state))
+        elif frames.known_type(right.value) is str:
+            res_pe = graph.emit(PolyEq(mode='str', negate=neg, args=[left.value, right.value], state=state))
+        elif frames.known_type(left.value) is str:
+            res_pe = graph.emit(PolyEq(mode='str', negate=neg, args=[right.value, left.value], state=state))
         else:
-            res_pe = ctx.emit(PolyEq(mode='obj', negate=neg, args=[left.value, right.value], state=state))
+            res_pe = graph.emit(PolyEq(mode='obj', negate=neg, args=[left.value, right.value], state=state))
         del st.stack[-2:]
         st.stack.append(Entry(res_pe))
-        ctx.release(instr, [e.value for e in (left, right) if e.owned])
+        self._effects.release(instr, [e.value for e in (left, right) if e.owned])
 
     def compare_op(self, instr: DecodedInstr, lift_instr: LiftInstrFn) -> None:
-        ctx = self._ctx
-        st = ctx.state
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
+        coercer = self._coercer
+        effects = self._effects
+        st = frames.state
         cond = _COMPARE.get(instr.oparg >> 5)
         left, right = st.stack[-2], st.stack[-1]
-        profiled = ctx.profile.operand_types(instr.offset) or (None, None)
-        lt, rt = ctx.guess(left, profiled[0]), ctx.guess(right, profiled[1])
-        state = ctx.frame_state(instr)
+        profiled = scopes.profile.operand_types(instr.offset) or (None, None)
+        lt, rt = frames.taken_for(left, profiled[0]), frames.taken_for(right, profiled[1])
+        state = frames.frame_state(instr)
 
         if cond is not None and lt is int and rt is int:
             self._compare_ints(instr, cond, left, right, state)
@@ -1202,17 +1250,17 @@ class ArithLifter:
             return
 
         if cond is not None and {lt, rt} <= {int, float} and float in (lt, rt):
-            res = ctx.emit(FloatCompare(
+            res = graph.emit(FloatCompare(
                 cond=cond,
                 args=[
-                    ctx.float_of(left, lt, state, exact=True),
-                    ctx.float_of(right, rt, state, exact=True),
+                    coercer.float_of(left, lt, state, exact=True),
+                    coercer.float_of(right, rt, state, exact=True),
                 ],
             ))
             self._finish_binary_num(left, right, res)
             return
 
-        nums = ctx.profile.operand_numbers(instr.offset)
+        nums = scopes.profile.operand_numbers(instr.offset)
         if (
                 cond is not None and
                 nums is not None and
@@ -1222,36 +1270,36 @@ class ArithLifter:
                 _is_num_or_plain_ref(left) and
                 _is_num_or_plain_ref(right)
         ):
-            res = ctx.emit(FloatCompare(
+            res = graph.emit(FloatCompare(
                 cond=cond,
                 args=[
-                    ctx.number_val(left, lt, state, exact=True),
-                    ctx.number_val(right, rt, state, exact=True),
+                    coercer.number_val(left, lt, state, exact=True),
+                    coercer.number_val(right, rt, state, exact=True),
                 ],
             ))
             self._finish_binary_num(left, right, res)
             return
 
         if cond in ('eq', 'ne') and lt is str and rt is str and self.strs(left, right, state):
-            res = ctx.emit(StrEqual(negate=cond == 'ne', args=[left.value, right.value]))
+            res = graph.emit(StrEqual(negate=cond == 'ne', args=[left.value, right.value]))
             self._finish_binary_num(left, right, res)
             return
 
         if cond in ('eq', 'ne') and lt is bytes and rt is bytes and self.exact_pair(left, right, bytes, state):
-            res = ctx.emit(BytesEqual(negate=cond == 'ne', args=[left.value, right.value]))
+            res = graph.emit(BytesEqual(negate=cond == 'ne', args=[left.value, right.value]))
             self._finish_binary_num(left, right, res)
             return
 
         if cond is not None and lt is tuple and rt is tuple and self.exact_pair(left, right, tuple, state):
             if cond in ('eq', 'ne'):
-                res = ctx.emit(TupleEqual(
+                res = graph.emit(TupleEqual(
                     negate=cond == 'ne', args=[left.value, right.value], state=state,
                 ))
             else:
-                res = ctx.emit(TupleCompare(op=cond, args=[left.value, right.value], state=state))
+                res = graph.emit(TupleCompare(op=cond, args=[left.value, right.value], state=state))
             del st.stack[-2:]
             st.stack.append(Entry(res))
-            ctx.release(instr, [e.value for e in (left, right) if e.owned])
+            effects.release(instr, [e.value for e in (left, right) if e.owned])
             return
 
         if (
@@ -1261,14 +1309,14 @@ class ArithLifter:
                 is_plain_ref_entry(left) and
                 is_plain_ref_entry(right)
         ):
-            if ctx.type_of(left) is not type(None):
-                ctx.emit(GuardIs(args=[left.value], obj=None, state=state))
-            if ctx.type_of(right) is not type(None):
-                ctx.emit(GuardIs(args=[right.value], obj=None, state=state))
-            res = ctx.emit(ConstBool(value=(cond == 'eq')))
+            if frames.type_of(left) is not type(None):
+                graph.emit(GuardIs(args=[left.value], obj=None, state=state))
+            if frames.type_of(right) is not type(None):
+                graph.emit(GuardIs(args=[right.value], obj=None, state=state))
+            res = graph.emit(ConstBool(value=(cond == 'eq')))
             del st.stack[-2:]
             st.stack.append(Entry(res))
-            ctx.release(instr, [e.value for e in (left, right) if e.owned])
+            effects.release(instr, [e.value for e in (left, right) if e.owned])
             return
 
         if (
@@ -1287,15 +1335,15 @@ class ArithLifter:
                 is_plain_ref_entry(right) and
                 (ver := _rt.type_version(lt))
         ):
-            if ctx.type_of(left) is not lt:
-                ctx.guard_type(left.value, lt, ver, state)
-            if ctx.type_of(right) is not lt:
-                ctx.guard_type(right.value, lt, ver, state)
-            same = ctx.emit(IsSame(args=[left.value, right.value]))
-            res = ctx.emit(BoolNot(args=[same])) if cond == 'ne' else same
+            if frames.type_of(left) is not lt:
+                frames.guard_type(left.value, lt, ver, state)
+            if frames.type_of(right) is not lt:
+                frames.guard_type(right.value, lt, ver, state)
+            same = graph.emit(IsSame(args=[left.value, right.value]))
+            res = graph.emit(BoolNot(args=[same])) if cond == 'ne' else same
             del st.stack[-2:]
             st.stack.append(Entry(res))
-            ctx.release(instr, [e.value for e in (left, right) if e.owned])
+            effects.release(instr, [e.value for e in (left, right) if e.owned])
             return
 
         self._compare_fallbacks(instr, cond, left, right, lt, rt, state, lift_instr)

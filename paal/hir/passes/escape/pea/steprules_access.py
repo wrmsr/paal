@@ -221,8 +221,8 @@ def _step_unpack_list(ctx: PeaStepCtx, op: UnpackList) -> PeaStepResult | None:
 
     # Reverse scratch order: `UnpackItem [0]` is `elem[size - 1]`, `UnpackItem [size - 1]` is `elem[0]`.
     st.pending_unpack = (vid, [ost.fields[('l', n_lst - 1 - k)].clone() for k in range(n_lst)])
-    ctx.analyzer.block_folds[ctx.blk].append(FoldOp(block=ctx.blk, op=op, kind='delete', vid=vid))
-    ctx.analyzer.folded_vids.add(vid)
+    ctx.effects.block_folds[ctx.blk].append(FoldOp(block=ctx.blk, op=op, kind='delete', vid=vid))
+    ctx.tracker.folded_vids.add(vid)
     return HANDLED
 
 
@@ -235,7 +235,8 @@ def _step_list_to_tuple(ctx: PeaStepCtx, op: ListToTuple) -> PeaStepResult | Non
 
     vid = st.aliases[recv]
     ost = st.objects.get(vid)
-    a = ctx.analyzer
+    vt = ctx.vtable
+    tr = ctx.tracker
     if (
             ost is None or
             ost.kind not in ('virtual', 'half_virtual') or
@@ -245,13 +246,13 @@ def _step_list_to_tuple(ctx: PeaStepCtx, op: ListToTuple) -> PeaStepResult | Non
         return None
 
     n_lst = len(ost.fields)
-    if n_lst > 16 or a.next_vid >= a.config.max_candidates:
+    if n_lst > 16 or vt.next_vid >= vt.config.max_candidates:
         return None
 
     blk = ctx.blk
     t_desc = TupleDesc(cls=tuple, alloc_op=op, alloc_block=blk, size=n_lst)
-    t_vid = a.alloc_vid(t_desc, op)
-    if t_vid in a.never_virtual_vids:
+    t_vid = vt.alloc_vid(t_desc, op)
+    if t_vid in tr.never_virtual_vids:
         return None
 
     t_fields: dict[FieldKey, FieldSlot] = {}
@@ -262,7 +263,7 @@ def _step_list_to_tuple(ctx: PeaStepCtx, op: ListToTuple) -> PeaStepResult | Non
         else:
             t_sl = ctx.stepper._capture_ref_slot(t_vid, blk, op, src_sl.val, st, stolen=False)  # noqa: SLF001
             if t_sl is None:
-                a.never_virtual_vids.add(t_vid)
+                tr.never_virtual_vids.add(t_vid)
                 return None
             t_fields[('t', k)] = t_sl
 
@@ -274,9 +275,9 @@ def _step_list_to_tuple(ctx: PeaStepCtx, op: ListToTuple) -> PeaStepResult | Non
         live_refs={op},
     )
     st.aliases[op] = t_vid
-    a.escaped_at_def_only.setdefault(t_vid, False)
-    a.folded_vids.add(vid)
-    a.folded_vids.add(t_vid)
+    tr.escaped_at_def_only.setdefault(t_vid, False)
+    tr.folded_vids.add(vid)
+    tr.folded_vids.add(t_vid)
     return HANDLED
 
 
@@ -284,7 +285,8 @@ def _step_list_to_tuple(ctx: PeaStepCtx, op: ListToTuple) -> PeaStepResult | Non
 def _step_dict_item(ctx: PeaStepCtx, op: DictItem) -> PeaStepResult | None:
     st = ctx.st
     blk = ctx.blk
-    a = ctx.analyzer
+    eff = ctx.effects
+    tr = ctx.tracker
 
     # 1. Read from virtual `DictDesc`
     recv = op.args[0]
@@ -318,14 +320,14 @@ def _step_dict_item(ctx: PeaStepCtx, op: DictItem) -> PeaStepResult | None:
             if esc is not None:
                 edct, er0, er1 = esc
                 ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
-                a.block_folds[blk].append(FoldOp(
+                eff.block_folds[blk].append(FoldOp(
                     block=blk,
                     op=op,
                     kind='tuple2_dict',
                     vid=vid,
                     extra=('item', edct, er0, er1, None, op.frozen, False),
                 ))
-                a.folded_vids.add(vid)
+                tr.folded_vids.add(vid)
                 return HANDLED
 
     return None
@@ -335,7 +337,8 @@ def _step_dict_item(ctx: PeaStepCtx, op: DictItem) -> PeaStepResult | None:
 def _step_dict_get(ctx: PeaStepCtx, op: DictGet) -> PeaStepResult | None:
     st = ctx.st
     blk = ctx.blk
-    a = ctx.analyzer
+    eff = ctx.effects
+    tr = ctx.tracker
 
     # 1. Read / definite-miss from virtual `DictDesc`
     recv = op.args[0]
@@ -374,14 +377,14 @@ def _step_dict_get(ctx: PeaStepCtx, op: DictGet) -> PeaStepResult | None:
         if esc is not None:
             edct, er0, er1, edflt = esc
             ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
-            a.block_folds[blk].append(FoldOp(
+            eff.block_folds[blk].append(FoldOp(
                 block=blk,
                 op=op,
                 kind='tuple2_dict',
                 vid=vid,
                 extra=('get', edct, er0, er1, edflt, op.frozen, False),
             ))
-            a.folded_vids.add(vid)
+            tr.folded_vids.add(vid)
             return HANDLED
 
     return None
@@ -432,17 +435,18 @@ def _step_call_c(ctx: PeaStepCtx, op: CallC) -> PeaStepResult | None:
     if not (0 <= idx_p < n_p):
         return None
 
-    a = ctx.analyzer
+    tr = ctx.tracker
+    eff = ctx.effects
     popped = ost_p.fields[('l', idx_p)]
     for j in range(idx_p, n_p - 1):
         ost_p.fields[('l', j)] = ost_p.fields[('l', j + 1)]
     del ost_p.fields[('l', n_p - 1)]
-    a.vid_mutated_blocks.setdefault(vid_p, set()).add(blk)
+    tr.vid_mutated_blocks.setdefault(vid_p, set()).add(blk)
 
-    if vid_p in a.vid_dtor_caps and popped.val in a.vid_dtor_caps[vid_p]:
-        a.vid_dtor_caps[vid_p].remove(popped.val)
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=vid_p, val=popped.val))
-        a.folded_vids.add(vid_p)
+    if vid_p in tr.vid_dtor_caps and popped.val in tr.vid_dtor_caps[vid_p]:
+        tr.vid_dtor_caps[vid_p].remove(popped.val)
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=vid_p, val=popped.val))
+        tr.folded_vids.add(vid_p)
         return HANDLED
 
     if ctx.stepper._emit_slot_read_fold(blk, op, vid_p, popped, st, is_borrowed_read=False):  # noqa: SLF001
@@ -474,11 +478,11 @@ def _step_list_append(ctx: PeaStepCtx, op: ListAppend) -> PeaStepResult | None:
     if new_slot_la is None:
         return None
 
-    a = ctx.analyzer
+    tr = ctx.tracker
     ost.fields[('l', n_cur)] = new_slot_la
-    a.folded_vids.add(vid)
-    a.vid_mutated_blocks.setdefault(vid, set()).add(blk)
-    a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
+    tr.folded_vids.add(vid)
+    tr.vid_mutated_blocks.setdefault(vid, set()).add(blk)
+    ctx.effects.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
     return HANDLED
 
 
@@ -494,7 +498,8 @@ def _step_list_extend(ctx: PeaStepCtx, op: ListExtend) -> PeaStepResult | None:
 
     st = ctx.st
     blk = ctx.blk
-    a = ctx.analyzer
+    tr = ctx.tracker
+    eff = ctx.effects
     other_v = op.args[1]
     n_cur = len(ost.fields)
 
@@ -528,10 +533,10 @@ def _step_list_extend(ctx: PeaStepCtx, op: ListExtend) -> PeaStepResult | None:
 
             for k, sl in enumerate(added_slots):
                 ost.fields[('l', n_cur + k)] = sl
-            a.folded_vids.add(vid)
-            a.folded_vids.add(ovid)
-            a.vid_mutated_blocks.setdefault(vid, set()).add(blk)
-            a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
+            tr.folded_vids.add(vid)
+            tr.folded_vids.add(ovid)
+            tr.vid_mutated_blocks.setdefault(vid, set()).add(blk)
+            eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
             return HANDLED
 
     elif type(other_v) is Const and type(other_v.obj) is tuple:
@@ -540,9 +545,9 @@ def _step_list_extend(ctx: PeaStepCtx, op: ListExtend) -> PeaStepResult | None:
             for k, elem_obj in enumerate(tup_obj):
                 c_el = Const(obj=elem_obj, type=type(elem_obj))
                 ost.fields[('l', n_cur + k)] = FieldSlot(val=c_el, owned=False)
-            a.folded_vids.add(vid)
-            a.vid_mutated_blocks.setdefault(vid, set()).add(blk)
-            a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
+            tr.folded_vids.add(vid)
+            tr.vid_mutated_blocks.setdefault(vid, set()).add(blk)
+            eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
             return HANDLED
 
     return None
@@ -577,23 +582,24 @@ def _step_store_list_int(ctx: PeaStepCtx, op: StoreListInt) -> PeaStepResult | N
     if new_slot_s is None:
         return None
 
-    a = ctx.analyzer
+    tr = ctx.tracker
+    eff = ctx.effects
     fk_l: FieldKey = ('l', idx_s)
     prev_slot_l = ost.fields[fk_l]
     prev_is_dtor_l = (
-        vid in a.vid_dtor_caps and
-        prev_slot_l.val in a.vid_dtor_caps[vid]
+        vid in tr.vid_dtor_caps and
+        prev_slot_l.val in tr.vid_dtor_caps[vid]
     )
     ost.fields[fk_l] = new_slot_s
-    a.folded_vids.add(vid)
-    a.vid_mutated_blocks.setdefault(vid, set()).add(blk)
+    tr.folded_vids.add(vid)
+    tr.vid_mutated_blocks.setdefault(vid, set()).add(blk)
 
     if prev_is_dtor_l:
-        a.vid_dtor_caps[vid].remove(prev_slot_l.val)
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=vid, val=prev_slot_l.val))
+        tr.vid_dtor_caps[vid].remove(prev_slot_l.val)
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=vid, val=prev_slot_l.val))
     else:
         st.null_markers[op] = vid
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
     return HANDLED
 
 
@@ -635,23 +641,24 @@ def _step_store_dict_item(ctx: PeaStepCtx, op: StoreDictItem) -> PeaStepResult |
     if new_slot_d is None:
         return None
 
-    a = ctx.analyzer
+    tr = ctx.tracker
+    eff = ctx.effects
     prev_slot_d = ost.fields.get(fk_d)
     prev_is_dtor_d = (
         prev_slot_d is not None and
-        vid in a.vid_dtor_caps and
-        prev_slot_d.val in a.vid_dtor_caps[vid]
+        vid in tr.vid_dtor_caps and
+        prev_slot_d.val in tr.vid_dtor_caps[vid]
     )
     ost.fields[fk_d] = new_slot_d
-    a.folded_vids.add(vid)
-    a.vid_mutated_blocks.setdefault(vid, set()).add(blk)
+    tr.folded_vids.add(vid)
+    tr.vid_mutated_blocks.setdefault(vid, set()).add(blk)
 
     if prev_is_dtor_d and prev_slot_d is not None:
-        a.vid_dtor_caps[vid].remove(prev_slot_d.val)
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=vid, val=prev_slot_d.val))
+        tr.vid_dtor_caps[vid].remove(prev_slot_d.val)
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=vid, val=prev_slot_d.val))
     else:
         st.null_markers[op] = vid
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
     return HANDLED
 
 
@@ -670,15 +677,16 @@ def _step_dict_pop(ctx: PeaStepCtx, op: DictPop) -> PeaStepResult | None:
         return None
 
     blk = ctx.blk
-    a = ctx.analyzer
+    tr = ctx.tracker
+    eff = ctx.effects
     fk_p: FieldKey = ('d', ck)
     if fk_p in ost.fields:
         popped_d = ost.fields.pop(fk_p)
-        a.vid_mutated_blocks.setdefault(vid, set()).add(blk)
-        if vid in a.vid_dtor_caps and popped_d.val in a.vid_dtor_caps[vid]:
-            a.vid_dtor_caps[vid].remove(popped_d.val)
-            a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=vid, val=popped_d.val))
-            a.folded_vids.add(vid)
+        tr.vid_mutated_blocks.setdefault(vid, set()).add(blk)
+        if vid in tr.vid_dtor_caps and popped_d.val in tr.vid_dtor_caps[vid]:
+            tr.vid_dtor_caps[vid].remove(popped_d.val)
+            eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=vid, val=popped_d.val))
+            tr.folded_vids.add(vid)
             return HANDLED
 
         if ctx.stepper._emit_slot_read_fold(blk, op, vid, popped_d, ctx.st, is_borrowed_read=False):  # noqa: SLF001
@@ -726,31 +734,32 @@ def _step_store_field(ctx: PeaStepCtx, op: StoreField) -> PeaStepResult | None:
     if new_slot is None:
         return None
 
-    a = ctx.analyzer
+    tr = ctx.tracker
+    eff = ctx.effects
     prev_slot = ost.fields.get(fk)
     # If overwriting a non-nofin captured field, preserve exact `__del__` ordering.
     prev_is_dtor = (
         prev_slot is not None and
-        vid in a.vid_dtor_caps and
-        prev_slot.val in a.vid_dtor_caps[vid]
+        vid in tr.vid_dtor_caps and
+        prev_slot.val in tr.vid_dtor_caps[vid]
     )
     if prev_is_dtor and not op.keeps:
-        a.never_virtual_vids.add(vid)
+        tr.never_virtual_vids.add(vid)
         return None
 
     ost.fields[fk] = new_slot
-    a.folded_vids.add(vid)
-    a.vid_mutated_blocks.setdefault(vid, set()).add(blk)
+    tr.folded_vids.add(vid)
+    tr.vid_mutated_blocks.setdefault(vid, set()).add(blk)
 
     if op.keeps:
         if prev_is_dtor and prev_slot is not None:
-            a.vid_dtor_caps[vid].remove(prev_slot.val)
-            a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=vid, val=prev_slot.val))
+            tr.vid_dtor_caps[vid].remove(prev_slot.val)
+            eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=vid, val=prev_slot.val))
         else:
             st.null_markers[op] = vid
-            a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
+            eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
     else:
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
     return HANDLED
 
 
@@ -779,18 +788,19 @@ def _step_store_member(ctx: PeaStepCtx, op: StoreMember) -> PeaStepResult | None
         )
 
     blk = ctx.blk
-    a = ctx.analyzer
+    tr = ctx.tracker
+    eff = ctx.effects
     if not m_infallible:
         if op.kind not in MEMBER_INT_BOUNDS or op.state is None:
             return None
         ctx.stepper._record_state_snapshot(blk, op, ctx.st)  # noqa: SLF001
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='checked_member', vid=vid, val=mv, extra=op.kind))
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='checked_member', vid=vid, val=mv, extra=op.kind))
     else:
-        a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
+        eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
 
     ost.fields[('m', op.offset, op.kind)] = FieldSlot(val=mv, owned=False, meta=op.attr)
-    a.folded_vids.add(vid)
-    a.vid_mutated_blocks.setdefault(vid, set()).add(blk)
+    tr.folded_vids.add(vid)
+    tr.vid_mutated_blocks.setdefault(vid, set()).add(blk)
     return HANDLED
 
 
@@ -812,10 +822,10 @@ def _step_tuple_equal(ctx: PeaStepCtx, op: TupleEqual) -> PeaStepResult | None:
         if esc is not None:
             er0, er1, eother = esc
             ctx.stepper._record_state_snapshot(ctx.blk, op, st)  # noqa: SLF001
-            ctx.analyzer.block_folds[ctx.blk].append(
+            ctx.effects.block_folds[ctx.blk].append(
                 FoldOp(block=ctx.blk, op=op, kind='tuple2_eq', vid=vid, extra=(er0, er1, eother)),
             )
-            ctx.analyzer.folded_vids.add(vid)
+            ctx.tracker.folded_vids.add(vid)
             return HANDLED
     return None
 
@@ -827,7 +837,8 @@ def _step_tuple_compare(ctx: PeaStepCtx, op: TupleCompare) -> PeaStepResult | No
 
     st = ctx.st
     blk = ctx.blk
-    a = ctx.analyzer
+    tr = ctx.tracker
+    eff = ctx.effects
     t0 = get_t2(st, op.args[0])
     t1 = get_t2(st, op.args[1])
 
@@ -837,15 +848,15 @@ def _step_tuple_compare(ctx: PeaStepCtx, op: TupleCompare) -> PeaStepResult | No
         esc = escape_folded_args(ctx, op, (a0, a1, b0, b1), (v0, v1))
         if esc is not None:
             ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
-            a.block_folds[blk].append(FoldOp(
+            eff.block_folds[blk].append(FoldOp(
                 block=blk,
                 op=op,
                 kind='tuple2_cmp',
                 vid=v0,
                 extra=(2, 2, esc),
             ))
-            a.folded_vids.add(v0)
-            a.folded_vids.add(v1)
+            tr.folded_vids.add(v0)
+            tr.folded_vids.add(v1)
             return HANDLED
 
     if (t0 is not None) != (t1 is not None):
@@ -855,7 +866,7 @@ def _step_tuple_compare(ctx: PeaStepCtx, op: TupleCompare) -> PeaStepResult | No
             if esc is None:
                 return None
             ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
-            a.block_folds[blk].append(FoldOp(
+            eff.block_folds[blk].append(FoldOp(
                 block=blk,
                 op=op,
                 kind='tuple2_cmp',
@@ -868,14 +879,14 @@ def _step_tuple_compare(ctx: PeaStepCtx, op: TupleCompare) -> PeaStepResult | No
             if esc is None:
                 return None
             ctx.stepper._record_state_snapshot(blk, op, st)  # noqa: SLF001
-            a.block_folds[blk].append(FoldOp(
+            eff.block_folds[blk].append(FoldOp(
                 block=blk,
                 op=op,
                 kind='tuple2_cmp',
                 vid=vid,
                 extra=(0, 2, esc),
             ))
-        a.folded_vids.add(vid)
+        tr.folded_vids.add(vid)
         return HANDLED
 
     return None

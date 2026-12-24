@@ -538,9 +538,15 @@ def test_spliced_for_iter_callee_temps_and_framed_call_out_made_no_leak() -> Non
     from ..ir.ops import Generic  # noqa: PLC0415
     from ..ir.states import FrameState  # noqa: PLC0415
     from ..ir.states import StackEntry  # noqa: PLC0415
+    from ..lifting.lifter import LiftCallbacks  # noqa: PLC0415
+    from ..lifting.lifter import LiftEnvironment  # noqa: PLC0415
+    from ..lifting.lifter import LiftFeedback  # noqa: PLC0415
+    from ..lifting.lifter import LiftTarget  # noqa: PLC0415
     from ..lifting.lifter import lift  # noqa: PLC0415
     from ..lifting.plans import NO_CALL_PLANS  # noqa: PLC0415
     from ..lowering import generic as hir_generic  # noqa: PLC0415
+    from ..lowering.inputs import LowerOptions  # noqa: PLC0415
+    from ..lowering.inputs import LowerTarget  # noqa: PLC0415
     from ..lowering.mirlowering import Lowerer  # noqa: PLC0415
     from ..profiling.profile import EmptyProfile  # noqa: PLC0415
 
@@ -604,22 +610,21 @@ def test_spliced_for_iter_callee_temps_and_framed_call_out_made_no_leak() -> Non
     ci = CodeInfo.from_raw(_rt.get_code_info(co))
     dec = decode(co, refuse_instrumented=True)
     g = lift(
-        co,
-        dec,
-        nlocalsplus=ci.nlocalsplus,
-        profile=EmptyProfile(),
-        dicts=(_sample_call_and_loop.__globals__, builtins.__dict__),
-        calls=NO_CALL_PLANS,
-        runnable=hir_generic.supported,
-        calls_python=hir_generic.runs_a_call,
+        LiftTarget(code=co, decoded=dec, nlocalsplus=ci.nlocalsplus),
+        LiftFeedback(profile=EmptyProfile(), calls=NO_CALL_PLANS),
+        LiftEnvironment(dicts=(_sample_call_and_loop.__globals__, builtins.__dict__)),
+        LiftCallbacks(runnable=hir_generic.supported, calls_python=hir_generic.runs_a_call),
     )
     helpers = SymbolTable(_rt.get_helper_addrs())
 
     def _count_sr_close() -> tuple[int, int]:
-        lo = Lowerer(g, co, helpers=helpers, name='test_made', direct_entries=False, use_deps=False, arch='amd64')
+        lo = Lowerer(
+            LowerTarget(graph=g, code=co, helpers=helpers, name='test_made'),
+            LowerOptions(direct_entries=False, use_deps=False, arch='amd64'),
+        )
         ir = lo.lower()
         try:
-            assert not lo.call_out_made
+            assert not lo.frames.call_out_made
             return sum(isinstance(i, SrClose) for b in ir.blocks for i in b.insts), len(ir.blocks)
         finally:
             ir.dispose()
@@ -839,10 +844,18 @@ def test_release_float_freelist_hint_for_overwritten_containers_and_finalizers()
     seen_types: list[type | None] = []
     orig_emit = _releases.emit_close_if_nofin
 
-    def spy_emit(ctx: ta.Any, ref: ta.Any, slow: str, cont: str, *, val_type: type | None = None) -> None:
-        if ctx.code is update_floats.__code__:
+    def spy_emit(
+            mir: ta.Any,
+            assets: ta.Any,
+            ref: ta.Any,
+            slow: str,
+            cont: str,
+            *,
+            val_type: type | None = None,
+    ) -> None:
+        if mir.code is update_floats.__code__:
             seen_types.append(val_type)
-        orig_emit(ctx, ref, slow, cont, val_type=val_type)
+        orig_emit(mir, assets, ref, slow, cont, val_type=val_type)
 
     _releases.emit_close_if_nofin = spy_emit
     try:

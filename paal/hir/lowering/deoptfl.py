@@ -42,8 +42,8 @@ from .deoptvm import vref_temp
 
 
 if ta.TYPE_CHECKING:
-    from .context import MissTarget
     from .deoptemit import DeoptEmitter
+    from .lowerrecords import MissTarget
 
 
 ##
@@ -64,7 +64,7 @@ def _emit_fl_pack_virtual_iter(
         viter_loads: ta.Mapping[tuple[str, Value], MirValue],
         pack_temps: list[int],
 ) -> int | None:
-    lo = emit.ctx
+    assets = emit.assets
 
     if isinstance(v, VirtualSeqIter):
         v_seq = prog.sr_op(emit.hir_val(prog, v.args[0]), SR_SUB_BORROW)
@@ -77,7 +77,7 @@ def _emit_fl_pack_virtual_iter(
                 'll_make_list_slice_iter_steal'
             )
             t_it = prog.call_helper(
-                prog.const_addr(lo.address(sl_helper)),
+                prog.const_addr(assets.address(sl_helper)),
                 [v_seq, v_idx, v_end],
                 want_result=True,
                 oom_fatal=True,
@@ -86,7 +86,7 @@ def _emit_fl_pack_virtual_iter(
         else:
             helper = 'll_make_rev_iter_steal' if v.reverse else 'll_make_seq_iter_steal'
             t_it = prog.call_helper(
-                prog.const_addr(lo.address(helper)),
+                prog.const_addr(assets.address(helper)),
                 [v_seq, v_idx],
                 want_result=True,
                 oom_fatal=True,
@@ -99,7 +99,7 @@ def _emit_fl_pack_virtual_iter(
         v_seq = prog.sr_op(emit.hir_val(prog, v.args[0]), SR_SUB_BORROW)
         v_idx = prog.val(viter_loads[('idx', v)])
         t_it = prog.call_helper(
-            prog.const_addr(lo.address('ll_make_enum_iter_steal')),
+            prog.const_addr(assets.address('ll_make_enum_iter_steal')),
             [v_seq, v_idx],
             want_result=True,
             oom_fatal=True,
@@ -111,7 +111,7 @@ def _emit_fl_pack_virtual_iter(
     if isinstance(v, VirtualDictIter):
         v_d = prog.sr_op(emit.hir_val(prog, v.args[0]), SR_SUB_BORROW)
         t_it = prog.call_helper(
-            prog.const_addr(lo.address('ll_make_dict_iter_steal')),
+            prog.const_addr(assets.address('ll_make_dict_iter_steal')),
             [
                 v_d,
                 prog.const_u64(v.mode | (4 if v.frozen else 0)),
@@ -129,7 +129,7 @@ def _emit_fl_pack_virtual_iter(
     if isinstance(v, VirtualSetIter):
         v_s = prog.sr_op(emit.hir_val(prog, v.args[0]), SR_SUB_BORROW)
         t_it = prog.call_helper(
-            prog.const_addr(lo.address('ll_make_set_iter_steal')),
+            prog.const_addr(assets.address('ll_make_set_iter_steal')),
             [
                 v_s,
                 prog.val(viter_loads[('pos', v)]),
@@ -148,7 +148,7 @@ def _emit_fl_pack_virtual_iter(
         t_tup = prog.mat_tuple([emit.hir_val(prog, a) for a in v.args])
         helper = 'll_make_rev_iter_steal' if v.reverse else 'll_make_seq_iter_steal'
         t_it = prog.call_helper(
-            prog.const_addr(lo.address(helper)),
+            prog.const_addr(assets.address(helper)),
             [t_tup, v_idx],
             want_result=True,
             oom_fatal=True,
@@ -164,7 +164,7 @@ def _emit_fl_pack_virtual_iter(
             prog.val(viter_loads[('step', v)])
         )
         t_it = prog.call_helper(
-            prog.const_addr(lo.address('ll_make_range_iter')),
+            prog.const_addr(assets.address('ll_make_range_iter')),
             [prog.val(viter_loads[('cur', v)]), prog.val(viter_loads[('rem', v)]), v_step],
             want_result=True,
             oom_fatal=True,
@@ -184,7 +184,7 @@ def _emit_fl_pack_value(
         viter_loads: ta.Mapping[tuple[str, Value], MirValue],
         pack_temps: list[int],
 ) -> int:
-    fl = check.not_none(emit.ctx.fl_state)
+    fl = check.not_none(emit.mir.fl_state)
 
     if is_virtual_value(v):
         t = emit.emit_materialize_virtual(prog, v, virt_cache)
@@ -264,7 +264,7 @@ def _emit_fl_pack_local(
         virt_cache: dict[Value, int] | None,
         pack_temps: list[int],
 ) -> int:
-    fl = check.not_none(emit.ctx.fl_state)
+    fl = check.not_none(emit.mir.fl_state)
 
     if idx in pending_map:
         pv = pending_map[idx]
@@ -338,15 +338,15 @@ def _emit_fl_pack_and_push_self(
         virt_cache: dict[Value, int] | None,
         viter_loads: ta.Mapping[tuple[str, Value], MirValue],
 ) -> None:
-    lo = emit.ctx
-    fl = check.not_none(lo.fl_state)
+    mir = emit.mir
+    fl = check.not_none(mir.fl_state)
     pack_temps: list[int] = []
     pending_map = dict(state.pending)
     live_map = dict(state.live)
 
     local_vrefs = [
         _emit_fl_pack_local(emit, prog, idx, pending_map, live_map, written_vals, virt_cache, pack_temps)
-        for idx in range(lo.nlp)
+        for idx in range(mir.nlp)
     ]
 
     stk = state.stack[:len(state.stack) - pop_stack] if pop_stack else state.stack
@@ -357,7 +357,7 @@ def _emit_fl_pack_and_push_self(
         else:
             stk_vrefs.append(_emit_fl_pack_value(emit, prog, entry.value, virt_cache, viter_loads, pack_temps))
 
-    shape = lo.nlp | (len(stk) << 16) | (offset << 32) | ((1 << 63) if is_leaf else 0)
+    shape = mir.nlp | (len(stk) << 16) | (offset << 32) | ((1 << 63) if is_leaf else 0)
     prog.fl_push_deopt(
         prog.val(fl.func),
         prog.const_u64(shape),
@@ -380,8 +380,9 @@ def _emit_fl_coro_sync_deopt(
         pending_drop: MirValue | None,
         extra_drops: ta.Sequence[MirValue],
 ) -> None:
-    lo = emit.ctx
-    fl = check.not_none(lo.fl_state)
+    mir = emit.mir
+    assets = emit.assets
+    fl = check.not_none(mir.fl_state)
     closes: list[int] = []
     seen_vr: set[int] = set()
     drop_ids = {id(dv) for dv in state.drops}
@@ -437,8 +438,8 @@ def _emit_fl_coro_sync_deopt(
     prog.xclose_many(closes)
     prog.inc_py_rec_depth()
     prog.ret(V_FL_DEOPT)
-    sid, svals = lo.deopt_table.finish_site(prog)
-    lo.b.cold_exit(sid, lo.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
+    sid, svals = assets.deopt_table.finish_site(prog)
+    mir.b.cold_exit(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
 
 
 def _emit_fl_push_frames(
@@ -455,7 +456,7 @@ def _emit_fl_push_frames(
         virt_cache: dict[Value, int],
         viter_loads: ta.Mapping[tuple[str, Value], MirValue],
 ) -> None:
-    fl = check.not_none(emit.ctx.fl_state)
+    fl = check.not_none(emit.mir.fl_state)
 
     if (
         state.callee is not None and
@@ -565,7 +566,7 @@ def _collect_fl_deopt_closes(
         extra_drops: ta.Sequence[MirValue],
         written_vals: ta.Mapping[int, MirValue],
 ) -> list[int]:
-    fl = check.not_none(emit.ctx.fl_state)
+    fl = check.not_none(emit.mir.fl_state)
     drop_ids: set[int] = {id(v) for v in state.drops}
     stack_to_close = (
         state.stack[:len(state.stack) - pop_stack]
@@ -655,9 +656,10 @@ def emit_frameless_resume_exit(
         close_popped: bool = False,
         miss_targets: ta.Sequence[MissTarget] = (),
 ) -> None:
-    lo = emit.ctx
-    b = lo.b
-    fl = check.not_none(lo.fl_state)
+    mir = emit.mir
+    assets = emit.assets
+    b = mir.b
+    fl = check.not_none(mir.fl_state)
 
     # Load written local slots & any virtual-iter slots before `ColdExit` so QBE `promote()` keeps them in regs!
     written_vals: dict[int, MirValue] = {idx: b.load(fl.local_slots[idx], ty=Ty.L) for idx in fl.written_locals}
@@ -669,8 +671,8 @@ def emit_frameless_resume_exit(
                 all_stacks.extend(cf.stack)
         viter_loads = emit.preload_viter_slots(all_stacks)
 
-    prog = lo.deopt_table.new_site()
-    prog.set_ctx(prog.val(lo.tstate), V_NULL, V_NULL, lo.nlp)
+    prog = assets.deopt_table.new_site()
+    prog.set_ctx(prog.val(mir.tstate), V_NULL, V_NULL, mir.nlp)
 
     if miss_targets:
         emit.emit_miss_targets(prog, miss_targets)
@@ -709,5 +711,5 @@ def emit_frameless_resume_exit(
     prog.inc_py_rec_depth()
     prog.ret(V_UB_INT_RESUME if fl.unboxed_ret_int else V_FL_RESUME)
 
-    sid, svals = lo.deopt_table.finish_site(prog)
-    b.cold_exit(sid, lo.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
+    sid, svals = assets.deopt_table.finish_site(prog)
+    b.cold_exit(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)

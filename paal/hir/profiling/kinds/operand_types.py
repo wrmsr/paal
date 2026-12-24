@@ -11,7 +11,8 @@ import typing as ta
 from ....bytecode.decoding import DecodedInstr
 from ....utils import dataclasses as dc
 from ...ir.values import Value
-from ...lowering.rules import Emitter
+from ...lowering.assets import RuntimeAssets
+from ...lowering.mirstate import MirEmitter
 from ..emitting import ARRAY_DBL
 from ..emitting import ARRAY_INT
 from ..emitting import ARRAY_INT_B
@@ -82,9 +83,15 @@ class OperandTypes(Probe[tuple[Seen, ...]]):
             return None
         return single_operands(instr) or None
 
-    def record(self, e: Emitter, seen: ta.Sequence[Value], words: int) -> None:
+    def record(
+            self,
+            mir: MirEmitter,
+            assets: RuntimeAssets,
+            seen: ta.Sequence[Value],
+            words: int,
+    ) -> None:
         for k, v in enumerate(seen):
-            record_operand_seen(e, words + 8 * k, v)
+            record_operand_seen(mir, assets, words + 8 * k, v)
 
     def read(self, words: ta.Sequence[int], look: Lookup) -> tuple[Seen, ...]:
         return tuple(

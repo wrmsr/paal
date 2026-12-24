@@ -38,6 +38,14 @@ from ...ir.states import FrameState
 from ...ir.values import Phi
 from ...ir.values import Value
 from ...profiling.kinds.callees import Callees
+from ..capabilities.branchpolicy import LandingBranchPolicy
+from ..capabilities.cfgstate import CfgState
+from ..capabilities.effects import FrameEffects
+from ..capabilities.framemodel import FrameStateModel
+from ..capabilities.graphemit import GraphEmitter
+from ..capabilities.inliningstate import InliningState
+from ..capabilities.policy import CompilePolicy
+from ..capabilities.scopes import LiftScopeStack
 from ..errors import HirUnsupportedError
 from ..plans import NO_CALL_PLANS
 from ..tracking import NUMBERS
@@ -59,23 +67,17 @@ from .common import NO_BOUND_SELF
 from .common import BoundParams
 from .common import Exit
 from .common import LiftInstrFn
-from .common import SpliceBudget
 from .common import bind_call_params
 from .common import called_as_type
-from .common import install_callee_env
 from .common import is_plain_code
 from .common import is_plain_coro
 from .common import merge_deferred_phis
-from .common import restore_lifter_outer
-from .common import rollback_lifter
-from .common import save_lifter_state
 from .splicecfg import body_of
 from .splicecfg import splice_cfg
 
 
 if ta.TYPE_CHECKING:
     from ..calls import CallRules
-    from ..lifter.context import LiftContext
     from ..lifter.joins import JoinAndLoopLifter
     from .core import Splicer
 
@@ -84,7 +86,10 @@ if ta.TYPE_CHECKING:
 
 
 def _call_poly_profiled(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        policy: CompilePolicy,
+        frames: FrameStateModel,
         splicer: Splicer,
         calls: CallRules,
         instr: DecodedInstr,
@@ -103,14 +108,14 @@ def _call_poly_profiled(
     callable.
     """
 
-    if not lf.speculates or instr.offset in lf.graph.despecialized:
+    if not policy.speculates or instr.offset in graph.graph.despecialized:
         return False
     if not 2 <= len(entries) <= 4 or not all(tag == 'function' for tag, _ in entries):
         return False
     fns = [ta.cast(types.FunctionType, f) for _, f in entries]
-    if any(any(c is fn.__code__ for c in lf.code.co_consts) for fn in fns):
+    if any(any(c is fn.__code__ for c in scopes.code.co_consts) for fn in fns):
         return False
-    st = lf.state
+    st = frames.state
     if not isinstance(recv, Null) and may_be_null(recv, st):
         return False
 
@@ -127,12 +132,12 @@ def _call_poly_profiled(
     arms: list[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]] = []
     for i, fn in enumerate(fns):
         def make_cond(target: types.FunctionType = fn) -> Value:
-            lf.pin(target)
-            const = lf.emit_at(Const(obj=target, type=types.FunctionType))
-            return lf.emit_at(IsSame(args=[callee, const]))
+            graph.pin(target)
+            const = graph.emit_at(Const(obj=target, type=types.FunctionType))
+            return graph.emit_at(IsSame(args=[callee, const]))
 
         def run_arm(target: types.FunctionType = fn) -> bool:
-            lf.pin(target)
+            graph.pin(target)
             if is_plain_code(target.__code__) and splicer.splice_function(
                 instr,
                 target,
@@ -153,7 +158,11 @@ def _call_poly_profiled(
 
 
 def _splice_profiled_call(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        policy: CompilePolicy,
+        frames: FrameStateModel,
+        cfg: CfgState,
         splicer: Splicer,
         calls: CallRules,
         instr: DecodedInstr,
@@ -177,12 +186,15 @@ def _splice_profiled_call(
     ):
         return False
 
-    cal = lf.profile.read(Callees, instr.offset)
+    cal = scopes.profile.read(Callees, instr.offset)
     if cal is None:
         return False
-    if cal.kind == 'poly' and lf.inline is None and not kwnames and not isinstance(callee, Phi):
+    if cal.kind == 'poly' and scopes.inline is None and not kwnames and not isinstance(callee, Phi):
         return _call_poly_profiled(
-            lf,
+            graph,
+            scopes,
+            policy,
+            frames,
             splicer,
             calls,
             instr,
@@ -197,48 +209,44 @@ def _splice_profiled_call(
         return False
     fn = ta.cast(types.FunctionType, cal.func)
     await_ok = (
-        lf.inline is None and
-        lf.await_end is not None and
+        scopes.inline is None and
+        cfg.await_end is not None and
         instr.opinfo.name in ('CALL', 'CALL_KW') and
         is_plain_coro(fn.__code__)
     )
-    if any(c is fn.__code__ for c in lf.code.co_consts) or (not is_plain_code(fn.__code__) and not await_ok):
+    if any(c is fn.__code__ for c in scopes.code.co_consts) or (not is_plain_code(fn.__code__) and not await_ok):
         return False
 
-    st = lf.state
-    start = lf.cur
-    ops_mark = len(start.ops)
-    pins_mark = len(lf.graph.pins)
-    assumptions_mark = len(lf.graph.class_assumptions)
-    blocks_mark = len(lf.graph.blocks)
+    st = frames.state
+    mark = graph.mark()
     saved_types = dict(st.types)
     if cal.kind == 'function':
         if not isinstance(recv, Null) and may_be_null(recv, st):
             return False
         nparams = nargs if isinstance(recv, Null) else nargs + 1
-        lf.emit_at(GuardIs(args=[callee], obj=fn, state=lf.frame_state(instr)))
-        lf.pin(fn)
+        graph.emit_at(GuardIs(args=[callee], obj=fn, state=frames.frame_state(instr)))
+        graph.pin(fn)
         if splicer.splice_function(instr, fn, nparams, window, lift_instr=lift_instr, kwnames=kwnames):
             return True
     elif cal.kind == 'bound' and isinstance(recv, Null):
         m_ver = _rt.type_version(types.MethodType)
         if m_ver:
-            gstate = lf.frame_state(instr)
-            lf.guard_type(callee, types.MethodType, m_ver, gstate)
-            im_func = lf.emit_at(LoadField(
+            gstate = frames.frame_state(instr)
+            frames.guard_type(callee, types.MethodType, m_ver, gstate)
+            im_func = graph.emit_at(LoadField(
                 args=[callee],
                 offset=METHOD_FUNC,
                 valid_offset=0,
                 state=gstate,
             ))
-            lf.emit_at(GuardIs(
+            graph.emit_at(GuardIs(
                 args=[im_func],
                 obj=fn,
                 state=dc.replace(gstate, drops=(*gstate.drops, im_func)),
             ))
-            lf.pin(fn)
-            lf.emit_at(Close(args=[im_func]))
-            im_self = lf.emit_at(LoadField(
+            graph.pin(fn)
+            graph.emit_at(Close(args=[im_func]))
+            im_self = graph.emit_at(LoadField(
                 args=[callee],
                 offset=METHOD_SELF,
                 valid_offset=0,
@@ -256,10 +264,7 @@ def _splice_profiled_call(
             ):
                 return True
 
-    del start.ops[ops_mark:]
-    del lf.graph.pins[pins_mark:]
-    del lf.graph.class_assumptions[assumptions_mark:]
-    lf.graph.truncate_blocks(blocks_mark)
+    graph.rollback(mark)
     st.types = saved_types
     return False
 
@@ -268,7 +273,9 @@ def _splice_profiled_call(
 
 
 def _emit_local_exits(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        frames: FrameStateModel,
+        effects: FrameEffects,
         instr: DecodedInstr,
         caller: State,
         exits: list[Exit],
@@ -283,7 +290,7 @@ def _emit_local_exits(
         after.floats.update(way.state.floats)
         after.types.update(way.state.types)
         after.poly_types.update(way.state.poly_types)
-        lf.cur, lf.state = way.block, after
+        graph.cur, frames.state = way.block, after
         operands = after.stack[len(after.stack) - window:]
         del after.stack[len(after.stack) - window:]
         after.stack.append(way.result)
@@ -295,21 +302,27 @@ def _emit_local_exits(
         owned_ops = [*(e.value for e in operands if e.owned and e.value.rep is Rep.REF), *leftovers]
         if outer_inline is not None:
             mark_def = len(outer_inline.deferred)
-            lf.release_at(instr, owned_ops)
+            effects.release(instr, owned_ops)
             added_deferred.append(outer_inline.deferred[mark_def:])
             del outer_inline.deferred[mark_def:]
         else:
-            lf.release_at(instr, owned_ops)
+            effects.release(instr, owned_ops)
 
-        ends.append((lf.cur, lf.state))
+        ends.append((graph.cur, frames.state))
 
     return ends, added_deferred
 
 
 def _splice_local_code(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        policy: CompilePolicy,
+        frames: FrameStateModel,
+        effects: FrameEffects,
+        branches: LandingBranchPolicy,
+        cfg_state: CfgState,
+        inlining_state: InliningState,
         joins: JoinAndLoopLifter,
-        budget: SpliceBudget,
         instr: DecodedInstr,
         callee: Value,
         code: types.CodeType,
@@ -324,10 +337,10 @@ def _splice_local_code(
     directly inline without a `GuardFunction` (which would miss on every enclosing-function invocation).
     """
 
-    if not lf.is_local_func_unescaped(callee):
+    if not graph.is_local_func_unescaped(callee, observed=policy.observed):
         return False
-    cfg = lf.inlining
-    depth = lf.inline.depth + 1 if lf.inline is not None else 1
+    cfg = policy.inlining
+    depth = scopes.inline.depth + 1 if scopes.inline is not None else 1
     if depth > cfg.max_inline_depth or not is_plain_code(code):
         return False
 
@@ -340,7 +353,7 @@ def _splice_local_code(
         return False
 
     try:
-        decoded = decode(code, refuse_instrumented=not lf.allow_instrumented)
+        decoded = decode(code, refuse_instrumented=not policy.allow_instrumented)
     except UnsupportedError:
         return False
 
@@ -349,21 +362,23 @@ def _splice_local_code(
         return False
 
     raw_instrs = sum(len(b.instrs) for b in order)
-    snap = save_lifter_state(lf)
-    outer_inline = snap.inline
-    start = snap.start
-    caller = lf.state.copy()
-    lf.state = caller
+    mark = graph.mark()
+    start = mark.start
+    saved_state = frames.state
+    outer_inline = scopes.inline
+    saved_taken = set(scopes.taken)
+    caller = saved_state.copy()
+    frames.state = caller
     exits: list[Exit] = []
     try:
         arg_vals: list[Value] = []
         for at in range(len(caller.stack) - nparams, len(caller.stack)):
             entry = caller.stack[at]
             if entry.local is not None and entry.value.rep not in NUMBERS:
-                caller.stack[at] = entry = lf.boxed(entry)
+                caller.stack[at] = entry = frames.boxed(entry)
             arg_vals.append(entry.value)
 
-        call_state = lf.frame_state(instr)
+        call_state = frames.frame_state(instr)
         ctx = Inline(
             call_state,
             nparams,
@@ -381,37 +396,58 @@ def _splice_local_code(
             dict(caller.floats),
             dict(caller.types),
         )
-        profile = lf.profiles(code) if lf.profiles is not None else None
-        install_callee_env(lf, inner, code, ctx, decoded, profile, NO_CALL_PLANS)
-        splice_cfg(lf, joins, order, exits, lift_instr=lift_instr, outer_in_loop=ctx.in_loop)
+        profile = policy.profiles(code) if policy.profiles is not None else None
+        with scopes.enter_callee(
+            code=code,
+            decoded=decoded,
+            inline=ctx,
+            profile=profile,
+            call_plans=NO_CALL_PLANS,
+        ):
+            frames.state = inner
+            splice_cfg(
+                graph,
+                scopes,
+                frames,
+                effects,
+                branches,
+                cfg_state,
+                joins,
+                order,
+                exits,
+                lift_instr=lift_instr,
+                outer_in_loop=ctx.in_loop,
+            )
 
-        if not exits or any(w.held.ran_python or w.held.done or w.held.callouts > 0 for w in exits):
-            raise NotInlinedError('local closure body not pure')
+            if not exits or any(w.held.ran_python or w.held.done or w.held.callouts > 0 for w in exits):
+                raise NotInlinedError('local closure body not pure')
 
-        lifted_ops = sum(len(b.ops) for b in lf.graph.blocks[snap.blocks_mark:])
-        if raw_instrs > cfg.max_inline_soft_instrs and lifted_ops > cfg.max_inline_lifted_ops:
-            raise NotInlinedError('local closure body too large')
+            lifted_ops = sum(len(b.ops) for b in graph.graph.blocks[mark.blocks_mark:])
+            if raw_instrs > cfg.max_inline_soft_instrs and lifted_ops > cfg.max_inline_lifted_ops:
+                raise NotInlinedError('local closure body too large')
     except (NotInlinedError, HirUnsupportedError):
-        rollback_lifter(lf, snap)
+        graph.rollback(mark)
+        scopes.null_done = None
+        scopes.taken = saved_taken
+        frames.state = saved_state
         return False
 
     if outer_inline is None:
-        budget.ops += lifted_ops
+        inlining_state.budget.ops += lifted_ops
 
-    restore_lifter_outer(lf, snap)
-    lf.graph.pins.append(code)
-    ends, added_deferred = _emit_local_exits(lf, instr, caller, exits, window, outer_inline)
+    graph.pin(code)
+    ends, added_deferred = _emit_local_exits(graph, frames, effects, instr, caller, exits, window, outer_inline)
 
     if len(ends) == 1:
-        lf.cur, lf.state = ends[0]
+        graph.cur, frames.state = ends[0]
         if outer_inline is not None:
             outer_inline.deferred.extend(added_deferred[0])
     else:
-        lf.cur = lf.graph.new_block('after local call')
-        lf.cur.loop = start.loop
+        graph.cur = graph.graph.new_block('after local call')
+        graph.cur.loop = start.loop
         if outer_inline is not None:
-            merge_deferred_phis(lf, lf.cur, ends, added_deferred, outer_inline)
-        lf.state = joins.meet(lf.cur, ends)
+            merge_deferred_phis(graph, graph.cur, ends, added_deferred, outer_inline)
+        frames.state = joins.meet(graph.cur, ends)
 
     return True
 
@@ -420,7 +456,8 @@ def _splice_local_code(
 
 
 def _emit_bound_guards(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        frames: FrameStateModel,
         instr: DecodedInstr,
         func: types.FunctionType,
         code: types.CodeType,
@@ -435,15 +472,15 @@ def _emit_bound_guards(
 ) -> bool:
     """Emit all guards BEFORE call_out or AllocInstance so any miss leaves cleanly at `instr`."""
 
-    guard_state = lf.frame_state(instr)
+    guard_state = frames.frame_state(instr)
     if ctor_cls is not None:
         callee_v = check.not_none(ctor_callee)
-        lf.emit_at(GuardClassVersion(args=[callee_v], version=ctor_ver, state=guard_state))
+        graph.emit_at(GuardClassVersion(args=[callee_v], version=ctor_ver, state=guard_state))
         if ctor_meta_ver:
-            lf.guard_type(callee_v, type(ctor_cls), ctor_meta_ver, guard_state)
-        lf.pin(ctor_cls)
+            frames.guard_type(callee_v, type(ctor_cls), ctor_meta_ver, guard_state)
+        graph.pin(ctor_cls)
 
-    lf.emit_at(GuardFunction(
+    graph.emit_at(GuardFunction(
         func=func,
         version=version,
         code=code,
@@ -452,17 +489,17 @@ def _emit_bound_guards(
         state=guard_state,
         own=_rt.entry_mode() == 'vectorcall' or _rt.has_vectorcall_entry(func),
     ))
-    lf.pin(func)
-    lf.pin(code)
+    graph.pin(func)
+    graph.pin(code)
     if func_defaults is not None:
-        lf.pin(func_defaults)
+        graph.pin(func_defaults)
     if func_kwdefaults is not None:
-        lf.pin(func_kwdefaults)
+        graph.pin(func_kwdefaults)
 
     if kw_defaults:
         kw_dict = check.not_none(func_kwdefaults)
         for _, pname, kw_val in kw_defaults:
-            lf.emit_at(GuardGlobal(
+            graph.emit_at(GuardGlobal(
                 global_name=pname,
                 obj=kw_val,
                 globals=kw_dict,
@@ -475,7 +512,7 @@ def _emit_bound_guards(
 
 
 def _assemble_bound_args(
-        lf: LiftContext,
+        graph: GraphEmitter,
         st: State,
         bound: BoundParams,
         nparams: int,
@@ -489,12 +526,12 @@ def _assemble_bound_args(
     if inst is not None:
         arg_vals.append(inst)
     elif bound_self is not NO_BOUND_SELF:
-        lf.pin(bound_self)
-        arg_vals.append(lf.emit_at(Const(obj=bound_self, type=fixed_type(bound_self))))
+        graph.pin(bound_self)
+        arg_vals.append(graph.emit_at(Const(obj=bound_self, type=fixed_type(bound_self))))
 
     if explicit_args is not None:
         for a in explicit_args:
-            arg_vals.append(lf.emit_at(BoxBool(args=[a])) if a.rep is Rep.BOOL else a)
+            arg_vals.append(graph.emit_at(BoxBool(args=[a])) if a.rep is Rep.BOOL else a)
     else:
         args_end = len(st.stack) - (1 if kwnames else 0)
         n_stack_args = nparams - (1 if has_prefix else 0)
@@ -509,18 +546,20 @@ def _assemble_bound_args(
         bound_vals[slot] = arg_vals[bound.npos + j_kw]
 
     for i, default in bound.pos_defaults:
-        lf.pin(default)
-        bound_vals[i] = lf.emit_at(Const(obj=default, type=fixed_type(default)))
+        graph.pin(default)
+        bound_vals[i] = graph.emit_at(Const(obj=default, type=fixed_type(default)))
 
     for i, _, kw_val in bound.kw_defaults:
-        lf.pin(kw_val)
-        bound_vals[i] = lf.emit_at(Const(obj=kw_val, type=fixed_type(kw_val)))
+        graph.pin(kw_val)
+        bound_vals[i] = graph.emit_at(Const(obj=kw_val, type=fixed_type(kw_val)))
 
     return [check.not_none(v) for v in bound_vals]
 
 
 def _try_unboxed_bound_args(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        policy: CompilePolicy,
         state_addr: int,
         bound_args: list[Value],
         total_params: int,
@@ -530,16 +569,16 @@ def _try_unboxed_bound_args(
 ) -> tuple[list[Value], int]:
     if not (
         ctor_cls is None and
-        lf.inline is None and
-        lf.speculates and
-        lf.direct_entries and
-        not lf.observed and
+        scopes.inline is None and
+        policy.speculates and
+        policy.direct_entries and
+        not policy.observed and
         then is not None and
         0 <= total_params <= 7
     ):
         return bound_args, 0
 
-    cand_ub = lf.state_unboxed_sig(state_addr)
+    cand_ub = policy.state_unboxed_sig(state_addr)
     if cand_ub <= 0:
         return bound_args, 0
 
@@ -582,14 +621,18 @@ def _try_unboxed_bound_args(
             ):
                 new_bargs.append(a.args[0])
             else:
-                new_bargs.append(lf.emit_at(UnboxInt(args=[a], state=call_state)))
+                new_bargs.append(graph.emit_at(UnboxInt(args=[a], state=call_state)))
         else:
             new_bargs.append(a)
     return new_bargs, cand_ub
 
 
 def call_bound(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        policy: CompilePolicy,
+        frames: FrameStateModel,
+        effects: FrameEffects,
         instr: DecodedInstr,
         func: types.FunctionType,
         nparams: int,
@@ -609,9 +652,9 @@ def call_bound(
     `CallBound` to enter `CALL_BOUND` direct entry with zero runtime keyword/default binding.
     """
 
-    if not lf.can_call_out(instr):
+    if not policy.can_call_out(instr):
         return False
-    if ctor_cls is not None and lf.observed:
+    if ctor_cls is not None and policy.observed:
         return False
     code = func.__code__
     if (code.co_flags & (CO_VARARGS | CO_VARKEYWORDS | CO_OPTIMIZED)) != CO_OPTIMIZED:
@@ -619,7 +662,7 @@ def call_bound(
     if code.co_flags & CO_GENERATOR_FLAGS:
         return False
     total_params = code.co_argcount + code.co_kwonlyargcount
-    if total_params > lf.inlining.max_bound_params:
+    if total_params > policy.inlining.max_bound_params:
         return False
     version = _rt.code_version(code)
     state_addr = _rt.code_state_addr(code)
@@ -639,7 +682,8 @@ def call_bound(
         return False
 
     if not _emit_bound_guards(
-        lf,
+        graph,
+        frames,
         instr,
         func,
         code,
@@ -654,39 +698,49 @@ def call_bound(
     ):
         return False
 
-    st = lf.state
-    then = lf.after(instr)
+    st = frames.state
+    then = scopes.after(instr)
     fl_keep_locals = (
         ctor_cls is None and
-        not lf.observed and
-        lf.inline is None and
-        lf.speculates and
-        lf.direct_entries and
+        not policy.observed and
+        scopes.inline is None and
+        policy.speculates and
+        policy.direct_entries and
         then is not None and
         0 <= total_params <= 7 and
         _rt.state_frameless_status(state_addr) != -1
     )
-    lf.call_out(skip_top=window if explicit_args is not None else 0, keep_locals=fl_keep_locals)
+    effects.call_out(skip_top=window if explicit_args is not None else 0, keep_locals=fl_keep_locals)
     inst: Value | None = None
     if ctor_cls is not None:
-        inst = lf.emit_at(AllocInstance(
+        inst = graph.emit_at(AllocInstance(
             cls=ctor_cls,
             version=ctor_ver,
             instr=instr,
-            state=lf.frame_state(instr),
+            state=frames.frame_state(instr),
         ))
 
-    bound_args = _assemble_bound_args(lf, st, bound, nparams, kwnames, explicit_args, bound_self, inst)
-    func_const = lf.emit_at(Const(obj=func, type=fixed_type(func)))
+    bound_args = _assemble_bound_args(graph, st, bound, nparams, kwnames, explicit_args, bound_self, inst)
+    func_const = graph.emit_at(Const(obj=func, type=fixed_type(func)))
     win_entries = st.stack[len(st.stack) - window:]
-    call_state = lf.frame_state(instr, next_instr=then)
-    bound_args, ub_sig = _try_unboxed_bound_args(lf, state_addr, bound_args, total_params, call_state, ctor_cls, then)
+    call_state = frames.frame_state(instr, next_instr=then)
+    bound_args, ub_sig = _try_unboxed_bound_args(
+        graph,
+        scopes,
+        policy,
+        state_addr,
+        bound_args,
+        total_params,
+        call_state,
+        ctor_cls,
+        then,
+    )
 
-    result = lf.emit_at(CallBound(
+    result = graph.emit_at(CallBound(
         args=[func_const, *bound_args],
         instr=instr,
         state=call_state,
-        observed=lf.observed,
+        observed=policy.observed,
         window_size=window,
         state_addr=state_addr,
         ctor=ctor_cls is not None,
@@ -696,7 +750,7 @@ def call_bound(
     ))
     del st.stack[len(st.stack) - window:]
     st.stack.append(Entry(result, owned=not ub_sig))
-    lf.release_at(instr, [
+    effects.release(instr, [
         e.value
         for e in win_entries
         if (
@@ -705,9 +759,9 @@ def call_bound(
             not isinstance(e.value, (VirtualTuple, VirtualEmptyDict))
         )
     ])
-    if lf.inline is None:
-        lf.emit_at(CheckBreaker(instr=instr, state=lf.frame_state(then)))
-    lf.ran_python(then, defer_frame_guard=fl_keep_locals)
+    if scopes.inline is None:
+        graph.emit_at(CheckBreaker(instr=instr, state=frames.frame_state(then)))
+    effects.ran_python(then, defer_frame_guard=fl_keep_locals)
     return True
 
 
@@ -715,19 +769,20 @@ def call_bound(
 
 
 def _emit_ctor_guards_and_alloc(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        frames: FrameStateModel,
         instr: DecodedInstr,
         callee: Value,
         cls: type,
         ver: int,
         meta_ver: int,
 ) -> Value:
-    state = lf.frame_state(instr)
-    lf.emit_at(GuardClassVersion(args=[callee], version=ver, state=state))
+    state = frames.frame_state(instr)
+    graph.emit_at(GuardClassVersion(args=[callee], version=ver, state=state))
     if meta_ver:
-        lf.guard_type(callee, type(cls), meta_ver, state)
-    lf.pin(cls)
-    return lf.emit_at(AllocInstance(
+        frames.guard_type(callee, type(cls), meta_ver, state)
+    graph.pin(cls)
+    return graph.emit_at(AllocInstance(
         cls=cls,
         version=ver,
         instr=instr,
@@ -736,7 +791,9 @@ def _emit_ctor_guards_and_alloc(
 
 
 def _call_ctor_zero_arg(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        frames: FrameStateModel,
+        effects: FrameEffects,
         instr: DecodedInstr,
         callee: Value,
         cls: type,
@@ -746,8 +803,8 @@ def _call_ctor_zero_arg(
         *,
         release_operands: bool,
 ) -> bool:
-    st = lf.state
-    inst = _emit_ctor_guards_and_alloc(lf, instr, callee, cls, ver, meta_ver)
+    st = frames.state
+    inst = _emit_ctor_guards_and_alloc(graph, frames, instr, callee, cls, ver, meta_ver)
     operands = st.stack[len(st.stack) - window:]
     del st.stack[len(st.stack) - window:]
     st.stack.append(Entry(inst, owned=True))
@@ -755,12 +812,16 @@ def _call_ctor_zero_arg(
     if release_operands:
         held = [e.value for e in operands if e.owned and e.value.rep is Rep.REF]
         if held:
-            lf.release_at(instr, held)
+            effects.release(instr, held)
     return True
 
 
 def call_ctor(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        policy: CompilePolicy,
+        frames: FrameStateModel,
+        effects: FrameEffects,
         splicer: Splicer,
         instr: DecodedInstr,
         callee: Value,
@@ -778,7 +839,7 @@ def call_ctor(
     `object.__init__`), splice `cls.__init__`, or call `cls.__init__` through `CALL_BOUND`.
     """
 
-    if lf.observed:
+    if policy.observed:
         return False
     list_sub = not _rt.plan_ctor_alloc(cls)
     if list_sub:
@@ -797,7 +858,18 @@ def call_ctor(
             return False
 
     if list_sub:
-        return _call_ctor_zero_arg(lf, instr, callee, cls, ver, meta_ver, window, release_operands=False)
+        return _call_ctor_zero_arg(
+            graph,
+            frames,
+            effects,
+            instr,
+            callee,
+            cls,
+            ver,
+            meta_ver,
+            window,
+            release_operands=False,
+        )
 
     init: object = None
     for k in cls.__mro__:
@@ -807,7 +879,9 @@ def call_ctor(
 
     if init is object.__init__ and not kwnames and nargs == 0:
         if _call_ctor_zero_arg(
-            lf,
+            graph,
+            frames,
+            effects,
             instr,
             callee,
             cls,
@@ -816,22 +890,18 @@ def call_ctor(
             window,
             release_operands=True,
         ):
-            lf.record_class_assumption('ctor_init', cls, '__init__', object.__init__)
+            graph.record_class_assumption('ctor_init', cls, '__init__', object.__init__)
             return True
         return False
 
-    if (lf.inline is not None and lf.inline.resumed is None) or type(init) is not types.FunctionType:
+    if (scopes.inline is not None and scopes.inline.resumed is None) or type(init) is not types.FunctionType:
         return False
 
-    st = lf.state
+    st = frames.state
     if is_plain_code(init.__code__):
-        start = lf.cur
-        ops_mark = len(start.ops)
-        pins_mark = len(lf.graph.pins)
-        assumptions_mark = len(lf.graph.class_assumptions)
-        blocks_mark = len(lf.graph.blocks)
+        mark = graph.mark()
         saved_types = dict(st.types)
-        inst = _emit_ctor_guards_and_alloc(lf, instr, callee, cls, ver, meta_ver)
+        inst = _emit_ctor_guards_and_alloc(graph, frames, instr, callee, cls, ver, meta_ver)
         st.types[inst] = TypeFact(cls, ver)
         if splicer.splice_function(
             instr,
@@ -844,19 +914,20 @@ def call_ctor(
             bound_self_val=inst,
             ctor_inst=inst,
         ):
-            lf.record_class_assumption('ctor_init', cls, '__init__', init)
+            graph.record_class_assumption('ctor_init', cls, '__init__', init)
             return True
 
-        del start.ops[ops_mark:]
-        del lf.graph.pins[pins_mark:]
-        del lf.graph.class_assumptions[assumptions_mark:]
-        lf.graph.truncate_blocks(blocks_mark)
+        graph.rollback(mark)
         st.types = saved_types
 
     if explicit_args is not None and any(a.rep in NUMBERS for a in explicit_args):
         return False
     if call_bound(
-        lf,
+        graph,
+        scopes,
+        policy,
+        frames,
+        effects,
         instr,
         init,
         nargs + 1,
@@ -868,7 +939,7 @@ def call_ctor(
         ctor_meta_ver=meta_ver,
         ctor_callee=callee,
     ):
-        lf.record_class_assumption('ctor_init', cls, '__init__', init)
+        graph.record_class_assumption('ctor_init', cls, '__init__', init)
         return True
     return False
 
@@ -877,25 +948,31 @@ def call_ctor(
 
 
 def call(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        policy: CompilePolicy,
+        frames: FrameStateModel,
+        effects: FrameEffects,
+        branches: LandingBranchPolicy,
+        cfg: CfgState,
+        inlining_state: InliningState,
         joins: JoinAndLoopLifter,
         splicer: Splicer,
         calls: CallRules,
-        budget: SpliceBudget,
         instr: DecodedInstr,
         *,
         lift_instr: LiftInstrFn,
 ) -> bool:
     """CALL of a known function, bound method, or heap class with positional arguments: splice or bind."""
 
-    if not lf.can_call_out(instr):
+    if not policy.can_call_out(instr):
         return False
-    st = lf.state
+    st = frames.state
     nargs = instr.oparg
     if len(st.stack) < nargs + 2:
         return False
-    recv = lf.settle(nargs + 1)
-    callee = lf.settle(nargs + 2)
+    recv = frames.settle(nargs + 1)
+    callee = frames.settle(nargs + 2)
     if isinstance(callee, VirtualBoundMethod) and isinstance(recv, Null):
         n_in = nargs + 2
         st.stack[-n_in] = Entry(callee.args[0], owned=True)
@@ -905,11 +982,17 @@ def call(
     if not isinstance(callee, Const):
         if (
             isinstance(recv, Null) and
-            (local_info := lf.local_func(callee)) is not None and
+            (local_info := inlining_state.local_func(callee)) is not None and
             _splice_local_code(
-                lf,
+                graph,
+                scopes,
+                policy,
+                frames,
+                effects,
+                branches,
+                cfg,
+                inlining_state,
                 joins,
-                budget,
                 instr,
                 callee,
                 local_info[0],
@@ -920,7 +1003,21 @@ def call(
             )
         ):
             return True
-        return _splice_profiled_call(lf, splicer, calls, instr, callee, recv, nargs, nargs + 2, lift_instr=lift_instr)
+        return _splice_profiled_call(
+            graph,
+            scopes,
+            policy,
+            frames,
+            cfg,
+            splicer,
+            calls,
+            instr,
+            callee,
+            recv,
+            nargs,
+            nargs + 2,
+            lift_instr=lift_instr,
+        )
 
     obj = callee.obj
     if type(obj) is types.FunctionType:
@@ -931,7 +1028,7 @@ def call(
             return True
         code = obj.__code__
         if nparams < code.co_argcount or code.co_kwonlyargcount > 0:
-            return call_bound(lf, instr, obj, nparams, nargs + 2)
+            return call_bound(graph, scopes, policy, frames, effects, instr, obj, nparams, nargs + 2)
         return False
 
     if type(obj) is types.MethodType and type(obj.__func__) is types.FunctionType and isinstance(recv, Null):
@@ -947,17 +1044,46 @@ def call(
             return True
         code = fn.__code__
         if nargs + 1 < code.co_argcount or code.co_kwonlyargcount > 0:
-            return call_bound(lf, instr, fn, nargs + 1, nargs + 2, bound_self=obj.__self__)
+            return call_bound(
+                graph,
+                scopes,
+                policy,
+                frames,
+                effects,
+                instr,
+                fn,
+                nargs + 1,
+                nargs + 2,
+                bound_self=obj.__self__,
+            )
         return False
 
     if isinstance(obj, type) and isinstance(recv, Null) and not calls.has_record(instr.offset):
-        return call_ctor(lf, splicer, instr, callee, obj, nargs, nargs + 2, lift_instr=lift_instr)
+        return call_ctor(
+            graph,
+            scopes,
+            policy,
+            frames,
+            effects,
+            splicer,
+            instr,
+            callee,
+            obj,
+            nargs,
+            nargs + 2,
+            lift_instr=lift_instr,
+        )
 
     return False
 
 
 def call_kw(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        policy: CompilePolicy,
+        frames: FrameStateModel,
+        effects: FrameEffects,
+        cfg: CfgState,
         splicer: Splicer,
         calls: CallRules,
         instr: DecodedInstr,
@@ -966,20 +1092,24 @@ def call_kw(
 ) -> bool:
     """CALL_KW of a known function, bound method, or heap class with constant keyword names: splice or bind."""
 
-    if not lf.can_call_out(instr):
+    if not policy.can_call_out(instr):
         return False
-    st = lf.state
+    st = frames.state
     nargs = instr.oparg
     if len(st.stack) < nargs + 3:
         return False
-    kwnames_v = lf.settle(1)
+    kwnames_v = frames.settle(1)
     if not isinstance(kwnames_v, Const) or type(kwnames_v.obj) is not tuple:
         return False
-    recv = lf.settle(nargs + 2)
-    callee = lf.settle(nargs + 3)
+    recv = frames.settle(nargs + 2)
+    callee = frames.settle(nargs + 3)
     if not isinstance(callee, Const):
         return _splice_profiled_call(
-            lf,
+            graph,
+            scopes,
+            policy,
+            frames,
+            cfg,
             splicer,
             calls,
             instr,
@@ -1005,7 +1135,7 @@ def call_kw(
                 lift_instr=lift_instr,
                 kwnames=kwnames_v.obj,
             ) or
-            call_bound(lf, instr, obj, nparams, nargs + 3, kwnames=kwnames_v.obj)
+            call_bound(graph, scopes, policy, frames, effects, instr, obj, nparams, nargs + 3, kwnames=kwnames_v.obj)
         )
 
     if type(obj) is types.MethodType and type(obj.__func__) is types.FunctionType and isinstance(recv, Null):
@@ -1020,12 +1150,28 @@ def call_kw(
                 kwnames=kwnames_v.obj,
                 bound_self=obj.__self__,
             ) or
-            call_bound(lf, instr, fn, nargs + 1, nargs + 3, kwnames=kwnames_v.obj, bound_self=obj.__self__)
+            call_bound(
+                graph,
+                scopes,
+                policy,
+                frames,
+                effects,
+                instr,
+                fn,
+                nargs + 1,
+                nargs + 3,
+                kwnames=kwnames_v.obj,
+                bound_self=obj.__self__,
+            )
         )
 
     if isinstance(obj, type) and isinstance(recv, Null):
         return call_ctor(
-            lf,
+            graph,
+            scopes,
+            policy,
+            frames,
+            effects,
             splicer,
             instr,
             callee,
@@ -1068,7 +1214,11 @@ def _extract_known_kw(st: State, kw_v: Value) -> tuple[tuple[str, ...], tuple[Va
 
 
 def _call_ex_virtual_known(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        policy: CompilePolicy,
+        frames: FrameStateModel,
+        effects: FrameEffects,
         splicer: Splicer,
         instr: DecodedInstr,
         func_v: Value,
@@ -1093,7 +1243,7 @@ def _call_ex_virtual_known(
             if (
                 not kwnames_ex and
                 all(a.rep not in NUMBERS for a in explicit) and
-                call_bound(lf, instr, obj, len(explicit), 4, explicit_args=explicit)
+                call_bound(graph, scopes, policy, frames, effects, instr, obj, len(explicit), 4, explicit_args=explicit)
             ):
                 return True
             return False
@@ -1114,14 +1264,30 @@ def _call_ex_virtual_known(
             if (
                 not kwnames_ex and
                 all(a.rep not in NUMBERS for a in explicit) and
-                call_bound(lf, instr, fn, len(explicit) + 1, 4, explicit_args=explicit, bound_self=obj.__self__)
+                call_bound(
+                    graph,
+                    scopes,
+                    policy,
+                    frames,
+                    effects,
+                    instr,
+                    fn,
+                    len(explicit) + 1,
+                    4,
+                    explicit_args=explicit,
+                    bound_self=obj.__self__,
+                )
             ):
                 return True
             return False
 
         if isinstance(obj, type):
             return call_ctor(
-                lf,
+                graph,
+                scopes,
+                policy,
+                frames,
+                effects,
                 splicer,
                 instr,
                 func_v,
@@ -1138,7 +1304,7 @@ def _call_ex_virtual_known(
         func_v.rep is Rep.REF and
         not isinstance(func_v, (VirtualTuple, VirtualEmptyDict, VirtualDict, VirtualBoundMethod))
     ):
-        cal_ex = lf.profile.read(Callees, instr.offset)
+        cal_ex = scopes.profile.read(Callees, instr.offset)
         if cal_ex is not None and cal_ex.kind == 'function' and type(cal_ex.func) is types.FunctionType:
             fn_ex = cal_ex.func
             return splicer.splice_function(
@@ -1155,12 +1321,16 @@ def _call_ex_virtual_known(
 
 
 def _call_ex_virtual_vec(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        policy: CompilePolicy,
+        frames: FrameStateModel,
+        effects: FrameEffects,
         instr: DecodedInstr,
         func_v: Value,
         explicit: tuple[Value, ...],
 ) -> bool:
-    st = lf.state
+    st = frames.state
     if len(explicit) > 8 or not all(a.rep not in NUMBERS for a in explicit):
         return False
 
@@ -1172,13 +1342,13 @@ def _call_ex_virtual_vec(
     ):
         return False
 
-    lf.call_out(skip_top=4)
+    effects.call_out(skip_top=4)
     arg_refs = [
-        lf.emit_at(BoxBool(args=[a])) if a.rep is Rep.BOOL else a
+        graph.emit_at(BoxBool(args=[a])) if a.rep is Rep.BOOL else a
         for a in explicit
     ]
     window = st.stack[len(st.stack) - 4:]
-    then = lf.after(instr)
+    then = scopes.after(instr)
     if is_vbm:
         vbm = ta.cast(VirtualBoundMethod, func_v)
         call_args = [vbm.args[0], vbm.args[1], *arg_refs]
@@ -1191,11 +1361,11 @@ def _call_ex_virtual_vec(
         to_release = []
         rel_window = window
 
-    result = lf.emit_at(CallEx(
+    result = graph.emit_at(CallEx(
         args=call_args,
         instr=instr,
-        state=lf.frame_state(instr, next_instr=then),
-        observed=lf.observed,
+        state=frames.frame_state(instr, next_instr=then),
+        observed=policy.observed,
         virtual=True,
     ))
     del st.stack[len(st.stack) - 4:]
@@ -1209,15 +1379,16 @@ def _call_ex_virtual_vec(
             not isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualDict, VirtualBoundMethod))
         )
     )
-    lf.release_at(instr, to_release)
-    if lf.inline is None:
-        lf.emit_at(CheckBreaker(instr=instr, state=lf.frame_state(then)))
-    lf.ran_python(then)
+    effects.release(instr, to_release)
+    if scopes.inline is None:
+        graph.emit_at(CheckBreaker(instr=instr, state=frames.frame_state(then)))
+    effects.ran_python(then)
     return True
 
 
 def _call_ex_varargs_forward(
-        lf: LiftContext,
+        scopes: LiftScopeStack,
+        frames: FrameStateModel,
         splicer: Splicer,
         instr: DecodedInstr,
         func_v: Value,
@@ -1242,13 +1413,13 @@ def _call_ex_varargs_forward(
         return False
     va_code = va_fn.__code__
     need_pos = 1 if va_self is not NO_BOUND_SELF else 0
-    caller_code = lf.code
+    caller_code = scopes.code
     caller_va_idx = (
         caller_code.co_argcount + caller_code.co_kwonlyargcount
         if (caller_code.co_flags & CO_VARARGS) else -1
     )
     arg_is_tuple_or_list = (
-        lf.known_type(args_v) in (tuple, list) or
+        frames.known_type(args_v) in (tuple, list) or
         (isinstance(args_v, LoadLocal) and args_v.index == caller_va_idx)
     )
     if (
@@ -1271,14 +1442,17 @@ def _call_ex_varargs_forward(
 
 
 def _call_ex_bound_or_generic(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        frames: FrameStateModel,
+        effects: FrameEffects,
         instr: DecodedInstr,
         func_v: Value,
         recv_v: Value,
         args_v: Value,
         kw_v: Value,
 ) -> bool:
-    st = lf.state
+    st = frames.state
     if isinstance(func_v, VirtualBoundMethod):
         if (
             not isinstance(recv_v, Null) or
@@ -1287,13 +1461,13 @@ def _call_ex_bound_or_generic(
         ):
             return False
 
-        lf.call_out(skip_top=4)
+        effects.call_out(skip_top=4)
         window = st.stack[len(st.stack) - 4:]
-        then = lf.after(instr)
-        result = lf.emit_at(CallEx(
+        then = scopes.after(instr)
+        result = graph.emit_at(CallEx(
             args=[func_v.args[0], func_v.args[1], window[2].value, window[3].value],
             instr=instr,
-            state=lf.frame_state(instr, next_instr=then),
+            state=frames.frame_state(instr, next_instr=then),
             observed=False,
             virtual=False,
             bound=True,
@@ -1304,33 +1478,37 @@ def _call_ex_bound_or_generic(
         if func_v.obj_owned:
             to_release.append(func_v.args[1])
         to_release.extend(e.value for e in window[2:] if e.owned and e.value.rep is Rep.REF)
-        lf.release_at(instr, to_release)
-        if lf.inline is None:
-            lf.emit_at(CheckBreaker(instr=instr, state=lf.frame_state(then)))
-        lf.ran_python(then)
+        effects.release(instr, to_release)
+        if scopes.inline is None:
+            graph.emit_at(CheckBreaker(instr=instr, state=frames.frame_state(then)))
+        effects.ran_python(then)
         return True
 
-    lf.call_out()
+    effects.call_out()
     window = st.stack[len(st.stack) - 4:]
-    then = lf.after(instr)
-    result = lf.emit_at(CallEx(
+    then = scopes.after(instr)
+    result = graph.emit_at(CallEx(
         args=[e.value for e in window],
         instr=instr,
-        state=lf.frame_state(instr, next_instr=then),
+        state=frames.frame_state(instr, next_instr=then),
         observed=False,
         virtual=False,
     ))
     del st.stack[len(st.stack) - 4:]
     st.stack.append(Entry(result, owned=True))
-    lf.release_at(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
-    if lf.inline is None:
-        lf.emit_at(CheckBreaker(instr=instr, state=lf.frame_state(then)))
-    lf.ran_python(then)
+    effects.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
+    if scopes.inline is None:
+        graph.emit_at(CheckBreaker(instr=instr, state=frames.frame_state(then)))
+    effects.ran_python(then)
     return True
 
 
 def call_ex(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        policy: CompilePolicy,
+        frames: FrameStateModel,
+        effects: FrameEffects,
         splicer: Splicer,
         instr: DecodedInstr,
         *,
@@ -1343,15 +1521,15 @@ def call_ex(
     - Otherwise: lower to `CallEx(virtual=False)` (`rt_call_ex` fast direct-entry path).
     """
 
-    if not lf.can_call_out(instr):
+    if not policy.can_call_out(instr):
         return False
-    st = lf.state
+    st = frames.state
     if len(st.stack) < 4:
         return False
-    kw_v = lf.settle(1)
-    args_v = lf.settle(2)
-    recv_v = lf.settle(3)
-    func_v = lf.settle(4)
+    kw_v = frames.settle(1)
+    args_v = frames.settle(2)
+    recv_v = frames.settle(3)
+    func_v = frames.settle(4)
     kw_known = _extract_known_kw(st, kw_v)
 
     args_empty_const = isinstance(args_v, Const) and type(args_v.obj) is tuple and not args_v.obj
@@ -1363,17 +1541,38 @@ def call_ex(
         explicit_pos = tuple(args_v.args) if isinstance(args_v, VirtualTuple) else ()
         kwnames_ex = kw_known[0] if kw_known is not None else ()
         explicit = (*explicit_pos, *(kw_known[1] if kw_known is not None else ()))
-        if _call_ex_virtual_known(lf, splicer, instr, func_v, explicit, kwnames_ex, lift_instr=lift_instr):
+        if _call_ex_virtual_known(
+            graph,
+            scopes,
+            policy,
+            frames,
+            effects,
+            splicer,
+            instr,
+            func_v,
+            explicit,
+            kwnames_ex,
+            lift_instr=lift_instr,
+        ):
             return True
-        if not kwnames_ex and _call_ex_virtual_vec(lf, instr, func_v, explicit):
+        if not kwnames_ex and _call_ex_virtual_vec(
+            graph,
+            scopes,
+            policy,
+            frames,
+            effects,
+            instr,
+            func_v,
+            explicit,
+        ):
             return True
 
     # If `kw_v` was a `VirtualDict` and we couldn't splice, materialize an exact fresh copy before falling through!
     if isinstance(kw_v, VirtualDict):
-        st.stack[-1] = lf.boxed(st.stack[-1])
+        st.stack[-1] = frames.boxed(st.stack[-1])
         kw_v = st.stack[-1].value
 
-    if lf.observed:
+    if policy.observed:
         return False
 
     if (
@@ -1381,8 +1580,8 @@ def call_ex(
         not isinstance(args_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
         args_v.rep is Rep.REF and
         isinstance(recv_v, Null) and
-        _call_ex_varargs_forward(lf, splicer, instr, func_v, args_v, lift_instr=lift_instr)
+        _call_ex_varargs_forward(scopes, frames, splicer, instr, func_v, args_v, lift_instr=lift_instr)
     ):
         return True
 
-    return _call_ex_bound_or_generic(lf, instr, func_v, recv_v, args_v, kw_v)
+    return _call_ex_bound_or_generic(graph, scopes, frames, effects, instr, func_v, recv_v, args_v, kw_v)

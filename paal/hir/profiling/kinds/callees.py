@@ -19,7 +19,8 @@ from ....mir.nodes import Ty
 from ....utils import dataclasses as dc
 from ...ir.ops import Const
 from ...ir.values import Value
-from ...lowering.rules import Emitter
+from ...lowering.assets import RuntimeAssets
+from ...lowering.mirstate import MirEmitter
 from ..emitting import IMPURE_TUPLE
 from ..emitting import SEVERAL
 from ..emitting import is_pure_key_const_tuple
@@ -76,28 +77,34 @@ class Callees(Probe[Callee]):
         # Layout: [0]=mono word, [1]=mono func, [2]=arg0_cls (CALL 1..3), [3..6]=up to 4 poly PyFunctionObject|bound
         return 3 + MAX_POLY_CALLEES
 
-    def record(self, e: Emitter, seen: ta.Sequence[Value], words: int) -> None:
+    def record(
+            self,
+            mir: MirEmitter,
+            assets: RuntimeAssets,
+            seen: ta.Sequence[Value],
+            words: int,
+    ) -> None:
         # Delegate to shared `paal/llpy` profiling stubs (0 extra CFG blocks in `hir_first`, avoiding 20-block-per-call
         # CFG bloat in functions with nested code objects like `sympy.Mul.flatten`).
-        b = e.b
-        callee = e.obj(seen[0])
+        b = mir.b
+        callee = mir.obj(seen[0])
         w = b.copy(words)
-        has_nested = any(isinstance(nc, types.CodeType) for nc in e.code.co_consts)
-        caller_code = MirConst(id(e.code) if has_nested else 0)
+        has_nested = any(isinstance(nc, types.CodeType) for nc in mir.code.co_consts)
+        caller_code = MirConst(id(mir.code) if has_nested else 0)
         if len(seen) > 1:
             known = static_type(seen[1])
             if known is not None:
                 is_impure = known is tuple and isinstance(seen[1], Const) and not is_pure_key_const_tuple(seen[1].obj)
                 record_now(words + 16, known, impure_tuple=is_impure)
-                b.call(e.helper('ll_profile_callee_ex'), [(Ty.L, w), (Ty.L, callee), (Ty.L, caller_code)], ty=None)
+                b.call(assets.helper('ll_profile_callee_ex'), [(Ty.L, w), (Ty.L, callee), (Ty.L, caller_code)], ty=None)
             else:
                 b.call(
-                    e.helper('ll_profile_callee_arg0'),
-                    [(Ty.L, w), (Ty.L, callee), (Ty.L, e.obj(seen[1])), (Ty.L, caller_code)],
+                    assets.helper('ll_profile_callee_arg0'),
+                    [(Ty.L, w), (Ty.L, callee), (Ty.L, mir.obj(seen[1])), (Ty.L, caller_code)],
                     ty=None,
                 )
         else:
-            b.call(e.helper('ll_profile_callee_ex'), [(Ty.L, w), (Ty.L, callee), (Ty.L, caller_code)], ty=None)
+            b.call(assets.helper('ll_profile_callee_ex'), [(Ty.L, w), (Ty.L, callee), (Ty.L, caller_code)], ty=None)
 
     def read(self, words: ta.Sequence[int], look: Lookup) -> Callee:
         word = words[0]

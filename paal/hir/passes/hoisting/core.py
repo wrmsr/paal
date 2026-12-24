@@ -5,6 +5,7 @@ caching hoisted to loop preheaders (docs/76, Wave 2).
 import array
 import typing as ta
 
+from ....utils import dataclasses as dc
 from ...ir.graphs import Block
 from ...ir.graphs import Branch
 from ...ir.graphs import ForIter
@@ -114,6 +115,11 @@ from .factrules import default_entry_fact_matcher
 from .factrules import entry_facts
 from .hoistrules import HoistLoopCtx
 from .hoistrules import default_hoist_op_matcher
+from .loopstate import HoistAccumulator
+from .loopstate import LoopEntryFacts
+from .loopstate import LoopGeometry
+from .loopstate import LoopMutations
+from .loopstate import invariant_base
 from .scalarfields import cache_loop_scalar_fields
 from .scalarfields import eliminate_self_stores
 
@@ -202,7 +208,7 @@ def _scan_cond_guard_type_cands(
         non_null: set[Value],
         guarded_types: dict[Value, tuple[type, int]],
         has_delete_field: bool,
-        stored_offsets: set[int],
+        stored_offsets: ta.AbstractSet[int],
 ) -> dict[Value, tuple[type, int]]:
     gt_by_arg: dict[Value, tuple[type, int] | None] = {}
     gt_conflict: set[Value] = set()
@@ -340,9 +346,15 @@ def _finalize_hoisted_ref_fields(
             where[cl_e] = tgt
 
 
-def _hoist_array_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> None:
+def _hoist_array_views(
+        geom: LoopGeometry,
+        muts: LoopMutations,
+        facts: LoopEntryFacts,
+        acc: HoistAccumulator,
+        index: dict[Block, int],
+) -> None:
     arr_int_fmts: dict[Value, set[str]] = {}
-    for b in hctx.body:
+    for b in geom.body:
         for op in b.ops:
             if (
                     (
@@ -356,14 +368,14 @@ def _hoist_array_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> None:
 
     arr_views: dict[tuple[Value, str, str], tuple[Op, Op]] = {}
     pre_bufs: dict[Op, tuple[Value, str, str]] = {}
-    for pop in hctx.pre.ops:
+    for pop in geom.pre.ops:
         if isinstance(pop, ArrayBuf):
             pre_bufs[pop] = (pop.args[0], pop.typecode, pop.fmt)
         elif isinstance(pop, ArrayLen) and isinstance(pop.args[1], ArrayBuf) and pop.args[1] in pre_bufs:
             arr_views.setdefault(pre_bufs[pop.args[1]], (pop.args[1], pop))
 
     local_arr_ok: dict[Value, bool] = {}
-    for b in sorted(hctx.body, key=lambda blk: index[blk]):
+    for b in sorted(geom.body, key=lambda blk: index[blk]):
         for op in b.ops:
             tc = ''
             op_fmt = ''
@@ -382,16 +394,16 @@ def _hoist_array_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> None:
                 continue
 
             arr = op.args[0]
-            gt = hctx.guarded_types.get(arr)
+            gt = facts.guarded_types.get(arr)
             exact_arr = (gt is not None and gt[0] is array.array) or arr.type is array.array
-            is_arr = exact_arr or arr in hctx.cond_array_refs
-            if not hctx.is_invariant(arr) or not is_arr or arr in hctx.skipped_guard_types:
+            is_arr = exact_arr or arr in acc.cond_array_refs
+            if not geom.is_invariant(arr) or not is_arr or arr in acc.skipped_guard_types:
                 continue
 
-            if not hctx.nc_ok:
+            if not muts.nc_ok:
                 ok_arr = local_arr_ok.get(arr)
                 if ok_arr is None:
-                    ok_arr = is_local_nonescaping_array(arr, hctx.order, hctx.body, hctx.graph.argcount)
+                    ok_arr = is_local_nonescaping_array(arr, geom.order, geom.body, geom.graph.argcount)
                     local_arr_ok[arr] = ok_arr
                 if not ok_arr:
                     continue
@@ -404,35 +416,41 @@ def _hoist_array_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> None:
             if pair is None:
                 abuf = ta.cast(
                     Op,
-                    hctx.graph.add(ArrayBuf(
+                    geom.graph.add(ArrayBuf(
                         typecode=tc,
                         fmt=op_fmt,
                         check_type=not exact_arr,
                         args=[arr],
                     )),
                 )
-                alen = ta.cast(Op, hctx.graph.add(ArrayLen(args=[arr, abuf])))
-                hctx.pre.ops.extend((abuf, alen))
-                hctx.where[abuf] = hctx.pre
-                hctx.where[alen] = hctx.pre
+                alen = ta.cast(Op, geom.graph.add(ArrayLen(args=[arr, abuf])))
+                geom.pre.ops.extend((abuf, alen))
+                geom.where[abuf] = geom.pre
+                geom.where[alen] = geom.pre
                 pair = (abuf, alen)
                 arr_views[vkey] = pair
 
             op.args.extend(pair)
-            hctx.used_nc_hoist = True
-            hctx.changed = True
+            acc.used_nc_hoist = True
+            acc.changed = True
 
 
-def _hoist_bytearray_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> None:
+def _hoist_bytearray_views(
+        geom: LoopGeometry,
+        muts: LoopMutations,
+        facts: LoopEntryFacts,
+        acc: HoistAccumulator,
+        index: dict[Block, int],
+) -> None:
     ba_views: dict[Value, tuple[Op, Op]] = {}
     pre_ba_bufs: dict[Op, Value] = {}
-    for pop in hctx.pre.ops:
+    for pop in geom.pre.ops:
         if isinstance(pop, ArrayBuf) and pop.typecode == 'ba':
             pre_ba_bufs[pop] = pop.args[0]
         elif isinstance(pop, ArrayLen) and isinstance(pop.args[1], ArrayBuf) and pop.args[1] in pre_ba_bufs:
             ba_views.setdefault(pre_ba_bufs[pop.args[1]], (pop.args[1], pop))
 
-    for b in sorted(hctx.body, key=lambda blk: index[blk]):
+    for b in sorted(geom.body, key=lambda blk: index[blk]):
         for op in b.ops:
             if not (
                     (isinstance(op, StructUnpackByteArray) and len(op.args) == 2) or
@@ -441,12 +459,12 @@ def _hoist_bytearray_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> None:
                 continue
 
             ba = op.args[0]
-            ba_base = hctx.invariant_base(ba)
+            ba_base = invariant_base(geom, muts, ba)
             if ba_base is None:
                 continue
-            gt_ba = hctx.guarded_types.get(ba_base)
+            gt_ba = facts.guarded_types.get(ba_base)
             exact_ba = (gt_ba is not None and gt_ba[0] is bytearray) or ba_base.type is bytearray
-            if not exact_ba or ba_base in hctx.skipped_guard_types:
+            if not exact_ba or ba_base in acc.skipped_guard_types:
                 continue
             if ba_base is not ba:
                 op.args[0] = ba_base
@@ -456,23 +474,23 @@ def _hoist_bytearray_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> None:
             if ba_pair is None:
                 bbuf = ta.cast(
                     Op,
-                    hctx.graph.add(ArrayBuf(
+                    geom.graph.add(ArrayBuf(
                         typecode='ba',
                         fmt='',
                         check_type=False,
                         args=[ba],
                     )),
                 )
-                blen = ta.cast(Op, hctx.graph.add(ArrayLen(args=[ba, bbuf])))
-                hctx.pre.ops.extend((bbuf, blen))
-                hctx.where[bbuf] = hctx.pre
-                hctx.where[blen] = hctx.pre
+                blen = ta.cast(Op, geom.graph.add(ArrayLen(args=[ba, bbuf])))
+                geom.pre.ops.extend((bbuf, blen))
+                geom.where[bbuf] = geom.pre
+                geom.where[blen] = geom.pre
                 ba_pair = (bbuf, blen)
                 ba_views[ba] = ba_pair
 
             op.args.extend(ba_pair)
-            hctx.used_nc_hoist = True
-            hctx.changed = True
+            acc.used_nc_hoist = True
+            acc.changed = True
 
 
 _LIST_HOIST_BLOCKING_OPS: tuple[type[Op], ...] = (
@@ -489,11 +507,17 @@ _LIST_HOIST_BLOCKING_OPS: tuple[type[Op], ...] = (
 )
 
 
-def _hoist_list_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> bool:
+def _hoist_list_views(
+        geom: LoopGeometry,
+        muts: LoopMutations,
+        facts: LoopEntryFacts,
+        acc: HoistAccumulator,
+        index: dict[Block, int],
+) -> bool:
     if any(
             isinstance(op, _LIST_HOIST_BLOCKING_OPS) or
             (isinstance(op, Release) and (op.observed or op.state is None or op.state.callee is not None))
-            for b in hctx.body
+            for b in geom.body
             for op in b.ops
     ):
         return False
@@ -502,28 +526,28 @@ def _hoist_list_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> bool:
     # (so an unhoisted aliasing `StoreListInt` can never contend with a preheader-locked `ArrayBuf('list')`).
     list_views: dict[Value, tuple[Op, Op]] = {}
     pre_list_bufs: dict[Op, Value] = {}
-    for pop in hctx.pre.ops:
+    for pop in geom.pre.ops:
         if isinstance(pop, ArrayBuf) and pop.typecode == 'list':
             pre_list_bufs[pop] = pop.args[0]
         elif isinstance(pop, ArrayLen) and isinstance(pop.args[1], ArrayBuf) and pop.args[1] in pre_list_bufs:
             list_views.setdefault(pre_list_bufs[pop.args[1]], (pop.args[1], pop))
 
     cands: list[tuple[Op, Value]] = []
-    for b in sorted(hctx.body, key=lambda blk: index[blk]):
+    for b in sorted(geom.body, key=lambda blk: index[blk]):
         for op in b.ops:
             if isinstance(op, StoreListInt) and len(op.args) == 3:
-                lst_base = hctx.invariant_base(op.args[0])
-                if lst_base is None or lst_base in hctx.skipped_guard_types:
+                lst_base = invariant_base(geom, muts, op.args[0])
+                if lst_base is None or lst_base in acc.skipped_guard_types:
                     return False
-                gt_l = hctx.guarded_types.get(lst_base)
+                gt_l = facts.guarded_types.get(lst_base)
                 if not ((gt_l is not None and gt_l[0] is list) or lst_base.type is list):
                     return False
                 cands.append((op, lst_base))
             elif isinstance(op, Item) and op.kind is list and len(op.args) == 2 and op.landing is None:
-                lst_base = hctx.invariant_base(op.args[0])
-                if lst_base is None or lst_base in hctx.skipped_guard_types:
+                lst_base = invariant_base(geom, muts, op.args[0])
+                if lst_base is None or lst_base in acc.skipped_guard_types:
                     continue
-                gt_l = hctx.guarded_types.get(lst_base)
+                gt_l = facts.guarded_types.get(lst_base)
                 if (gt_l is not None and gt_l[0] is list) or lst_base.type is list:
                     cands.append((op, lst_base))
 
@@ -539,22 +563,22 @@ def _hoist_list_views(hctx: HoistLoopCtx, index: dict[Block, int]) -> bool:
         if pair is None:
             lbuf = ta.cast(
                 Op,
-                hctx.graph.add(ArrayBuf(
+                geom.graph.add(ArrayBuf(
                     typecode='list',
                     fmt='',
                     check_type=False,
                     args=[lst_base],
                 )),
             )
-            llen = ta.cast(Op, hctx.graph.add(ArrayLen(args=[lst_base, lbuf])))
-            hctx.pre.ops.extend((lbuf, llen))
-            hctx.where[lbuf] = hctx.pre
-            hctx.where[llen] = hctx.pre
+            llen = ta.cast(Op, geom.graph.add(ArrayLen(args=[lst_base, lbuf])))
+            geom.pre.ops.extend((lbuf, llen))
+            geom.where[lbuf] = geom.pre
+            geom.where[llen] = geom.pre
             pair = (lbuf, llen)
             list_views[lst_base] = pair
         op.args.extend(pair)
-        hctx.used_nc_hoist = True
-        hctx.changed = True
+        acc.used_nc_hoist = True
+        acc.changed = True
 
     return True
 
@@ -595,89 +619,53 @@ def _mut_read_will_hoist(
         b: Block,
         j: int,
         op: Op,
-        body: set[Block],
-        order: list[Block],
-        idom: dict[Block, Block | None],
-        back_edge_blks: list[Block],
-        *,
-        is_for_iter_loop: bool,
-        exits_ok: bool,
-        has_delete_field: bool,
-        stored_offsets: set[int],
-        stored_member_ranges: list[tuple[int, int]],
-        has_dict_mut: bool,
-        has_list_mut: bool,
-        has_set_mut: bool,
-        has_array_mut: bool,
-        has_call_c: bool,
+        geom: LoopGeometry,
+        muts: LoopMutations,
 ) -> bool:
     if isinstance(op, GuardGlobal):
-        return not has_dict_mut
+        return not muts.has_dict_mut
     if isinstance(op, GuardCell):
-        return not has_delete_field and CELL_REF not in stored_offsets
+        return not muts.has_delete_field and CELL_REF not in muts.stored_offsets
     if isinstance(op, LoadMember):
-        if has_call_c:
+        if muts.has_call_c:
             return False
         m_lo = op.offset
         m_hi = m_lo + MEMBER_BYTE_SIZES[op.kind]
-        if any(m_lo < s_hi and s_lo < m_hi for s_lo, s_hi in stored_member_ranges):
+        if any(m_lo < s_hi and s_lo < m_hi for s_lo, s_hi in muts.stored_member_ranges):
             return False
-        return op.state is None or is_for_iter_loop or not feeds_loop_exit(op, body)
+        return op.state is None or geom.is_for_iter_loop or not feeds_loop_exit(op, geom.body)
     if isinstance(op, Length):
-        return (
-            (op.kind is list and not has_list_mut) or
-            (op.kind is dict and not has_dict_mut) or
-            (op.kind is set and not has_set_mut) or
-            (op.kind is bytearray and not has_call_c) or
-            (op.kind is array.array and not has_array_mut)
-        )
+        return muts.len_mut_ok(op.kind)
     if isinstance(op, Contains):
-        return op.kind is dict and not has_dict_mut
+        return op.kind is dict and not muts.has_dict_mut
     if isinstance(op, LoadField):
-        if op.keys_version or has_delete_field or op.offset in stored_offsets:
+        if op.keys_version or muts.has_delete_field or op.offset in muts.stored_offsets:
             return False
     elif isinstance(op, (ReadGlobal, DictItem, DictGet)):
-        if has_dict_mut:
+        if muts.has_dict_mut:
             return False
 
-    if (fused := find_fused_unbox(b, j, op, order)) is not None:
-        return is_for_iter_loop or not feeds_loop_exit(fused[0], body)
-    if (fb := find_fused_bool(b, j, op, order)) is not None:
-        return is_for_iter_loop or not feeds_loop_exit(fb[0], body)
+    if (fused := find_fused_unbox(b, j, op, geom.order)) is not None:
+        return geom.is_for_iter_loop or not feeds_loop_exit(fused[0], geom.body)
+    if (fb := find_fused_bool(b, j, op, geom.order)) is not None:
+        return geom.is_for_iter_loop or not feeds_loop_exit(fb[0], geom.body)
     return (
-        exits_ok and
-        can_hoist_owned_load_field(b, j, op, body, order, idom, back_edge_blks) is not None
+        geom.exits_ok and
+        can_hoist_owned_load_field(b, j, op, geom.body, geom.order, geom.idom, geom.back_edge_blks) is not None
     )
 
 
-def _loop_heap_hoist_ok(
-        body: set[Block],
-        order: list[Block],
-        where: dict[Value, Block],
-        idom: dict[Block, Block | None],
-        back_edge_blks: list[Block],
-        *,
-        is_for_iter_loop: bool,
-        exits_ok: bool,
-        has_delete_field: bool,
-        stored_offsets: set[int],
-        stored_member_ranges: list[tuple[int, int]],
-        has_dict_mut: bool,
-        has_list_mut: bool,
-        has_set_mut: bool,
-        has_array_mut: bool,
-        has_call_c: bool,
-) -> bool:
+def _loop_heap_hoist_ok(geom: LoopGeometry, muts: LoopMutations) -> bool:
     """
     In `strict` memory model, mutable-heap loads may hoist into the loop preheader only when no other
-    shared-heap read/write or mutable `ForIter` stays inside `body` across iterations.
+    shared-heap read/write or mutable `ForIter` stays inside `geom.body` across iterations.
     """
 
     mut_reads: list[tuple[Block, int, Op]] = []
-    for b in body:
+    for b in geom.body:
         if isinstance(b.term, ForIter) and is_shared_heap_for_iter(b.term):
             return False
-        doms_all_be = bool(back_edge_blks) and all(dominates(idom, b, beb) for beb in back_edge_blks)
+        doms_all_be = bool(geom.back_edge_blks) and all(dominates(geom.idom, b, beb) for beb in geom.back_edge_blks)
         for j, op in enumerate(b.ops):
             if isinstance(op, BackEdge) or not is_shared_heap_op(op):
                 continue
@@ -695,20 +683,20 @@ def _loop_heap_hoist_ok(
     if not mut_reads:
         return True
 
-    # Fixed point of transitively loop-invariant values defined in `body` (allowing chained hoists such as
+    # Fixed point of transitively loop-invariant values defined in `geom.body` (allowing chained hoists such as
     # `LoadField(logger, cache)` -> `DictItem(cache, key)` when zero shared-heap ops remain inside the loop).
     inv_in_body: set[Value] = set()
 
     def _arg_inv(v: Value) -> bool:
-        if v in inv_in_body or (v in where and where[v] not in body):
+        if v in inv_in_body or geom.is_invariant(v):
             return True
         base = strip_dup(v)
-        return base in inv_in_body or (base in where and where[base] not in body)
+        return base in inv_in_body or geom.is_invariant(base)
 
     fp = True
     while fp:
         fp = False
-        for b in body:
+        for b in geom.body:
             for op in b.ops:
                 if op in inv_in_body or isinstance(op, BackEdge):
                     continue
@@ -730,32 +718,54 @@ def _loop_heap_hoist_ok(
     if not all(op in inv_in_body for _, _, op in mut_reads):
         return False
 
-    # When 2+ mutable reads exist in `body`, require every one to be genuinely hoistable so one cannot hoist
+    # When 2+ mutable reads exist in `geom.body`, require every one to be genuinely hoistable so one cannot hoist
     # out while another stays behind in the loop body (e.g. a field feeding a loop Phi alongside a flag read).
     if len(mut_reads) >= 2:
         for b, j, op in mut_reads:
-            if not _mut_read_will_hoist(
-                    b,
-                    j,
-                    op,
-                    body,
-                    order,
-                    idom,
-                    back_edge_blks,
-                    is_for_iter_loop=is_for_iter_loop,
-                    exits_ok=exits_ok,
-                    has_delete_field=has_delete_field,
-                    stored_offsets=stored_offsets,
-                    stored_member_ranges=stored_member_ranges,
-                    has_dict_mut=has_dict_mut,
-                    has_list_mut=has_list_mut,
-                    has_set_mut=has_set_mut,
-                    has_array_mut=has_array_mut,
-                    has_call_c=has_call_c,
-            ):
+            if not _mut_read_will_hoist(b, j, op, geom, muts):
                 return False
 
     return True
+
+
+def _analyze_loop_mutations(
+        geom: LoopGeometry,
+        *,
+        nc_ok: bool,
+        frame_safe_ok: bool,
+        strict_heap: bool,
+) -> LoopMutations:
+    body = geom.body
+    raw = LoopMutations(
+        nc_ok=nc_ok,
+        heap_hoist_ok=False,
+        frame_safe_ok=frame_safe_ok,
+        has_delete_field=any(isinstance(op, DeleteField) for b in body for op in b.ops),
+        stored_offsets=frozenset(op.offset for b in body for op in b.ops if isinstance(op, StoreField)),
+        stored_member_ranges=tuple(
+            (op.offset, op.offset + MEMBER_BYTE_SIZES[op.kind])
+            for b in body
+            for op in b.ops
+            if isinstance(op, StoreMember)
+        ),
+        has_dict_mut=any(type(op) in DICT_MUT_OPS for b in body for op in b.ops),
+        has_list_mut=any(type(op) in LIST_MUT_OPS for b in body for op in b.ops),
+        has_set_mut=any(type(op) in SET_MUT_OPS for b in body for op in b.ops),
+        has_array_mut=any(type(op) in ARRAY_MUT_OPS for b in body for op in b.ops),
+        has_call_c=any(
+            isinstance(op, (CallC, ByteArrayExtend, ByteArrayExtendZero))
+            for b in body for op in b.ops
+        ),
+        killed_in_loop=frozenset(
+            a
+            for b in body
+            for op in b.ops
+            if isinstance(op, (Close, Release))
+            for a in op.args
+        ),
+    )
+    heap_hoist_ok = nc_ok and (not strict_heap or _loop_heap_hoist_ok(geom, raw))
+    return dc.replace(raw, heap_hoist_ok=heap_hoist_ok)
 
 
 class HoistInvariants(Pass):
@@ -848,10 +858,7 @@ class HoistInvariants(Pass):
                 matcher=fact_matcher,
             )
             non_null = ef.non_null
-            imm_types = ef.imm_types
-            tuple_lens = ef.tuple_lens
             guarded_types = ef.guarded_types
-            guarded_vsets = ef.guarded_vsets
             back_edge_blks = [b for b in body if header in b.successors()]
             nc_ok, back_edges = (False, []) if graph.observed else is_non_clobbering_loop(body)
             frame_safe_ok = nc_ok
@@ -888,29 +895,6 @@ class HoistInvariants(Pass):
                         be.deopt_on_pending = True
                 continue
 
-            has_delete_field = any(isinstance(op, DeleteField) for b in body for op in b.ops)
-            stored_offsets = {op.offset for b in body for op in b.ops if isinstance(op, StoreField)}
-            stored_member_ranges = [
-                (op.offset, op.offset + MEMBER_BYTE_SIZES[op.kind])
-                for b in body
-                for op in b.ops
-                if isinstance(op, StoreMember)
-            ]
-            has_dict_mut = any(type(op) in DICT_MUT_OPS for b in body for op in b.ops)
-            has_list_mut = any(type(op) in LIST_MUT_OPS for b in body for op in b.ops)
-            has_set_mut = any(type(op) in SET_MUT_OPS for b in body for op in b.ops)
-            has_array_mut = any(type(op) in ARRAY_MUT_OPS for b in body for op in b.ops)
-            has_call_c = any(
-                isinstance(op, (CallC, ByteArrayExtend, ByteArrayExtendZero))
-                for b in body for op in b.ops
-            )
-            killed_in_loop = {
-                a
-                for b in body
-                for op in b.ops
-                if isinstance(op, (Close, Release))
-                for a in op.args
-            }
             exits_ok = all(
                 b.successors().count(s) == 1 and isinstance(b.term, (Jump, Branch, ForIter, Send))
                 for b in body
@@ -918,85 +902,64 @@ class HoistInvariants(Pass):
                 if s not in body
             )
 
-            cond_gt_cands = (
-                _scan_cond_guard_type_cands(body, where, non_null, guarded_types, has_delete_field, stored_offsets)
-                if nc_ok else
-                {}
-            )
-            pre_field_lens = _collect_pre_field_lens(pre)
-            heap_hoist_ok = (
-                nc_ok and (
-                    not self._strict_heap or
-                    _loop_heap_hoist_ok(
-                        body,
-                        order,
-                        where,
-                        idom,
-                        back_edge_blks,
-                        is_for_iter_loop=isinstance(header.term, ForIter),
-                        exits_ok=exits_ok,
-                        has_delete_field=has_delete_field,
-                        stored_offsets=stored_offsets,
-                        stored_member_ranges=stored_member_ranges,
-                        has_dict_mut=has_dict_mut,
-                        has_list_mut=has_list_mut,
-                        has_set_mut=has_set_mut,
-                        has_array_mut=has_array_mut,
-                        has_call_c=has_call_c,
-                    )
-                )
-            )
-
-            hctx = HoistLoopCtx(
+            geom = LoopGeometry(
                 graph=graph,
                 order=order,
                 idom=idom,
                 where=where,
                 body=body,
                 pre=pre,
-                entry=entry,
                 back_edge_blks=back_edge_blks,
-                nc_ok=nc_ok,
-                heap_hoist_ok=heap_hoist_ok,
-                frame_safe_ok=frame_safe_ok,
                 is_for_iter_loop=isinstance(header.term, ForIter),
                 exits_ok=exits_ok,
-                non_null=non_null,
-                imm_types=imm_types,
-                tuple_lens=tuple_lens,
-                guarded_types=guarded_types,
-                guarded_vsets=guarded_vsets,
-                has_delete_field=has_delete_field,
-                stored_offsets=stored_offsets,
-                stored_member_ranges=stored_member_ranges,
-                has_dict_mut=has_dict_mut,
-                has_list_mut=has_list_mut,
-                has_set_mut=has_set_mut,
-                has_array_mut=has_array_mut,
-                has_call_c=has_call_c,
-                killed_in_loop=killed_in_loop,
+            )
+            muts = _analyze_loop_mutations(
+                geom,
+                nc_ok=nc_ok,
+                frame_safe_ok=frame_safe_ok,
+                strict_heap=self._strict_heap,
+            )
+            cond_gt_cands = (
+                _scan_cond_guard_type_cands(
+                    body,
+                    where,
+                    non_null,
+                    guarded_types,
+                    muts.has_delete_field,
+                    muts.stored_offsets,
+                )
+                if nc_ok else
+                {}
+            )
+            facts = LoopEntryFacts.from_entry_facts(
+                ef,
                 cond_gt_cands=cond_gt_cands,
-                pre_field_lens=pre_field_lens,
+                pre_field_lens=_collect_pre_field_lens(pre),
+            )
+            acc = HoistAccumulator(
+                entry=entry,
                 made=made,
+                cur_blk=pre,
                 used_nc_hoist=used_nc_hoist,
                 changed=changed,
             )
+            hctx = HoistLoopCtx(geom, muts, facts, acc)
 
             for b in sorted(body, key=lambda blk: index[blk]):
                 hctx.begin_block(b, bool(back_edge_blks) and all(dominates(idom, b, beb) for beb in back_edge_blks))
                 kept: list[Op] = []
                 for j, op in enumerate(b.ops):
-                    if op in hctx.skip_ops:
+                    if op in acc.skip_ops:
                         continue
 
-                    if hctx.repl:
+                    if acc.repl:
                         for ai, a in enumerate(op.args):
-                            if a in hctx.repl:
-                                op.args[ai] = hctx.repl[a]
+                            if a in acc.repl:
+                                op.args[ai] = acc.repl[a]
 
                     fn = hoist_dispatch.get(type(op))
                     if fn is not None:
-                        hctx.cur_idx = j
+                        acc.cur_idx = j
                         if fn(hctx, op):
                             continue
 
@@ -1004,21 +967,21 @@ class HoistInvariants(Pass):
 
                 b.ops = kept
 
-            if hctx.hoisted_ref_fields:
-                _finalize_hoisted_ref_fields(graph, body, order, index, where, hctx.hoisted_ref_fields)
+            if acc.hoisted_ref_fields:
+                _finalize_hoisted_ref_fields(graph, body, order, index, where, acc.hoisted_ref_fields)
 
-            if hctx.repl:
-                graph.replace(hctx.repl)
+            if acc.repl:
+                graph.replace(acc.repl)
 
-            if frame_safe_ok and ARR.valid and not has_array_mut:
-                _hoist_array_views(hctx, index)
+            if muts.frame_safe_ok and ARR.valid and not muts.has_array_mut:
+                _hoist_array_views(geom, muts, facts, acc, index)
 
-            if nc_ok and BA.valid and not has_call_c:
-                _hoist_bytearray_views(hctx, index)
+            if muts.nc_ok and BA.valid and not muts.has_call_c:
+                _hoist_bytearray_views(geom, muts, facts, acc, index)
 
-            if nc_ok and not has_call_c:
-                _hoist_list_views(hctx, index)
-            elif not graph.observed and not has_call_c:
+            if muts.nc_ok and not muts.has_call_c:
+                _hoist_list_views(geom, muts, facts, acc, index)
+            elif not graph.observed and not muts.has_call_c:
                 store_rels = [
                     op
                     for b in body
@@ -1037,17 +1000,17 @@ class HoistInvariants(Pass):
                         body,
                         quiet_release_vals={rel.args[0] for rel in store_rels},
                     )
-                    if nc_list_ok and _hoist_list_views(hctx, index):
+                    if nc_list_ok and _hoist_list_views(geom, muts, facts, acc, index):
                         for rel in store_rels:
                             rel.quiet = True
                         for be in list_bes:
                             be.deopt_on_pending = True
 
-            if hctx.used_nc_hoist:
+            if acc.used_nc_hoist:
                 for be in back_edges:
                     be.deopt_on_pending = True
 
-            changed = hctx.changed
+            changed = acc.changed
 
         return changed
 

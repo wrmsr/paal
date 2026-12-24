@@ -22,6 +22,8 @@ from ....ir.states import FrameState
 from ....ir.values import Phi
 from ....ir.values import Value
 from ..common import term_state_of
+from .cfgindex import PeaCfgIndex
+from .effectlog import PeaEffectLog
 from .effects import FoldOp
 from .effects import MatRequest
 from .effects import PeaPlan
@@ -33,10 +35,8 @@ from .model import FieldKey
 from .model import FieldSlot
 from .model import ObjectDesc
 from .model import VId
-
-
-if ta.TYPE_CHECKING:
-    from .context import PeaContext
+from .tracker import PeaEscapeTracker
+from .vtable import VirtualObjectTable
 
 
 ##
@@ -74,18 +74,29 @@ def _iter_fold_extra_values(extra: ta.Any) -> ta.Iterator[Value]:
 class _PlanFinalizer:
     """Short-lived collaborator that prunes unprofitable `VId`s, runs abort propagation, and builds `PeaPlan`."""
 
-    def __init__(self, ana: PeaContext) -> None:
-        self._a = ana
+    def __init__(
+            self,
+            cfg: PeaCfgIndex,
+            vtable: VirtualObjectTable,
+            tracker: PeaEscapeTracker,
+            effects: PeaEffectLog,
+    ) -> None:
+        super().__init__()
+
+        self._cfg = cfg
+        self._vtable = vtable
+        self._tracker = tracker
+        self._effects = effects
         self.plan = PeaPlan(
-            descs=dict(ana.descs),
-            placeholders=dict(ana.placeholders),
-            unwrapped_boxes=dict(ana.unwrapped_boxes),
+            descs=dict(vtable.descs),
+            placeholders=dict(effects.placeholders),
+            unwrapped_boxes=dict(tracker.unwrapped_boxes),
         )
         self.active: set[VId] = set()
 
         # Precompute transitive derived-vid family for each vid (compatible merges / nullables).
         derived_children: dict[VId, list[VId]] = {}
-        for d_vid, s_vids in ana.coupled_vids:
+        for d_vid, s_vids in tracker.coupled_vids:
             for src_v in s_vids:
                 derived_children.setdefault(src_v, []).append(d_vid)
         self._derived_children = derived_children
@@ -93,12 +104,12 @@ class _PlanFinalizer:
         # Precompute placeholder -> owning VId map (`MatRequest`, `SyntheticPhi`, and `Dup` capture placeholders).
         self._ph_owner: dict[Value, VId] = {
             ph: src_rec.vid
-            for ph, src_rec in ana.placeholders.items()
+            for ph, src_rec in effects.placeholders.items()
             if src_rec.vid is not None
         } | {
             cap_ph: c_vid
-            for b in ana.order
-            for c_vid, _, _, _, cap_ph in ana.block_captures.get(b, ())
+            for b in cfg.order
+            for c_vid, _, _, _, cap_ph in effects.block_captures.get(b, ())
             if cap_ph.number < 0
         }
 
@@ -142,13 +153,15 @@ class _PlanFinalizer:
     def _borrowed_locals_ok(self, vid: VId) -> bool:
         """Verify no borrowed local backing `vid` (or a derived vid) is overwritten while virtual."""
 
-        ana = self._a
-        if vid not in ana.vid_borrowed_locals:
+        cfg = self._cfg
+        tr = self._tracker
+        eff = self._effects
+        if vid not in tr.vid_borrowed_locals:
             return True
         fam = self._vid_family(vid)
-        for lidx_b, _, _, _, _ in ana.vid_borrowed_locals[vid]:
-            for wb in ana.local_write_blocks.get(lidx_b, ()):
-                in_st = ana.in_states.get(wb)
+        for lidx_b, _, _, _, _ in tr.vid_borrowed_locals[vid]:
+            for wb in cfg.local_write_blocks.get(lidx_b, ()):
+                in_st = eff.in_states.get(wb)
                 if in_st is None:
                     continue
                 if any(
@@ -168,32 +181,34 @@ class _PlanFinalizer:
         before the capture is closed (`rc >= 2 -> rc >= 1`).
         """
 
-        ana = self._a
-        proven_nofin = ana.vid_proven_nofin_caps.get(vid, ())
-        rem_dtor_caps = [c for c in ana.vid_dtor_caps.get(vid, ()) if c not in proven_nofin]
+        cfg = self._cfg
+        tr = self._tracker
+        eff = self._effects
+        proven_nofin = tr.vid_proven_nofin_caps.get(vid, ())
+        rem_dtor_caps = [c for c in tr.vid_dtor_caps.get(vid, ()) if c not in proven_nofin]
         if not rem_dtor_caps:
             return True
 
         vid_mats = [
             mr
-            for b in ana.order
-            for mr in ana.block_mats.get(b, ())
+            for b in cfg.order
+            for mr in eff.block_mats.get(b, ())
             if mr.vid == vid
         ]
-        rel_blks = ana.vid_dtor_rel_blocks.get(vid) or set()
+        rel_blks = tr.vid_dtor_rel_blocks.get(vid) or set()
         if not rel_blks:
             return False
 
-        alloc_loops = ana.block_loops.get(desc.alloc_block, set())
+        alloc_loops = cfg.block_loops.get(desc.alloc_block, set())
         uncond_mat_blks: set[Block] = set()
         mat_edges: set[tuple[Block, Block]] = set()
         for mr in vid_mats:
-            if ana.block_loops.get(mr.block, set()) != alloc_loops:
+            if cfg.block_loops.get(mr.block, set()) != alloc_loops:
                 return False
             mr_vals = {sl.val for sl in mr.fields.values()}
             for cap_v in rem_dtor_caps:
-                cap_def = ana.def_block.get(cap_v)
-                if (cap_def is None or ana.doms(cap_def, mr.block)) and cap_v not in mr_vals:
+                cap_def = cfg.def_block.get(cap_v)
+                if (cap_def is None or cfg.doms(cap_def, mr.block)) and cap_v not in mr_vals:
                     return False
             if mr.edge_target is None:
                 uncond_mat_blks.add(mr.block)
@@ -269,25 +284,28 @@ class _PlanFinalizer:
         return True
 
     def _select_initial_active(self) -> None:
-        ana = self._a
-        for vid, desc in ana.descs.items():
+        cfg = self._cfg
+        vt = self._vtable
+        tr = self._tracker
+        eff = self._effects
+        for vid, desc in vt.descs.items():
             if (
-                vid in ana.never_virtual_vids or
+                vid in tr.never_virtual_vids or
                 not self._borrowed_locals_ok(vid) or
                 not self._dtor_caps_ok(vid, desc) or
-                (ana.escaped_at_def_only.get(vid, False) and vid not in ana.folded_vids)
+                (tr.escaped_at_def_only.get(vid, False) and vid not in tr.folded_vids)
             ):
                 self.plan.aborted_vids.add(vid)
                 continue
 
             vid_mats = [
                 mr
-                for b in ana.order
-                for mr in ana.block_mats.get(b, ())
+                for b in cfg.order
+                for mr in eff.block_mats.get(b, ())
                 if mr.vid == vid
             ]
             # Never re-materialize a pre-existing virtual object inside a `Resumed` block.
-            if any(mr.block in ana.resumed_blocks and mr.block is not desc.alloc_block for mr in vid_mats):
+            if any(mr.block in tr.resumed_blocks and mr.block is not desc.alloc_block for mr in vid_mats):
                 self.plan.aborted_vids.add(vid)
                 continue
 
@@ -298,8 +316,8 @@ class _PlanFinalizer:
                     fo.kind != 'delete' or
                     not isinstance(fo.op, (StoreField, StoreMember, StoreLocal, SwapLocal, Dup))
                 )
-                for b in ana.order
-                for fo in ana.block_folds.get(b, ())
+                for b in cfg.order
+                for fo in eff.block_folds.get(b, ())
             )
             if has_mat_in_alloc and not has_meaningful_fold:
                 self.plan.aborted_vids.add(vid)
@@ -311,8 +329,8 @@ class _PlanFinalizer:
                 # without eliminating any heap allocation unless PEA folded an actual read/query.
                 has_value_fold = any(
                     fo.vid == vid and fo.kind not in ('delete', 'strip_release', 'release_dtors')
-                    for b in ana.order
-                    for fo in ana.block_folds.get(b, ())
+                    for b in cfg.order
+                    for fo in eff.block_folds.get(b, ())
                 )
                 if not has_value_fold and not self._has_non_mat_return_path(desc.alloc_block, vid_mats):
                     self.plan.aborted_vids.add(vid)
@@ -322,7 +340,7 @@ class _PlanFinalizer:
                 mr.block is not desc.alloc_block or mr.before_op is not None
                 for mr in vid_mats
             )
-            if vid in ana.folded_vids or not vid_mats or has_mat_elsewhere:
+            if vid in tr.folded_vids or not vid_mats or has_mat_elsewhere:
                 self.active.add(vid)
             else:
                 self.plan.aborted_vids.add(vid)
@@ -382,16 +400,18 @@ class _PlanFinalizer:
         return changed
 
     def _propagate_couplings_and_placeholders(self) -> bool:
-        ana = self._a
+        cfg = self._cfg
+        tr = self._tracker
+        eff = self._effects
         changed = False
 
-        for derived_vid, src_vids in ana.coupled_vids:
+        for derived_vid, src_vids in tr.coupled_vids:
             if derived_vid in self.active and any(sv not in self.active for sv in src_vids):
                 if self._abort(derived_vid):
                     changed = True
 
-        for b in ana.order:
-            for derived_vid, src_vids in ana.block_merge_couplings.get(b, ()):
+        for b in cfg.order:
+            for derived_vid, src_vids in eff.block_merge_couplings.get(b, ()):
                 if derived_vid in self.active and any(sv not in self.active for sv in src_vids):
                     if self._abort(derived_vid):
                         changed = True
@@ -400,13 +420,13 @@ class _PlanFinalizer:
                         if self._abort(src_v):
                             changed = True
 
-        for b in ana.order:
-            for mr in ana.block_mats.get(b, ()):
+        for b in cfg.order:
+            for mr in eff.block_mats.get(b, ()):
                 if mr.vid in self.active and any(self._val_has_dead_ph(sl.val) for sl in mr.fields.values()):
                     if self._abort(mr.vid):
                         changed = True
 
-            for fo in ana.block_folds.get(b, ()):
+            for fo in eff.block_folds.get(b, ()):
                 if fo.vid is not None and fo.vid in self.active and (
                     self._val_has_dead_ph(fo.val) or
                     any(self._val_has_dead_ph(ev) for ev in _iter_fold_extra_values(fo.extra))
@@ -414,7 +434,7 @@ class _PlanFinalizer:
                     if self._abort(fo.vid):
                         changed = True
 
-            for sp in ana.block_phis.get(b, ()):
+            for sp in eff.block_phis.get(b, ()):
                 if (
                     sp.vid is not None and
                     sp.vid in self.active and
@@ -423,7 +443,7 @@ class _PlanFinalizer:
                     if self._abort(sp.vid):
                         changed = True
 
-            for lem in ana.block_exit_mats.get(b, ()):
+            for lem in eff.block_exit_mats.get(b, ()):
                 if lem.vid in self.active and (
                     self._val_has_dead_ph(lem.live_flag) or
                     any(self._val_has_dead_ph(sl.val) for sl in lem.fields.values())
@@ -431,21 +451,21 @@ class _PlanFinalizer:
                     if self._abort(lem.vid):
                         changed = True
 
-            for sn in ana.block_snaps.get(b, ()):
+            for sn in eff.block_snaps.get(b, ()):
                 if self._propagate_snap_dead_placeholders(sn):
                     changed = True
 
-            for rw_vid, _, _, nv in ana.block_arg_rewrites.get(b, ()):
+            for rw_vid, _, _, nv in eff.block_arg_rewrites.get(b, ()):
                 if rw_vid is not None and rw_vid in self.active and self._val_has_dead_ph(nv):
                     if self._abort(rw_vid):
                         changed = True
 
-            for t_vid, _, nv, _ in ana.block_term_rewrites.get(b, ()):
+            for t_vid, _, nv, _ in eff.block_term_rewrites.get(b, ()):
                 if t_vid is not None and t_vid in self.active and self._val_has_dead_ph(nv):
                     if self._abort(t_vid):
                         changed = True
 
-            for p_vid, _, _, nv, _ in ana.block_phi_rewrites.get(b, ()):
+            for p_vid, _, _, nv, _ in eff.block_phi_rewrites.get(b, ()):
                 if p_vid in self.active and self._val_has_dead_ph(nv):
                     if self._abort(p_vid):
                         changed = True
@@ -453,26 +473,29 @@ class _PlanFinalizer:
         return changed
 
     def _build_deleted_value_owners(self) -> tuple[dict[Value, VId], set[Phi]]:
-        ana = self._a
+        cfg = self._cfg
+        vt = self._vtable
+        tr = self._tracker
+        eff = self._effects
         del_val_owner: dict[Value, VId] = {}
         for vid in self.active:
-            del_val_owner[ana.descs[vid].alloc_op] = vid
+            del_val_owner[vt.descs[vid].alloc_op] = vid
 
         active_dead_phis: set[Phi] = set()
-        for b in ana.order:
-            for fo in ana.block_folds.get(b, ()):
+        for b in cfg.order:
+            for fo in eff.block_folds.get(b, ()):
                 if fo.vid is not None and fo.vid in self.active:
                     if fo.kind == 'delete':
                         del_val_owner[fo.op] = fo.vid
                     elif fo.kind == 'nested_alias' and fo.extra[0] in self.active:
                         del_val_owner[fo.op] = fo.vid
 
-            for dp_vid, _, dp_phi in ana.block_dead_phis.get(b, ()):
+            for dp_vid, _, dp_phi in eff.block_dead_phis.get(b, ()):
                 if dp_vid in self.active:
                     del_val_owner[dp_phi] = dp_vid
                     active_dead_phis.add(dp_phi)
 
-        for cut in ana.resumed_cuts.values():
+        for cut in tr.resumed_cuts.values():
             if self._cut_active(cut) and len(cut.b_join.preds) == 2 and cut.join_phi is not None:
                 owner_v = next((v for v in (cut.vids or (cut.vid,)) if v in self.active), cut.vid)
                 del_val_owner[cut.join_phi] = owner_v
@@ -485,18 +508,20 @@ class _PlanFinalizer:
             active_cut_preds: set[Block],
             del_val_owner: dict[Value, VId],
     ) -> bool:
-        ana = self._a
+        cfg = self._cfg
+        vt = self._vtable
+        tr = self._tracker
         changed = False
 
         # Verify every local-backed borrow's backing `StoreLocal`/`SwapLocal` was NOT itself deleted.
         for b_vid in list(self.active):
-            if b_vid in ana.vid_borrowed_locals:
-                if any(sop_b in del_val_owner for _, _, sop_b, _, _ in ana.vid_borrowed_locals[b_vid]):
+            if b_vid in tr.vid_borrowed_locals:
+                if any(sop_b in del_val_owner for _, _, sop_b, _, _ in tr.vid_borrowed_locals[b_vid]):
                     if self._abort(b_vid):
                         changed = True
 
         # Verify no active `ResumedCut`'s `Leave` state references a deleted value owned by an active vid.
-        for cut in ana.resumed_cuts.values():
+        for cut in tr.resumed_cuts.values():
             if not self._cut_active(cut):
                 continue
 
@@ -521,16 +546,16 @@ class _PlanFinalizer:
         # Verify pre-existing virtual objects live across a non-cut `Resumed` block are neither mutated inside the
         # splice nor exposed to the resumed Python callee (which can mutate or capture identity via cold/guard exits).
         exposed_at_resumed = self._resumed_exposed_vids()
-        for rblk, rvid in ana.vid_at_resumed:
+        for rblk, rvid in tr.vid_at_resumed:
             if rvid not in self.active or rblk in active_cut_preds or isinstance(rblk.term, Leave):
                 continue
-            mut_blks = ana.vid_mutated_blocks.get(rvid)
-            mutated_in_splice = bool(mut_blks and any(not ana.doms(mb, rblk) for mb in mut_blks))
+            mut_blks = tr.vid_mutated_blocks.get(rvid)
+            mutated_in_splice = bool(mut_blks and any(not cfg.doms(mb, rblk) for mb in mut_blks))
             exposed_in_splice = rvid in exposed_at_resumed.get(rblk, ())
             if not mutated_in_splice and not exposed_in_splice:
                 continue
 
-            def_blk = ana.vid_def_block.get(rvid, ana.descs[rvid].alloc_block)
+            def_blk = vt.vid_def_block.get(rvid, vt.descs[rvid].alloc_block)
             reach_r: set[Block] = {rblk}
             work_r: list[Block] = [rblk]
             reached_def_blk = rblk is def_blk
@@ -557,10 +582,11 @@ class _PlanFinalizer:
         cold exit can resume native execution at `rblk`.
         """
 
-        ana = self._a
+        cfg = self._cfg
+        eff = self._effects
         exposed: dict[Block, set[VId]] = {}
-        for b in ana.order:
-            for sn in ana.block_snaps.get(b, ()):
+        for b in cfg.order:
+            for sn in eff.block_snaps.get(b, ()):
                 eff_st = (
                     sn.rewind_state
                     if sn.rewind_state is not None else
@@ -610,10 +636,10 @@ class _PlanFinalizer:
         return exposed
 
     def _vid_live_across_edge(self, rvid: VId, pred: Block, succ: Block) -> bool:
-        ana = self._a
-        if pred not in ana.out_states:
+        eff = self._effects
+        if pred not in eff.out_states:
             return False
-        out_st = ana.edge_out_state_ro(pred, succ)
+        out_st = eff.edge_out_state_ro(pred, succ)
         seen: set[VId] = set()
         work: list[VId] = []
 
@@ -654,24 +680,26 @@ class _PlanFinalizer:
             reach_r: set[Block],
             active_cut_preds: set[Block],
     ) -> bool:
-        ana = self._a
+        cfg = self._cfg
+        vt = self._vtable
+        eff = self._effects
         for rb in reach_r:
             if rb in active_cut_preds:
                 continue
-            if any(mr.vid == rvid for mr in ana.block_mats.get(rb, ())):
+            if any(mr.vid == rvid for mr in eff.block_mats.get(rb, ())):
                 return True
-            if any(lem.vid == rvid for lem in ana.block_exit_mats.get(rb, ())):
+            if any(lem.vid == rvid for lem in eff.block_exit_mats.get(rb, ())):
                 return True
             if any(
                 fo.vid == rvid and not isinstance(fo.op, (Close, Release))
-                for fo in ana.block_folds.get(rb, ())
+                for fo in eff.block_folds.get(rb, ())
             ):
                 return True
-            if any(rvid in src_vids for _, src_vids in ana.block_merge_couplings.get(rb, ())):
+            if any(rvid in src_vids for _, src_vids in eff.block_merge_couplings.get(rb, ())):
                 return True
-            if any(pr_vid == rvid for pr_vid, _, _, _, _ in ana.block_phi_rewrites.get(rb, ())):
+            if any(pr_vid == rvid for pr_vid, _, _, _, _ in eff.block_phi_rewrites.get(rb, ())):
                 return True
-            for sn_r in ana.block_snaps.get(rb, ()):
+            for sn_r in eff.block_snaps.get(rb, ()):
                 if sn_r.rewind_state is not None:
                     continue
                 if (
@@ -683,7 +711,7 @@ class _PlanFinalizer:
                     return True
             for sb in rb.successors():
                 if (
-                    ((sb in ana.loops_raw and rb in ana.loops_raw[sb]) or sb is def_blk) and
+                    ((sb in cfg.loops_raw and rb in cfg.loops_raw[sb]) or sb is def_blk) and
                     self._vid_live_across_edge(rvid, rb, sb)
                 ):
                     return True
@@ -691,31 +719,31 @@ class _PlanFinalizer:
         # If `def_blk` itself is re-entered from `reach_r` (e.g. a loop whose header is `def_blk`), check any use
         # strictly before `alloc_op` (later ops in `def_blk` observe the newly allocated next-iteration instance).
         if reached_def_blk and def_blk not in reach_r and def_blk not in active_cut_preds:
-            if any(rvid in src_vids for _, src_vids in ana.block_merge_couplings.get(def_blk, ())):
+            if any(rvid in src_vids for _, src_vids in eff.block_merge_couplings.get(def_blk, ())):
                 return True
-            if any(pr_vid == rvid for pr_vid, _, _, _, _ in ana.block_phi_rewrites.get(def_blk, ())):
+            if any(pr_vid == rvid for pr_vid, _, _, _, _ in eff.block_phi_rewrites.get(def_blk, ())):
                 return True
-            desc = ana.descs[rvid]
-            alloc_idx = ana.op_idx.get(desc.alloc_op) if desc.alloc_block is def_blk else None
+            desc = vt.descs[rvid]
+            alloc_idx = cfg.op_idx.get(desc.alloc_op) if desc.alloc_block is def_blk else None
             if alloc_idx is not None:
-                for mr in ana.block_mats.get(def_blk, ()):
+                for mr in eff.block_mats.get(def_blk, ()):
                     if (
                         mr.vid == rvid and
                         mr.before_op is not None and
-                        ana.op_idx.get(mr.before_op, alloc_idx) < alloc_idx
+                        cfg.op_idx.get(mr.before_op, alloc_idx) < alloc_idx
                     ):
                         return True
-                for fo in ana.block_folds.get(def_blk, ()):
+                for fo in eff.block_folds.get(def_blk, ()):
                     if (
                         fo.vid == rvid and
                         not isinstance(fo.op, (Close, Release)) and
-                        ana.op_idx.get(fo.op, alloc_idx) < alloc_idx
+                        cfg.op_idx.get(fo.op, alloc_idx) < alloc_idx
                     ):
                         return True
-                for sn_r in ana.block_snaps.get(def_blk, ()):
+                for sn_r in eff.block_snaps.get(def_blk, ()):
                     if sn_r.rewind_state is not None or sn_r.op is None:
                         continue
-                    if ana.op_idx.get(sn_r.op, alloc_idx) < alloc_idx and (
+                    if cfg.op_idx.get(sn_r.op, alloc_idx) < alloc_idx and (
                         any(v_s == rvid for v_s, _ in sn_r.value_snaps.values()) or
                         any(v_p == rvid for v_p, _, _ in sn_r.pending_locals.values()) or
                         any(v_n == rvid for v_n, _, _ in sn_r.nullable_snaps.values()) or
@@ -731,23 +759,25 @@ class _PlanFinalizer:
             active_alloc_set: set[Op],
             del_val_owner: dict[Value, VId],
     ) -> bool:
-        ana = self._a
+        cfg = self._cfg
+        vt = self._vtable
+        eff = self._effects
         changed = False
 
         # `VirtualRecord(ctor=None)` materializes `__slots__` and inline-values (`Py_TPFLAGS_INLINE_VALUES`) fields;
         # dict-bearing classes without inline split keys cannot materialize non-slot fields in cold snapshots.
         for vid_ns in list(self.active):
-            desc_ns = ana.descs[vid_ns]
+            desc_ns = vt.descs[vid_ns]
             if not (isinstance(desc_ns, AllocDesc) and desc_ns.cls.__dictoffset__ != 0):
                 continue
             if _cls_has_inline_values(desc_ns.cls):
                 continue
 
             needs_non_slot_vr = False
-            for b_sn in ana.order:
+            for b_sn in cfg.order:
                 if b_sn in active_cut_preds:
                     continue
-                for sn_chk in ana.block_snaps.get(b_sn, ()):
+                for sn_chk in eff.block_snaps.get(b_sn, ()):
                     if sn_chk.rewind_state is not None:
                         continue
                     if (
@@ -770,10 +800,10 @@ class _PlanFinalizer:
                 changed = True
 
         # Verify no active `SnapshotReq` field slot references a deleted value (unless covered by an active nested vid).
-        for b_sn in ana.order:
+        for b_sn in cfg.order:
             if b_sn in active_cut_preds:
                 continue
-            for sn_chk in ana.block_snaps.get(b_sn, ()):
+            for sn_chk in eff.block_snaps.get(b_sn, ()):
                 if (
                     sn_chk.op is not None and
                     (sn_chk.op in folded_active_ops or sn_chk.op in active_alloc_set)
@@ -859,12 +889,14 @@ class _PlanFinalizer:
             snap_by_term: dict[Block, SnapshotReq],
             del_val_owner: dict[Value, VId],
     ) -> bool:
-        ana = self._a
+        cfg = self._cfg
+        tr = self._tracker
+        eff = self._effects
         changed = False
 
-        for b in ana.order:
+        for b in cfg.order:
             if b in active_cut_preds:
-                cut = ana.resumed_cuts[b]
+                cut = tr.resumed_cuts[b]
                 kept_cut_ops = b.ops[:cut.cut_idx] if cut.mode == 'cut' else b.ops
                 for op in kept_cut_ops:
                     if op in active_alloc_set or op in folded_active_ops:
@@ -903,7 +935,7 @@ class _PlanFinalizer:
                 if self._check_kept_op_refs(op, del_val_owner, stripped_rel_args, rewritten_arg_pairs, snap_by_op):
                     changed = True
 
-            for fo in ana.block_folds.get(b, ()):
+            for fo in eff.block_folds.get(b, ()):
                 if fo.vid is None or fo.vid not in self.active:
                     continue
                 for ev in _iter_fold_extra_values(fo.extra):
@@ -946,7 +978,7 @@ class _PlanFinalizer:
                             changed = True
 
             # If any SnapshotReq for an active vid references an aborted nested vid, abort outer vid.
-            for snap in ana.block_snaps.get(b, ()):
+            for snap in eff.block_snaps.get(b, ()):
                 for vid, fields in snap.value_snaps.values():
                     if vid in self.active and any(sl.vid is not None and sl.vid not in self.active for sl in fields.values()):  # noqa: E501
                         if self._abort(vid):
@@ -965,15 +997,15 @@ class _PlanFinalizer:
     def _val_doms_at(self, v: Value | None, use_blk: Block, active_cuts: list[ResumedCut]) -> bool:
         if v is None:
             return True
-        ana = self._a
-        db = ana.def_block.get(v)
-        if db is None or ana.doms(db, use_blk):
+        cfg = self._cfg
+        db = cfg.def_block.get(v)
+        if db is None or cfg.doms(db, use_blk):
             return True
         for cut in active_cuts:
             if (
                 len(cut.b_join.preds) == 2 and
-                ana.doms(cut.b_join, use_blk) and
-                ana.doms(db, cut.b_join.preds[cut.hot_idx])
+                cfg.doms(cut.b_join, use_blk) and
+                cfg.doms(db, cut.b_join.preds[cut.hot_idx])
             ):
                 return True
         return False
@@ -985,12 +1017,14 @@ class _PlanFinalizer:
         (cascading cleanly to `analyze_graph`'s next round without the aborted cut).
         """
 
-        ana = self._a
-        if not ana.resumed_cuts:
+        cfg = self._cfg
+        tr = self._tracker
+        eff = self._effects
+        if not tr.resumed_cuts:
             return False
         active_cuts: list[ResumedCut] = []
         has_aborted = False
-        for cut in ana.resumed_cuts.values():
+        for cut in tr.resumed_cuts.values():
             if self._cut_active(cut):
                 active_cuts.append(cut)
             else:
@@ -999,8 +1033,8 @@ class _PlanFinalizer:
             return False
 
         changed = False
-        for b in ana.order:
-            for mr in ana.block_mats.get(b, ()):
+        for b in cfg.order:
+            for mr in eff.block_mats.get(b, ()):
                 if mr.vid in self.active and any(
                     not self._val_doms_at(sl.val, b, active_cuts)
                     for sl in mr.fields.values()
@@ -1008,7 +1042,7 @@ class _PlanFinalizer:
                     if self._abort(mr.vid):
                         changed = True
 
-            for fo in ana.block_folds.get(b, ()):
+            for fo in eff.block_folds.get(b, ()):
                 if fo.vid is not None and fo.vid in self.active and (
                     not self._val_doms_at(fo.val, b, active_cuts) or
                     any(not self._val_doms_at(ev, b, active_cuts) for ev in _iter_fold_extra_values(fo.extra))
@@ -1016,7 +1050,7 @@ class _PlanFinalizer:
                     if self._abort(fo.vid):
                         changed = True
 
-            for lem in ana.block_exit_mats.get(b, ()):
+            for lem in eff.block_exit_mats.get(b, ()):
                 if lem.vid in self.active and (
                     not self._val_doms_at(lem.live_flag, b, active_cuts) or
                     any(not self._val_doms_at(sl.val, b, active_cuts) for sl in lem.fields.values())
@@ -1024,22 +1058,22 @@ class _PlanFinalizer:
                     if self._abort(lem.vid):
                         changed = True
 
-            for cap_vid, _, _, raw_v, _ in ana.block_captures.get(b, ()):
+            for cap_vid, _, _, raw_v, _ in eff.block_captures.get(b, ()):
                 if cap_vid in self.active and not self._val_doms_at(raw_v, b, active_cuts):
                     if self._abort(cap_vid):
                         changed = True
 
-            for rw_vid, _, _, nv in ana.block_arg_rewrites.get(b, ()):
+            for rw_vid, _, _, nv in eff.block_arg_rewrites.get(b, ()):
                 if rw_vid is not None and rw_vid in self.active and not self._val_doms_at(nv, b, active_cuts):
                     if self._abort(rw_vid):
                         changed = True
 
-            for t_vid, _, nv, _ in ana.block_term_rewrites.get(b, ()):
+            for t_vid, _, nv, _ in eff.block_term_rewrites.get(b, ()):
                 if t_vid is not None and t_vid in self.active and not self._val_doms_at(nv, b, active_cuts):
                     if self._abort(t_vid):
                         changed = True
 
-            for sn in ana.block_snaps.get(b, ()):
+            for sn in eff.block_snaps.get(b, ()):
                 for v_s, flds in sn.value_snaps.values():
                     if v_s in self.active and any(
                         not self._val_doms_at(sl.val, b, active_cuts) for sl in flds.values()
@@ -1070,7 +1104,10 @@ class _PlanFinalizer:
         return changed
 
     def _propagate_aborts(self) -> None:
-        ana = self._a
+        cfg = self._cfg
+        vt = self._vtable
+        tr = self._tracker
+        eff = self._effects
         changed = True
         while changed:
             changed = self._propagate_couplings_and_placeholders()
@@ -1079,24 +1116,24 @@ class _PlanFinalizer:
 
             rewritten_arg_pairs: set[tuple[Op, int]] = {
                 (rw_op, ai)
-                for b in ana.order
-                for rw_vid, rw_op, ai, _ in ana.block_arg_rewrites.get(b, ())
+                for b in cfg.order
+                for rw_vid, rw_op, ai, _ in eff.block_arg_rewrites.get(b, ())
                 if rw_vid is None or rw_vid in self.active
             }
             active_phi_rewrites: set[tuple[Phi, Block]] = {
                 (ir_phi, pred_blk)
-                for b in ana.order
-                for p_vid, ir_phi, pred_blk, _, _ in ana.block_phi_rewrites.get(b, ())
+                for b in cfg.order
+                for p_vid, ir_phi, pred_blk, _, _ in eff.block_phi_rewrites.get(b, ())
                 if p_vid in self.active
             }
             active_term_rewrites: set[Block] = {
                 tblk
-                for b in ana.order
-                for t_vid, tblk, _, _ in ana.block_term_rewrites.get(b, ())
+                for b in cfg.order
+                for t_vid, tblk, _, _ in eff.block_term_rewrites.get(b, ())
                 if t_vid is None or t_vid in self.active
             }
             active_cut_preds: set[Block] = {
-                p_cold for p_cold, cut in ana.resumed_cuts.items() if self._cut_active(cut)
+                p_cold for p_cold, cut in tr.resumed_cuts.items() if self._cut_active(cut)
             }
 
             del_val_owner, active_dead_phis = self._build_deleted_value_owners()
@@ -1105,8 +1142,8 @@ class _PlanFinalizer:
 
             stripped_rel_args: dict[Op, set[Value]] = {}
             folded_active_ops: set[Op] = set()
-            for b in ana.order:
-                for fo in ana.block_folds.get(b, ()):
+            for b in cfg.order:
+                for fo in eff.block_folds.get(b, ()):
                     if fo.kind == 'strip_release':
                         kept_s = {
                             a
@@ -1122,14 +1159,14 @@ class _PlanFinalizer:
 
             snap_by_op: dict[Op, SnapshotReq] = {}
             snap_by_term: dict[Block, SnapshotReq] = {}
-            for b in ana.order:
-                for sn in ana.block_snaps.get(b, ()):
+            for b in cfg.order:
+                for sn in eff.block_snaps.get(b, ()):
                     if sn.op is not None:
                         snap_by_op[sn.op] = sn
                     else:
                         snap_by_term[b] = sn
 
-            active_alloc_set: set[Op] = {ana.descs[vid].alloc_op for vid in self.active}
+            active_alloc_set: set[Op] = {vt.descs[vid].alloc_op for vid in self.active}
             if self._check_non_slot_and_snap_fields(active_cut_preds, folded_active_ops, active_alloc_set, del_val_owner):  # noqa: E501
                 changed = True
             if self._check_kept_block_refs(
@@ -1151,7 +1188,7 @@ class _PlanFinalizer:
     # Phase 3: Assemble filtered PeaPlan
 
     def _filter_snap(self, sn: SnapshotReq) -> SnapshotReq | None:
-        ana = self._a
+        eff = self._effects
         active = self.active
         vsnaps = {k: v for k, v in sn.value_snaps.items() if v[0] in active}
         plocs = {k: v for k, v in sn.pending_locals.items() if v[0] in active}
@@ -1166,8 +1203,8 @@ class _PlanFinalizer:
             if (
                 (k not in sn.escaped_val_vids or sn.escaped_val_vids[k] in active) and
                 (
-                    (v not in ana.placeholders) or
-                    (isinstance(ph_o := ana.placeholders[v], MatRequest) and ph_o.vid in active) or
+                    (v not in eff.placeholders) or
+                    (isinstance(ph_o := eff.placeholders[v], MatRequest) and ph_o.vid in active) or
                     (isinstance(ph_o, SyntheticPhi) and (ph_o.vid is None or ph_o.vid in active))
                 )
             )
@@ -1188,22 +1225,24 @@ class _PlanFinalizer:
         return None
 
     def _assemble_plan(self) -> None:
-        ana = self._a
+        cfg = self._cfg
+        tr = self._tracker
+        eff = self._effects
         plan = self.plan
         active = self.active
 
-        for b in ana.order:
-            for sp in ana.block_phis.get(b, ()):
+        for b in cfg.order:
+            for sp in eff.block_phis.get(b, ()):
                 if sp.vid is None or sp.vid in active:
                     plan.synth_phis.append(sp)
 
-            for mr in ana.block_mats.get(b, ()):
+            for mr in eff.block_mats.get(b, ()):
                 if mr.vid in active:
                     if mr.mat_snap is not None:
                         mr.mat_snap = self._filter_snap(mr.mat_snap)
                     plan.mat_requests.append(mr)
 
-            for fo in ana.block_folds.get(b, ()):
+            for fo in eff.block_folds.get(b, ()):
                 if fo.kind == 'strip_release':
                     kept_strip = {
                         a for a in fo.strip_args
@@ -1220,13 +1259,13 @@ class _PlanFinalizer:
                 elif fo.vid is None or fo.vid in active:
                     plan.folds.append(fo)
 
-            for sn in ana.block_snaps.get(b, ()):
+            for sn in eff.block_snaps.get(b, ()):
                 fsn = self._filter_snap(sn)
                 if fsn is not None:
                     # A `Resumed` block being cut to `Leave` is only entered after the spliced call's deopt
                     # already flushed all live virtual locals to `frame->localsplus`; never re-flush stale
                     # `pending_locals` snapshots inside it.
-                    if b in ana.resumed_cuts and self._cut_active(ana.resumed_cuts[b]) and fsn.pending_locals:
+                    if b in tr.resumed_cuts and self._cut_active(tr.resumed_cuts[b]) and fsn.pending_locals:
                         fsn = SnapshotReq(
                             block=fsn.block,
                             op=fsn.op,
@@ -1249,35 +1288,35 @@ class _PlanFinalizer:
                             continue
                     plan.snapshots.append(fsn)
 
-            for cap in ana.block_captures.get(b, ()):
+            for cap in eff.block_captures.get(b, ()):
                 if cap[0] in active:
                     plan.field_captures.append(cap)
 
-            for rel in ana.block_releases.get(b, ()):
+            for rel in eff.block_releases.get(b, ()):
                 if rel[0] in active:
                     plan.field_releases.append(rel)
 
-            for ar in ana.block_arg_rewrites.get(b, ()):
+            for ar in eff.block_arg_rewrites.get(b, ()):
                 if ar[0] is None or ar[0] in active:
                     plan.op_arg_rewrites.append(ar)
 
-            for tr in ana.block_term_rewrites.get(b, ()):
-                if tr[0] is None or tr[0] in active:
-                    plan.term_val_rewrites.append(tr)
+            for tr_w in eff.block_term_rewrites.get(b, ()):
+                if tr_w[0] is None or tr_w[0] in active:
+                    plan.term_val_rewrites.append(tr_w)
 
-            for pr in ana.block_phi_rewrites.get(b, ()):
+            for pr in eff.block_phi_rewrites.get(b, ()):
                 if pr[0] in active:
                     plan.phi_inc_rewrites.append(pr)
 
-            for dp in ana.block_dead_phis.get(b, ()):
+            for dp in eff.block_dead_phis.get(b, ()):
                 if dp[0] in active:
                     plan.dead_ir_phis.append(dp)
 
-        for cut in ana.resumed_cuts.values():
+        for cut in tr.resumed_cuts.values():
             if self._cut_active(cut):
                 plan.resumed_cuts.append(cut)
 
-        for s_vid, s_op in ana.stolen_scalar_box_loads:
+        for s_vid, s_op in tr.stolen_scalar_box_loads:
             if s_vid in active:
                 plan.stolen_scalar_box_loads.add(s_op)
 
@@ -1291,5 +1330,10 @@ class _PlanFinalizer:
         return self.plan
 
 
-def finalize_plan(ana: PeaContext) -> PeaPlan:
-    return _PlanFinalizer(ana).run()
+def finalize_plan(
+        cfg: PeaCfgIndex,
+        vtable: VirtualObjectTable,
+        tracker: PeaEscapeTracker,
+        effects: PeaEffectLog,
+) -> PeaPlan:
+    return _PlanFinalizer(cfg, vtable, tracker, effects).run()

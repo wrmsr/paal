@@ -38,6 +38,7 @@ from paal.hir.lifting import errors as errors_module
 from paal.hir.lifting import inlining as inlining_module
 from paal.hir.lifting import lifter as lifter_module
 from paal.hir.lifting import tracking as tracking_module
+from paal.hir.lifting.capabilities import graphemit as graphemit_module
 from paal.hir.profiling.kinds.callees import Callees
 from paal.hir.runtime.compiling import build_graph
 from paal.hir.runtime.compiling import made_from
@@ -62,7 +63,7 @@ class Watch:
         self._stack: list[tuple[types.CodeType, int]] = []
         self._said: list[str] = []
         self._instr = lifter_module.Lifter.lift_instr
-        self._emit = lifter_module.LiftContext.emit_at
+        self._emit = graphemit_module.StandardGraphEmitter.emit_at
         self._splice = inlining_module.Splicer.splice_function
         self._not_inlined = tracking_module.NotInlinedError.__init__
         self._unsupported = errors_module.HirUnsupportedError.__init__
@@ -71,7 +72,7 @@ class Watch:
         watch = self
 
         def instr(self, instr) -> None:  # noqa: ANN001
-            code = self.ctx.code
+            code = self.scopes.code
             key = (code, instr.offset)
             if watch._stack and watch._stack[0][0] is not code and len(watch._stack) == 1:
                 # (a body spliced in: said of the call, once)
@@ -86,7 +87,7 @@ class Watch:
                 watch._stack.pop()
 
         def emit(self, op, *, block=None):  # noqa: ANN001, ANN202
-            if watch._stack and self.code is watch._stack[0][0]:
+            if watch._stack and watch._stack[-1][0] is watch._stack[0][0]:
                 name = type(op).__name__
                 if name in ('Generic', 'Leaf'):
                     name = f'{name} {op.instr.opinfo.name}'
@@ -94,7 +95,7 @@ class Watch:
             return watch._emit(self, op, block=block)
 
         def splice(self, instr, func, nparams, window, **kwargs):  # noqa: ANN001, ANN003, ANN202
-            top = len(watch._stack) == 1 and self._ctx.inline is None
+            top = len(watch._stack) == 1 and self._scopes.inline is None
             if top:
                 del watch._said[:]
             done = watch._splice(self, instr, func, nparams, window, **kwargs)
@@ -116,7 +117,7 @@ class Watch:
             watch._unsupported(self, *args, **kwargs)
 
         lifter_module.Lifter.lift_instr = instr  # type: ignore[method-assign]
-        lifter_module.LiftContext.emit_at = emit  # type: ignore[method-assign]
+        graphemit_module.StandardGraphEmitter.emit_at = emit  # type: ignore[method-assign]
         inlining_module.Splicer.splice_function = splice  # type: ignore[method-assign]
         tracking_module.NotInlinedError.__init__ = not_inlined  # type: ignore[method-assign]
         errors_module.HirUnsupportedError.__init__ = unsupported  # type: ignore[method-assign]
@@ -124,7 +125,7 @@ class Watch:
 
     def __exit__(self, *exc: object) -> None:
         lifter_module.Lifter.lift_instr = self._instr  # type: ignore[method-assign]
-        lifter_module.LiftContext.emit_at = self._emit  # type: ignore[method-assign]
+        graphemit_module.StandardGraphEmitter.emit_at = self._emit  # type: ignore[method-assign]
         inlining_module.Splicer.splice_function = self._splice  # type: ignore[method-assign]
         tracking_module.NotInlinedError.__init__ = self._not_inlined  # type: ignore[method-assign]
         errors_module.HirUnsupportedError.__init__ = self._unsupported  # type: ignore[method-assign]

@@ -1,6 +1,8 @@
 """
 The attribute instructions' rules: what is read off an object, or off a class, past the guards that say where it is.
 """
+import typing as ta
+
 from ... import _rt
 from ...cpy.layout import object_layout
 from ...llpy import emit_inline
@@ -32,8 +34,18 @@ from ..ir.ops import StoreMember
 from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..lifting.tracking import IMMUTABLE_TYPES
-from .rules import Emitter
+from .assets import RuntimeAssets
+from .callouts import CallOutCoordinator
+from .depstracker import DepsTracker
+from .excpads import ExceptionPads
+from .framesync import FrameSync
+from .guardsink import GuardDeoptSink
+from .mirstate import MirEmitter
 from .rules import lowers
+
+
+if ta.TYPE_CHECKING:
+    from .mirlowering import Lowerer
 
 
 ##
@@ -66,326 +78,418 @@ _STORE_INT_RANGE: frozendict[str, tuple[int, int, Ty, str | None]] = frozendict(
 })
 
 
+class AttributeLowering:
+    """Capability-injected lowering collaborator for attribute/descriptor/member/class-guard ops."""
+
+    def __init__(
+            self,
+            mir: MirEmitter,
+            assets: RuntimeAssets,
+            deps: DepsTracker,
+            frames: FrameSync,
+            guards: GuardDeoptSink,
+            exc: ExceptionPads,
+            callouts: CallOutCoordinator,
+    ) -> None:
+        super().__init__()
+
+        self._mir = mir
+        self._assets = assets
+        self._deps = deps
+        self._frames = frames
+        self._guards = guards
+        self._exc = exc
+        self._callouts = callouts
+
+    def is_type_version(self, op: IsTypeVersion) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        tp = b.load(b.add(mir.obj(op.args[0]), _TYPE['ob_type_offset']), ty=Ty.L)
+        if op.cls in IMMUTABLE_TYPES or self._deps.is_watched(op):
+            return b.cmp('ceql', tp, id(op.cls), ty=Ty.W)
+        version = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
+        return b.cmp('ceqw', version, op.version, ty=Ty.W)
+
+    def guard_class_version(self, op: GuardClassVersion) -> MirValue | None:
+        if self._deps.is_watched(op):
+            return None
+        mir = self._mir
+        version = mir.b.load_u32(mir.b.add(mir.obj(op.args[0]), _TYPE['version_offset']), atomic='relaxed')
+        self._guards.must(mir.b.cmp('ceqw', version, op.version, ty=Ty.W), check.not_none(op.state))
+        return None
+
+    def guard_version_set(self, op: GuardVersionSet) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        tp = b.load(b.add(mir.obj(op.args[0]), _TYPE['ob_type_offset']), ty=Ty.L)
+        ver = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
+        idx = b.extuw(b.and_(ver, op.mask, ty=Ty.W))
+        table = self._assets.subtype_table(op)
+        slot = b.add(b.copy(table), b.shl(idx, 2, ty=Ty.L))
+        got = b.load_u32(slot)
+        self._guards.must(b.cmp('ceqw', got, ver, ty=Ty.W), check.not_none(op.state))
+        return None
+
+    def guard_no_dict(self, op: GuardNoDict) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        obj = mir.obj(op.args[0])
+        addr = b.sub(obj, -op.offset) if op.offset < 0 else b.add(obj, op.offset)
+        held = b.load(addr, ty=Ty.L, op='ldarl')
+        self._guards.must(b.cmp('ceql', held, 0, ty=Ty.W), check.not_none(op.state))
+        return None
+
+    def load_tuple_item(self, op: LoadTupleItem) -> MirValue | None:
+        # (a tuple subclass's instance can be made shorter than its fields: `_tuplegetter` answers that with IndexError,
+        # which is the interpreter's to raise)
+        mir = self._mir
+        b = mir.b
+        state = check.not_none(op.state)
+        obj = mir.obj(op.args[0])
+        size = b.load(b.add(obj, _OBJ.var_size_offset), ty=Ty.L)
+        self._guards.must(b.cmp('csgtl', size, op.index, ty=Ty.W), state)
+        slot = b.add(obj, _OBJ.tuple_items_offset + 8 * op.index)
+        if op.borrowed:
+            return b.sr_steal(b.load(slot, ty=Ty.L))
+        # (a counted reference: the item is held where no collector looks, and outlives the tuple's own)
+        out = b.sr_try_new_compare(slot, b.load(slot, ty=Ty.L), strong=True, owner=obj)
+        self._guards.must(b.cmp('cnel', out, 0, ty=Ty.W), state)
+        return out
+
+    def load_getset(self, op: LoadGetSet) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        res = check.not_none(b.call(
+            b.copy(op.getter_addr), [(Ty.L, mir.obj(op.args[0])), (Ty.L, b.copy(op.closure_addr))], ty=Ty.L))
+        ok = mir.cont()
+        b.jnz_nonnull(res, ok, mir.oom())
+        b.block(ok)
+        return b.sr_steal(res)
+
+    def load_member(self, op: LoadMember) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        addr = b.add(mir.obj(op.args[0]), op.offset)
+        kind = op.kind
+        if kind == 'f32':
+            return b.exts(b.load(addr, ty=Ty.S))
+        if kind == 'bool':
+            raw_b = b.load(addr, ty=Ty.W, op='loadub')
+            return b.cmp('cnew', raw_b, 0, ty=Ty.W)
+
+        ty, lop = _LOAD_MEMBER_SPEC[kind]
+        val = b.load(addr, ty=ty, op=lop)
+        if kind == 'i64':
+            # Rep.INT invariant is signed 59-bit (`[-2**59, 2**59 - 1]`, matching `_check_s59` / 2-digit `_unbox_int`).
+            self._guards.must(
+                b.cmp('ceql', b.sar(b.shl(val, 4, ty=Ty.L), 4, ty=Ty.L), val, ty=Ty.W),
+                check.not_none(op.state),
+            )
+        elif kind == 'u64':
+            self._guards.must(b.cmp('cultl', val, _S59_LIMIT, ty=Ty.W), check.not_none(op.state))
+        return val
+
+    def store_member(self, op: StoreMember) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        addr = b.add(mir.obj(op.args[0]), op.offset)
+        val = mir.val(op.args[1])
+        kind = op.kind
+        if kind == 'bool':
+            b.store(val, addr, ty=Ty.W, op='storeb')
+            return None
+        if kind == 'f64':
+            b.store(val, addr, ty=Ty.D)
+            return None
+        if kind == 'f32':
+            b.store(b.truncd(val), addr, ty=Ty.S)
+            return None
+        if kind == 'i64':
+            b.store(val, addr, ty=Ty.L)
+            return None
+        if kind == 'u64':
+            if op.checked:
+                self._guards.must(b.cmp('csgel', val, 0, ty=Ty.W), check.not_none(op.state))
+            b.store(val, addr, ty=Ty.L)
+            return None
+
+        bias, limit, sty, sop = _STORE_INT_RANGE[kind]
+        if op.checked:
+            shifted = b.add(val, bias) if bias else val
+            self._guards.must(b.cmp('cultl', shifted, limit, ty=Ty.W), check.not_none(op.state))
+        b.store(val, addr, ty=sty, op=sop)
+        return None
+
+    def load_class(self, op: LoadClass) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        cls = check.not_none(b.call(self._assets.helper('ll_load_class'), [(Ty.L, mir.obj(op.args[0]))], ty=Ty.L))
+        self._guards.must(b.cmp('cnel', cls, 0, ty=Ty.W), check.not_none(op.state))
+        return b.sr_steal(cls)
+
+    def load_type_name(self, op: LoadTypeName) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        res = check.not_none(b.call(
+            self._assets.helper('ll_type_name'),
+            [(Ty.L, mir.obj(op.args[0])), (Ty.W, MirConst(1 if op.qualname else 0))],
+            ty=Ty.L,
+        ))
+        ok = mir.cont()
+        b.jnz_nonnull(res, ok, mir.oom())
+        b.block(ok)
+        return b.sr_steal(res)
+
+    def make_bound_method(self, op: MakeBoundMethod) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        made = check.not_none(b.call(
+            self._assets.helper('PyMethod_New'),
+            [(Ty.L, b.copy(id(op.func))), (Ty.L, mir.obj(op.args[0]))],
+            ty=Ty.L,
+        ))
+        ok = mir.cont()
+        b.jnz_nonnull(made, ok, mir.oom())
+        b.block(ok)
+        return b.sr_steal(made)
+
+    def _store_field_keep(
+            self,
+            op: StoreField,
+            owner_o: MirValue,
+            val_sr: MirValue,
+            state: FrameState,
+    ) -> MirValue:
+        mir = self._mir
+        assets = self._assets
+        guards = self._guards
+        b = mir.b
+        inline_fn = _ll_store_attr_slot_keep_fast_inline if op.slot else _ll_store_attr_values_keep_fast_inline
+        helper_name = 'll_store_attr_slot_keep' if op.slot else 'll_store_attr_values_keep_named'
+        slow_args: list[tuple[Ty, MirValue]] = [
+            (Ty.L, owner_o),
+            (Ty.L, val_sr),
+            (Ty.W, MirConst(op.version)),
+            (Ty.L, MirConst(op.offset)),
+        ]
+        if not op.slot:
+            slow_args.append((Ty.L, MirConst(id(op.attr) if op.attr else 0)))
+        slow_args.extend([(Ty.L, mir.scratch), (Ty.L, mir.tid)])
+
+        # Keep heavy inline fast-path store expansion to hot loops and compact non-`__init__` methods; large functions
+        # and straight-line `__init__` stores use the shared L1I-hot helper (`ll_store_attr_*_keep*`), avoiding ~1 KB
+        # per site of code-size bloat and wasted mutex lock/unlock on fresh `__init__` attributes (slot starts NULL).
+        is_init = (
+            mir.code.co_name == '__init__' or
+            (state.callee is not None and state.callee.func.__code__.co_name == '__init__')
+        )
+        if mir.inline_fast and (b.in_loop or not is_init):
+            fast_old = check.not_none(emit_inline(
+                inline_fn,
+                b,
+                {'PyMutex_Unlock': assets.address('PyMutex_Unlock')},
+                [
+                    (owner_o, _LL_MTYPES['ptr']),
+                    (val_sr, _LL_MTYPES['sr']),
+                    (MirConst(op.version), _LL_MTYPES['u32']),
+                    (MirConst(op.offset), _LL_MTYPES['i64']),
+                    (mir.tid, _LL_MTYPES['u64']),
+                ],
+                arch=mir.arch,
+                label_prefix=mir.cont(),
+            ))
+            fast_blk = check.not_none(b.cur_block).label
+            done, slow = mir.cont(), mir.cont(cold=True)
+            b.jnz_nonnull(fast_old, done, slow)
+            b.block(slow, cold=True)
+            kept = check.not_none(b.call(assets.helper(helper_name), slow_args, ty=Ty.W))
+            guards.must(kept, state)
+            slow_old = b.load(mir.scratch, ty=Ty.L)
+            slow_blk = check.not_none(b.cur_block).label
+            b.jmp(done)
+            b.block(done)
+            out = b.tmp()
+            b.emit(MirPhi(out, Ty.L, ((fast_blk, fast_old), (slow_blk, slow_old))))
+            return out
+
+        kept = check.not_none(b.call(assets.helper(helper_name), slow_args, ty=Ty.W))
+        guards.must(kept, state)
+        return b.load(mir.scratch, ty=Ty.L)
+
+    def store_field(self, op: StoreField) -> MirValue | None:
+        # CPython's STORE_ATTR_INSTANCE_VALUE / STORE_ATTR_SLOT, in a helper: they lock the object and publish with a
+        # release store. It takes a reference of its own for the object (the value is lent to it), gives up what was
+        # there after unlocking - a finalizer may run - and says whether it stored: a guard missed, nothing was touched.
+        mir = self._mir
+        assets = self._assets
+        b = mir.b
+        state = check.not_none(op.state)
+        owner, value = op.args
+        if op.fresh:
+            if op.owned or isinstance(value, (Const, Null, BoxBool)):
+                stolen: MirValue = b.sr_as_obj_steal(mir.val(value))
+            else:
+                stolen = mir.obj(value)
+                b.incref(stolen)
+
+            if op.slot:
+                b.store(stolen, b.add(mir.obj(owner), op.offset), ty=Ty.L)
+            else:
+                emit_inline(
+                    _ll_store_attr_values_fresh_inline,
+                    b,
+                    {},
+                    [
+                        (mir.obj(owner), _LL_MTYPES['ptr']),
+                        (stolen, _LL_MTYPES['ptr']),
+                        (MirConst(op.offset), _LL_MTYPES['i64']),
+                    ],
+                    arch=mir.arch,
+                    label_prefix=mir.cont(),
+                )
+
+            return None
+
+        if op.keeps:
+            # (in a spliced body or top-level non-observed: nothing runs - what was there comes back to give up after)
+            owner_o = mir.obj(owner)
+            val_sr = (
+                mir.val(value)
+                if (op.owned or isinstance(value, (Const, Null, BoxBool)))
+                else b.sr_borrow(mir.val(value))
+            )
+            return self._store_field_keep(op, owner_o, val_sr, state)
+
+        self._callouts.call_out(op.instr, state)
+        if op.slot:
+            stored = check.not_none(b.call(
+                assets.helper('ll_store_attr_slot'),
+                [
+                    (Ty.L, mir.obj(owner)),
+                    (Ty.L, b.sr_borrow(mir.val(value))),
+                    (Ty.W, MirConst(op.version)),
+                    (Ty.L, MirConst(op.offset)),
+                    (Ty.L, mir.tid),
+                ],
+                ty=Ty.W,
+            ))
+        else:
+            stored = check.not_none(b.call(
+                assets.helper('ll_store_attr_values_named'),
+                [
+                    (Ty.L, mir.obj(owner)),
+                    (Ty.L, b.sr_borrow(mir.val(value))),
+                    (Ty.W, MirConst(op.version)),
+                    (Ty.L, MirConst(op.offset)),
+                    (Ty.L, MirConst(id(op.attr) if op.attr else 0)),
+                    (Ty.L, mir.tid),
+                ],
+                ty=Ty.W,
+            ))
+
+        self._guards.must(stored, state)
+        self._frames.consumed(state, op.consumed)
+        return None
+
+    def delete_field(self, op: DeleteField) -> MirValue | None:
+        mir = self._mir
+        assets = self._assets
+        callouts = self._callouts
+        b = mir.b
+        state = check.not_none(op.state)
+        obj = mir.obj(op.args[0])
+        self._guards.must(b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub', atomic='relaxed'), state)
+        if op.landing is not None:
+            there, absent = mir.cont(), mir.cont(cold=True)
+            b.jnz(b.cmp('cnel', b.load(b.add(obj, op.offset), ty=Ty.L), 0, ty=Ty.W), there, absent)
+            b.block(absent, cold=True)
+            callouts.land(op.landing, state)
+            b.block(there)
+
+        # the interpreter's own delete (the type has the generic one, and nothing of the name: the plan's terms): it
+        # gives the value up - a finalizer may run - or raises, where another thread took the value first
+        callouts.call_out(op.instr, state)
+        if op.via_object_delattr:
+            failed = check.not_none(b.call(
+                assets.helper('PyObject_GenericSetAttr'),
+                [(Ty.L, obj), (Ty.L, MirConst(id(op.attr))), (Ty.L, MirConst(0))],
+                ty=Ty.W,
+            ))
+        else:
+            failed = check.not_none(b.call(
+                assets.helper('PyObject_DelAttr'), [(Ty.L, obj), (Ty.L, MirConst(id(op.attr)))], ty=Ty.W))
+
+        done = mir.cont()
+        b.jnz(failed, self._exc.raised(op.instr, state), done)
+        b.block(done)
+        self._frames.consumed(state, op.consumed, popped=state.callee is not None)
+        return b.sr_pinned(id(None), immortal=True) if op.rep is Rep.REF else None
+
+
+##
+# Rule registrations
+
+
 @lowers(IsTypeVersion)
-def _is_type_version(e: Emitter, op: IsTypeVersion) -> MirValue | None:
-    b = e.b
-    tp = b.load(b.add(e.obj(op.args[0]), _TYPE['ob_type_offset']), ty=Ty.L)
-    if op.cls in IMMUTABLE_TYPES or e.is_watched(op):
-        return b.cmp('ceql', tp, id(op.cls), ty=Ty.W)
-    version = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
-    return b.cmp('ceqw', version, op.version, ty=Ty.W)
+def _is_type_version(lo: Lowerer, op: IsTypeVersion) -> MirValue | None:
+    return lo.attributes.is_type_version(op)
 
 
 @lowers(GuardClassVersion)
-def _guard_class_version(e: Emitter, op: GuardClassVersion) -> MirValue | None:
-    if e.is_watched(op):
-        return None
-    version = e.b.load_u32(e.b.add(e.obj(op.args[0]), _TYPE['version_offset']), atomic='relaxed')
-    e.must(e.b.cmp('ceqw', version, op.version, ty=Ty.W), check.not_none(op.state))
-    return None
+def _guard_class_version(lo: Lowerer, op: GuardClassVersion) -> MirValue | None:
+    return lo.attributes.guard_class_version(op)
 
 
 @lowers(GuardVersionSet)
-def _guard_version_set(e: Emitter, op: GuardVersionSet) -> MirValue | None:
-    b = e.b
-    tp = b.load(b.add(e.obj(op.args[0]), _TYPE['ob_type_offset']), ty=Ty.L)
-    ver = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
-    idx = b.extuw(b.and_(ver, op.mask, ty=Ty.W))
-    table = e.subtype_table(op)
-    slot = b.add(b.copy(table), b.shl(idx, 2, ty=Ty.L))
-    got = b.load_u32(slot)
-    e.must(b.cmp('ceqw', got, ver, ty=Ty.W), check.not_none(op.state))
-    return None
+def _guard_version_set(lo: Lowerer, op: GuardVersionSet) -> MirValue | None:
+    return lo.attributes.guard_version_set(op)
 
 
 @lowers(GuardNoDict)
-def _guard_no_dict(e: Emitter, op: GuardNoDict) -> MirValue | None:
-    b = e.b
-    obj = e.obj(op.args[0])
-    addr = b.sub(obj, -op.offset) if op.offset < 0 else b.add(obj, op.offset)
-    held = b.load(addr, ty=Ty.L, op='ldarl')
-    e.must(b.cmp('ceql', held, 0, ty=Ty.W), check.not_none(op.state))
-    return None
+def _guard_no_dict(lo: Lowerer, op: GuardNoDict) -> MirValue | None:
+    return lo.attributes.guard_no_dict(op)
 
 
 @lowers(LoadTupleItem)
-def _load_tuple_item(e: Emitter, op: LoadTupleItem) -> MirValue | None:
-    # (a tuple subclass's instance can be made shorter than its fields: `_tuplegetter` answers that with IndexError,
-    # which is the interpreter's to raise)
-    b = e.b
-    state = check.not_none(op.state)
-    obj = e.obj(op.args[0])
-    size = b.load(b.add(obj, _OBJ.var_size_offset), ty=Ty.L)
-    e.must(b.cmp('csgtl', size, op.index, ty=Ty.W), state)
-    slot = b.add(obj, _OBJ.tuple_items_offset + 8 * op.index)
-    if op.borrowed:
-        return b.sr_steal(b.load(slot, ty=Ty.L))
-    # (a counted reference: the item is held where no collector looks, and outlives the tuple's own)
-    out = b.sr_try_new_compare(slot, b.load(slot, ty=Ty.L), strong=True, owner=obj)
-    e.must(b.cmp('cnel', out, 0, ty=Ty.W), state)
-    return out
+def _load_tuple_item(lo: Lowerer, op: LoadTupleItem) -> MirValue | None:
+    return lo.attributes.load_tuple_item(op)
 
 
 @lowers(LoadGetSet)
-def _load_getset(e: Emitter, op: LoadGetSet) -> MirValue | None:
-    b = e.b
-    res = check.not_none(b.call(
-        b.copy(op.getter_addr), [(Ty.L, e.obj(op.args[0])), (Ty.L, b.copy(op.closure_addr))], ty=Ty.L))
-    ok = e.cont()
-    b.jnz_nonnull(res, ok, e.oom())
-    b.block(ok)
-    return b.sr_steal(res)
+def _load_getset(lo: Lowerer, op: LoadGetSet) -> MirValue | None:
+    return lo.attributes.load_getset(op)
 
 
 @lowers(LoadMember)
-def _load_member(e: Emitter, op: LoadMember) -> MirValue | None:
-    b = e.b
-    addr = b.add(e.obj(op.args[0]), op.offset)
-    kind = op.kind
-    if kind == 'f32':
-        return b.exts(b.load(addr, ty=Ty.S))
-    if kind == 'bool':
-        raw_b = b.load(addr, ty=Ty.W, op='loadub')
-        return b.cmp('cnew', raw_b, 0, ty=Ty.W)
-
-    ty, lop = _LOAD_MEMBER_SPEC[kind]
-    val = b.load(addr, ty=ty, op=lop)
-    if kind == 'i64':
-        # Rep.INT invariant is signed 59-bit (`[-2**59, 2**59 - 1]`, matching `_check_s59` and 2-digit `_unbox_int`).
-        e.must(b.cmp('ceql', b.sar(b.shl(val, 4, ty=Ty.L), 4, ty=Ty.L), val, ty=Ty.W), check.not_none(op.state))
-    elif kind == 'u64':
-        e.must(b.cmp('cultl', val, _S59_LIMIT, ty=Ty.W), check.not_none(op.state))
-    return val
+def _load_member(lo: Lowerer, op: LoadMember) -> MirValue | None:
+    return lo.attributes.load_member(op)
 
 
 @lowers(StoreMember)
-def _store_member(e: Emitter, op: StoreMember) -> MirValue | None:
-    b = e.b
-    addr = b.add(e.obj(op.args[0]), op.offset)
-    val = e.val(op.args[1])
-    kind = op.kind
-    if kind == 'bool':
-        b.store(val, addr, ty=Ty.W, op='storeb')
-        return None
-    if kind == 'f64':
-        b.store(val, addr, ty=Ty.D)
-        return None
-    if kind == 'f32':
-        b.store(b.truncd(val), addr, ty=Ty.S)
-        return None
-    if kind == 'i64':
-        b.store(val, addr, ty=Ty.L)
-        return None
-    if kind == 'u64':
-        if op.checked:
-            e.must(b.cmp('csgel', val, 0, ty=Ty.W), check.not_none(op.state))
-        b.store(val, addr, ty=Ty.L)
-        return None
-
-    bias, limit, sty, sop = _STORE_INT_RANGE[kind]
-    if op.checked:
-        shifted = b.add(val, bias) if bias else val
-        e.must(b.cmp('cultl', shifted, limit, ty=Ty.W), check.not_none(op.state))
-    b.store(val, addr, ty=sty, op=sop)
-    return None
+def _store_member(lo: Lowerer, op: StoreMember) -> MirValue | None:
+    return lo.attributes.store_member(op)
 
 
 @lowers(LoadClass)
-def _load_class(e: Emitter, op: LoadClass) -> MirValue | None:
-    b = e.b
-    cls = check.not_none(b.call(e.helper('ll_load_class'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L))
-    e.must(b.cmp('cnel', cls, 0, ty=Ty.W), check.not_none(op.state))
-    return b.sr_steal(cls)
+def _load_class(lo: Lowerer, op: LoadClass) -> MirValue | None:
+    return lo.attributes.load_class(op)
 
 
 @lowers(LoadTypeName)
-def _load_type_name(e: Emitter, op: LoadTypeName) -> MirValue | None:
-    b = e.b
-    res = check.not_none(b.call(
-        e.helper('ll_type_name'),
-        [(Ty.L, e.obj(op.args[0])), (Ty.W, MirConst(1 if op.qualname else 0))],
-        ty=Ty.L,
-    ))
-    ok = e.cont()
-    b.jnz_nonnull(res, ok, e.oom())
-    b.block(ok)
-    return b.sr_steal(res)
+def _load_type_name(lo: Lowerer, op: LoadTypeName) -> MirValue | None:
+    return lo.attributes.load_type_name(op)
 
 
 @lowers(MakeBoundMethod)
-def _make_bound_method(e: Emitter, op: MakeBoundMethod) -> MirValue | None:
-    b = e.b
-    made = check.not_none(b.call(
-        e.helper('PyMethod_New'),
-        [(Ty.L, b.copy(id(op.func))), (Ty.L, e.obj(op.args[0]))],
-        ty=Ty.L,
-    ))
-    ok = e.cont()
-    b.jnz_nonnull(made, ok, e.oom())
-    b.block(ok)
-    return b.sr_steal(made)
-
-
-def _store_field_keep(
-        e: Emitter,
-        op: StoreField,
-        owner_o: MirValue,
-        val_sr: MirValue,
-        state: FrameState,
-) -> MirValue:
-    b = e.b
-    inline_fn = _ll_store_attr_slot_keep_fast_inline if op.slot else _ll_store_attr_values_keep_fast_inline
-    helper_name = 'll_store_attr_slot_keep' if op.slot else 'll_store_attr_values_keep_named'
-    slow_args: list[tuple[Ty, MirValue]] = [
-        (Ty.L, owner_o),
-        (Ty.L, val_sr),
-        (Ty.W, MirConst(op.version)),
-        (Ty.L, MirConst(op.offset)),
-    ]
-    if not op.slot:
-        slow_args.append((Ty.L, MirConst(id(op.attr) if op.attr else 0)))
-    slow_args.extend([(Ty.L, e.scratch), (Ty.L, e.tid)])
-
-    # Keep heavy inline fast-path store expansion to hot loops and compact non-`__init__` methods; large functions
-    # and straight-line `__init__` stores use the shared L1I-hot helper (`ll_store_attr_*_keep*`), avoiding ~1 KB/site
-    # code-size bloat and wasted mutex lock/unlock on fresh `__init__` attributes (where the slot starts NULL).
-    is_init = (
-        e.code.co_name == '__init__' or
-        (state.callee is not None and state.callee.func.__code__.co_name == '__init__')
-    )
-    if e.inline_fast and (e.b.in_loop or not is_init):
-        fast_old = check.not_none(emit_inline(
-            inline_fn,
-            b,
-            {'PyMutex_Unlock': e.address('PyMutex_Unlock')},
-            [
-                (owner_o, _LL_MTYPES['ptr']),
-                (val_sr, _LL_MTYPES['sr']),
-                (MirConst(op.version), _LL_MTYPES['u32']),
-                (MirConst(op.offset), _LL_MTYPES['i64']),
-                (e.tid, _LL_MTYPES['u64']),
-            ],
-            arch=e.arch,
-            label_prefix=e.cont(),
-        ))
-        fast_blk = check.not_none(b.cur_block).label
-        done, slow = e.cont(), e.cont(cold=True)
-        b.jnz_nonnull(fast_old, done, slow)
-        b.block(slow, cold=True)
-        kept = check.not_none(b.call(e.helper(helper_name), slow_args, ty=Ty.W))
-        e.must(kept, state)
-        slow_old = b.load(e.scratch, ty=Ty.L)
-        slow_blk = check.not_none(b.cur_block).label
-        b.jmp(done)
-        b.block(done)
-        out = b.tmp()
-        b.emit(MirPhi(out, Ty.L, ((fast_blk, fast_old), (slow_blk, slow_old))))
-        return out
-
-    kept = check.not_none(b.call(e.helper(helper_name), slow_args, ty=Ty.W))
-    e.must(kept, state)
-    return b.load(e.scratch, ty=Ty.L)
+def _make_bound_method(lo: Lowerer, op: MakeBoundMethod) -> MirValue | None:
+    return lo.attributes.make_bound_method(op)
 
 
 @lowers(StoreField)
-def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
-    # CPython's STORE_ATTR_INSTANCE_VALUE / STORE_ATTR_SLOT, in a helper: they lock the object and publish with a
-    # release store. It takes a reference of its own for the object (the value is lent to it), gives up what was
-    # there after unlocking - a finalizer may run - and says whether it stored: a guard missed, nothing was touched.
-    b = e.b
-    state = check.not_none(op.state)
-    owner, value = op.args
-    if op.fresh:
-        if op.owned or isinstance(value, (Const, Null, BoxBool)):
-            stolen: MirValue = b.sr_as_obj_steal(e.val(value))
-        else:
-            stolen = e.obj(value)
-            b.incref(stolen)
-
-        if op.slot:
-            b.store(stolen, b.add(e.obj(owner), op.offset), ty=Ty.L)
-        else:
-            emit_inline(
-                _ll_store_attr_values_fresh_inline,
-                b,
-                {},
-                [
-                    (e.obj(owner), _LL_MTYPES['ptr']),
-                    (stolen, _LL_MTYPES['ptr']),
-                    (MirConst(op.offset), _LL_MTYPES['i64']),
-                ],
-                arch=e.arch,
-                label_prefix=e.cont(),
-            )
-
-        return None
-
-    if op.keeps:
-        # (in a spliced body or top-level non-observed: nothing runs - what was there comes back to give up after)
-        owner_o = e.obj(owner)
-        val_sr = e.val(value) if (op.owned or isinstance(value, (Const, Null, BoxBool))) else b.sr_borrow(e.val(value))
-        return _store_field_keep(e, op, owner_o, val_sr, state)
-
-    e.call_out(op.instr, state)
-    if op.slot:
-        stored = check.not_none(b.call(
-            e.helper('ll_store_attr_slot'),
-            [
-                (Ty.L, e.obj(owner)),
-                (Ty.L, b.sr_borrow(e.val(value))),
-                (Ty.W, MirConst(op.version)),
-                (Ty.L, MirConst(op.offset)),
-                (Ty.L, e.tid),
-            ],
-            ty=Ty.W,
-        ))
-    else:
-        stored = check.not_none(b.call(
-            e.helper('ll_store_attr_values_named'),
-            [
-                (Ty.L, e.obj(owner)),
-                (Ty.L, b.sr_borrow(e.val(value))),
-                (Ty.W, MirConst(op.version)),
-                (Ty.L, MirConst(op.offset)),
-                (Ty.L, MirConst(id(op.attr) if op.attr else 0)),
-                (Ty.L, e.tid),
-            ],
-            ty=Ty.W,
-        ))
-
-    e.must(stored, state)
-    e.consumed(state, op.consumed)
-    return None
+def _store_field(lo: Lowerer, op: StoreField) -> MirValue | None:
+    return lo.attributes.store_field(op)
 
 
 @lowers(DeleteField)
-def _delete_field(e: Emitter, op: DeleteField) -> MirValue | None:
-    b = e.b
-    state = check.not_none(op.state)
-    obj = e.obj(op.args[0])
-    e.must(b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub', atomic='relaxed'), state)
-    if op.landing is not None:
-        there, absent = e.cont(), e.cont(cold=True)
-        b.jnz(b.cmp('cnel', b.load(b.add(obj, op.offset), ty=Ty.L), 0, ty=Ty.W), there, absent)
-        b.block(absent, cold=True)
-        e.land(op.landing, state)
-        b.block(there)
-
-    # the interpreter's own delete (the type has the generic one, and nothing of the name: the plan's terms): it
-    # gives the value up - a finalizer may run - or raises, where another thread took the value first
-    e.call_out(op.instr, state)
-    if op.via_object_delattr:
-        failed = check.not_none(b.call(
-            e.helper('PyObject_GenericSetAttr'),
-            [(Ty.L, obj), (Ty.L, MirConst(id(op.attr))), (Ty.L, MirConst(0))],
-            ty=Ty.W,
-        ))
-    else:
-        failed = check.not_none(b.call(
-            e.helper('PyObject_DelAttr'), [(Ty.L, obj), (Ty.L, MirConst(id(op.attr)))], ty=Ty.W))
-
-    done = e.cont()
-    b.jnz(failed, e.raised(op.instr, state), done)
-    b.block(done)
-    e.consumed(state, op.consumed, popped=state.callee is not None)
-    return b.sr_pinned(id(None), immortal=True) if op.rep is Rep.REF else None
+def _delete_field(lo: Lowerer, op: DeleteField) -> MirValue | None:
+    return lo.attributes.delete_field(op)

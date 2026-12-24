@@ -49,11 +49,16 @@ from ..attrstore import can_unbox_for_member
 from ..attrstore import unbox_for_member
 from ..builtins import is_pure_key_cls
 from ..builtins import is_pure_or_tuple_key_cls
+from ..capabilities.coercer import ValueCoercer
+from ..capabilities.effects import FrameEffects
+from ..capabilities.framemodel import FrameStateModel
+from ..capabilities.graphemit import GraphEmitter
+from ..capabilities.policy import CompilePolicy
+from ..capabilities.scopes import LiftScopeStack
 from ..inlining.common import LiftInstrFn
 from ..plans import plan_delete_via_object
 from ..plans import plan_dunder_method
 from ..plans import plan_member_store
-from ..rules import Lifting
 from ..tracking import NUMBERS
 from ..tracking import SAFE
 from ..tracking import Entry
@@ -95,13 +100,13 @@ def _len_kind(c: type | None) -> type | None:
     return None
 
 
-def all_ref_args(lf: Lifting, nargs: int) -> bool:
-    st = lf.state
+def all_ref_args(frames: FrameStateModel, nargs: int) -> bool:
+    st = frames.state
     return not any(e.value.rep is not Rep.REF or e.local is not None for e in st.stack[len(st.stack) - nargs:])
 
 
 def observed_call_args(
-        lf: Lifting,
+        scopes: LiftScopeStack,
         offset: int,
         nargs: int,
         *,
@@ -110,13 +115,13 @@ def observed_call_args(
     """Recorded argument types for a CALL site from OperandTypes (1..2 args) / Callees.arg0_cls (1..3 args)."""
 
     if nargs in (1, 2):
-        seen_ops = lf.profile.read(OperandTypes, offset)
+        seen_ops = scopes.profile.read(OperandTypes, offset)
         if seen_ops is not None:
             return seen_ops
 
     if nargs in (1, 2, 3):
         if cal is None:
-            cal = lf.profile.read(Callees, offset)
+            cal = scopes.profile.read(Callees, offset)
         if cal is not None and cal.arg0_cls is not None:
             return (Seen(1, cal.arg0_cls),)
 
@@ -129,43 +134,57 @@ def observed_call_args(
 class BuiltinContainerEmitters:
     """Focused inline emitters for container methods, `len()`, `getattr()`, and `object.*` descriptors."""
 
-    def __init__(self, lifting: Lifting, splicer: Splicer) -> None:
+    def __init__(
+            self,
+            graph: GraphEmitter,
+            scopes: LiftScopeStack,
+            policy: CompilePolicy,
+            frames: FrameStateModel,
+            coercer: ValueCoercer,
+            effects: FrameEffects,
+            splicer: Splicer,
+    ) -> None:
         super().__init__()
 
-        self._l = lifting
+        self._graph = graph
+        self._scopes = scopes
+        self._policy = policy
+        self._frames = frames
+        self._coercer = coercer
+        self._effects = effects
         self._splicer = splicer
 
     #
 
     def _call_arg0_impure_tuple(self, offset: int) -> bool:
-        lf = self._l
-        seen_raw = lf.profile.read(OperandTypes, offset)
+        prof = self._scopes.profile
+        seen_raw = prof.read(OperandTypes, offset)
         if seen_raw is not None and len(seen_raw) >= 1 and seen_raw[0].impure_tuple:
             return True
-        cal = lf.profile.read(Callees, offset)
+        cal = prof.read(Callees, offset)
         return cal is not None and cal.arg0_impure_tuple
 
     def _allow_pure_call_key(self, instr: DecodedInstr, key_e: Entry) -> bool:
-        lf = self._l
+        scopes = self._scopes
         if self._call_arg0_impure_tuple(instr.offset):
             return False
 
-        key_cls = lf.known_type(key_e.value)
+        key_cls = self._frames.known_type(key_e.value)
         if key_cls is not None:
             return is_pure_or_tuple_key_cls(key_cls)
 
-        seen_ops = lf.profile.operand_types(instr.offset)
+        seen_ops = scopes.profile.operand_types(instr.offset)
         obs_cls = seen_ops[0] if seen_ops else None
-        cal = lf.profile.read(Callees, instr.offset)
+        cal = scopes.profile.read(Callees, instr.offset)
         if obs_cls is None and cal is not None:
             obs_cls = cal.arg0_cls
         if obs_cls is not None:
             return is_pure_or_tuple_key_cls(obs_cls)
 
-        seen_raw = lf.profile.read(OperandTypes, instr.offset)
+        seen_raw = scopes.profile.read(OperandTypes, instr.offset)
         if (
-            not lf.speculates or
-            (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
+            not self._policy.speculates or
+            (scopes.inline is not None and isinstance(scopes.profile, EmptyProfile)) or
             (cal is not None and cal.kind == 'never') or
             (seen_raw is not None and len(seen_raw) >= 1 and seen_raw[0].types == 0)
         ):
@@ -176,50 +195,50 @@ class BuiltinContainerEmitters:
     # sequences and arrays
 
     def list_append(self, instr: DecodedInstr) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        st = frames.state
         if (
-            lf.observed or
+            self._policy.observed or
             st.stack[-2].value.rep is not Rep.REF or
             st.stack[-2].local is not None or
-            (recv_cls := lf.known_type(st.stack[-2].value)) is None or
+            (recv_cls := frames.known_type(st.stack[-2].value)) is None or
             not issubclass(recv_cls, list)
         ):
             return False
 
         recv = st.stack[-2]
-        arg_entry = lf.as_object(st.stack[-1])
-        lf.emit(ListAppend(args=[recv.value, arg_entry.value], owned=arg_entry.owned))
+        arg_entry = frames.as_object(st.stack[-1])
+        self._graph.emit(ListAppend(args=[recv.value, arg_entry.value], owned=arg_entry.owned))
         del st.stack[-3:]
-        st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
-        if lf.inline is not None:
-            lf.inline.done = True
+        st.stack.append(Entry(self._graph.emit(Const(obj=None, type=_NONE_TYPE))))
+        if self._scopes.inline is not None:
+            self._scopes.inline.done = True
         if recv.owned:
-            lf.release(instr, [recv.value])
+            self._effects.release(instr, [recv.value])
         return True
 
     def array_append(self, instr: DecodedInstr) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        st = frames.state
         if (
-            lf.observed or
+            self._policy.observed or
             st.stack[-2].value.rep is not Rep.REF or
             st.stack[-2].local is not None or
-            lf.known_type(st.stack[-2].value) is not array.array
+            frames.known_type(st.stack[-2].value) is not array.array
         ):
             return False
 
         recv = st.stack[-2]
         arg_e = st.stack[-1]
         ival: Value | None = None
-        state = lf.frame_state(instr)
+        state = frames.frame_state(instr)
 
         if arg_e.value.rep is Rep.INT:
             ival = arg_e.value
 
         elif arg_e.value.rep is Rep.REF and arg_e.local is None:
-            arg_cls = lf.known_type(arg_e.value)
-            obs = observed_call_args(lf, instr.offset, 1) if arg_cls is None else ()
+            arg_cls = frames.known_type(arg_e.value)
+            obs = observed_call_args(self._scopes, instr.offset, 1) if arg_cls is None else ()
             if (
                 arg_cls is int or
                 (
@@ -229,175 +248,180 @@ class BuiltinContainerEmitters:
                     not obs[0].big_int
                 )
             ):
-                ival = lf.emit(UnboxInt(args=[arg_e.value], state=state))
+                ival = self._graph.emit(UnboxInt(args=[arg_e.value], state=state))
 
         if ival is None:
             return False
 
-        lf.emit(ArrayAppendInt(args=[recv.value, ival], state=state))
+        self._graph.emit(ArrayAppendInt(args=[recv.value, ival], state=state))
         del st.stack[-3:]
-        st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
-        if lf.inline is not None:
-            lf.inline.done = True
+        st.stack.append(Entry(self._graph.emit(Const(obj=None, type=_NONE_TYPE))))
+        if self._scopes.inline is not None:
+            self._scopes.inline.done = True
 
         rel = [e.value for e in (recv, arg_e) if e.owned and e.value.rep is Rep.REF]
         if rel:
-            lf.release(instr, rel)
+            self._effects.release(instr, rel)
         return True
 
     def array_pop(self, instr: DecodedInstr) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        st = frames.state
         if (
-            lf.observed or
+            self._policy.observed or
             st.stack[-1].value.rep is not Rep.REF or
             st.stack[-1].local is not None or
-            lf.known_type(st.stack[-1].value) is not array.array
+            frames.known_type(st.stack[-1].value) is not array.array
         ):
             return False
 
         recv = st.stack[-1]
-        pop_v = lf.emit(ArrayPopInt(args=[recv.value], state=lf.frame_state(instr)))
+        pop_v = self._graph.emit(ArrayPopInt(args=[recv.value], state=frames.frame_state(instr)))
         del st.stack[-2:]
         st.stack.append(Entry(pop_v))
-        if lf.inline is not None:
-            lf.inline.done = True
+        if self._scopes.inline is not None:
+            self._scopes.inline.done = True
         if recv.owned:
-            lf.release(instr, [recv.value])
+            self._effects.release(instr, [recv.value])
         return True
 
     def list_extend(self, instr: DecodedInstr) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        scopes = self._scopes
+        st = frames.state
         if (
-            lf.observed or
-            (lf.inline is not None and lf.inline.resumed is None) or
+            self._policy.observed or
+            (scopes.inline is not None and scopes.inline.resumed is None) or
             st.stack[-2].value.rep is not Rep.REF or
             st.stack[-2].local is not None or
             st.stack[-1].value.rep is not Rep.REF or
             st.stack[-1].local is not None or
-            (recv_cls := lf.known_type(st.stack[-2].value)) is None or
+            (recv_cls := frames.known_type(st.stack[-2].value)) is None or
             not issubclass(recv_cls, list) or
             not (
                 isinstance(st.stack[-1].value, VirtualTuple) or
-                lf.known_type(st.stack[-1].value) in (list, tuple)
+                frames.known_type(st.stack[-1].value) in (list, tuple)
             )
         ):
             return False
 
         recv, arg_entry = st.stack[-2], st.stack[-1]
-        state = lf.frame_state(instr)
+        state = frames.frame_state(instr)
         if isinstance(arg_entry.value, VirtualTuple):
             for elem in arg_entry.value.args:
-                obj = lf.as_object(Entry(elem, owned=False))
-                lf.emit(ListAppend(args=[recv.value, obj.value], owned=obj.owned))
+                obj = frames.as_object(Entry(elem, owned=False))
+                self._graph.emit(ListAppend(args=[recv.value, obj.value], owned=obj.owned))
 
         else:
-            lf.emit(ListExtend(args=[recv.value, arg_entry.value], state=state))
+            self._graph.emit(ListExtend(args=[recv.value, arg_entry.value], state=state))
 
         del st.stack[-3:]
-        st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
-        if lf.inline is not None:
-            lf.inline.done = True
-        lf.release(instr, [e.value for e in (recv, arg_entry) if e.owned and e.value.rep is Rep.REF])
+        st.stack.append(Entry(self._graph.emit(Const(obj=None, type=_NONE_TYPE))))
+        if scopes.inline is not None:
+            scopes.inline.done = True
+        self._effects.release(instr, [e.value for e in (recv, arg_entry) if e.owned and e.value.rep is Rep.REF])
         return True
 
     def empty_bytearray(self, instr: DecodedInstr) -> bool:
-        lf = self._l
-        if lf.observed:
+        if self._policy.observed:
             return False
-        st = lf.state
-        ba = lf.emit(ByteArrayNew(args=[lf.emit(ConstInt(value=0))], state=lf.frame_state(instr)))
+        st = self._frames.state
+        ba = self._graph.emit(ByteArrayNew(
+            args=[self._graph.emit(ConstInt(value=0))],
+            state=self._frames.frame_state(instr),
+        ))
         del st.stack[-2:]
         st.stack.append(Entry(ba, owned=True))
         return True
 
     def bytearray_extend(self, instr: DecodedInstr) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        st = frames.state
         if (
-            lf.observed or
+            self._policy.observed or
             st.stack[-2].value.rep is not Rep.REF or
             st.stack[-2].local is not None or
             st.stack[-1].value.rep is not Rep.REF or
             st.stack[-1].local is not None or
-            lf.known_type(st.stack[-2].value) is not bytearray or
-            lf.known_type(st.stack[-1].value) is not bytes
+            frames.known_type(st.stack[-2].value) is not bytearray or
+            frames.known_type(st.stack[-1].value) is not bytes
         ):
             return False
 
         recv, arg_entry = st.stack[-2], st.stack[-1]
-        lf.emit(ByteArrayExtend(args=[recv.value, arg_entry.value], state=lf.frame_state(instr)))
+        self._graph.emit(ByteArrayExtend(args=[recv.value, arg_entry.value], state=frames.frame_state(instr)))
         del st.stack[-3:]
-        st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
-        if lf.inline is not None:
-            lf.inline.done = True
+        st.stack.append(Entry(self._graph.emit(Const(obj=None, type=_NONE_TYPE))))
+        if self._scopes.inline is not None:
+            self._scopes.inline.done = True
         rels = [e.value for e in (recv, arg_entry) if e.owned and e.value.rep is Rep.REF]
         if rels:
-            lf.release(instr, rels)
+            self._effects.release(instr, rels)
         return True
 
     # sets and mappings
 
     def set_isdisjoint(self, instr: DecodedInstr) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        st = frames.state
         if (
-            lf.observed or
+            self._policy.observed or
             st.stack[-2].value.rep is not Rep.REF or
             st.stack[-2].local is not None or
-            lf.known_type(st.stack[-2].value) not in (set, frozenset) or
+            frames.known_type(st.stack[-2].value) not in (set, frozenset) or
             st.stack[-1].value.rep is not Rep.REF or
             st.stack[-1].local is not None or
             isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or
-            lf.known_type(st.stack[-1].value) not in (None, set, frozenset)
+            frames.known_type(st.stack[-1].value) not in (None, set, frozenset)
         ):
             return False
 
         recv, arg_e = st.stack[-2], st.stack[-1]
-        res_dj = lf.emit(SetIsDisjoint(
+        res_dj = self._graph.emit(SetIsDisjoint(
             args=[recv.value, arg_e.value],
-            state=lf.frame_state(instr),
+            state=frames.frame_state(instr),
         ))
         del st.stack[-3:]
         st.stack.append(Entry(res_dj))
-        lf.release(instr, [e.value for e in (recv, arg_e) if e.owned and e.value.rep is Rep.REF])
+        self._effects.release(instr, [e.value for e in (recv, arg_e) if e.owned and e.value.rep is Rep.REF])
         return True
 
     def set_mut(self, instr: DecodedInstr, *, is_add: bool) -> bool:
-        lf = self._l
-        st = lf.state
+        frames = self._frames
+        graph = self._graph
+        scopes = self._scopes
+        st = frames.state
         if (
-            lf.observed or
+            self._policy.observed or
             st.stack[-2].value.rep is not Rep.REF or
             st.stack[-2].local is not None or
-            lf.known_type(st.stack[-2].value) is not set
+            frames.known_type(st.stack[-2].value) is not set
         ):
             return False
 
         recv = st.stack[-2]
         key_e = st.stack[-1]
         if key_e.value.rep is Rep.INT:
-            state = lf.frame_state(instr)
+            state = frames.frame_state(instr)
             if is_add:
-                lf.emit(SetAdd(key_type=int, args=[recv.value, key_e.value], state=state))
+                graph.emit(SetAdd(key_type=int, args=[recv.value, key_e.value], state=state))
                 del st.stack[-3:]
-                st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
-                if lf.inline is not None:
-                    lf.inline.done = True
+                st.stack.append(Entry(graph.emit(Const(obj=None, type=_NONE_TYPE))))
+                if scopes.inline is not None:
+                    scopes.inline.done = True
                 if recv.owned:
-                    lf.release(instr, [recv.value])
+                    self._effects.release(instr, [recv.value])
                 return True
 
-            was = lf.emit(SetDiscard(key_type=int, args=[recv.value, key_e.value], state=state))
+            was = graph.emit(SetDiscard(key_type=int, args=[recv.value, key_e.value], state=state))
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
-            if lf.inline is not None:
-                lf.inline.done = True
+            st.stack.append(Entry(graph.emit(Const(obj=None, type=_NONE_TYPE))))
+            if scopes.inline is not None:
+                scopes.inline.done = True
             rel_list: list[Value | None] = [was]
             if recv.owned:
                 rel_list.append(recv.value)
-            lf.release(instr, rel_list)
+            self._effects.release(instr, rel_list)
             return True
 
         if not self._allow_pure_call_key(instr, key_e):
@@ -408,40 +432,41 @@ class BuiltinContainerEmitters:
             key_e.local is not None or
             isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
         ):
-            key_e = st.stack[-1] = lf.as_object(key_e)
+            key_e = st.stack[-1] = frames.as_object(key_e)
 
-        state = lf.frame_state(instr)
+        state = frames.frame_state(instr)
         if is_add:
-            lf.emit(SetAdd(args=[recv.value, key_e.value], state=state))
+            graph.emit(SetAdd(args=[recv.value, key_e.value], state=state))
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
-            if lf.inline is not None:
-                lf.inline.done = True
-            lf.release(instr, [e.value for e in (recv, key_e) if e.owned and e.value.rep is Rep.REF])
+            st.stack.append(Entry(graph.emit(Const(obj=None, type=_NONE_TYPE))))
+            if scopes.inline is not None:
+                scopes.inline.done = True
+            self._effects.release(instr, [e.value for e in (recv, key_e) if e.owned and e.value.rep is Rep.REF])
             return True
 
-        was = lf.emit(SetDiscard(args=[recv.value, key_e.value], state=state))
+        was = graph.emit(SetDiscard(args=[recv.value, key_e.value], state=state))
         del st.stack[-3:]
-        st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
-        if lf.inline is not None:
-            lf.inline.done = True
+        st.stack.append(Entry(graph.emit(Const(obj=None, type=_NONE_TYPE))))
+        if scopes.inline is not None:
+            scopes.inline.done = True
         rel_list = [was]
         rel_list.extend(e.value for e in (recv, key_e) if e.owned and e.value.rep is Rep.REF)
-        lf.release(instr, rel_list)
+        self._effects.release(instr, rel_list)
         return True
 
     def dict_get(self, instr: DecodedInstr, *, frozen: bool = False) -> bool:
-        lf = self._l
-        if lf.observed:
+        if self._policy.observed:
             return False
 
-        st = lf.state
+        frames = self._frames
+        graph = self._graph
+        st = frames.state
         nargs = instr.oparg
         n_in = nargs + 2
         recv = st.stack[-n_in + 1]
         key_e = st.stack[-n_in + 2]
         want_cls = frozendict if frozen else dict
-        if recv.value.rep is not Rep.REF or recv.local is not None or lf.known_type(recv.value) is not want_cls:
+        if recv.value.rep is not Rep.REF or recv.local is not None or frames.known_type(recv.value) is not want_cls:
             return False
 
         if (
@@ -450,8 +475,8 @@ class BuiltinContainerEmitters:
             len(key_e.value.args) == 2
         ):
             k0_v, k1_v = key_e.value.args
-            k0_cls = lf.known_type(k0_v)
-            k1_cls = lf.known_type(k1_v)
+            k0_cls = frames.known_type(k0_v)
+            k1_cls = frames.known_type(k1_v)
             if (
                 k0_v.rep is Rep.REF and
                 k1_v.rep is Rep.REF and
@@ -461,21 +486,21 @@ class BuiltinContainerEmitters:
                 (k1_cls is None or is_pure_key_cls(k1_cls))
             ):
                 if nargs == 1:
-                    def_e = Entry(lf.emit(Const(obj=None, type=_NONE_TYPE)))
+                    def_e = Entry(graph.emit(Const(obj=None, type=_NONE_TYPE)))
                 else:
-                    def_e = st.stack[-1] = lf.as_object(st.stack[-1])
+                    def_e = st.stack[-1] = frames.as_object(st.stack[-1])
 
-                val = lf.emit(DictLookupTuple2(
+                val = graph.emit(DictLookupTuple2(
                     mode='get',
                     frozen=frozen,
                     k0_cls=k0_cls,
                     k1_cls=k1_cls,
                     args=[recv.value, k0_v, k1_v, def_e.value],
-                    state=lf.frame_state(instr),
+                    state=frames.frame_state(instr),
                 ))
                 del st.stack[-n_in:]
                 st.stack.append(Entry(val, owned=True))
-                lf.release(instr, [e.value for e in (recv, def_e) if e.owned and e.value.rep is Rep.REF])
+                self._effects.release(instr, [e.value for e in (recv, def_e) if e.owned and e.value.rep is Rep.REF])
                 return True
 
         if isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
@@ -485,82 +510,82 @@ class BuiltinContainerEmitters:
         if not use_int_key and not self._allow_pure_call_key(instr, key_e):
             return False
         if not use_int_key and (key_e.value.rep is not Rep.REF or key_e.local is not None):
-            key_e = st.stack[-n_in + 2] = lf.as_object(key_e)
+            key_e = st.stack[-n_in + 2] = frames.as_object(key_e)
 
         if nargs == 1:
-            def_e = Entry(lf.emit(Const(obj=None, type=_NONE_TYPE)))
+            def_e = Entry(graph.emit(Const(obj=None, type=_NONE_TYPE)))
         else:
-            def_e = st.stack[-1] = lf.as_object(st.stack[-1])
+            def_e = st.stack[-1] = frames.as_object(st.stack[-1])
 
-        val = lf.emit(DictGet(
+        val = graph.emit(DictGet(
             args=[recv.value, key_e.value, def_e.value],
             frozen=frozen,
-            state=lf.frame_state(instr),
+            state=frames.frame_state(instr),
         ))
         del st.stack[-n_in:]
         st.stack.append(Entry(val, owned=True))
-        lf.release(instr, [e.value for e in (recv, key_e, def_e) if e.owned and e.value.rep is Rep.REF])
+        self._effects.release(instr, [e.value for e in (recv, key_e, def_e) if e.owned and e.value.rep is Rep.REF])
         return True
 
     def dict_pop(self, instr: DecodedInstr) -> bool:
-        lf = self._l
-        if lf.observed:
+        if self._policy.observed:
             return False
 
-        st = lf.state
+        frames = self._frames
+        st = frames.state
         nargs = instr.oparg
         n_in = nargs + 2
         recv = st.stack[-n_in + 1]
         key_e = st.stack[-n_in + 2]
-        if recv.value.rep is not Rep.REF or recv.local is not None or lf.known_type(recv.value) is not dict:
+        if recv.value.rep is not Rep.REF or recv.local is not None or frames.known_type(recv.value) is not dict:
             return False
         if isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return False
         if not self._allow_pure_call_key(instr, key_e):
             return False
         if key_e.value.rep is not Rep.REF or key_e.local is not None:
-            key_e = st.stack[-n_in + 2] = lf.as_object(key_e)
+            key_e = st.stack[-n_in + 2] = frames.as_object(key_e)
 
         if nargs == 1:
             args = [recv.value, key_e.value]
             rel_entries: tuple[Entry, ...] = (recv, key_e)
         else:
-            def_e = st.stack[-1] = lf.as_object(st.stack[-1])
+            def_e = st.stack[-1] = frames.as_object(st.stack[-1])
             args = [recv.value, key_e.value, def_e.value]
             rel_entries = (recv, key_e, def_e)
 
-        val = lf.emit(DictPop(
+        val = self._graph.emit(DictPop(
             args=args,
             has_default=nargs == 2,
-            state=lf.frame_state(instr),
+            state=frames.frame_state(instr),
         ))
         del st.stack[-n_in:]
         st.stack.append(Entry(val, owned=True))
-        if lf.inline is not None:
-            lf.inline.done = True
-        lf.release(instr, [e.value for e in rel_entries if e.owned and e.value.rep is Rep.REF])
+        if self._scopes.inline is not None:
+            self._scopes.inline.done = True
+        self._effects.release(instr, [e.value for e in rel_entries if e.owned and e.value.rep is Rep.REF])
         return True
 
     def empty_container(self, cls: type) -> bool:
-        lf = self._l
-        if lf.observed:
+        if self._policy.observed:
             return False
 
-        st = lf.state
+        graph = self._graph
+        st = self._frames.state
         if cls is list:
-            made: Value = lf.emit(BuildList(args=[], owned=()))
+            made: Value = graph.emit(BuildList(args=[], owned=()))
             owned = True
 
         elif cls is dict:
-            made = lf.emit(BuildEmptyDict())
+            made = graph.emit(BuildEmptyDict())
             owned = True
 
         elif cls is set:
-            made = lf.emit(BuildEmptySet())
+            made = graph.emit(BuildEmptySet())
             owned = True
 
         else:
-            made = lf.emit(Const(obj=(), type=tuple))
+            made = graph.emit(Const(obj=(), type=tuple))
             owned = False
 
         del st.stack[-2:]
@@ -568,28 +593,31 @@ class BuiltinContainerEmitters:
         return True
 
     def len_of(self, instr: DecodedInstr, lift_instr: LiftInstrFn) -> bool:
-        lf = self._l
-        if not all_ref_args(lf, 1):
+        frames = self._frames
+        graph = self._graph
+        scopes = self._scopes
+        policy = self._policy
+        if not all_ref_args(frames, 1):
             return False
 
-        st = lf.state
+        st = frames.state
         x = st.stack[-1]
         if isinstance(x.value, VirtualTuple):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(ConstInt(value=len(x.value.args)))))
+            st.stack.append(Entry(graph.emit(ConstInt(value=len(x.value.args)))))
             return True
 
         if isinstance(x.value, VirtualEmptyDict):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(ConstInt(value=0))))
+            st.stack.append(Entry(graph.emit(ConstInt(value=0))))
             return True
 
-        cls = lf.known_type(x.value)
+        cls = frames.known_type(x.value)
         kind = _len_kind(cls)
         target_cls = cls
-        if kind is None and not lf.observed:
+        if kind is None and not policy.observed:
             if target_cls is None:
-                cal = lf.profile.read(Callees, instr.offset)
+                cal = scopes.profile.read(Callees, instr.offset)
                 target_cls = cal.arg0_cls if cal is not None else None
 
             if target_cls is not None:
@@ -597,10 +625,10 @@ class BuiltinContainerEmitters:
                 if arg_kind is not None:
                     ver = _rt.type_version(target_cls)
                     if ver:
-                        lf.guard_type(x.value, target_cls, ver, lf.frame_state(instr))
+                        frames.guard_type(x.value, target_cls, ver, frames.frame_state(instr))
                         kind = arg_kind
 
-                elif lf.speculates and lf.can_call_out(instr):
+                elif policy.speculates and policy.can_call_out(instr):
                     dunder = plan_dunder_method(target_cls, '__len__')
                     if dunder is not None and self._splicer.splice(
                         instr,
@@ -611,29 +639,29 @@ class BuiltinContainerEmitters:
                         guard_self=(x.value, target_cls, dunder.version),
                         require_nonneg_int=True,
                     ):
-                        lf.pin(target_cls)
-                        lf.record_class_assumption('dunder', target_cls, '__len__', dunder.func)
+                        graph.pin(target_cls)
+                        graph.record_class_assumption('dunder', target_cls, '__len__', dunder.func)
                         return True
 
-        if kind is None and lf.inline is None:
+        if kind is None and scopes.inline is None:
             return False
 
-        length = lf.emit(Length(kind=kind, args=[x.value], state=lf.frame_state(instr)))
+        length = graph.emit(Length(kind=kind, args=[x.value], state=frames.frame_state(instr)))
         del st.stack[-3:]
         st.stack.append(Entry(length))
         if x.owned:
-            lf.release(instr, [x.value])
+            self._effects.release(instr, [x.value])
         return True
 
     # object descriptors and getattr
 
     def object_init(self, instr: DecodedInstr) -> bool:
-        st = self._l.state
+        st = self._frames.state
         self_entry = st.stack[-1]
         del st.stack[-2:]
-        st.stack.append(Entry(self._l.emit(Const(obj=None, type=_NONE_TYPE))))
+        st.stack.append(Entry(self._graph.emit(Const(obj=None, type=_NONE_TYPE))))
         if self_entry.owned and self_entry.value.rep is Rep.REF:
-            self._l.release(instr, [self_entry.value])
+            self._effects.release(instr, [self_entry.value])
         return True
 
     def getattr_method(
@@ -647,11 +675,13 @@ class BuiltinContainerEmitters:
         pure C without allocating a `PyMethodObject`.
         """
 
-        lf = self._l
-        if lf.observed or not all_ref_args(lf, 2):
+        frames = self._frames
+        scopes = self._scopes
+        graph = self._graph
+        if self._policy.observed or not all_ref_args(frames, 2):
             return False
 
-        st = lf.state
+        st = frames.state
         obj_e, name_e = st.stack[-2], st.stack[-1]
         if (
             obj_e.value.rep is not Rep.REF or
@@ -663,11 +693,11 @@ class BuiltinContainerEmitters:
         ):
             return False
 
-        name_cls = lf.known_type(name_e.value)
+        name_cls = frames.known_type(name_e.value)
         if name_cls is not None and name_cls is not str:
             return False
 
-        cur = lf.next_in_block(instr)
+        cur = scopes.next_in_block(instr)
         if cur is None or cur.opinfo.name != 'PUSH_NULL':
             return False
 
@@ -676,7 +706,7 @@ class BuiltinContainerEmitters:
         saw_ex_kw = False
         matched = False
         for _ in range(12):
-            cur = lf.next_in_block(cur)
+            cur = scopes.next_in_block(cur)
             if cur is None:
                 break
 
@@ -717,7 +747,7 @@ class BuiltinContainerEmitters:
                 rel += 1
 
             elif opname == 'BUILD_MAP' and cur.oparg == 0:
-                if rel == 2 and saw_ex_args and lf.can_elide_empty_kwargs(cur):
+                if rel == 2 and saw_ex_args and frames.can_elide_empty_kwargs(cur):
                     matched = True
                 break
 
@@ -735,19 +765,19 @@ class BuiltinContainerEmitters:
         if not matched:
             return False
 
-        state = lf.frame_state(instr)
+        state = frames.frame_state(instr)
         if guard_callee is not None:
             held_e, expected = guard_callee
-            lf.emit(GuardIs(args=[held_e.value], obj=expected, state=state))
+            graph.emit(GuardIs(args=[held_e.value], obj=expected, state=state))
 
-        fn = lf.emit(ResolveMethod(args=[obj_e.value, name_e.value], state=state))
-        vbm = lf.emit(VirtualBoundMethod(args=[fn, obj_e.value], obj_owned=obj_e.owned))
+        fn = graph.emit(ResolveMethod(args=[obj_e.value, name_e.value], state=state))
+        vbm = graph.emit(VirtualBoundMethod(args=[fn, obj_e.value], obj_owned=obj_e.owned))
         del st.stack[-4:]
         st.stack.append(Entry(vbm, owned=False))
         if guard_callee is not None and guard_callee[0].owned:
-            lf.emit(Close(args=[guard_callee[0].value]))
+            graph.emit(Close(args=[guard_callee[0].value]))
         if name_e.owned:
-            lf.release(instr, [name_e.value])
+            self._effects.release(instr, [name_e.value])
         return True
 
     def object_setattr(
@@ -756,12 +786,14 @@ class BuiltinContainerEmitters:
             *,
             guard_callee: tuple[Entry, object] | None = None,
     ) -> bool:
-        lf = self._l
-        if lf.observed:
+        if self._policy.observed:
             return False
 
-        st = lf.state
-        body = lf.inline
+        frames = self._frames
+        scopes = self._scopes
+        graph = self._graph
+        st = frames.state
+        body = scopes.inline
         if body is not None and body.resumed is None:
             return False
 
@@ -771,9 +803,9 @@ class BuiltinContainerEmitters:
         if owner.value.rep is not Rep.REF or owner.local is not None:
             return False
 
-        cls = lf.known_type(owner.value)
+        cls = frames.known_type(owner.value)
         if cls is None and body is None:
-            cal = lf.profile.read(Callees, instr.offset)
+            cal = scopes.profile.read(Callees, instr.offset)
             cls = cal.arg0_cls if cal is not None else None
         if cls is None:
             return False
@@ -782,18 +814,18 @@ class BuiltinContainerEmitters:
         planned = _rt.plan_field_store(cls, iname, True)
         if planned is None:
             mplan = plan_member_store(cls, iname, via_object_setattr=True)
-            if mplan is None or not can_unbox_for_member(lf, val_e, mplan.kind):
+            if mplan is None or not can_unbox_for_member(frames, val_e, mplan.kind):
                 return False
 
-            state = lf.frame_state(instr)
+            state = frames.frame_state(instr)
             if guard_callee is not None:
                 gc_e, gc_obj = guard_callee
-                lf.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=state))
-                lf.pin(gc_obj)
+                graph.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=state))
+                graph.pin(gc_obj)
 
-            lf.guard_type(owner.value, cls, mplan.version, state)
-            raw_val = unbox_for_member(lf, val_e, mplan.kind, state)
-            lf.emit(StoreMember(
+            frames.guard_type(owner.value, cls, mplan.version, state)
+            raw_val = unbox_for_member(graph, frames, self._coercer, val_e, mplan.kind, state)
+            graph.emit(StoreMember(
                 args=[owner.value, raw_val],
                 offset=mplan.offset,
                 kind=mplan.kind,
@@ -802,9 +834,9 @@ class BuiltinContainerEmitters:
                 via_object_setattr=True,
                 state=state if mplan.kind in MEMBER_STORE_LEAVES else None,
             ))
-            lf.pin(cls)
+            graph.pin(cls)
             del st.stack[-5:]
-            st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
+            st.stack.append(Entry(graph.emit(Const(obj=None, type=_NONE_TYPE))))
             if body is not None and not (not body.in_loop and owner.value is body.ctor_inst):
                 body.done = True
 
@@ -814,7 +846,7 @@ class BuiltinContainerEmitters:
             if guard_callee is not None and guard_callee[0].owned:
                 rel_m.append(guard_callee[0].value)
             if rel_m:
-                lf.release(instr, rel_m)
+                self._effects.release(instr, rel_m)
             return True
 
         if val_e.local is not None:
@@ -824,21 +856,21 @@ class BuiltinContainerEmitters:
         slot = kind == 'slot'
         if guard_callee is not None:
             gc_e, gc_obj = guard_callee
-            lf.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=lf.frame_state(instr)))
-            lf.pin(gc_obj)
+            graph.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=frames.frame_state(instr)))
+            graph.pin(gc_obj)
 
         rel_inputs = [owner.value] if owner.owned else []
         if guard_callee is not None and guard_callee[0].owned:
             rel_inputs.append(guard_callee[0].value)
 
         if val_e.value.rep is not Rep.REF or isinstance(val_e.value, (VirtualTuple, VirtualEmptyDict)):
-            st.stack[-1] = val_e = lf.as_object(val_e)
+            st.stack[-1] = val_e = frames.as_object(val_e)
 
         steal = val_e.owned and val_e.value is not owner.value
         if val_e.owned and not steal:
             rel_inputs.append(val_e.value)
 
-        was = lf.emit(StoreField(
+        was = graph.emit(StoreField(
             args=[owner.value, val_e.value],
             instr=instr,
             version=version,
@@ -848,23 +880,23 @@ class BuiltinContainerEmitters:
             keeps=True,
             owned=steal,
             rep=Rep.REF,
-            state=lf.frame_state(instr),
+            state=frames.frame_state(instr),
         ))
-        lf.pin(cls)
+        graph.pin(cls)
         del st.stack[-5:]
-        st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
+        st.stack.append(Entry(graph.emit(Const(obj=None, type=_NONE_TYPE))))
 
         if body is not None:
             if not (not body.in_loop and owner.value is body.ctor_inst):
                 body.done = True
             if body.in_loop:
-                lf.release(instr, [was, *rel_inputs])
+                self._effects.release(instr, [was, *rel_inputs])
             else:
                 body.deferred.append(was)
-                lf.release(instr, rel_inputs)
+                self._effects.release(instr, rel_inputs)
 
         else:
-            lf.release(instr, [was, *rel_inputs])
+            self._effects.release(instr, [was, *rel_inputs])
 
         return True
 
@@ -874,12 +906,16 @@ class BuiltinContainerEmitters:
             *,
             guard_callee: tuple[Entry, object] | None = None,
     ) -> bool:
-        lf = self._l
-        if lf.observed:
+        policy = self._policy
+        if policy.observed:
             return False
 
-        st = lf.state
-        if not lf.can_call_out(instr):
+        frames = self._frames
+        scopes = self._scopes
+        graph = self._graph
+        effects = self._effects
+        st = frames.state
+        if not policy.can_call_out(instr):
             return False
 
         owner, name_e = st.stack[-2], st.stack[-1]
@@ -888,9 +924,9 @@ class BuiltinContainerEmitters:
         if owner.value.rep is not Rep.REF or owner.local is not None:
             return False
 
-        cls = lf.known_type(owner.value)
-        if cls is None and lf.inline is None:
-            cal = lf.profile.read(Callees, instr.offset)
+        cls = frames.known_type(owner.value)
+        if cls is None and scopes.inline is None:
+            cal = scopes.profile.read(Callees, instr.offset)
             cls = cal.arg0_cls if cal is not None else None
         if cls is None:
             return False
@@ -902,16 +938,16 @@ class BuiltinContainerEmitters:
 
         if guard_callee is not None:
             gc_e, gc_obj = guard_callee
-            lf.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=lf.frame_state(instr)))
-            lf.pin(gc_obj)
+            graph.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=frames.frame_state(instr)))
+            graph.pin(gc_obj)
 
-        lf.call_out()
+        effects.call_out()
         owner = st.stack[-2]
-        then = lf.after(instr)
-        state = lf.frame_state(instr, next_instr=then)
-        lf.guard_type(owner.value, cls, plan.version, state)
-        lf.pin(attr)
-        res = lf.emit(DeleteField(
+        then = scopes.after(instr)
+        state = frames.frame_state(instr, next_instr=then)
+        frames.guard_type(owner.value, cls, plan.version, state)
+        graph.pin(attr)
+        res = graph.emit(DeleteField(
             args=[owner.value],
             instr=instr,
             attr=attr,
@@ -930,6 +966,6 @@ class BuiltinContainerEmitters:
         if guard_callee is not None and guard_callee[0].owned:
             rel.append(guard_callee[0].value)
         if rel:
-            lf.release(instr, rel)
-        lf.ran_python(then)
+            effects.release(instr, rel)
+        effects.ran_python(then)
         return True

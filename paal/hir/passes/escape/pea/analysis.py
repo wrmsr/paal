@@ -14,14 +14,17 @@ from .....utils import check
 from ....ir.graphs import Block
 from ....ir.graphs import Graph
 from ....ir.ops import Op
-from .context import DEFAULT_PEA_CONFIG
-from .context import PeaConfig
-from .context import PeaContext
+from .cfgindex import PeaCfgIndex
+from .effectlog import PeaEffectLog
 from .effects import PeaPlan
 from .finalize import finalize_plan
-from .loopanalysis import analyze_loop
-from .merging import build_block_entry_state
+from .loopanalysis import _LoopAnalyzer
+from .merging import _StateMerger
 from .stepping import _Stepper
+from .tracker import PeaEscapeTracker
+from .vtable import DEFAULT_PEA_CONFIG
+from .vtable import PeaConfig
+from .vtable import VirtualObjectTable
 
 
 ##
@@ -31,8 +34,9 @@ class _Analyzer:
     """
     Forward RPO abstract interpreter producing a pure `PeaPlan`.
 
-    Composes `PeaContext` (state + CFG index) and `_Stepper(ctx)` strictly downward, so there are zero
-    collaborator reference cycles and no manual cycle-breaking is needed.
+    Composes layered collaborators (`PeaCfgIndex`, `VirtualObjectTable`, `PeaEscapeTracker`, `PeaEffectLog`,
+    `_Stepper`, `_StateMerger`, `_LoopAnalyzer`) strictly downward, so there are zero reference cycles and no manual
+    cycle-breaking is needed.
     """
 
     def __init__(
@@ -45,41 +49,53 @@ class _Analyzer:
     ) -> None:
         super().__init__()
 
-        self.ctx = PeaContext(
-            graph,
+        self.cfg = PeaCfgIndex(graph)
+        self.vtable = VirtualObjectTable(
+            self.cfg,
             skip_allocs=skip_allocs,
             no_half_virtual=no_half_virtual,
             config=config,
         )
-        self.step = _Stepper(self.ctx)
+        self.tracker = PeaEscapeTracker()
+        self.effects = PeaEffectLog(self.cfg, self.vtable, self.tracker)
+        self.step = _Stepper(self.cfg, self.vtable, self.tracker, self.effects)
+        self.merger = _StateMerger(self.cfg, self.vtable, self.tracker, self.effects, self.step)
+        self.loop_analyzer = _LoopAnalyzer(
+            self.cfg,
+            self.vtable,
+            self.tracker,
+            self.effects,
+            self.step,
+            self.merger,
+        )
 
     def run(self) -> PeaPlan:
-        ctx = self.ctx
         plan = PeaPlan()
-        if not ctx.has_candidates:
+        if not self.cfg.has_candidates:
             return plan
 
         idx = 0
-        n = len(ctx.order)
+        order = self.cfg.order
+        n = len(order)
         visited_in_loop: set[Block] = set()
         while idx < n:
-            blk = ctx.order[idx]
+            blk = order[idx]
             idx += 1
-            if blk in visited_in_loop or blk in ctx.skipped_cold_blocks:
+            if blk in visited_in_loop or blk in self.tracker.skipped_cold_blocks:
                 continue
 
-            if blk in ctx.loop_meta:
-                lm = ctx.loop_meta[blk]
-                analyze_loop(ctx, self.step, lm)
+            if blk in self.vtable.loop_meta:
+                lm = self.vtable.loop_meta[blk]
+                self.loop_analyzer.analyze_loop(lm)
                 visited_in_loop.update(lm.body)
 
             else:
-                ctx.reset_block(blk)
-                in_st = build_block_entry_state(ctx, self.step, blk)
+                self.effects.reset_block(blk)
+                in_st = self.merger.build_block_entry_state(blk)
                 if in_st is not None:
                     self.step.analyze_block(blk, in_st)
 
-        return finalize_plan(ctx)
+        return finalize_plan(self.cfg, self.vtable, self.tracker, self.effects)
 
 
 def analyze_graph(
@@ -102,14 +118,14 @@ def analyze_graph(
         if best_plan is None or len(plan.active_vids) > len(best_plan.active_vids):
             best_plan = plan
 
-        ctx = ana.ctx
-        new_no_hv = ctx.rejected_half_virtual - no_half_virtual
+        vtable = ana.vtable
+        new_no_hv = vtable.rejected_half_virtual - no_half_virtual
         cascaded = plan.aborted_vids - plan.root_aborted_vids
         new_skips = (
             {
-                ctx.descs[v].alloc_op
+                vtable.descs[v].alloc_op
                 for v in plan.root_aborted_vids
-                if v in ctx.descs and ctx.descs[v].alloc_op not in skip_allocs
+                if v in vtable.descs and vtable.descs[v].alloc_op not in skip_allocs
             }
             if (cascaded and plan.root_aborted_vids) else set()
         )

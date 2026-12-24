@@ -12,7 +12,6 @@ from ....ir.ops import Dup
 from ....ir.ops import Op
 from ....ir.reps import Rep
 from ....ir.values import Value
-from .context import MAX_CANDIDATES  # noqa: F401
 from .effects import FoldOp
 from .model import AllocDesc
 from .model import FieldKey
@@ -22,11 +21,15 @@ from .model import ObjState
 from .model import TupleDesc
 from .model import VId
 from .model import VirtualState
+from .vtable import MAX_CANDIDATES  # noqa: F401
 
 
 if ta.TYPE_CHECKING:
-    from .context import PeaContext
+    from .cfgindex import PeaCfgIndex
+    from .effectlog import PeaEffectLog
     from .stepping import _Stepper
+    from .tracker import PeaEscapeTracker
+    from .vtable import VirtualObjectTable
 
 
 ##
@@ -45,19 +48,25 @@ PeaStepResult: ta.TypeAlias = ta.Literal[PeaStepAction.HANDLED]
 class PeaStepCtx:
     """Mutable per-block context updated once per block and passed into compiled PEA stepping rules."""
 
-    __slots__ = ('stepper', 'analyzer', 'blk', 'st')
+    __slots__ = ('stepper', 'cfg', 'vtable', 'tracker', 'effects', 'blk', 'st')
 
     def __init__(
             self,
             stepper: _Stepper,
-            analyzer: PeaContext,
+            cfg: PeaCfgIndex,
+            vtable: VirtualObjectTable,
+            tracker: PeaEscapeTracker,
+            effects: PeaEffectLog,
             blk: Block,
             st: VirtualState,
     ) -> None:
         super().__init__()
 
         self.stepper = stepper
-        self.analyzer = analyzer
+        self.cfg = cfg
+        self.vtable = vtable
+        self.tracker = tracker
+        self.effects = effects
         self.blk = blk
         self.st = st
 
@@ -100,20 +109,21 @@ def note_post_capture_nofin(ctx: PeaStepCtx, op: Op) -> None:
         g_arg = g_arg.args[0]
 
     st = ctx.st
-    a = ctx.analyzer
+    tr = ctx.tracker
+    vt = ctx.vtable
     g_orig = st.read_origin.get(g_arg, g_arg)
-    if g_orig not in a.dtor_cap_owners:
+    if g_orig not in tr.dtor_cap_owners:
         return
 
-    for cvid in a.dtor_cap_owners[g_orig]:
+    for cvid in tr.dtor_cap_owners[g_orig]:
         c_ost = st.objects.get(cvid)
         if (
             c_ost is not None and
             c_ost.kind == 'virtual' and
-            not a.vid_dtor_rel_blocks.get(cvid) and
-            ctx.stepper._is_uncond_from_alloc(a.descs[cvid].alloc_block, ctx.blk)  # noqa: SLF001
+            not tr.vid_dtor_rel_blocks.get(cvid) and
+            ctx.stepper._is_uncond_from_alloc(vt.descs[cvid].alloc_block, ctx.blk)  # noqa: SLF001
         ):
-            a.vid_proven_nofin_caps.setdefault(cvid, set()).add(g_orig)
+            tr.vid_proven_nofin_caps.setdefault(cvid, set()).add(g_orig)
 
 
 def finish_alloc(
@@ -124,7 +134,6 @@ def finish_alloc(
         fields: dict[FieldKey, FieldSlot],
 ) -> PeaStepResult:
     st = ctx.st
-    a = ctx.analyzer
     rewind_clean = isinstance(desc, AllocDesc) and op.state is not None
     pre_vids = frozenset(st.objects.keys()) if rewind_clean else frozenset()
     st.objects[vid] = ObjState(
@@ -137,7 +146,7 @@ def finish_alloc(
         live_refs={op},
     )
     st.aliases[op] = vid
-    a.escaped_at_def_only.setdefault(vid, False)
+    ctx.tracker.escaped_at_def_only.setdefault(vid, False)
     # Patch `op.state` if any OTHER virtual object is live in `op.state`.
     ctx.stepper._record_state_snapshot(ctx.blk, op, st, exclude_vid=vid)  # noqa: SLF001
     return HANDLED
@@ -153,14 +162,15 @@ def emit_dict_default_fold(
 
     blk = ctx.blk
     st = ctx.st
-    a = ctx.analyzer
+    tr = ctx.tracker
+    eff = ctx.effects
 
     if dflt in st.aliases:
         d_vid = st.aliases[dflt]
         d_ost = st.objects.get(d_vid)
         if d_ost is not None and d_ost.kind in ('virtual', 'half_virtual'):
             st.aliases[op] = d_vid
-            a.block_folds[blk].append(FoldOp(
+            eff.block_folds[blk].append(FoldOp(
                 block=blk,
                 op=op,
                 kind='nested_alias',
@@ -168,12 +178,12 @@ def emit_dict_default_fold(
                 val=dflt,
                 extra=(d_vid, False),
             ))
-            a.folded_vids.add(vid)
+            tr.folded_vids.add(vid)
             return HANDLED
 
         if d_ost is not None and d_ost.mat_val is not None:
-            a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='load_ref', vid=vid, val=d_ost.mat_val))
-            a.folded_vids.add(vid)
+            eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='load_ref', vid=vid, val=d_ost.mat_val))
+            tr.folded_vids.add(vid)
             return HANDLED
 
         return None
@@ -184,27 +194,27 @@ def emit_dict_default_fold(
     if dflt in st.unboxed_loads:
         raw_d, d_vid = st.unboxed_loads[dflt]
         if d_vid != vid:
-            a.coupled_vids.append((vid, (d_vid,)))
+            tr.coupled_vids.append((vid, (d_vid,)))
         st.unboxed_loads[op] = (raw_d, vid)
-        a.block_folds[blk].append(
+        eff.block_folds[blk].append(
             FoldOp(block=blk, op=op, kind='load_scalar_box', vid=vid, val=raw_d, extra=False),
         )
-        a.folded_vids.add(vid)
+        tr.folded_vids.add(vid)
         return HANDLED
 
     if isinstance(dflt, (BoxInt, BoxFloat, BoxBool)):
         raw_d = dflt.args[0]
-        a.unwrapped_boxes.setdefault(vid, []).append((blk, dflt))
+        tr.unwrapped_boxes.setdefault(vid, []).append((blk, dflt))
         st.unboxed_loads[op] = (raw_d, vid)
-        a.block_folds[blk].append(
+        eff.block_folds[blk].append(
             FoldOp(block=blk, op=op, kind='load_scalar_box', vid=vid, val=raw_d, extra=False),
         )
-        a.folded_vids.add(vid)
+        tr.folded_vids.add(vid)
         return HANDLED
 
     st.read_origin[op] = st.read_origin.get(dflt, dflt)
-    a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='load_ref', vid=vid, val=dflt))
-    a.folded_vids.add(vid)
+    eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='load_ref', vid=vid, val=dflt))
+    tr.folded_vids.add(vid)
     return HANDLED
 
 
@@ -296,7 +306,7 @@ def escape_folded_args(
 
     st = ctx.st
     blk = ctx.blk
-    a = ctx.analyzer
+    tr = ctx.tracker
     out: list[Value] = []
     for v in vals:
         if v in st.aliases:
@@ -306,11 +316,11 @@ def escape_folded_args(
             ctx.stepper._escape_at_op(av, blk, op, st)  # noqa: SLF001
             ost = st.objects.get(av)
             if ost is None or ost.kind != 'escaped' or ost.mat_val is None:
-                a.never_virtual_vids.add(av)
+                tr.never_virtual_vids.add(av)
                 return None
             out.append(ost.mat_val)
         elif v in st.nullables:
-            a.never_virtual_vids.add(st.nullables[v].vid)
+            tr.never_virtual_vids.add(st.nullables[v].vid)
             return None
         else:
             out.append(v)

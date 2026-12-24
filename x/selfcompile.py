@@ -39,8 +39,13 @@ from paal.hir.ir.ops import Generic
 from paal.hir.ir.ops import Leaf
 from paal.hir.ir.verifying import verify
 from paal.hir.lifting.errors import HirUnsupportedError
+from paal.hir.lifting.lifter import LiftCallbacks
+from paal.hir.lifting.lifter import LiftEnvironment
+from paal.hir.lifting.lifter import LiftFeedback
+from paal.hir.lifting.lifter import LiftTarget
 from paal.hir.lifting.lifter import lift
 from paal.hir.lowering import generic
+from paal.hir.lowering.inputs import LowerTarget
 from paal.hir.lowering.mirlowering import Lowerer
 from paal.hir.passes.pipelines import default_passes
 from paal.hir.profiling.profile import EmptyProfile
@@ -218,13 +223,10 @@ def _compile_one_code(
 
         t0 = time.perf_counter()
         graph = lift(
-            code,
-            decoded,
-            nlocalsplus=ci.nlocalsplus,
-            profile=EmptyProfile(),
-            speculates=speculates,
-            runnable=generic.supported,
-            calls_python=generic.runs_a_call,
+            LiftTarget(code=code, decoded=decoded, nlocalsplus=ci.nlocalsplus),
+            LiftFeedback(profile=EmptyProfile()),
+            LiftEnvironment(speculates=speculates),
+            LiftCallbacks(runnable=generic.supported, calls_python=generic.runs_a_call),
         )
         t_lift = time.perf_counter() - t0
 
@@ -252,12 +254,7 @@ def _compile_one_code(
                     typed_ops += 1
 
         t0 = time.perf_counter()
-        lowerer = Lowerer(
-            graph,
-            code,
-            helpers=helpers,
-            name=sym_name(code, 'self'),
-        )
+        lowerer = Lowerer(LowerTarget(graph=graph, code=code, helpers=helpers, name=sym_name(code, 'self')))
         ir = lowerer.lower()
         t_lower = time.perf_counter() - t0
 

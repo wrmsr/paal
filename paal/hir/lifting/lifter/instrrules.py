@@ -8,9 +8,9 @@ from ...ir.ops import Null
 from ...matching import RuleBuilder
 from ...matching import RuleSet
 from ...matching import define_matcher
+from ..capabilities.constants import _COMMON_CONSTANTS
+from ..capabilities.constants import _LIST_TO_TUPLE
 from ..tracking import Entry
-from .constants import _COMMON_CONSTANTS
-from .constants import _LIST_TO_TUPLE
 
 
 if ta.TYPE_CHECKING:
@@ -29,50 +29,50 @@ _rb: RuleBuilder[Lifter, None] = RuleBuilder(
 
 @_rb.on_key('LOAD_FAST_BORROW')
 def _r_load_fast_borrow(lf: Lifter, instr: DecodedInstr) -> None:
-    lf.ctx.load_fast(instr.oparg, borrow=True, instr=instr)
+    lf.locals.load_fast(instr.oparg, borrow=True, instr=instr)
 
 
 @_rb.on_key('LOAD_FAST')
 def _r_load_fast(lf: Lifter, instr: DecodedInstr) -> None:
-    lf.ctx.load_fast(instr.oparg, borrow=False, instr=instr)
+    lf.locals.load_fast(instr.oparg, borrow=False, instr=instr)
 
 
 @_rb.on_key('LOAD_FAST_CHECK')
 def _r_load_fast_check(lf: Lifter, instr: DecodedInstr) -> None:
-    lf.ctx.load_fast_check(instr.oparg, instr)
+    lf.locals.load_fast_check(instr.oparg, instr)
 
 
 @_rb.on_key('LOAD_FAST_BORROW_LOAD_FAST_BORROW')
 def _r_load_fast_borrow_pair(lf: Lifter, instr: DecodedInstr) -> None:
     arg = instr.oparg
-    lf.ctx.guard_cached_locals(instr, arg >> 4, arg & 15)
-    lf.ctx.load_fast(arg >> 4, borrow=True, instr=instr, guard=False)
-    lf.ctx.load_fast(arg & 15, borrow=True, instr=instr, guard=False)
+    lf.effects.guard_cached_locals(instr, arg >> 4, arg & 15)
+    lf.locals.load_fast(arg >> 4, borrow=True, instr=instr, guard=False)
+    lf.locals.load_fast(arg & 15, borrow=True, instr=instr, guard=False)
 
 
 @_rb.on_key('LOAD_FAST_LOAD_FAST')
 def _r_load_fast_pair(lf: Lifter, instr: DecodedInstr) -> None:
     arg = instr.oparg
-    lf.ctx.guard_cached_locals(instr, arg >> 4, arg & 15)
-    lf.ctx.load_fast(arg >> 4, borrow=False, instr=instr, guard=False)
-    lf.ctx.load_fast(arg & 15, borrow=False, instr=instr, guard=False)
+    lf.effects.guard_cached_locals(instr, arg >> 4, arg & 15)
+    lf.locals.load_fast(arg >> 4, borrow=False, instr=instr, guard=False)
+    lf.locals.load_fast(arg & 15, borrow=False, instr=instr, guard=False)
 
 
 @_rb.on_key('LOAD_FAST_AND_CLEAR')
 def _r_load_fast_and_clear(lf: Lifter, instr: DecodedInstr) -> None:
-    if not lf.ctx.load_fast_and_clear(instr.oparg, instr):
+    if not lf.locals.load_fast_and_clear(instr.oparg, instr):
         lf.leaves.as_itself(instr)
 
 
 @_rb.on_key('DELETE_FAST')
 def _r_delete_fast(lf: Lifter, instr: DecodedInstr) -> None:
-    if not lf.ctx.delete_fast_in_body(instr.oparg, instr):
+    if not lf.locals.delete_fast_in_body(instr.oparg, instr):
         lf.leaves.as_itself(instr)
 
 
 @_rb.on_key('POP_EXCEPT')
 def _r_pop_except(lf: Lifter, instr: DecodedInstr) -> None:
-    if not lf.ctx.pop_except(instr):
+    if not lf.locals.pop_except(instr):
         lf.leaves.as_itself(instr)
 
 
@@ -84,50 +84,45 @@ def _r_dict_merge(lf: Lifter, instr: DecodedInstr) -> None:
 
 @_rb.on_key('STORE_FAST')
 def _r_store_fast(lf: Lifter, instr: DecodedInstr) -> None:
-    lf.ctx.release(instr, [lf.ctx.store_fast(instr.oparg, instr=instr)])
+    lf.effects.release(instr, [lf.locals.store_fast(instr.oparg, instr=instr)])
 
 
 @_rb.on_key('STORE_FAST_STORE_FAST')
 def _r_store_fast_store_fast(lf: Lifter, instr: DecodedInstr) -> None:
-    lf.ctx.store_fast_store_fast(instr)
+    lf.locals.store_fast_store_fast(instr)
 
 
 @_rb.on_key('STORE_FAST_LOAD_FAST')
 def _r_store_fast_load_fast(lf: Lifter, instr: DecodedInstr) -> None:
-    lf.ctx.store_fast_load_fast(instr)
+    lf.locals.store_fast_load_fast(instr)
 
 
 @_rb.on_key('LOAD_CONST')
 def _r_load_const(lf: Lifter, instr: DecodedInstr) -> None:
-    ctx = lf.ctx
-    obj = ctx.code.co_consts[instr.oparg]
-    ctx.state.stack.append(Entry(ctx.emit(Const(obj=obj, type=type(obj)))))
+    obj = lf.scopes.code.co_consts[instr.oparg]
+    lf.frames.state.stack.append(Entry(lf.graph.emit(Const(obj=obj, type=type(obj)))))
 
 
 @_rb.on_key('LOAD_SMALL_INT')
 def _r_load_small_int(lf: Lifter, instr: DecodedInstr) -> None:
-    ctx = lf.ctx
-    ctx.state.stack.append(Entry(ctx.emit(Const(obj=instr.oparg, type=int))))
+    lf.frames.state.stack.append(Entry(lf.graph.emit(Const(obj=instr.oparg, type=int))))
 
 
 @_rb.on_key('LOAD_COMMON_CONSTANT')
 def _r_load_common_constant(lf: Lifter, instr: DecodedInstr) -> None:
-    ctx = lf.ctx
     obj = _COMMON_CONSTANTS[instr.oparg]
-    ctx.state.stack.append(Entry(ctx.emit(Const(obj=obj, type=type(obj)))))
+    lf.frames.state.stack.append(Entry(lf.graph.emit(Const(obj=obj, type=type(obj)))))
 
 
 @_rb.on_key('PUSH_NULL')
 def _r_push_null(lf: Lifter, instr: DecodedInstr) -> None:
-    ctx = lf.ctx
-    ctx.state.stack.append(Entry(ctx.emit(Null())))
+    lf.frames.state.stack.append(Entry(lf.graph.emit(Null())))
 
 
 @_rb.on_key('COPY_FREE_VARS')
 def _r_copy_free_vars(lf: Lifter, instr: DecodedInstr) -> None:
-    ctx = lf.ctx
-    if ctx.inline is None and instr.oparg > 0:
-        ctx.emit(CopyFreeVars(count=instr.oparg, base=ctx.nlocalsplus - instr.oparg))
+    if lf.scopes.inline is None and instr.oparg > 0:
+        lf.graph.emit(CopyFreeVars(count=instr.oparg, base=lf.policy.nlocalsplus - instr.oparg))
 
 
 @_rb.on_key('BUILD_TUPLE')
@@ -186,14 +181,14 @@ def _r_list_extend(lf: Lifter, instr: DecodedInstr) -> None:
 
 @_rb.on_key('POP_TOP', 'END_FOR')
 def _r_pop_top(lf: Lifter, instr: DecodedInstr) -> None:
-    lf.ctx.pop_top(instr)
+    lf.effects.pop_top(instr)
 
 
 @_rb.on_key('POP_ITER')
 def _r_pop_iter(lf: Lifter, instr: DecodedInstr) -> None:
     # 3.15 POP_ITER (iter, index_or_null -- ): index_or_null is a tagged int or NULL (no refcount).
-    lf.ctx.state.stack.pop()
-    lf.ctx.pop_top(instr)
+    lf.frames.state.stack.pop()
+    lf.effects.pop_top(instr)
 
 
 @_rb.on_key('COPY')
@@ -203,7 +198,7 @@ def _r_copy(lf: Lifter, instr: DecodedInstr) -> None:
 
 @_rb.on_key('SWAP')
 def _r_swap(lf: Lifter, instr: DecodedInstr) -> None:
-    st = lf.ctx.state
+    st = lf.frames.state
     arg = instr.oparg
     st.stack[-1], st.stack[-arg] = st.stack[-arg], st.stack[-1]
 
@@ -246,19 +241,19 @@ def _r_store_subscr(lf: Lifter, instr: DecodedInstr) -> None:
 
 @_rb.on_key('LOAD_DEREF')
 def _r_load_deref(lf: Lifter, instr: DecodedInstr) -> None:
-    if not lf.ctx.load_deref(instr):
+    if not lf.locals.load_deref(instr):
         lf.leaves.as_itself(instr)
 
 
 @_rb.on_key('STORE_DEREF')
 def _r_store_deref(lf: Lifter, instr: DecodedInstr) -> None:
-    if not lf.ctx.store_deref(instr):
+    if not lf.locals.store_deref(instr):
         lf.leaves.as_itself(instr)
 
 
 @_rb.on_key('LOAD_GLOBAL')
 def _r_load_global(lf: Lifter, instr: DecodedInstr) -> None:
-    if not (lf.containers.load_global(instr) or lf.ctx.body_global(instr)):
+    if not (lf.containers.load_global(instr) or lf.locals.body_global(instr)):
         lf.leaves.as_itself(instr)
 
 

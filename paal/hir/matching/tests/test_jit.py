@@ -214,7 +214,7 @@ def test_production_fold_and_range_matchers_self_accelerate() -> None:
     fctx = FoldCtx(g, [], {})
     rctx = RangeCtx(g, b, {}, {}, [], {}, {}, {}, {}, {})
     pa = _Analyzer(g)
-    pctx = PeaStepCtx(pa.step, pa.ctx, b, VirtualState())
+    pctx = PeaStepCtx(pa.step, pa.cfg, pa.vtable, pa.tracker, pa.effects, b, VirtualState())
 
     hot_targets: list[tuple[str, ta.Callable[..., ta.Any], list[tuple[ta.Any, ta.Any]], bool, bool]] = [
         ('fold.IntBinary', fm.table[IntBinary], [(fctx, ib_add0), (fctx, ib_mul1), (fctx, ib_miss)], False, True),

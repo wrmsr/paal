@@ -23,10 +23,11 @@ from ...targets import get_native_target
 from ...utils import dataclasses as dc
 from .compact import CompactResult
 from .epoch import CACHE_FORMAT_VERSION
-from .epoch import EpochMode
 from .epoch import current_epoch
+from .store import DEFAULT_PACK_STORE_CONFIG
 from .store import DiskCacheStore
 from .store import PackStore
+from .store import PackStoreConfig
 
 
 ##
@@ -187,6 +188,18 @@ def compute_source_provenance(code: types.CodeType, pkg_root_dir: str | None) ->
     return SourceProvenance(relpath=rel, mtime_ns=st.st_mtime_ns, size=st.st_size)
 
 
+@dc.dataclass(frozen=True, kw_only=True, slots=True)
+class VaultRouterConfig:
+    """Routing destinations (`cache_dir`, `fallback_dir`) and shared `PackStoreConfig` for `VaultRouter`."""
+
+    cache_dir: str | None = None
+    fallback_dir: str | None = None
+    store: PackStoreConfig = DEFAULT_PACK_STORE_CONFIG
+
+
+DEFAULT_VAULT_ROUTER_CONFIG = VaultRouterConfig()
+
+
 class VaultRouter:
     """
     Routes code objects and runtime stubs to either:
@@ -195,39 +208,23 @@ class VaultRouter:
       semantics, with optional `fallback_dir` for non-filesystem or read-only modules).
     """
 
-    def __init__(
-            self,
-            *,
-            cache_dir: str | None = None,
-            fallback_dir: str | None = None,
-            arch: str | None = None,
-            epoch: str | None = None,
-            epoch_mode: EpochMode = 'fast',
-            read_only: bool = False,
-            compress: bool = True,
-            max_variants: int = 4,
-            flush_entries: int = 32,
-            flush_bytes: int = 262_144,
-            compact_threshold: int = 6,
-            auto_compact: bool = True,
-            max_package_bytes: int = 0,
-            fsync: bool = False,
-    ) -> None:
+    def __init__(self, config: VaultRouterConfig = DEFAULT_VAULT_ROUTER_CONFIG) -> None:
         super().__init__()
 
-        self._cache_dir = os.path.abspath(cache_dir) if cache_dir is not None else None
-        self._fallback_dir = os.path.abspath(fallback_dir) if fallback_dir is not None else None
-        self._arch = arch if arch is not None else get_native_target().arch
-        self._epoch = epoch if epoch is not None else current_epoch(mode=epoch_mode)
-        self._read_only = bool(read_only)
-        self._compress = bool(compress)
-        self._max_variants = max(1, int(max_variants))
-        self._flush_entries = max(1, int(flush_entries))
-        self._flush_bytes = max(1, int(flush_bytes))
-        self._compact_threshold = max(2, int(compact_threshold))
-        self._auto_compact = bool(auto_compact)
-        self._max_package_bytes = max(0, int(max_package_bytes))
-        self._fsync = bool(fsync)
+        ident = config.store.identity
+        self._cache_dir = os.path.abspath(config.cache_dir) if config.cache_dir is not None else None
+        self._fallback_dir = os.path.abspath(config.fallback_dir) if config.fallback_dir is not None else None
+        self._arch = ident.arch if ident.arch is not None else get_native_target().arch
+        self._epoch = ident.epoch if ident.epoch is not None else current_epoch(mode=ident.epoch_mode)
+        self._store_config = dc.replace(
+            config.store,
+            identity=dc.replace(
+                ident,
+                arch=self._arch,
+                epoch=self._epoch,
+                pkg_root_dir=None,
+            ),
+        )
 
         self._lock = threading.Lock()
         self._stores: dict[str, PackStore] = {}
@@ -236,37 +233,11 @@ class VaultRouter:
         self._stubs_store: PackStore | None = None
 
         if self._cache_dir is not None:
-            self._fixed_store = DiskCacheStore(
-                self._cache_dir,
-                arch=self._arch,
-                epoch=self._epoch,
-                read_only=self._read_only,
-                compress=self._compress,
-                max_variants=self._max_variants,
-                flush_entries=self._flush_entries,
-                flush_bytes=self._flush_bytes,
-                compact_threshold=self._compact_threshold,
-                auto_compact=self._auto_compact,
-                max_bytes=self._max_package_bytes,
-                fsync=self._fsync,
-            )
+            self._fixed_store = DiskCacheStore(self._cache_dir, self._store_config)
             self._stores[self._fixed_store.pack_dir] = self._fixed_store
             self._stubs_store = self._fixed_store
         elif self._fallback_dir is not None:
-            self._fallback_store = DiskCacheStore(
-                self._fallback_dir,
-                arch=self._arch,
-                epoch=self._epoch,
-                read_only=self._read_only,
-                compress=self._compress,
-                max_variants=self._max_variants,
-                flush_entries=self._flush_entries,
-                flush_bytes=self._flush_bytes,
-                compact_threshold=self._compact_threshold,
-                auto_compact=self._auto_compact,
-                max_bytes=self._max_package_bytes,
-                fsync=self._fsync,
-            )
+            self._fallback_store = DiskCacheStore(self._fallback_dir, self._store_config)
             self._stores[self._fallback_store.pack_dir] = self._fallback_store
 
     @property
@@ -296,7 +267,7 @@ class VaultRouter:
         return self._fixed_store
 
     def _effective_read_only_for_pycache(self) -> bool:
-        return self._read_only or bool(sys.dont_write_bytecode)
+        return self._store_config.read_only or bool(sys.dont_write_bytecode)
 
     def _store_for_base_dir(self, base_dir: str) -> PackStore | None:
         pack_dir = pycache_vault_dir(base_dir)
@@ -310,18 +281,11 @@ class VaultRouter:
 
         st = PackStore(
             pack_dir,
-            arch=self._arch,
-            epoch=self._epoch,
-            pkg_root_dir=base_dir,
-            read_only=self._effective_read_only_for_pycache(),
-            compress=self._compress,
-            max_variants=self._max_variants,
-            flush_entries=self._flush_entries,
-            flush_bytes=self._flush_bytes,
-            compact_threshold=self._compact_threshold,
-            auto_compact=self._auto_compact,
-            max_bytes=self._max_package_bytes,
-            fsync=self._fsync,
+            dc.replace(
+                self._store_config,
+                identity=dc.replace(self._store_config.identity, pkg_root_dir=base_dir),
+                read_only=self._effective_read_only_for_pycache(),
+            ),
         )
         with self._lock:
             prev = self._stores.get(pack_dir)

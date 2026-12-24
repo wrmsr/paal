@@ -17,7 +17,8 @@ from ...ir.ops import VirtualEmptyDict
 from ...ir.ops import VirtualTuple
 from ...ir.reps import Rep
 from ...ir.values import Value
-from ...lowering.rules import Emitter
+from ...lowering.assets import RuntimeAssets
+from ...lowering.mirstate import MirEmitter
 from ..probes import Lookup
 from ..probes import Probe
 from ..probes import kind
@@ -46,8 +47,14 @@ class Branches(Probe[tuple[int, int, int, int]]):
     def words(self, instr: DecodedInstr) -> int:
         return 4
 
-    def record(self, e: Emitter, seen: ta.Sequence[Value], words: int) -> None:
-        b = e.b
+    def record(
+            self,
+            mir: MirEmitter,
+            assets: RuntimeAssets,
+            seen: ta.Sequence[Value],
+            words: int,
+    ) -> None:
+        b = mir.b
         v = seen[0]
         if isinstance(v, ConstBool):
             slot = b.copy(words + (16 if v.value else 8))
@@ -55,7 +62,7 @@ class Branches(Probe[tuple[int, int, int, int]]):
 
         elif v.rep is Rep.BOOL:
             # 0 -> word[1] (offset 8, False), 1 -> word[2] (offset 16, True); zero extra CFG blocks.
-            slot = b.add(b.copy(words + 8), b.shl(b.extuw(e.val(v)), 3))
+            slot = b.add(b.copy(words + 8), b.shl(b.extuw(mir.val(v)), 3))
             b.store(b.add(b.load(slot, ty=Ty.L, atomic='relaxed'), 1), slot, ty=Ty.L, atomic='relaxed')
 
         elif isinstance(v, Const):
@@ -68,7 +75,7 @@ class Branches(Probe[tuple[int, int, int, int]]):
             b.store(b.add(b.load(slot, ty=Ty.L, atomic='relaxed'), 1), slot, ty=Ty.L, atomic='relaxed')
 
         else:
-            b.call(e.helper('ll_profile_branch'), [(Ty.L, b.copy(words)), (Ty.L, e.obj(v))], ty=None)
+            b.call(assets.helper('ll_profile_branch'), [(Ty.L, b.copy(words)), (Ty.L, mir.obj(v))], ty=None)
 
     def read(self, words: ta.Sequence[int], look: Lookup) -> tuple[int, int, int, int]:
         return (words[0], words[1], words[2], words[3])

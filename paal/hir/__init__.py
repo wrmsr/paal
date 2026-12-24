@@ -19,10 +19,11 @@ the built-in tiers' (paal.baseline), nothing that does, and a session of it load
 Where things are:
 
 - `ir`: the graph - values, instructions, frame states, the verifier and the printer.
-- `lifting`: bytecode to graph (`lifter`), with the rule families that type instructions (`attributes`, `calls`,
-  `builtins`, `leaves`) - each through `rules.Lifting`, the lifter as much of it as a rule needs - and what a site
-  can be typed as, given a type (`plans`). A new typed form is an instruction in `ir.ops`, a rule in a family here,
-  a rule in the family of the same name in `lowering`, and a line of dispatch in the lifter.
+- `lifting`: bytecode to graph (`lifter`), with narrow typed lifting capabilities (`graphemit`, `scopes`,
+  `policy`, `framemodel`, `coercer`, `effects`, `branchpolicy`) and the rule families that type instructions
+  (`attributes`, `calls`, `builtins`, `leaves`) - and what a site can be typed as, given a type (`plans`). A new typed
+  form is an instruction in `ir.ops`, a rule in a family here, a rule in the family of the same name in `lowering`,
+  and a line of dispatch in the lifter.
 - `passes`: graph to graph.
 - `lowering`: graph to MIR - a rule a kind of instruction (`rules`), the function around them (`mirlowering`), and
   the words of memory a compile's sites keep (`sitewords`: a site's cache, read in line, filled by the runtime).

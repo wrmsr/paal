@@ -1,4 +1,6 @@
 """`bytes` and `bytearray` operation lowering."""
+import typing as ta
+
 from ....llpy.lib.bytes_ import BA_VALID as _BA_VALID
 from ....llpy.lib.seqs import bytearray_item_inline as _ll_bytearray_item_inline
 from ....llpy.lib.seqs import bytearray_store_inline as _ll_bytearray_store_inline
@@ -23,275 +25,364 @@ from ...ir.ops import BytesSlice
 from ...ir.ops import BytesSliceToInt
 from ...ir.ops import BytesToInt
 from ...ir.ops import StoreByteArrayItem
-from ..rules import Emitter
+from ..assets import RuntimeAssets
+from ..callouts import CallOutCoordinator
+from ..guardsink import GuardDeoptSink
+from ..mirstate import MirEmitter
 from ..rules import lowers
 from .common import LL_MTYPES
 from .common import emit_ll
+
+
+if ta.TYPE_CHECKING:
+    from ..mirlowering import Lowerer
+
+
+##
+
+
+class BytesLowering:
+    """Narrow capability-injected lowering for `bytes` and `bytearray` operations."""
+
+    def __init__(
+            self,
+            mir: MirEmitter,
+            assets: RuntimeAssets,
+            guards: GuardDeoptSink,
+            callouts: CallOutCoordinator,
+    ) -> None:
+        super().__init__()
+
+        self._mir = mir
+        self._assets = assets
+        self._guards = guards
+        self._callouts = callouts
+
+    def bytes_concat(self, op: BytesConcat) -> MirValue | None:
+        mir = self._mir
+        assets = self._assets
+        b = mir.b
+        n = len(op.args)
+        if n == 2:
+            res = check.not_none(b.call(
+                assets.helper('ll_bytes_concat'),
+                [(Ty.L, mir.obj(op.args[0])), (Ty.L, mir.obj(op.args[1]))],
+                ty=Ty.L,
+            ))
+        elif n == 3:
+            res = check.not_none(b.call(
+                assets.helper('ll_bytes_concat3'),
+                [(Ty.L, mir.obj(op.args[0])), (Ty.L, mir.obj(op.args[1])), (Ty.L, mir.obj(op.args[2]))],
+                ty=Ty.L,
+            ))
+        else:
+            scratch = mir.scratch
+            for k, a in enumerate(op.args):
+                b.store(mir.obj(a), b.add(scratch, 8 * k), ty=Ty.L)
+            res = check.not_none(b.call(
+                assets.helper('ll_bytes_join_arr'),
+                [(Ty.L, scratch), (Ty.L, MirConst(n))],
+                ty=Ty.L,
+            ))
+
+        ok = mir.cont()
+        b.jnz_nonnull(res, ok, mir.oom())
+        b.block(ok)
+        return b.sr_steal(res)
+
+    def bytes_slice(self, op: BytesSlice) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        res = check.not_none(b.call(
+            self._assets.helper('ll_bytes_slice'),
+            [
+                (Ty.L, mir.obj(op.args[0])),
+                (Ty.L, mir.val(op.args[1])),
+                (Ty.L, mir.val(op.args[2])),
+                (Ty.W, MirConst(op.none_mask)),
+            ],
+            ty=Ty.L,
+        ))
+        ok = mir.cont()
+        b.jnz_nonnull(res, ok, mir.oom())
+        b.block(ok)
+        return b.sr_steal(res)
+
+    def bytearray_extend(self, op: ByteArrayExtend) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        ok = check.not_none(b.call(
+            self._assets.helper('ll_bytearray_iadd_bytes'),
+            [(Ty.L, mir.obj(op.args[0])), (Ty.L, mir.obj(op.args[1]))],
+            ty=Ty.W,
+        ))
+        self._guards.must(ok, check.not_none(op.state))
+        return None
+
+    def bytearray_new(self, op: ByteArrayNew) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        res = check.not_none(b.call(
+            self._assets.helper('ll_bytearray_new_zero'),
+            [(Ty.L, mir.val(op.args[0]))],
+            ty=Ty.L,
+        ))
+        self._guards.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+        return b.sr_steal(res)
+
+    def bytes_new(self, op: BytesNew) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        res = check.not_none(b.call(
+            self._assets.helper('ll_bytes_new_zero'),
+            [(Ty.L, mir.val(op.args[0]))],
+            ty=Ty.L,
+        ))
+        self._guards.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+        return b.sr_steal(res)
+
+    def bytearray_extend_zero(self, op: ByteArrayExtendZero) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        ok = check.not_none(b.call(
+            self._assets.helper('ll_bytearray_extend_zero'),
+            [(Ty.L, mir.obj(op.args[0])), (Ty.L, mir.val(op.args[1]))],
+            ty=Ty.W,
+        ))
+        self._guards.must(ok, check.not_none(op.state))
+        return None
+
+    def bytes_to_int(self, op: BytesToInt) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        val = check.not_none(emit_ll(
+            mir,
+            _ll_bytes_to_int_inline,
+            [(mir.obj(op.args[0]), LL_MTYPES['ptr'])],
+            spec={'big_endian': op.big_endian},
+        ))
+        self._guards.must(b.cmp('csgel', val, 0, ty=Ty.W), check.not_none(op.state))
+        return val
+
+    def bytes_slice_to_int(self, op: BytesSliceToInt) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        val = check.not_none(emit_ll(
+            mir,
+            _ll_bytes_slice_to_int_inline,
+            [
+                (mir.obj(op.args[0]), LL_MTYPES['ptr']),
+                (mir.val(op.args[1]), LL_MTYPES['i64']),
+                (mir.val(op.args[2]), LL_MTYPES['i64']),
+            ],
+            spec={'none_mask': op.none_mask, 'big_endian': op.big_endian},
+        ))
+        self._guards.must(b.cmp('csgel', val, 0, ty=Ty.W), check.not_none(op.state))
+        return val
+
+    def bytes_equal(self, op: BytesEqual) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        eq = check.not_none(b.call(
+            self._assets.helper('ll_bytes_eq'),
+            [(Ty.L, mir.obj(op.args[0])), (Ty.L, mir.obj(op.args[1]))],
+            ty=Ty.W,
+        ))
+        return b.cmp('ceqw' if op.negate else 'cnew', eq, 0, ty=Ty.W)
+
+    def bytes_item(self, op: BytesItem) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        state = check.not_none(op.state)
+        val = check.not_none(emit_ll(
+            mir,
+            _ll_bytes_item_inline,
+            [(mir.obj(op.args[0]), LL_MTYPES['ptr']), (mir.val(op.args[1]), LL_MTYPES['i64'])],
+        ))
+        if op.landing is not None:
+            ok, absent = mir.cont(), mir.cont(cold=True)
+            b.jnz(b.cmp('csgel', val, 0, ty=Ty.W), ok, absent)
+            b.block(absent, cold=True)
+            self._callouts.land(op.landing, state)
+            b.block(ok)
+        else:
+            self._guards.must(b.cmp('csgel', val, 0, ty=Ty.W), state)
+        return val
+
+    def bytearray_item(self, op: ByteArrayItem) -> MirValue | None:
+        mir = self._mir
+        assets = self._assets
+        guards = self._guards
+        b = mir.b
+        ba, idx = mir.obj(op.args[0]), mir.val(op.args[1])
+        state = check.not_none(op.state)
+        use_land = op.landing is not None and bool(_BA_VALID)
+        if not mir.inline_fast:
+            val = check.not_none(b.call(assets.helper('ll_bytearray_item'), [(Ty.L, ba), (Ty.L, idx)], ty=Ty.L))
+            if use_land:
+                ok, absent = mir.cont(), mir.cont(cold=True)
+                b.jnz(b.cmp('csgel', val, 0, ty=Ty.W), ok, absent)
+                b.block(absent, cold=True)
+                self._callouts.land(check.not_none(op.landing), state)
+                b.block(ok)
+            else:
+                guards.must(b.cmp('csgel', val, 0, ty=Ty.W), state)
+            return val
+
+        fast = check.not_none(emit_ll(
+            mir,
+            _ll_bytearray_item_inline,
+            [(ba, LL_MTYPES['ptr']), (idx, LL_MTYPES['i64']), (mir.tid, LL_MTYPES['u64'])],
+            syms={'PyMutex_Unlock': assets.address('PyMutex_Unlock')},
+        ))
+        fast_blk = check.not_none(b.cur_block).label
+        done, slow_or_oob, contended = mir.cont(), mir.cont(cold=True), mir.cont(cold=True)
+        b.jnz(b.cmp('csgel', fast, 0, ty=Ty.W), done, slow_or_oob)
+        b.block(slow_or_oob, cold=True)
+        if use_land:
+            absent = mir.cont(cold=True)
+            b.jnz(b.cmp('ceql', fast, -2, ty=Ty.W), contended, absent)
+            b.block(contended, cold=True)
+            slow = check.not_none(b.call(assets.helper('ll_bytearray_item'), [(Ty.L, ba), (Ty.L, idx)], ty=Ty.L))
+            slow_hit = mir.cont(cold=True)
+            b.jnz(b.cmp('csgel', slow, 0, ty=Ty.W), slow_hit, absent)
+            b.block(absent, cold=True)
+            self._callouts.land(check.not_none(op.landing), state)
+            b.block(slow_hit, cold=True)
+        else:
+            b.jnz(b.cmp('ceql', fast, -2, ty=Ty.W), contended, guards.leave(state))
+            b.block(contended, cold=True)
+            slow = check.not_none(b.call(assets.helper('ll_bytearray_item'), [(Ty.L, ba), (Ty.L, idx)], ty=Ty.L))
+            guards.must(b.cmp('csgel', slow, 0, ty=Ty.W), state)
+        slow_blk = check.not_none(b.cur_block).label
+        b.jmp(done)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((fast_blk, fast), (slow_blk, slow))))
+        return out
+
+    def store_bytearray_item(self, op: StoreByteArrayItem) -> MirValue | None:
+        mir = self._mir
+        assets = self._assets
+        guards = self._guards
+        b = mir.b
+        ba, idx, val = mir.obj(op.args[0]), mir.val(op.args[1]), mir.val(op.args[2])
+        state = check.not_none(op.state)
+        if not mir.inline_fast:
+            ok = check.not_none(b.call(
+                assets.helper('ll_bytearray_store'),
+                [(Ty.L, ba), (Ty.L, idx), (Ty.L, val)],
+                ty=Ty.W,
+            ))
+            guards.must(ok, state)
+            return None
+
+        rc = check.not_none(emit_ll(
+            mir,
+            _ll_bytearray_store_inline,
+            [
+                (ba, LL_MTYPES['ptr']),
+                (idx, LL_MTYPES['i64']),
+                (val, LL_MTYPES['i64']),
+                (mir.tid, LL_MTYPES['u64']),
+            ],
+            syms={'PyMutex_Unlock': assets.address('PyMutex_Unlock')},
+        ))
+        done, slow_or_oob, contended = mir.cont(), mir.cont(cold=True), mir.cont(cold=True)
+        b.jnz(b.cmp('csgtw', rc, 0, ty=Ty.W), done, slow_or_oob)
+        b.block(slow_or_oob, cold=True)
+        b.jnz(b.cmp('ceqw', rc, -2, ty=Ty.W), contended, guards.leave(state))
+        b.block(contended, cold=True)
+        ok = check.not_none(b.call(
+            assets.helper('ll_bytearray_store'),
+            [(Ty.L, ba), (Ty.L, idx), (Ty.L, val)],
+            ty=Ty.W,
+        ))
+        guards.must(ok, state)
+        b.jmp(done)
+        b.block(done)
+        return None
+
+    def bytearray_slice(self, op: ByteArraySlice) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        res = check.not_none(b.call(
+            self._assets.helper('ll_bytearray_slice'),
+            [
+                (Ty.L, mir.obj(op.args[0])),
+                (Ty.L, mir.val(op.args[1])),
+                (Ty.L, mir.val(op.args[2])),
+                (Ty.W, MirConst(op.none_mask)),
+            ],
+            ty=Ty.L,
+        ))
+        self._guards.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+        return b.sr_steal(res)
 
 
 ##
 
 
 @lowers(BytesConcat)
-def _bytes_concat(e: Emitter, op: BytesConcat) -> MirValue | None:
-    b = e.b
-    n = len(op.args)
-    if n == 2:
-        res = check.not_none(b.call(
-            e.helper('ll_bytes_concat'),
-            [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
-            ty=Ty.L,
-        ))
-    elif n == 3:
-        res = check.not_none(b.call(
-            e.helper('ll_bytes_concat3'),
-            [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, e.obj(op.args[2]))],
-            ty=Ty.L,
-        ))
-    else:
-        scratch = e.scratch
-        for k, a in enumerate(op.args):
-            b.store(e.obj(a), b.add(scratch, 8 * k), ty=Ty.L)
-        res = check.not_none(b.call(
-            e.helper('ll_bytes_join_arr'),
-            [(Ty.L, scratch), (Ty.L, MirConst(n))],
-            ty=Ty.L,
-        ))
-
-    ok = e.cont()
-    b.jnz_nonnull(res, ok, e.oom())
-    b.block(ok)
-    return b.sr_steal(res)
+def _bytes_concat(lo: Lowerer, op: BytesConcat) -> MirValue | None:
+    return lo.builtins.bytes.bytes_concat(op)
 
 
 @lowers(BytesSlice)
-def _bytes_slice(e: Emitter, op: BytesSlice) -> MirValue | None:
-    b = e.b
-    res = check.not_none(b.call(
-        e.helper('ll_bytes_slice'),
-        [
-            (Ty.L, e.obj(op.args[0])),
-            (Ty.L, e.val(op.args[1])),
-            (Ty.L, e.val(op.args[2])),
-            (Ty.W, MirConst(op.none_mask)),
-        ],
-        ty=Ty.L,
-    ))
-    ok = e.cont()
-    b.jnz_nonnull(res, ok, e.oom())
-    b.block(ok)
-    return b.sr_steal(res)
+def _bytes_slice(lo: Lowerer, op: BytesSlice) -> MirValue | None:
+    return lo.builtins.bytes.bytes_slice(op)
 
 
 @lowers(ByteArrayExtend)
-def _bytearray_extend(e: Emitter, op: ByteArrayExtend) -> MirValue | None:
-    b = e.b
-    ok = check.not_none(b.call(
-        e.helper('ll_bytearray_iadd_bytes'),
-        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
-        ty=Ty.W,
-    ))
-    e.must(ok, check.not_none(op.state))
-    return None
+def _bytearray_extend(lo: Lowerer, op: ByteArrayExtend) -> MirValue | None:
+    return lo.builtins.bytes.bytearray_extend(op)
 
 
 @lowers(ByteArrayNew)
-def _bytearray_new(e: Emitter, op: ByteArrayNew) -> MirValue | None:
-    b = e.b
-    res = check.not_none(b.call(
-        e.helper('ll_bytearray_new_zero'),
-        [(Ty.L, e.val(op.args[0]))],
-        ty=Ty.L,
-    ))
-    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
-    return b.sr_steal(res)
+def _bytearray_new(lo: Lowerer, op: ByteArrayNew) -> MirValue | None:
+    return lo.builtins.bytes.bytearray_new(op)
 
 
 @lowers(BytesNew)
-def _bytes_new(e: Emitter, op: BytesNew) -> MirValue | None:
-    b = e.b
-    res = check.not_none(b.call(
-        e.helper('ll_bytes_new_zero'),
-        [(Ty.L, e.val(op.args[0]))],
-        ty=Ty.L,
-    ))
-    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
-    return b.sr_steal(res)
+def _bytes_new(lo: Lowerer, op: BytesNew) -> MirValue | None:
+    return lo.builtins.bytes.bytes_new(op)
 
 
 @lowers(ByteArrayExtendZero)
-def _bytearray_extend_zero(e: Emitter, op: ByteArrayExtendZero) -> MirValue | None:
-    b = e.b
-    ok = check.not_none(b.call(
-        e.helper('ll_bytearray_extend_zero'),
-        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1]))],
-        ty=Ty.W,
-    ))
-    e.must(ok, check.not_none(op.state))
-    return None
+def _bytearray_extend_zero(lo: Lowerer, op: ByteArrayExtendZero) -> MirValue | None:
+    return lo.builtins.bytes.bytearray_extend_zero(op)
 
 
 @lowers(BytesToInt)
-def _bytes_to_int(e: Emitter, op: BytesToInt) -> MirValue | None:
-    b = e.b
-    val = check.not_none(emit_ll(
-        e,
-        _ll_bytes_to_int_inline,
-        [(e.obj(op.args[0]), LL_MTYPES['ptr'])],
-        spec={'big_endian': op.big_endian},
-    ))
-    e.must(b.cmp('csgel', val, 0, ty=Ty.W), check.not_none(op.state))
-    return val
+def _bytes_to_int(lo: Lowerer, op: BytesToInt) -> MirValue | None:
+    return lo.builtins.bytes.bytes_to_int(op)
 
 
 @lowers(BytesSliceToInt)
-def _bytes_slice_to_int(e: Emitter, op: BytesSliceToInt) -> MirValue | None:
-    b = e.b
-    val = check.not_none(emit_ll(
-        e,
-        _ll_bytes_slice_to_int_inline,
-        [
-            (e.obj(op.args[0]), LL_MTYPES['ptr']),
-            (e.val(op.args[1]), LL_MTYPES['i64']),
-            (e.val(op.args[2]), LL_MTYPES['i64']),
-        ],
-        spec={'none_mask': op.none_mask, 'big_endian': op.big_endian},
-    ))
-    e.must(b.cmp('csgel', val, 0, ty=Ty.W), check.not_none(op.state))
-    return val
+def _bytes_slice_to_int(lo: Lowerer, op: BytesSliceToInt) -> MirValue | None:
+    return lo.builtins.bytes.bytes_slice_to_int(op)
 
 
 @lowers(BytesEqual)
-def _bytes_equal(e: Emitter, op: BytesEqual) -> MirValue | None:
-    b = e.b
-    eq = check.not_none(b.call(
-        e.helper('ll_bytes_eq'),
-        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
-        ty=Ty.W,
-    ))
-    return b.cmp('ceqw' if op.negate else 'cnew', eq, 0, ty=Ty.W)
+def _bytes_equal(lo: Lowerer, op: BytesEqual) -> MirValue | None:
+    return lo.builtins.bytes.bytes_equal(op)
 
 
 @lowers(BytesItem)
-def _bytes_item(e: Emitter, op: BytesItem) -> MirValue | None:
-    b = e.b
-    state = check.not_none(op.state)
-    val = check.not_none(emit_ll(
-        e,
-        _ll_bytes_item_inline,
-        [(e.obj(op.args[0]), LL_MTYPES['ptr']), (e.val(op.args[1]), LL_MTYPES['i64'])],
-    ))
-    if op.landing is not None:
-        ok, absent = e.cont(), e.cont(cold=True)
-        b.jnz(b.cmp('csgel', val, 0, ty=Ty.W), ok, absent)
-        b.block(absent, cold=True)
-        e.land(op.landing, state)
-        b.block(ok)
-    else:
-        e.must(b.cmp('csgel', val, 0, ty=Ty.W), state)
-    return val
+def _bytes_item(lo: Lowerer, op: BytesItem) -> MirValue | None:
+    return lo.builtins.bytes.bytes_item(op)
 
 
 @lowers(ByteArrayItem)
-def _bytearray_item(e: Emitter, op: ByteArrayItem) -> MirValue | None:
-    b = e.b
-    ba, idx = e.obj(op.args[0]), e.val(op.args[1])
-    state = check.not_none(op.state)
-    use_land = op.landing is not None and bool(_BA_VALID)
-    if not e.inline_fast:
-        val = check.not_none(b.call(e.helper('ll_bytearray_item'), [(Ty.L, ba), (Ty.L, idx)], ty=Ty.L))
-        if use_land:
-            ok, absent = e.cont(), e.cont(cold=True)
-            b.jnz(b.cmp('csgel', val, 0, ty=Ty.W), ok, absent)
-            b.block(absent, cold=True)
-            e.land(check.not_none(op.landing), state)
-            b.block(ok)
-        else:
-            e.must(b.cmp('csgel', val, 0, ty=Ty.W), state)
-        return val
-
-    fast = check.not_none(emit_ll(
-        e,
-        _ll_bytearray_item_inline,
-        [(ba, LL_MTYPES['ptr']), (idx, LL_MTYPES['i64']), (e.tid, LL_MTYPES['u64'])],
-        syms={'PyMutex_Unlock': e.address('PyMutex_Unlock')},
-    ))
-    fast_blk = check.not_none(b.cur_block).label
-    done, slow_or_oob, contended = e.cont(), e.cont(cold=True), e.cont(cold=True)
-    b.jnz(b.cmp('csgel', fast, 0, ty=Ty.W), done, slow_or_oob)
-    b.block(slow_or_oob, cold=True)
-    if use_land:
-        absent = e.cont(cold=True)
-        b.jnz(b.cmp('ceql', fast, -2, ty=Ty.W), contended, absent)
-        b.block(contended, cold=True)
-        slow = check.not_none(b.call(e.helper('ll_bytearray_item'), [(Ty.L, ba), (Ty.L, idx)], ty=Ty.L))
-        slow_hit = e.cont(cold=True)
-        b.jnz(b.cmp('csgel', slow, 0, ty=Ty.W), slow_hit, absent)
-        b.block(absent, cold=True)
-        e.land(check.not_none(op.landing), state)
-        b.block(slow_hit, cold=True)
-    else:
-        b.jnz(b.cmp('ceql', fast, -2, ty=Ty.W), contended, e.leave(state))
-        b.block(contended, cold=True)
-        slow = check.not_none(b.call(e.helper('ll_bytearray_item'), [(Ty.L, ba), (Ty.L, idx)], ty=Ty.L))
-        e.must(b.cmp('csgel', slow, 0, ty=Ty.W), state)
-    slow_blk = check.not_none(b.cur_block).label
-    b.jmp(done)
-    b.block(done)
-    out = b.tmp()
-    b.emit(MirPhi(out, Ty.L, ((fast_blk, fast), (slow_blk, slow))))
-    return out
+def _bytearray_item(lo: Lowerer, op: ByteArrayItem) -> MirValue | None:
+    return lo.builtins.bytes.bytearray_item(op)
 
 
 @lowers(StoreByteArrayItem)
-def _store_bytearray_item(e: Emitter, op: StoreByteArrayItem) -> MirValue | None:
-    b = e.b
-    ba, idx, val = e.obj(op.args[0]), e.val(op.args[1]), e.val(op.args[2])
-    state = check.not_none(op.state)
-    if not e.inline_fast:
-        ok = check.not_none(b.call(
-            e.helper('ll_bytearray_store'), [(Ty.L, ba), (Ty.L, idx), (Ty.L, val)], ty=Ty.W,
-        ))
-        e.must(ok, state)
-        return None
-
-    rc = check.not_none(emit_ll(
-        e,
-        _ll_bytearray_store_inline,
-        [
-            (ba, LL_MTYPES['ptr']),
-            (idx, LL_MTYPES['i64']),
-            (val, LL_MTYPES['i64']),
-            (e.tid, LL_MTYPES['u64']),
-        ],
-        syms={'PyMutex_Unlock': e.address('PyMutex_Unlock')},
-    ))
-    done, slow_or_oob, contended = e.cont(), e.cont(cold=True), e.cont(cold=True)
-    b.jnz(b.cmp('csgtw', rc, 0, ty=Ty.W), done, slow_or_oob)
-    b.block(slow_or_oob, cold=True)
-    b.jnz(b.cmp('ceqw', rc, -2, ty=Ty.W), contended, e.leave(state))
-    b.block(contended, cold=True)
-    ok = check.not_none(b.call(
-        e.helper('ll_bytearray_store'), [(Ty.L, ba), (Ty.L, idx), (Ty.L, val)], ty=Ty.W,
-    ))
-    e.must(ok, state)
-    b.jmp(done)
-    b.block(done)
-    return None
+def _store_bytearray_item(lo: Lowerer, op: StoreByteArrayItem) -> MirValue | None:
+    return lo.builtins.bytes.store_bytearray_item(op)
 
 
 @lowers(ByteArraySlice)
-def _bytearray_slice(e: Emitter, op: ByteArraySlice) -> MirValue | None:
-    b = e.b
-    res = check.not_none(b.call(
-        e.helper('ll_bytearray_slice'),
-        [
-            (Ty.L, e.obj(op.args[0])),
-            (Ty.L, e.val(op.args[1])),
-            (Ty.L, e.val(op.args[2])),
-            (Ty.W, MirConst(op.none_mask)),
-        ],
-        ty=Ty.L,
-    ))
-    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
-    return b.sr_steal(res)
+def _bytearray_slice(lo: Lowerer, op: ByteArraySlice) -> MirValue | None:
+    return lo.builtins.bytes.bytearray_slice(op)

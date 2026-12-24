@@ -25,6 +25,7 @@ import weakref
 from ...clean import defer_clean_warm
 from ...clean import is_scratch_thread
 from ...targets import get_native_target
+from ...utils import dataclasses as dc
 from .artifact import ArtifactFormatError
 from .artifact import CachedArtifact
 from .artifact import decode_artifact
@@ -92,6 +93,58 @@ def _dir_sig(path: str) -> tuple[int, int, int] | None:
     return (st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
 
 
+@dc.dataclass(frozen=True, kw_only=True, slots=True)
+class PackStoreIdentity:
+    """Target architecture, cache epoch, and optional owning package root for a `PackStore`."""
+
+    arch: str | None = None
+    epoch: str | None = None
+    epoch_mode: EpochMode = 'fast'
+    pkg_root_dir: str | None = None
+
+
+DEFAULT_PACK_STORE_IDENTITY = PackStoreIdentity()
+
+
+@dc.dataclass(frozen=True, kw_only=True, slots=True)
+class PackBatchConfig:
+    """Memtable flush thresholds and write durability for a `PackStore`."""
+
+    flush_entries: int = 32
+    flush_bytes: int = 262_144
+    fsync: bool = False
+
+
+DEFAULT_PACK_BATCH_CONFIG = PackBatchConfig()
+
+
+@dc.dataclass(frozen=True, kw_only=True, slots=True)
+class PackCompactionConfig:
+    """LSM pack compaction trigger, size cap, and multi-variant retention limits."""
+
+    compact_threshold: int = 6
+    auto_compact: bool = True
+    max_bytes: int = 0
+    max_variants: int = 4
+
+
+DEFAULT_PACK_COMPACTION_CONFIG = PackCompactionConfig()
+
+
+@dc.dataclass(frozen=True, kw_only=True, slots=True)
+class PackStoreConfig:
+    """Grouped configuration for `PackStore` and `DiskCacheStore`."""
+
+    identity: PackStoreIdentity = DEFAULT_PACK_STORE_IDENTITY
+    batch: PackBatchConfig = DEFAULT_PACK_BATCH_CONFIG
+    compaction: PackCompactionConfig = DEFAULT_PACK_COMPACTION_CONFIG
+    read_only: bool = False
+    compress: bool = True
+
+
+DEFAULT_PACK_STORE_CONFIG = PackStoreConfig()
+
+
 class PackStore:
     """
     Single-directory LSM packfile store for one `(pack_dir, arch, epoch)`.
@@ -102,36 +155,26 @@ class PackStore:
     def __init__(
             self,
             pack_dir: str,
-            *,
-            arch: str | None = None,
-            epoch: str | None = None,
-            epoch_mode: EpochMode = 'fast',
-            pkg_root_dir: str | None = None,
-            read_only: bool = False,
-            compress: bool = True,
-            max_variants: int = 4,
-            flush_entries: int = 32,
-            flush_bytes: int = 262_144,
-            compact_threshold: int = 6,
-            auto_compact: bool = True,
-            max_bytes: int = 0,
-            fsync: bool = False,
+            config: PackStoreConfig = DEFAULT_PACK_STORE_CONFIG,
     ) -> None:
         super().__init__()
 
+        ident = config.identity
+        batch = config.batch
+        comp = config.compaction
         self._pack_dir = os.path.abspath(pack_dir)
-        self._arch = arch if arch is not None else get_native_target().arch
-        self._epoch = epoch if epoch is not None else current_epoch(mode=epoch_mode)
-        self._pkg_root_dir = os.path.abspath(pkg_root_dir) if pkg_root_dir is not None else None
-        self._read_only = bool(read_only)
-        self._compress = bool(compress)
-        self._max_variants = max(1, int(max_variants))
-        self._flush_entries = max(1, int(flush_entries))
-        self._flush_bytes = max(1, int(flush_bytes))
-        self._compact_threshold = max(2, int(compact_threshold))
-        self._auto_compact = bool(auto_compact)
-        self._max_bytes = max(0, int(max_bytes))
-        self._fsync = bool(fsync)
+        self._arch = ident.arch if ident.arch is not None else get_native_target().arch
+        self._epoch = ident.epoch if ident.epoch is not None else current_epoch(mode=ident.epoch_mode)
+        self._pkg_root_dir = os.path.abspath(ident.pkg_root_dir) if ident.pkg_root_dir is not None else None
+        self._read_only = bool(config.read_only)
+        self._compress = bool(config.compress)
+        self._max_variants = max(1, int(comp.max_variants))
+        self._flush_entries = max(1, int(batch.flush_entries))
+        self._flush_bytes = max(1, int(batch.flush_bytes))
+        self._compact_threshold = max(2, int(comp.compact_threshold))
+        self._auto_compact = bool(comp.auto_compact)
+        self._max_bytes = max(0, int(comp.max_bytes))
+        self._fsync = bool(batch.fsync)
 
         self._lock = threading.Lock()
         self._pending: dict[tuple[int, bytes, bytes], PackWriteItem] = {}
@@ -843,39 +886,11 @@ class DiskCacheStore(PackStore):
     def __init__(
             self,
             root: str,
-            *,
-            arch: str | None = None,
-            epoch: str | None = None,
-            epoch_mode: EpochMode = 'fast',
-            pkg_root_dir: str | None = None,
-            read_only: bool = False,
-            compress: bool = True,
-            max_variants: int = 4,
-            flush_entries: int = 32,
-            flush_bytes: int = 262_144,
-            compact_threshold: int = 6,
-            auto_compact: bool = True,
-            max_bytes: int = 0,
-            fsync: bool = False,
+            config: PackStoreConfig = DEFAULT_PACK_STORE_CONFIG,
     ) -> None:
         self._base_root = os.path.abspath(root)
         pack_dir = os.path.join(self._base_root, str(CACHE_FORMAT_VERSION))
-        super().__init__(
-            pack_dir,
-            arch=arch,
-            epoch=epoch,
-            epoch_mode=epoch_mode,
-            pkg_root_dir=pkg_root_dir,
-            read_only=read_only,
-            compress=compress,
-            max_variants=max_variants,
-            flush_entries=flush_entries,
-            flush_bytes=flush_bytes,
-            compact_threshold=compact_threshold,
-            auto_compact=auto_compact,
-            max_bytes=max_bytes,
-            fsync=fsync,
-        )
+        super().__init__(pack_dir, config)
 
     @property
     def root(self) -> str:

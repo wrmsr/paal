@@ -8,12 +8,12 @@ from ...ir.ops import LoadLocal
 from ...ir.values import Value
 from ...profiling.kinds.callees import Callees
 from ..builtins import SUBSCR
-from .constants import _ARITH
-from .constants import _BITWISE_OPARGS
+from ..capabilities.constants import _ARITH
+from ..capabilities.constants import _BITWISE_OPARGS
 
 
 if ta.TYPE_CHECKING:
-    from .context import LiftContext
+    from ..capabilities.scopes import LiftScopeStack
 
 
 ##
@@ -22,9 +22,10 @@ if ta.TYPE_CHECKING:
 class ArrayTypeInferrer:
     """Infers whether `array.array[i]` produces `int` or `float` from profiles and bytecode uses."""
 
-    def __init__(self, ctx: LiftContext) -> None:
+    def __init__(self, scopes: LiftScopeStack) -> None:
         super().__init__()
-        self._ctx = ctx
+
+        self._scopes = scopes
 
     def array_elem_kind(self, instr: DecodedInstr, container: Value | None = None) -> type | None:
         """
@@ -33,12 +34,12 @@ class ArrayTypeInferrer:
         consumer/store inference only when the profile recorded mixed or unspecialized array typecodes.
         """
 
-        ctx = self._ctx
-        prof_elem = ctx.profile.operand_array_elem(instr.offset)
+        scopes = self._scopes
+        prof_elem = scopes.profile.operand_array_elem(instr.offset)
         if prof_elem in (int, float):
             return prof_elem
 
-        site = ctx.site(instr)
+        site = scopes.site(instr)
         if site is None:
             return None
         block, idx = site
@@ -65,7 +66,7 @@ class ArrayTypeInferrer:
             pos: int,
             visited: set[int] | None,
     ) -> type | None:
-        ctx = self._ctx
+        scopes = self._scopes
         name = nxt.opinfo.name
         if name == 'BINARY_OP':
             if nxt.oparg == SUBSCR and pos == 1:
@@ -74,7 +75,7 @@ class ArrayTypeInferrer:
                 return int
             if _ARITH.get(nxt.oparg) == 'div':
                 return float
-            prof = ctx.profile.operand_types(nxt.offset)
+            prof = scopes.profile.operand_types(nxt.offset)
             if prof is not None and len(prof) == 2:
                 if float in prof:
                     return float
@@ -86,7 +87,7 @@ class ArrayTypeInferrer:
             return int
 
         if name == 'LOAD_ATTR':
-            if ctx.code.co_names[nxt.oparg >> 1] in ('bit_count', 'bit_length'):
+            if scopes.code.co_names[nxt.oparg >> 1] in ('bit_count', 'bit_length'):
                 return int
             return None
 
@@ -94,8 +95,8 @@ class ArrayTypeInferrer:
             if pos == 2:
                 return int
             if pos == 0:
-                prof = ctx.profile.operand_types(nxt.offset)
-                nums = ctx.profile.operand_numbers(nxt.offset)
+                prof = scopes.profile.operand_types(nxt.offset)
+                nums = scopes.profile.operand_numbers(nxt.offset)
                 if (
                         prof is not None and
                         len(prof) >= 1 and
@@ -106,7 +107,7 @@ class ArrayTypeInferrer:
             return None
 
         if name == 'COMPARE_OP':
-            prof = ctx.profile.operand_types(nxt.offset)
+            prof = scopes.profile.operand_types(nxt.offset)
             if prof is not None and len(prof) == 2:
                 if float in prof:
                     return float
@@ -115,7 +116,7 @@ class ArrayTypeInferrer:
             return None
 
         if name == 'CALL':
-            cal = ctx.profile.read(Callees, nxt.offset)
+            cal = scopes.profile.read(Callees, nxt.offset)
             if cal is not None and cal.kind == 'class' and cal.cls is range:
                 return int
             return None
@@ -165,7 +166,7 @@ class ArrayTypeInferrer:
             return None
         visited.add(slot)
         saw_int = False
-        for blk in self._ctx.decoded.blocks:
+        for blk in self._scopes.decoded.blocks:
             for j, bi in enumerate(blk.instrs):
                 bname = bi.opinfo.name
                 if bname in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
@@ -197,9 +198,9 @@ class ArrayTypeInferrer:
     def _array_slot_store_kind(self, slot: int) -> type | None:
         """Check `STORE_SUBSCR` / `BINARY_OP []` sites on local `slot` for profiled `int` vs `float` element types."""
 
-        ctx = self._ctx
+        scopes = self._scopes
         saw_int = False
-        for blk in ctx.decoded.blocks:
+        for blk in scopes.decoded.blocks:
             instrs = blk.instrs
             for j, bi in enumerate(instrs):
                 if bi.opinfo.name != 'STORE_SUBSCR' or j < 1:
@@ -217,8 +218,8 @@ class ArrayTypeInferrer:
                 )
                 if not hit_slot:
                     continue
-                prof = ctx.profile.operand_types(bi.offset)
-                nums = ctx.profile.operand_numbers(bi.offset)
+                prof = scopes.profile.operand_types(bi.offset)
+                nums = scopes.profile.operand_numbers(bi.offset)
                 if prof is not None and len(prof) >= 1:
                     if prof[0] is float or (nums and nums[0]):
                         return float

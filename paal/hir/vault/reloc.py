@@ -3,7 +3,7 @@ Relocatable HIR lowering, `$__pt` MIR rewriting, fail-closed constant auditing, 
 
 Orchestrates:
 1. Pre-lowering graph analysis (`analyzerules.analyze_graph` + `flowtypes.compute_flow_types`).
-2. `RelocatingLowerer` (`mirrewrite.RelocatingLowerer`) capturing runtime allocations and version provenance.
+2. `RelocationLowerHooks` (`mirrewrite.RelocationLowerHooks`) capturing runtime allocations and version provenance.
 3. Unmodified `legalize(ir, helpers, ...)` + post-legalize `$__pt` rewriting and constant auditing (`mirrewrite`).
 4. Optional secondary frameless (`_fl`) and tertiary unboxed-int (`_ub`) relocatable parts via shared helpers.
 """
@@ -43,6 +43,10 @@ from ..lowering.frameless import UNBOXED_MAX_MACHINE_BYTES
 from ..lowering.frameless import can_frameless
 from ..lowering.frameless import can_frameless_coro
 from ..lowering.frameless import compute_unboxed_sig
+from ..lowering.inputs import LowerOptions
+from ..lowering.inputs import LowerTarget
+from ..lowering.inputs import LowerVariant
+from ..lowering.mirlowering import Lowerer
 from ..profiling.kinds.operand_types import OperandTypes
 from ..profiling.kinds.receivers import Receivers
 from ..profiling.probes import the
@@ -59,7 +63,7 @@ from .artifact import PatchSlot
 from .epoch import current_epoch
 from .keys import VariantSpec
 from .keys import code_digest
-from .mirrewrite import RelocatingLowerer
+from .mirrewrite import RelocationLowerHooks
 from .mirrewrite import _assemble_relocatable
 from .mirrewrite import _build_deopt_table_spec
 from .mirrewrite import _rewrite_mir_with_patch_table
@@ -211,36 +215,40 @@ def _compile_secondary_part(
         obj_by_id=analysis.obj_by_id,
     )
 
-    part_lowerer = RelocatingLowerer(
-        graph,
-        code,
-        helpers=helpers,
-        name=sym_name(code, made.tier.kind) + name_suffix,
-        notes=None,
-        header=None,
-        site_plans=made.site_plans,
-        force_leave=None,
-        force_side=None,
-        direct_entries=direct_entries,
-        use_deps=use_deps,
-        arch=arch,
-        frameless=True,
-        coro_start=coro_start,
-        unboxed_sig=unboxed_sig,
-        analysis=part_analysis,
+    part_hooks = RelocationLowerHooks(part_analysis)
+    part_lowerer = Lowerer(
+        LowerTarget(
+            graph=graph,
+            code=code,
+            helpers=helpers,
+            name=sym_name(code, made.tier.kind) + name_suffix,
+        ),
+        LowerOptions(
+            site_plans=made.site_plans,
+            direct_entries=direct_entries,
+            use_deps=use_deps,
+            arch=arch,
+            relocating=True,
+        ),
+        LowerVariant(
+            frameless=True,
+            coro_start=coro_start,
+            unboxed_sig=unboxed_sig,
+        ),
+        hooks=part_hooks,
     )
 
     try:
         part_ir: MirFunction | None = part_lowerer.lower()
-        part_sw = tuple(part_lowerer.site_word_specs)
-        part_st = tuple(part_lowerer.subtype_table_specs)
-        part_bc = tuple(part_lowerer.body_cell_specs)
-        part_dg = tuple(part_lowerer.watched_globals_specs)
-        part_dt = tuple(part_lowerer.watched_types_specs)
-        part_df = tuple(part_lowerer.watched_funcs_specs)
-        if part_lowerer.deps.has_deps:
-            part_lowerer.deps.release()
-        part_lowerer.body_cells = None
+        part_sw = tuple(part_hooks.site_word_specs)
+        part_st = tuple(part_hooks.subtype_table_specs)
+        part_bc = tuple(part_hooks.body_cell_specs)
+        part_dg = tuple(part_hooks.watched_globals_specs)
+        part_dt = tuple(part_hooks.watched_types_specs)
+        part_df = tuple(part_hooks.watched_funcs_specs)
+        if part_lowerer.deps.deps.has_deps:
+            part_lowerer.deps.deps.release()
+        part_lowerer.deps.release_body_cells()
     except (UnsupportedError, UncacheableError):
         return None
 
@@ -270,7 +278,7 @@ def _compile_secondary_part(
             worker=reloc_worker,
             stackmaps_out=part_smaps,
         )
-        part_deopt_spec = _build_deopt_table_spec(part_lowerer.deopt_table, part_analysis.addr_map, part_smaps)
+        part_deopt_spec = _build_deopt_table_spec(part_lowerer.assets.deopt_table, part_analysis.addr_map, part_smaps)
         return FramelessPart(
             text_bytes=part_text,
             pt_offset=part_pt_off,
@@ -446,36 +454,38 @@ def compile_relocatable(
         base_addr_map = dict(analysis.addr_map)
         eff_use_deps = use_deps and made.use_deps and target is None
 
-        lowerer = RelocatingLowerer(
-            graph,
-            code,
-            helpers=helpers,
-            name=sym_name(code, made.tier.kind),
-            notes=None,
-            header=None,
-            site_plans=made.site_plans,
-            force_leave=None,
-            force_side=None,
-            direct_entries=direct_entries,
-            use_deps=eff_use_deps,
-            arch=arch,
-            analysis=analysis,
+        hooks = RelocationLowerHooks(analysis)
+        lowerer = Lowerer(
+            LowerTarget(
+                graph=graph,
+                code=code,
+                helpers=helpers,
+                name=sym_name(code, made.tier.kind),
+            ),
+            LowerOptions(
+                site_plans=made.site_plans,
+                direct_entries=direct_entries,
+                use_deps=eff_use_deps,
+                arch=arch,
+                relocating=True,
+            ),
+            hooks=hooks,
         )
 
         ir = lowerer.lower()
         _filter_immortal_meta(ir, analysis)
-        leaves = lowerer.leaves
-        sides = lowerer.sides
-        site_word_specs = tuple(lowerer.site_word_specs)
-        subtype_table_specs = tuple(lowerer.subtype_table_specs)
-        body_cell_specs = tuple(lowerer.body_cell_specs)
-        dep_globals = tuple(lowerer.watched_globals_specs)
-        dep_types = tuple(lowerer.watched_types_specs)
-        dep_funcs = tuple(lowerer.watched_funcs_specs)
-        has_deps = lowerer.deps.has_deps
-        if lowerer.deps.has_deps:
-            lowerer.deps.release()
-        lowerer.body_cells = None
+        leaves = lowerer.mir.leaves
+        sides = lowerer.mir.sides
+        site_word_specs = tuple(hooks.site_word_specs)
+        subtype_table_specs = tuple(hooks.subtype_table_specs)
+        body_cell_specs = tuple(hooks.body_cell_specs)
+        dep_globals = tuple(hooks.watched_globals_specs)
+        dep_types = tuple(hooks.watched_types_specs)
+        dep_funcs = tuple(hooks.watched_funcs_specs)
+        has_deps = lowerer.deps.deps.has_deps
+        if has_deps:
+            lowerer.deps.deps.release()
+        lowerer.deps.release_body_cells()
 
         mir: MirFunction | None = None
         rewritten_mir: MirFunction | None = None
@@ -496,7 +506,7 @@ def compile_relocatable(
                 worker=reloc_worker,
                 stackmaps_out=normal_smaps,
             )
-            deopt_table_spec = _build_deopt_table_spec(lowerer.deopt_table, analysis.addr_map, normal_smaps)
+            deopt_table_spec = _build_deopt_table_spec(lowerer.assets.deopt_table, analysis.addr_map, normal_smaps)
         finally:
             if rewritten_mir is not None and rewritten_mir is not mir:
                 rewritten_mir.dispose()

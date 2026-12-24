@@ -44,6 +44,8 @@ from ..ir.states import FrameState
 from ..ir.states import StackEntry
 from ..ir.values import Value
 from . import deoptfl
+from .arraylocks import ArrayLocks
+from .assets import RuntimeAssets
 from .deoptvm import DEOPT_TABLE_PLACEHOLDER
 from .deoptvm import REC_FIELD_F32
 from .deoptvm import REC_FIELD_INLINE_OBJ
@@ -86,11 +88,13 @@ from .deoptvm import VREF_NONE
 from .deoptvm import SiteProgram
 from .deoptvm import vref_local_borrow
 from .deoptvm import vref_temp
+from .depstracker import DepsTracker
+from .framesync import FrameSync
+from .lowerrecords import MissTarget
+from .mirstate import MirEmitter
 
 
 if ta.TYPE_CHECKING:
-    from .context import LowerContext
-    from .context import MissTarget
     from .resuming import CalleeResumer
 
 
@@ -132,15 +136,31 @@ _BINOP_RERUN_KIND: ta.Mapping[int, int] = frozendict({
 class DeoptEmitter:
     """Emits `ColdExit`/`ColdCall` sites targeting `hir_deopt_vm` for all cold HIR exit paths."""
 
-    def __init__(self, ctx: LowerContext, resuming: CalleeResumer) -> None:
+    def __init__(
+            self,
+            mir: MirEmitter,
+            assets: RuntimeAssets,
+            deps: DepsTracker,
+            locks: ArrayLocks,
+            frames: FrameSync,
+            resuming: CalleeResumer,
+    ) -> None:
         super().__init__()
 
-        self._ctx = ctx
+        self._mir = mir
+        self._assets = assets
+        self._deps = deps
+        self._locks = locks
+        self._frames = frames
         self._resuming = resuming
 
     @property
-    def ctx(self) -> LowerContext:
-        return self._ctx
+    def mir(self) -> MirEmitter:
+        return self._mir
+
+    @property
+    def assets(self) -> RuntimeAssets:
+        return self._assets
 
     #
     # Shared value & virtual-object encoding primitives
@@ -156,7 +176,7 @@ class DeoptEmitter:
                 return V_TRUE_SR
             if v.obj is False:
                 return V_FALSE_SR
-            mv = self._ctx.val(v)
+            mv = self._mir.val(v)
             return prog.val(mv, is_ptr=isinstance(mv, MirConst))
 
         if isinstance(v, ConstInt):
@@ -169,19 +189,20 @@ class DeoptEmitter:
             bits = _U64_STRUCT.unpack(_F64_STRUCT.pack(v.obj))[0]
             return prog.const_u64(bits)
 
-        return prog.val(self._ctx.val(v))
+        return prog.val(self._mir.val(v))
 
     def emit_unlock_arrays(self, prog: SiteProgram) -> None:
-        lo = self._ctx
-        n_locks = lo.array_lock_count
-        n_caches = lo.array_cache_count
+        locks = self._locks
+        assets = self._assets
+        n_locks = locks.array_lock_count
+        n_caches = locks.array_cache_count
         if n_locks <= 0 and n_caches <= 0:
             return
 
-        v_lbuf = prog.val(check.not_none(lo.array_lock_buf)) if n_locks > 0 else V_NULL
-        if n_caches > 0 and lo.can_resolve_helper('ll_array_cache_clear'):
-            v_cbuf = prog.val(lo.array_cache_buf)
-            v_clr = prog.const_addr(lo.address('ll_array_cache_clear'))
+        v_lbuf = prog.val(check.not_none(locks.array_lock_buf)) if n_locks > 0 else V_NULL
+        if n_caches > 0 and assets.can_resolve_helper('ll_array_cache_clear'):
+            v_cbuf = prog.val(locks.array_cache_buf)
+            v_clr = prog.const_addr(assets.address('ll_array_cache_clear'))
             eff_caches = n_caches
         else:
             v_cbuf = V_NULL
@@ -196,7 +217,7 @@ class DeoptEmitter:
             prog: SiteProgram,
             miss_targets: ta.Sequence[MissTarget],
     ) -> None:
-        lo = self._ctx
+        assets = self._assets
         for mt in miss_targets:
             v_obj = prog.val(mt.obj_val, is_ptr=isinstance(mt.obj_val, MirConst))
             if mt.is_sr:
@@ -204,7 +225,7 @@ class DeoptEmitter:
             args = [prog.const_addr(mt.word_addr), v_obj]
             if mt.extra_word is not None:
                 args.append(prog.const_addr(mt.extra_word) if mt.extra_word else V_NULL)
-            prog.call_helper(prog.const_addr(lo.address(mt.helper_name)), args)
+            prog.call_helper(prog.const_addr(assets.address(mt.helper_name)), args)
 
     def _prepare_elem_sr(
             self,
@@ -259,7 +280,7 @@ class DeoptEmitter:
             fargs: ta.Sequence[Value],
             vc: dict[Value, int] | None,
     ) -> int:
-        lo = self._ctx
+        assets = self._assets
         elem_temps: list[int] = []
         ctor = v.ctor
         if ctor is None:
@@ -276,7 +297,7 @@ class DeoptEmitter:
         else:
             f_vrefs = [self._prepare_elem_sr(prog, a, vc, elem_temps) for a in fargs]
             res_v = prog.mat_record_ctor(
-                prog.const_addr(lo.address('ll_alloc_dataclass_unchecked')),
+                prog.const_addr(assets.address('ll_alloc_dataclass_unchecked')),
                 self.hir_val(prog, v.args[0]),
                 prog.const_addr(ctor.stores_addr),
                 f_vrefs,
@@ -405,7 +426,7 @@ class DeoptEmitter:
             *,
             track_made: bool,
     ) -> tuple[int, int, bool]:
-        """Return `(vref, store_mode, is_made)` matching `LowerContext.frame_form`."""
+        """Return `(vref, store_mode, is_made)` matching `ValueMaterializer.frame_form`."""
 
         if entry.local is not None:
             return vref_local_borrow(entry.local), STORE_MODE_RAW, False
@@ -456,9 +477,9 @@ class DeoptEmitter:
         keeps hot loop counters in SSA registers instead of forcing them to stay in stack memory.
         """
 
-        lo = self._ctx
-        b = lo.b
-        vi = lo.viter
+        mir = self._mir
+        b = mir.b
+        vi = mir.viter
         out: dict[tuple[str, Value], MirValue] = {}
         for entry in stack:
             v = entry.value
@@ -513,7 +534,7 @@ class DeoptEmitter:
         v = entry.value
         if isinstance(v, VirtualSeqIter) and v.sliced:
             if sliced_use_ptr:
-                v_idx = prog.deref_loc(self._ctx.viter.idx[v])
+                v_idx = prog.deref_loc(self._mir.viter.idx[v])
             else:
                 v_idx = prog.val(viter_loads[('idx', v)])
             j_skip = prog.jump_if_eq_i64_placeholder(v_idx, -2)
@@ -531,11 +552,12 @@ class DeoptEmitter:
             *,
             write_minus2: bool,
     ) -> None:
-        lo = self._ctx
+        mir = self._mir
+        assets = self._assets
 
         if isinstance(v, VirtualSeqIter) and v.sliced:
             if write_minus2:
-                idx_alloc = lo.viter.idx[v]
+                idx_alloc = mir.viter.idx[v]
                 v_idx_ptr = prog.val(idx_alloc)
                 v_idx = prog.deref_loc(idx_alloc)
             else:
@@ -550,7 +572,7 @@ class DeoptEmitter:
                 'll_make_list_slice_iter_steal'
             )
             t_it = prog.call_helper(
-                prog.const_addr(lo.address(sl_helper)),
+                prog.const_addr(assets.address(sl_helper)),
                 [self.hir_val(prog, v.args[0]), v_idx, v_end],
                 want_result=True,
                 oom_fatal=True,
@@ -558,7 +580,7 @@ class DeoptEmitter:
             )
             if write_minus2:
                 prog.store_mem_i64_imm(v_idx_ptr, -2)
-            prog.store_frame(lo.nlp + depth, t_it, STORE_MODE_RAW)
+            prog.store_frame(mir.nlp + depth, t_it, STORE_MODE_RAW)
             prog.patch_jump(j_skip)
             return
 
@@ -572,17 +594,17 @@ class DeoptEmitter:
                 helper_name = 'll_make_seq_iter_steal'
 
             t_it = prog.call_helper(
-                prog.const_addr(lo.address(helper_name)),
+                prog.const_addr(assets.address(helper_name)),
                 [self.hir_val(prog, v.args[0]), v_idx],
                 want_result=True,
                 oom_fatal=True,
                 wrap_sr_steal=True,
             )
-            prog.store_frame(lo.nlp + depth, t_it, STORE_MODE_RAW)
+            prog.store_frame(mir.nlp + depth, t_it, STORE_MODE_RAW)
 
         elif isinstance(v, VirtualDictIter):
             t_it = prog.call_helper(
-                prog.const_addr(lo.address('ll_make_dict_iter_steal')),
+                prog.const_addr(assets.address('ll_make_dict_iter_steal')),
                 [
                     self.hir_val(prog, v.args[0]),
                     prog.const_u64(v.mode | (4 if v.frozen else 0)),
@@ -594,11 +616,11 @@ class DeoptEmitter:
                 oom_fatal=True,
                 wrap_sr_steal=True,
             )
-            prog.store_frame(lo.nlp + depth, t_it, STORE_MODE_RAW)
+            prog.store_frame(mir.nlp + depth, t_it, STORE_MODE_RAW)
 
         elif isinstance(v, VirtualSetIter):
             t_it = prog.call_helper(
-                prog.const_addr(lo.address('ll_make_set_iter_steal')),
+                prog.const_addr(assets.address('ll_make_set_iter_steal')),
                 [
                     self.hir_val(prog, v.args[0]),
                     prog.val(viter_loads[('pos', v)]),
@@ -609,7 +631,7 @@ class DeoptEmitter:
                 oom_fatal=True,
                 wrap_sr_steal=True,
             )
-            prog.store_frame(lo.nlp + depth, t_it, STORE_MODE_RAW)
+            prog.store_frame(mir.nlp + depth, t_it, STORE_MODE_RAW)
 
         elif isinstance(v, VirtualTupleIter):
             v_idx = prog.val(viter_loads[('idx', v)])
@@ -619,13 +641,13 @@ class DeoptEmitter:
             prog.xclose_many(arg_vrefs)
             helper_name = 'll_make_rev_iter_steal' if v.reverse else 'll_make_seq_iter_steal'
             t_it = prog.call_helper(
-                prog.const_addr(lo.address(helper_name)),
+                prog.const_addr(assets.address(helper_name)),
                 [t_tup, v_idx],
                 want_result=True,
                 oom_fatal=True,
                 wrap_sr_steal=True,
             )
-            prog.store_frame(lo.nlp + depth, t_it, STORE_MODE_RAW)
+            prog.store_frame(mir.nlp + depth, t_it, STORE_MODE_RAW)
 
         elif isinstance(v, VirtualRangeIter):
             v_step = (
@@ -634,13 +656,13 @@ class DeoptEmitter:
                 prog.val(viter_loads[('step', v)])
             )
             t_it = prog.call_helper(
-                prog.const_addr(lo.address('ll_make_range_iter')),
+                prog.const_addr(assets.address('ll_make_range_iter')),
                 [prog.val(viter_loads[('cur', v)]), prog.val(viter_loads[('rem', v)]), v_step],
                 want_result=True,
                 oom_fatal=True,
                 wrap_sr_steal=True,
             )
-            prog.store_frame(lo.nlp + depth, t_it, STORE_MODE_RAW)
+            prog.store_frame(mir.nlp + depth, t_it, STORE_MODE_RAW)
 
     def _emit_materialize_viter_slots(
             self,
@@ -702,14 +724,15 @@ class DeoptEmitter:
             refill: tuple[int, int, int, int] | None,
             miss_targets: ta.Sequence[MissTarget] = (),
     ) -> None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        assets = self._assets
+        b = mir.b
         b.heading('hir (leave)', here=False)
         b.block(label, cold=True)
 
         viter_loads = self.preload_viter_slots(state.stack)
-        prog = lo.deopt_table.new_site()
-        prog.set_ctx(prog.val(lo.tstate), prog.val(lo.caller_frame), prog.val(b.bytecode), lo.nlp)
+        prog = assets.deopt_table.new_site()
+        prog.set_ctx(prog.val(mir.tstate), prog.val(mir.caller_frame), prog.val(b.bytecode), mir.nlp)
 
         if miss_targets:
             self.emit_miss_targets(prog, miss_targets)
@@ -718,7 +741,7 @@ class DeoptEmitter:
         virt_cache: dict[Value, int] = {}
         self._emit_flush(prog, state, virt_cache)
         for depth, entry in enumerate(state.stack):
-            slot = lo.nlp + depth
+            slot = mir.nlp + depth
             if held.get(slot) != entry:
                 v_form, mode, _ = self._emit_frame_form(prog, entry, virt_cache, track_made=False)
                 self._emit_store_viter_slot(prog, slot, entry, v_form, mode, viter_loads)
@@ -742,25 +765,27 @@ class DeoptEmitter:
         prog.xclose_many(closes)
         prog.ret(V_DEOPT_SENTINEL)
 
-        sid, svals = lo.deopt_table.finish_site(prog)
-        b.cold_exit(sid, lo.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
+        sid, svals = assets.deopt_table.finish_site(prog)
+        b.cold_exit(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
 
     #
     # 2. Framed Release slow paths (quiet, non-quiet, first-tier compact)
 
     def emit_framed_release_quiet(self, op: Release, state: FrameState) -> None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        assets = self._assets
+        held_map = self._frames.held
+        b = mir.b
         viter_loads = self.preload_viter_slots(state.stack)
-        prog = lo.deopt_table.new_site()
-        prog.set_ctx(prog.val(lo.tstate), prog.val(lo.caller_frame), prog.val(b.bytecode), lo.nlp)
+        prog = assets.deopt_table.new_site()
+        prog.set_ctx(prog.val(mir.tstate), prog.val(mir.caller_frame), prog.val(b.bytecode), mir.nlp)
 
         self.emit_unlock_arrays(prog)
         virt_cache: dict[Value, int] = {}
         self._emit_flush(prog, state, virt_cache)
         for depth, entry in enumerate(state.stack):
-            slot = lo.nlp + depth
-            if lo.held.get(slot) == entry:
+            slot = mir.nlp + depth
+            if held_map.get(slot) == entry:
                 continue
             v_form, mode, _ = self._emit_frame_form(prog, entry, virt_cache, track_made=False)
             self._emit_store_viter_slot(prog, slot, entry, v_form, mode, viter_loads)
@@ -779,22 +804,24 @@ class DeoptEmitter:
         prog.set_sp_ip(ip_off=state.instr.resume_offset)
         prog.ret(V_DEOPT_SENTINEL)
 
-        sid, svals = lo.deopt_table.finish_site(prog)
-        b.cold_exit(sid, lo.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
+        sid, svals = assets.deopt_table.finish_site(prog)
+        b.cold_exit(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
 
     def emit_framed_release_slow(self, op: Release, state: FrameState, cont: str, *, leave: bool) -> None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        assets = self._assets
+        held_map = self._frames.held
+        b = mir.b
         viter_loads = self.preload_viter_slots(state.stack)
-        prog = lo.deopt_table.new_site()
-        prog.set_ctx(prog.val(lo.tstate), prog.val(lo.caller_frame), prog.val(b.bytecode), lo.nlp)
+        prog = assets.deopt_table.new_site()
+        prog.set_ctx(prog.val(mir.tstate), prog.val(mir.caller_frame), prog.val(b.bytecode), mir.nlp)
 
         virt_cache: dict[Value, int] = {}
         self._emit_flush(prog, state, virt_cache)
         made: list[int] = []
         for depth, entry in enumerate(state.stack):
-            slot = lo.nlp + depth
-            if lo.held.get(slot) == entry:
+            slot = mir.nlp + depth
+            if held_map.get(slot) == entry:
                 continue
             v_form, mode, is_made = self._emit_frame_form(prog, entry, virt_cache, track_made=not leave)
             self._emit_store_viter_slot(prog, slot, entry, v_form, mode, viter_loads)
@@ -805,7 +832,8 @@ class DeoptEmitter:
         prog.xclose(self.hir_val(prog, op.args[0]))
 
         if not leave:
-            v_dep = prog.const_addr(lo.deps.addr) if lo.has_deps else VREF_NONE
+            deps = self._deps
+            v_dep = prog.const_addr(deps.deps.addr) if deps.has_deps else VREF_NONE
             t_bad = prog.check_frame_or_deps(check_frame_obj=True, v_dep_valid=v_dep)
             j_left = prog.jump_if_nonzero_placeholder(t_bad)
             prog.xclose_many(made)
@@ -825,20 +853,21 @@ class DeoptEmitter:
 
         if leave:
             prog.ret(V_DEOPT_SENTINEL)
-            sid, svals = lo.deopt_table.finish_site(prog)
-            b.cold_exit(sid, lo.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
+            sid, svals = assets.deopt_table.finish_site(prog)
+            b.cold_exit(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
         else:
             prog.ret(prog.const_u64(1))
-            sid, svals = lo.deopt_table.finish_site(prog)
-            rc = check.not_none(b.cold_call(sid, lo.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals))
-            b.jnz(b.cmp('cnel', rc, 0, ty=Ty.W), lo.ret_deopt_label(), cont)
+            sid, svals = assets.deopt_table.finish_site(prog)
+            rc = check.not_none(b.cold_call(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals))
+            b.jnz(b.cmp('cnel', rc, 0, ty=Ty.W), mir.ret_deopt_label(), cont)
 
     def emit_framed_release_compact_slow(self, op: Release, state: FrameState, cont: str) -> None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        assets = self._assets
+        b = mir.b
         viter_loads = self.preload_viter_slots(state.stack)
-        prog = lo.deopt_table.new_site()
-        prog.set_ctx(prog.val(lo.tstate), prog.val(lo.caller_frame), prog.val(b.bytecode), lo.nlp)
+        prog = assets.deopt_table.new_site()
+        prog.set_ctx(prog.val(mir.tstate), prog.val(mir.caller_frame), prog.val(b.bytecode), mir.nlp)
 
         prog.xclose(self.hir_val(prog, op.args[0]))
         t_bad = prog.check_frame_or_deps(check_frame_obj=True)
@@ -855,9 +884,9 @@ class DeoptEmitter:
         prog.set_sp_ip(ip_off=state.instr.resume_offset)
         prog.ret(prog.const_u64(1))
 
-        sid, svals = lo.deopt_table.finish_site(prog)
-        rc = check.not_none(b.cold_call(sid, lo.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals))
-        b.jnz(b.cmp('cnel', rc, 0, ty=Ty.W), lo.ret_deopt_label(), cont)
+        sid, svals = assets.deopt_table.finish_site(prog)
+        rc = check.not_none(b.cold_call(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals))
+        b.jnz(b.cmp('cnel', rc, 0, ty=Ty.W), mir.ret_deopt_label(), cont)
 
     #
     # 3. Spliced callee resuming exit
@@ -983,15 +1012,16 @@ class DeoptEmitter:
             callee_drops: ta.Sequence[Value],
             res_tmp: int,
     ) -> None:
-        lo = self._ctx
+        mir = self._mir
+        assets = self._assets
         call = state.instr
         made_win = [self._emit_own_value(prog, entry.value, virt_cache) for entry in state.stack[base:]]
         for at, ref_v in enumerate(made_win):
-            prog.store_frame(lo.nlp + base + at, ref_v, STORE_MODE_RAW)
+            prog.store_frame(mir.nlp + base + at, ref_v, STORE_MODE_RAW)
         prog.set_sp_ip(depth=len(state.stack))
 
         if not outermost.quiet:
-            callee_sa = 0 if lo.is_forced else _rt.code_state_addr(callee.func.__code__)
+            callee_sa = 0 if mir.is_forced else _rt.code_state_addr(callee.func.__code__)
             prog.note_resume(
                 prog.const_addr(callee_sa) if callee_sa else V_NULL,
                 callee.instr.offset if callee_sa else 0,
@@ -1014,7 +1044,7 @@ class DeoptEmitter:
                 base,
                 window,
                 0,
-                v_e0=prog.const_addr(id(lo.names[call.oparg])),
+                v_e0=prog.const_addr(id(mir.names[call.oparg])),
                 dst_tmp=res_tmp,
             )
 
@@ -1049,7 +1079,7 @@ class DeoptEmitter:
                     base,
                     window,
                     1 if opname == 'LOAD_SUPER_ATTR' else 0,
-                    v_e0=prog.const_addr(lo.address('ll_call_getter')),
+                    v_e0=prog.const_addr(assets.address('ll_call_getter')),
                     v_e1=prog.const_addr(id(outermost.func)),
                     v_e2=prog.const_addr(entered_through),
                     dst_tmp=res_tmp,
@@ -1060,7 +1090,7 @@ class DeoptEmitter:
                     base,
                     window,
                     call.oparg,
-                    v_e0=prog.const_addr(lo.address('ll_getattr')),
+                    v_e0=prog.const_addr(assets.address('ll_getattr')),
                     v_e1=self.hir_val(prog, state.stack[base].value),
                     dst_tmp=res_tmp,
                 )
@@ -1078,10 +1108,10 @@ class DeoptEmitter:
             callee_drops: ta.Sequence[Value],
             res_tmp: int,
     ) -> None:
-        lo = self._ctx
+        mir = self._mir
         prog.set_sp_ip(depth=base)
         if not outermost.quiet:
-            callee_sa = 0 if lo.is_forced else _rt.code_state_addr(callee.func.__code__)
+            callee_sa = 0 if mir.is_forced else _rt.code_state_addr(callee.func.__code__)
             prog.note_resume(
                 prog.const_addr(callee_sa) if callee_sa else V_NULL,
                 callee.instr.offset if callee_sa else 0,
@@ -1159,7 +1189,7 @@ class DeoptEmitter:
             *,
             check_fo_leave: bool,
     ) -> None:
-        lo = self._ctx
+        mir = self._mir
         call = state.instr
 
         # Unified resumed exit tail inside the VM:
@@ -1173,7 +1203,7 @@ class DeoptEmitter:
             t_fo = prog.check_frame_or_deps(check_frame_obj=True)
             j_no_fo = prog.jump_if_zero_placeholder(t_fo)
 
-            next_off = lo.next_offset_of(call.offset)
+            next_off = mir.next_offset_of(call.offset)
             fo_closes = [self.hir_val(prog, dv) for dv in caller_drops]
             fo_closes.extend(self._collect_owned_vr_closes(prog, state, stack_limit=base))
             drop_ids = {id(dv) for dv in state.drops}
@@ -1201,7 +1231,7 @@ class DeoptEmitter:
             self._emit_materialize_viter_slots(prog, state, viter_loads, limit=base, non_sliced_only=True)
             prog.xclose_many(fo_closes)
             if call.opinfo.pushes(call.oparg) == 1:
-                prog.store_frame(lo.nlp + base, v_res, STORE_MODE_STEAL_OBJ)
+                prog.store_frame(mir.nlp + base, v_res, STORE_MODE_STEAL_OBJ)
                 prog.set_sp_ip(depth=base + 1, ip_off=next_off)
             else:
                 t_rsr = prog.sr_op(v_res, SR_SUB_STEAL_OBJ)
@@ -1225,8 +1255,9 @@ class DeoptEmitter:
             refill: tuple[int, int, int, int] | None,
             miss_targets: ta.Sequence[MissTarget] = (),
     ) -> None:
-        lo = self._ctx
-        b = lo.b
+        mir = self._mir
+        assets = self._assets
+        b = mir.b
         resuming = self._resuming
         callee = check.not_none(state.callee)
         chain = callee.chain()
@@ -1235,9 +1266,9 @@ class DeoptEmitter:
         window = outermost.window
         base = len(state.stack) - window
 
-        callee_drops, caller_drops = lo.resumed_liveness.split_drops(state, outermost)
+        callee_drops, caller_drops = mir.resumed_liveness.split_drops(state, outermost)
         check_fo_leave = (
-            lo.fl_state is None and
+            mir.fl_state is None and
             bool(state.pending) and
             not isinstance(outermost.resumed.term, Leave) and
             call.opinfo.pushes(call.oparg) in (0, 1)
@@ -1254,8 +1285,8 @@ class DeoptEmitter:
             skip_sliced_idx=True,
         )
 
-        prog = lo.deopt_table.new_site()
-        prog.set_ctx(prog.val(lo.tstate), prog.val(lo.caller_frame), prog.val(b.bytecode), lo.nlp)
+        prog = assets.deopt_table.new_site()
+        prog.set_ctx(prog.val(mir.tstate), prog.val(mir.caller_frame), prog.val(b.bytecode), mir.nlp)
 
         if miss_targets:
             self.emit_miss_targets(prog, miss_targets)
@@ -1266,7 +1297,7 @@ class DeoptEmitter:
 
         made: list[int] = []
         for depth, entry in enumerate(state.stack[:base]):
-            slot = lo.nlp + depth
+            slot = mir.nlp + depth
             if held.get(slot) != entry:
                 v_form, mode, is_made = self._emit_frame_form(prog, entry, virt_cache, track_made=True)
                 self._emit_store_viter_slot(prog, slot, entry, v_form, mode, viter_loads, sliced_use_ptr=True)
@@ -1329,10 +1360,10 @@ class DeoptEmitter:
             check_fo_leave=check_fo_leave,
         )
 
-        sid, svals = lo.deopt_table.finish_site(prog)
-        res_mir = check.not_none(b.cold_call(sid, lo.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals))
+        sid, svals = assets.deopt_table.finish_site(prog)
+        res_mir = check.not_none(b.cold_call(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals))
         shared_lbl = resuming.shared_exit_label(state, outermost, caller_drops, vm_fo_handled=True)
-        b.store(res_mir, check.not_none(lo.resumed_home), ty=Ty.L)
+        b.store(res_mir, check.not_none(mir.resumed_home), ty=Ty.L)
         b.jmp(shared_lbl)
 
     #

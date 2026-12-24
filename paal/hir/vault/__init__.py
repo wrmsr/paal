@@ -86,9 +86,11 @@ from .reloc import (
 )
 
 from .routing import (
+    DEFAULT_VAULT_ROUTER_CONFIG,
     PAAL_CACHE_DIRNAME,
     SourceProvenance,
     VaultRouter,
+    VaultRouterConfig,
     compute_source_provenance,
     discover_vault_dirs,
     pycache_vault_dir,
@@ -96,8 +98,16 @@ from .routing import (
 )
 
 from .store import (
+    DEFAULT_PACK_BATCH_CONFIG,
+    DEFAULT_PACK_COMPACTION_CONFIG,
+    DEFAULT_PACK_STORE_CONFIG,
+    DEFAULT_PACK_STORE_IDENTITY,
     DiskCacheStore,
+    PackBatchConfig,
+    PackCompactionConfig,
     PackStore,
+    PackStoreConfig,
+    PackStoreIdentity,
 )
 
 from .stubs_cache import (

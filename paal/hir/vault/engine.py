@@ -64,6 +64,11 @@ from .loader import materialize_artifact
 from .reloc import UncacheableError
 from .reloc import compile_relocatable
 from .routing import VaultRouter
+from .routing import VaultRouterConfig
+from .store import PackBatchConfig
+from .store import PackCompactionConfig
+from .store import PackStoreConfig
+from .store import PackStoreIdentity
 from .stubs_cache import CachingSymbolTable
 from .stubs_cache import ensure_cached_entry_stubs
 from .warmup import warm_vault
@@ -143,6 +148,30 @@ class CacheConfig:
             preload_self=cfg.preload_self,
             preload_modules=cfg.preload_modules,
             preload_workers=cfg.preload_workers,
+        )
+
+    def to_router_config(self) -> VaultRouterConfig:
+        return VaultRouterConfig(
+            cache_dir=self.cache_dir,
+            fallback_dir=self.fallback_dir,
+            store=PackStoreConfig(
+                identity=PackStoreIdentity(
+                    epoch=self.epoch,
+                    epoch_mode=self.epoch_mode,
+                ),
+                batch=PackBatchConfig(
+                    flush_entries=self.flush_entries,
+                    flush_bytes=self.flush_bytes,
+                ),
+                compaction=PackCompactionConfig(
+                    compact_threshold=self.compact_threshold,
+                    auto_compact=self.auto_compact,
+                    max_bytes=self.max_package_bytes,
+                    max_variants=self.max_variants,
+                ),
+                read_only=self.read_only,
+                compress=self.compress,
+            ),
         )
 
 
@@ -229,20 +258,7 @@ class CachingHirEngine(HirEngine):
             cfg = config
 
         self.config = cfg
-        self.router = VaultRouter(
-            cache_dir=cfg.cache_dir,
-            fallback_dir=cfg.fallback_dir,
-            epoch=cfg.epoch,
-            epoch_mode=cfg.epoch_mode,
-            read_only=cfg.read_only,
-            compress=cfg.compress,
-            max_variants=cfg.max_variants,
-            flush_entries=cfg.flush_entries,
-            flush_bytes=cfg.flush_bytes,
-            compact_threshold=cfg.compact_threshold,
-            auto_compact=cfg.auto_compact,
-            max_package_bytes=cfg.max_package_bytes,
-        )
+        self.router = VaultRouter(cfg.to_router_config())
         self.store: ta.Any = self.router.fixed_store if self.router.fixed_store is not None else self.router
         self.helpers_cache = LiveHelpersCache()
         self.stats = CacheStats()

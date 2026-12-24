@@ -1,4 +1,4 @@
-"""`RelocatingLowerer`, post-legalize `$__pt` MIR rewriter, fail-closed constant auditor, and QBE/ASM emission."""
+"""`RelocationLowerHooks`, post-legalize `$__pt` MIR rewriter, fail-closed constant auditor, and QBE/ASM emission."""
 import contextlib
 import struct
 import typing as ta
@@ -8,6 +8,7 @@ from ...asm.bits import align_up
 from ...asm.linking import Amd64Linker
 from ...asm.linking import link_module
 from ...asm.sections import SectionKind
+from ...cpy.builder import FrameFunctionBuilder
 from ...mir.asan import asan_addrs
 from ...mir.asan import instrument_asan
 from ...mir.nodes import Add
@@ -46,8 +47,10 @@ from ...qbe.asmemit import AsmOut
 from ...qbe.bits import wrap64
 from ...qbe.ops import O
 from ...qbe.types import StackMapLoc
+from ...sites.caches import GlobalCacheCells
 from ...utils import check
 from ...utils import dataclasses as dc
+from ..ir.graphs import Graph
 from ..ir.ops import CallKnown
 from ..ir.ops import Const
 from ..ir.ops import GuardClassVersion
@@ -60,7 +63,8 @@ from ..ir.ops import ReadGlobal
 from ..ir.ops import StoreField
 from ..lowering.deoptvm import DEOPT_TABLE_PLACEHOLDER
 from ..lowering.deoptvm import DeoptTableBuilder
-from ..lowering.mirlowering import Lowerer
+from ..lowering.deps import DepSet
+from ..lowering.inputs import LowerHooks
 from .artifact import Arm64RelocSpec
 from .artifact import BodyCellSlot
 from .artifact import BodyCellSpec
@@ -112,7 +116,7 @@ class _PatchSym(MirValue):
 
 
 ##
-# RelocatingLowerer (subclasses Lowerer cleanly with zero rule duplication)
+# RelocationLowerHooks (composes with Lowerer via LowerHooks; zero subclassing or rule duplication)
 
 
 def _tag_inst_versions(inst: Inst, ver_map: ta.Mapping[int, PatchSlot], op: Op) -> Inst:
@@ -138,10 +142,12 @@ def _tag_inst_versions(inst: Inst, ver_map: ta.Mapping[int, PatchSlot], op: Op) 
     return inst
 
 
-class RelocatingLowerer(Lowerer):
-    """Thin subclass of `Lowerer` capturing `site_words`, `IntToFloat` floats, and per-op version provenance."""
+class RelocationLowerHooks(LowerHooks):
+    """Composable `LowerHooks` capturing `site_words`, `subtype_tables`, `deps`, `body_cells`, and op versions."""
 
-    def __init__(self, *args: ta.Any, analysis: _Analysis, **kwargs: ta.Any) -> None:
+    def __init__(self, analysis: _Analysis) -> None:
+        super().__init__()
+
         self._analysis = analysis
         self.site_word_specs: list[SiteWordsSpec] = []
         self.subtype_table_specs: list[SubtypeTableSpec] = []
@@ -149,19 +155,25 @@ class RelocatingLowerer(Lowerer):
         self.watched_types_specs: list[DepTypeSpec] = []
         self.watched_funcs_specs: list[DepFuncSpec] = []
         self.body_cell_specs: list[BodyCellSpec] = []
-        super().__init__(*args, relocating=True, **kwargs)
-        self._capture_post_init_structures()
 
-    def _capture_post_init_structures(self) -> None:
+    def on_post_init(
+            self,
+            *,
+            graph: Graph,
+            deps: DepSet,
+            watched_ops: ta.AbstractSet[Op],
+            body_cells: GlobalCacheCells | None,
+            body_cell: ta.Mapping[GuardGlobal | ReadGlobal, int],
+    ) -> None:
         an = self._analysis
 
         # Capture DepSet watched globals/types/funcs & register DepSet address.
-        if self.deps.has_deps:
-            daddr = self.deps.addr
+        if deps.has_deps:
+            daddr = deps.addr
             an.addr_map[daddr] = DepSetSlot(0)
-            for blk in self.graph.reachable():
+            for blk in graph.reachable():
                 for op in blk.ops:
-                    if op not in self.watched_ops:
+                    if op not in watched_ops:
                         continue
 
                     if isinstance(op, GuardGlobal):
@@ -194,14 +206,8 @@ class RelocatingLowerer(Lowerer):
                             self.watched_funcs_specs.append(fspec)
 
         # Capture body_cells (`GlobalCacheCells`) in exact allocation order.
-        if self.body_cells is not None:
-            order = self.graph.reachable()
-            cell_guards = [
-                op for blk in order for op in blk.ops
-                if isinstance(op, (GuardGlobal, ReadGlobal)) and op not in self.watched_ops
-            ]
-            for idx, guard in enumerate(cell_guards):
-                caddr = self.body_cell[guard]
+        if body_cells is not None:
+            for idx, (guard, caddr) in enumerate(body_cell.items()):
                 an.addr_map[caddr] = BodyCellSlot(idx, addend=0)
                 an.addr_map[caddr + _WATCHED_WORD] = BodyCellSlot(idx, addend=_WATCHED_WORD)
                 gref = an.sym.symbolize(guard.globals)
@@ -212,29 +218,13 @@ class RelocatingLowerer(Lowerer):
                 else:
                     self.body_cell_specs.append(BodyCellSpec(gref, bref, guard.global_name, False, None))
 
-    def site_words(self, count: int = 1, initial: int = 0) -> int:
+    def on_site_words(self, addr: int, count: int, initial: int) -> None:
         idx = len(self.site_word_specs)
-        addr = super().site_words(count, initial)
         self.site_word_specs.append(SiteWordsSpec(count, initial))
         for k in range(count):
             self._analysis.addr_map[addr + 8 * k] = SiteWordsSlot(idx, addend=8 * k)
-        return addr
 
-    def subtype_table(self, op: GuardVersionSet) -> int:
-        key = (
-            id(op.base),
-            op.attr,
-            op.kind,
-            op.offset,
-            op.member_kind,
-            id(op.method_func),
-            op.mask,
-            op.extra_checks,
-        )
-        existing = self.subtype_tables.get(key)
-        if existing is not None:
-            return existing
-        addr = super().subtype_table(op)
+    def on_subtype_table(self, op: GuardVersionSet, addr: int) -> None:
         an = self._analysis
         base_ref = an.sym.symbolize(op.base)
         method_ref = an.sym.symbolize(op.method_func) if op.method_func is not None else None
@@ -250,25 +240,27 @@ class RelocatingLowerer(Lowerer):
             extra_checks=op.extra_checks,
         ))
         an.addr_map[addr] = SubtypeTableSlot(idx)
-        return addr
 
-    def _op(self, op: Op) -> None:
-        pins_before = len(self.graph.pins)
-        ver_map = self._analysis.op_version_slots.get(id(op))
-        blk_before = len(self.b.fn.blocks) - 1
-        inst_before = len(self.b.fn.blocks[blk_before].insts)
-        super()._op(op)
+    def before_op(self, op: Op, b: FrameFunctionBuilder, graph: Graph) -> ta.Any:
+        pins_before = len(graph.pins)
+        blk_before = len(b.fn.blocks) - 1
+        inst_before = len(b.fn.blocks[blk_before].insts)
+        return (pins_before, blk_before, inst_before)
+
+    def after_op(self, op: Op, b: FrameFunctionBuilder, graph: Graph, token: ta.Any) -> None:
+        pins_before, blk_before, inst_before = token
 
         # Capture newly pinned float from `IntToFloat(ConstInt(v))`.
-        if isinstance(op, IntToFloat) and len(self.graph.pins) > pins_before:
-            for new_p in self.graph.pins[pins_before:]:
+        if isinstance(op, IntToFloat) and len(graph.pins) > pins_before:
+            for new_p in graph.pins[pins_before:]:
                 if type(new_p) is float:
                     bits = int.from_bytes(struct.pack('<d', new_p), 'little')
                     self._analysis.addr_map[id(new_p) + _FLOAT['fval_offset']] = FloatBitsSlot(bits)
 
         # Tag version immediates emitted by this exact op.
+        ver_map = self._analysis.op_version_slots.get(id(op))
         if ver_map:
-            blocks = self.b.fn.blocks
+            blocks = b.fn.blocks
             for bi in range(blk_before, len(blocks)):
                 blk = blocks[bi]
                 start = inst_before if bi == blk_before else 0

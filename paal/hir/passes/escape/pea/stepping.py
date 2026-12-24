@@ -43,7 +43,9 @@ from ..common import is_pending_safe_call
 from ..common import state_has_ctor_inst
 from ..common import term_state_of
 from ..common import val_guaranteed_nofin
-from .context import make_placeholder
+from .cfgindex import PeaCfgIndex
+from .cfgindex import make_placeholder
+from .effectlog import PeaEffectLog
 from .effects import FoldOp
 from .effects import MatRequest
 from .effects import SnapshotReq
@@ -63,28 +65,32 @@ from .steprules import HANDLED
 from .steprules import PeaStepCtx
 from .steprules import PeaStepResult
 from .steprules import default_pea_step_matcher
-
-
-if ta.TYPE_CHECKING:
-    from .context import PeaContext
+from .tracker import PeaEscapeTracker
+from .vtable import VirtualObjectTable
 
 
 ##
 
 
 class _Stepper:
-    """Intra-block stepping, folding, materialization, and snapshot helper pointing downward to `PeaContext`."""
+    """Intra-block stepping, folding, materialization, and snapshot collaborator for PEA."""
 
     def __init__(
             self,
-            analyzer: PeaContext,
+            cfg: PeaCfgIndex,
+            vtable: VirtualObjectTable,
+            tracker: PeaEscapeTracker,
+            effects: PeaEffectLog,
             *,
             rules: RuleSet[PeaStepCtx, PeaStepResult] | None = None,
             matcher: CompiledMatcher[PeaStepCtx, PeaStepResult] | None = None,
     ) -> None:
         super().__init__()
 
-        self._a = analyzer
+        self._cfg = cfg
+        self._vtable = vtable
+        self._tracker = tracker
+        self._effects = effects
         if matcher is not None:
             cm = matcher
         elif rules is not None:
@@ -98,14 +104,14 @@ class _Stepper:
     # Intra-block transfer function
 
     def analyze_block(self, blk: Block, st: VirtualState) -> None:
-        self._a.in_states[blk] = st.clone()
-        ctx = PeaStepCtx(self, self._a, blk, st)
+        self._effects.in_states[blk] = st.clone()
+        ctx = PeaStepCtx(self, self._cfg, self._vtable, self._tracker, self._effects, blk, st)
 
         for op in blk.ops:
             self._step_op(ctx, op)
 
         self._step_term(blk, st)
-        self._a.out_states[blk] = st
+        self._effects.out_states[blk] = st
 
     def _val_is_nofin_or_param(
             self,
@@ -123,9 +129,9 @@ class _Stepper:
 
         if v.rep in (Rep.INT, Rep.FLOAT, Rep.BOOL):
             return True
-        if isinstance(v, (Const, Null, BoxBool)) or v in self._a.unmod_param_vals:
+        if isinstance(v, (Const, Null, BoxBool)) or v in self._cfg.unmod_param_vals:
             return True
-        if val_guaranteed_nofin(v, self._a.nofin_cache):
+        if val_guaranteed_nofin(v, self._vtable.nofin_cache):
             return True
         seen = _seen if _seen is not None else set()
         if v in seen:
@@ -134,15 +140,15 @@ class _Stepper:
         if v in st.read_origin:
             return self._val_is_nofin_or_param(st.read_origin[v], st, seen)
         if isinstance(v, Dup):
-            return self._val_is_nofin_or_param(strip_dup_cached(v, self._a.dup_base_cache), st, seen)
-        if isinstance(v, LoadField) and v.args and v.args[0] in self._a.frozen_unmod_params:
-            gblk = self._a.frozen_unmod_params[v.args[0]]
-            vblk = self._a.def_block.get(v)
-            if vblk is not None and self._a.doms(gblk, vblk):
+            return self._val_is_nofin_or_param(strip_dup_cached(v, self._vtable.dup_base_cache), st, seen)
+        if isinstance(v, LoadField) and v.args and v.args[0] in self._cfg.frozen_unmod_params:
+            gblk = self._cfg.frozen_unmod_params[v.args[0]]
+            vblk = self._cfg.def_block.get(v)
+            if vblk is not None and self._cfg.doms(gblk, vblk):
                 return True
         if isinstance(v, Phi) and v.incoming:
             return all(self._val_is_nofin_or_param(inc_v, st, seen) for inc_v in v.incoming)
-        ph_o = self._a.placeholders.get(v)
+        ph_o = self._effects.placeholders.get(v)
         if isinstance(ph_o, SyntheticPhi) and ph_o.incoming:
             return all(self._val_is_nofin_or_param(inc_v, st, seen) for _, inc_v in ph_o.incoming)
         return False
@@ -164,13 +170,17 @@ class _Stepper:
         could change under virtualization.
         """
 
+        cfg = self._cfg
+        tr = self._tracker
+        eff = self._effects
+
         if raw_val in st.unboxed_loads:
             raw_scalar, src_vid = st.unboxed_loads[raw_val]
             if src_vid != vid:
-                self._a.coupled_vids.append((vid, (src_vid,)))
+                tr.coupled_vids.append((vid, (src_vid,)))
 
             if stolen and isinstance(raw_val, Op):
-                self._a.stolen_scalar_box_loads.add((vid, raw_val))
+                tr.stolen_scalar_box_loads.add((vid, raw_val))
 
             return FieldSlot(
                 val=raw_scalar,
@@ -195,7 +205,7 @@ class _Stepper:
         else:
             slot = make_field_slot(raw_val, st.aliases, stolen_from_alloc=stolen, meta=meta)
         if slot.boxed_from is not None:
-            self._a.unwrapped_boxes.setdefault(vid, []).append((blk, slot.boxed_from))
+            tr.unwrapped_boxes.setdefault(vid, []).append((blk, slot.boxed_from))
             return slot
         if slot.vid is not None:
             if slot.vid != vid:
@@ -204,56 +214,56 @@ class _Stepper:
                 # before `nested_alias` reads or `VirtualTuple` snapshots!), and a stolen finalizable capture could
                 # reorder `__del__`. Cascading triggers Round 2 with `slot.vid` skipped so the exact non-virtual
                 # capture path runs (or fails closed if `max_rounds` is hit).
-                self._a.coupled_vids.append((vid, (slot.vid,)))
+                tr.coupled_vids.append((vid, (slot.vid,)))
             if stolen:
                 in_ost = st.objects.get(slot.vid)
                 if in_ost is not None and in_ost.kind in ('virtual', 'half_virtual'):
                     in_ost.live_refs.discard(raw_val)
                 # If nested `slot.vid` ends up aborted while outer `vid` stays active, deleting outer `op`
                 # leaves `raw_val` with 1 stolen ref that `commit.py` must close via `_owned_captures`!
-                self._a.block_captures[blk].append((vid, blk, op, raw_val, raw_val))
+                eff.block_captures[blk].append((vid, blk, op, raw_val, raw_val))
             return slot
         v = slot.val
         if v.rep in (Rep.INT, Rep.FLOAT, Rep.BOOL):
             return slot
-        if isinstance(v, (Const, Null, BoxBool)) or v in self._a.unmod_param_vals:
+        if isinstance(v, (Const, Null, BoxBool)) or v in cfg.unmod_param_vals:
             return slot
         # Check if `v` is backed by a frame local (`StoreLocal`/`SwapLocal`) that is never overwritten between `sop_b`
         # and `op` (and verified in `_finalize_plan` not to be overwritten while `vid` remains virtual!).
-        if not stolen and not self._a.has_local_touch_generic and v in self._a.local_backed_vals:
-            lidx_b, sblk_b, sop_b = self._a.local_backed_vals[v]
-            if self._a.doms(sblk_b, blk) and (sblk_b is not blk or self._a.op_idx[sop_b] < self._a.op_idx[op]):
-                if self._a.local_write_counts.get(lidx_b, 0) == 1 and not self._a.block_loops.get(sblk_b):
-                    self._a.vid_borrowed_locals.setdefault(vid, []).append((lidx_b, sblk_b, sop_b, blk, op))
+        if not stolen and not cfg.has_local_touch_generic and v in cfg.local_backed_vals:
+            lidx_b, sblk_b, sop_b = cfg.local_backed_vals[v]
+            if cfg.doms(sblk_b, blk) and (sblk_b is not blk or cfg.op_idx[sop_b] < cfg.op_idx[op]):
+                if cfg.local_write_counts.get(lidx_b, 0) == 1 and not cfg.block_loops.get(sblk_b):
+                    tr.vid_borrowed_locals.setdefault(vid, []).append((lidx_b, sblk_b, sop_b, blk, op))
                     return slot
-                if self._a.local_intact_between(lidx_b, sblk_b, sop_b, blk, op):
-                    blk_lps = self._a.block_loops.get(blk, set())
-                    sblk_lps = self._a.block_loops.get(sblk_b, set())
+                if cfg.local_intact_between(lidx_b, sblk_b, sop_b, blk, op):
+                    blk_lps = cfg.block_loops.get(blk, set())
+                    sblk_lps = cfg.block_loops.get(sblk_b, set())
                     if any(
-                        self._a.local_write_blocks.get(lidx_b, set()).isdisjoint(self._a.loops_raw[lh])
+                        cfg.local_write_blocks.get(lidx_b, set()).isdisjoint(cfg.loops_raw[lh])
                         for lh in blk_lps - sblk_lps
                     ):
-                        self._a.vid_borrowed_locals.setdefault(vid, []).append((lidx_b, sblk_b, sop_b, blk, op))
+                        tr.vid_borrowed_locals.setdefault(vid, []).append((lidx_b, sblk_b, sop_b, blk, op))
                         return slot
         # Locally-created heap REF: if not guaranteed no-finalizer/param, allow ONLY for single-block non-escaping
         # objects whose death `Release(vid)`/`Close(vid)` will release the captured ref at the exact original site!
         is_dtor = not self._val_is_nofin_or_param(v, st)
         if stolen:
             # Original deleted op stole 1 owned ref from `v` -> register `v` directly (zero extra Dup!)
-            self._a.block_captures[blk].append((vid, blk, op, v, v))
+            eff.block_captures[blk].append((vid, blk, op, v, v))
             slot.owned = True
             if is_dtor:
-                self._a.vid_dtor_caps.setdefault(vid, []).append(v)
-                self._a.dtor_cap_owners.setdefault(v, set()).add(vid)
+                tr.vid_dtor_caps.setdefault(vid, []).append(v)
+                tr.dtor_cap_owners.setdefault(v, set()).add(vid)
             return slot
 
         # Borrowed ref that might be Closed/Released while `vid` lives -> emit Dup capture at `op`!
         cap_ph = make_placeholder(Rep.REF, v.type)
-        self._a.def_block[cap_ph] = blk
-        self._a.block_captures[blk].append((vid, blk, op, v, cap_ph))
+        cfg.record_placeholder_def(cap_ph, blk)
+        eff.block_captures[blk].append((vid, blk, op, v, cap_ph))
         if is_dtor:
-            self._a.vid_dtor_caps.setdefault(vid, []).append(cap_ph)
-            self._a.dtor_cap_owners.setdefault(cap_ph, set()).add(vid)
+            tr.vid_dtor_caps.setdefault(vid, []).append(cap_ph)
+            tr.dtor_cap_owners.setdefault(cap_ph, set()).add(vid)
         return FieldSlot(val=cap_ph, owned=True, meta=meta)
 
     @staticmethod
@@ -307,6 +317,8 @@ class _Stepper:
         self._step_unhandled(blk, op, st)
 
     def _step_unhandled(self, blk: Block, op: Op, st: VirtualState) -> None:
+        eff = self._effects
+        tr = self._tracker
         for ai, a in enumerate(op.args):
             if a in st.aliases:
                 vid = st.aliases[a]
@@ -315,12 +327,12 @@ class _Stepper:
                     self._escape_at_op(vid, blk, op, st)
                     ost = st.objects.get(vid)
                 if ost is not None and ost.kind == 'escaped' and ost.mat_val is not None:
-                    self._a.block_arg_rewrites[blk].append((vid, op, ai, ost.mat_val))
+                    eff.block_arg_rewrites[blk].append((vid, op, ai, ost.mat_val))
             elif a in st.nullables:
-                self._a.never_virtual_vids.add(st.nullables[a].vid)
+                tr.never_virtual_vids.add(st.nullables[a].vid)
             elif a in st.folded_vals:
                 fv, fvid = st.folded_vals[a]
-                self._a.block_arg_rewrites[blk].append((fvid, op, ai, fv))
+                eff.block_arg_rewrites[blk].append((fvid, op, ai, fv))
 
         # Update `init_rewind_clean` for any active `AllocDesc`.
         op_tp = type(op)
@@ -350,6 +362,8 @@ class _Stepper:
         self._record_state_snapshot(blk, op, st)
 
     def _handle_clobbering_op(self, blk: Block, op: Op, st: VirtualState) -> None:
+        cfg = self._cfg
+        tr = self._tracker
         # Escaped mutable objects may be mutated by arbitrary calls / non-quiet finalizers.
         for ost in st.objects.values():
             if ost.kind == 'escaped' and not isinstance(ost.desc, TupleDesc):
@@ -372,15 +386,15 @@ class _Stepper:
             return
 
         can_framed_here = (
-            blk not in self._a.hot_dom and
+            blk not in cfg.hot_dom and
             is_pending_safe_call(op, allow_framed=True) == 'framed'
         )
-        blk_loops = self._a.block_loops.get(blk, set())
-        for lidx, lb in self._a.iter_live_virtual_locals(op.state, st.locals_):
+        blk_loops = cfg.block_loops.get(blk, set())
+        for lidx, lb in cfg.iter_live_virtual_locals(op.state, st.locals_):
             if lb.vid is not None:
                 ost_l = st.objects.get(lb.vid)
                 if ost_l is not None and ost_l.kind in ('virtual', 'half_virtual'):
-                    alloc_loops = self._a.block_loops.get(ost_l.desc.alloc_block, set())
+                    alloc_loops = cfg.block_loops.get(ost_l.desc.alloc_block, set())
                     if can_framed_here and (not blk_loops or blk_loops <= alloc_loops):
                         continue
 
@@ -389,7 +403,7 @@ class _Stepper:
                         continue
 
                     if lb.live_flag is not None:
-                        self._a.never_virtual_vids.add(lb.vid)
+                        tr.never_virtual_vids.add(lb.vid)
                         st.locals_.pop(lidx, None)
                         continue
 
@@ -399,7 +413,7 @@ class _Stepper:
             elif lb.nullable is not None:
                 if can_framed_here and not blk_loops:
                     continue
-                self._a.never_virtual_vids.add(lb.nullable.vid)
+                tr.never_virtual_vids.add(lb.nullable.vid)
                 st.locals_.pop(lidx, None)
 
     def _emit_slot_read_fold(
@@ -412,7 +426,8 @@ class _Stepper:
             *,
             is_borrowed_read: bool,
     ) -> bool:
-        self._a.folded_vids.add(vid)
+        self._tracker.folded_vids.add(vid)
+        eff = self._effects
 
         # Nested virtual object! Propagate alias with zero allocation; if inner `slot.vid` ends up aborted during
         # finalize while outer `vid` stays active, `nested_alias` degrades cleanly to `replace_val` / `load_ref`!
@@ -423,7 +438,7 @@ class _Stepper:
                 st.aliases[op] = slot.vid
                 if not is_borrowed_read:
                     inner_ost.live_refs.add(op)
-                self._a.block_folds[blk].append(FoldOp(
+                eff.block_folds[blk].append(FoldOp(
                     block=blk,
                     op=op,
                     kind='nested_alias',
@@ -434,7 +449,7 @@ class _Stepper:
                 return True
 
             if inner_ost is not None and inner_ost.mat_val is not None:
-                self._a.block_folds[blk].append(
+                eff.block_folds[blk].append(
                     FoldOp(
                         block=blk,
                         op=op,
@@ -450,20 +465,20 @@ class _Stepper:
         # Exact-rep match (e.g. `LoadMember` reading scalar `INT`/`FLOAT`/`BOOL`)
         if op.rep is not Rep.REF:
             if slot.val.rep is op.rep:
-                self._a.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=vid, val=slot.val))
+                eff.block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=vid, val=slot.val))
                 return True
             return False
 
         # `op.rep is Rep.REF` (`LoadField` / `TupleItem` / `LoadTupleItem` / `Item` / `DictItem` / `DictGet`)
         if slot.val.rep in (Rep.INT, Rep.FLOAT, Rep.BOOL):
             st.unboxed_loads[op] = (slot.val, vid)
-            self._a.block_folds[blk].append(
+            eff.block_folds[blk].append(
                 FoldOp(block=blk, op=op, kind='load_scalar_box', vid=vid, val=slot.val, extra=is_borrowed_read),
             )
             return True
 
         st.read_origin[op] = slot.val
-        self._a.block_folds[blk].append(
+        eff.block_folds[blk].append(
             FoldOp(
                 block=blk,
                 op=op,
@@ -479,6 +494,9 @@ class _Stepper:
         if term is None:
             return
 
+        eff = self._effects
+        tr = self._tracker
+
         if isinstance(term, Return):
             v = term.value
             if v in st.aliases:
@@ -489,21 +507,21 @@ class _Stepper:
                     ost = st.objects.get(vid)
                     if ost is not None and ost.mat_val is not None:
                         # Freshly materialized specifically for `Return`: transfer ownership directly!
-                        self._a.block_term_rewrites[blk].append((vid, blk, ost.mat_val, True))
+                        eff.block_term_rewrites[blk].append((vid, blk, ost.mat_val, True))
                 elif ost is not None and ost.kind == 'escaped' and ost.mat_val is not None:
-                    self._a.block_term_rewrites[blk].append((vid, blk, ost.mat_val, None))
+                    eff.block_term_rewrites[blk].append((vid, blk, ost.mat_val, None))
             elif v in st.nullables:
-                self._a.never_virtual_vids.add(st.nullables[v].vid)
+                tr.never_virtual_vids.add(st.nullables[v].vid)
             elif v in st.folded_vals:
                 fv_r, fvid_r = st.folded_vals[v]
-                self._a.block_term_rewrites[blk].append((fvid_r, blk, fv_r, False))
+                eff.block_term_rewrites[blk].append((fvid_r, blk, fv_r, False))
             return
 
         if isinstance(term, Branch):
             c = term.cond
             if c in st.folded_vals:
                 fv_b, fvid_b = st.folded_vals[c]
-                self._a.block_term_rewrites[blk].append((fvid_b, blk, fv_b, None))
+                eff.block_term_rewrites[blk].append((fvid_b, blk, fv_b, None))
             elif c in st.aliases:
                 vid = st.aliases[c]
                 ost = st.objects.get(vid)
@@ -511,7 +529,7 @@ class _Stepper:
                     self._escape_at_term(vid, blk, st)
                     ost = st.objects.get(vid)
                 if ost is not None and ost.kind == 'escaped' and ost.mat_val is not None:
-                    self._a.block_term_rewrites[blk].append((vid, blk, ost.mat_val, None))
+                    eff.block_term_rewrites[blk].append((vid, blk, ost.mat_val, None))
             return
 
         if isinstance(term, (Yield, Send)):
@@ -524,14 +542,14 @@ class _Stepper:
                             self._materialize_half_virtual(lb.vid, ost, st)
                             continue
                         if lb.live_flag is not None:
-                            self._a.never_virtual_vids.add(lb.vid)
+                            tr.never_virtual_vids.add(lb.vid)
                             st.locals_.pop(lidx, None)
                             continue
                         self.materialize_object(lb.vid, blk, None, st, state=term.state, into_locals=(lidx,))
                         st.locals_.pop(lidx, None)
                         st.slot_has_real.add(lidx)
                 elif lb.nullable is not None:
-                    self._a.never_virtual_vids.add(lb.nullable.vid)
+                    tr.never_virtual_vids.add(lb.nullable.vid)
                     st.locals_.pop(lidx, None)
             if isinstance(term, Send):
                 for a in term.operands():
@@ -565,6 +583,7 @@ class _Stepper:
     # Materialization & cold FrameState snapshots
 
     def _escape_at_op(self, vid: VId, blk: Block, op: Op, st: VirtualState) -> None:
+        tr = self._tracker
         ost = st.objects.get(vid)
         if ost is None or ost.kind == 'escaped':
             return
@@ -573,15 +592,15 @@ class _Stepper:
             return
         # If escaping inside its own defining block right after allocation with zero folds so far,
         # record so we can skip pointless churn during finalize if no other path stayed virtual!
-        if blk is ost.desc.alloc_block and vid not in self._a.folded_vids:
-            self._a.escaped_at_def_only[vid] = True
+        if blk is ost.desc.alloc_block and vid not in tr.folded_vids:
+            tr.escaped_at_def_only[vid] = True
 
         # Check if any live local holds `vid` — if so, write materialized object into that local too
         # so `f_locals[idx] is escaped_obj` holds even on later deopt! Reject conditional (`live_flag`) locals
         # since an unconditional `StoreLocal` here would clobber the real object when `live_flag == False`.
         bound_entries = [(idx, lb) for idx, lb in st.locals_.items() if lb.vid == vid]
         if any(lb.live_flag is not None for _, lb in bound_entries):
-            self._a.never_virtual_vids.add(vid)
+            tr.never_virtual_vids.add(vid)
             return
 
         bound_locals = tuple(sorted(idx for idx, _ in bound_entries))
@@ -608,7 +627,7 @@ class _Stepper:
                 else:
                     self._escape_at_term(vid, blk, st, state=state)
             elif v in st.nullables:
-                self._a.never_virtual_vids.add(st.nullables[v].vid)
+                self._tracker.never_virtual_vids.add(st.nullables[v].vid)
 
     def _escape_at_term(
             self,
@@ -618,21 +637,22 @@ class _Stepper:
             *,
             state: FrameState | None = None,
     ) -> None:
+        tr = self._tracker
         ost = st.objects.get(vid)
         if ost is None or ost.kind == 'escaped':
             return
         if ost.kind == 'half_virtual':
             self._materialize_half_virtual(vid, ost, st)
             return
-        if blk is ost.desc.alloc_block and vid not in self._a.folded_vids:
-            self._a.escaped_at_def_only[vid] = True
+        if blk is ost.desc.alloc_block and vid not in tr.folded_vids:
+            tr.escaped_at_def_only[vid] = True
 
         if isinstance(blk.term, Return):
             bound_locals: tuple[int, ...] = ()
         else:
             bound_entries = [(idx, lb) for idx, lb in st.locals_.items() if lb.vid == vid]
             if any(lb.live_flag is not None for _, lb in bound_entries):
-                self._a.never_virtual_vids.add(vid)
+                tr.never_virtual_vids.add(vid)
                 return
             bound_locals = tuple(sorted(idx for idx, _ in bound_entries))
 
@@ -651,8 +671,8 @@ class _Stepper:
         """
 
         if ost.merge_block is not None:
-            self._a.rejected_half_virtual.add((ost.desc.alloc_op, ost.merge_block))
-        self._a.never_virtual_vids.add(vid)
+            self._vtable.rejected_half_virtual.add((ost.desc.alloc_op, ost.merge_block))
+        self._tracker.never_virtual_vids.add(vid)
         for idx, lb in list(st.locals_.items()):
             if lb.vid == vid:
                 st.locals_.pop(idx, None)
@@ -669,15 +689,18 @@ class _Stepper:
         own bound locals (`into_locals`) on that edge and merging into an `escaped` `ObjState` at `target_blk`.
         """
 
+        vt = self._vtable
+        tr = self._tracker
+        eff = self._effects
         inc_pairs: list[tuple[Block, Value]] = []
-        desc = self._a.descs[vid]
+        desc = vt.descs[vid]
         materialized_locals: set[int] = set()
 
         for p in preds:
-            pst = self._a.edge_out_state(p, target_blk)
+            pst = eff.edge_out_state(p, target_blk)
             post = pst.objects.get(vid)
             if post is None:
-                self._a.never_virtual_vids.add(vid)
+                tr.never_virtual_vids.add(vid)
                 return
 
             if post.kind == 'escaped' and post.mat_val is not None:
@@ -686,7 +709,7 @@ class _Stepper:
             elif post.kind == 'virtual':
                 p_entries = [(li, lb) for li, lb in pst.locals_.items() if lb.vid == vid]
                 if any(lb.live_flag is not None for _, lb in p_entries):
-                    self._a.never_virtual_vids.add(vid)
+                    tr.never_virtual_vids.add(vid)
                     return
 
                 p_locs = tuple(sorted(li for li, _ in p_entries))
@@ -708,8 +731,8 @@ class _Stepper:
 
             else:
                 if post.kind == 'half_virtual' and post.merge_block is not None:
-                    self._a.rejected_half_virtual.add((desc.alloc_op, post.merge_block))
-                self._a.never_virtual_vids.add(vid)
+                    vt.rejected_half_virtual.add((desc.alloc_op, post.merge_block))
+                tr.never_virtual_vids.add(vid)
                 return
 
         for li in materialized_locals:
@@ -721,7 +744,7 @@ class _Stepper:
         if len(inc_pairs) == 1:
             mat_val = inc_pairs[0][1]
         else:
-            sp = self._a.add_synth_phi(target_blk, Rep.REF, desc.cls, inc_pairs, vid=vid)
+            sp = eff.add_synth_phi(target_blk, Rep.REF, desc.cls, inc_pairs, vid=vid)
             mat_val = sp.placeholder
 
         merged.objects[vid] = ObjState(
@@ -749,16 +772,17 @@ class _Stepper:
     ) -> Value:
         """Record a `MatRequest` for `vid` (recursively materializing any nested virtual fields first)."""
 
+        tr = self._tracker
         ost = st.objects[vid]
         if ost.kind == 'escaped' and ost.mat_val is not None:
             return ost.mat_val
         if ost.fields is None:
-            self._a.never_virtual_vids.add(vid)
+            tr.never_virtual_vids.add(vid)
             return ost.desc.alloc_op
 
         visiting = _visiting if _visiting is not None else set()
         if vid in visiting:
-            self._a.never_virtual_vids.add(vid)
+            tr.never_virtual_vids.add(vid)
             return ost.desc.alloc_op
 
         # Refcount multiplicity soundness check: `_emit_mat_request` allocates ONE real object (`refcnt == 1`) plus
@@ -784,7 +808,7 @@ class _Stepper:
             (is_nested_mat and loc_live >= 1) or
             other_holders > 0
         ):
-            self._a.never_virtual_vids.add(vid)
+            tr.never_virtual_vids.add(vid)
             return ost.desc.alloc_op
 
         visiting.add(vid)
@@ -822,16 +846,17 @@ class _Stepper:
                 elif inner_ost is not None and inner_ost.mat_val is not None:
                     snap_fields[fk] = FieldSlot(val=inner_ost.mat_val, owned=True, meta=slot.meta)
                 else:
-                    self._a.never_virtual_vids.add(vid)
+                    tr.never_virtual_vids.add(vid)
                     snap_fields[fk] = slot.clone()
             else:
                 snap_fields[fk] = slot.clone()
 
         ph = make_placeholder(Rep.REF, ost.desc.cls)
-        self._a.def_block[ph] = (
+        self._cfg.record_placeholder_def(
+            ph,
             edge_target
             if (is_edge_mat and edge_target is not None and len(blk.successors()) > 1) else
-            blk
+            blk,
         )
         req = MatRequest(
             vid=vid,
@@ -846,8 +871,8 @@ class _Stepper:
             mat_snap=mat_snap,
             is_nested_mat=is_nested_mat,
         )
-        self._a.block_mats[blk].append(req)
-        self._a.placeholders[ph] = req
+        self._effects.block_mats[blk].append(req)
+        self._effects.placeholders[ph] = req
 
         ost.kind = 'escaped'
         ost.mat_val = ph
@@ -866,7 +891,7 @@ class _Stepper:
             return
         req = self._build_snapshot_req(blk, op, op.state, st, exclude_vid=exclude_vid)
         if req is not None:
-            self._a.block_snaps[blk].append(req)
+            self._effects.block_snaps[blk].append(req)
 
     def _record_term_snapshot(self, blk: Block, st: VirtualState) -> None:
         tstate = term_state_of(blk.term)
@@ -874,7 +899,7 @@ class _Stepper:
             return
         req = self._build_snapshot_req(blk, None, tstate, st)
         if req is not None:
-            self._a.block_snaps[blk].append(req)
+            self._effects.block_snaps[blk].append(req)
 
     def _collect_nested_fields(
             self,
@@ -904,7 +929,7 @@ class _Stepper:
 
             else:
                 # Inner object escaped without a dominating `mat_val`: keep its original alloc op alive!
-                self._a.never_virtual_vids.add(ivid)
+                self._tracker.never_virtual_vids.add(ivid)
                 slot.vid = None
 
     def _unwind_ctor_state(
@@ -965,7 +990,7 @@ class _Stepper:
         """Collect virtual/nullable locals (`st.locals_`) that must be visible in `eff_state.pending`."""
 
         pending_locals: dict[int, tuple[VId, dict[FieldKey, FieldSlot], Value | None]] = {}
-        for lidx, lb in self._a.iter_live_virtual_locals(eff_state, st.locals_):
+        for lidx, lb in self._cfg.iter_live_virtual_locals(eff_state, st.locals_):
             if lb.vid is not None:
                 if lb.vid == exclude_vid or lb.vid in rewound_vids:
                     continue
@@ -1030,7 +1055,7 @@ class _Stepper:
                                 not is_cold_state_op(op) and
                                 is_pending_safe_call(op, allow_framed=False) is None
                         ):
-                            self._a.never_virtual_vids.add(vid)
+                            self._tracker.never_virtual_vids.add(vid)
                             continue
                     if v in eff_state.drops and not any(
                             e.value is v for e in eff_state.stack
@@ -1058,7 +1083,7 @@ class _Stepper:
                     nullable_snaps[v] = (entry_n.vid, entry_n.is_none, cloned_ns)
                     self._collect_nested_fields(cloned_ns, st, nested_fields, {entry_n.vid})
                 else:
-                    self._a.never_virtual_vids.add(entry_n.vid)
+                    self._tracker.never_virtual_vids.add(entry_n.vid)
             elif v in st.folded_vals:
                 fv_s, fvid_s = st.folded_vals[v]
                 escaped_val_repl[v] = fv_s
@@ -1100,7 +1125,7 @@ class _Stepper:
                             cands_e.append(ce.value)
                         if cf.ctor_inst is not None:
                             cands_e.append(cf.ctor_inst)
-                    out_exp = self._a.block_resumed_exposed.setdefault(blk, {}).setdefault(outermost.resumed, set())
+                    out_exp = self._effects.block_resumed_exposed.setdefault(blk, {}).setdefault(outermost.resumed, set())  # noqa: E501
                     work_e: list[dict[FieldKey, FieldSlot]] = []
                     for cv in cands_e:
                         if cv in value_snaps:

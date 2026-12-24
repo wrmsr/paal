@@ -58,6 +58,10 @@ from ..ir.printing import format_graph
 from ..ir.verifying import verify
 from ..lifting.calls import BUILTIN_KINDS
 from ..lifting.errors import HirUnsupportedError
+from ..lifting.lifter import LiftCallbacks
+from ..lifting.lifter import LiftEnvironment
+from ..lifting.lifter import LiftFeedback
+from ..lifting.lifter import LiftTarget
 from ..lifting.lifter import lift
 from ..lifting.plans import NO_CALL_PLANS
 from ..lifting.plans import NO_SITE_PLANS
@@ -81,6 +85,10 @@ from ..lowering.frameless import can_frameless_coro
 from ..lowering.frameless import compute_unboxed_sig
 from ..lowering.frameless import frameless_waiting_states
 from ..lowering.frameless import unboxed_waiting_states
+from ..lowering.inputs import LowerFeedback
+from ..lowering.inputs import LowerOptions
+from ..lowering.inputs import LowerTarget
+from ..lowering.inputs import LowerVariant
 from ..lowering.mirlowering import Lowerer
 from ..lowering.sitewords import SiteWords
 from ..passes.base import Pass
@@ -436,36 +444,44 @@ def build_graph(
 
     dicts, site_plans = made.dicts, made.site_plans
     graph = lift(
-        code,
-        decoded,
-        nlocalsplus=ci.nlocalsplus,
-        profile=made.profile,
-        profiles=made.profiles,
-        observed=made.observed,
-        dicts=dicts,
-        # (the planner compiled for these very dicts: the lowering then checks them at entry)
-        watched=(
-            site_plans is not None and
-            dicts is not None and
-            site_plans.watch_dicts == (id(dicts[0]), id(dicts[1]))
+        LiftTarget(
+            code=code,
+            decoded=decoded,
+            nlocalsplus=ci.nlocalsplus,
         ),
-        despecialize=made.despecialize,
-        big_ints=made.big_ints,
-        managed_dict=made.managed_dict,
-        spliced=made.spliced,
-        recording=made.recording,
-        speculates=made.tier.speculates,
-        direct_entries=direct_entries,
-        calls=site_plans.calls if site_plans is not None else NO_CALL_PLANS,
-        plan_callee=plan_calls if made.tier.speculates else None,
-        # (what the rule for an instruction left as it is can run - lowering.generic - and after which of them a
-        # debugger is asked after)
-        runnable=generic.supported,
-        calls_python=generic.runs_a_call,
-        check_abort=check_abort,
-        frameless_cache=made.frameless_cache,
-        unboxed_sig_cache=made.unboxed_sig_cache,
-        allow_instrumented=made.allow_instrumented,
+        LiftFeedback(
+            profile=made.profile,
+            profiles=made.profiles,
+            calls=site_plans.calls if site_plans is not None else NO_CALL_PLANS,
+            spliced=made.spliced,
+            despecialized=made.despecialize,
+            big_ints=made.big_ints,
+            managed_dict=made.managed_dict,
+            recording=made.recording,
+        ),
+        LiftEnvironment(
+            observed=made.observed,
+            dicts=dicts,
+            # (the planner compiled for these very dicts: the lowering then checks them at entry)
+            watched=(
+                site_plans is not None and
+                dicts is not None and
+                site_plans.watch_dicts == (id(dicts[0]), id(dicts[1]))
+            ),
+            speculates=made.tier.speculates,
+            direct_entries=direct_entries,
+            allow_instrumented=made.allow_instrumented,
+        ),
+        LiftCallbacks(
+            plan_callee=plan_calls if made.tier.speculates else None,
+            # (what the rule for an instruction left as it is can run - lowering.generic - and after which of them a
+            # debugger is asked after)
+            runnable=generic.supported,
+            calls_python=generic.runs_a_call,
+            check_abort=check_abort,
+            frameless_cache=made.frameless_cache,
+            unboxed_sig_cache=made.unboxed_sig_cache,
+        ),
     )
 
     try:
@@ -510,33 +526,40 @@ def _lower_and_assemble_variant(
 ) -> tuple[bytes | None, ta.Any, list[tuple[_rt.RawWords, tuple[ta.Any, ...]]], int]:
     tier = made.tier
     lo = Lowerer(
-        graph,
-        code,
-        helpers=helpers,
-        name=sym_name(code, tier.kind) + suffix,
-        notes=bytecode_notes(code) if comments else None,
-        header=None,
-        site_plans=made.site_plans,
-        direct_entries=direct_entries,
-        use_deps=made.use_deps,
-        arch=arch,
-        frameless=True,
-        coro_start=coro_start,
-        unboxed_sig=unboxed_sig,
-        miss_store=made.miss_store,
-        callee_stores=made.callee_stores,
-        check_abort=abort_cb,
-        unboxed_sig_cache=made.unboxed_sig_cache,
+        LowerTarget(
+            graph=graph,
+            code=code,
+            helpers=helpers,
+            name=sym_name(code, tier.kind) + suffix,
+        ),
+        LowerOptions(
+            notes=bytecode_notes(code) if comments else None,
+            site_plans=made.site_plans,
+            direct_entries=direct_entries,
+            use_deps=made.use_deps,
+            arch=arch,
+            check_abort=abort_cb,
+        ),
+        LowerVariant(
+            frameless=True,
+            coro_start=coro_start,
+            unboxed_sig=unboxed_sig,
+        ),
+        LowerFeedback(
+            miss_store=made.miss_store,
+            callee_stores=made.callee_stores,
+            unboxed_sig_cache=made.unboxed_sig_cache,
+        ),
     )
     try:
         var_ir = lo.lower()
     except UnsupportedError:
         var_ir = None
 
-    var_cells = lo.body_cells
-    var_words = lo.words.detach()
-    var_deps = lo.deps if lo.deps.has_deps else None
-    var_deferred = list(lo.deferred_tuples)
+    var_cells = lo.deps.body_cells
+    var_words = lo.assets.words.detach()
+    var_deps = lo.deps.deps if lo.deps.deps.has_deps else None
+    var_deferred = list(lo.assets.deferred_tuples)
 
     if var_ir is None:
         return None, (), [], 0
@@ -555,10 +578,10 @@ def _lower_and_assemble_variant(
         return None, (), [], 0
 
     deopt_bytes = 0
-    if lo.deopt_table.has_sites:
-        lo.deopt_table.patch_locs(var_smaps)
-        deopt_bytes = lo.deopt_table.table_bytes
-    var_deopt_rw = lo.deopt_table.keepalive
+    if lo.assets.deopt_table.has_sites:
+        lo.assets.deopt_table.patch_locs(var_smaps)
+        deopt_bytes = lo.assets.deopt_table.table_bytes
+    var_deopt_rw = lo.assets.deopt_table.keepalive
     parts = [x for x in (var_cells, var_words, var_deps, var_deopt_rw) if x is not None]
     keep: ta.Any = tuple(parts) if len(parts) > 1 else (parts[0] if parts else ())
     return var_machine, keep, var_deferred, deopt_bytes
@@ -627,25 +650,33 @@ def generate(
             helpers[SEND_STUB] = entries.send
 
         lowerer = Lowerer(
-            graph,
-            code,
-            helpers=helpers,
-            name=sym_name(code, tier.kind),
-            notes=bytecode_notes(code) if comments else None,
-            header=(
-                f'jit {tier.kind} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({tgt.arch})'
-            ) if comments else None,
-            site_plans=site_plans,
-            force_leave=force.leave if force is not None else None,
-            force_side=force.side if force is not None else None,
-            direct_entries=direct_entries,
-            use_deps=target is None and force is None and made.use_deps,
-            arch=tgt.arch,
-            fast=not tier.speculates,
-            miss_store=made.miss_store if (target is None and force is None and tier.speculates) else None,
-            callee_stores=made.callee_stores if (target is None and force is None and tier.speculates) else None,
-            check_abort=abort_cb,
-            unboxed_sig_cache=made.unboxed_sig_cache,
+            LowerTarget(
+                graph=graph,
+                code=code,
+                helpers=helpers,
+                name=sym_name(code, tier.kind),
+            ),
+            LowerOptions(
+                notes=bytecode_notes(code) if comments else None,
+                header=(
+                    f'jit {tier.kind} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({tgt.arch})'
+                ) if comments else None,
+                site_plans=site_plans,
+                direct_entries=direct_entries,
+                use_deps=target is None and force is None and made.use_deps,
+                arch=tgt.arch,
+                fast=not tier.speculates,
+                check_abort=abort_cb,
+            ),
+            LowerVariant(
+                force_leave=force.leave if force is not None else None,
+                force_side=force.side if force is not None else None,
+            ),
+            LowerFeedback(
+                miss_store=made.miss_store if (target is None and force is None and tier.speculates) else None,
+                callee_stores=made.callee_stores if (target is None and force is None and tier.speculates) else None,
+                unboxed_sig_cache=made.unboxed_sig_cache,
+            ),
         )
 
         try:
@@ -674,14 +705,14 @@ def generate(
                 check_abort=abort_cb,
                 stackmaps_out=normal_smaps,
             )
-            if lowerer.deopt_table.has_sites:
-                lowerer.deopt_table.patch_locs(normal_smaps)
+            if lowerer.assets.deopt_table.has_sites:
+                lowerer.assets.deopt_table.patch_locs(normal_smaps)
         finally:
             mir.dispose()
             ir.dispose()
 
-        deopt_table_rw = lowerer.deopt_table.keepalive
-        deopt_table_bytes = lowerer.deopt_table.table_bytes
+        deopt_table_rw = lowerer.assets.deopt_table.keepalive
+        deopt_table_bytes = lowerer.assets.deopt_table.table_bytes
 
         fl_machine: bytes | None = None
         fl_keep: ta.Any = ()
@@ -726,7 +757,7 @@ def generate(
                 )
                 deopt_table_bytes += fl_deopt_bytes
                 if fl_deferred:
-                    lowerer.deferred_tuples.extend(fl_deferred)
+                    lowerer.assets.deferred_tuples.extend(fl_deferred)
 
                 if (
                     fl_eligible and
@@ -752,7 +783,7 @@ def generate(
                         ub_sig = cand_ub_sig
                         deopt_table_bytes += ub_deopt_bytes
                         if ub_deferred:
-                            lowerer.deferred_tuples.extend(ub_deferred)
+                            lowerer.assets.deferred_tuples.extend(ub_deferred)
 
         return Generated(
             normal_machine,
@@ -760,14 +791,14 @@ def generate(
             format_graph(graph) if with_text else '',
             len(ops) - generic,
             generic,
-            lowerer.leaves,
-            lowerer.sides,
-            lowerer.body_cells,
-            lowerer.words,
-            lowerer.deps if lowerer.deps.has_deps else None,
+            lowerer.mir.leaves,
+            lowerer.mir.sides,
+            lowerer.deps.body_cells,
+            lowerer.assets.words,
+            lowerer.deps.deps if lowerer.deps.deps.has_deps else None,
             fl_machine,
             fl_keep,
-            tuple(lowerer.deferred_tuples) if lowerer.deferred_tuples else (),
+            tuple(lowerer.assets.deferred_tuples) if lowerer.assets.deferred_tuples else (),
             fl_wait_states,
             ub_machine,
             ub_sig,

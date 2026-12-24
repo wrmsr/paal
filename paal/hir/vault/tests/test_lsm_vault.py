@@ -40,10 +40,14 @@ from ..pack import parse_pack_filename
 from ..pack import write_pack
 from ..routing import PAAL_CACHE_DIRNAME
 from ..routing import VaultRouter
+from ..routing import VaultRouterConfig
 from ..routing import discover_vault_dirs
 from ..routing import pycache_vault_dir
 from ..routing import resolve_root_package_dir
+from ..store import PackCompactionConfig
 from ..store import PackStore
+from ..store import PackStoreConfig
+from ..store import PackStoreIdentity
 from ._phases import Phases
 
 
@@ -239,14 +243,18 @@ def test_lsm_packstore_layering_variants_held_back_and_concurrent_compaction(tmp
     ep = 'aaaabbbbccccdddd'
     dig = b'\x22' * 32
 
+    ident = PackStoreIdentity(arch='amd64', epoch=ep)
+    ro_cfg = PackStoreConfig(identity=ident, read_only=True)
+    rw_cfg = PackStoreConfig(identity=ident, compaction=PackCompactionConfig(auto_compact=False))
+
     # Never creates directory on read-only miss.
-    ro_store = PackStore(pack_dir, arch='amd64', epoch=ep, read_only=True)
+    ro_store = PackStore(pack_dir, ro_cfg)
     assert ro_store.load_variants(dig.hex()) == ()
     assert not os.path.exists(pack_dir)
 
     # Two independent writers flush hooked & hookless variants into separate L0 packs.
-    s1 = PackStore(pack_dir, arch='amd64', epoch=ep, auto_compact=False)
-    s2 = PackStore(pack_dir, arch='amd64', epoch=ep, auto_compact=False)
+    s1 = PackStore(pack_dir, rw_cfg)
+    s2 = PackStore(pack_dir, rw_cfg)
     art_hooked = _make_art(epoch=ep, digest=dig, entry_mode='eval_frame', held_back=False, text_byte=0xA1)
     art_hookless = _make_art(epoch=ep, digest=dig, entry_mode='vectorcall', held_back=False, text_byte=0xB2)
     s1.save_artifact(art_hooked)
@@ -255,12 +263,12 @@ def test_lsm_packstore_layering_variants_held_back_and_concurrent_compaction(tmp
     s2.flush()
 
     # A newer L0 pack with HELD_BACK for the same hooked variant must NOT shadow the settled hooked variant!
-    s3 = PackStore(pack_dir, arch='amd64', epoch=ep, auto_compact=False)
+    s3 = PackStore(pack_dir, rw_cfg)
     art_held = _make_art(epoch=ep, digest=dig, entry_mode='eval_frame', held_back=True, text_byte=0xC3)
     s3.save_artifact(art_held)
     s3.flush()
 
-    reader = PackStore(pack_dir, arch='amd64', epoch=ep, read_only=True)
+    reader = PackStore(pack_dir, ro_cfg)
     loaded = reader.load_variants(dig.hex())
     assert len(loaded) == 2
     by_mode = {a.variant.entry_mode: a for a in loaded}
@@ -352,7 +360,13 @@ def test_compaction_live_py_and_pyc_gc(tmp_path: pathlib.Path) -> None:
 
     pack_dir = pycache_vault_dir(str(pkg_dir))
     ep = '1122334455667788'
-    store = PackStore(pack_dir, arch='amd64', epoch=ep, pkg_root_dir=str(pkg_dir), auto_compact=False)
+    store = PackStore(
+        pack_dir,
+        PackStoreConfig(
+            identity=PackStoreIdentity(arch='amd64', epoch=ep, pkg_root_dir=str(pkg_dir)),
+            compaction=PackCompactionConfig(auto_compact=False),
+        ),
+    )
 
     def _save(rel: str, fpath: pathlib.Path | None, dig: bytes, qual: str) -> None:
         st = os.stat(fpath) if fpath is not None else None
@@ -484,7 +498,11 @@ def test_root_package_routing_and_pyc_semantics(tmp_path: pathlib.Path, monkeypa
         resolved = resolve_root_package_dir(leaf_mod.f.__code__, (leaf_mod.__dict__, builtins.__dict__))
         assert resolved == str(pkg_root)
 
-        router = VaultRouter(epoch='0123456789abcdef', auto_compact=False)
+        base_store_cfg = PackStoreConfig(
+            identity=PackStoreIdentity(epoch='0123456789abcdef'),
+            compaction=PackCompactionConfig(auto_compact=False),
+        )
+        router = VaultRouter(VaultRouterConfig(store=base_store_cfg))
         st, prov = router.store_for_code(leaf_mod.f.__code__, (leaf_mod.__dict__, builtins.__dict__), for_write=True)
         assert st is not None
         assert st.pack_dir == os.path.join(str(pkg_root), '__pycache__', PAAL_CACHE_DIRNAME, str(CACHE_FORMAT_VERSION))
@@ -507,7 +525,7 @@ def test_root_package_routing_and_pyc_semantics(tmp_path: pathlib.Path, monkeypa
 
         # `sys.dont_write_bytecode = True` disables writes in pycache mode (read-only), matching `.pyc`.
         monkeypatch.setattr(sys, 'dont_write_bytecode', True)
-        router_ro = VaultRouter(epoch='0123456789abcdef', auto_compact=False)
+        router_ro = VaultRouter(VaultRouterConfig(store=base_store_cfg))
         st_ro, _ = router_ro.store_for_code(leaf_mod.f.__code__, (leaf_mod.__dict__, builtins.__dict__), for_write=True)
         assert st_ro is not None and st_ro.read_only is True
         st_ro.save_artifact(_make_art(epoch='0123456789abcdef', digest=code_digest(leaf_mod.f.__code__)))
@@ -526,7 +544,7 @@ def test_root_package_routing_and_pyc_semantics(tmp_path: pathlib.Path, monkeypa
         os.chmod(ro_pycache, 0o500)
         try:
             fb_dir = str(tmp_path / 'fallback')
-            router_fb = VaultRouter(fallback_dir=fb_dir, epoch='0123456789abcdef', auto_compact=False)
+            router_fb = VaultRouter(VaultRouterConfig(fallback_dir=fb_dir, store=base_store_cfg))
             st_fb, _ = router_fb.store_for_code(ro_mod.r.__code__, (ro_mod.__dict__, builtins.__dict__), for_write=True)
             assert st_fb is not None
             dig_r = code_digest(ro_mod.r.__code__)

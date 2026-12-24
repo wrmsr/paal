@@ -14,6 +14,8 @@ from .. import get_compiled_metadata
 from ..bytecode.naming import bytecode_notes
 from ..bytecode.naming import sym_name
 from ..cpy.pipeline import legalize
+from ..hir.lowering.inputs import LowerOptions
+from ..hir.lowering.inputs import LowerTarget
 from ..hir.lowering.mirlowering import Lowerer
 from ..hir.runtime.compiling import INLINE_REFCOUNTS
 from ..hir.runtime.compiling import Inputs
@@ -55,15 +57,14 @@ def _mir(fn, arch, monkeypatch, *, comments, optimized):  # noqa: ANN001, ANN202
     graph = build_graph(code, made)
     helpers = SymbolTable(_rt.get_helper_addrs())
     lowerer = Lowerer(
-        graph,
-        code,
-        helpers=helpers,
-        name=sym_name(code, made.tier.kind),
-        notes=bytecode_notes(code) if comments else None,
-        header=(
-            f'paal {made.tier.kind} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({arch})'
-        ) if comments else None,
-        site_plans=made.site_plans,
+        LowerTarget(graph=graph, code=code, helpers=helpers, name=sym_name(code, made.tier.kind)),
+        LowerOptions(
+            notes=bytecode_notes(code) if comments else None,
+            header=(
+                f'paal {made.tier.kind} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({arch})'
+            ) if comments else None,
+            site_plans=made.site_plans,
+        ),
     )
     mir = legalize(lowerer.lower(), helpers, inline_refcounts=INLINE_REFCOUNTS if optimized else False)
     if comments:
@@ -110,7 +111,11 @@ def test_a_dump_of_the_records_is_il_qbe_compiles_the_same():  # noqa: ANN201
     code = ns['f'].__code__
     graph = build_graph(code, Inputs(tier=ENTRY))
     helpers = SymbolTable(_rt.get_helper_addrs())
-    mir = legalize(Lowerer(graph, code, helpers=helpers, name='f').lower(), helpers, inline_refcounts=False)
+    mir = legalize(
+        Lowerer(LowerTarget(graph=graph, code=code, helpers=helpers, name='f')).lower(),
+        helpers,
+        inline_refcounts=False,
+    )
     recs = render_records(mir)
     assert render_function(mir) == il.render(recs)
     for arch in ('amd64', 'arm64'):

@@ -23,13 +23,19 @@ from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.values import Value
+from .capabilities.branchpolicy import LandingBranchPolicy
+from .capabilities.coercer import ValueCoercer
+from .capabilities.effects import FrameEffects
+from .capabilities.framemodel import FrameStateModel
+from .capabilities.graphemit import GraphEmitter
+from .capabilities.policy import CompilePolicy
+from .capabilities.scopes import LiftScopeStack
 from .inlining.common import LiftInstrFn
 from .plans import StorePlan
 from .plans import plan_delete
 from .plans import plan_member_store
 from .plans import plan_property_setter
 from .plans import plan_store
-from .rules import Lifting
 from .subtypes import plan_subtype_store
 from .tracking import Entry
 from .tracking import Inline
@@ -55,7 +61,7 @@ def _is_plain_int_subclass(cls: type) -> bool:
     )
 
 
-def can_unbox_for_member(lf: Lifting, entry: Entry, kind: str) -> bool:
+def can_unbox_for_member(frames: FrameStateModel, entry: Entry, kind: str) -> bool:
     """Pure check: whether `entry` can be unboxed for a primitive C `PyMemberDef` store of `kind`."""
 
     v = entry.value
@@ -66,7 +72,7 @@ def can_unbox_for_member(lf: Lifting, entry: Entry, kind: str) -> bool:
             return False
         if isinstance(v, Const):
             return type(v.obj) is bool
-        vt = lf.taken_for(entry, None)
+        vt = frames.taken_for(entry, None)
         return vt is None or vt is bool
 
     if kind in MEMBER_INT_KINDS:
@@ -78,7 +84,7 @@ def can_unbox_for_member(lf: Lifting, entry: Entry, kind: str) -> bool:
             if type(v.obj) is bool:
                 return True
             return isinstance(v.obj, int) and -_COMPACT_LIMIT <= int(v.obj) < _COMPACT_LIMIT
-        vt = lf.taken_for(entry, None)
+        vt = frames.taken_for(entry, None)
         return vt is None or vt in (int, bool) or _is_plain_int_subclass(vt)
 
     if kind in MEMBER_FLOAT_KINDS:
@@ -88,14 +94,16 @@ def can_unbox_for_member(lf: Lifting, entry: Entry, kind: str) -> bool:
             return False
         if isinstance(v, Const):
             return type(v.obj) in (int, float, bool)
-        vt = lf.taken_for(entry, None)
+        vt = frames.taken_for(entry, None)
         return vt is None or vt in (int, float, bool)
 
     return False
 
 
 def unbox_for_member(
-        lf: Lifting,
+        graph: GraphEmitter,
+        frames: FrameStateModel,
+        coercer: ValueCoercer,
         entry: Entry,
         kind: str,
         state: FrameState,
@@ -109,49 +117,49 @@ def unbox_for_member(
         if v.rep is Rep.BOOL:
             return v
         if isinstance(v, Const) and type(v.obj) is bool:
-            return lf.emit(ConstBool(value=v.obj))
-        return lf.emit(BoolOf(args=[v], state=state))
+            return graph.emit(ConstBool(value=v.obj))
+        return graph.emit(BoolOf(args=[v], state=state))
 
     if kind in MEMBER_INT_KINDS:
         if v.rep is Rep.INT:
             return v
         if v.rep is Rep.BOOL:
-            return lf.emit(BoolToInt(args=[v]))
+            return graph.emit(BoolToInt(args=[v]))
         if (
             isinstance(v, Const) and
             isinstance(v.obj, int) and
             -_COMPACT_LIMIT <= int(v.obj) < _COMPACT_LIMIT
         ):
-            return lf.emit(ConstInt(value=int(v.obj)))
-        vt = lf.taken_for(entry, profiled)
+            return graph.emit(ConstInt(value=int(v.obj)))
+        vt = frames.taken_for(entry, profiled)
         if vt is bool:
-            bv = lf.emit(BoolOf(args=[v], state=state))
-            return lf.emit(BoolToInt(args=[bv]))
+            bv = graph.emit(BoolOf(args=[v], state=state))
+            return graph.emit(BoolToInt(args=[bv]))
         if vt is int:
-            return lf.int_of(entry, state)
+            return coercer.int_of(entry, state)
         if vt is not None and _is_plain_int_subclass(vt):
-            lf.pin(vt)
-            return lf.emit(UnboxIntIndex(cls=vt, args=[v], state=state))
-        return lf.emit(UnboxIntIndex(cls=None, args=[v], state=state))
+            graph.pin(vt)
+            return graph.emit(UnboxIntIndex(cls=vt, args=[v], state=state))
+        return graph.emit(UnboxIntIndex(cls=None, args=[v], state=state))
 
     if v.rep is Rep.FLOAT:
         return v
     if v.rep is Rep.INT:
-        return lf.float_of(entry, int, state)
+        return coercer.float_of(entry, int, state)
     if v.rep is Rep.BOOL:
-        iv = lf.emit(BoolToInt(args=[v]))
-        return lf.float_of(Entry(iv), int, state)
+        iv = graph.emit(BoolToInt(args=[v]))
+        return coercer.float_of(Entry(iv), int, state)
     if isinstance(v, Const) and type(v.obj) is bool:
         fobj = float(v.obj)
-        lf.pin(fobj)
-        return lf.emit(ConstFloat(obj=fobj))
+        graph.pin(fobj)
+        return graph.emit(ConstFloat(obj=fobj))
 
-    vt = lf.taken_for(entry, profiled)
+    vt = frames.taken_for(entry, profiled)
     if vt is bool:
-        bv = lf.emit(BoolOf(args=[v], state=state))
-        iv = lf.emit(BoolToInt(args=[bv]))
-        return lf.float_of(Entry(iv), int, state)
-    return lf.number_val(entry, vt, state)
+        bv = graph.emit(BoolOf(args=[v], state=state))
+        iv = graph.emit(BoolToInt(args=[bv]))
+        return coercer.float_of(Entry(iv), int, state)
+    return coercer.number_val(entry, vt, state)
 
 
 ##
@@ -160,10 +168,26 @@ def unbox_for_member(
 class AttributeStoreRules:
     """STORE_ATTR and DELETE_ATTR lifting rules (inline values, __slots__, primitive members, property setters)."""
 
-    def __init__(self, lifting: Lifting, splicer: Splicer) -> None:
+    def __init__(
+            self,
+            graph: GraphEmitter,
+            scopes: LiftScopeStack,
+            policy: CompilePolicy,
+            frames: FrameStateModel,
+            coercer: ValueCoercer,
+            effects: FrameEffects,
+            branches: LandingBranchPolicy,
+            splicer: Splicer,
+    ) -> None:
         super().__init__()
 
-        self._l = lifting
+        self._graph = graph
+        self._scopes = scopes
+        self._policy = policy
+        self._frames = frames
+        self._coercer = coercer
+        self._effects = effects
+        self._branches = branches
         self._splicer = splicer
 
     #
@@ -171,9 +195,10 @@ class AttributeStoreRules:
     def store(self, instr: DecodedInstr, lift_instr: LiftInstrFn) -> bool:
         """STORE_ATTR into an instance's own storage: its inline value, its __slots__ member."""
 
-        lf = self._l
-        st = lf.state
-        body = lf.inline
+        scopes = self._scopes
+        frames = self._frames
+        st = frames.state
+        body = scopes.inline
         if body is not None and body.resumed is None:
             # (a body that cannot say where it has got to changes nothing that can be seen: its way out is the
             # call made again)
@@ -184,18 +209,18 @@ class AttributeStoreRules:
             return False
 
         fact = st.types.get(owner.value)
-        seen = lf.profile.operand_types(instr.offset)
+        seen = scopes.profile.operand_types(instr.offset)
         cls = fact.cls if fact is not None else seen[-1] if seen else None
         if cls is None:
-            samples = lf.profile.receiver_sample_types(instr.offset)
+            samples = scopes.profile.receiver_sample_types(instr.offset)
             if samples is not None and self._subtype_store(instr, owner, samples):
                 return True
 
-            poly = lf.profile.receiver_types(instr.offset)
+            poly = scopes.profile.receiver_types(instr.offset)
             if poly is not None:
                 return self._polymorphic_store(instr, owner, poly, lift_instr)
 
-            hint_cls = lf.hint_type(owner.value)
+            hint_cls = frames.hint_type(owner.value)
             if hint_cls is None:
                 return False
             cls = hint_cls
@@ -203,24 +228,26 @@ class AttributeStoreRules:
         return self._store_for(instr, cls, lift_instr)
 
     def _subtype_store(self, instr: DecodedInstr, owner: Entry, samples: tuple[type, ...]) -> bool:
-        lf = self._l
-        st = lf.state
-        body = lf.inline
-        name = lf.code.co_names[instr.oparg]
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
+        st = frames.state
+        body = scopes.inline
+        name = scopes.code.co_names[instr.oparg]
         sp = plan_subtype_store(samples, name)
         if sp is None:
             return False
 
         value = st.stack[-2]
         if sp.kind == 'store_member':
-            if not can_unbox_for_member(lf, value, sp.member_kind):
+            if not can_unbox_for_member(frames, value, sp.member_kind):
                 return False
 
-            state = lf.frame_state(instr)
-            seen = lf.profile.operand_types(instr.offset)
+            state = frames.frame_state(instr)
+            seen = scopes.profile.operand_types(instr.offset)
             prof_val_t = seen[0] if seen and len(seen) >= 2 else None
-            lf.pin(sp.base)
-            lf.emit(GuardVersionSet(
+            graph.pin(sp.base)
+            graph.emit(GuardVersionSet(
                 base=sp.base,
                 attr=name,
                 kind=sp.kind,
@@ -232,13 +259,15 @@ class AttributeStoreRules:
                 state=state,
             ))
             raw_val = unbox_for_member(
-                lf,
+                graph,
+                frames,
+                self._coercer,
                 value,
                 sp.member_kind,
                 state,
                 profiled=prof_val_t,
             )
-            lf.emit(StoreMember(
+            graph.emit(StoreMember(
                 args=[owner.value, raw_val],
                 offset=sp.offset,
                 kind=sp.member_kind,
@@ -256,10 +285,10 @@ class AttributeStoreRules:
                 if e.owned and e.value.rep is Rep.REF
             ]
             if to_rel_m:
-                lf.release(instr, to_rel_m)
+                self._effects.release(instr, to_rel_m)
             return True
 
-        if body is not None or lf.observed:
+        if body is not None or self._policy.observed:
             return False
 
         if (
@@ -267,12 +296,12 @@ class AttributeStoreRules:
             value.value.rep is not Rep.REF or
             isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
         ):
-            st.stack[-2] = value = lf.as_object(value)
+            st.stack[-2] = value = frames.as_object(value)
 
-        state = lf.frame_state(instr)
-        lf.pin(sp.base)
-        lf.pin(name)
-        lf.emit(GuardVersionSet(
+        state = frames.frame_state(instr)
+        graph.pin(sp.base)
+        graph.pin(name)
+        graph.emit(GuardVersionSet(
             base=sp.base,
             attr=name,
             kind=sp.kind,
@@ -283,7 +312,7 @@ class AttributeStoreRules:
             state=state,
         ))
         steal = value.owned and value.value is not owner.value
-        was = lf.emit(StoreField(
+        was = graph.emit(StoreField(
             args=[owner.value, value.value],
             instr=instr,
             version=0,
@@ -303,15 +332,19 @@ class AttributeStoreRules:
             to_rel.append(value.value)
         if owner.owned:
             to_rel.append(owner.value)
-        lf.release(instr, to_rel)
+        self._effects.release(instr, to_rel)
         return True
 
     def _store_for(self, instr: DecodedInstr, cls: type, lift_instr: LiftInstrFn) -> bool:
-        lf = self._l
-        st = lf.state
-        body = lf.inline
+        graph = self._graph
+        scopes = self._scopes
+        policy = self._policy
+        frames = self._frames
+        effects = self._effects
+        st = frames.state
+        body = scopes.inline
         owner = st.stack[-1]
-        name = lf.code.co_names[instr.oparg]
+        name = scopes.code.co_names[instr.oparg]
         plan = plan_store(cls, name)
         if plan is None:
             mplan = plan_member_store(cls, name)
@@ -319,7 +352,7 @@ class AttributeStoreRules:
                 return self._store_member(instr, cls, name, mplan)
 
             setter = plan_property_setter(cls, name)
-            if setter is not None and lf.can_call_out(instr):
+            if setter is not None and policy.can_call_out(instr):
                 if self._splicer.splice(
                     instr,
                     setter.setter,
@@ -330,8 +363,8 @@ class AttributeStoreRules:
                     discard_result=True,
                     guard_self=(owner.value, cls, setter.version),
                 ):
-                    lf.pin(cls)
-                    lf.record_class_assumption('property_setter', cls, name, setter.setter)
+                    graph.pin(cls)
+                    graph.record_class_assumption('property_setter', cls, name, setter.setter)
                     return True
 
             return False
@@ -339,19 +372,19 @@ class AttributeStoreRules:
         if body is not None:
             return self._store_in_body(instr, body, cls, plan)
 
-        if not lf.observed:
+        if not policy.observed:
             value, owner = st.stack[-2], st.stack[-1]
             if (
                 value.local is not None or
                 value.value.rep is not Rep.REF or
                 isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
             ):
-                st.stack[-2] = value = lf.as_object(value)
+                st.stack[-2] = value = frames.as_object(value)
 
             if not plan.slot:
-                lf.pin(name)
+                graph.pin(name)
             steal = value.owned and value.value is not owner.value
-            was = lf.emit(StoreField(
+            was = graph.emit(StoreField(
                 args=[owner.value, value.value],
                 instr=instr,
                 version=plan.version,
@@ -361,9 +394,9 @@ class AttributeStoreRules:
                 keeps=True,
                 owned=steal,
                 rep=Rep.REF,
-                state=lf.frame_state(instr),
+                state=frames.frame_state(instr),
             ))
-            lf.pin(cls)
+            graph.pin(cls)
             del st.stack[-2:]
 
             to_rel: list[Value | None] = [was]
@@ -371,26 +404,26 @@ class AttributeStoreRules:
                 to_rel.append(value.value)
             if owner.owned:
                 to_rel.append(owner.value)
-            lf.release(instr, to_rel)
+            effects.release(instr, to_rel)
             return True
 
-        lf.call_out()  # (what the store replaces is given up inside it: a finalizer may run)
+        effects.call_out()  # (what the store replaces is given up inside it: a finalizer may run)
         value, owner = st.stack[-2], st.stack[-1]
         if not plan.slot:
-            lf.pin(name)
-        lf.emit(StoreField(
+            graph.pin(name)
+        graph.emit(StoreField(
             args=[owner.value, value.value],
             instr=instr,
             version=plan.version,
             offset=plan.offset,
             attr='' if plan.slot else name,
             slot=plan.slot,
-            state=lf.frame_state(instr),
+            state=frames.frame_state(instr),
         ))
-        lf.pin(cls)
+        graph.pin(cls)
         del st.stack[-2:]
-        lf.release(instr, [e.value for e in (value, owner) if e.owned])
-        lf.ran_python(lf.after(instr))
+        effects.release(instr, [e.value for e in (value, owner) if e.owned])
+        effects.ran_python(scopes.after(instr))
         return True
 
     def _store_member(
@@ -400,25 +433,29 @@ class AttributeStoreRules:
             name: str,
             mplan: ta.Any,
     ) -> bool:
-        lf = self._l
-        st = lf.state
-        body = lf.inline
+        graph = self._graph
+        scopes = self._scopes
+        frames = self._frames
+        st = frames.state
+        body = scopes.inline
         value, owner = st.stack[-2], st.stack[-1]
-        if not can_unbox_for_member(lf, value, mplan.kind):
+        if not can_unbox_for_member(frames, value, mplan.kind):
             return False
 
-        state = lf.frame_state(instr)
-        seen = lf.profile.operand_types(instr.offset)
+        state = frames.frame_state(instr)
+        seen = scopes.profile.operand_types(instr.offset)
         prof_val_t = seen[0] if seen and len(seen) >= 2 else None
-        lf.guard_type(owner.value, cls, mplan.version, state)
+        frames.guard_type(owner.value, cls, mplan.version, state)
         raw_val = unbox_for_member(
-            lf,
+            graph,
+            frames,
+            self._coercer,
             value,
             mplan.kind,
             state,
             profiled=prof_val_t,
         )
-        lf.emit(StoreMember(
+        graph.emit(StoreMember(
             args=[owner.value, raw_val],
             offset=mplan.offset,
             kind=mplan.kind,
@@ -426,7 +463,7 @@ class AttributeStoreRules:
             cls=cls,
             state=state if mplan.kind in MEMBER_STORE_LEAVES else None,
         ))
-        lf.pin(cls)
+        graph.pin(cls)
         del st.stack[-2:]
         if body is not None and not (not body.in_loop and owner.value is body.ctor_inst):
             body.done = True
@@ -437,7 +474,7 @@ class AttributeStoreRules:
             if e.owned and e.value.rep is Rep.REF
         ]
         if to_rel_m:
-            lf.release(instr, to_rel_m)
+            self._effects.release(instr, to_rel_m)
         return True
 
     def _polymorphic_store(
@@ -455,26 +492,29 @@ class AttributeStoreRules:
         if not all(versions):
             return False
 
-        lf = self._l
-        st = lf.state
-        name = lf.code.co_names[instr.oparg]
+        graph = self._graph
+        scopes = self._scopes
+        policy = self._policy
+        frames = self._frames
+        st = frames.state
+        name = scopes.code.co_names[instr.oparg]
         has_field = [plan_store(c, name) is not None for c in classes]
         has_member = [plan_member_store(c, name) is not None for c in classes]
         if not all(f or m for f, m in zip(has_field, has_member)):
             return False
 
         if any(has_field):
-            if lf.inline is None and not lf.observed:
+            if scopes.inline is None and not policy.observed:
                 value = st.stack[-2]
                 if (
                     value.local is not None or
                     value.value.rep is not Rep.REF or
                     isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
                 ):
-                    st.stack[-2] = lf.as_object(value)
+                    st.stack[-2] = frames.as_object(value)
 
-            elif lf.inline is None and lf.observed:
-                lf.call_out()
+            elif scopes.inline is None and policy.observed:
+                self._effects.call_out()
                 owner = st.stack[-1]
 
         owner_v = owner.value
@@ -482,12 +522,12 @@ class AttributeStoreRules:
         last_i = len(classes) - 1
         for i, (cls, ver) in enumerate(zip(classes, versions)):
             def make_cond(c: type = cls, v: int = ver) -> Value:
-                lf.pin(c)
-                return lf.emit(IsTypeVersion(args=[owner_v], cls=c, version=v))
+                graph.pin(c)
+                return graph.emit(IsTypeVersion(args=[owner_v], cls=c, version=v))
 
             def run_arm(c: type = cls, v: int = ver, checked: bool = i < last_i) -> bool:
                 if checked:
-                    lf.state.types[owner_v] = TypeFact(c, v)
+                    frames.state.types[owner_v] = TypeFact(c, v)
                 return self._store_for(instr, c, lift_instr)
 
             arms.append((make_cond if i < last_i else None, run_arm, f'store {cls.__name__}'))
@@ -502,8 +542,9 @@ class AttributeStoreRules:
         be seen: a way out after it is not the call made again but the callee finished from where it stands.
         """
 
-        lf = self._l
-        st = lf.state
+        graph = self._graph
+        frames = self._frames
+        st = frames.state
         value, owner = st.stack[-2], st.stack[-1]
         if value.local is not None:
             return False
@@ -511,15 +552,15 @@ class AttributeStoreRules:
         if value.value.rep is not Rep.REF or isinstance(value.value, (VirtualTuple, VirtualEmptyDict)):
             # (a machine number or virtual *args/**kwargs is given its object here: made by a call that runs
             # nothing, and the body's own to give up once it is stored)
-            st.stack[-2] = value = lf.as_object(value)
+            st.stack[-2] = value = frames.as_object(value)
 
-        state = lf.frame_state(instr)  # (before the store: where a guard of it misses, nothing is stored)
-        name = lf.code.co_names[instr.oparg]
+        state = frames.frame_state(instr)  # (before the store: where a guard of it misses, nothing is stored)
+        name = self._scopes.code.co_names[instr.oparg]
         if not plan.slot:
-            lf.pin(name)
+            graph.pin(name)
 
         steal = value.owned and value.value is not owner.value
-        was = lf.emit(StoreField(
+        was = graph.emit(StoreField(
             args=[owner.value, value.value],
             instr=instr,
             version=plan.version,
@@ -531,7 +572,7 @@ class AttributeStoreRules:
             rep=Rep.REF,
             state=state,
         ))
-        lf.pin(cls)
+        graph.pin(cls)
         del st.stack[-2:]
         if not (not body.in_loop and owner.value is body.ctor_inst):
             body.done = True
@@ -541,10 +582,10 @@ class AttributeStoreRules:
             rel_in.append(value.value)
 
         if body.in_loop:
-            lf.release(instr, [was, *rel_in])
+            self._effects.release(instr, [was, *rel_in])
         else:
             body.deferred.append(was)
-            lf.release(instr, rel_in)
+            self._effects.release(instr, rel_in)
 
         return True
 
@@ -553,18 +594,20 @@ class AttributeStoreRules:
     def delete(self, instr: DecodedInstr) -> bool:
         """DELETE_ATTR of an instance's own value."""
 
-        lf = self._l
-        st = lf.state
-        if not lf.can_call_out(instr):
+        scopes = self._scopes
+        frames = self._frames
+        effects = self._effects
+        st = frames.state
+        if not self._policy.can_call_out(instr):
             return False
 
         owner = st.stack[-1]
         if owner.value.rep is not Rep.REF or owner.local is not None:
             return False
 
-        name = lf.code.co_names[instr.oparg]
+        name = scopes.code.co_names[instr.oparg]
         fact = st.types.get(owner.value)
-        seen = lf.profile.operand_types(instr.offset)
+        seen = scopes.profile.operand_types(instr.offset)
         cls = fact.cls if fact is not None else seen[0] if seen else None
         if cls is None:
             return False
@@ -573,25 +616,25 @@ class AttributeStoreRules:
         if plan is None:
             return False
 
-        lf.call_out()  # (the value is given up inside the delete)
+        effects.call_out()  # (the value is given up inside the delete)
         owner = st.stack[-1]
-        then = lf.after(instr)
-        state = lf.frame_state(instr, next_instr=then)
-        lf.guard_type(owner.value, cls, plan.version, state)
+        then = scopes.after(instr)
+        state = frames.frame_state(instr, next_instr=then)
+        frames.guard_type(owner.value, cls, plan.version, state)
 
         # under `except AttributeError: pass` - a cache cleared whether or not it was filled - the absent value is
         # the handler's body, with no exception made
-        lf.emit(DeleteField(
+        self._graph.emit(DeleteField(
             args=[owner.value],
             instr=instr,
             attr=name,
             offset=plan.offset,
             valid_offset=plan.valid_offset,
-            landing=lf.landing(instr, state),
+            landing=self._branches.landing(instr, state),
             state=state,
         ))
         st.stack.pop()
         if owner.owned:
-            lf.release(instr, [owner.value])
-        lf.ran_python(then)
+            effects.release(instr, [owner.value])
+        effects.ran_python(then)
         return True

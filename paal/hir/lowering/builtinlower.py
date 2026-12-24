@@ -10,8 +10,11 @@ from ..ir.states import FrameState
 from ..matching import RuleBuilder
 from ..matching import RuleSet
 from ..matching import define_matcher
-from .callframeless import emit_stop_iter_landing
-from .rules import Emitter
+from .assets import RuntimeAssets
+from .callframeless import CallDispatchHelper
+from .callouts import CallOutCoordinator
+from .guardsink import GuardDeoptSink
+from .mirstate import MirEmitter
 
 
 ##
@@ -59,8 +62,8 @@ _SORTED_ARGS: frozendict[str, tuple[int, int]] = frozendict({
 })
 
 
-def _type_of(e: Emitter, obj: MirValue) -> MirValue:
-    return e.b.load(e.b.add(obj, _OBJ.ob_type_offset), ty=Ty.L)
+def _type_of(mir: MirEmitter, obj: MirValue) -> MirValue:
+    return mir.b.load(mir.b.add(obj, _OBJ.ob_type_offset), ty=Ty.L)
 
 
 ##
@@ -68,111 +71,121 @@ def _type_of(e: Emitter, obj: MirValue) -> MirValue:
 
 
 class FramelessBuiltinCtx:
-    __slots__ = ('e', 'state')
+    __slots__ = ('mir', 'assets', 'guards', 'callouts', 'state')
 
-    def __init__(self, e: Emitter, state: FrameState) -> None:
-        self.e = e
+    def __init__(
+            self,
+            mir: MirEmitter,
+            assets: RuntimeAssets,
+            guards: GuardDeoptSink,
+            callouts: CallOutCoordinator,
+            state: FrameState,
+    ) -> None:
+        self.mir = mir
+        self.assets = assets
+        self.guards = guards
+        self.callouts = callouts
         self.state = state
 
 
 def _fl_object_init(ctx: FramelessBuiltinCtx, op: CallBuiltin) -> MirValue:
-    return ctx.e.const(None)
+    return ctx.assets.const(None)
 
 
 def _fl_list_clear(ctx: FramelessBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
+    mir = ctx.mir
+    b = mir.b
     rc_clr = check.not_none(b.call(
-        e.helper('ll_list_clear_nofin'),
-        [(Ty.L, e.obj(op.args[1])), (Ty.L, e.tstate), (Ty.L, e.tid)],
+        ctx.assets.helper('ll_list_clear_nofin'),
+        [(Ty.L, mir.obj(op.args[1])), (Ty.L, mir.tstate), (Ty.L, mir.tid)],
         ty=Ty.W,
     ))
-    clr_ok = e.cont()
-    b.jnz(b.cmp('ceqw', rc_clr, 0, ty=Ty.W), clr_ok, e.leave(ctx.state))
+    clr_ok = mir.cont()
+    b.jnz(b.cmp('ceqw', rc_clr, 0, ty=Ty.W), clr_ok, ctx.guards.leave(ctx.state))
     b.block(clr_ok)
-    return e.const(None)
+    return ctx.assets.const(None)
 
 
 def _fl_weakref_call(ctx: FramelessBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
+    mir = ctx.mir
+    b = mir.b
     return b.sr_steal(check.not_none(
-        b.call(e.helper('ll_weakref_call'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L),
+        b.call(ctx.assets.helper('ll_weakref_call'), [(Ty.L, mir.obj(op.args[0]))], ty=Ty.L),
     ))
 
 
 def _fl_all_any(ctx: FramelessBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
+    mir = ctx.mir
+    b = mir.b
     truth_fl = check.not_none(b.call(
-        e.helper('ll_builtin_all' if op.kind == 'all' else 'll_builtin_any'),
-        [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2]))],
+        ctx.assets.helper('ll_builtin_all' if op.kind == 'all' else 'll_builtin_any'),
+        [(Ty.L, mir.tstate), (Ty.L, mir.obj(op.args[2]))],
         ty=Ty.W,
     ))
-    ok_aa, err_aa = e.cont(), e.cont(cold=True)
+    ok_aa, err_aa = mir.cont(), mir.cont(cold=True)
     b.jnz(b.cmp('csltw', truth_fl, 0, ty=Ty.W), err_aa, ok_aa)
     b.block(err_aa, cold=True)
-    e.emit_frameless_throw(op.instr, ctx.state)
+    ctx.callouts.emit_frameless_throw(op.instr, ctx.state)
     b.block(ok_aa)
-    return e.bool_ref(truth_fl)
+    return mir.bool_ref(truth_fl)
 
 
 def _fl_bool1(ctx: FramelessBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
-    truth_b = check.not_none(b.call(e.helper('ll_to_bool_frameless'), [(Ty.L, e.obj(op.args[2]))], ty=Ty.W))
-    ok_b = e.cont()
-    b.jnz(b.cmp('csltw', truth_b, 0, ty=Ty.W), e.leave(ctx.state), ok_b)
+    mir = ctx.mir
+    b = mir.b
+    truth_b = check.not_none(b.call(ctx.assets.helper('ll_to_bool_frameless'), [(Ty.L, mir.obj(op.args[2]))], ty=Ty.W))
+    ok_b = mir.cont()
+    b.jnz(b.cmp('csltw', truth_b, 0, ty=Ty.W), ctx.guards.leave(ctx.state), ok_b)
     b.block(ok_b)
-    return e.bool_ref(truth_b)
+    return mir.bool_ref(truth_b)
 
 
 def _fl_seq1(ctx: FramelessBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
+    mir = ctx.mir
+    b = mir.b
     h_fl = _FL_CONTAINER_HELPERS[op.kind]
     built_fl = check.not_none(b.call(
-        e.helper(h_fl),
-        [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2]))],
+        ctx.assets.helper(h_fl),
+        [(Ty.L, mir.tstate), (Ty.L, mir.obj(op.args[2]))],
         ty=Ty.L,
     ))
-    no_bail, ok_c, err_c = e.cont(), e.cont(), e.cont(cold=True)
-    b.jnz(b.cmp('ceql', built_fl, 1, ty=Ty.W), e.leave(ctx.state), no_bail)
+    no_bail, ok_c, err_c = mir.cont(), mir.cont(), mir.cont(cold=True)
+    b.jnz(b.cmp('ceql', built_fl, 1, ty=Ty.W), ctx.guards.leave(ctx.state), no_bail)
     b.block(no_bail)
     b.jnz_nonnull(built_fl, ok_c, err_c)
     b.block(err_c, cold=True)
-    e.emit_frameless_throw(op.instr, ctx.state)
+    ctx.callouts.emit_frameless_throw(op.instr, ctx.state)
     b.block(ok_c)
     return b.sr_steal(built_fl)
 
 
 def _fl_len(ctx: FramelessBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
-    arg = e.obj(op.args[2])
-    tp = _type_of(e, arg)
-    counted = e.cont()
-    miss_len = e.leave(ctx.state)
+    mir = ctx.mir
+    b = mir.b
+    arg = mir.obj(op.args[2])
+    tp = _type_of(mir, arg)
+    counted = mir.cont()
+    miss_len = ctx.guards.leave(ctx.state)
     for idx_s, (type_addr, offset) in enumerate(_SIZED):
-        hit = e.cont()
-        other = miss_len if idx_s == len(_SIZED) - 1 else e.cont()
+        hit = mir.cont()
+        other = miss_len if idx_s == len(_SIZED) - 1 else mir.cont()
         b.jnz(b.cmp('ceql', tp, type_addr, ty=Ty.W), hit, other)
         b.block(hit)
-        b.store(b.load(b.add(arg, offset), ty=Ty.L, atomic='relaxed'), e.scratch, ty=Ty.L)
+        b.store(b.load(b.add(arg, offset), ty=Ty.L, atomic='relaxed'), mir.scratch, ty=Ty.L)
         b.jmp(counted)
         if other is not miss_len:
             b.block(other)
 
     b.block(counted)
     boxed = check.not_none(b.call(
-        e.helper('PyLong_FromSsize_t'),
-        [(Ty.L, b.load(e.scratch, ty=Ty.L))],
+        ctx.assets.helper('PyLong_FromSsize_t'),
+        [(Ty.L, b.load(mir.scratch, ty=Ty.L))],
         ty=Ty.L,
     ))
-    made_len, err_len = e.cont(), e.cont(cold=True)
+    made_len, err_len = mir.cont(), mir.cont(cold=True)
     b.jnz_nonnull(boxed, made_len, err_len)
     b.block(err_len, cold=True)
-    e.emit_frameless_throw(op.instr, ctx.state)
+    ctx.callouts.emit_frameless_throw(op.instr, ctx.state)
     b.block(made_len)
     return b.sr_steal(boxed)
 
@@ -210,214 +223,225 @@ default_frameless_builtin_matcher = define_matcher(
 
 
 class FramedBuiltinCtx:
-    __slots__ = ('e', 'callee', 'error')
+    __slots__ = ('mir', 'assets', 'dispatch', 'callee', 'error')
 
-    def __init__(self, e: Emitter, callee: MirValue, error: str) -> None:
-        self.e = e
+    def __init__(
+            self,
+            mir: MirEmitter,
+            assets: RuntimeAssets,
+            dispatch: CallDispatchHelper,
+            callee: MirValue,
+            error: str,
+    ) -> None:
+        self.mir = mir
+        self.assets = assets
+        self.dispatch = dispatch
         self.callee = callee
         self.error = error
 
 
 def _fr_len(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
-    arg = e.obj(op.args[2])
-    tp = _type_of(e, arg)
-    counted = e.cont()
+    mir = ctx.mir
+    assets = ctx.assets
+    b = mir.b
+    arg = mir.obj(op.args[2])
+    tp = _type_of(mir, arg)
+    counted = mir.cont()
     for type_addr, offset in _SIZED:
-        hit, other = e.cont(), e.cont()
+        hit, other = mir.cont(), mir.cont()
         b.jnz(b.cmp('ceql', tp, type_addr, ty=Ty.W), hit, other)
         b.block(hit)
-        b.store(b.load(b.add(arg, offset), ty=Ty.L, atomic='relaxed'), e.scratch, ty=Ty.L)
+        b.store(b.load(b.add(arg, offset), ty=Ty.L, atomic='relaxed'), mir.scratch, ty=Ty.L)
         b.jmp(counted)
         b.block(other)
 
     # Anything else: its own length, which may run a `__len__`.
-    size = check.not_none(b.call(e.helper('PyObject_Size'), [(Ty.L, arg)], ty=Ty.L))
-    sized = e.cont()
+    size = check.not_none(b.call(assets.helper('PyObject_Size'), [(Ty.L, arg)], ty=Ty.L))
+    sized = mir.cont()
     b.jnz(b.cmp('csltl', size, 0, ty=Ty.W), ctx.error, sized)
     b.block(sized)
-    b.store(size, e.scratch, ty=Ty.L)
+    b.store(size, mir.scratch, ty=Ty.L)
     b.jmp(counted)
     b.block(counted)
     boxed = check.not_none(b.call(
-        e.helper('PyLong_FromSsize_t'),
-        [(Ty.L, b.load(e.scratch, ty=Ty.L))],
+        assets.helper('PyLong_FromSsize_t'),
+        [(Ty.L, b.load(mir.scratch, ty=Ty.L))],
         ty=Ty.L,
     ))
-    made = e.cont()
+    made = mir.cont()
     b.jnz_nonnull(boxed, made, ctx.error)
     b.block(made)
     return b.sr_steal(boxed)
 
 
 def _fr_bool1(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
-    truth = check.not_none(b.call(e.helper('PyObject_IsTrue'), [(Ty.L, e.obj(op.args[2]))], ty=Ty.W))
-    decided = e.cont()
+    mir = ctx.mir
+    b = mir.b
+    truth = check.not_none(b.call(ctx.assets.helper('PyObject_IsTrue'), [(Ty.L, mir.obj(op.args[2]))], ty=Ty.W))
+    decided = mir.cont()
     b.jnz(b.cmp('csltw', truth, 0, ty=Ty.W), ctx.error, decided)
     b.block(decided)
-    return e.bool_ref(truth)
+    return mir.bool_ref(truth)
 
 
 def _fr_weakref_new(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
+    mir = ctx.mir
+    b = mir.b
     made_ref = check.not_none(b.call(
-        e.helper('PyWeakref_NewRef'),
-        [(Ty.L, e.obj(op.args[2])), (Ty.L, MirConst(0))],
+        ctx.assets.helper('PyWeakref_NewRef'),
+        [(Ty.L, mir.obj(op.args[2])), (Ty.L, MirConst(0))],
         ty=Ty.L,
     ))
-    got = e.cont()
+    got = mir.cont()
     b.jnz_nonnull(made_ref, got, ctx.error)
     b.block(got)
     return b.sr_steal(made_ref)
 
 
 def _fr_weakref_call(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
-    return b.sr_steal(check.not_none(b.call(e.helper('ll_weakref_call'), [(Ty.L, ctx.callee)], ty=Ty.L)))
+    b = ctx.mir.b
+    return b.sr_steal(check.not_none(b.call(ctx.assets.helper('ll_weakref_call'), [(Ty.L, ctx.callee)], ty=Ty.L)))
 
 
 def _fr_all_any(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
+    mir = ctx.mir
+    b = mir.b
     truth_aa = check.not_none(b.call(
-        e.helper('ll_builtin_all' if op.kind == 'all' else 'll_builtin_any'),
-        [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2]))],
+        ctx.assets.helper('ll_builtin_all' if op.kind == 'all' else 'll_builtin_any'),
+        [(Ty.L, mir.tstate), (Ty.L, mir.obj(op.args[2]))],
         ty=Ty.W,
     ))
-    decided_aa = e.cont()
+    decided_aa = mir.cont()
     b.jnz(b.cmp('csltw', truth_aa, 0, ty=Ty.W), ctx.error, decided_aa)
     b.block(decided_aa)
-    return e.bool_ref(truth_aa)
+    return mir.bool_ref(truth_aa)
 
 
 def _fr_sum(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
-    start_v: MirValue = e.obj(op.args[3]) if op.kind == 'sum2' else MirConst(0)
+    mir = ctx.mir
+    b = mir.b
+    start_v: MirValue = mir.obj(op.args[3]) if op.kind == 'sum2' else MirConst(0)
     summed = check.not_none(b.call(
-        e.helper('ll_builtin_sum'),
-        [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2])), (Ty.L, start_v)],
+        ctx.assets.helper('ll_builtin_sum'),
+        [(Ty.L, mir.tstate), (Ty.L, mir.obj(op.args[2])), (Ty.L, start_v)],
         ty=Ty.L,
     ))
-    got_s = e.cont()
+    got_s = mir.cont()
     b.jnz_nonnull(summed, got_s, ctx.error)
     b.block(got_s)
     return b.sr_steal(summed)
 
 
 def _fr_container1(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
+    mir = ctx.mir
+    b = mir.b
     built = check.not_none(b.call(
-        e.helper(_CONTAINER_HELPERS[op.kind]),
-        [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2]))],
+        ctx.assets.helper(_CONTAINER_HELPERS[op.kind]),
+        [(Ty.L, mir.tstate), (Ty.L, mir.obj(op.args[2]))],
         ty=Ty.L,
     ))
-    got_c = e.cont()
+    got_c = mir.cont()
     b.jnz_nonnull(built, got_c, ctx.error)
     b.block(got_c)
     return b.sr_steal(built)
 
 
 def _fr_minmax(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
+    mir = ctx.mir
+    b = mir.b
     h_mm = 'll_builtin_max' if op.kind.startswith('max') else 'll_builtin_min'
-    key_v: MirValue = e.obj(op.args[3]) if op.kind.endswith('_key') else MirConst(0)
+    key_v: MirValue = mir.obj(op.args[3]) if op.kind.endswith('_key') else MirConst(0)
     best = check.not_none(b.call(
-        e.helper(h_mm),
-        [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2])), (Ty.L, key_v)],
+        ctx.assets.helper(h_mm),
+        [(Ty.L, mir.tstate), (Ty.L, mir.obj(op.args[2])), (Ty.L, key_v)],
         ty=Ty.L,
     ))
-    got_mm = e.cont()
+    got_mm = mir.cont()
     b.jnz_nonnull(best, got_mm, ctx.error)
     b.block(got_mm)
     return b.sr_steal(best)
 
 
 def _fr_list_sort(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
+    mir = ctx.mir
+    b = mir.b
     key_i, rev_i = _LIST_SORT_ARGS[op.kind]
-    ls_key: MirValue = e.obj(op.args[key_i]) if key_i >= 0 else MirConst(0)
-    ls_rev: MirValue = e.obj(op.args[rev_i]) if rev_i >= 0 else MirConst(0)
+    ls_key: MirValue = mir.obj(op.args[key_i]) if key_i >= 0 else MirConst(0)
+    ls_rev: MirValue = mir.obj(op.args[rev_i]) if rev_i >= 0 else MirConst(0)
     rc_sort = check.not_none(b.call(
-        e.helper('ll_builtin_list_sort'),
-        [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[1])), (Ty.L, ls_key), (Ty.L, ls_rev)],
+        ctx.assets.helper('ll_builtin_list_sort'),
+        [(Ty.L, mir.tstate), (Ty.L, mir.obj(op.args[1])), (Ty.L, ls_key), (Ty.L, ls_rev)],
         ty=Ty.W,
     ))
-    sorted_ok = e.cont()
+    sorted_ok = mir.cont()
     b.jnz(b.cmp('csltw', rc_sort, 0, ty=Ty.W), ctx.error, sorted_ok)
     b.block(sorted_ok)
-    return e.const(None)
+    return ctx.assets.const(None)
 
 
 def _fr_list_clear(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
+    mir = ctx.mir
+    b = mir.b
     rc_clr_f = check.not_none(b.call(
-        e.helper('ll_list_clear'),
-        [(Ty.L, e.obj(op.args[1])), (Ty.L, e.tstate), (Ty.L, e.tid)],
+        ctx.assets.helper('ll_list_clear'),
+        [(Ty.L, mir.obj(op.args[1])), (Ty.L, mir.tstate), (Ty.L, mir.tid)],
         ty=Ty.W,
     ))
-    clr_ok_f = e.cont()
+    clr_ok_f = mir.cont()
     b.jnz(b.cmp('csltw', rc_clr_f, 0, ty=Ty.W), ctx.error, clr_ok_f)
     b.block(clr_ok_f)
-    return e.const(None)
+    return ctx.assets.const(None)
 
 
 def _fr_sorted(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
+    mir = ctx.mir
+    b = mir.b
     key_i, rev_i = _SORTED_ARGS[op.kind]
-    sd_key: MirValue = e.obj(op.args[key_i]) if key_i >= 0 else MirConst(0)
-    sd_rev: MirValue = e.obj(op.args[rev_i]) if rev_i >= 0 else MirConst(0)
+    sd_key: MirValue = mir.obj(op.args[key_i]) if key_i >= 0 else MirConst(0)
+    sd_rev: MirValue = mir.obj(op.args[rev_i]) if rev_i >= 0 else MirConst(0)
     sd_res = check.not_none(b.call(
-        e.helper('ll_builtin_sorted'),
-        [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2])), (Ty.L, sd_key), (Ty.L, sd_rev)],
+        ctx.assets.helper('ll_builtin_sorted'),
+        [(Ty.L, mir.tstate), (Ty.L, mir.obj(op.args[2])), (Ty.L, sd_key), (Ty.L, sd_rev)],
         ty=Ty.L,
     ))
-    got_sd = e.cont()
+    got_sd = mir.cont()
     b.jnz_nonnull(sd_res, got_sd, ctx.error)
     b.block(got_sd)
     return b.sr_steal(sd_res)
 
 
 def _fr_next(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
-    e = ctx.e
-    b = e.b
+    mir = ctx.mir
+    assets = ctx.assets
+    b = mir.b
     if op.kind == 'next1' and op.landing is not None:
         rc = check.not_none(b.call(
-            e.helper('ll_builtin_next1_val'),
-            [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2])), (Ty.L, e.scratch)],
+            assets.helper('ll_builtin_next1_val'),
+            [(Ty.L, mir.tstate), (Ty.L, mir.obj(op.args[2])), (Ty.L, mir.scratch)],
             ty=Ty.W,
         ))
-        return emit_stop_iter_landing(e, op, check.not_none(op.state), e.scratch, rc, ctx.error)
+        return ctx.dispatch.emit_stop_iter_landing(op, check.not_none(op.state), mir.scratch, rc, ctx.error)
+
     if op.kind == 'next1':
         nxt = check.not_none(b.call(
-            e.helper('ll_builtin_next1'),
-            [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2]))],
+            assets.helper('ll_builtin_next1'),
+            [(Ty.L, mir.tstate), (Ty.L, mir.obj(op.args[2]))],
             ty=Ty.L,
         ))
     else:
         nxt = check.not_none(b.call(
-            e.helper('ll_builtin_next2'),
-            [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2])), (Ty.L, e.obj(op.args[3]))],
+            assets.helper('ll_builtin_next2'),
+            [(Ty.L, mir.tstate), (Ty.L, mir.obj(op.args[2])), (Ty.L, mir.obj(op.args[3]))],
             ty=Ty.L,
         ))
-    got_n = e.cont()
+    got_n = mir.cont()
     b.jnz_nonnull(nxt, got_n, ctx.error)
     b.block(got_n)
     return b.sr_steal(nxt)
 
 
 def _fr_object_init(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:
-    return ctx.e.const(None)
+    return ctx.assets.const(None)
 
 
 def _fr_default(ctx: FramedBuiltinCtx, op: CallBuiltin) -> MirValue:

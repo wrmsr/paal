@@ -45,8 +45,9 @@ from paal.codeinfo import CodeInfo
 from paal.cpy.pipeline import legalize
 from paal.hir.ir.verifying import verify
 from paal.hir.lifting.errors import HirUnsupportedError
-from paal.hir.lifting.lifter import lift
+from paal.hir.lifting.lifter import LiftCallbacks, LiftEnvironment, LiftFeedback, LiftTarget, lift
 from paal.hir.lowering import generic
+from paal.hir.lowering.inputs import LowerTarget
 from paal.hir.lowering.mirlowering import Lowerer
 from paal.hir.passes.pipelines import default_passes
 from paal.hir.profiling.profile import EmptyProfile
@@ -84,15 +85,16 @@ def compile_batch():
             ci = CodeInfo.from_raw(_rt.get_code_info(code))
             decoded = decode(code, refuse_instrumented=True)
             graph = lift(
-                code, decoded, nlocalsplus=ci.nlocalsplus,
-                profile=EmptyProfile(), speculates=True,
-                runnable=generic.supported, calls_python=generic.runs_a_call,
+                LiftTarget(code=code, decoded=decoded, nlocalsplus=ci.nlocalsplus),
+                LiftFeedback(profile=EmptyProfile()),
+                LiftEnvironment(speculates=True),
+                LiftCallbacks(runnable=generic.supported, calls_python=generic.runs_a_call),
             )
             verify(graph)
             for p in default_passes():
                 if p.run(graph):
                     verify(graph)
-            ir = Lowerer(graph, code, helpers=DET_HELPERS, name=sym_name(code, "self")).lower()
+            ir = Lowerer(LowerTarget(graph=graph, code=code, helpers=DET_HELPERS, name=sym_name(code, "self"))).lower()
             mir = legalize(ir, DET_HELPERS, inline_refcounts=INLINE_REFCOUNTS)
             recs = render_records(mir)
             mc = records_to_code(recs, "amd64")

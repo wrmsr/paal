@@ -10,7 +10,6 @@ import typing as ta
 from ....matching import CompiledMatcher
 from ....matching import RuleSet
 from ....matching import define_matcher
-from .context import MAX_CANDIDATES  # noqa: F401
 from .stepcommon import HANDLED  # noqa: F401
 from .stepcommon import PeaStepAction  # noqa: F401
 from .stepcommon import PeaStepCtx
@@ -23,6 +22,7 @@ from .steprules_alloc import ALLOC_STEP_RULES
 from .steprules_alloc import LIFECYCLE_STEP_RULES
 from .steprules_alloc import LOCAL_STEP_RULES
 from .steprules_guards import GUARD_STEP_RULES
+from .vtable import MAX_CANDIDATES  # noqa: F401
 
 
 ##

@@ -11,7 +11,8 @@ from ....bytecode.decoding import DecodedInstr
 from ....cpy.layout import object_layout
 from ....mir.nodes import Ty
 from ...ir.values import Value
-from ...lowering.rules import Emitter
+from ...lowering.assets import RuntimeAssets
+from ...lowering.mirstate import MirEmitter
 from ..probes import Lookup
 from ..probes import Probe
 from ..probes import kind
@@ -35,13 +36,19 @@ class EmptyDicts(Probe[int]):
     def words(self, instr: DecodedInstr) -> int:
         return 1
 
-    def record(self, e: Emitter, seen: ta.Sequence[Value], words: int) -> None:
-        b = e.b
-        obj = e.obj(seen[0])
+    def record(
+            self,
+            mir: MirEmitter,
+            assets: RuntimeAssets,
+            seen: ta.Sequence[Value],
+            words: int,
+    ) -> None:
+        b = mir.b
+        obj = mir.obj(seen[0])
         w = b.copy(words)
         cur = b.load(w, ty=Ty.L, atomic='relaxed')
         is_dict, is_empty, set_empty, non_empty, set_non, done = (
-            e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(),
+            mir.cont(), mir.cont(), mir.cont(), mir.cont(), mir.cont(), mir.cont(),
         )
         b.jnz(
             b.cmp('ceql', b.load(b.add(obj, _OBJ.ob_type_offset), ty=Ty.L), _OBJ.dict_type_addr, ty=Ty.W),

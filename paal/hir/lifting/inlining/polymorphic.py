@@ -15,6 +15,10 @@ from ...ir.ops import VirtualEmptyDict
 from ...ir.reps import Rep
 from ...ir.values import Phi
 from ...ir.values import Value
+from ..capabilities.framemodel import FrameStateModel
+from ..capabilities.graphemit import GraphEmitter
+from ..capabilities.policy import CompilePolicy
+from ..capabilities.scopes import LiftScopeStack
 from ..errors import HirUnsupportedError
 from ..tracking import UNBOUND
 from ..tracking import Entry
@@ -31,7 +35,6 @@ from .common import save_split_state
 
 if ta.TYPE_CHECKING:
     from ..calls import CallRules
-    from ..lifter.context import LiftContext
     from ..lifter.joins import JoinAndLoopLifter
 
 
@@ -59,7 +62,10 @@ def is_dispatchable_callable(fn: object, *, kw: bool = False) -> bool:
 
 
 def call_polymorphic(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        policy: CompilePolicy,
+        frames: FrameStateModel,
         joins: JoinAndLoopLifter,
         calls: CallRules,
         instr: DecodedInstr,
@@ -75,21 +81,21 @@ def call_polymorphic(
     unambiguous, its restored receiver type fact.
     """
 
-    if not lf.can_call_out(instr):
+    if not policy.can_call_out(instr):
         return False
-    st = lf.state
+    st = frames.state
     nargs = instr.oparg
     n_in = nargs + (3 if kw else 2)
     if len(st.stack) < n_in:
         return False
 
     if kw:
-        kwnames_v = lf.settle(1)
+        kwnames_v = frames.settle(1)
         if not isinstance(kwnames_v, Const) or type(kwnames_v.obj) is not tuple:
             return False
 
-    lf.settle(n_in - 1)
-    callee = lf.settle(n_in)
+    frames.settle(n_in - 1)
+    callee = frames.settle(n_in)
     if not isinstance(callee, Phi) or not 2 <= len(callee.incoming) <= 6:
         return False
     if not all(isinstance(c, Const) for c in callee.incoming):
@@ -105,8 +111,8 @@ def call_polymorphic(
         target = unique_fns[0]
         if st.stack[-n_in].owned or not is_dispatchable_callable(target, kw=kw):
             return False
-        lf.pin(target)
-        st.stack[-n_in] = Entry(lf.emit_at(Const(obj=target, type=fixed_type(target))))
+        graph.pin(target)
+        st.stack[-n_in] = Entry(graph.emit_at(Const(obj=target, type=fixed_type(target))))
         if kw:
             return call_kw_fn(instr, lift_instr) or calls.call_kw(instr)
         return calls.builtin(instr, lift_instr) or call_fn(instr, lift_instr) or calls.call(instr, lift_instr)
@@ -119,14 +125,14 @@ def call_polymorphic(
     last_i = len(unique_fns) - 1
     for i, fn_obj in enumerate(unique_fns):
         def make_cond(target: object = fn_obj) -> Value:
-            lf.pin(target)
-            const = lf.emit_at(Const(obj=target, type=fixed_type(target)))
-            return lf.emit_at(IsSame(args=[callee, const]))
+            graph.pin(target)
+            const = graph.emit_at(Const(obj=target, type=fixed_type(target)))
+            return graph.emit_at(IsSame(args=[callee, const]))
 
         def run_arm(target: object = fn_obj) -> bool:
-            arm_st = lf.state
-            lf.pin(target)
-            arm_st.stack[-n_in] = Entry(lf.emit_at(Const(
+            arm_st = frames.state
+            graph.pin(target)
+            arm_st.stack[-n_in] = Entry(graph.emit_at(Const(
                 obj=target, type=fixed_type(target),
             )))
             if poly_info is not None:
@@ -140,33 +146,38 @@ def call_polymorphic(
 
         arms.append((make_cond if i < last_i else None, run_arm, f'call poly {i + 1}'))
 
-    return split_polymorphic(lf, joins, arms, join_note='call poly join')
+    return split_polymorphic(graph, scopes, frames, joins, arms, join_note='call poly join')
 
 
 def _finish_split_join(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        frames: FrameStateModel,
         joins: JoinAndLoopLifter,
         start: Block,
         base_inline: Inline | None,
         ends: list[tuple[Block, State, Inline | None]],
         join_note: str,
 ) -> None:
-    join_blk = lf.graph.new_block(join_note)
+    join_blk = graph.graph.new_block(join_note)
     join_blk.loop = start.loop
-    lf.cur = join_blk
+    graph.cur = join_blk
     if base_inline is None:
-        lf.inline = None
-        lf.state = joins.meet(join_blk, [(b, s) for b, s, _ in ends])
+        scopes.inline = None
+        frames.state = joins.meet(join_blk, [(b, s) for b, s, _ in ends])
     else:
-        lf.state, lf.inline = meet_inline(
-            lf,
+        frames.state, scopes.inline = meet_inline(
+            graph,
+            frames,
             join_blk,
             [(b, s, check.not_none(c)) for b, s, c in ends],
         )
 
 
 def split_polymorphic(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        frames: FrameStateModel,
         joins: JoinAndLoopLifter,
         arms: ta.Sequence[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]],
         *,
@@ -175,8 +186,8 @@ def split_polymorphic(
     if len(arms) < 2:
         return False
 
-    snap = save_split_state(lf)
-    start = snap.start
+    snap = save_split_state(graph, scopes, frames)
+    start = snap.mark.start
     base_state = snap.base_state
     base_inline = snap.base_inline
     try:
@@ -187,16 +198,16 @@ def split_polymorphic(
         for i, (make_cond, arm_fn, note) in enumerate(arms):
             if i < last_i:
                 if make_cond is None:
-                    return rollback_split(lf, snap)
+                    return rollback_split(graph, scopes, frames, snap)
 
-                lf.cur = dispatch
-                lf.state = base_state
-                lf.inline = base_inline
+                graph.cur = dispatch
+                frames.state = base_state
+                scopes.inline = base_inline
                 cond = make_cond()
-                arm_blk = lf.graph.new_block(note)
+                arm_blk = graph.graph.new_block(note)
                 arm_blk.preds = [dispatch]
                 arm_blk.loop = start.loop
-                next_blk = lf.graph.new_block(arms[last_i][2] if i + 1 == last_i else f'check {i + 1}')
+                next_blk = graph.graph.new_block(arms[last_i][2] if i + 1 == last_i else f'check {i + 1}')
                 next_blk.preds = [dispatch]
                 next_blk.loop = start.loop
                 dispatch.term = Branch(cond=cond, then=arm_blk, orelse=next_blk)
@@ -204,25 +215,27 @@ def split_polymorphic(
             else:
                 arm_blk = dispatch
 
-            lf.cur = arm_blk
-            lf.state = base_state.copy()
-            lf.inline = copy_inline(base_inline) if base_inline is not None else None
-            if not arm_fn() or lf.cur.term is not None:
-                return rollback_split(lf, snap)
-            ends.append((lf.cur, lf.state, lf.inline))
+            graph.cur = arm_blk
+            frames.state = base_state.copy()
+            scopes.inline = copy_inline(base_inline) if base_inline is not None else None
+            if not arm_fn() or graph.cur.term is not None:
+                return rollback_split(graph, scopes, frames, snap)
+            ends.append((graph.cur, frames.state, scopes.inline))
 
         depth = len(ends[0][1].stack)
         if any(len(s.stack) != depth for _, s, _ in ends):
-            return rollback_split(lf, snap)
+            return rollback_split(graph, scopes, frames, snap)
 
-        _finish_split_join(lf, joins, start, base_inline, ends, join_note)
+        _finish_split_join(graph, scopes, frames, joins, start, base_inline, ends, join_note)
         return True
     except (NotInlinedError, HirUnsupportedError):
-        return rollback_split(lf, snap)
+        return rollback_split(graph, scopes, frames, snap)
 
 
 def split_conjunction(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        scopes: LiftScopeStack,
+        frames: FrameStateModel,
         joins: JoinAndLoopLifter,
         make_conds: ta.Sequence[ta.Callable[[], Value]],
         arm_all_true: ta.Callable[[], bool],
@@ -237,25 +250,25 @@ def split_conjunction(
     if len(make_conds) < 2:
         return False
 
-    snap = save_split_state(lf)
-    start = snap.start
+    snap = save_split_state(graph, scopes, frames)
+    start = snap.mark.start
     base_state = snap.base_state
     base_inline = snap.base_inline
     try:
-        else_blk = lf.graph.new_block(else_note)
+        else_blk = graph.graph.new_block(else_note)
         else_blk.loop = start.loop
-        then_blk = lf.graph.new_block(then_note)
+        then_blk = graph.graph.new_block(then_note)
         then_blk.loop = start.loop
 
         dispatch = start
         last_i = len(make_conds) - 1
         for i, make_cond in enumerate(make_conds):
-            lf.cur = dispatch
-            lf.state = base_state
-            lf.inline = base_inline
+            graph.cur = dispatch
+            frames.state = base_state
+            scopes.inline = base_inline
             cond = make_cond()
             if i < last_i:
-                nxt = lf.graph.new_block(f'and chk {i + 1}')
+                nxt = graph.graph.new_block(f'and chk {i + 1}')
                 nxt.preds = [dispatch]
                 nxt.loop = start.loop
                 dispatch.term = Branch(cond=cond, then=nxt, orelse=else_blk)
@@ -268,27 +281,27 @@ def split_conjunction(
 
         ends: list[tuple[Block, State, Inline | None]] = []
         for blk, arm_fn in ((else_blk, arm_otherwise), (then_blk, arm_all_true)):
-            lf.cur = blk
-            lf.state = base_state.copy()
-            lf.inline = copy_inline(base_inline) if base_inline is not None else None
-            if not arm_fn() or lf.cur.term is not None:
-                return rollback_split(lf, snap)
-            ends.append((lf.cur, lf.state, lf.inline))
+            graph.cur = blk
+            frames.state = base_state.copy()
+            scopes.inline = copy_inline(base_inline) if base_inline is not None else None
+            if not arm_fn() or graph.cur.term is not None:
+                return rollback_split(graph, scopes, frames, snap)
+            ends.append((graph.cur, frames.state, scopes.inline))
 
         if len(ends[0][1].stack) != len(ends[1][1].stack):
-            return rollback_split(lf, snap)
+            return rollback_split(graph, scopes, frames, snap)
 
-        _finish_split_join(lf, joins, start, base_inline, ends, join_note)
+        _finish_split_join(graph, scopes, frames, joins, start, base_inline, ends, join_note)
         return True
     except (NotInlinedError, HirUnsupportedError):
-        return rollback_split(lf, snap)
+        return rollback_split(graph, scopes, frames, snap)
 
 
 ##
 
 
 def _meet_inline_deferred(
-        lf: LiftContext,
+        graph: GraphEmitter,
         block: Block,
         ends: ta.Sequence[tuple[Block, State, Inline]],
         ctx: Inline,
@@ -299,9 +312,9 @@ def _meet_inline_deferred(
         if vals[0] is not None and all(v is vals[0] for v in vals):
             ctx.deferred.append(vals[0])
         else:
-            phi = ta.cast(Phi, lf.graph.add(Phi(rep=Rep.REF)))
+            phi = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.REF)))
             phi.incoming = [
-                v if v is not None else lf.emit_at(Null(), block=blk)
+                v if v is not None else graph.emit_at(Null(), block=blk)
                 for (blk, _, _), v in zip(ends, vals)
             ]
             block.phis.append(phi)
@@ -309,7 +322,8 @@ def _meet_inline_deferred(
 
 
 def _meet_inline_locals(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        frames: FrameStateModel,
         block: Block,
         ends: ta.Sequence[tuple[Block, State, Inline]],
         st: State,
@@ -339,25 +353,25 @@ def _meet_inline_locals(
         ):
             reps = {ta.cast(Value, lv).rep for lv in lvs}
             if len(reps) == 1 and next(iter(reps)) is not Rep.REF:
-                phi = ta.cast(Phi, lf.graph.add(Phi(rep=next(iter(reps)))))
+                phi = ta.cast(Phi, graph.graph.add(Phi(rep=next(iter(reps)))))
                 phi.incoming = [ta.cast(Value, lv) for lv in lvs]
                 block.phis.append(phi)
                 st.locals.append(phi)
                 continue
 
-        phi = ta.cast(Phi, lf.graph.add(Phi(rep=Rep.REF)))
+        phi = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.REF)))
         incoming: list[Value] = []
         for blk, s, c in ends:
             cur = s.locals[index]
             if cur is UNBOUND:
-                incoming.append(lf.emit_at(Null(), block=blk))
+                incoming.append(graph.emit_at(Null(), block=blk))
             elif index in c.owned_locals:
                 incoming.append(ta.cast(Value, cur))
             elif isinstance(cur, VirtualEmptyDict):
-                d_v, _ = lf.materialize_virtual_empty_dict(cur, block=blk, state=s, inline=c, take_local=index)
+                d_v, _ = frames.materialize_virtual_empty_dict(cur, block=blk, state=s, inline=c, take_local=index)
                 incoming.append(d_v)
             else:
-                incoming.append(lf.owned(Entry(ta.cast(Value, cur), owned=False), block=blk, state=s))
+                incoming.append(frames.owned(Entry(ta.cast(Value, cur), owned=False), block=blk, state=s))
 
         phi.incoming = incoming
         block.phis.append(phi)
@@ -368,7 +382,8 @@ def _meet_inline_locals(
 
 
 def _meet_inline_stack(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        frames: FrameStateModel,
         block: Block,
         ends: ta.Sequence[tuple[Block, State, Inline]],
         st: State,
@@ -393,17 +408,17 @@ def _meet_inline_stack(
                 for e in entries
             )
         ):
-            st.stack.append(Entry(lf.emit_at(Const(
+            st.stack.append(Entry(graph.emit_at(Const(
                 obj=head.value.obj, type=head.value.type,
             ), block=block)))
             continue
 
         if isinstance(head.value, Null) and all(isinstance(e.value, Null) and e.local is None for e in entries):
-            st.stack.append(Entry(lf.emit_at(Null(), block=block)))
+            st.stack.append(Entry(graph.emit_at(Null(), block=block)))
             continue
 
         reps = {e.value.rep for e in entries}
-        phi = ta.cast(Phi, lf.graph.add(Phi(rep=Rep.REF)))
+        phi = ta.cast(Phi, graph.graph.add(Phi(rep=Rep.REF)))
         if (
             len(reps) == 1 and
             head.value.rep is not Rep.REF and
@@ -413,7 +428,7 @@ def _meet_inline_stack(
             phi.incoming = [e.value for e in entries]
             st.stack.append(Entry(phi))
         else:
-            phi.incoming = [lf.owned(e, block=blk, state=s) for (blk, s, _), e in zip(ends, entries)]
+            phi.incoming = [frames.owned(e, block=blk, state=s) for (blk, s, _), e in zip(ends, entries)]
             st.stack.append(Entry(phi, owned=True))
 
         kinds = {v.type for v in phi.incoming}
@@ -423,7 +438,8 @@ def _meet_inline_stack(
 
 
 def meet_inline(
-        lf: LiftContext,
+        graph: GraphEmitter,
+        frames: FrameStateModel,
         block: Block,
         ends: ta.Sequence[tuple[Block, State, Inline]],
 ) -> tuple[State, Inline]:
@@ -447,9 +463,9 @@ def meet_inline(
     ctx.loop_callouts = max(c.loop_callouts for _, _, c in ends)
     ctx.monomorphized = any(c.monomorphized for _, _, c in ends)
 
-    _meet_inline_deferred(lf, block, ends, ctx)
-    _meet_inline_locals(lf, block, ends, st, ctx)
-    _meet_inline_stack(lf, block, ends, st)
+    _meet_inline_deferred(graph, block, ends, ctx)
+    _meet_inline_locals(graph, frames, block, ends, st, ctx)
+    _meet_inline_stack(graph, frames, block, ends, st)
 
     for blk, _, _ in ends:
         blk.term = Jump(target=block)

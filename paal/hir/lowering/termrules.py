@@ -29,17 +29,7 @@ from ..ir.states import StackEntry
 from ..matching import RuleBuilder
 from ..matching import RuleSet
 from ..matching import define_matcher
-from .ends import raise_varargs
-from .ends import reraise
-from .ends import send
-from .ends import yield_value
 from .loops import Step
-from .loops import for_iter
-from .loops import for_iter_virtual
-from .loops import for_iter_virtual_dict
-from .loops import for_iter_virtual_range
-from .loops import for_iter_virtual_set
-from .loops import for_iter_virtual_tuple
 
 
 if ta.TYPE_CHECKING:
@@ -74,98 +64,98 @@ class VirtualIterLowerCtx:
 
 def _vi_seq_or_enum(ctx: VirtualIterLowerCtx, vsi: VirtualSeqIter | VirtualEnumIter) -> None:
     lo = ctx.lo
+    mir = lo.mir
     term = ctx.term
-    vi = lo.viter
-    lo.note(term.instr)
+    vi = mir.viter
+    mir.note(term.instr)
     is_arr_int = isinstance(vsi, VirtualSeqIter) and vsi.unboxed_int
-    for_iter_virtual(
-        lo,
+    lo.loops.for_iter_virtual(
         vsi.kind,
-        lo.obj(vsi.args[0]),
+        mir.obj(vsi.args[0]),
         vi.idx[vsi],
-        lo.stack_slot(term.instr.stack_depth),
-        lo.label(term.body),
-        lo.label(term.exhausted),
+        lo.addr.stack_slot(term.instr.stack_depth),
+        mir.label(term.body),
+        mir.label(term.exhausted),
         enum_idx_home=vi.enum_idx_home if isinstance(vsi, VirtualEnumIter) else None,
         reverse=isinstance(vsi, VirtualSeqIter) and vsi.reverse,
         end_home=vi.end.get(vsi) if isinstance(vsi, VirtualSeqIter) else None,
         range_idx_home=vi.range_idx_home if is_arr_int else None,
-        leave_lbl=lo.leave(term.state) if is_arr_int else None,
+        leave_lbl=lo.guards.leave(term.state) if is_arr_int else None,
     )
 
 
 def _vi_tuple(ctx: VirtualIterLowerCtx, vti: VirtualTupleIter) -> None:
     lo = ctx.lo
+    mir = lo.mir
     term = ctx.term
-    lo.note(term.instr)
-    for_iter_virtual_tuple(
-        lo,
-        [lo.val(a) for a in vti.args],
-        lo.viter.idx[vti],
-        lo.stack_slot(term.instr.stack_depth),
-        lo.label(term.body),
-        lo.label(term.exhausted),
+    mir.note(term.instr)
+    lo.loops.for_iter_virtual_tuple(
+        [mir.val(a) for a in vti.args],
+        mir.viter.idx[vti],
+        lo.addr.stack_slot(term.instr.stack_depth),
+        mir.label(term.body),
+        mir.label(term.exhausted),
         reverse=vti.reverse,
     )
 
 
 def _vi_range(ctx: VirtualIterLowerCtx, vri: VirtualRangeIter) -> None:
     lo = ctx.lo
+    mir = lo.mir
     term = ctx.term
-    vi = lo.viter
-    lo.note(term.instr)
+    vi = mir.viter
+    mir.note(term.instr)
     step_val: MirValue = (
         MirConst(vri.args[2].value)
         if isinstance(vri.args[2], ConstInt) else
-        lo.b.load(vi.range_step[vri], ty=Ty.L)
+        mir.b.load(vi.range_step[vri], ty=Ty.L)
     )
-    for_iter_virtual_range(
-        lo,
+    lo.loops.for_iter_virtual_range(
         vi.range_cur[vri],
         vi.range_rem[vri],
         step_val,
         check.not_none(vi.range_idx_home),
-        lo.label(term.body),
-        lo.label(term.exhausted),
+        mir.label(term.body),
+        mir.label(term.exhausted),
     )
 
 
 def _vi_dict(ctx: VirtualIterLowerCtx, vdi: VirtualDictIter) -> None:
     lo = ctx.lo
+    mir = lo.mir
     term = ctx.term
-    vi = lo.viter
-    lo.note(term.instr)
-    for_iter_virtual_dict(
-        lo,
+    vi = mir.viter
+    mir.note(term.instr)
+    lo.loops.for_iter_virtual_dict(
         vdi.mode,
-        lo.obj(vdi.args[0]),
+        mir.obj(vdi.args[0]),
         vi.dict_pos[vdi],
         vi.dict_used[vdi],
         vi.dict_rem[vdi],
-        lo.stack_slot(term.instr.stack_depth),
+        lo.addr.stack_slot(term.instr.stack_depth),
         vi.dict_val_home if vdi.mode == 2 else None,
-        lo.label(term.body),
-        lo.label(term.exhausted),
-        lo.leave(term.state),
+        mir.label(term.body),
+        mir.label(term.exhausted),
+        lo.guards.leave(term.state),
         frozen=vdi.frozen,
     )
 
 
 def _vi_set(ctx: VirtualIterLowerCtx, vsi_s: VirtualSetIter) -> None:
     lo = ctx.lo
+    mir = lo.mir
     term = ctx.term
-    vi = lo.viter
-    lo.note(term.instr)
-    for_iter_virtual_set(
-        lo,
-        lo.obj(vsi_s.args[0]),
+    vi = mir.viter
+    mir.note(term.instr)
+    lo.loops.for_iter_virtual_set(
+        mir.obj(vsi_s.args[0]),
         vi.set_pos[vsi_s],
         vi.set_used[vsi_s],
         vi.set_rem[vsi_s],
-        lo.stack_slot(term.instr.stack_depth),
-        lo.label(term.body),
-        lo.label(term.exhausted),
-        lo.leave(term.state),
+        lo.addr.stack_slot(term.instr.stack_depth),
+        mir.label(term.body),
+        mir.label(term.exhausted),
+        lo.guards.leave(term.state),
         frozen=vsi_s.frozen,
     )
 
@@ -196,8 +186,8 @@ def _t_jump(ctx: TermLowerCtx, term: Jump) -> None:
 
 
 def _t_branch(ctx: TermLowerCtx, term: Branch) -> None:
-    lo = ctx.lo
-    lo.b.jnz(lo.val(term.cond), lo.label(term.then), lo.label(term.orelse))
+    mir = ctx.lo.mir
+    mir.b.jnz(mir.val(term.cond), mir.label(term.then), mir.label(term.orelse))
 
 
 def _t_return(ctx: TermLowerCtx, term: Return) -> None:
@@ -205,15 +195,14 @@ def _t_return(ctx: TermLowerCtx, term: Return) -> None:
 
 
 def _t_leave(ctx: TermLowerCtx, term: Leave) -> None:
-    lo = ctx.lo
-    lo.b.jmp(lo.leave(term.state))
+    ctx.lo.mir.b.jmp(ctx.lo.guards.leave(term.state))
 
 
 def _t_dispatch(ctx: TermLowerCtx, term: Dispatch) -> None:
-    lo = ctx.lo
-    b = lo.b
+    mir = ctx.lo.mir
+    b = mir.b
     if not term.resumes:
-        b.jmp(lo.label(term.start))
+        b.jmp(mir.label(term.start))
         return
 
     ip = b.load(b.add(b.frame, _OBJ.frame_instr_ptr_offset), ty=Ty.L)
@@ -222,8 +211,8 @@ def _t_dispatch(ctx: TermLowerCtx, term: Dispatch) -> None:
     if term.start_offset > 0:
         ways.append((0, term.start))
     for offset, target in ways:
-        other = lo.cont()
-        b.jnz(b.cmp('ceql', at, offset, ty=Ty.W), lo.label(target), other)
+        other = mir.cont()
+        b.jnz(b.cmp('ceql', at, offset, ty=Ty.W), mir.label(target), other)
         b.block(other)
 
     b.ret(DEOPT_SENTINEL)
@@ -231,36 +220,38 @@ def _t_dispatch(ctx: TermLowerCtx, term: Dispatch) -> None:
 
 def _t_raise(ctx: TermLowerCtx, term: Raise) -> None:
     lo = ctx.lo
-    if lo.frameless is not None:
-        lo.frameless.emit_resume_exit(term.state, offset=term.instr.offset)
+    if (fl := lo.callouts.frameless) is not None:
+        fl.emit_resume_exit(term.state, offset=term.instr.offset)
         return
 
-    lo.sync(term.state)
-    lo.note(term.instr)
+    lo.frames.sync(term.state)
+    lo.mir.note(term.instr)
     if term.instr.opinfo.control == 'reraise':
-        reraise(lo, term.instr, term.state)
+        lo.ends.reraise(term.instr, term.state)
     else:
-        raise_varargs(lo, term.instr, term.state)
+        lo.ends.raise_varargs(term.instr, term.state)
 
 
 def _t_yield(ctx: TermLowerCtx, term: Yield) -> None:
     lo = ctx.lo
-    lo.sync(term.state)
-    lo.note(term.instr)
-    yield_value(lo, term.instr, term.state)
+    lo.frames.sync(term.state)
+    lo.mir.note(term.instr)
+    lo.ends.yield_value(term.instr, term.state)
 
 
 def _t_send(ctx: TermLowerCtx, term: Send) -> None:
     lo = ctx.lo
-    lo.sync(term.state)
-    lo.note(term.instr)
-    send(lo, term.instr, term.state, lo.label(term.finished), lo.label(term.yielded))
+    mir = lo.mir
+    lo.frames.sync(term.state)
+    mir.note(term.instr)
+    lo.ends.send(term.instr, term.state, mir.label(term.finished), mir.label(term.yielded))
 
 
 def _t_for_iter(ctx: TermLowerCtx, term: ForIter) -> None:
     lo = ctx.lo
+    mir = lo.mir
     if term.state.callee is not None:
-        lo.resuming.for_iter_callee(term, lo)
+        lo.resuming.for_iter_callee(term)
         return
 
     if len(term.state.stack) >= 2:
@@ -271,20 +262,20 @@ def _t_for_iter(ctx: TermLowerCtx, term: ForIter) -> None:
             return
 
     made: list[tuple[int, StackEntry, MirValue]] = []
-    lo.begin_virt_cache()
+    lo.mat.begin_virt_cache()
     try:
-        lo.sync(term.state, made_out=made, close_limit=max(0, len(term.state.stack) - 2))
+        lo.frames.sync(term.state, made_out=made, close_limit=max(0, len(term.state.stack) - 2))
     finally:
-        lo.end_virt_cache()
-    lo.note(term.instr)
-    exhausted, body = lo.label(term.exhausted), lo.label(term.body)
-    ex_target, body_target = (lo.cont(), lo.cont()) if made else (exhausted, body)
+        lo.mat.end_virt_cache()
+    mir.note(term.instr)
+    exhausted, body = mir.label(term.exhausted), mir.label(term.body)
+    ex_target, body_target = (mir.cont(), mir.cont()) if made else (exhausted, body)
     state = term.state
 
     def flush() -> None:
-        lo.flush(state)
+        lo.frames.flush(state)
 
-    for_iter(lo, Step(
+    lo.loops.for_iter(Step(
         instr=term.instr,
         depth=term.instr.stack_depth,
         exhausted=ex_target,
@@ -292,16 +283,16 @@ def _t_for_iter(ctx: TermLowerCtx, term: ForIter) -> None:
         exhausted_at=term.exhausted_at,
         body_at=term.body_at,
         kind=term.kind,
-        raised=lo.raised(term.instr, state),
-        flush=None if lo.graph.observed else flush,
+        raised=lo.exc.raised(term.instr, state),
+        flush=None if mir.graph.observed else flush,
         state=state,
     ))
     if made:
-        b = lo.b
+        b = mir.b
         for tramp_lbl, dst_lbl in ((body_target, body), (ex_target, exhausted)):
             b.block(tramp_lbl)
             for slot, _, form in made:
-                b.store(b.sr_null(), lo.slot(slot), ty=Ty.L)
+                b.store(b.sr_null(), lo.addr.slot(slot), ty=Ty.L)
                 b.sr_close(form)
             b.jmp(dst_lbl)
 
