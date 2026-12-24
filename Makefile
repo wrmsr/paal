@@ -11,11 +11,14 @@ SRCS:=\
 
 all:
 
-.PHONY: fgc
-fgc: fix gen check
+.PHONY: dr
+dr: dep-refresh
 
 .PHONY: cbb
 cbb: clean-build build
+
+.PHONY: fgc
+fgc: fix gen check
 
 
 ### Bootstrap
