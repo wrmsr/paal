@@ -42,7 +42,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-autoload = ["paal-autoload"]
+autoload = ["paal-autoload==0.0.2"]
 
 
 ##
