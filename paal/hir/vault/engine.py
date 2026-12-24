@@ -72,6 +72,10 @@ from .warmup import warm_vault
 ##
 
 
+_ROOT_PKG = __name__.partition('.')[0]
+_VAULT_MOD_PREFIX = f'{_ROOT_PKG}.hir.vault'
+
+
 @dc.dataclass(frozen=True, slots=True)
 class CacheConfig:
     """Explicit configuration for `CachingHirEngine` (no environment variables)."""
@@ -106,6 +110,12 @@ class CacheConfig:
     use_reloc_worker: bool = False
     # If `use_reloc_worker=True`, preload cached `paal.{qbe,asm}` inside worker subprocesses at worker boot!
     worker_preload_cache: bool = False
+    # Eagerly bootstrap vault itself and preload compiler packages right after `install()`.
+    preload_self: bool = False
+    # Additional module prefixes to eagerly preload right after `install()`.
+    preload_modules: tuple[str, ...] = ()
+    # Free-threaded worker count for eager boot-time preloading (`1..8`).
+    preload_workers: int = 1
 
     @classmethod
     def from_vault_config(cls, cfg: VaultConfig) -> CacheConfig:
@@ -130,6 +140,9 @@ class CacheConfig:
             epoch_mode=cfg.epoch_mode,
             use_reloc_worker=cfg.use_reloc_worker,
             worker_preload_cache=cfg.worker_preload_cache,
+            preload_self=cfg.preload_self,
+            preload_modules=cfg.preload_modules,
+            preload_workers=cfg.preload_workers,
         )
 
 
@@ -236,6 +249,7 @@ class CachingHirEngine(HirEngine):
         self._stats_lock = threading.Lock()
         self._attempted_keys: set[tuple[int, str]] = set()
         self._cache_errors: list[tuple[str, str]] = []
+        self.last_preload: dict[str, int] | None = None
         self._worker_pool: ta.Any = None
         if cfg.use_reloc_worker:
             from .worker import create_worker_pool  # noqa: PLC0415
@@ -265,6 +279,64 @@ class CachingHirEngine(HirEngine):
             check_sources=check_sources,
             max_bytes=max_bytes,
         )
+
+    def preload_on_install(
+            self,
+            *,
+            runtime: JitRuntime,
+            self_module_prefixes: ta.Sequence[str] = (),
+    ) -> dict[str, int]:
+        """
+        Execute boot-time vault preloading configured on `VaultConfig` (`preload_self` / `preload_modules`).
+        When `preload_self=True`, warms vault and native backend modules on the clean thread, bootstraps
+        `hir.vault` itself first (interpreted), and then preloads the compiler packages and any user
+        `preload_modules` using the just-loaded compiled vault code.
+        """
+
+        warm_vault(run_clean=runtime.run_clean)
+        if self.config.preload_self:
+            from ..runtime.compiling import warm_compiler  # noqa: PLC0415
+
+            warm_compiler(direct_entries=False, run_clean=runtime.run_clean)
+            prefixes: list[str] = []
+            seen: set[str] = set()
+            for pref in (*self_module_prefixes, *self.config.preload_modules):
+                if pref not in seen:
+                    seen.add(pref)
+                    prefixes.append(pref)
+            res = preload_modules(
+                self,
+                prefixes,
+                runtime=runtime,
+                workers=self.config.preload_workers,
+                self_accel=runtime.self_accel,
+                bootstrap_vault=True,
+            )
+            self.last_preload = res
+            return res
+
+        if self.config.preload_modules:
+            res = preload_modules(
+                self,
+                self.config.preload_modules,
+                runtime=runtime,
+                workers=self.config.preload_workers,
+                self_accel=runtime.self_accel,
+                bootstrap_vault=False,
+            )
+            self.last_preload = res
+            return res
+
+        res = {
+            'total_codes': 0,
+            'loaded': 0,
+            'skipped': 0,
+            'missing': 0,
+            'stubs_from_cache': 0,
+            'vault_bootstrapped': 0,
+        }
+        self.last_preload = res
+        return res
 
     def on_idle(self) -> None:
         """Runtime hook invoked when the compile queue drains: flush batched packs and auto-compact if due."""
@@ -355,11 +427,27 @@ class CachingHirEngine(HirEngine):
                     self.stats.misses += 1
             return False
 
-        if digest is None:
-            digest = code_digest(code)
-        if key is None:
-            key = digest.hex()
-        variants = target_store.load_variants(key)
+        enable_self_load = (
+            not is_preload and
+            runtime is not None and
+            runtime.self_accel and
+            _rt.is_thread_disabled()
+        )
+        is_self = runtime.compiling_self if (enable_self_load and runtime is not None) else False
+
+        if enable_self_load:
+            _rt.set_thread_self_accel(True, enqueue=not is_self)
+            _rt.set_thread_disabled(False)
+        try:
+            if digest is None:
+                digest = code_digest(code)
+            if key is None:
+                key = digest.hex()
+            variants = target_store.load_variants(key)
+        finally:
+            if enable_self_load:
+                _rt.set_thread_disabled(True)
+                _rt.set_thread_self_accel(False)
         if not variants:
             if not is_preload:
                 with self._stats_lock:
@@ -409,6 +497,9 @@ class CachingHirEngine(HirEngine):
             if art.variant.direct_entries and not want_de:
                 continue
 
+            if enable_self_load:
+                _rt.set_thread_self_accel(True, enqueue=not is_self)
+                _rt.set_thread_disabled(False)
             try:
                 loaded = materialize_artifact(
                     art,
@@ -427,6 +518,10 @@ class CachingHirEngine(HirEngine):
             except LoadError as e:
                 last_err = str(e)
                 continue
+            finally:
+                if enable_self_load:
+                    _rt.set_thread_disabled(True)
+                    _rt.set_thread_self_accel(False)
 
             from_scratch = is_scratch_thread()
 
@@ -620,6 +715,8 @@ class CachingHirEngine(HirEngine):
             plan: Plan,
             store: ProfileStore,
             spliced: ta.Any,
+            *,
+            is_self: bool = False,
     ) -> tuple[str, ta.Any]:
         s_profile = RecordedProfile(store, resolve_code=runtime.resolve_code)
         s_callees: dict[types.CodeType, ProfileStore] = {}
@@ -672,51 +769,60 @@ class CachingHirEngine(HirEngine):
                 managed_dict=c_md,
             )
 
+        enable_self = runtime.self_accel and is_scratch_thread()
         try:
-            s_site_plans = plan_sites(
-                code,
-                s_profile,
-                global_dicts=(id(dicts[0]), id(dicts[1])) if dicts is not None else None,
-                despecialize=plan.despecialize,
-            )
-            made = Inputs(
-                tier=plan.tier,
-                profile=s_profile,
-                profiles=spliced_profile,
-                recording=None,
-                dicts=dicts,
-                site_plans=s_site_plans,
-                observed=plan.observed,
-                despecialize=plan.despecialize,
-                big_ints=plan.big_ints,
-                managed_dict=plan.managed_dict,
-                spliced=spliced,
-                use_deps=plan.use_deps,
-            )
-            artifact = compile_relocatable(
-                code,
-                made,
-                direct_entries=self.direct_entries,
-                memory_model=self.memory_model,
-                settled=plan.settled,
-                use_deps=plan.use_deps,
-                reloc_worker=self._worker_pool,
-                cache_store=self.router,
-                read_only=self.config.read_only,
-            )
-            if self.config.epoch is not None:
-                artifact = dc.replace(artifact, epoch=self.config.epoch)
+            if enable_self:
+                _rt.set_thread_self_accel(True, enqueue=not is_self)
+                _rt.set_thread_disabled(False)
+            try:
+                s_site_plans = plan_sites(
+                    code,
+                    s_profile,
+                    global_dicts=(id(dicts[0]), id(dicts[1])) if dicts is not None else None,
+                    despecialize=plan.despecialize,
+                )
+                made = Inputs(
+                    tier=plan.tier,
+                    profile=s_profile,
+                    profiles=spliced_profile,
+                    recording=None,
+                    dicts=dicts,
+                    site_plans=s_site_plans,
+                    observed=plan.observed,
+                    despecialize=plan.despecialize,
+                    big_ints=plan.big_ints,
+                    managed_dict=plan.managed_dict,
+                    spliced=spliced,
+                    use_deps=plan.use_deps,
+                )
+                artifact = compile_relocatable(
+                    code,
+                    made,
+                    direct_entries=self.direct_entries,
+                    memory_model=self.memory_model,
+                    settled=plan.settled,
+                    use_deps=plan.use_deps,
+                    reloc_worker=self._worker_pool,
+                    cache_store=self.router,
+                    read_only=self.config.read_only,
+                )
+                if self.config.epoch is not None:
+                    artifact = dc.replace(artifact, epoch=self.config.epoch)
 
-            return 'ok', _ScratchRelocData(
-                artifact=artifact,
-                site_plans=s_site_plans,
-                callees=s_callees,
-                callee_big_ints=s_callee_big,
-                callee_despecialized=s_callee_despec,
-                callee_managed_dict=s_callee_md,
-                callee_splice_rev=s_callee_rev,
-                waited_for=s_waited,
-            )
+                return 'ok', _ScratchRelocData(
+                    artifact=artifact,
+                    site_plans=s_site_plans,
+                    callees=s_callees,
+                    callee_big_ints=s_callee_big,
+                    callee_despecialized=s_callee_despec,
+                    callee_managed_dict=s_callee_md,
+                    callee_splice_rev=s_callee_rev,
+                    waited_for=s_waited,
+                )
+            finally:
+                if enable_self:
+                    _rt.set_thread_disabled(True)
+                    _rt.set_thread_self_accel(False)
 
         except UncacheableError as e:
             return 'uncacheable', e.reason
@@ -734,6 +840,9 @@ class CachingHirEngine(HirEngine):
             dicts: tuple[dict, dict] | None,
             store: ProfileStore,
             t0: float,
+            *,
+            runtime: JitRuntime | None = None,
+            is_self: bool = False,
     ) -> tuple[str, ta.Any]:
         status, payload = raw
         if status != 'ok':
@@ -743,6 +852,10 @@ class CachingHirEngine(HirEngine):
             return status, payload
 
         data: _ScratchRelocData = payload
+        enable_self_mat = runtime is not None and runtime.self_accel and _rt.is_thread_disabled()
+        if enable_self_mat:
+            _rt.set_thread_self_accel(True, enqueue=not is_self)
+            _rt.set_thread_disabled(False)
         try:
             loaded = materialize_artifact(
                 data.artifact,
@@ -759,6 +872,10 @@ class CachingHirEngine(HirEngine):
             )
         except LoadError as e:
             return 'load_error', str(e).split(':', 1)[0]
+        finally:
+            if enable_self_mat:
+                _rt.set_thread_disabled(True)
+                _rt.set_thread_self_accel(False)
 
         elapsed_local = time.perf_counter() - t0
         saved_ok = False
@@ -901,9 +1018,12 @@ class CachingHirEngine(HirEngine):
             )
 
         spliced = SplicedSites(plan.quiet)
+        is_self = runtime.compiling_self
         status, payload = runtime.run_scratch(
-            lambda: self._run_reloc_scratch_compile(runtime, code, dicts, plan, store, spliced),
-            commit=lambda raw: self._commit_reloc_result(raw, code, dicts, store, t0),
+            lambda: self._run_reloc_scratch_compile(runtime, code, dicts, plan, store, spliced, is_self=is_self),
+            commit=lambda raw: self._commit_reloc_result(
+                raw, code, dicts, store, t0, runtime=runtime, is_self=is_self,
+            ),
         )
         if status == 'uncacheable':
             self._record_uncacheable(payload)
@@ -961,26 +1081,36 @@ class CachingHirEngine(HirEngine):
             return
         t0 = time.perf_counter()
         epoch_override = self.config.epoch
+        is_self = runtime.compiling_self
 
         def _persist_on_scratch() -> tuple[str, ta.Any]:
+            enable_self = runtime.self_accel and is_scratch_thread()
             try:
-                made = made_from(md, dicts=dicts, resolve_code=runtime.resolve_code)
-                if made.recording is not None:
-                    return 'skip', ''
-                artifact = compile_relocatable(
-                    code,
-                    made,
-                    direct_entries=self.direct_entries,
-                    memory_model=self.memory_model,
-                    settled=bool(md.get('settled', True)),
-                    use_deps=bool(md.get('use_deps', True)),
-                    reloc_worker=self._worker_pool,
-                    cache_store=self.router,
-                    read_only=self.config.read_only,
-                )
-                if epoch_override is not None:
-                    artifact = dc.replace(artifact, epoch=epoch_override)
-                return 'ok', artifact
+                if enable_self:
+                    _rt.set_thread_self_accel(True, enqueue=not is_self)
+                    _rt.set_thread_disabled(False)
+                try:
+                    made = made_from(md, dicts=dicts, resolve_code=runtime.resolve_code)
+                    if made.recording is not None:
+                        return 'skip', ''
+                    artifact = compile_relocatable(
+                        code,
+                        made,
+                        direct_entries=self.direct_entries,
+                        memory_model=self.memory_model,
+                        settled=bool(md.get('settled', True)),
+                        use_deps=bool(md.get('use_deps', True)),
+                        reloc_worker=self._worker_pool,
+                        cache_store=self.router,
+                        read_only=self.config.read_only,
+                    )
+                    if epoch_override is not None:
+                        artifact = dc.replace(artifact, epoch=epoch_override)
+                    return 'ok', artifact
+                finally:
+                    if enable_self:
+                        _rt.set_thread_disabled(True)
+                        _rt.set_thread_self_accel(False)
             except UncacheableError as e:
                 return 'uncacheable', e.reason
             except Exception:  # noqa: BLE001
@@ -1233,11 +1363,17 @@ def preload_modules(
         runtime: JitRuntime | None = None,
         workers: int = 1,
         warm_dataclasses: bool = True,
+        self_accel: bool = False,
+        bootstrap_vault: bool = False,
 ) -> dict[str, int]:
     """
     Eagerly load, validate, materialize, and attach all cached artifacts for already-imported modules matching
     `module_prefixes`. Ideal for boot-time pre-warming of `paal`'s own compiler (`('paal.qbe', 'paal.asm',
     'paal.mir', 'paal.hir', 'paal.cpy', 'paal.bytecode', 'paal.sites')`) right after `paal.install()`.
+
+    When `bootstrap_vault=True`, first loads `<root>.hir.vault` interpreted so Vault's own decode/validate/materialize
+    functions attach as `CODE_READY`, then runs the remaining `module_prefixes` with `self_accel=True`
+    (`set_thread_self_accel(True, enqueue=False)`) so Vault uses its own compiled code to load the rest.
 
     On free-threaded CPython 3.15t, passing `workers=4` parallelizes SHA-256 hashing, decompression, validation,
     and `CodeMemory` materialization across threads with no GIL contention!
@@ -1248,18 +1384,46 @@ def preload_modules(
 
         runtime = _paal_runtime._RUNTIME  # noqa: SLF001
 
-    # Disable JIT hook on the calling thread while preloading so paal/hir/vault's own decoder/validator
-    # functions do not flood the compile queue during boot-time preload!
-    _rt.set_thread_disabled(True)
+    # Disable JIT hook on the calling thread while setting up preload (preserving any outer disabled state so
+    # callers like `paal.install()` keep their own disabled boundary intact).
+    prev_disabled = _rt.is_thread_disabled()
+    if not prev_disabled:
+        _rt.set_thread_disabled(True)
     try:
+        vault_bootstrapped = 0
+        boot_stubs_from_cache = 0
+        boot_loaded_ids: set[int] = set()
+        if bootstrap_vault:
+            vault_pairs = collect_module_codes((_VAULT_MOD_PREFIX,), warm_dataclasses=warm_dataclasses)
+            pre_ready = {id(c) for c, _ in vault_pairs if _rt.get_code_state(c)['state'] == 'READY'}
+            boot_res = preload_modules(
+                engine,
+                (_VAULT_MOD_PREFIX,),
+                runtime=runtime,
+                workers=1,
+                warm_dataclasses=warm_dataclasses,
+                self_accel=False,
+                bootstrap_vault=False,
+            )
+            vault_bootstrapped = boot_res['loaded']
+            boot_stubs_from_cache = boot_res['stubs_from_cache']
+            if vault_bootstrapped > 0:
+                boot_loaded_ids = {
+                    id(c) for c, _ in vault_pairs
+                    if id(c) not in pre_ready and _rt.get_code_state(c)['state'] == 'READY'
+                }
+            if vault_bootstrapped > 0 or pre_ready:
+                self_accel = True
+
         tgt = get_native_target()
-        stubs_from_cache = False
+        stubs_from_cache = bool(boot_stubs_from_cache)
         if engine.direct_entries:
-            _, stubs_from_cache = ensure_cached_entry_stubs(
+            _, hit_stubs = ensure_cached_entry_stubs(
                 engine.router,
                 target=tgt,
                 read_only=engine.config.read_only,
             )
+            stubs_from_cache = stubs_from_cache or hit_stubs
             engine.helpers_cache.get(tgt, direct_entries=True, store=engine.router, read_only=engine.config.read_only)
         else:
             engine.helpers_cache.get(tgt, direct_entries=False, store=engine.router, read_only=engine.config.read_only)
@@ -1267,7 +1431,12 @@ def preload_modules(
         pairs = collect_module_codes(module_prefixes, warm_dataclasses=warm_dataclasses)
         keys_by_pack_dir: dict[str, set[str]] = {}
         pair_stores: list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], set[str] | None]] = []
+        boot_overlap = 0
         for code, dicts in pairs:
+            if _rt.get_code_state(code)['state'] == 'READY':
+                if id(code) in boot_loaded_ids:
+                    boot_overlap += 1
+                continue
             st, _ = engine.router.store_for_code(code, dicts, for_write=False)
             if st is None:
                 pair_stores.append((code, dicts, None))
@@ -1278,13 +1447,45 @@ def preload_modules(
                 keys_by_pack_dir[st.pack_dir] = kset
             pair_stores.append((code, dicts, kset))
 
+        use_self_accel = bool(self_accel) and _rt.is_installed()
+        prime_loaded = prime_skipped = prime_missing = 0
+        if use_self_accel and runtime.hookless_session.is_active() and pair_stores:
+            # In hookless mode, bootstrapped vault functions need one `PY_START` encounter + `swap_vectorcalls()`
+            # before they dispatch natively via `vectorcall_entry`. Prime on the first cache hit and swap once so
+            # every remaining artifact (and every preload worker thread) executes Vault's native code immediately.
+            split_idx = 0
+            _rt.set_thread_self_accel(True, enqueue=False)
+            _rt.set_thread_disabled(False)
+            try:
+                for i, (code, dicts, kset) in enumerate(pair_stores):
+                    split_idx = i + 1
+                    if not kset:
+                        prime_missing += 1
+                        continue
+                    digest = code_digest(code)
+                    key = digest.hex()
+                    if key not in kset:
+                        prime_missing += 1
+                        continue
+                    if engine.try_load_code(code, dicts, runtime=runtime, is_preload=True, digest=digest, key=key):
+                        prime_loaded += 1
+                        break
+                    prime_skipped += 1
+            finally:
+                _rt.set_thread_disabled(True)
+                _rt.set_thread_self_accel(False)
+            if prime_loaded > 0 and _rt.pending_swaps() > 0:
+                runtime.flush_swaps()
+            pair_stores = pair_stores[split_idx:]
+
         def load_chunk(
                 chunk: list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], set[str] | None]],
                 *,
-                disable_thread: bool,
+                accel: bool,
         ) -> tuple[int, int, int]:
-            if disable_thread:
-                _rt.set_thread_disabled(True)
+            if accel:
+                _rt.set_thread_self_accel(True, enqueue=False)
+                _rt.set_thread_disabled(False)
 
             try:
                 loc_loaded = loc_skipped = loc_missing = 0
@@ -1305,12 +1506,13 @@ def preload_modules(
 
                 return loc_loaded, loc_skipped, loc_missing
             finally:
-                if disable_thread:
-                    _rt.set_thread_disabled(False)
+                if accel:
+                    _rt.set_thread_disabled(True)
+                    _rt.set_thread_self_accel(False)
 
         n_workers = max(1, min(workers, 8))
         if n_workers <= 1 or len(pair_stores) < 64:
-            loaded, skipped, missing = load_chunk(pair_stores, disable_thread=False)
+            loaded, skipped, missing = load_chunk(pair_stores, accel=use_self_accel)
         else:
             # Spawn raw `_thread` workers so no `threading.Thread` bootstrap/Condition/Event Python frames run
             # before `_worker_entry` sets `paal_rt_tls_disabled = True` (avoiding spurious compiles).
@@ -1331,11 +1533,10 @@ def preload_modules(
             ) -> None:
                 _rt.set_thread_disabled(True)
                 try:
-                    results[idx] = load_chunk(ch, disable_thread=False)
+                    results[idx] = load_chunk(ch, accel=use_self_accel)
                 except BaseException as exc:  # noqa: BLE001
                     errors.append(exc)
                 finally:
-                    _rt.set_thread_disabled(False)
                     done_lk.release()
 
             _rt.disable_code(_worker_entry.__code__)
@@ -1350,12 +1551,17 @@ def preload_modules(
             skipped = sum(r[1] for r in results if r is not None)
             missing = sum(r[2] for r in results if r is not None)
 
+        if use_self_accel and runtime.hookless_session.is_active() and _rt.pending_swaps() > 0:
+            runtime.flush_swaps()
+
         return {
             'total_codes': len(pairs),
-            'loaded': loaded,
-            'skipped': skipped,
-            'missing': missing,
+            'loaded': boot_overlap + prime_loaded + loaded,
+            'skipped': prime_skipped + skipped,
+            'missing': prime_missing + missing,
             'stubs_from_cache': int(stubs_from_cache),
+            'vault_bootstrapped': vault_bootstrapped,
         }
     finally:
-        _rt.set_thread_disabled(False)
+        if not prev_disabled:
+            _rt.set_thread_disabled(False)

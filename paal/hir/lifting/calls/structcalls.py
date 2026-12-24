@@ -105,7 +105,7 @@ def _resolve_struct_target(
     obj = callee.obj
     nargs = len(arg_entries)
 
-    if isinstance(receiver, Null) and obj in _STRUCT_MODULE_FNS:
+    if isinstance(receiver, Null) and type(obj) is types.BuiltinFunctionType and obj in _STRUCT_MODULE_FNS:
         if nargs < 1 or not isinstance(arg_entries[0].value, Const):
             return None
         return ta.cast(str, getattr(obj, '__name__')), arg_entries[0].value.obj, 1
@@ -120,11 +120,17 @@ def _resolve_struct_target(
             return None
         return bname, ta.cast(struct.Struct, getattr(obj, '__self__')).format, 0
 
-    if isinstance(receiver, Const) and type(receiver.obj) is struct.Struct and obj in _STRUCT_METHOD_DESCRS:
+    if (
+        isinstance(receiver, Const) and
+        type(receiver.obj) is struct.Struct and
+        type(obj) is types.MethodDescriptorType and
+        obj in _STRUCT_METHOD_DESCRS
+    ):
         return ta.cast(str, getattr(obj, '__name__')), receiver.obj.format, 0
 
     if (
         isinstance(receiver, Null) and
+        type(obj) is types.MethodDescriptorType and
         obj in _STRUCT_METHOD_DESCRS and
         nargs >= 1 and
         isinstance(arg_entries[0].value, Const) and

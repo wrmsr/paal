@@ -52,6 +52,9 @@ class VaultConfig:
     epoch_mode: ta.Literal['fast', 'content'] = 'fast'
     use_reloc_worker: bool = False
     worker_preload_cache: bool = False
+    preload_self: bool = False
+    preload_modules: tuple[str, ...] = ()
+    preload_workers: int = 1
 
 
 @dc.dataclass(frozen=True, kw_only=True)
@@ -67,6 +70,7 @@ class InstallConfig:
     self_threshold: int | None = None
     self_interleave: int | None = None
     self_max_bytecode: int | None = None
+    self_packages: tuple[str, ...] | None = None
     max_bytecode: int | None = None
     reclaim: CodeReclaimConfig | None = None
     debug: DebugConfig | None = None

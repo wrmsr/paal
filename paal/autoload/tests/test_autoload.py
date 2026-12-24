@@ -55,10 +55,15 @@ def test_read_config_defaults_and_json() -> None:
             'threshold': 4,
             'compile_workers': 2,
             'memory_model': 'relaxed',
+            'self_accel': True,
+            'self_packages': ['qbe', 'asm', 'cpy', 'mir', 'hir.vault'],
             'vault': {
                 'enabled': True,
                 'read_only': True,
                 'compact_threshold': 8,
+                'preload_self': True,
+                'preload_modules': ['myapp', 'mylib.sub'],
+                'preload_workers': 2,
             },
         }),
     })
@@ -69,10 +74,15 @@ def test_read_config_defaults_and_json() -> None:
         threshold=4,
         compile_workers=2,
         memory_model='relaxed',
+        self_accel=True,
+        self_packages=('qbe', 'asm', 'cpy', 'mir', 'hir.vault'),
         vault=VaultConfig(
             enabled=True,
             read_only=True,
             compact_threshold=8,
+            preload_self=True,
+            preload_modules=('myapp', 'mylib.sub'),
+            preload_workers=2,
         ),
     )
 

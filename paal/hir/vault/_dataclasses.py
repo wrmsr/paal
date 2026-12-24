@@ -4250,7 +4250,7 @@ def _process_dataclass__a6420c4b99efcf0110684bcfd8e907a15fbed708():
 
 
 @_register(
-    installer_sha1='df85b1811e8a473cbf46463ca12502165ee4b3b1',
+    installer_sha1='0152ade2587ab611bfa758157d3d997401fbc8cf',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
@@ -4272,15 +4272,18 @@ def _process_dataclass__a6420c4b99efcf0110684bcfd8e907a15fbed708():
             "lse), (('epoch', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('epoch_"
             "mode', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('use_reloc_worker"
             "', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('worker_preload_cache"
-            "', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (),"
-            " ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('preload_self', True,"
+            " True, None, True, False, None, False, None), 'instance', 'value', False), (('preload_modules', True, True"
+            ", None, True, False, None, False, None), 'instance', 'value', False), (('preload_workers', True, True, Non"
+            "e, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False,"
+            " False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.engine', 'CacheConfig'),
     ),
 )
-def _process_dataclass__df85b1811e8a473cbf46463ca12502165ee4b3b1():
+def _process_dataclass__0152ade2587ab611bfa758157d3d997401fbc8cf():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -4301,6 +4304,9 @@ def _process_dataclass__df85b1811e8a473cbf46463ca12502165ee4b3b1():
         __dc_gen__init__default__max_package_bytes__ = __dc_gen__spec__.fields[14].default
         __dc_gen__init__default__max_variants__ = __dc_gen__spec__.fields[15].default
         __dc_gen__init__default__min_compile_seconds__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__preload_modules__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__preload_self__ = __dc_gen__spec__.fields[20].default
+        __dc_gen__init__default__preload_workers__ = __dc_gen__spec__.fields[22].default
         __dc_gen__init__default__read_only__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__single_pass__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__use_profiles__ = __dc_gen__spec__.fields[6].default
@@ -4339,13 +4345,16 @@ def _process_dataclass__df85b1811e8a473cbf46463ca12502165ee4b3b1():
                     self.epoch == other.epoch and
                     self.epoch_mode == other.epoch_mode and
                     self.use_reloc_worker == other.use_reloc_worker and
-                    self.worker_preload_cache == other.worker_preload_cache
+                    self.worker_preload_cache == other.worker_preload_cache and
+                    self.preload_self == other.preload_self and
+                    self.preload_modules == other.preload_modules and
+                    self.preload_workers == other.preload_workers
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('cache_dir', 'fallback_dir', 'read_only', 'write_only', 'compress', 'single_pass', 'use_profiles', 'include_modules', 'exclude_modules', 'min_compile_seconds', 'flush_entries', 'flush_bytes', 'compact_threshold', 'auto_compact', 'max_package_bytes', 'max_variants', 'epoch', 'epoch_mode', 'use_reloc_worker', 'worker_preload_cache'))
+        __dc_gen__frozen_field_names__ = frozenset(('cache_dir', 'fallback_dir', 'read_only', 'write_only', 'compress', 'single_pass', 'use_profiles', 'include_modules', 'exclude_modules', 'min_compile_seconds', 'flush_entries', 'flush_bytes', 'compact_threshold', 'auto_compact', 'max_package_bytes', 'max_variants', 'epoch', 'epoch_mode', 'use_reloc_worker', 'worker_preload_cache', 'preload_self', 'preload_modules', 'preload_workers'))
 
         def __setattr__(
             self,
@@ -4390,6 +4399,9 @@ def _process_dataclass__df85b1811e8a473cbf46463ca12502165ee4b3b1():
                 self.epoch_mode,
                 self.use_reloc_worker,
                 self.worker_preload_cache,
+                self.preload_self,
+                self.preload_modules,
+                self.preload_workers,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -4416,6 +4428,9 @@ def _process_dataclass__df85b1811e8a473cbf46463ca12502165ee4b3b1():
             epoch_mode=__dc_gen__init__default__epoch_mode__,
             use_reloc_worker=__dc_gen__init__default__use_reloc_worker__,
             worker_preload_cache=__dc_gen__init__default__worker_preload_cache__,
+            preload_self=__dc_gen__init__default__preload_self__,
+            preload_modules=__dc_gen__init__default__preload_modules__,
+            preload_workers=__dc_gen__init__default__preload_workers__,
         ):
             __dc_gen__object_setattr__(self, 'cache_dir', cache_dir)
             __dc_gen__object_setattr__(self, 'fallback_dir', fallback_dir)
@@ -4437,6 +4452,9 @@ def _process_dataclass__df85b1811e8a473cbf46463ca12502165ee4b3b1():
             __dc_gen__object_setattr__(self, 'epoch_mode', epoch_mode)
             __dc_gen__object_setattr__(self, 'use_reloc_worker', use_reloc_worker)
             __dc_gen__object_setattr__(self, 'worker_preload_cache', worker_preload_cache)
+            __dc_gen__object_setattr__(self, 'preload_self', preload_self)
+            __dc_gen__object_setattr__(self, 'preload_modules', preload_modules)
+            __dc_gen__object_setattr__(self, 'preload_workers', preload_workers)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -4465,6 +4483,9 @@ def _process_dataclass__df85b1811e8a473cbf46463ca12502165ee4b3b1():
                 'epoch_mode',
                 'use_reloc_worker',
                 'worker_preload_cache',
+                'preload_self',
+                'preload_modules',
+                'preload_workers',
             ),
             return_type=None,
         )
@@ -4492,7 +4513,10 @@ def _process_dataclass__df85b1811e8a473cbf46463ca12502165ee4b3b1():
                 f"epoch={self.epoch!r}, "
                 f"epoch_mode={self.epoch_mode!r}, "
                 f"use_reloc_worker={self.use_reloc_worker!r}, "
-                f"worker_preload_cache={self.worker_preload_cache!r}"
+                f"worker_preload_cache={self.worker_preload_cache!r}, "
+                f"preload_self={self.preload_self!r}, "
+                f"preload_modules={self.preload_modules!r}, "
+                f"preload_workers={self.preload_workers!r}"
                 ")"
             )
 

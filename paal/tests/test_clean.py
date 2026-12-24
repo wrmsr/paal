@@ -519,6 +519,19 @@ elif mode == 'hookless-vault':
         vault=VaultConfig(cache_dir=tmpdir.name),
     )
     eng = prt._RUNTIME._engine
+elif mode == 'self-accel-vault':
+    tmpdir = tempfile.TemporaryDirectory()
+    paal.install(
+        threshold=5,
+        compile_workers=2,
+        self_accel=True,
+        self_threshold=64,
+        self_interleave=4,
+        self_max_bytecode=1024,
+        self_packages=('cpy', 'hir.vault'),
+        vault=paal.VaultConfig(cache_dir=tmpdir.name, preload_self=True, preload_workers=2),
+    )
+    eng = prt._RUNTIME._engine
 elif mode == 'hir-workers':
     eng = None
     paal.install(threshold=5, compile_workers=4)
@@ -785,6 +798,12 @@ try:
         # Phase 3: collect twice; any surviving object from `suspects` sits in an abandoned segment (`seg_tid == 0`).
         gc.collect()
         gc.collect()
+        def _safe_repr(obj, limit):
+            try:
+                return repr(obj)[:limit]
+            except Exception as exc:
+                return f'<repr-error:{type(exc).__name__}>'
+
         leaks = []
         for o in gc.get_objects():
             oid = id(o)
@@ -792,8 +811,8 @@ try:
                 refs = gc.get_referrers(o)
                 leaks.append({
                     'type': f'{type(o).__module__}.{type(o).__qualname__}',
-                    'repr': repr(o)[:120],
-                    'referrers': [(type(r).__name__, repr(r)[:80]) for r in refs[:3]],
+                    'repr': _safe_repr(o, 120),
+                    'referrers': [(type(r).__name__, _safe_repr(r, 80)) for r in refs[:3]],
                 })
         untracked_leaks = []
         seen_u = set()
@@ -835,7 +854,7 @@ print(json.dumps(out))
 """
 
 
-@pytest.mark.parametrize('mode', ['hir', 'hir-workers', 'vault', 'hookless-vault'])
+@pytest.mark.parametrize('mode', ['hir', 'hir-workers', 'vault', 'hookless-vault', 'self-accel-vault'])
 def test_zero_scratch_segment_leaks_and_zero_freelist_contamination(mode: str) -> None:
     if not native_backend():
         pytest.skip('no native backend for this arch')
@@ -850,7 +869,7 @@ def test_zero_scratch_segment_leaks_and_zero_freelist_contamination(mode: str) -
     out = json.loads(res.stdout.strip().splitlines()[-1])
     assert out['compiles'] >= 20, out
     assert out['optimized'] >= 10, out
-    if mode in ('vault', 'hookless-vault'):
+    if mode in ('vault', 'hookless-vault', 'self-accel-vault'):
         assert out['saved'] >= 1, out
     assert out['fl_hits'] == [], f'cross-thread freelist contamination on paal-jit: {out["fl_hits"]}'
     assert out['leak_count'] == 0, f'GC-heap objects leaked in paal-scratch segments: {out["leaks"]}'

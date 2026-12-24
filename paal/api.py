@@ -122,25 +122,61 @@ DEFAULT_COMPILE_WORKERS = 0
 DEFAULT_SELF_THRESHOLD = 1000
 DEFAULT_SELF_INTERLEAVE = 0
 DEFAULT_SELF_MAX_BYTECODE = 4096
+DEFAULT_SELF_PACKAGES: tuple[str, ...] = ('qbe', 'asm', 'cpy', 'mir')
 DEFAULT_RECLAIM_CODE = False
 DEFAULT_MAX_CODE_BYTES = 0
 DEFAULT_MEMORY_MODEL: ta.Literal['strict', 'relaxed'] = 'strict'
 
+_ROOT_PKG = __name__.partition('.')[0]
 
-def _self_accel_prefixes() -> tuple[str, ...]:
+
+def _normalize_self_packages(packages: ta.Sequence[str] | None) -> tuple[str, ...]:
     """
-    Filename prefixes of the hot backend packages eligible for live self-acceleration on `paal-scratch` threads.
-    Covers `qbe`, `asm`, `cpy`, and `mir` (~73% of total HIR compile time / ~92% of Python compile time in ~480
-    functions), while excluding `hir` (1,200+ lower-ROI functions that cause cold-start self-compile cascades),
-    runtime/coordinator/clean/vault/llpy/rote/viz/test glue, and stdlib.
+    Validate and normalize relative compiler subpackage names for `self_accel` (e.g. `('qbe', 'asm', 'cpy', 'mir')`
+    or `('qbe', 'asm', 'cpy', 'mir', 'hir.vault')`). Accepts optional leading `<root>.` prefixes.
+    """
+
+    if packages is None:
+        return DEFAULT_SELF_PACKAGES
+    if isinstance(packages, (str, bytes)):
+        raise TypeError('self_packages must be a sequence of package names, not str/bytes')
+
+    root_prefix = _ROOT_PKG + '.'
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in packages:
+        if type(raw) is not str:
+            raise TypeError(f'self_packages entries must be str, got {type(raw).__name__}')
+        sub = raw.strip().removeprefix(root_prefix)
+        parts = sub.split('.')
+        if not sub or not all(p.isidentifier() for p in parts):
+            raise ValueError(f'invalid self_packages entry: {raw!r}')
+        norm = '.'.join(parts)
+        if norm not in seen:
+            seen.add(norm)
+            out.append(norm)
+    return tuple(out)
+
+
+def _self_accel_prefixes(packages: ta.Sequence[str] | None = None) -> tuple[str, ...]:
+    """
+    Filename prefixes of the compiler packages eligible for live self-acceleration on `paal-scratch` threads.
+    Defaults to `('qbe', 'asm', 'cpy', 'mir')` (~73% of total HIR compile time / ~92% of Python compile time in ~480
+    functions), and can be widened via `self_packages` (e.g. adding `'hir.vault'` or `'hir'`).
     """
 
     root = os.path.dirname(_as_code(install).co_filename)
     sep = os.sep
     return tuple(
-        os.path.join(root, sub) + sep
-        for sub in ('qbe', 'asm', 'cpy', 'mir')
+        os.path.join(root, *sub.split('.')) + sep
+        for sub in _normalize_self_packages(packages)
     )
+
+
+def _self_accel_module_prefixes(packages: ta.Sequence[str] | None = None) -> tuple[str, ...]:
+    """Return full dotted module prefixes corresponding to `self_packages` for boot-time vault preloading."""
+
+    return tuple(f'{_ROOT_PKG}.{sub}' for sub in _normalize_self_packages(packages))
 
 
 def install(
@@ -156,6 +192,7 @@ def install(
         self_threshold: int = DEFAULT_SELF_THRESHOLD,
         self_interleave: int = DEFAULT_SELF_INTERLEAVE,
         self_max_bytecode: int = DEFAULT_SELF_MAX_BYTECODE,
+        self_packages: ta.Sequence[str] | None = None,
         max_bytecode: int | None = None,
         reclaim: CodeReclaimConfig | None = None,
         debug: DebugConfig | None = None,
@@ -210,10 +247,13 @@ def install(
 
     if self_accel and not supports_direct_entries:
         raise ValueError('self_accel=True is only supported with the hir engine (engine="hir")')
+    if self_packages is not None and not supports_direct_entries:
+        raise ValueError('self_packages is only supported with the hir engine (engine="hir")')
     if self_accel and dbg_sync:
         raise ValueError('self_accel=True is not supported with debug.sync=True')
     if self_max_bytecode < 0:
         raise ValueError('self_max_bytecode must be >= 0')
+    norm_self_packages = _normalize_self_packages(self_packages)
     if max_bytecode is not None and max_bytecode < 0:
         raise ValueError('max_bytecode must be >= 0')
     if max_code_bytes < 0 or high_watermark_bytes < 0 or low_watermark_bytes < 0:
@@ -254,6 +294,11 @@ def install(
             raise ValueError('vault.max_variants must be >= 1')
         if vault_cfg.epoch_mode not in ('fast', 'content'):
             raise ValueError(f'vault.epoch_mode must be "fast" or "content", got {vault_cfg.epoch_mode!r}')
+        if vault_cfg.preload_workers < 1:
+            raise ValueError('vault.preload_workers must be >= 1')
+        for pm in vault_cfg.preload_modules:
+            if type(pm) is not str or not pm.strip():
+                raise ValueError(f'vault.preload_modules entries must be non-empty str, got {pm!r}')
 
     # direct_entries=True (docs/80; engine='hir'): a compiled function gets an entry of its own that a compiled
     # caller calls with the call's window - the callee makes its frame, where the runtime made it and asked its eight
@@ -302,6 +347,7 @@ def install(
 
     eff_direct_entries = bool(direct_entries) and not call_stats
     session_engine_name = engine_name
+    vault_eng: ta.Any = None
     if vault_cfg is not None:
         vault_eng = _RUNTIME.engines.make_vault_engine(vault_cfg)
         if hasattr(vault_eng, 'direct_entries'):
@@ -359,7 +405,10 @@ def install(
                     hookless=True,
                     monitoring_disable=sys.monitoring.DISABLE,
                     self_threshold=self_threshold,
-                    self_prefixes=_self_accel_prefixes() if self_accel else None,
+                    self_prefixes=(
+                        (_self_accel_prefixes() if self_packages is None else _self_accel_prefixes(norm_self_packages))
+                        if self_accel else None
+                    ),
                     self_interleave=self_interleave if self_accel else 0,
                     self_max_bytecode=self_max_bytecode,
                     max_code_bytes=max_code_bytes,
@@ -384,7 +433,10 @@ def install(
                     call_stats=call_stats,
                     fresh=fresh,
                     self_threshold=self_threshold,
-                    self_prefixes=_self_accel_prefixes() if self_accel else None,
+                    self_prefixes=(
+                        (_self_accel_prefixes() if self_packages is None else _self_accel_prefixes(norm_self_packages))
+                        if self_accel else None
+                    ),
                     self_interleave=self_interleave if self_accel else 0,
                     self_max_bytecode=self_max_bytecode,
                     max_code_bytes=max_code_bytes,
@@ -404,6 +456,11 @@ def install(
         disable_runtime_control_code()
         disable_scratch_runner_code()
         _disable_api_code()
+        if vault_eng is not None and vault_cfg is not None and (vault_cfg.preload_self or vault_cfg.preload_modules):
+            vault_eng.preload_on_install(
+                runtime=_RUNTIME,
+                self_module_prefixes=_self_accel_module_prefixes(norm_self_packages),
+            )
     finally:
         _rt.set_thread_disabled(False)
 
@@ -421,6 +478,7 @@ def install_from_config(cfg: InstallConfig) -> None:
         self_threshold=cfg.self_threshold if cfg.self_threshold is not None else DEFAULT_SELF_THRESHOLD,
         self_interleave=cfg.self_interleave if cfg.self_interleave is not None else DEFAULT_SELF_INTERLEAVE,
         self_max_bytecode=cfg.self_max_bytecode if cfg.self_max_bytecode is not None else DEFAULT_SELF_MAX_BYTECODE,
+        self_packages=cfg.self_packages,
         max_bytecode=cfg.max_bytecode,
         reclaim=cfg.reclaim,
         debug=cfg.debug,

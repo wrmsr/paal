@@ -21,6 +21,7 @@ Verifies:
   idle `paal-scratch` retirement under live self-acceleration (both hooked and hookless).
 """
 import json
+import pathlib
 import subprocess
 import sys
 import types
@@ -28,7 +29,9 @@ import types
 import pytest
 
 from .. import Config
+from .. import VaultConfig
 from .. import _rt
+from .. import api
 from .. import install
 from .. import install_from_config
 from .. import is_installed
@@ -452,6 +455,31 @@ def test_self_accel_api_validation_and_mode_switch_guard() -> None:
         with pytest.raises(ValueError, match='self_max_bytecode'):
             install(engine='hir', hookless=False, self_accel=True, self_max_bytecode=-1)
         assert not is_installed()
+
+        with pytest.raises(ValueError, match='hir'):
+            install(engine='rote', hookless=False, self_packages=('qbe',))
+        assert not is_installed()
+
+        with pytest.raises(TypeError, match='self_packages'):
+            install(engine='hir', self_accel=True, self_packages='qbe')
+        assert not is_installed()
+
+        with pytest.raises(ValueError, match='self_packages'):
+            install(engine='hir', self_accel=True, self_packages=('bad-pkg',))
+        assert not is_installed()
+
+        with pytest.raises(ValueError, match='preload_workers'):
+            install(engine='hir', vault=VaultConfig(enabled=True, preload_workers=0))
+        assert not is_installed()
+
+        with pytest.raises(ValueError, match='preload_modules'):
+            install(engine='hir', vault=VaultConfig(enabled=True, preload_modules=('',)))
+        assert not is_installed()
+
+        assert api._normalize_self_packages(None) == api.DEFAULT_SELF_PACKAGES  # noqa: SLF001
+        assert api._normalize_self_packages(  # noqa: SLF001
+            ('paal.qbe', 'hir.vault', 'qbe', ' asm '),
+        ) == ('qbe', 'hir.vault', 'asm')
 
         # Hookless + self_accel is supported on HIR.
         install(engine='hir', hookless=True, self_accel=True, self_threshold=100_000)
@@ -943,3 +971,270 @@ def test_live_self_accel_no_tail_cascade_and_user_only_wait() -> None:
     assert out['self_after_user'] >= 5, f'expected non-empty self queue right after user_only idle: {out}'
     assert out['max_growth'] == 0, f'self_compile queue grew during self-only drain (cascade!): {out}'
     assert out['errors'] == 0, out
+
+
+_SELF_VAULT_TRAIN_SCRIPT = r"""
+import json, pathlib, sys, types
+import paal
+from paal import Config, VaultConfig, _rt, runtime as prt
+from paal.testing import wait_jit_idle
+
+vdir = sys.argv[1]
+mod_dir = sys.argv[2]
+hookless = bool(int(sys.argv[3]))
+
+sys.path.insert(0, mod_dir)
+import _self_vault_user_mod as umod
+
+paal.install_from_config(Config(
+    engine='hir',
+    hookless=hookless,
+    threshold=2,
+    compile_workers=2,
+    self_accel=True,
+    self_threshold=32,
+    self_interleave=2,
+    self_max_bytecode=1024,
+    self_packages=('cpy', 'hir.vault'),
+    vault=VaultConfig(
+        enabled=True,
+        cache_dir=vdir,
+        preload_self=True,
+        preload_workers=2,
+    ),
+))
+try:
+    disabled_after_install = _rt.is_thread_disabled()
+    eng = prt._RUNTIME._engine
+    preload_cold = dict(eng.last_preload or {})
+
+    # Train both user functions (preloaded & lazy-loaded in proc 2) plus a batch of synthetic functions so
+    # `CachingHirEngine` compiles through Tier-2 relocatable compile with `self_accel=True`, hot-spotting both
+    # compiler (`qbe`/`asm`/`cpy`/`mir`) AND `paal.hir.vault` functions into the vault!
+    exp_pre = umod.preloaded_work(25)
+    exp_lazy = umod.lazy_work(25)
+    for _ in range(3):
+        for _ in range(25):
+            assert umod.preloaded_work(25) == exp_pre
+            assert umod.lazy_work(25) == exp_lazy
+        assert wait_jit_idle(timeout=60.0)
+
+    for i in range(12):
+        ns = {}
+        exec(
+            f'def train_{i}(n):\n'
+            f'    s = 0\n'
+            f'    for k in range(n):\n'
+            f'        s += (k * {i + 3}) if (k & 1) else -(k >> 1)\n'
+            f'    return s\n',
+            ns,
+        )
+        fn = ns[f'train_{i}']
+        exp = fn(20)
+        for _ in range(25):
+            assert fn(20) == exp
+    assert wait_jit_idle(timeout=90.0)
+    # Run a second wave so Tier-1 self-compiled vault/compiler functions promote to Tier-2 and persist to vault.
+    for i in range(12):
+        ns = {}
+        exec(f'def train2_{i}(n):\n    s = 0\n    for k in range(n): s += k + {i}\n    return s\n', ns)
+        fn = ns[f'train2_{i}']
+        exp = fn(20)
+        for _ in range(25):
+            assert fn(20) == exp
+    assert wait_jit_idle(timeout=90.0)
+    eng.flush(compact=False)
+
+    vault_ready = 0
+    comp_ready = 0
+    for mname, mod in list(sys.modules.items()):
+        if type(mod) is not types.ModuleType:
+            continue
+        is_v = mname == 'paal.hir.vault' or mname.startswith('paal.hir.vault.')
+        is_c = any(mname == p or mname.startswith(p + '.') for p in ('paal.qbe', 'paal.asm', 'paal.cpy', 'paal.mir'))
+        if not (is_v or is_c):
+            continue
+        for val in list(mod.__dict__.values()):
+            if type(val) is types.FunctionType and val.__module__ == mname:
+                if _rt.get_code_state(val.__code__)['state'] == 'READY':
+                    if is_v:
+                        vault_ready += 1
+                    else:
+                        comp_ready += 1
+
+    print(json.dumps({
+        'disabled_after_install': disabled_after_install,
+        'preload_cold': preload_cold,
+        'saved': eng.stats.saved,
+        'vault_ready': vault_ready,
+        'comp_ready': comp_ready,
+        'errors': len(eng.errors),
+        'cache_errors': len(eng._cache_errors),
+    }))
+finally:
+    paal.shutdown()
+"""
+
+
+_SELF_VAULT_RELOAD_SCRIPT = r"""
+import json, sys, types
+import paal
+from paal import Config, VaultConfig, _rt, runtime as prt
+from paal.testing import wait_jit_idle
+
+vdir = sys.argv[1]
+mod_dir = sys.argv[2]
+hookless = bool(int(sys.argv[3]))
+
+sys.path.insert(0, mod_dir)
+import _self_vault_user_mod as umod
+
+paal.install_from_config(Config(
+    engine='hir',
+    hookless=hookless,
+    threshold=2,
+    compile_workers=2,
+    self_accel=True,
+    self_threshold=64,
+    self_interleave=2,
+    self_max_bytecode=1024,
+    self_packages=('cpy', 'hir.vault'),
+    vault=VaultConfig(
+        enabled=True,
+        cache_dir=vdir,
+        preload_self=True,
+        preload_modules=('_self_vault_user_mod',),
+        preload_workers=2,
+    ),
+))
+try:
+    disabled_after_install = _rt.is_thread_disabled()
+    eng = prt._RUNTIME._engine
+    preload_warm = dict(eng.last_preload or {})
+    pre_state_before_call = _rt.get_code_state(umod.preloaded_work.__code__)['state']
+
+    # Count how many vault functions were swapped to vectorcall during hookless self-bootstrapped preload.
+    vault_swapped = 0
+    for mname, mod in list(sys.modules.items()):
+        if type(mod) is types.ModuleType and (mname == 'paal.hir.vault' or mname.startswith('paal.hir.vault.')):
+            for val in list(mod.__dict__.values()):
+                if type(val) is types.FunctionType and val.__module__ == mname and _rt.has_vectorcall_entry(val):
+                    vault_swapped += 1
+
+    # 1. Preloaded user function executes immediately from disk cache!
+    exp_pre = sum((k * 7 + 3) if (k & 1) else (k * 2) for k in range(25))
+    assert umod.preloaded_work(25) == exp_pre
+    pre_md = paal.get_compiled_metadata(umod.preloaded_work.__code__) or {}
+
+    # 2. Brand-new uncached function compiles cleanly using the preloaded native compiler + vault!
+    def fresh_uncached(n):
+        acc = 0
+        for i in range(n):
+            acc += i * i - (i >> 1)
+        return acc
+
+    exp_fresh = sum(i * i - (i >> 1) for i in range(30))
+    for _ in range(30):
+        assert fresh_uncached(30) == exp_fresh
+    assert wait_jit_idle(timeout=60.0)
+    assert fresh_uncached(30) == exp_fresh
+    fresh_state = _rt.get_code_state(fresh_uncached.__code__)['state']
+
+    # 3. Lazy vault load (with self_accel=True in `try_load_code`) on a second user module imported AFTER install!
+    import _self_vault_lazy_mod as lmod
+    exp_lazy2 = sum(k * 5 + 1 for k in range(25))
+    for _ in range(10):
+        assert lmod.late_work(25) == exp_lazy2
+    assert wait_jit_idle(timeout=60.0)
+    late_md = paal.get_compiled_metadata(lmod.late_work.__code__) or {}
+
+    print(json.dumps({
+        'disabled_after_install': disabled_after_install,
+        'preload_warm': preload_warm,
+        'pre_state_before_call': pre_state_before_call,
+        'pre_from_cache': bool(pre_md.get('from_disk_cache')),
+        'fresh_state': fresh_state,
+        'late_from_cache': bool(late_md.get('from_disk_cache')),
+        'vault_swapped': vault_swapped,
+        'load_failures': eng.stats.load_failures,
+        'errors': len(eng.errors),
+        'cache_errors': len(eng._cache_errors),
+    }))
+finally:
+    paal.shutdown()
+"""
+
+
+@pytest.mark.parametrize('hookless', [False, True])
+def test_self_accel_plus_vault_config_bootstraps_vault_and_compiler(
+        tmp_path: pathlib.Path,
+        hookless: bool,
+) -> None:
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+
+    vdir = tmp_path / 'vault'
+    mod_dir = tmp_path / 'mods'
+    mod_dir.mkdir()
+    (mod_dir / '_self_vault_user_mod.py').write_text(
+        'def preloaded_work(n):\n'
+        '    s = 0\n'
+        '    for k in range(n):\n'
+        '        s += (k * 7 + 3) if (k & 1) else (k * 2)\n'
+        '    return s\n'
+        '\n'
+        'def lazy_work(n):\n'
+        '    s = 0\n'
+        '    for k in range(n):\n'
+        '        s += k * 5 + 1\n'
+        '    return s\n',
+        encoding='utf-8',
+    )
+    (mod_dir / '_self_vault_lazy_mod.py').write_text(
+        'def late_work(n):\n'
+        '    s = 0\n'
+        '    for k in range(n):\n'
+        '        s += k * 5 + 1\n'
+        '    return s\n',
+        encoding='utf-8',
+    )
+
+    # Also train `_self_vault_lazy_mod` during Process 1 by importing & running it there so Process 2 tests a
+    # post-install lazy `try_load_code` cache hit under `self_accel=True`.
+    train_script = _SELF_VAULT_TRAIN_SCRIPT.replace(
+        'import _self_vault_user_mod as umod\n',
+        'import _self_vault_user_mod as umod\nimport _self_vault_lazy_mod as lmod\n',
+    ).replace(
+        'assert umod.lazy_work(25) == exp_lazy\n',
+        'assert umod.lazy_work(25) == exp_lazy\n            assert lmod.late_work(25) == exp_lazy\n',
+    )
+
+    r1 = _run_py(train_script, str(vdir), str(mod_dir), '1' if hookless else '0', timeout=180)
+    assert r1.returncode == 0, (r1.returncode, r1.stdout[-1000:], r1.stderr[-2000:])
+    o1 = json.loads(r1.stdout.strip().splitlines()[-1])
+    assert o1['disabled_after_install'] is False, o1
+    assert o1['preload_cold']['loaded'] == 0 and o1['preload_cold']['vault_bootstrapped'] == 0, o1
+    assert o1['saved'] >= 10, f'expected user + compiler + vault artifacts saved: {o1}'
+    assert o1['vault_ready'] >= 3, f'expected paal.hir.vault functions to self-compile during training: {o1}'
+    assert o1['comp_ready'] >= 5, f'expected compiler functions to self-compile during training: {o1}'
+    assert o1['errors'] == 0, o1
+    assert o1['cache_errors'] == 0, o1
+
+    r2 = _run_py(_SELF_VAULT_RELOAD_SCRIPT, str(vdir), str(mod_dir), '1' if hookless else '0', timeout=180)
+    assert r2.returncode == 0, (r2.returncode, r2.stdout[-1000:], r2.stderr[-2000:])
+    o2 = json.loads(r2.stdout.strip().splitlines()[-1])
+    assert o2['disabled_after_install'] is False, o2
+    pw = o2['preload_warm']
+    assert pw['vault_bootstrapped'] >= 1, f'expected vault to bootstrap itself on install: {o2}'
+    assert pw['loaded'] > pw['vault_bootstrapped'], f'expected compiler + user modules preloaded too: {o2}'
+    assert pw['skipped'] == 0, o2
+    assert pw['stubs_from_cache'] == 1, o2
+    assert o2['pre_state_before_call'] == 'READY', o2
+    assert o2['pre_from_cache'] is True, o2
+    assert o2['fresh_state'] == 'READY', o2
+    assert o2['late_from_cache'] is True, o2
+    if hookless:
+        assert o2['vault_swapped'] >= 1, f'expected hookless preload to swap vault vectorcall entries: {o2}'
+    assert o2['load_failures'] == 0, o2
+    assert o2['errors'] == 0, o2
+    assert o2['cache_errors'] == 0, o2

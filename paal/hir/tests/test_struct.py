@@ -4,6 +4,7 @@ Tests for constant-format `struct` HIR specialization (`StructPack`, `StructPack
 `StructUnpackBytes`, `StructUnpackByteArray`), pure `pack_into` fallback, range-analysis check elision,
 free-threaded concurrent `bytearray` safety, and cross-arch (`amd64` + `arm64`) codegen parity.
 """
+import ctypes as ct
 import math
 import struct
 import threading
@@ -903,3 +904,18 @@ def test_bytearray_bytes_new_extend_zero_14field_and_dup_hoist() -> None:
         g_w = graph_of(sum_via_nested_wrapper)
         assert "ArrayBuf 'ba'" in g_w and 'AllocInstance' not in g_w, g_w
         assert sum_via_nested_wrapper(_HoistBufWrap(wrap_ba), 8) == sum(range(16))
+
+
+def test_struct_unhashable_callable_fallback() -> None:
+    """
+    Regression: lifting calls to unhashable callables (such as `ctypes.cast`, a `ctypes.PYFUNCTYPE` `CFunctionType`)
+    must not raise `TypeError` when `structcalls` checks membership in `_STRUCT_MODULE_FNS` / `_STRUCT_METHOD_DESCRS`.
+    """
+
+    p_void = ct.c_void_p
+
+    def cast_addr(addr: int) -> int:
+        ptr = ct.cast(addr, p_void)
+        return int(ptr.value or 0)
+
+    check(cast_addr, [(0,), (4096,), (0x12345678,)])

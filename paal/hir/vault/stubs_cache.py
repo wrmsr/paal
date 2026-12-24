@@ -307,7 +307,8 @@ def ensure_cached_entry_stubs(
 
     tgt = target or get_native_target()
     ps = run_clean(lambda: _resolve_pack_store(store)) if run_clean is not None else _resolve_pack_store(store)
-    if disable_hook:
+    prev_disabled = _rt.is_thread_disabled() if disable_hook else True
+    if disable_hook and not prev_disabled:
         _rt.set_thread_disabled(True)
 
     try:
@@ -362,7 +363,7 @@ def ensure_cached_entry_stubs(
             st = run_clean(_install_miss) if run_clean is not None else _install_miss()
             return st, False
     finally:
-        if disable_hook:
+        if disable_hook and not prev_disabled:
             _rt.set_thread_disabled(False)
 
 
@@ -574,6 +575,9 @@ def ensure_cached_ll_stub(
 
         ev.wait()
 
+    prev_disabled = _rt.is_thread_disabled()
+    if not prev_disabled:
+        _rt.set_thread_disabled(True)
     try:
         # 1. Try loading from pack store (handles both registered stubs and dynamic `_ll_*` sub-stubs!).
         if hit_addr is None:
@@ -629,6 +633,8 @@ def ensure_cached_ll_stub(
             return reg.resolve_addr(name, helpers, arch=arch)
 
     finally:
+        if not prev_disabled:
+            _rt.set_thread_disabled(False)
         with reg._lock:  # noqa: SLF001
             if reg._in_flight.get(key) == (tid, ev):  # noqa: SLF001
                 reg._in_flight.pop(key, None)  # noqa: SLF001

@@ -7,6 +7,7 @@ import sys
 import pytest
 
 from .. import Config
+from .. import VaultConfig
 from .. import cli
 from .. import install_from_config
 from ..utils import dataclasses as dc
@@ -38,6 +39,10 @@ def test_cli_help_and_validation() -> None:
     assert '--hir' in res.stdout
     assert '--rote' in res.stdout
     assert '--hookless' in res.stdout
+    assert '--self-packages' in res.stdout
+    assert '--vault-preload-self' in res.stdout
+    assert '--vault-preload-modules' in res.stdout
+    assert '--vault-preload-workers' in res.stdout
 
     res_missing = _run_cli('--hir')
     assert res_missing.returncode == 2
@@ -53,6 +58,17 @@ def test_cli_help_and_validation() -> None:
     res_vault_rote = _run_cli('--rote', '--vault', '-c', 'pass')
     assert res_vault_rote.returncode == 2
     assert '--vault' in res_vault_rote.stderr
+
+    res_sp_rote = _run_cli('--rote', '--self-packages', 'qbe,hir.vault', '-c', 'pass')
+    assert res_sp_rote.returncode == 2
+    assert '--self-packages' in res_sp_rote.stderr
+
+    res_sp_bad = _run_cli('--self-packages', '123bad', '-c', 'pass')
+    assert res_sp_bad.returncode == 2
+
+    res_vpw_bad = _run_cli('--vault-preload-workers', '0', '-c', 'pass')
+    assert res_vpw_bad.returncode == 2
+    assert '--vault-preload-workers' in res_vpw_bad.stderr
 
     res_mm_rote = _run_cli('--rote', '--memory-model', 'relaxed', '-c', 'pass')
     assert res_mm_rote.returncode == 2
@@ -79,6 +95,29 @@ def test_cli_help_and_validation() -> None:
     parsed_no_vault = cli.parse_args(['--no-vault', '-c', 'pass'])
     assert parsed_no_vault.config.vault is not None
     assert parsed_no_vault.config.vault.enabled is False
+
+    parsed_sa_vault = cli.parse_args([
+        '--self-accel',
+        '--self-packages', 'paal.qbe, hir.vault, qbe',
+        '--vault-dir', 'var/paal_v',
+        '--vault-preload-self',
+        '--vault-preload-modules', 'app, pkg.sub',
+        '--vault-preload-workers', '4',
+        '-c', 'pass',
+    ])
+    assert parsed_sa_vault.config.self_accel is True
+    assert parsed_sa_vault.config.self_packages == ('qbe', 'hir.vault')
+    assert parsed_sa_vault.config.vault is not None
+    assert parsed_sa_vault.config.vault.enabled is True
+    assert parsed_sa_vault.config.vault.cache_dir == 'var/paal_v'
+    assert parsed_sa_vault.config.vault.preload_self is True
+    assert parsed_sa_vault.config.vault.preload_modules == ('app', 'pkg.sub')
+    assert parsed_sa_vault.config.vault.preload_workers == 4
+
+    parsed_preload_only = cli.parse_args(['--vault-preload-self', '-c', 'pass'])
+    assert parsed_preload_only.config.vault is not None
+    assert parsed_preload_only.config.vault.enabled is True
+    assert parsed_preload_only.config.vault.preload_self is True
 
 
 def test_cli_command_c_with_args_and_jit() -> None:
@@ -185,6 +224,14 @@ def test_config_dataclass_and_marshaling() -> None:
         direct_entries=False,
         threshold=5,
         compile_workers=2,
+        self_accel=True,
+        self_packages=('qbe', 'asm', 'hir.vault'),
+        vault=VaultConfig(
+            enabled=True,
+            preload_self=True,
+            preload_modules=('app',),
+            preload_workers=2,
+        ),
     )
     raw = msh.marshal(full)
     u_full: Config = msh.unmarshal(raw, Config)

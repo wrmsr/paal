@@ -31,7 +31,16 @@ TargetKind: ta.TypeAlias = ta.Literal['script', 'module', 'command']
 
 _ROOT_PKG = __name__.partition('.')[0]
 
-_VALUE_OPTS = frozenset({'--memory-model', '--threshold', '--compile-workers', '--max-code-bytes', '--vault-dir'})
+_VALUE_OPTS = frozenset({
+    '--memory-model',
+    '--threshold',
+    '--compile-workers',
+    '--self-packages',
+    '--max-code-bytes',
+    '--vault-dir',
+    '--vault-preload-modules',
+    '--vault-preload-workers',
+})
 
 
 @dc.dataclass(frozen=True, kw_only=True)
@@ -105,6 +114,14 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
         help='enable live self-acceleration of the compiler (only supported with --hir)',
     )
     parser.add_argument(
+        '--self-packages',
+        default=None,
+        help=(
+            'comma-separated compiler subpackages eligible for self-acceleration '
+            f'(default: {",".join(api.DEFAULT_SELF_PACKAGES)}; e.g. qbe,asm,cpy,mir,hir.vault)'
+        ),
+    )
+    parser.add_argument(
         '--debug-sync',
         action='store_true',
         default=False,
@@ -168,6 +185,23 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
         default=False,
         help='disable automatic background compaction of vault packfiles',
     )
+    parser.add_argument(
+        '--vault-preload-self',
+        action='store_true',
+        default=False,
+        help='eagerly bootstrap vault itself and preload compiler packages on install (implies --vault)',
+    )
+    parser.add_argument(
+        '--vault-preload-modules',
+        default=None,
+        help='comma-separated module prefixes to preload from vault on install (implies --vault)',
+    )
+    parser.add_argument(
+        '--vault-preload-workers',
+        type=int,
+        default=None,
+        help='number of free-threaded workers for vault preload (default: 1, implies --vault)',
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -212,18 +246,33 @@ def _config_from_namespace(args: argparse.Namespace) -> InstallConfig:
             enabled=args.reclaim_code,
             max_code_bytes=args.max_code_bytes,
         )
+    self_packages: tuple[str, ...] | None = None
+    if args.self_packages is not None:
+        self_packages = tuple(p.strip() for p in args.self_packages.split(',') if p.strip())
+
+    vault_preload_modules: tuple[str, ...] = ()
+    if args.vault_preload_modules is not None:
+        vault_preload_modules = tuple(p.strip() for p in args.vault_preload_modules.split(',') if p.strip())
+
+    vault_implied = bool(
+        args.vault_dir is not None or
+        args.vault_read_only or
+        args.vault_no_compact or
+        args.vault_preload_self or
+        args.vault_preload_modules is not None or
+        args.vault_preload_workers is not None,
+    )
     vault: VaultConfig | None = None
-    if args.vault is not None or args.vault_dir is not None or args.vault_read_only or args.vault_no_compact:
-        vault_enabled = (
-            bool(args.vault)
-            if args.vault is not None else
-            bool(args.vault_dir is not None or args.vault_read_only or args.vault_no_compact)
-        )
+    if args.vault is not None or vault_implied:
+        vault_enabled = bool(args.vault) if args.vault is not None else vault_implied
         vault = VaultConfig(
             enabled=vault_enabled,
             cache_dir=args.vault_dir,
             read_only=bool(args.vault_read_only),
             auto_compact=not bool(args.vault_no_compact),
+            preload_self=bool(args.vault_preload_self),
+            preload_modules=vault_preload_modules,
+            preload_workers=args.vault_preload_workers if args.vault_preload_workers is not None else 1,
         )
     return InstallConfig(
         engine=args.engine,
@@ -233,13 +282,14 @@ def _config_from_namespace(args: argparse.Namespace) -> InstallConfig:
         threshold=args.threshold,
         compile_workers=args.compile_workers,
         self_accel=args.self_accel,
+        self_packages=self_packages,
         reclaim=reclaim,
         debug=debug,
         vault=vault,
     )
 
 
-def _validate_config(cfg: InstallConfig, parser: argparse.ArgumentParser) -> None:
+def _validate_config(cfg: InstallConfig, parser: argparse.ArgumentParser) -> InstallConfig:
     engine = cfg.engine or DEFAULT_ENGINE
     if cfg.hookless and engine != 'hir':
         parser.error('--hookless is only supported with --hir')
@@ -249,8 +299,20 @@ def _validate_config(cfg: InstallConfig, parser: argparse.ArgumentParser) -> Non
         parser.error('--memory-model=relaxed is only supported with --hir')
     if cfg.self_accel and engine != 'hir':
         parser.error('--self-accel is only supported with --hir')
-    if cfg.vault is not None and cfg.vault.enabled and engine != 'hir':
-        parser.error('--vault is only supported with --hir')
+    if cfg.self_packages is not None:
+        if engine != 'hir':
+            parser.error('--self-packages is only supported with --hir')
+        try:
+            norm_pkgs = api._normalize_self_packages(cfg.self_packages)  # noqa: SLF001
+        except (TypeError, ValueError) as exc:
+            parser.error(f'--self-packages: {exc}')
+        if norm_pkgs != cfg.self_packages:
+            cfg = dc.replace(cfg, self_packages=norm_pkgs)
+    if cfg.vault is not None and cfg.vault.enabled:
+        if engine != 'hir':
+            parser.error('--vault is only supported with --hir')
+        if cfg.vault.preload_workers < 1:
+            parser.error('--vault-preload-workers must be >= 1')
     if cfg.reclaim is not None:
         if (
                 cfg.reclaim.enabled is False and
@@ -267,6 +329,7 @@ def _validate_config(cfg: InstallConfig, parser: argparse.ArgumentParser) -> Non
             parser.error('--reclaim-code / --max-code-bytes is not supported with --debug-sync')
     if cfg.self_accel and cfg.debug is not None and cfg.debug.sync:
         parser.error('--self-accel is not supported with --debug-sync')
+    return cfg
 
 
 def parse_config_args(
@@ -277,8 +340,7 @@ def parse_config_args(
         parser = _build_parser()
     args = parser.parse_args(argv)
     cfg = _config_from_namespace(args)
-    _validate_config(cfg, parser)
-    return cfg
+    return _validate_config(cfg, parser)
 
 
 def _split_argv(argv: ta.Sequence[str]) -> tuple[list[str], Target | None]:

@@ -177,7 +177,9 @@ def parse_struct_format(
         return None
 
     try:
-        expected_size = struct.calcsize(fmt_s)
+        # Use `struct.Struct(fmt_s).size` rather than `struct.calcsize(fmt_s)`: `calcsize` caches a `Struct` instance
+        # in stdlib's global `struct._cache` dict, which would retain a GC-heap object in `paal-scratch`'s segment.
+        expected_size = struct.Struct(fmt_s).size
     except struct.error:
         return None
 
