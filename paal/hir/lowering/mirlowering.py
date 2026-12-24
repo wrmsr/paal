@@ -224,17 +224,65 @@ class Lowerer:
         order = coro_order if coro_order is not None else graph.reachable()
 
         # Layer 1-5 capabilities (strictly acyclic DAG).
-        self._mir = MirState(target, options, variant, b, fl_state=fl_state, coro_order=coro_order)
-        self._assets = StandardRuntimeAssets(self._mir, target.helpers, feedback, hooks=hooks)
+
+        self._mir = MirState(
+            target,
+            options,
+            variant,
+            b,
+            fl_state=fl_state,
+            coro_order=coro_order,
+        )
+
+        self._assets = StandardRuntimeAssets(
+            self._mir,
+            target.helpers,
+            feedback,
+            hooks=hooks,
+        )
+
         self._addr = StandardFrameAddressing(self._mir)
-        self._deps = StandardDepsTracker(self._mir, self._assets, options, variant, order, hooks=hooks)
+
+        self._deps = StandardDepsTracker(
+            self._mir,
+            self._assets,
+            options,
+            variant,
+            order,
+            hooks=hooks,
+        )
+
         self._locks = StandardArrayLocks(self._mir, self._assets)
-        self._mat = StandardValueMaterializer(self._mir, self._assets, self._addr)
-        self._frames = StandardFrameSync(self._mir, self._addr, self._mat, self._locks)
-        self._exc = StandardExceptionPads(self._mir, self._assets, self._addr, self._locks)
-        self._guards = StandardGuardDeoptSink(self._mir, self._assets, self._frames, feedback)
+
+        self._mat = StandardValueMaterializer(
+            self._mir,
+            self._assets,
+            self._addr,
+        )
+
+        self._frames = StandardFrameSync(
+            self._mir,
+            self._addr,
+            self._mat,
+            self._locks,
+        )
+
+        self._exc = StandardExceptionPads(
+            self._mir,
+            self._assets,
+            self._addr,
+            self._locks,
+        )
+
+        self._guards = StandardGuardDeoptSink(
+            self._mir,
+            self._assets,
+            self._frames,
+            feedback,
+        )
 
         # Layer 6 coordinators.
+
         self._resuming = CalleeResumer(
             self._mir,
             self._assets,
@@ -245,6 +293,7 @@ class Lowerer:
             self._frames,
             self._exc,
         )
+
         self._deopt_emit = DeoptEmitter(
             self._mir,
             self._assets,
@@ -253,6 +302,7 @@ class Lowerer:
             self._frames,
             self._resuming,
         )
+
         self._fl: FramelessHelper | None = (
             FramelessHelper(
                 self._mir,
@@ -265,6 +315,7 @@ class Lowerer:
             )
             if variant.frameless else None
         )
+
         self._callouts = StandardCallOutCoordinator(
             self._mir,
             self._assets,
@@ -275,6 +326,7 @@ class Lowerer:
             self._resuming,
             self._fl,
         )
+
         self._dispatch = CallDispatchHelper(
             self._mir,
             self._assets,
@@ -288,7 +340,13 @@ class Lowerer:
         )
 
         # Layer 7 narrow rule families.
-        self._arith = ArithLowering(self._mir, self._assets, self._guards)
+
+        self._arith = ArithLowering(
+            self._mir,
+            self._assets,
+            self._guards,
+        )
+
         self._attributes = AttributeLowering(
             self._mir,
             self._assets,
@@ -298,6 +356,7 @@ class Lowerer:
             self._exc,
             self._callouts,
         )
+
         self._fields = FieldLowering(
             self._mir,
             self._assets,
@@ -310,6 +369,7 @@ class Lowerer:
             self._exc,
             self._callouts,
         )
+
         self._releases = ReleaseLowering(
             self._mir,
             self._assets,
@@ -322,6 +382,7 @@ class Lowerer:
             self._deopt_emit,
             self._fl,
         )
+
         self._loops = LoopLowering(
             self._mir,
             self._assets,
@@ -333,6 +394,7 @@ class Lowerer:
             self._exc,
             self._callouts,
         )
+
         self._generic = GenericLowering(
             self._mir,
             self._assets,
@@ -342,6 +404,7 @@ class Lowerer:
             self._exc,
             self._callouts,
         )
+
         self._leaves = LeafLowering(
             self._mir,
             self._assets,
@@ -351,7 +414,14 @@ class Lowerer:
             self._exc,
             self._callouts,
         )
-        self._ends = EndsLowering(self._mir, self._assets, self._addr, self._exc)
+
+        self._ends = EndsLowering(
+            self._mir,
+            self._assets,
+            self._addr,
+            self._exc,
+        )
+
         self._typechecks = TypecheckLowering(
             self._mir,
             self._assets,
@@ -360,6 +430,7 @@ class Lowerer:
             self._exc,
             self._callouts,
         )
+
         self._calls = CallLowering(
             self._mir,
             self._assets,
@@ -371,6 +442,7 @@ class Lowerer:
             self._callouts,
             self._dispatch,
         )
+
         self._callc = CallCLowering(
             self._mir,
             self._assets,
@@ -380,6 +452,7 @@ class Lowerer:
             self._callouts,
             self._dispatch,
         )
+
         self._builtins = BuiltinLowering(
             self._mir,
             self._assets,

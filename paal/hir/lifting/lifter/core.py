@@ -152,14 +152,17 @@ class Lifter:
         )
 
         # Layer 0
+
         self._inlining_state = InliningState()
         self._cfg = CfgState.for_decoded(target.decoded)
 
         # Layer 1
+
         self._graph: GraphEmitter = StandardGraphEmitter(self._inlining_state)
         self._scopes: LiftScopeStack = StandardLiftScopeStack(root_scope)
 
         # Layer 2
+
         self._policy: CompilePolicy = StandardCompilePolicy(
             target,
             feedback,
@@ -168,6 +171,7 @@ class Lifter:
             inlining_config=inlining_cfg,
             scopes=self._scopes,
         )
+
         self._frames: FrameStateModel = StandardFrameStateModel(
             self._graph,
             self._scopes,
@@ -175,10 +179,13 @@ class Lifter:
             self._cfg,
             self._inlining_state,
         )
+
         self._arrays = ArrayTypeInferrer(self._scopes)
 
         # Layer 3
+
         self._coercer: ValueCoercer = StandardValueCoercer(self._graph, self._frames)
+
         self._effects: FrameEffects = StandardFrameEffects(
             self._graph,
             self._scopes,
@@ -187,14 +194,23 @@ class Lifter:
             self._cfg,
             self._inlining_state,
         )
+
         self._recorder = (
             Recorder(self._graph, self._scopes, self._frames, feedback.recording)
             if self._policy.is_recording and feedback.recording is not None else
             None
         )
-        self._leaves = LeafRules(self._graph, self._scopes, self._policy, self._frames, self._effects)
+
+        self._leaves = LeafRules(
+            self._graph,
+            self._scopes,
+            self._policy,
+            self._frames,
+            self._effects,
+        )
 
         # Layer 4
+
         self._branches: LandingBranchPolicy = StandardLandingBranchPolicy(
             self._graph,
             self._scopes,
@@ -203,6 +219,7 @@ class Lifter:
             self._effects,
             self._cfg,
         )
+
         self._locals = LocalsLifter(
             self._graph,
             self._scopes,
@@ -211,6 +228,7 @@ class Lifter:
             self._effects,
             self._cfg,
         )
+
         self._joins = JoinAndLoopLifter(
             self._graph,
             self._scopes,
@@ -222,6 +240,7 @@ class Lifter:
         )
 
         # Layer 5
+
         self._splicer = Splicer(
             self._graph,
             self._scopes,
@@ -236,6 +255,7 @@ class Lifter:
         )
 
         # Layer 6
+
         self._attributes = AttributeRules(
             self._graph,
             self._scopes,
@@ -246,6 +266,7 @@ class Lifter:
             self._branches,
             self._splicer,
         )
+
         self._builtins = BuiltinRules(
             self._graph,
             self._scopes,
@@ -257,6 +278,7 @@ class Lifter:
             self._arrays,
             self._splicer,
         )
+
         self._calls = CallRules(
             self._graph,
             self._scopes,
@@ -268,6 +290,7 @@ class Lifter:
             self._cfg,
             self._splicer,
         )
+
         self._arith = ArithLifter(
             self._graph,
             self._scopes,
@@ -279,6 +302,7 @@ class Lifter:
             self._builtins,
             self._leaves,
         )
+
         self._containers = ContainerAndOpLifter(
             self._graph,
             self._scopes,
@@ -293,6 +317,7 @@ class Lifter:
         )
 
         # Layer 7
+
         self._inliner = Inliner(
             self._graph,
             self._scopes,
@@ -308,6 +333,7 @@ class Lifter:
         )
 
         # Layer 8
+
         self._control = ControlLifter(
             self._graph,
             self._scopes,
@@ -325,6 +351,7 @@ class Lifter:
         )
 
         # Layer 9 dispatch
+
         matcher = instr_matcher if instr_matcher is not None else default_instr_matcher()
         self._instr_matcher = matcher
         self._instr_table = matcher.table
