@@ -76,7 +76,7 @@ def _host_arm64_lse() -> bool:
 
     if platform.machine() not in ('aarch64', 'arm64'):
         return False
-    if sys.platform == 'darwin':
+    if getattr(sys, 'platform') == 'darwin':
         return True
     try:
         with open('/proc/cpuinfo', encoding='ascii', errors='ignore') as f:
