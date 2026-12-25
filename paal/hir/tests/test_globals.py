@@ -336,9 +336,9 @@ def test_a_definition_read_as_a_global_is_a_guard_and_a_constant() -> None:
 
 
 def test_a_global_the_program_keeps_assigning_is_not_a_guard() -> None:
-    # Not a definition: no wager on which object it is - its value is read through the watched cell. A name rebound
-    # on every call empties that cell every time (and the refill is throttled): the read keeps leaving, the storm
-    # names it, and it is lifted as itself - after which nothing leaves, and the function is still this engine's.
+    # Not a definition: no wager on which object it is - its value is read through the live-updated watched cell.
+    # Rebinding COUNTER on every iteration updates the cell word directly inside the dict watcher without zeroing,
+    # deopting, or triggering a despecialization storm.
     ns: dict = {'__builtins__': builtins, '__name__': 'paal_hir_definitions_counter'}
     exec(compile(_DEFINITIONS, '<hir-definitions-counter>', 'exec'), ns)  # noqa: S102
     bump = ns['bump']
@@ -347,22 +347,15 @@ def test_a_global_the_program_keeps_assigning_is_not_a_guard() -> None:
         assert md['kind'] == 'hir', md
         text = graph_of(bump)
         assert 'GuardGlobal COUNTER' not in text and 'ReadGlobal COUNTER' in text, text
+        deopts_before = get_code_state(bump)['deopts']
         before = ns['COUNTER']
-        for _ in range(100):
-            bump(10)
-        assert ns['COUNTER'] == before + 1000
-        for _ in range(20):
-            for _ in range(40):
-                bump(10)
-            assert wait_jit_idle()
-            if (get_compiled_metadata(bump) or {}).get('despecialized'):
-                break
-        md = get_compiled_metadata(bump) or {}
-        assert md.get('kind') == 'hir' and md.get('despecialized'), md
-        deopts = get_code_state(bump)['deopts']
         for _ in range(200):
             bump(10)
-        assert get_code_state(bump)['deopts'] == deopts
+        assert ns['COUNTER'] == before + 2000
+        assert wait_jit_idle()
+        md = get_compiled_metadata(bump) or {}
+        assert md.get('kind') == 'hir' and not md.get('despecialized'), md
+        assert get_code_state(bump)['deopts'] == deopts_before
 
 
 def test_the_same_code_under_other_globals_reads_its_own_definitions() -> None:

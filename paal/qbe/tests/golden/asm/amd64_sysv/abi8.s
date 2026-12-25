@@ -163,8 +163,7 @@ qfn5:
 	movq %rdi, %rbx
 	movss 16(%rbp), %xmm8
 	movss %xmm8, -4(%rbp)
-	movsd %xmm7, %xmm0
-	movq %xmm0, -24(%rbp)
+	movq %xmm7, -24(%rbp)
 	movl $5, %esi
 	leaq ctoqbestr(%rip), %rdi
 	xorl %eax, %eax

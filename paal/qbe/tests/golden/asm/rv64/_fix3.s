@@ -5,24 +5,23 @@ test:
 	sd ra, -8(sp)
 	add fp, sp, -16
 	add sp, sp, -16
-	li t1, 100
-	li t0, 0
+	li t0, 100
+	li a0, 0
 .L1:
-	li t2, 10
-	slt t2, t2, t1
-	xor t2, t2, 1
-	bnez t2, .L3
-	subw t0, t0, t1
+	li t1, 10
+	slt t1, t1, t0
+	xor t1, t1, 1
+	bnez t1, .L3
+	subw a0, a0, t0
 	j .L4
 .L3:
-	addw t0, t0, t1
-	li t2, 1
-	subw t1, t1, t2
+	addw a0, a0, t0
+	li t1, 1
+	subw t0, t0, t1
 .L4:
-	li t2, 1
-	subw t1, t1, t2
-	bnez t1, .L1
-	mv a0, t0
+	li t1, 1
+	subw t0, t0, t1
+	bnez t0, .L1
 	add sp, fp, 16
 	ld ra, 8(fp)
 	ld fp, 0(fp)

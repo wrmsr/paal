@@ -13,6 +13,8 @@ import types
 
 import pytest
 
+from ..api import get_code_state
+from ..api import get_compiled_metadata
 from ..testing import drive_to_optimized
 from ..testing import jit_session
 from ..testing import native_backend
@@ -263,3 +265,132 @@ def test_cell_blocks_die_before_their_dicts() -> None:
                 ns['SMALL'] = i
                 ns['inst'] = ns['Obj']()
         assert ns['f']()[2] == 19
+
+
+def test_m3_live_updated_global_cell_zero_deopts_across_1000_mutations() -> None:
+    """
+    M3: rebinding a globals-resident watched name updates `GlobalCell::ref` in place under the dict's critical
+    section across small ints, heap ints, heap objects, floats, strings, and deferred functions without deopting
+    or hitting the one-shot watch mutation cap, while deletion and builtin-shadow transitions still invalidate cleanly.
+    """
+
+    ns: dict = {'VAL': 1, 'BIG': 10**9 + 1}
+    exec(  # noqa: S102
+        'class Box:\n'
+        '    def __init__(self, v):\n'
+        '        self.v = v\n'
+        'def read_pair():\n'
+        '    return (VAL, BIG, len)\n',
+        ns,
+    )
+    read_pair = ns['read_pair']
+    box_cls = ns['Box']
+
+    with jit_session(threshold=1):
+        drive_to_optimized(read_pair)
+        assert read_pair() == (1, 10**9 + 1, len)
+        deopts_before = get_code_state(read_pair)['deopts']
+
+        # 1,000+ mutations across small ints, heap ints (>256 & >64-bit), floats, strings, heap objects, functions
+        v: object
+        b: object
+        for i in range(1000):
+            kind = i % 5
+            if kind == 0:
+                v = i % 250
+                b = 10**9 + i
+            elif kind == 1:
+                v = 10**25 + i
+                b = box_cls(i)
+            elif kind == 2:
+                v = float(i) + 0.25
+                b = f's{i}'
+            elif kind == 3:
+                def _fn(x=i):
+                    return x
+                v = _fn
+                b = box_cls(i + 1)
+            else:
+                v = box_cls(i)
+                b = 10**12 + i
+            ns['VAL'] = v
+            ns['BIG'] = b
+            got = read_pair()
+            assert got[0] is v
+            assert got[1] is b
+            assert got[2] is len
+
+        # Live-updated cells must cause ZERO deopts across all 1,000 mutations!
+        assert get_code_state(read_pair)['deopts'] == deopts_before
+        md = get_compiled_metadata(read_pair)
+        assert md is not None and md['tier'] == 'optimizing', md
+
+        # Refcount integrity on a freshly allocated heap object
+        probe = box_cls(999)
+        ns['VAL'] = probe
+        rc_before = sys.getrefcount(probe)
+        for _ in range(100):
+            assert read_pair()[0] is probe
+        assert sys.getrefcount(probe) == rc_before
+
+        # Deletion invalidates cleanly; re-adding works
+        del ns['VAL']
+        assert _outcome(read_pair)[0] == 'NameError'
+        ns['VAL'] = 42
+        assert read_pair()[0] == 42
+
+        # Builtin shadow (`from_builtins` watch) still invalidates cleanly on shadow + unshadow
+        ns['len'] = lambda x: 777
+        assert read_pair()[2]([]) == 777
+        del ns['len']
+        assert read_pair()[2] is len
+
+
+def test_m3_multithreaded_heap_int_and_object_global_mutations() -> None:
+    """M3 concurrency/TSan test: rapid heap-int and heap-object rebindings under concurrent JIT readers."""
+
+    ns: dict = {'COUNT': 10**9, 'OBJ': None}
+    exec(  # noqa: S102
+        'class Item:\n'
+        '    def __init__(self, n):\n'
+        '        self.n = n\n'
+        'def snap():\n'
+        '    return (COUNT, OBJ.n)\n',
+        ns,
+    )
+    item_cls = ns['Item']
+    ns['OBJ'] = item_cls(0)
+    snap = ns['snap']
+    stop = threading.Event()
+    errors: list = []
+
+    def reader() -> None:
+        try:
+            while not stop.is_set():
+                for _ in range(200):
+                    c, n = snap()
+                    if not isinstance(c, int) or c < 10**9 or not isinstance(n, int) or n < 0:
+                        errors.append((c, n))
+                        return
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    def writer() -> None:
+        i = 1
+        while not stop.is_set():
+            # Allocate fresh non-immortal heap ints and heap objects on every write
+            ns['COUNT'] = 10**9 + i
+            ns['OBJ'] = item_cls(i)
+            i += 1
+
+    with jit_session(threshold=1):
+        drive_to_optimized(snap)
+        threads = [threading.Thread(target=reader) for _ in range(4)] + [threading.Thread(target=writer)]
+        for t in threads:
+            t.start()
+        stop.wait(1.0)
+        stop.set()
+        for t in threads:
+            t.join()
+        assert not errors, errors[:2]
+        assert snap()[0] >= 10**9

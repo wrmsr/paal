@@ -819,3 +819,246 @@ def test_exp7c_for_iter_leave_handler_release_and_loop_spill_priority() -> None:
         for _ in range(20):
             assert nested_many_numerics(4, 6, 1.5) == want_mn
         assert get_code_state(nested_many_numerics)['deopts'] == d_mn
+
+
+def test_m1_object_lock_strict_hoisting_and_soundness() -> None:
+    """
+    M1 (`ObjectLock`): under default `memory_model='strict'`, loop-invariant `LoadField`s hoist behind a
+    non-blocking `ob_mutex` try-lock (with `managed_dict == NULL` check for inline-dict instances), sharing one
+    outer lock across nested loops, bailing out cleanly on `vars(o)` / aliasing / contention, and refusing to lock
+    exit-feeding flags (livelock prevention) or bodies with blocking mutex ops (AB-BA deadlock prevention).
+    """
+
+    import array
+    import threading
+
+    class InlineGrid:
+        def __init__(self, w: int, h: int) -> None:
+            self.w = w
+            self.h = h
+            self.data = array.array('d', [float(i % 13) for i in range(w * h)])
+
+    class SlottedCfg:
+        __slots__ = ('scale', 'bias')
+
+        def __init__(self, scale: int, bias: int) -> None:
+            self.scale = scale
+            self.bias = bias
+
+    class StopFlag:
+        def __init__(self) -> None:
+            self.stop = False
+
+    def sum_inline_nested(g: InlineGrid, reps: int) -> float:
+        total = 0.0
+        for _ in range(reps):
+            for y in range(g.h):
+                for x in range(g.w):
+                    total += g.data[y * g.w + x]
+        return total
+
+    def sum_slotted(cfg: SlottedCfg, xs: list[int]) -> int:
+        total = 0
+        for x in xs:
+            total += x * cfg.scale + cfg.bias
+        return total
+
+    def sum_two_cfgs(a: SlottedCfg, b: SlottedCfg, xs: list[int]) -> int:
+        total = 0
+        for x in xs:
+            total += x * a.scale + b.bias
+        return total
+
+    def spin_while_flag(f: StopFlag) -> int:
+        n = 0
+        while not f.stop:
+            n += 1
+        return n
+
+    def break_on_flag(f: StopFlag, n: int) -> int:
+        s = 0
+        for i in range(n):
+            if f.stop:
+                break
+            s += i
+        return s
+
+    def blocking_dict_body(cfg: SlottedCfg, d: dict[int, int], n: int) -> int:
+        s = 0
+        for i in range(n):
+            s += d[i % 4] + cfg.scale
+        return s
+
+    g = InlineGrid(8, 6)
+    sc1 = SlottedCfg(3, 5)
+    sc2 = SlottedCfg(7, 11)
+    xs = list(range(30))
+    d = {0: 1, 1: 2, 2: 3, 3: 4}
+
+    check(sum_inline_nested, [(g, 3)], [(InlineGrid(4, 3), 2)])
+    check(sum_slotted, [(sc1, xs)], [(sc2, [1, 2])])
+    check(sum_two_cfgs, [(sc1, sc2, xs), (sc1, sc1, xs)])
+    check(blocking_dict_body, [(sc1, d, 20)])
+
+    with hir_session(threshold=3, direct_entries=True):
+        # 1. Inline-dict nested loops share ONE outer ObjectLock (check_no_dict=True) and hoist LoadField/ArrayBuf!
+        f_grid = _fresh(sum_inline_nested)
+        drive(f_grid, [(g, 3)])
+        g_grid = graph_of(f_grid)
+        assert 'ObjectLock' in g_grid and 'ArrayUnlock' in g_grid, g_grid
+        assert g_grid.count('ObjectLock') == 1, g_grid
+        want_g = sum_inline_nested(g, 3)
+        assert f_grid(g, 3) == want_g
+
+        # Materializing `__dict__` via `vars(g)` must cause `ObjectLock` to bail out cleanly and observe dict edits!
+        g_dict = InlineGrid(4, 3)
+        _ = vars(g_dict)
+        g_dict.w = 2
+        assert f_grid(g_dict, 2) == sum_inline_nested(g_dict, 2)
+
+        # 2. `__slots__` class uses `ObjectLock` without managed-dict check, and handles `f(a, a)` aliasing!
+        f_slot = _fresh(sum_slotted)
+        drive(f_slot, [(sc1, xs)])
+        g_slot = graph_of(f_slot)
+        assert 'ObjectLock' in g_slot and 'ArrayUnlock' in g_slot, g_slot
+        assert f_slot(sc1, xs) == sum_slotted(sc1, xs)
+
+        f_two = _fresh(sum_two_cfgs)
+        drive(f_two, [(sc1, sc2, xs)])
+        assert f_two(sc1, sc2, xs) == sum_two_cfgs(sc1, sc2, xs)
+        assert f_two(sc1, sc1, xs) == sum_two_cfgs(sc1, sc1, xs)
+
+        # 3. Livelock protection: exit-feeding flag loops NEVER emit ObjectLock on `flag`, and terminate under
+        #    cross-thread stop signal!
+        f_while = _fresh(spin_while_flag)
+        f_done = StopFlag()
+        f_done.stop = True
+        drive(f_while, [(f_done,)])
+        assert 'ObjectLock' not in graph_of(f_while), graph_of(f_while)
+
+        live_flag = StopFlag()
+        res_box: list[int] = []
+
+        def _stopper() -> None:
+            import time
+            time.sleep(0.02)
+            live_flag.stop = True
+
+        t_stop = threading.Thread(target=_stopper)
+        t_stop.start()
+        res_box.append(f_while(live_flag))
+        t_stop.join(timeout=5.0)
+        assert not t_stop.is_alive() and res_box[0] >= 0
+
+        f_brk = _fresh(break_on_flag)
+        drive(f_brk, [(f_done, 50)])
+        assert 'ObjectLock' not in graph_of(f_brk), graph_of(f_brk)
+
+        # 4. Blocking-op exclusion: dict lookup inside loop blocks ObjectLock on `cfg` (prevents AB-BA deadlock).
+        f_blk = _fresh(blocking_dict_body)
+        drive(f_blk, [(sc1, d, 20)])
+        assert 'ObjectLock' not in graph_of(f_blk), graph_of(f_blk)
+        assert f_blk(sc1, d, 20) == blocking_dict_body(sc1, d, 20)
+
+        # 5. Live multi-threaded Dekker linearizability test on an inline-dict class with ObjectLock:
+        #    Writer publishes `a[k] = 1` then `s.flag = 1`; reader checks `if s.flag == 1 and a[k] == 0: bad += 1`.
+        #    With `ObjectLock` (acquiring `s`'s `ob_mutex`), `s.flag` is linearizable at loop entry (acquire before
+        #    every `a[k]` read), so `bad == 0` ALWAYS (and zero deadlocks under `setattr` contention)!
+        class InlineFlag:
+            def __init__(self) -> None:
+                self.flag = 0
+
+        def dekker_reader(s: InlineFlag, a: array.array, n: int) -> int:
+            bad = 0
+            for i in range(n):
+                if s.flag == 1 and a[i] == 0:
+                    bad += 1
+            return bad
+
+        f_dek = _fresh(dekker_reader)
+        a_warm = array.array('q', [0] * 64)
+        s_warm0 = InlineFlag()
+        s_warm1 = InlineFlag()
+        s_warm1.flag = 1
+        drive(f_dek, [(s_warm0, a_warm, 64), (s_warm1, a_warm, 64)])
+        g_dek = graph_of(f_dek)
+        assert 'ObjectLock' in g_dek and 'ArrayUnlock' in g_dek, g_dek
+
+        bad_total = 0
+        n_iters = 256
+        for _ in range(150):
+            s_cur = InlineFlag()
+            a_cur = array.array('q', [0] * n_iters)
+            barrier = threading.Barrier(2)
+
+            def _writer(s_w: InlineFlag = s_cur, a_w: array.array = a_cur, b_w: threading.Barrier = barrier) -> None:
+                b_w.wait()
+                for k in range(n_iters):
+                    a_w[k] = 1
+                s_w.flag = 1
+
+            tw = threading.Thread(target=_writer)
+            tw.start()
+            barrier.wait()
+            bad_total += f_dek(s_cur, a_cur, n_iters)
+            tw.join()
+        assert bad_total == 0, f'non-linearizable observation under ObjectLock: bad_total={bad_total}'
+
+
+def test_m7b_virtual_tuple_and_dup_range_box_elision() -> None:
+    """
+    M7b: range-index box elision handles `Dup(rbox)` chains and `VirtualTuple` operands (e.g. `G[y, x]` subscripted
+    into an inlined `__getitem__`/`__setitem__`), eliminating `BoxInt`/`Dup`/`SwapLocal` in SOR-style inner loops
+    while preserving exact `IndexError` deopt parity.
+    """
+
+    import array
+
+    class Array2D:
+        def __init__(self, w: int, h: int) -> None:
+            self.w = w
+            self.h = h
+            self.data = array.array('d', [float((i * 7) % 19) for i in range(w * h)])
+
+        def __getitem__(self, y_x: tuple[int, int]) -> float:
+            y, x = y_x
+            return self.data[y * self.w + x]
+
+        def __setitem__(self, y_x: tuple[int, int], val: float) -> None:
+            y, x = y_x
+            self.data[y * self.w + x] = val
+
+    def sor_step(omega: float, g: Array2D, iters: int) -> float:
+        omega_over_four = omega * 0.25
+        one_minus_omega = 1.0 - omega
+        mm1 = g.h - 1
+        nm1 = g.w - 1
+        for _ in range(iters):
+            for y in range(1, mm1):
+                for x in range(1, nm1):
+                    g[y, x] = omega_over_four * (
+                        g[y - 1, x] + g[y + 1, x] + g[y, x - 1] + g[y, x + 1]
+                    ) + one_minus_omega * g[y, x]
+        return g.data[g.w + 1]
+
+    g_ref = Array2D(10, 10)
+    want = sor_step(1.25, g_ref, 3)
+
+    with hir_session(threshold=3, direct_entries=True):
+        f_sor = _fresh(sor_step)
+        g_jit = Array2D(10, 10)
+        drive(f_sor, [(1.25, Array2D(10, 10), 2)])
+        hir_txt = graph_of(f_sor)
+        assert 'ObjectLock' in hir_txt and 'ArrayBuf' in hir_txt, hir_txt
+        assert 'BoxInt' not in hir_txt, hir_txt
+        assert 'Dup ' not in hir_txt, hir_txt
+        assert 'SwapLocal' not in hir_txt, hir_txt
+        got = f_sor(1.25, g_jit, 3)
+        assert got == want
+        assert list(g_jit.data) == list(g_ref.data)
+
+        # Out-of-bounds deopt parity when `g.w` exceeds backing buffer length
+        g_oob = Array2D(4, 4)
+        g_oob.w = 20
+        with pytest.raises(IndexError):
+            f_sor(1.25, g_oob, 1)

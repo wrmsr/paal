@@ -714,7 +714,7 @@ def is_pure_dict_key(k: Value, key_type: type | None, imm_types: dict[Value, typ
     )
 
 
-def feeds_loop_exit(val: Value, body: set[Block]) -> bool:
+def feeds_loop_exit(val: Value, body: set[Block], *, normal_only: bool = False) -> bool:
     """True if `val` (or values derived from it in `body`) feeds a `Branch` terminator that can exit `body`."""
 
     tainted: set[Value] = {val}
@@ -735,7 +735,10 @@ def feeds_loop_exit(val: Value, body: set[Block]) -> bool:
     for b in body:
         term = b.term
         if isinstance(term, Branch) and term.cond in tainted:
-            if any(s not in body for s in term.successors()):
+            if any(
+                s not in body and not (normal_only and isinstance(s.term, Leave))
+                for s in term.successors()
+            ):
                 return True
 
     return False

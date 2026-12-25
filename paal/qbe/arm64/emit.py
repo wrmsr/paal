@@ -749,12 +749,32 @@ class _Arm64Emitfn:
         if i.op in (O.casb, O.xcasb):
             check((req(i.to, R) or is_reg(i.to)) and is_reg(i.arg0))
             addr = _rname(ref_val(i.arg0), KL)
+            cset = f'\tcset\t{_rname(ref_val(i.to), KW)}, eq\n' if not req(i.to, R) else ''
+            if self._ctx.T.lse:
+                if i.op == O.casb:
+                    exp = e.fn.con[ref_val(i.arg1)].bits
+                    e.f.write(
+                        f'\tmov\tw17, #{exp}\n'
+                        f'\tcasalb\tw17, wzr, [{addr}]\n'
+                        f'\tcmp\tw17, #{exp}\n'
+                        f'{cset}',
+                    )
+                else:
+                    check(is_reg(i.arg1))
+                    des_s = _rname(ref_val(i.arg1), KW)
+                    e.f.write(
+                        f'\tlsr\tw17, {des_s}, #8\n'
+                        f'\tcasalb\tw17, {des_s}, [{addr}]\n'
+                        f'\tcmp\tw17, {des_s}, lsr #8\n'
+                        f'{cset}',
+                    )
+                return
+
             cid = self._ctx[self._cas0]
             self._ctx[self._cas0] = cid + 1
             loc = self._ctx.T.asloc
             la = f'{loc}cas{cid}a'
             lb = f'{loc}cas{cid}b'
-            cset = f'\tcset\t{_rname(ref_val(i.to), KW)}, eq\n' if not req(i.to, R) else ''
             if i.op == O.casb:
                 des_s = 'wzr'
                 expected = f'#{e.fn.con[ref_val(i.arg1)].bits}'

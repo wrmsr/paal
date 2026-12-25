@@ -9,9 +9,8 @@ test:
 	movl $16, %ecx
 	cltd
 	idivl %ecx
-	movl %edx, %eax
-	movl %eax, 8(%rsp)
-	movl %eax, a(%rip)
+	movl %edx, 8(%rsp)
+	movl %edx, a(%rip)
 	addq $24, %rsp
 	ret
 .type test, @function

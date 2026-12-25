@@ -352,7 +352,7 @@ def test_op_traits_and_op_ids_complete() -> None:
     assert VIRTUAL_REF_ITER_OPS < VIRTUAL_LOOP_ITER_SET
     assert len(ARRAY_ITEM_OPS) == 4
     assert Call in CALL_OPS and CallKnown in CALL_OPS and CallBuiltin in CALL_OPS
-    assert len(NEEDS_STATE_OPS) == 16
+    assert len(NEEDS_STATE_OPS) == 17
     for cls, mask in OP_TRAITS_MAP.items():
         if mask & OpTraits.NEVER_NONE:
             assert cls in NEVER_NONE_OPS

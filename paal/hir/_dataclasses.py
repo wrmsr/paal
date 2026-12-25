@@ -9967,7 +9967,7 @@ def _process_dataclass__1854c2d02f60aa0f7d995e5f0226f2fe66969a27():
 
 
 @_register(
-    installer_sha1='839e79cda8c07d2b3ff9835ef646743dcc6def47',
+    installer_sha1='5271f66f8f019051daf23e1e1426f41298b1024d',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, True, True, False, False, None, False, False, False, False"
@@ -9980,17 +9980,19 @@ def _process_dataclass__1854c2d02f60aa0f7d995e5f0226f2fe66969a27():
             "e), 'instance', 'factory', False), (('skipped_guard_types', True, True, None, True, True, None, False, Non"
             "e), 'instance', 'factory', False), (('hoisted_ref_fields', True, True, None, True, True, None, False, None"
             "), 'instance', 'factory', False), (('cond_array_refs', True, True, None, True, True, None, False, None), '"
-            "instance', 'factory', False), (('cur_idx', True, True, None, True, True, None, False, None), 'instance', '"
-            "value', False), (('doms_all_be', True, True, None, True, True, None, False, None), 'instance', 'value', Fa"
-            "lse)), 'short'), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (Fals"
-            "e,), (None,), (None,)))"
+            "instance', 'factory', False), (('next_lock_slot', True, True, None, True, True, None, False, None), 'insta"
+            "nce', 'value', False), (('obj_locks', True, True, None, True, True, None, False, None), 'instance', 'facto"
+            "ry', False), (('cur_idx', True, True, None, True, True, None, False, None), 'instance', 'value', False), ("
+            "('doms_all_be', True, True, None, True, True, None, False, None), 'instance', 'value', False)), 'short'), "
+            "((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (No"
+            "ne,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.passes.hoisting.loopstate', 'HoistAccumulator'),
     ),
 )
-def _process_dataclass__839e79cda8c07d2b3ff9835ef646743dcc6def47():
+def _process_dataclass__5271f66f8f019051daf23e1e1426f41298b1024d():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -9998,11 +10000,13 @@ def _process_dataclass__839e79cda8c07d2b3ff9835ef646743dcc6def47():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default__changed__ = __dc_gen__spec__.fields[4].default
-        __dc_gen__init__default__cur_idx__ = __dc_gen__spec__.fields[10].default
-        __dc_gen__init__default__doms_all_be__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__cur_idx__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__doms_all_be__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__next_lock_slot__ = __dc_gen__spec__.fields[10].default
         __dc_gen__init__default__used_nc_hoist__ = __dc_gen__spec__.fields[3].default
         __dc_gen__init__factory__cond_array_refs__ = __dc_gen__spec__.fields[9].default_factory
         __dc_gen__init__factory__hoisted_ref_fields__ = __dc_gen__spec__.fields[8].default_factory
+        __dc_gen__init__factory__obj_locks__ = __dc_gen__spec__.fields[11].default_factory
         __dc_gen__init__factory__repl__ = __dc_gen__spec__.fields[5].default_factory
         __dc_gen__init__factory__skip_ops__ = __dc_gen__spec__.fields[6].default_factory
         __dc_gen__init__factory__skipped_guard_types__ = __dc_gen__spec__.fields[7].default_factory
@@ -10029,6 +10033,8 @@ def _process_dataclass__839e79cda8c07d2b3ff9835ef646743dcc6def47():
                     self.skipped_guard_types == other.skipped_guard_types and
                     self.hoisted_ref_fields == other.hoisted_ref_fields and
                     self.cond_array_refs == other.cond_array_refs and
+                    self.next_lock_slot == other.next_lock_slot and
+                    self.obj_locks == other.obj_locks and
                     self.cur_idx == other.cur_idx and
                     self.doms_all_be == other.doms_all_be
                 )
@@ -10051,6 +10057,8 @@ def _process_dataclass__839e79cda8c07d2b3ff9835ef646743dcc6def47():
             skipped_guard_types=__dc_gen__HAS_DEFAULT_FACTORY__,
             hoisted_ref_fields=__dc_gen__HAS_DEFAULT_FACTORY__,
             cond_array_refs=__dc_gen__HAS_DEFAULT_FACTORY__,
+            next_lock_slot=__dc_gen__init__default__next_lock_slot__,
+            obj_locks=__dc_gen__HAS_DEFAULT_FACTORY__,
             cur_idx=__dc_gen__init__default__cur_idx__,
             doms_all_be=__dc_gen__init__default__doms_all_be__,
         ):
@@ -10064,6 +10072,8 @@ def _process_dataclass__839e79cda8c07d2b3ff9835ef646743dcc6def47():
             self.skipped_guard_types = __dc_gen__init__factory__skipped_guard_types__() if skipped_guard_types is __dc_gen__HAS_DEFAULT_FACTORY__ else skipped_guard_types
             self.hoisted_ref_fields = __dc_gen__init__factory__hoisted_ref_fields__() if hoisted_ref_fields is __dc_gen__HAS_DEFAULT_FACTORY__ else hoisted_ref_fields
             self.cond_array_refs = __dc_gen__init__factory__cond_array_refs__() if cond_array_refs is __dc_gen__HAS_DEFAULT_FACTORY__ else cond_array_refs
+            self.next_lock_slot = next_lock_slot
+            self.obj_locks = __dc_gen__init__factory__obj_locks__() if obj_locks is __dc_gen__HAS_DEFAULT_FACTORY__ else obj_locks
             self.cur_idx = cur_idx
             self.doms_all_be = doms_all_be
 
@@ -10084,6 +10094,8 @@ def _process_dataclass__839e79cda8c07d2b3ff9835ef646743dcc6def47():
                 'skipped_guard_types',
                 'hoisted_ref_fields',
                 'cond_array_refs',
+                'next_lock_slot',
+                'obj_locks',
                 'cur_idx',
                 'doms_all_be',
             ),
@@ -10113,6 +10125,10 @@ def _process_dataclass__839e79cda8c07d2b3ff9835ef646743dcc6def47():
                 parts.append(f"hoisted_ref_fields={s}")
             if (s := __dc_gen__short_repr__(self.cond_array_refs)) is not None:
                 parts.append(f"cond_array_refs={s}")
+            if (s := __dc_gen__short_repr__(self.next_lock_slot)) is not None:
+                parts.append(f"next_lock_slot={s}")
+            if (s := __dc_gen__short_repr__(self.obj_locks)) is not None:
+                parts.append(f"obj_locks={s}")
             if (s := __dc_gen__short_repr__(self.cur_idx)) is not None:
                 parts.append(f"cur_idx={s}")
             if (s := __dc_gen__short_repr__(self.doms_all_be)) is not None:
@@ -10415,7 +10431,7 @@ def _process_dataclass__c72c0e143ef758eb786c62fb43de6ecc131191cb():
 
 
 @_register(
-    installer_sha1='9a26bb988279ca89844d2da6965600a8d0fd1b94',
+    installer_sha1='2e3e3f58972cb4e7ea98400878b33c1db7fb6bf5',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
@@ -10430,22 +10446,29 @@ def _process_dataclass__c72c0e143ef758eb786c62fb43de6ecc131191cb():
             "one, True, True, None, False, None), 'instance', 'missing', False), (('has_array_mut', True, True, None, T"
             "rue, True, None, False, None), 'instance', 'missing', False), (('has_call_c', True, True, None, True, True"
             ", None, False, None), 'instance', 'missing', False), (('killed_in_loop', True, True, None, True, True, Non"
-            "e, False, None), 'instance', 'missing', False)), 'short'), ((False,), (), ('add',), (False, False), ((), ("
-            "), False, False), (), (False,), (False,), (None,), (None,)))"
+            "e, False, None), 'instance', 'missing', False), (('obj_lock_ok', True, True, None, True, True, None, False"
+            ", None), 'instance', 'value', False), (('already_locked_owners', True, True, None, True, True, None, False"
+            ", None), 'instance', 'factory', False), (('exit_feeding_owners', True, True, None, True, True, None, False"
+            ", None), 'instance', 'value', False)), 'short'), ((False,), (), ('add',), (False, False), ((), (), False, "
+            "False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.passes.hoisting.loopstate', 'LoopMutations'),
     ),
 )
-def _process_dataclass__9a26bb988279ca89844d2da6965600a8d0fd1b94():
+def _process_dataclass__2e3e3f58972cb4e7ea98400878b33c1db7fb6bf5():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__exit_feeding_owners__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__obj_lock_ok__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__factory__already_locked_owners__ = __dc_gen__spec__.fields[13].default_factory
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
         __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
@@ -10470,13 +10493,16 @@ def _process_dataclass__9a26bb988279ca89844d2da6965600a8d0fd1b94():
                     self.has_set_mut == other.has_set_mut and
                     self.has_array_mut == other.has_array_mut and
                     self.has_call_c == other.has_call_c and
-                    self.killed_in_loop == other.killed_in_loop
+                    self.killed_in_loop == other.killed_in_loop and
+                    self.obj_lock_ok == other.obj_lock_ok and
+                    self.already_locked_owners == other.already_locked_owners and
+                    self.exit_feeding_owners == other.exit_feeding_owners
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('nc_ok', 'heap_hoist_ok', 'frame_safe_ok', 'has_delete_field', 'stored_offsets', 'stored_member_ranges', 'has_dict_mut', 'has_list_mut', 'has_set_mut', 'has_array_mut', 'has_call_c', 'killed_in_loop'))
+        __dc_gen__frozen_field_names__ = frozenset(('nc_ok', 'heap_hoist_ok', 'frame_safe_ok', 'has_delete_field', 'stored_offsets', 'stored_member_ranges', 'has_dict_mut', 'has_list_mut', 'has_set_mut', 'has_array_mut', 'has_call_c', 'killed_in_loop', 'obj_lock_ok', 'already_locked_owners', 'exit_feeding_owners'))
 
         def __setattr__(
             self,
@@ -10513,6 +10539,9 @@ def _process_dataclass__9a26bb988279ca89844d2da6965600a8d0fd1b94():
                 self.has_array_mut,
                 self.has_call_c,
                 self.killed_in_loop,
+                self.obj_lock_ok,
+                self.already_locked_owners,
+                self.exit_feeding_owners,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -10532,6 +10561,9 @@ def _process_dataclass__9a26bb988279ca89844d2da6965600a8d0fd1b94():
             has_array_mut,
             has_call_c,
             killed_in_loop,
+            obj_lock_ok=__dc_gen__init__default__obj_lock_ok__,
+            already_locked_owners=__dc_gen__HAS_DEFAULT_FACTORY__,
+            exit_feeding_owners=__dc_gen__init__default__exit_feeding_owners__,
         ):
             __dc_gen__object_setattr__(self, 'nc_ok', nc_ok)
             __dc_gen__object_setattr__(self, 'heap_hoist_ok', heap_hoist_ok)
@@ -10545,6 +10577,9 @@ def _process_dataclass__9a26bb988279ca89844d2da6965600a8d0fd1b94():
             __dc_gen__object_setattr__(self, 'has_array_mut', has_array_mut)
             __dc_gen__object_setattr__(self, 'has_call_c', has_call_c)
             __dc_gen__object_setattr__(self, 'killed_in_loop', killed_in_loop)
+            __dc_gen__object_setattr__(self, 'obj_lock_ok', obj_lock_ok)
+            __dc_gen__object_setattr__(self, 'already_locked_owners', __dc_gen__init__factory__already_locked_owners__() if already_locked_owners is __dc_gen__HAS_DEFAULT_FACTORY__ else already_locked_owners)
+            __dc_gen__object_setattr__(self, 'exit_feeding_owners', exit_feeding_owners)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -10565,6 +10600,9 @@ def _process_dataclass__9a26bb988279ca89844d2da6965600a8d0fd1b94():
                 'has_array_mut',
                 'has_call_c',
                 'killed_in_loop',
+                'obj_lock_ok',
+                'already_locked_owners',
+                'exit_feeding_owners',
             ),
             return_type=None,
         )
@@ -10596,6 +10634,12 @@ def _process_dataclass__9a26bb988279ca89844d2da6965600a8d0fd1b94():
                 parts.append(f"has_call_c={s}")
             if (s := __dc_gen__short_repr__(self.killed_in_loop)) is not None:
                 parts.append(f"killed_in_loop={s}")
+            if (s := __dc_gen__short_repr__(self.obj_lock_ok)) is not None:
+                parts.append(f"obj_lock_ok={s}")
+            if (s := __dc_gen__short_repr__(self.already_locked_owners)) is not None:
+                parts.append(f"already_locked_owners={s}")
+            if (s := __dc_gen__short_repr__(self.exit_feeding_owners)) is not None:
+                parts.append(f"exit_feeding_owners={s}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"

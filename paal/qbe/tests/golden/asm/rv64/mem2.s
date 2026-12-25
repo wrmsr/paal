@@ -33,10 +33,9 @@ main:
 	add fp, sp, -16
 	add sp, sp, -32
 	call func
-	mv t0, a0
-	add t1, fp, -8
-	add t1, t1, 0
-	sd t0, 0(t1)
+	add t0, fp, -8
+	add t0, t0, 0
+	sd a0, 0(t0)
 	add t0, fp, -8
 	add t0, t0, 4
 	lw t0, 0(t0)

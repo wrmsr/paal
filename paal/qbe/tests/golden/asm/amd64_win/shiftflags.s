@@ -3,15 +3,11 @@
 .globl shr
 shr:
 	endbr64
-	pushq %rsi
-	pushq %rdi
-	movq 56(%rsp), %rsi
+	movq 40(%rsp), %rax
+	subl %r8d, %edx
+	movl %edx, (%rcx)
+	movl %eax, %ecx
 	movl %r9d, %eax
-	movl %r8d, %edi
-	xchgq %rdx, %rcx
-	subl %edi, %ecx
-	movl %ecx, (%rdx)
-	movl %esi, %ecx
 	shrl %cl, %eax
 	testl %eax, %eax
 	jnz Lbb2
@@ -20,8 +16,6 @@ shr:
 Lbb2:
 	movl $1, %eax
 Lbb3:
-	popq %rdi
-	popq %rsi
 	ret
 /* end function shr */
 
@@ -30,15 +24,11 @@ Lbb3:
 .globl sar
 sar:
 	endbr64
-	pushq %rsi
-	pushq %rdi
-	movq 56(%rsp), %rsi
+	movq 40(%rsp), %rax
+	subl %r8d, %edx
+	movl %edx, (%rcx)
+	movl %eax, %ecx
 	movl %r9d, %eax
-	movl %r8d, %edi
-	xchgq %rdx, %rcx
-	subl %edi, %ecx
-	movl %ecx, (%rdx)
-	movl %esi, %ecx
 	sarl %cl, %eax
 	testl %eax, %eax
 	jnz Lbb6
@@ -47,8 +37,6 @@ sar:
 Lbb6:
 	movl $1, %eax
 Lbb7:
-	popq %rdi
-	popq %rsi
 	ret
 /* end function sar */
 
@@ -57,15 +45,11 @@ Lbb7:
 .globl shll
 shll:
 	endbr64
-	pushq %rsi
-	pushq %rdi
-	movq 56(%rsp), %rsi
+	movq 40(%rsp), %rax
+	subq %r8, %rdx
+	movq %rdx, (%rcx)
+	movl %eax, %ecx
 	movq %r9, %rax
-	movq %r8, %rdi
-	xchgq %rdx, %rcx
-	subq %rdi, %rcx
-	movq %rcx, (%rdx)
-	movl %esi, %ecx
 	shlq %cl, %rax
 	testq %rax, %rax
 	jnz Lbb10
@@ -74,8 +58,6 @@ shll:
 Lbb10:
 	movl $1, %eax
 Lbb11:
-	popq %rdi
-	popq %rsi
 	ret
 /* end function shll */
 
@@ -84,15 +66,11 @@ Lbb11:
 .globl zero
 zero:
 	endbr64
-	pushq %rsi
-	pushq %rdi
-	movq 56(%rsp), %rsi
+	movq 40(%rsp), %rax
+	subl %r8d, %edx
+	movl %edx, (%rcx)
+	movl %eax, %ecx
 	movl %r9d, %eax
-	movl %r8d, %edi
-	xchgq %rdx, %rcx
-	subl %edi, %ecx
-	movl %ecx, (%rdx)
-	movl %esi, %ecx
 	shrl %cl, %eax
 	testl %eax, %eax
 	jnz Lbb14
@@ -101,8 +79,6 @@ zero:
 Lbb14:
 	movl $1, %eax
 Lbb15:
-	popq %rdi
-	popq %rsi
 	ret
 /* end function zero */
 

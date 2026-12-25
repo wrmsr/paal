@@ -14,8 +14,7 @@ main:
 	movl %ecx, %eax
 	cltd
 	idivl %esi
-	movl %edx, %eax
-	testl %eax, %eax
+	testl %edx, %edx
 	movl $1, %edx
 	movl $0, %eax
 	mov %eax, %edi
@@ -28,8 +27,7 @@ main:
 	movl %ecx, %eax
 	cltd
 	idivl %esi
-	movl %edx, %eax
-	testl %eax, %eax
+	testl %edx, %edx
 	jz .Lbb7
 	addl $2, %esi
 	jmp .Lbb4

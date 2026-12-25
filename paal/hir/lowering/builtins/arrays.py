@@ -17,6 +17,7 @@ from ...ir.ops import ArrayIntItem
 from ...ir.ops import ArrayLen
 from ...ir.ops import ArrayPopInt
 from ...ir.ops import ArrayUnlock
+from ...ir.ops import ObjectLock
 from ...ir.ops import StoreArrayDouble
 from ...ir.ops import StoreArrayInt
 from ...ir.states import FrameState
@@ -422,6 +423,46 @@ class ArrayLowering:
             self._locks.emit_unlock_array_slot(lock_slot)
 
     # Lock / cache management and `ArrayBuf` / `ArrayLen`
+
+    def object_lock(self, op: ObjectLock) -> MirValue | None:
+        mir = self._mir
+        locks = self._locks
+        b = mir.b
+        state = check.not_none(op.state)
+        slot = op.slot
+        if not (0 <= slot < locks.array_lock_count):
+            b.jmp(self._guards.leave(state))
+            return None
+
+        owner = mir.obj(op.args[0])
+        miss = self._guards.leave(state)
+        got_lock, locked_ok = mir.cont(), mir.cont()
+
+        # Aliasing / nested-loop safety: if `owner` is already held in another active lock slot, skip `casb`
+        # (PyMutex is non-reentrant) and leave `slot` cleared so `ArrayUnlock(slot)` is a no-op.
+        for j in range(locks.array_lock_count):
+            if j == slot:
+                continue
+            nxt_chk = mir.cont()
+            b.jnz(b.cmp('ceql', b.load(locks.array_lock_slot(j), ty=Ty.L), owner, ty=Ty.W), locked_ok, nxt_chk)
+            b.block(nxt_chk)
+
+        maddr = b.add(owner, LL['ob_mutex_offset'])
+        b.jnz(b.casb(maddr, 0, 1), got_lock, miss)
+        b.block(got_lock)
+        b.store(owner, locks.array_lock_slot(slot), ty=Ty.L)
+        b.jmp(locked_ok)
+        b.block(locked_ok)
+
+        if op.check_no_dict:
+            md_off = LL['managed_dict_offset']
+            md_addr = b.sub(owner, -md_off) if md_off < 0 else b.add(owner, md_off)
+            md_ptr = b.load(md_addr, ty=Ty.L, op='ldarl')
+            no_dict_ok = mir.cont()
+            b.jnz(b.cmp('ceql', md_ptr, 0, ty=Ty.W), no_dict_ok, miss)
+            b.block(no_dict_ok)
+
+        return None
 
     def array_unlock(self, op: ArrayUnlock) -> MirValue | None:
         self._locks.emit_unlock_array_slot(op.slot)
@@ -1559,6 +1600,11 @@ class ArrayLowering:
 
 
 ##
+
+
+@lowers(ObjectLock)
+def _object_lock(lo: Lowerer, op: ObjectLock) -> MirValue | None:
+    return lo.builtins.arrays.object_lock(op)
 
 
 @lowers(ArrayUnlock)

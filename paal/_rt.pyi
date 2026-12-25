@@ -178,6 +178,7 @@ def install(
         low_watermark_bytes: int = 0,
         evict_idle_ns: int = 0,
         sync_callback: ta.Callable[[], None] | None = None,
+        monitoring_override: bool = False,
 ) -> None: ...
 
 
@@ -188,6 +189,9 @@ def is_installed() -> bool: ...
 
 
 def set_thread_disabled(disabled: bool) -> None: ...
+
+
+def note_monitoring_mark() -> None: ...
 
 
 def is_thread_disabled() -> bool: ...

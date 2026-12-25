@@ -86,6 +86,7 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
         const_cast<char *>("low_watermark_bytes"),
         const_cast<char *>("evict_idle_ns"),
         const_cast<char *>("sync_callback"),
+        const_cast<char *>("monitoring_override"),
         nullptr,
     };
     unsigned long long threshold = 10;
@@ -103,10 +104,11 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
     unsigned long long low_watermark_bytes = 0;
     unsigned long long evict_idle_ns = 0;
     PyObject *sync_callback = nullptr;
+    int monitoring_override = 0;
     if (!PyArg_ParseTupleAndKeywords(
         args,
         kwargs,
-        "|KpppOLKOiKKKKKO:install",
+        "|KpppOLKOiKKKKKOp:install",
         kwlist,
         &threshold,
         &call_stats,
@@ -122,7 +124,8 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
         &high_watermark_bytes,
         &low_watermark_bytes,
         &evict_idle_ns,
-        &sync_callback
+        &sync_callback,
+        &monitoring_override
     )) {
         return nullptr;
     }
@@ -222,6 +225,7 @@ py_install(PyObject *module, PyObject *args, PyObject *kwargs)
         state->sync_callback = Py_XNewRef(sync_callback);
         _Py_atomic_store_int_release(&state->sync_pending, 0);
         _Py_atomic_store_int_release(&sync_mode, sync_callback != nullptr ? 1 : 0);
+        _Py_atomic_store_int_relaxed(&state->monitoring_override, monitoring_override != 0 ? 1 : 0);
         _Py_atomic_store_int64_relaxed(&state->storm_window_ns, static_cast<int64_t>(storm_window_ns));
         _Py_atomic_store_int_relaxed(&state->call_stats, call_stats);
         _Py_atomic_store_int_relaxed(&state->hookless, hookless);
@@ -315,6 +319,7 @@ uninstall_state_cleanup(RtState *state, PyInterpreterState *interp, bool is_tear
         RuntimeLockGuard guard;
         if (was_installed) {
             _Py_atomic_store_int_release(&state->installed, 0);
+            _Py_atomic_store_int_relaxed(&state->monitoring_override, 0);
             _Py_atomic_store_ptr_relaxed(&state->interp, nullptr);
             fast_list_clear_all();
             RtState **link = &active_states;
@@ -457,6 +462,20 @@ RT_METHOD(
     py_has_vectorcall_entry,
     METH_O,
     PyDoc_STR("Whether a function has been given paal's vectorcall entry.")
+);
+
+
+static PyObject *
+py_note_monitoring_mark(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
+{
+    _Py_atomic_store_int_release(&any_monitoring_mark, 1);
+    Py_RETURN_NONE;
+}
+RT_METHOD(
+    note_monitoring_mark,
+    py_note_monitoring_mark,
+    METH_NOARGS,
+    PyDoc_STR("Record that a code object opted into compile/run under active sys.monitoring.")
 );
 
 
@@ -1682,6 +1701,9 @@ py_attach_code(PyObject *module, PyObject *args)
             tier_up_threshold ? _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + tier_up_threshold : 0
         );
         _Py_atomic_store_int_relaxed(&code_state->run_under_monitoring, run_under_monitoring);
+        if (run_under_monitoring != 0) {
+            _Py_atomic_store_int_release(&any_monitoring_mark, 1);
+        }
         // (the direct entry was the replaced code's own: the engine gives this code its own, if it makes one)
         bool was_storm_detached =
             (_Py_atomic_load_ptr_acquire(&code_state->saved_entry) != nullptr && code_state->detached_for_storm != 0);

@@ -205,10 +205,9 @@ spill_lifetimes:
 	sd s7, 0(t0)
 	mv a7, s6
 	call consume
-	mv t0, a0
-	li t1, -64
-	sub sp, sp, t1
-	add t0, s5, t0
+	li t0, -64
+	sub sp, sp, t0
+	add t0, s5, a0
 	add s5, s4, t0
 	addw s3, s3, 1
 	sltu t1, s3, s2

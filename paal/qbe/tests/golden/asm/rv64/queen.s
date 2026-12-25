@@ -121,8 +121,7 @@ go:
 	mv a1, s1
 	mv a0, s3
 	call chk
-	mv t0, a0
-	xor t0, t0, 0
+	xor t0, a0, 0
 	seqz t0, t0
 	beqz t0, .L18
 	ld t0, glo3
@@ -183,8 +182,7 @@ main:
 	li a1, 8
 	li a0, 8
 	call calloc
-	mv t0, a0
-	sd t0, glo3, t6
+	sd a0, glo3, t6
 	li s1, 0
 .L23:
 	lw a0, glo1
@@ -192,12 +190,11 @@ main:
 	beqz t0, .L25
 	li a1, 4
 	call calloc
-	mv t0, a0
-	ld t1, glo3
-	sext.w t2, s1
-	sll t2, t2, 3
-	add t1, t1, t2
-	sd t0, 0(t1)
+	ld t0, glo3
+	sext.w t1, s1
+	sll t1, t1, 3
+	add t0, t0, t1
+	sd a0, 0(t0)
 	addw s1, s1, 1
 	j .L23
 .L25:

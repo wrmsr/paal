@@ -18,6 +18,7 @@ consts hold a non-trivial object), which is irrelevant for the live functions th
 import types
 import typing as ta
 
+from . import _rt
 from .utils import dataclasses as dc
 
 
@@ -54,6 +55,8 @@ def _remark(fn: F, **updates: ta.Any) -> F:
     # Drop any prior marks (only ever appended, so the survivors keep their original indices) and append the merged one.
     consts = tuple(c for c in code.co_consts if not isinstance(c, CompileMarks))
     fn.__code__ = code.replace(co_consts=(*consts, merged))
+    if merged.compile_under_instrumentation:
+        _rt.note_monitoring_mark()
     return fn
 
 

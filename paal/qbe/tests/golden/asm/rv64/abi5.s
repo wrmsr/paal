@@ -89,22 +89,19 @@ test:
 	lla a0, fmt1
 	call printf
 	call t2
-	mv t0, a0
-	add t1, fp, -80
-	add t1, t1, 0
-	sd t0, 0(t1)
+	add t0, fp, -80
+	add t0, t0, 0
+	sd a0, 0(t0)
 	lw a1, -80(fp)
 	lla a0, fmt2
 	call printf
 	call t3
-	mv t0, a0
-	fmv.s ft0, fa0
-	add t1, fp, -88
-	add t1, t1, 4
-	sw t0, 0(t1)
+	add t0, fp, -88
+	add t0, t0, 4
+	sw a0, 0(t0)
 	add t0, fp, -88
 	add t0, t0, 0
-	fsw ft0, 0(t0)
+	fsw fa0, 0(t0)
 	flw ft0, -88(fp)
 	add t0, fp, -88
 	add t0, t0, 4
@@ -114,14 +111,12 @@ test:
 	lla a0, fmt3
 	call printf
 	call t4
-	fmv.d ft0, fa0
-	mv t0, a0
-	add t1, fp, -16
-	add t1, t1, 8
-	fsd ft0, 0(t1)
-	add t1, fp, -16
-	add t1, t1, 0
-	sw t0, 0(t1)
+	add t0, fp, -16
+	add t0, t0, 8
+	fsd fa0, 0(t0)
+	add t0, fp, -16
+	add t0, t0, 0
+	sw a0, 0(t0)
 	lw a1, -16(fp)
 	add t0, fp, -16
 	add t0, t0, 8
@@ -130,14 +125,12 @@ test:
 	lla a0, fmt4
 	call printf
 	call t5
-	mv t0, a0
-	fmv.s ft0, fa0
-	add t1, fp, -32
-	add t1, t1, 8
-	sd t0, 0(t1)
+	add t0, fp, -32
+	add t0, t0, 8
+	sd a0, 0(t0)
 	add t0, fp, -32
 	add t0, t0, 0
-	fsw ft0, 0(t0)
+	fsw fa0, 0(t0)
 	flw ft0, -32(fp)
 	fcvt.d.s ft0, ft0
 	add t0, fp, -32
@@ -147,26 +140,22 @@ test:
 	lla a0, fmt5
 	call printf
 	call t6
-	mv t1, a1
-	mv t0, a0
-	add t2, fp, -104
-	add t2, t2, 8
-	sd t1, 0(t2)
-	add t1, fp, -104
-	add t1, t1, 0
-	sd t0, 0(t1)
+	add t0, fp, -104
+	add t0, t0, 8
+	sd a1, 0(t0)
+	add t0, fp, -104
+	add t0, t0, 0
+	sd a0, 0(t0)
 	add a1, fp, -104
 	lla a0, fmt6
 	call printf
 	call t7
-	fmv.d ft1, fa1
-	fmv.s ft0, fa0
 	add t0, fp, -48
 	add t0, t0, 8
-	fsd ft1, 0(t0)
+	fsd fa1, 0(t0)
 	add t0, fp, -48
 	add t0, t0, 0
-	fsw ft0, 0(t0)
+	fsw fa0, 0(t0)
 	flw ft0, -48(fp)
 	fcvt.d.s ft0, ft0
 	add t0, fp, -48
@@ -177,14 +166,12 @@ test:
 	lla a0, fmt7
 	call printf
 	call t8
-	mv t1, a1
-	mv t0, a0
-	add t2, fp, -120
-	add t2, t2, 8
-	sd t1, 0(t2)
-	add t1, fp, -120
-	add t1, t1, 0
-	sd t0, 0(t1)
+	add t0, fp, -120
+	add t0, t0, 8
+	sd a1, 0(t0)
+	add t0, fp, -120
+	add t0, t0, 0
+	sd a0, 0(t0)
 	add t0, fp, -120
 	add t2, t0, 4
 	add t0, fp, -120
@@ -198,10 +185,9 @@ test:
 	lla a0, fmt8
 	call printf
 	call t9
-	mv t0, a0
-	add t1, fp, -128
-	add t1, t1, 0
-	sd t0, 0(t1)
+	add t0, fp, -128
+	add t0, t0, 0
+	sd a0, 0(t0)
 	add t0, fp, -128
 	add t0, t0, 4
 	lw a1, -128(fp)
@@ -211,14 +197,12 @@ test:
 	lla a0, fmt9
 	call printf
 	call ta
-	fmv.s ft0, fa0
-	mv t0, a0
-	add t1, fp, -136
-	add t1, t1, 4
-	fsw ft0, 0(t1)
-	add t1, fp, -136
-	add t1, t1, 0
-	sw t0, 0(t1)
+	add t0, fp, -136
+	add t0, t0, 4
+	fsw fa0, 0(t0)
+	add t0, fp, -136
+	add t0, t0, 0
+	sw a0, 0(t0)
 	add t0, fp, -136
 	add t0, t0, 4
 	lb a1, -136(fp)
@@ -228,10 +212,9 @@ test:
 	lla a0, fmta
 	call printf
 	call tb
-	mv t0, a0
-	add t1, fp, -144
-	add t1, t1, 0
-	sd t0, 0(t1)
+	add t0, fp, -144
+	add t0, t0, 0
+	sd a0, 0(t0)
 	add t0, fp, -144
 	add t1, t0, 1
 	add t0, fp, -144

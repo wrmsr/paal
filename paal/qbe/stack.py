@@ -608,25 +608,45 @@ def _reuse_slots_wide(
         blk_ops_end[bid] = len(all_ops)
 
     in_w = array.array('q', zero_all)
+    stamp = array.array('i', bytes(nblk * 4))
+    seen1 = array.array('i', [-1]) * nblk
+    seen2 = array.array('i', [-1]) * nblk
     rpo = fn.rpo
     while True:
         changed = False
         for ri in range(nblk - 1, -1, -1):
             b = rpo[ri]
             bid = b.id
-            base = bid * nw
             s1 = b.s1
             s2 = b.s2
+            first = seen1[bid] == -1
+            if (
+                    not first and
+                    (s1 is None or seen1[bid] == stamp[s1.id]) and
+                    (s2 is None or seen2[bid] == stamp[s2.id])
+            ):
+                continue
+            base = bid * nw
+            blk_chg = False
             if s1 is not None:
+                sid1 = s1.id
+                seen1[bid] = stamp[sid1]
                 if s2 is not None:
-                    if _flow_step_2(in_w, use_w, kill_w, base, s1.id * nw, s2.id * nw, nw):
-                        changed = True
-                elif _flow_step_1(in_w, use_w, kill_w, base, s1.id * nw, nw):
-                    changed = True
+                    sid2 = s2.id
+                    seen2[bid] = stamp[sid2]
+                    blk_chg = _flow_step_2(in_w, use_w, kill_w, base, sid1 * nw, sid2 * nw, nw)
+                else:
+                    blk_chg = _flow_step_1(in_w, use_w, kill_w, base, sid1 * nw, nw)
             elif s2 is not None:
-                if _flow_step_1(in_w, use_w, kill_w, base, s2.id * nw, nw):
-                    changed = True
-            elif _flow_step_0(in_w, use_w, base, nw):
+                seen1[bid] = 0
+                sid2 = s2.id
+                seen2[bid] = stamp[sid2]
+                blk_chg = _flow_step_1(in_w, use_w, kill_w, base, sid2 * nw, nw)
+            else:
+                seen1[bid] = 0
+                blk_chg = _flow_step_0(in_w, use_w, base, nw)
+            if first or blk_chg:
+                stamp[bid] += 1
                 changed = True
 
         if not changed:

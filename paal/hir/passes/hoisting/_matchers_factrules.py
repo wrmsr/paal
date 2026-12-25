@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'hoist_entry_facts' (fingerprint=38853f93855a7da3)."""
+"""Prebuilt compiled matcher for 'hoist_entry_facts' (fingerprint=d9c1c9472c70adc3)."""
 import typing as ta
 
 from ...ir.ops import AllocInstance as _T_AllocInstance
@@ -57,6 +57,7 @@ from ...ir.ops import LoadStack as _T_LoadStack
 from ...ir.ops import LoadTupleItem as _T_LoadTupleItem
 from ...ir.ops import MakeBoundMethod as _T_MakeBoundMethod
 from ...ir.ops import MaterializeLocal as _T_MaterializeLocal
+from ...ir.ops import ObjectLock as _T_ObjectLock
 from ...ir.ops import ReadGlobal as _T_ReadGlobal
 from ...ir.ops import Resumed as _T_Resumed
 from ...ir.ops import SetAdd as _T_SetAdd
@@ -116,7 +117,7 @@ from .factrules import _f_unbox as _h__f_unbox
 
 MATCHER_NAME: str = 'hoist_entry_facts'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '38853f93855a7da30e5ab66de34e224a98351377260a1ed5f2b887c316098897'
+FINGERPRINT: str = 'd9c1c9472c70adc3e94edec21cc0097c61197bab6c65bb27efb151b991fa57ab'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_f_non_null_def',
@@ -214,6 +215,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_GuardListOrTuple: _h__f_proves_arg0,
     _T_GuardNonNull: _h__f_proves_arg0,
     _T_LoadMember: _h__f_proves_arg0,
+    _T_ObjectLock: _h__f_proves_arg0,
     _T_SetAdd: _h__f_proves_arg0,
     _T_SetAndLen: _h__f_proves_arg0,
     _T_SetDiscard: _h__f_proves_arg0,

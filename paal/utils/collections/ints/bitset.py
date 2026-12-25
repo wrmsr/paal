@@ -302,6 +302,33 @@ class BitIntSet:
                 w &= w - 1
         return out
 
+    def inter_diff_into(self, include: BitIntSet, exclude: BitIntSet, out: array.array) -> int:
+        """Write `(self & include) - exclude` into `out` in increasing order; returns count written."""
+
+        a = self._words
+        b = include._words
+        c = exclude._words
+        na = len(a)
+        nb = len(b)
+        m = na if na < nb else nb
+        nc = len(c)
+        n_out = 0
+        for i in range(m):
+            w = (a[i] & b[i]) & _U32_MASK
+            if w == 0:
+                continue
+            if i < nc:
+                w &= _U32_MASK ^ (c[i] & _U32_MASK)
+                if w == 0:
+                    continue
+            base = i << 5
+            while w != 0:
+                lsb = w & -w
+                out[n_out] = base | (lsb.bit_length() - 1)
+                n_out += 1
+                w &= w - 1
+        return n_out
+
     def __iter__(self) -> ta.Iterator[int]:
         words = self._words
         n = len(words)

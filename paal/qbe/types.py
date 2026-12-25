@@ -999,3 +999,4 @@ class Target:
     asloc: str = ''
     assym: str = ''
     cansel: bool = False
+    lse: bool = False

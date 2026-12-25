@@ -55,28 +55,24 @@ main:
 	lla a0, fmti
 	call printf
 	call xaddr
-	mv t0, a0
-	lw a2, 0(t0)
+	lw a2, 0(a0)
 	li a1, 0
 	lla a0, fmtx
 	call printf
 	call xaddroff4
-	mv t0, a0
-	lw a2, 0(t0)
+	lw a2, 0(a0)
 	li a1, 4
 	lla a0, fmtx
 	call printf
 	li a0, 8
 	call xaddroff
-	mv t0, a0
-	lw a2, 0(t0)
+	lw a2, 0(a0)
 	li a1, 8
 	lla a0, fmtx
 	call printf
 	li a0, 3
 	call xvalcnt
-	mv t0, a0
-	sext.w a2, t0
+	sext.w a2, a0
 	li a1, 12
 	lla a0, fmtx
 	call printf

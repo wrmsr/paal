@@ -61,6 +61,7 @@ from ...ir.ops import MakeBoundMethod
 from ...ir.ops import MakeGen1
 from ...ir.ops import MaterializeLocal
 from ...ir.ops import Null
+from ...ir.ops import ObjectLock
 from ...ir.ops import Op
 from ...ir.ops import ReadGlobal
 from ...ir.ops import Release
@@ -88,6 +89,9 @@ from ..guards import is_shared_heap_for_iter
 from ..guards import is_shared_heap_op
 from .acache import hoist_clobber_array_caches
 from .arraylocks import attach_array_locks
+from .arraylocks import emit_loop_array_unlocks
+from .arraylocks import first_free_lock_slot
+from .arraylocks import is_object_lock_safe_body
 from .boxelision import detach_loop_resumed_blocks
 from .boxelision import elide_dead_materialize_locals
 from .boxelision import elide_loop_scalar_local_boxes
@@ -728,12 +732,58 @@ def _loop_heap_hoist_ok(geom: LoopGeometry, muts: LoopMutations) -> bool:
     return True
 
 
+def _enclosing_object_locks(
+        pre: Block,
+        body: set[Block],
+        loops: dict[Block, set[Block]],
+        index: dict[Block, int],
+) -> dict[Value, bool]:
+    """Map `strip_dup(owner) -> check_no_dict` for any `ObjectLock` already held in `pre` or an enclosing preheader."""
+
+    locked: dict[Value, bool] = {}
+    for op in pre.ops:
+        if isinstance(op, ObjectLock):
+            base = strip_dup(op.args[0])
+            locked[base] = locked.get(base, False) or op.check_no_dict
+    for other_hdr, other_body in loops.items():
+        if other_body is body or pre not in other_body:
+            continue
+        outside = [p for p in other_hdr.preds if p in index and p not in other_body]
+        if len(outside) != 1:
+            continue
+        for op in outside[0].ops:
+            if isinstance(op, ObjectLock):
+                base = strip_dup(op.args[0])
+                locked[base] = locked.get(base, False) or op.check_no_dict
+    return locked
+
+
+def _exit_feeding_field_owners(geom: LoopGeometry) -> frozenset[Value]:
+    """
+    Owners whose `LoadField` in `geom.body` controls a loop exit branch (`normal_only=True` for bounded `ForIter`
+    loops so exceptional `_idx` `Leave` bounds checks still hoist, `normal_only=False` for `while` loops so a
+    stop-flag object like `while not flag.stop:` is never locked across an unbounded spin).
+    """
+
+    bad: set[Value] = set()
+    normal_only = geom.is_for_iter_loop
+    for b in geom.body:
+        for op in b.ops:
+            if isinstance(op, LoadField):
+                base = strip_dup(op.args[0])
+                if base not in bad and feeds_loop_exit(op, geom.body, normal_only=normal_only):
+                    bad.add(base)
+    return frozenset(bad)
+
+
 def _analyze_loop_mutations(
         geom: LoopGeometry,
         *,
         nc_ok: bool,
         frame_safe_ok: bool,
         strict_heap: bool,
+        loops: dict[Block, set[Block]],
+        index: dict[Block, int],
 ) -> LoopMutations:
     body = geom.body
     raw = LoopMutations(
@@ -765,7 +815,23 @@ def _analyze_loop_mutations(
         ),
     )
     heap_hoist_ok = nc_ok and (not strict_heap or _loop_heap_hoist_ok(geom, raw))
-    return dc.replace(raw, heap_hoist_ok=heap_hoist_ok)
+    obj_lock_ok = (
+        strict_heap and
+        nc_ok and
+        not heap_hoist_ok and
+        geom.exits_ok and
+        not raw.has_delete_field and
+        is_object_lock_safe_body(body)
+    )
+    already_locked_owners = _enclosing_object_locks(geom.pre, body, loops, index) if obj_lock_ok else {}
+    exit_feeding_owners = _exit_feeding_field_owners(geom) if obj_lock_ok else frozenset()
+    return dc.replace(
+        raw,
+        heap_hoist_ok=heap_hoist_ok,
+        obj_lock_ok=obj_lock_ok,
+        already_locked_owners=already_locked_owners,
+        exit_feeding_owners=exit_feeding_owners,
+    )
 
 
 class HoistInvariants(Pass):
@@ -918,6 +984,8 @@ class HoistInvariants(Pass):
                 nc_ok=nc_ok,
                 frame_safe_ok=frame_safe_ok,
                 strict_heap=self._strict_heap,
+                loops=loops,
+                index=index,
             )
             cond_gt_cands = (
                 _scan_cond_guard_type_cands(
@@ -942,6 +1010,7 @@ class HoistInvariants(Pass):
                 cur_blk=pre,
                 used_nc_hoist=used_nc_hoist,
                 changed=changed,
+                next_lock_slot=first_free_lock_slot(body, pre, loops, index) if muts.obj_lock_ok else 0,
             )
             hctx = HoistLoopCtx(geom, muts, facts, acc)
 
@@ -969,6 +1038,15 @@ class HoistInvariants(Pass):
 
             if acc.hoisted_ref_fields:
                 _finalize_hoisted_ref_fields(graph, body, order, index, where, acc.hoisted_ref_fields)
+
+            if acc.obj_locks:
+                emit_loop_array_unlocks(
+                    graph,
+                    body,
+                    index,
+                    [(lop.args[0], lop.slot) for lop in acc.obj_locks.values()],
+                )
+                acc.used_nc_hoist = True
 
             if acc.repl:
                 graph.replace(acc.repl)

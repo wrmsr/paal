@@ -1936,8 +1936,31 @@ class ArrayBuf(Op):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_options(no_gc=True)
+class ObjectLock(Op):
+    """
+    Acquire a non-blocking `ob_mutex` try-lock on `args[0]` (`Rep.REF`) into `array_lock_slot(slot)` so loop-hoisted
+    `LoadField`s on `args[0]` are strictly linearizable across concurrent threads (released by paired `ArrayUnlock`
+    on normal loop exits / returns and by `emit_unlock_all_array_locks()` on any deopt / exception leave).
+    When `check_no_dict` is True (for inline managed-dict fields), verifies `managed_dict == NULL` under the lock
+    because mutations to an already-materialized `__dict__` lock `dict->ob_mutex` rather than `owner->ob_mutex`.
+    Leaves cleanly to `state` if contended or if `managed_dict != NULL`.
+    """
+
+    slot: int
+    check_no_dict: bool = False
+    rep: Rep | None = None
+
+    ARG_REPS = (Rep.REF,)
+
+    def attrs(self) -> str:
+        s = str(self.slot)
+        return f'{s} no_dict' if self.check_no_dict else s
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
 class ArrayUnlock(Op):
-    """Release optional `ob_mutex` lock recorded in `lock_slot` by a preheader `ArrayBuf`."""
+    """Release optional `ob_mutex` lock recorded in `lock_slot` by a preheader `ArrayBuf` or `ObjectLock`."""
 
     slot: int
     rep: Rep | None = None

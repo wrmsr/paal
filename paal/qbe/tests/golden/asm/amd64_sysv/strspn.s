@@ -3,35 +3,30 @@
 .globl strspn_
 strspn_:
 	endbr64
-	xorl %edx, %edx
+	xorl %eax, %eax
 .p2align 4
 .Lbb1:
-	movsbl (%rdi), %ecx
-	testl %ecx, %ecx
-	jz .Lbb9
-	movq %rsi, %rax
+	movsbl (%rdi), %edx
+	testl %edx, %edx
+	jz .Lbb8
+	movq %rsi, %rcx
 .p2align 4
 .Lbb3:
 	movsbl (%rsi), %r8d
 	testl %r8d, %r8d
 	jz .Lbb6
-	cmpl %ecx, %r8d
+	cmpl %edx, %r8d
 	jz .Lbb6
 	addq $1, %rsi
 	jmp .Lbb3
 .Lbb6:
 	testl %r8d, %r8d
 	jz .Lbb8
-	addl $1, %edx
+	addl $1, %eax
 	addq $1, %rdi
-	movq %rax, %rsi
+	movq %rcx, %rsi
 	jmp .Lbb1
 .Lbb8:
-	movl %edx, %eax
-	jmp .Lbb10
-.Lbb9:
-	movl %edx, %eax
-.Lbb10:
 	ret
 .type strspn_, @function
 .size strspn_, .-strspn_

@@ -36,8 +36,7 @@ test:
 	li a1, 1
 	mv a0, s1
 	jalr t0
-	mv t0, a0
-	addw t0, s1, t0
+	addw t0, s1, a0
 	sw t0, a, t6
 	ld s1, 0(sp)
 	add sp, fp, 16

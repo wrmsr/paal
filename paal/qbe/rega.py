@@ -30,6 +30,7 @@ from .types import RTMP
 from .types import SLOT
 from .types import TMP
 from .types import TMP0
+from .types import TMP_LIMIT
 from .types import Blk
 from .types import Fn
 from .types import Ins
@@ -639,6 +640,42 @@ class _Rega:
                         self._radd(cur, t, r)
                         tmp[t].visit = r
 
+    def _seed_copy_hints(self, blk: list[Blk], start: int, stop: int, entry_regs: int) -> None:
+        """
+        Seed conflict-free ABI register hints from fixed-register copies (`copy R, %t` and `copy %t, R`) in priority
+        order before allocating a region (hot blocks first; cold-only temporaries after hot blocks are finalized).
+        """
+
+        rglob = self._ctx.T.rglob
+        tmp = self._tmp
+        copy = O.copy
+        for idx in range(start, stop):
+            b = blk[idx]
+            avoid_entry = entry_regs if b.loop <= 1 else 0
+            for i in b.ins:
+                if i.op != copy:
+                    continue
+                to = i.to
+                a0 = i.arg0
+                if 0 < to < TMP0 <= a0 < TMP_LIMIT:
+                    t = a0
+                    r = to
+                elif 0 < a0 < TMP0 <= to < TMP_LIMIT:
+                    t = to
+                    r = a0
+                else:
+                    continue
+                if ((rglob | avoid_entry) >> r) & 1:
+                    continue
+                if kbase(tmp[t].cls) != kbase(tmp[r].cls):
+                    continue
+                p = tmp[phicls(t, tmp)]
+                if p.hint_r != -1:
+                    continue
+                if (((p.hint_m_lo >> r) & 1) if r < 32 else ((p.hint_m_hi >> (r - 32)) & 1)):
+                    continue
+                p.hint_r = r
+
     def rega(self, fn: Fn, *, cold_spills: ta.Mapping[tuple[int, int], list[int]] | None = None) -> None:
         """Register allocation; depends on rpo, phi, cost, (and obviously spill)."""
 
@@ -684,18 +721,30 @@ class _Rega:
 
         done = [False] * nblk
         b0 = nn(fn.start)
+        entry_regs = 0
         for i in b0.ins:
             if i.op != O.copy or not is_reg(i.arg0):
                 break
             check(rtype(i.to) == RTMP)
-            self._sethint(ref_val(i.to), ref_val(i.arg0))
+            ar = ref_val(i.arg0)
+            entry_regs |= 1 << ar
+            self._sethint(ref_val(i.to), ar)
+
+        first_cold = nblk
+        for idx_c in range(nblk):
+            if is_cold[blk[idx_c].id]:
+                first_cold = idx_c
+                break
+        self._seed_copy_hints(blk, 0, first_cold, entry_regs)
 
         # 2. assign registers
         tmp = self._tmp
         pkeys = self._prio_keys
         cts = cur.ts
 
-        for b in blk:
+        for idx_b, b in enumerate(blk):
+            if idx_b == first_cold:
+                self._seed_copy_hints(blk, first_cold, nblk, 0)
             n = b.id
             self._loop = b.loop
 

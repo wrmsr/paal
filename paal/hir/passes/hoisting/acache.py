@@ -37,6 +37,7 @@ from ...ir.ops import LoadLocal
 from ...ir.ops import LoadStack
 from ...ir.ops import MaterializeLocal
 from ...ir.ops import Null
+from ...ir.ops import ObjectLock
 from ...ir.ops import Op
 from ...ir.ops import Release
 from ...ir.ops import Resumed
@@ -566,6 +567,7 @@ def _acache_is_clobber(op: Op, del_ops: set[Op], lo_s: int, cached_field_offs: s
             BackEdge,
             ArrayBuf,
             ArrayLen,
+            ObjectLock,
             ArrayUnlock,
     )):
         return False

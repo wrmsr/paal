@@ -605,7 +605,10 @@ def check(
             f.write(data)
         with open(drv, 'w') as f:
             f.write(p.driver)
-        built = subprocess.run([*cc, '-O1', '-o', exe, drv, asm], check=False, capture_output=True, text=True)
+        cc_flags = ['-O1']
+        if target == 'arm64' and not direct and _TARGETS[target]().lse:
+            cc_flags.append('-march=armv8.1-a')
+        built = subprocess.run([*cc, *cc_flags, '-o', exe, drv, asm], check=False, capture_output=True, text=True)
         if built.returncode != 0:
             return 'cc: ' + built.stderr[-300:]
         ran = subprocess.run([*run, exe], check=False, capture_output=True, text=True, timeout=300)

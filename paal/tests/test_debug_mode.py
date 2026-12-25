@@ -631,3 +631,119 @@ else:
         pytest.skip('_testcapi.raise_SIGINT_then_send_None unavailable')
     assert out['results'] == ['PASSED'] * 5
     assert any(out['compiled'])
+
+
+def test_sys_monitoring_fast_bypass_skips_unmarked_hot_code() -> None:
+    """
+    L4 Part 1: when `sys.monitoring` is active without a monitoring override or mark, `eval_frame` must bypass
+    `hot_code_state` immediately so unmarked functions stay at `counter == 0` (`COUNTING`) without compile churn,
+    while `@compile_under_instrumentation` and `DebugConfig(compile_under_monitoring=True)` still compile.
+    """
+
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+
+    out = _run_py("""
+import json
+import sys
+import paal
+from paal.testing import wait_jit_idle
+
+def unmarked(n):
+    s = 0
+    for i in range(n):
+        s += i
+    return s
+
+tool_id = 3
+events_seen = [0]
+sys.monitoring.use_tool_id(tool_id, 'paal_l4_test')
+def _on_start(code, off):
+    events_seen[0] += 1
+
+sys.monitoring.register_callback(tool_id, sys.monitoring.events.PY_START, _on_start)
+
+# 1. Global monitoring active, NO override, NO mark yet -> unmarked stays at counter=0 / COUNTING
+paal.install(threshold=2, direct_entries=True)
+sys.monitoring.set_events(tool_id, sys.monitoring.events.PY_START)
+try:
+    vals_unmarked = [unmarked(10) for _ in range(100)]
+    st_unmarked_mon = paal.get_code_state(unmarked)
+    comp_unmarked_mon = paal.is_compiled(unmarked)
+finally:
+    sys.monitoring.set_events(tool_id, 0)
+
+# Once monitoring is disabled, unmarked compiles normally
+for _ in range(30):
+    unmarked(10)
+wait_jit_idle()
+comp_unmarked_after = paal.is_compiled(unmarked)
+
+# 2. Local monitoring event on unmarked_local -> also bypassed cleanly
+def unmarked_local(n):
+    return n + 1
+
+sys.monitoring.set_local_events(tool_id, unmarked_local.__code__, sys.monitoring.events.PY_START)
+try:
+    for _ in range(100):
+        assert unmarked_local(5) == 6
+    st_local_mon = paal.get_code_state(unmarked_local)
+finally:
+    sys.monitoring.set_local_events(tool_id, unmarked_local.__code__, 0)
+
+# 3. Marked function with @compile_under_instrumentation STILL compiles under global monitoring
+@paal.compile_under_instrumentation
+def marked(n):
+    s = 0
+    for i in range(n):
+        s += i * 2
+    return s
+
+sys.monitoring.set_events(tool_id, sys.monitoring.events.PY_START)
+try:
+    vals_marked = [marked(10) for _ in range(50)]
+    wait_jit_idle()
+    comp_marked = paal.is_compiled(marked)
+finally:
+    sys.monitoring.set_events(tool_id, 0)
+
+paal.shutdown()
+
+# 4. DebugConfig(compile_under_monitoring=True) compiles unmarked functions under monitoring
+def unmarked_override(n):
+    return n * 3
+
+paal.install(threshold=2, debug=paal.DebugConfig(sync=True, compile_under_monitoring=True))
+sys.monitoring.set_events(tool_id, sys.monitoring.events.PY_START)
+try:
+    for _ in range(10):
+        assert unmarked_override(4) == 12
+    comp_override = paal.is_compiled(unmarked_override)
+finally:
+    sys.monitoring.set_events(tool_id, 0)
+    sys.monitoring.free_tool_id(tool_id)
+    paal.shutdown()
+
+print(json.dumps({
+    'vals_ok': all(v == 45 for v in vals_unmarked) and all(v == 90 for v in vals_marked),
+    'events_seen': events_seen[0],
+    'unmarked_counter': st_unmarked_mon['counter'],
+    'unmarked_state': st_unmarked_mon['state'],
+    'comp_unmarked_mon': comp_unmarked_mon,
+    'comp_unmarked_after': comp_unmarked_after,
+    'local_counter': st_local_mon['counter'],
+    'local_state': st_local_mon['state'],
+    'comp_marked': comp_marked,
+    'comp_override': comp_override,
+}))
+""")
+    assert out['vals_ok'] is True
+    assert out['events_seen'] > 0
+    assert out['unmarked_counter'] == 0
+    assert out['unmarked_state'] == 'COUNTING'
+    assert out['comp_unmarked_mon'] is False
+    assert out['comp_unmarked_after'] is True
+    assert out['local_counter'] == 0
+    assert out['local_state'] == 'COUNTING'
+    assert out['comp_marked'] is True
+    assert out['comp_override'] is True

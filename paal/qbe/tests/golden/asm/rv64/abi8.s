@@ -253,14 +253,13 @@ qfn7:
 	sd ra, -8(sp)
 	add fp, sp, -16
 	add sp, sp, -32
-	ld t1, 16(fp)
-	mv t0, a7
-	add t2, fp, -16
-	add t2, t2, 8
-	sd t1, 0(t2)
+	ld t0, 16(fp)
 	add t1, fp, -16
-	add t1, t1, 0
+	add t1, t1, 8
 	sd t0, 0(t1)
+	add t0, fp, -16
+	add t0, t0, 0
+	sd a7, 0(t0)
 	li a1, 7
 	lla a0, ctoqbestr
 	call printf

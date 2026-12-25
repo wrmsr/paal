@@ -1,5 +1,7 @@
 """arm64 target definitions — the translation of qbe's ``arm64/targ.c``."""
 import functools
+import platform
+import sys
 
 from ..abi import elimsb
 from ..bits import bit
@@ -69,8 +71,25 @@ def _arm64_common() -> dict:
     )
 
 
+def _host_arm64_lse() -> bool:
+    """True when running natively on an ARM64 CPU advertising ARMv8.1 LSE (`atomics` / Apple Silicon)."""
+
+    if platform.machine() not in ('aarch64', 'arm64'):
+        return False
+    if sys.platform == 'darwin':
+        return True
+    try:
+        with open('/proc/cpuinfo', encoding='ascii', errors='ignore') as f:
+            for line in f:
+                if line.startswith('Features'):
+                    return 'atomics' in line.split()
+    except OSError:
+        pass
+    return False
+
+
 @functools.cache
-def t_arm64() -> Target:
+def t_arm64(*, lse: bool | None = None) -> Target:
     from .abi import apple_extsb  # noqa: F401
 
     return Target(
@@ -78,12 +97,13 @@ def t_arm64() -> Target:
         abi0=elimsb,
         emitfin=elf_emitfin,
         asloc='.L',
+        lse=_host_arm64_lse() if lse is None else lse,
         **_arm64_common(),
     )
 
 
 @functools.cache
-def t_arm64_apple() -> Target:
+def t_arm64_apple(*, lse: bool = True) -> Target:
     from .abi import apple_extsb
 
     return Target(
@@ -93,5 +113,6 @@ def t_arm64_apple() -> Target:
         emitfin=macho_emitfin,
         asloc='L',
         assym='_',
+        lse=lse,
         **_arm64_common(),
     )

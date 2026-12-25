@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=3a3a6c3a1ee9cb67)."""
+"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=ec558e8c973aaf63)."""
 import typing as ta
 
 from .ops import AllocInstance as _T_AllocInstance
@@ -31,6 +31,7 @@ from .ops import Item as _T_Item
 from .ops import LoadMember as _T_LoadMember
 from .ops import MakeContainer as _T_MakeContainer
 from .ops import MaterializeLocal as _T_MaterializeLocal
+from .ops import ObjectLock as _T_ObjectLock
 from .ops import PolyEq as _T_PolyEq
 from .ops import Release as _T_Release
 from .ops import SetAdd as _T_SetAdd
@@ -73,6 +74,7 @@ from .verifyrules import _v_item as _h__v_item
 from .verifyrules import _v_load_member as _h__v_load_member
 from .verifyrules import _v_make_container as _h__v_make_container
 from .verifyrules import _v_materialize_local as _h__v_materialize_local
+from .verifyrules import _v_object_lock as _h__v_object_lock
 from .verifyrules import _v_poly_eq as _h__v_poly_eq
 from .verifyrules import _v_ref_key_2 as _h__v_ref_key_2
 from .verifyrules import _v_ref_key_3 as _h__v_ref_key_3
@@ -97,7 +99,7 @@ from .verifyrules import _v_virtual_tuple_iter as _h__v_virtual_tuple_iter
 
 MATCHER_NAME: str = 'verify_ops'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '3a3a6c3a1ee9cb6719b824631f61b552aab6778d7c5a0d870ce4249dcd8bfa3d'
+FINGERPRINT: str = 'ec558e8c973aaf63507aa1c9a398e831c9b88f25b2d04bfab879cade7971c841'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_v_virtual_list',
@@ -127,6 +129,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_v_struct_check_offset',
     '_v_struct_unpack',
     '_v_array_buf',
+    '_v_object_lock',
     '_v_array_unlock',
     '_v_array_cache_load',
     '_v_array_cache_suspend',
@@ -177,6 +180,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_StructUnpackBytes: _h__v_struct_unpack,
     _T_StructUnpackByteArray: _h__v_struct_unpack,
     _T_ArrayBuf: _h__v_array_buf,
+    _T_ObjectLock: _h__v_object_lock,
     _T_ArrayUnlock: _h__v_array_unlock,
     _T_ArrayCacheLoad: _h__v_array_cache_load,
     _T_ArrayCacheSuspend: _h__v_array_cache_suspend,

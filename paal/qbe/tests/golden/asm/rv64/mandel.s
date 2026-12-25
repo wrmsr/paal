@@ -61,8 +61,7 @@ main:
 	fmv.d fa1, fs1
 	fmv.d fa0, fs0
 	call mandel
-	mv t0, a0
-	bnez t0, .L11
+	bnez a0, .L11
 	li a0, 42
 	call putchar
 	j .L12

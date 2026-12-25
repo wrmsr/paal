@@ -37,6 +37,7 @@ from .ops import Item
 from .ops import LoadMember
 from .ops import MakeContainer
 from .ops import MaterializeLocal
+from .ops import ObjectLock
 from .ops import Op
 from .ops import PolyEq
 from .ops import Release
@@ -382,6 +383,12 @@ def _v_struct_unpack(op: StructUnpackBytes | StructUnpackByteArray) -> None:
 def _v_array_buf(op: ArrayBuf) -> None:
     if op.lock_slot < -1:
         raise VerifyError(f'{_what(op)} has invalid lock_slot {op.lock_slot}')
+
+
+@_rb.on()
+def _v_object_lock(op: ObjectLock) -> None:
+    if op.slot < 0 or op.rep is not None or op.state is None:
+        raise VerifyError(f'{_what(op)} has invalid ObjectLock (slot={op.slot}, rep={op.rep}, state={op.state})')
 
 
 @_rb.on()

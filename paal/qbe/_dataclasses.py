@@ -8834,7 +8834,7 @@ def _process_dataclass__706829be0ab53ce02367ecaec9f14ab47002f47a():
 
 
 @_register(
-    installer_sha1='b030e34e4231981a13ae3b7381bf02140e82d65f',
+    installer_sha1='d1f42d1f3e5ee5f92f76ae8489101ae8e5063cba',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
@@ -8858,15 +8858,15 @@ def _process_dataclass__706829be0ab53ce02367ecaec9f14ab47002f47a():
             "e, False, None), 'instance', 'value', False), (('asloc', True, True, None, True, False, None, False, None)"
             ", 'instance', 'value', False), (('assym', True, True, None, True, False, None, False, None), 'instance', '"
             "value', False), (('cansel', True, True, None, True, False, None, False, None), 'instance', 'value', False)"
-            "), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,"
-            "), (None,)))"
+            ", (('lse', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False), ((Fals"
+            "e,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.qbe.types', 'Target'),
     ),
 )
-def _process_dataclass__b030e34e4231981a13ae3b7381bf02140e82d65f():
+def _process_dataclass__d1f42d1f3e5ee5f92f76ae8489101ae8e5063cba():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -8886,6 +8886,7 @@ def _process_dataclass__b030e34e4231981a13ae3b7381bf02140e82d65f():
         __dc_gen__init__default__fpr0__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__gpr0__ = __dc_gen__spec__.fields[3].default
         __dc_gen__init__default__isel__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__lse__ = __dc_gen__spec__.fields[23].default
         __dc_gen__init__default__memargs__ = __dc_gen__spec__.fields[13].default
         __dc_gen__init__default__nfpr__ = __dc_gen__spec__.fields[6].default
         __dc_gen__init__default__ngpr__ = __dc_gen__spec__.fields[4].default
@@ -8930,13 +8931,14 @@ def _process_dataclass__b030e34e4231981a13ae3b7381bf02140e82d65f():
                     self.asmemitfn == other.asmemitfn and
                     self.asloc == other.asloc and
                     self.assym == other.assym and
-                    self.cansel == other.cansel
+                    self.cansel == other.cansel and
+                    self.lse == other.lse
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('name', 'apple', 'windows', 'gpr0', 'ngpr', 'fpr0', 'nfpr', 'rglob', 'nrglob', 'rsave', 'nrsave', 'retregs', 'argregs', 'memargs', 'abi0', 'abi1', 'isel', 'emitfn', 'emitfin', 'asmemitfn', 'asloc', 'assym', 'cansel'))
+        __dc_gen__frozen_field_names__ = frozenset(('name', 'apple', 'windows', 'gpr0', 'ngpr', 'fpr0', 'nfpr', 'rglob', 'nrglob', 'rsave', 'nrsave', 'retregs', 'argregs', 'memargs', 'abi0', 'abi1', 'isel', 'emitfn', 'emitfin', 'asmemitfn', 'asloc', 'assym', 'cansel', 'lse'))
 
         def __setattr__(
             self,
@@ -8984,6 +8986,7 @@ def _process_dataclass__b030e34e4231981a13ae3b7381bf02140e82d65f():
                 self.asloc,
                 self.assym,
                 self.cansel,
+                self.lse,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -9013,6 +9016,7 @@ def _process_dataclass__b030e34e4231981a13ae3b7381bf02140e82d65f():
             asloc=__dc_gen__init__default__asloc__,
             assym=__dc_gen__init__default__assym__,
             cansel=__dc_gen__init__default__cansel__,
+            lse=__dc_gen__init__default__lse__,
         ):
             __dc_gen__object_setattr__(self, 'name', name)
             __dc_gen__object_setattr__(self, 'apple', apple)
@@ -9037,6 +9041,7 @@ def _process_dataclass__b030e34e4231981a13ae3b7381bf02140e82d65f():
             __dc_gen__object_setattr__(self, 'asloc', asloc)
             __dc_gen__object_setattr__(self, 'assym', assym)
             __dc_gen__object_setattr__(self, 'cansel', cansel)
+            __dc_gen__object_setattr__(self, 'lse', lse)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -9068,6 +9073,7 @@ def _process_dataclass__b030e34e4231981a13ae3b7381bf02140e82d65f():
                 'asloc',
                 'assym',
                 'cansel',
+                'lse',
             ),
             return_type=None,
         )
@@ -9098,7 +9104,8 @@ def _process_dataclass__b030e34e4231981a13ae3b7381bf02140e82d65f():
                 f"asmemitfn={self.asmemitfn!r}, "
                 f"asloc={self.asloc!r}, "
                 f"assym={self.assym!r}, "
-                f"cansel={self.cansel!r}"
+                f"cansel={self.cansel!r}, "
+                f"lse={self.lse!r}"
                 ")"
             )
 

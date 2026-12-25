@@ -43,6 +43,7 @@ from ...ir.ops import LoadLocal
 from ...ir.ops import LoadMember
 from ...ir.ops import LoadStack
 from ...ir.ops import LoadTupleItem
+from ...ir.ops import ObjectLock
 from ...ir.ops import Op
 from ...ir.ops import ReadGlobal
 from ...ir.ops import TupleItem
@@ -64,6 +65,7 @@ from .common import HOIST_FLOAT_BINOPS
 from .common import HOIST_INT_BINOPS
 from .common import IMMUTABLE_LEN_KINDS
 from .common import IMMUTABLE_OB_TYPE_CLASSES
+from .common import MAX_ARRAY_LOCK_SLOTS
 from .common import can_hoist_owned_load_field
 from .common import dict_hoist_key
 from .common import feeds_loop_exit
@@ -122,6 +124,54 @@ class HoistLoopCtx:
 
     def len_mut_ok(self, kind: type | None) -> bool:
         return self.muts.len_mut_ok(kind)
+
+    def can_lock_field_owner(self, arg: Value, op: LoadField) -> bool:
+        """True when `LoadField(arg, ...)` can hoist under `strict` via an enclosing or new loop-scoped `ObjectLock`."""
+
+        muts = self.muts
+        if not muts.obj_lock_ok:
+            return False
+        base = strip_dup(arg)
+        if base in muts.exit_feeding_owners:
+            return False
+        need_no_dict = bool(op.valid_offset)
+        encl = muts.already_locked_owners.get(base)
+        if encl is not None and (encl or not need_no_dict):
+            return True
+        if base in self.acc.obj_locks:
+            return True
+        return self.acc.next_lock_slot < MAX_ARRAY_LOCK_SLOTS
+
+    def ensure_field_owner_locked(self, arg: Value, op: LoadField) -> None:
+        """Emit `ObjectLock` into `pre.ops` right before hoisting `LoadField(arg, ...)` when under `strict`."""
+
+        if self.muts.heap_hoist_ok:
+            return
+        need_no_dict = bool(op.valid_offset)
+        base = strip_dup(arg)
+        encl = self.muts.already_locked_owners.get(base)
+        if encl is not None and (encl or not need_no_dict):
+            return
+        existing = self.acc.obj_locks.get(base)
+        if existing is not None:
+            if need_no_dict and not existing.check_no_dict:
+                existing.check_no_dict = True
+            return
+        slot = self.acc.next_lock_slot
+        self.acc.next_lock_slot = slot + 1
+        lock_op = ta.cast(
+            ObjectLock,
+            self.geom.graph.add(ObjectLock(
+                slot=slot,
+                check_no_dict=need_no_dict,
+                args=[arg],
+                state=self.acc.entry,
+            )),
+        )
+        self.geom.pre.ops.append(lock_op)
+        self.geom.where[lock_op] = self.geom.pre
+        self.acc.obj_locks[base] = lock_op
+        self.acc.used_nc_hoist = True
 
     def hoist_single(
             self,
@@ -350,8 +400,12 @@ def _h_load_field_cond(ctx: HoistLoopCtx, op: LoadField) -> bool:
     ):
         return False
 
+    if not muts.heap_hoist_ok and not ctx.can_lock_field_owner(arg, op):
+        return False
+
     if (cond_arr := find_cond_array_field_uses(acc.cur_blk, acc.cur_idx, op, geom.body, geom.order)) is not None:
         c_kill, c_gts, c_aops = cond_arr
+        ctx.ensure_field_owner_locked(arg, op)
         op.args[0] = arg
         target_ref = ctx.hoist_owned_ref(op, ('field_ref', arg, op.offset), c_kill)
         gt_t = facts.guarded_types.get(target_ref)
@@ -374,6 +428,7 @@ def _h_load_field_cond(ctx: HoistLoopCtx, op: LoadField) -> bool:
             prev_fl = facts.pre_field_lens.get((strip_dup(arg), op.offset, cl_len.kind))
             first_fl = prev_fl if prev_fl is not None else acc.made.get(flkey)
             if first_fl is None:
+                ctx.ensure_field_owner_locked(arg, op)
                 op.args[0] = arg
                 op.state = acc.entry
                 cl_gt.state = with_drop(acc.entry, op)
@@ -424,7 +479,7 @@ def _h_load_field_cond(ctx: HoistLoopCtx, op: LoadField) -> bool:
 
 def _h_load_field(ctx: HoistLoopCtx, op: LoadField) -> bool:
     geom, muts, facts, acc = ctx.geom, ctx.muts, ctx.facts, ctx.acc
-    if not muts.heap_hoist_ok:
+    if not muts.heap_hoist_ok and not muts.obj_lock_ok:
         return False
 
     if not acc.doms_all_be:
@@ -451,7 +506,7 @@ def _h_load_field(ctx: HoistLoopCtx, op: LoadField) -> bool:
                 (arg in facts.guarded_types or arg in facts.guarded_vsets) and
                 arg not in acc.skipped_guard_types
             ) or
-            is_cell_load
+            (is_cell_load and muts.heap_hoist_ok)
         ) and
         not muts.has_delete_field and
         op.offset not in muts.stored_offsets
@@ -459,15 +514,20 @@ def _h_load_field(ctx: HoistLoopCtx, op: LoadField) -> bool:
     if not lf_ok:
         return False
 
+    if not muts.heap_hoist_ok and not ctx.can_lock_field_owner(arg, op):
+        return False
+
     if (fused := find_fused_unbox(acc.cur_blk, acc.cur_idx, op, geom.order)) is not None:
         u_op, cl_op, sops = fused
         if geom.is_for_iter_loop or not feeds_loop_exit(u_op, geom.body):
+            ctx.ensure_field_owner_locked(arg, op)
             op.args[0] = arg
             return ctx.hoist_fused_unbox(op, u_op, cl_op, sops, ('field_unbox', arg, op.offset, type(u_op)))
 
     if not op.has_default and (fb := find_fused_bool(acc.cur_blk, acc.cur_idx, op, geom.order)) is not None:
         b_op, cl_b = fb
         if geom.is_for_iter_loop or not feeds_loop_exit(b_op, geom.body):
+            ctx.ensure_field_owner_locked(arg, op)
             op.args[0] = arg
             return ctx.hoist_fused_bool(op, b_op, cl_b, ('field_bool', arg, op.offset))
 
@@ -484,6 +544,7 @@ def _h_load_field(ctx: HoistLoopCtx, op: LoadField) -> bool:
                 geom.back_edge_blks,
             )) is not None
     ):
+        ctx.ensure_field_owner_locked(arg, op)
         op.args[0] = arg
         ctx.hoist_owned_ref(op, ('field_ref', arg, op.offset), ref_kill)
         return True

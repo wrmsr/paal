@@ -970,13 +970,14 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
 
             p = p.link
 
+        b_out_s = b.out.s
         for succ in (b.s1, b.s2):
-            if succ is None:
+            if succ is None or succ.in_.s.issubset(b_out_s):
                 continue
 
-            for tid in succ.in_.tmps():
+            for tid in succ.in_.s.diff_to_list(b_out_s, TMP0):
                 s = fn.tmp[tid].slot
-                if s >= first_slot and not b.out.has(tid):
+                if s >= first_slot:
                     si = s - first_slot
                     if not cold and not is_cold[succ.id]:
                         blocked.add(si)
@@ -1084,68 +1085,92 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
     if not hot_store_cnt:
         return {}
 
+    cand_bs = BitIntSet(capacity_bits=cap)
+    si_to_tid = array.array('i', [-1]) * cap
+    any_cand = False
+    for s in hot_store_cnt:
+        si = s - first_slot
+        if not blocked.has(si) and s in slot_to_tmp:
+            cand_bs.add(si)
+            si_to_tid[si] = slot_to_tmp[s]
+            any_cand = True
+    if not any_cand:
+        return {}
+
     live_in: list[BitIntSet | None] = [
         nn(cold_use[i]).copy() if is_cold[i] else None
         for i in range(nblk)
     ]
-    out_bs = BitIntSet(capacity_bits=cap)
-    new_in = BitIntSet(capacity_bits=cap)
-    changed = True
-    while changed:
-        changed = False
-        for b in reversed(rpo):
-            bid = b.id
-            if not is_cold[bid]:
-                continue
-            out_bs.clear()
-            s1 = b.s1
-            if s1 is not None and is_cold[s1.id]:
-                out_bs.union_update(nn(live_in[s1.id]))
-            s2 = b.s2
-            if s2 is not None and is_cold[s2.id]:
-                out_bs.union_update(nn(live_in[s2.id]))
+    cold_with_succ = [
+        b for b in reversed(rpo)
+        if is_cold[b.id] and (
+            (b.s1 is not None and is_cold[b.s1.id]) or
+            (b.s2 is not None and is_cold[b.s2.id])
+        )
+    ]
+    if cold_with_succ:
+        out_bs = BitIntSet(capacity_bits=cap)
+        new_in = BitIntSet(capacity_bits=cap)
+        changed = True
+        while changed:
+            changed = False
+            for b in cold_with_succ:
+                bid = b.id
+                out_bs.clear()
+                s1 = b.s1
+                if s1 is not None and is_cold[s1.id]:
+                    out_bs.union_update(nn(live_in[s1.id]))
+                s2 = b.s2
+                if s2 is not None and is_cold[s2.id]:
+                    out_bs.union_update(nn(live_in[s2.id]))
 
-            new_in.copy_from(nn(cold_use[bid]))
-            new_in.ior_sub(out_bs, nn(cold_def[bid]))
-            cur_in = nn(live_in[bid])
-            if not new_in.equal(cur_in):
-                cur_in.copy_from(new_in)
-                changed = True
+                new_in.copy_from(nn(cold_use[bid]))
+                new_in.ior_sub(out_bs, nn(cold_def[bid]))
+                cur_in = nn(live_in[bid])
+                if not new_in.equal(cur_in):
+                    cur_in.copy_from(new_in)
+                    changed = True
 
-    hot_cold_edges: list[tuple[Blk, Blk]] = []
+    bad_bs = BitIntSet(capacity_bits=cap)
+    hit_buf = array.array('i', bytes(cap * 4))
+    si_edges: dict[int, list[tuple[int, int]]] = {}
     for b in rpo:
         if is_cold[b.id]:
             continue
-
+        b_out_s = b.out.s
         for sc in (b.s1, b.s2):
-            if sc is not None and is_cold[sc.id]:
-                if sc is b.s2 and b.s1 is b.s2:
-                    continue
-                hot_cold_edges.append((b, sc))
+            if sc is None or not is_cold[sc.id]:
+                continue
+            if sc is b.s2 and b.s1 is b.s2:
+                continue
+            n_hit = nn(live_in[sc.id]).inter_diff_into(cand_bs, bad_bs, hit_buf)
+            if n_hit == 0:
+                continue
+            edge = (b.id, sc.id)
+            for kh in range(n_hit):
+                si = hit_buf[kh]
+                tid = si_to_tid[si]
+                if not b_out_s.has(tid - TMP0):
+                    bad_bs.add(si)
+                else:
+                    ed = si_edges.get(si)
+                    if ed is None:
+                        si_edges[si] = [edge]
+                    else:
+                        ed.append(edge)
 
     sunk_slots = BitIntSet(capacity_bits=cap)
     any_sunk = False
     edge_spills: dict[tuple[int, int], list[int]] = {}
     for s in hot_store_cnt:
         si = s - first_slot
-        if blocked.has(si) or s not in slot_to_tmp:
+        if bad_bs.has(si) or si not in si_edges:
             continue
-        tid = slot_to_tmp[s]
-        edges: list[tuple[int, int]] = []
-        ok = True
-        for b, sc in hot_cold_edges:
-            if nn(live_in[sc.id]).has(si):
-                if not b.out.has(tid):
-                    ok = False
-                    break
-
-                edges.append((b.id, sc.id))
-
-        if ok and edges:
-            sunk_slots.add(si)
-            any_sunk = True
-            for e in edges:
-                edge_spills.setdefault(e, []).append(tid)
+        sunk_slots.add(si)
+        any_sunk = True
+        tid = si_to_tid[si]
+        for e in si_edges[si]:
+            edge_spills.setdefault(e, []).append(tid)
 
     if not any_sunk:
         return {}

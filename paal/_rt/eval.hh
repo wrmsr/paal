@@ -59,6 +59,7 @@ extern constinit thread_local bool tls_self RT_TLS_FAST;
 extern constinit thread_local bool tls_self_no_enqueue RT_TLS_FAST;
 extern uintptr_t clean_ivers;
 extern uintptr_t monitored_ivers;
+extern int any_monitoring_mark;
 
 
 // === Out-of-line slow paths & entry points (eval.cc) ===

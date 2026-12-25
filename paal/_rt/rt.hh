@@ -158,6 +158,7 @@ struct RtState {
     // Synchronous single-thread debug mode (invoked on the calling thread instead of background workers)
     PyObject *sync_callback;
     int sync_pending;
+    int monitoring_override;        // non-zero when DebugConfig allows compile/run under monitoring
     RtState *next_active;
 };
 

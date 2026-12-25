@@ -25,6 +25,7 @@ from ...ir.ops import Const
 from ...ir.ops import ConstBool
 from ...ir.ops import ConstFloat
 from ...ir.ops import ConstInt
+from ...ir.ops import Dup
 from ...ir.ops import Generic
 from ...ir.ops import GetIter
 from ...ir.ops import GuardNoFrameObject
@@ -49,6 +50,7 @@ from ...ir.ops import UnboxIntIndex
 from ...ir.ops import UnboxNumber
 from ...ir.ops import VirtualRangeIter
 from ...ir.ops import VirtualSeqIter
+from ...ir.ops import VirtualTuple
 from ...ir.optraits import is_virtual_composite
 from ...ir.reps import Rep
 from ...ir.states import FrameState
@@ -356,32 +358,56 @@ def _scan_range_box_uses(
         body: set[Block],
         order: list[Block],
         idom: dict[Block, Block | None],
-) -> tuple[list[Op], set[Op], set[Block], list[Op], list[Block]] | None:
-    unbox_ops: list[Op] = []
-    rbox_kills: set[Op] = set()
+) -> tuple[set[Op], list[Op], list[Op], list[Op], set[Op], set[Block], list[Op], list[Block]] | None:
+    box_vals: set[Op] = {rbox}
+    dup_ops: list[Op] = []
     exit_drop_blocks: set[Block] = set()
+
+    # Collect transitively-closed `Dup(rbox)` copies dominated by `body_blk`.
+    fp = True
+    while fp:
+        fp = False
+        for ob in order:
+            ob_in_body = ob in body
+            ob_dom = ob_in_body or dominates(idom, body_blk, ob)
+            for op in ob.ops:
+                if op not in box_vals and isinstance(op, Dup) and op.args[0] in box_vals:
+                    if not ob_dom:
+                        return None
+                    box_vals.add(op)
+                    dup_ops.append(op)
+                    if not ob_in_body:
+                        exit_drop_blocks.add(ob)
+                    fp = True
+
+    unbox_ops: list[Op] = []
+    vt_ops: list[Op] = []
+    rbox_kills: set[Op] = set()
     exit_state_ops: list[Op] = []
     exit_state_terms: list[Block] = []
     for ob in order:
-        if any(v is rbox for phi in ob.phis for v in phi.incoming):
+        if any(v in box_vals for phi in ob.phis for v in phi.incoming):
             return None
 
         ob_in_body = ob in body
         ob_dom = ob_in_body or dominates(idom, body_blk, ob)
         for oj, op in enumerate(ob.ops):
-            if op is rbox or op is sw:
+            if op is rbox or op is sw or op in box_vals:
                 continue
 
-            if any(a is rbox for a in op.args):
+            if any(a in box_vals for a in op.args):
                 if not ob_dom:
                     return None
 
-                if isinstance(op, UnboxInt) and not getattr(op, 'maybe_null', False) and op.args[0] is rbox:
+                if isinstance(op, UnboxInt) and not getattr(op, 'maybe_null', False) and op.args[0] in box_vals:
                     unbox_ops.append(op)
                     if not ob_in_body:
                         exit_drop_blocks.add(ob)
 
-                elif is_single_kill(op, rbox):
+                elif isinstance(op, VirtualTuple):
+                    vt_ops.append(op)
+
+                elif any(is_single_kill(op, bv) for bv in box_vals):
                     rbox_kills.add(op)
                     if not ob_in_body:
                         exit_drop_blocks.add(ob)
@@ -389,38 +415,38 @@ def _scan_range_box_uses(
                 else:
                     return None
 
-            if op.state is not None and any(v is rbox for v in op.state.values()):
+            if op.state is not None and any(v in box_vals for v in op.state.values()):
                 if (
                         not ob_dom or
                         ob is header or
                         (ob is body_blk and oj <= 2) or
                         isinstance(op, Generic) or
                         (isinstance(op, Release) and op.observed) or
-                        state_has_ctor_inst(op.state, rbox) or
-                        any(pv is rbox for _, pv in op.state.pending) or
-                        any(lv is rbox for _, lv in op.state.live) or
-                        any(e.value is rbox and e.local is not None for e in op.state.stack)
+                        any(state_has_ctor_inst(op.state, bv) for bv in box_vals) or
+                        any(pv in box_vals for _, pv in op.state.pending) or
+                        any(lv in box_vals for _, lv in op.state.live) or
+                        any(e.value in box_vals and e.local is not None for e in op.state.stack)
                 ):
                     return None
                 if not ob_in_body:
                     exit_state_ops.append(op)
 
-        if ob.term is not None and any(v is rbox for v in ob.term.operands()):
+        if ob.term is not None and any(v in box_vals for v in ob.term.operands()):
             if (
                     isinstance(ob.term, Leave) and
                     ob_dom and
                     ob is not header and
-                    not state_has_ctor_inst(ob.term.state, rbox) and
-                    not any(pv is rbox for _, pv in ob.term.state.pending) and
-                    not any(lv is rbox for _, lv in ob.term.state.live) and
-                    not any(e.value is rbox and e.local is not None for e in ob.term.state.stack)
+                    not any(state_has_ctor_inst(ob.term.state, bv) for bv in box_vals) and
+                    not any(pv in box_vals for _, pv in ob.term.state.pending) and
+                    not any(lv in box_vals for _, lv in ob.term.state.live) and
+                    not any(e.value in box_vals and e.local is not None for e in ob.term.state.stack)
             ):
                 if not ob_in_body:
                     exit_state_terms.append(ob)
             else:
                 return None
 
-    return unbox_ops, rbox_kills, exit_drop_blocks, exit_state_ops, exit_state_terms
+    return box_vals, dup_ops, unbox_ops, vt_ops, rbox_kills, exit_drop_blocks, exit_state_ops, exit_state_terms
 
 
 def elide_range_idx_boxes(graph: Graph) -> bool:
@@ -504,7 +530,8 @@ def elide_range_idx_boxes(graph: Graph) -> bool:
         scanned = _scan_range_box_uses(rbox, sw, header, body_blk, body, order, idom)
         if scanned is None:
             continue
-        unbox_ops, rbox_kills, exit_drop_blocks, exit_state_ops, exit_state_terms = scanned
+        box_vals, dup_ops, unbox_ops, vt_ops, rbox_kills, exit_drop_blocks, exit_state_ops, exit_state_terms = scanned
+        unbox_repl: dict[Value, Value] = {bv: ridx for bv in box_vals}
 
         # Verify every loop exit edge can receive `MaterializeLocal`.
         exits: list[tuple[Block, Block]] = []
@@ -539,9 +566,12 @@ def elide_range_idx_boxes(graph: Graph) -> bool:
         header.phis.extend((phi_val, phi_live))
         fi.state = with_pending(fi.state, idx, phi_val, phi_live)
 
-        drop_ops: set[Op] = {rbox, sw, *unbox_ops, *rbox_kills}
+        drop_ops: set[Op] = {rbox, sw, *dup_ops, *unbox_ops, *rbox_kills}
         if sw_kill is not None:
             drop_ops.add(sw_kill)
+
+        for vt in vt_ops:
+            vt.args = [ridx if a in box_vals else a for a in vt.args]
 
         for b in body:
             seen_sw = b is not body_blk
@@ -553,7 +583,7 @@ def elide_range_idx_boxes(graph: Graph) -> bool:
                 if op in drop_ops:
                     continue
                 if seen_sw and op.state is not None:
-                    st = replace_state_unboxed(op.state, {rbox: ridx})
+                    st = replace_state_unboxed(op.state, unbox_repl)
                     op.state = with_pending(st, idx, ridx)
 
                 new_ops.append(op)
@@ -562,7 +592,7 @@ def elide_range_idx_boxes(graph: Graph) -> bool:
             if b is not header and b.term is not None:
                 tst = getattr(b.term, 'state', None)
                 if tst is not None:
-                    tst = replace_state_unboxed(tst, {rbox: ridx})
+                    tst = replace_state_unboxed(tst, unbox_repl)
                     setattr(b.term, 'state', with_pending(tst, idx, ridx))
 
         for eb in exit_drop_blocks:
@@ -570,11 +600,11 @@ def elide_range_idx_boxes(graph: Graph) -> bool:
 
         for eop in exit_state_ops:
             if eop.state is not None:
-                eop.state = replace_state_unboxed(eop.state, {rbox: ridx})
+                eop.state = replace_state_unboxed(eop.state, unbox_repl)
 
         for eb in exit_state_terms:
             if isinstance(eb.term, Leave):
-                eb.term.state = replace_state_unboxed(eb.term.state, {rbox: ridx})
+                eb.term.state = replace_state_unboxed(eb.term.state, unbox_repl)
 
         if unbox_ops:
             graph.replace({u: ridx for u in unbox_ops})
@@ -595,9 +625,9 @@ def elide_range_idx_boxes(graph: Graph) -> bool:
                     handled_leave_dsts.add(dst_b)
                     for rop in dst_b.ops:
                         if rop.state is not None:
-                            rst = replace_state_unboxed(rop.state, {rbox: ridx})
+                            rst = replace_state_unboxed(rop.state, unbox_repl)
                             rop.state = with_pending(rst, idx, ridx)
-                    tst = replace_state_unboxed(dst_b.term.state, {rbox: ridx})
+                    tst = replace_state_unboxed(dst_b.term.state, unbox_repl)
                     dst_b.term.state = with_pending(tst, idx, ridx)
                 continue
 

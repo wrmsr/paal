@@ -455,6 +455,23 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             check((req(i.to, R) or is_reg(i.to)) and is_reg(i.arg0))
             addr_m = Arm64MemOffset(_reg(ref_val(i.arg0), KL), 0)
             w17 = Arm64Registers.W17
+            if self._ctx.T.lse:
+                if i.op == O.casb:
+                    exp = e.fn.con[ref_val(i.arg1)].bits
+                    emit('mov', w17, exp)
+                    emit('casalb', w17, Arm64Registers.WZR, addr_m)
+                    emit('cmp', w17, exp)
+                else:
+                    check(is_reg(i.arg1))
+                    des_r = _reg(ref_val(i.arg1), KW)
+                    # isel packs (expected << 8) | desired. casalb uses Rs[7:0] as expected, Rt[7:0] as desired.
+                    emit('lsr', w17, des_r, 8)
+                    emit('casalb', w17, des_r, addr_m)
+                    emit('cmp', w17, des_r, Arm64RegShift(Arm64ShiftKind.LSR, 8))
+                if not req(i.to, R):
+                    emit('cset', _reg(ref_val(i.to), KW), Arm64Condition.EQ)
+                return
+
             emit('ldaxrb', w17, addr_m)
             if i.op == O.casb:
                 exp = e.fn.con[ref_val(i.arg1)].bits
@@ -664,7 +681,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         # The memo of what an Ins assembles to (asmemit.py). The key is the Ins - its op, its class, its refs: a
         # temporary's number, and of any other ref what `_ref_key` says - and that, and whether the target is apple's
         # (the memo's flavor), are all `_emitins` reads to write its instructions.
-        memo: InsMemo = ins_memo(self._ctx, ('arm64', self._ctx.T.apple, e.use_pool))
+        memo: InsMemo = ins_memo(self._ctx, ('arm64', self._ctx.T.apple, self._ctx.T.lse, e.use_pool))
         buf = asm.buffer
 
         b: Blk | None = e.fn.start

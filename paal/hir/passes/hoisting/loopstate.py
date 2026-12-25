@@ -5,6 +5,7 @@ import typing as ta
 from ....utils import dataclasses as dc
 from ...ir.graphs import Block
 from ...ir.graphs import Graph
+from ...ir.ops import ObjectLock
 from ...ir.ops import Op
 from ...ir.states import FrameState
 from ...ir.values import Value
@@ -51,6 +52,9 @@ class LoopMutations:
     has_array_mut: bool
     has_call_c: bool
     killed_in_loop: frozenset[Value]
+    obj_lock_ok: bool = False
+    already_locked_owners: ta.Mapping[Value, bool] = dc.field(default_factory=dict)
+    exit_feeding_owners: frozenset[Value] = frozenset()
 
     def len_mut_ok(self, kind: type | None) -> bool:
         return (
@@ -120,5 +124,7 @@ class HoistAccumulator:
     skipped_guard_types: set[Value] = dc.field(default_factory=set)
     hoisted_ref_fields: list[tuple[Op, dict[Value, Value]]] = dc.field(default_factory=list)
     cond_array_refs: set[Value] = dc.field(default_factory=set)
+    next_lock_slot: int = 0
+    obj_locks: dict[Value, ObjectLock] = dc.field(default_factory=dict)
     cur_idx: int = 0
     doms_all_be: bool = False

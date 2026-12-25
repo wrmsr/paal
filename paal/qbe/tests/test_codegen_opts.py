@@ -302,9 +302,130 @@ def test_branch_on_casb_flags(arch):
     asm = _compile_both_and_check_parity(_atomic_il(513), arch)
     if arch == 'amd64':
         assert 'lock cmpxchgb' in asm and '\tset' not in asm
+    elif arm64_targ.t_arm64().lse:
+        assert 'casalb' in asm and 'ldaxrb' not in asm and 'cset' not in asm
     else:
         assert 'ldaxrb' in asm and 'lsr #8' in asm and 'stlxrb' in asm
         assert 'cset' not in asm
+
+
+def test_arm64_lse_casb_and_flag_fusion():
+    """M2: ARMv8.1 LSE emits single-instruction `casalb` with NZCV flag-fusion, parity, and live qemu execution."""
+
+    from ...asm.objfmts.elf.writing import ElfWriter
+
+    il = _atomic_il(513)
+    il_zero = _atomic_il(256)  # exp=0, des=1 (ob_mutex try-lock shape!)
+    for src_il in (il, il_zero):
+        # 1. Explicit lse=False emits LL/SC
+        ctx_llsc = util.Context()
+        util.set_target(ctx_llsc, arm64_targ.t_arm64(lse=False))
+        ctx_llsc.options['textonly'] = True
+        buf_llsc = io.StringIO()
+        Driver(ctx_llsc, buf_llsc).parse(io.StringIO(src_il), '-')
+        asm_llsc = buf_llsc.getvalue()
+        assert 'ldaxrb' in asm_llsc and 'stlxrb' in asm_llsc and 'casalb' not in asm_llsc and 'cset' not in asm_llsc
+
+        # 2. Explicit lse=True emits single-instruction LSE `casalb` and matches text-parsed bytes identically
+        ctx_lse = util.Context()
+        util.set_target(ctx_lse, arm64_targ.t_arm64(lse=True))
+        ctx_lse.options['textonly'] = True
+        buf_lse = io.StringIO()
+        Driver(ctx_lse, buf_lse).parse(io.StringIO(src_il), '-')
+        asm_lse = buf_lse.getvalue()
+        assert 'casalb' in asm_lse and 'ldaxrb' not in asm_lse and 'stlxrb' not in asm_lse and 'cset' not in asm_lse
+
+        ctx_dir = util.Context()
+        util.set_target(ctx_dir, arm64_targ.t_arm64(lse=True))
+        ctx_dir.options.update(ssa_input=True, textonly=True)
+        out = AsmOut(Arch.ARM64)
+        Driver(ctx_dir, None, asm=out).parse(io.StringIO(src_il), '-')
+        mod_direct = out.finish(ctx_dir)
+        mod_text = assemble_text(asm_lse, Arch.ARM64, dialect=AsmDialect.ELF)
+        b_direct = next(s.data for s in mod_direct.sections if s.kind == SectionKind.TEXT)
+        b_text = next(s.data for s in mod_text.sections if s.kind == SectionKind.TEXT)
+        assert b_direct == b_text
+
+    # 3. Live execution under qemu-aarch64 (when cross toolchain is installed)
+    cc_run = fuzz.runner('arm64')
+    if cc_run is None:
+        return
+    cc, run = cc_run
+    exec_il = """
+export function w $try_lock(l %p) {
+@start
+    %ok =w casb %p, 256
+    ret %ok
+}
+export function w $cas_branch(l %p, l %packed) {
+@start
+    %ok =w casb %p, %packed
+    jnz %ok, @hit, @miss
+@hit
+    ret 100
+@miss
+    ret 200
+}
+"""
+    ctx_exec = util.Context()
+    util.set_target(ctx_exec, arm64_targ.t_arm64(lse=True))
+    ctx_exec.options.update(ssa_input=True, textonly=True)
+    out_exec = AsmOut(Arch.ARM64)
+    Driver(ctx_exec, None, asm=out_exec).parse(io.StringIO(exec_il), '-')
+    obj = ElfWriter(Arch.ARM64).write(out_exec.finish(ctx_exec))
+    drv = """
+#include <stdint.h>
+extern int try_lock(uint8_t *p);
+extern int cas_branch(uint8_t *p, uint64_t packed);
+int main(void) {
+    uint8_t b = 0;
+    if (try_lock(&b) != 1 || b != 1) return 1;
+    if (try_lock(&b) != 0 || b != 1) return 2;
+    if (cas_branch(&b, (5ULL << 8) | 1ULL) != 100 || b != 5) return 3;
+    if (cas_branch(&b, (9ULL << 8) | 1ULL) != 200 || b != 5) return 4;
+    return 0;
+}
+"""
+    with tempfile.TemporaryDirectory() as td:
+        obj_p = os.path.join(td, 'lse.o')
+        c_p = os.path.join(td, 'drv.c')
+        exe_p = os.path.join(td, 'lse.exe')
+        with open(obj_p, 'wb') as f:
+            f.write(obj)
+        with open(c_p, 'w') as f:
+            f.write(drv)
+        subprocess.run([*cc, '-O1', '-o', exe_p, c_p, obj_p], check=True)
+        subprocess.run([*run, exe_p], check=True)
+
+
+@pytest.mark.parametrize('arch', ['amd64', 'arm64'])
+def test_rega_abi_copy_hints_eliminate_redundant_moves(arch):
+    """L3d: pre-seeding conflict-free ABI copy hints eliminates redundant moves on return & call-result values."""
+
+    il = """
+export function l $sum_ret(l %n) {
+@start
+    %c0 =w csgtl %n, 0
+    jnz %c0, @loop, @exit0
+@exit0
+    ret 0
+@loop
+    %i =l phi @start 0, @loop %i1
+    %s =l phi @start 0, @loop %s1
+    %s1 =l add %s, %i
+    %i1 =l add %i, 1
+    %c =w csltl %i1, %n
+    jnz %c, @loop, @done
+@done
+    ret %s1
+}
+"""
+    asm = _compile_both_and_check_parity(il, arch)
+    if arch == 'amd64':
+        # Return value `%s1` is computed directly in `%rax` without a final `movq %r, %rax` before `ret`.
+        lines = [ln.strip() for ln in asm.splitlines() if ln.strip()]
+        ret_idx = next(i for i, ln in enumerate(lines) if ln == 'ret' and i > 4)
+        assert not (lines[ret_idx - 1].startswith('mov') and lines[ret_idx - 1].endswith(', %rax')), asm
 
 
 @pytest.mark.parametrize('arch', ['amd64', 'arm64'])

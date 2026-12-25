@@ -2273,6 +2273,12 @@ def test_memory_model_strict_and_relaxed_hir_and_linearizability() -> None:
             bad += box[0] * (1 - s.flag)
         return bad
 
+    def loop_flag_dict(s: _State, d: dict[int, int], n: int) -> int:
+        bad = 0
+        for i in range(n):
+            bad += d[i] * (1 - s.flag)
+        return bad
+
     def straight_flag_box(s: _State, box: list[int]) -> int:
         a = s.flag
         b = box[0]
@@ -2340,6 +2346,8 @@ def test_memory_model_strict_and_relaxed_hir_and_linearizability() -> None:
     xs = [1, 2, 3, 4, 5, 6, 7, 8]
     box0 = [0]
     box1 = [1]
+    dict0 = {i: 0 for i in range(10)}
+    dict1 = {i: 1 for i in range(10)}
 
     # 1. Default (`strict`) mode IR + API guard + concurrent linearizability.
     with hir_session(threshold=2):
@@ -2347,9 +2355,17 @@ def test_memory_model_strict_and_relaxed_hir_and_linearizability() -> None:
         with pytest.raises(RuntimeError, match='memory_model'):
             paal_api.install(memory_model='relaxed')
 
+        # Lockable loop (`list` item + `LoadField`): `strict` hoists `s.flag` safely behind `ObjectLock`+`ArrayUnlock`.
         drive(loop_flag_box, [(_State(0), box0, 10), (_State(1), box1, 10)])
         g_lfb_s = graph_of(loop_flag_box)
-        assert 'LoadField' in g_lfb_s and g_lfb_s.index('LoadField') > g_lfb_s.index('phi'), g_lfb_s
+        assert 'ObjectLock' in g_lfb_s and 'ArrayUnlock' in g_lfb_s, g_lfb_s
+        assert g_lfb_s.index('ObjectLock') < g_lfb_s.index('LoadField') < g_lfb_s.index('phi'), g_lfb_s
+
+        # Non-lockable loop (`dict` lookup can take blocking critical section): `strict` keeps `LoadField` in loop body.
+        drive(loop_flag_dict, [(_State(0), dict0, 10), (_State(1), dict1, 10)])
+        g_lfd_s = graph_of(loop_flag_dict)
+        assert 'ObjectLock' not in g_lfd_s, g_lfd_s
+        assert 'LoadField' in g_lfd_s and g_lfd_s.index('LoadField') > g_lfd_s.index('phi'), g_lfd_s
 
         drive(straight_flag_box, [(_State(1), box1)])
         g_sfb_s = graph_of(straight_flag_box)
@@ -2367,10 +2383,11 @@ def test_memory_model_strict_and_relaxed_hir_and_linearizability() -> None:
         g_prc_s = graph_of(pure_range_cfg)
         assert g_prc_s.count('LoadField') == 2, g_prc_s
         assert g_prc_s.rindex('LoadField') < g_prc_s.index('phi'), g_prc_s
+        assert 'ObjectLock' not in g_prc_s, g_prc_s
 
         drive(partial_phi_and_flag, [(_State(0, 1), 10)])
         g_ppf_s = graph_of(partial_phi_and_flag)
-        assert g_ppf_s.index('LoadField') > g_ppf_s.index('phi'), g_ppf_s
+        assert 'ObjectLock' in g_ppf_s and 'ArrayUnlock' in g_ppf_s, g_ppf_s
 
         drive(b2_single_field, [(_State(), 10)])
         g_b2s_s = graph_of(b2_single_field)
@@ -2414,9 +2431,17 @@ def test_memory_model_strict_and_relaxed_hir_and_linearizability() -> None:
     with hir_session(threshold=2, memory_model='relaxed'):
         drive(loop_flag_box, [(_State(0), box0, 10), (_State(1), box1, 10)])
         g_lfb_r = graph_of(loop_flag_box)
+        assert 'ObjectLock' not in g_lfb_r, g_lfb_r
         assert 'LoadField' in g_lfb_r and g_lfb_r.index('LoadField') < g_lfb_r.index('phi'), g_lfb_r
         assert loop_flag_box(_State(0), box1, 5) == 5
         assert loop_flag_box(_State(1), box1, 5) == 0
+
+        drive(loop_flag_dict, [(_State(0), dict0, 10), (_State(1), dict1, 10)])
+        g_lfd_r = graph_of(loop_flag_dict)
+        assert 'ObjectLock' not in g_lfd_r, g_lfd_r
+        assert 'LoadField' in g_lfd_r and g_lfd_r.index('LoadField') < g_lfd_r.index('phi'), g_lfd_r
+        assert loop_flag_dict(_State(0), dict1, 5) == 5
+        assert loop_flag_dict(_State(1), dict1, 5) == 0
 
         drive(straight_flag_box, [(_State(1), box1)])
         g_sfb_r = graph_of(straight_flag_box)
@@ -2442,7 +2467,10 @@ def test_memory_model_strict_and_relaxed_hir_and_linearizability() -> None:
     with hir_session(threshold=2, memory_model='strict'):
         drive(loop_flag_box, [(_State(0), box0, 10), (_State(1), box1, 10)])
         g_lfb_s2 = graph_of(loop_flag_box)
-        assert 'LoadField' in g_lfb_s2 and g_lfb_s2.index('LoadField') > g_lfb_s2.index('phi'), g_lfb_s2
+        assert 'ObjectLock' in g_lfb_s2 and 'ArrayUnlock' in g_lfb_s2, g_lfb_s2
+        drive(loop_flag_dict, [(_State(0), dict0, 10), (_State(1), dict1, 10)])
+        g_lfd_s2 = graph_of(loop_flag_dict)
+        assert 'ObjectLock' not in g_lfd_s2 and g_lfd_s2.index('LoadField') > g_lfd_s2.index('phi'), g_lfd_s2
 
     # Value parity for both modes.
     check(loop_flag_box, [(_State(0), box0, 10), (_State(1), box1, 10)], [(_State(0), box1, 7)])

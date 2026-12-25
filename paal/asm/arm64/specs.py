@@ -519,6 +519,12 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
         put(_spec(mn, base32, _w(16), _w(0), MemBaseField()))
         put(_spec(mn, base32 | 0x40000000, _x(16), _x(0), MemBaseField()))
 
+    for mn, base8 in (
+            ('casb', 0x08a07c00), ('casab', 0x08e07c00),
+            ('caslb', 0x08a0fc00), ('casalb', 0x08e0fc00),
+    ):
+        put(_spec(mn, base8, _w(16), _w(0), MemBaseField()))
+
     # floating point
 
     put(_spec('fmov', 0x1e204000, _vs(0), _vs(5)))

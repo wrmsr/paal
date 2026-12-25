@@ -69,15 +69,14 @@ remat:
 	mv a3, s1
 	mv a0, s1
 	call sum8
-	mv t0, a0
-	add s5, s4, t0
+	add s5, s4, a0
 	addw s3, s3, 1
-	sltu t1, s3, s2
-	beqz t1, .L6
+	sltu t0, s3, s2
+	beqz t0, .L6
 	mv s4, s5
 	j .L4
 .L6:
-	add a0, s4, t0
+	add a0, s4, a0
 	ld s1, 0(sp)
 	ld s2, 8(sp)
 	ld s3, 16(sp)

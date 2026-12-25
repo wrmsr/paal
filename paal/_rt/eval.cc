@@ -50,6 +50,11 @@ uint64_t own_monitors = 0;
 uintptr_t clean_ivers = UINTPTR_MAX;
 uintptr_t monitored_ivers = UINTPTR_MAX;
 
+// Sticky flag raised when any code object is marked with `@compile_under_instrumentation` or attached with
+// `run_under_monitoring=True`. While zero (every normal process), `eval_frame` bypasses CodeState lookup, counting,
+// and queueing completely whenever monitoring is active and tail-calls `_PyEval_EvalFrameDefault`.
+int any_monitoring_mark = 0;
+
 
 // === TLBC switch, yield teardown, generator creation & deopt handoff ===
 
@@ -504,24 +509,45 @@ eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
     }
 
     PyCodeObject *code = _PyFrame_GetCode(frame);
+    bool monitored = false;
+    if (__builtin_expect(throwflag == 0, 1)) {
+        monitored = monitoring_active_tstate(tstate, code);
+        if (__builtin_expect(monitored, 0)) {
+            if (
+                __builtin_expect(
+                    _Py_atomic_load_int_relaxed(&any_monitoring_mark) == 0 &&
+                    _Py_atomic_load_int_relaxed(&sync_mode) == 0 &&
+                    !tls_self,
+                    1
+                )
+            ) {
+                RtState *hot = static_cast<RtState *>(_Py_atomic_load_ptr_acquire(&hot_state));
+                if (
+                    __builtin_expect(
+                        hot == nullptr || _Py_atomic_load_int_relaxed(&hot->monitoring_override) == 0,
+                        1
+                    )
+                ) {
+                    return _PyEval_EvalFrameDefault(tstate, frame, 0);
+                }
+            }
+        }
+    }
+
     RtState *state = nullptr;
     CodeState *code_state = hot_code_state(tstate, code, &state);
     if (code_state == nullptr) {
         return eval_frame_locked(tstate, frame, throwflag);
     }
 
-    bool monitored = false;
-    if (__builtin_expect(throwflag == 0, 1)) {
-        monitored = monitoring_active_tstate(tstate, code);
-        if (__builtin_expect(!monitored, 1)) {
-            JitEntry fast = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&code_state->fast_gen_entry));
-            if (
-                __builtin_expect(fast != nullptr &&
-                !_Py_atomic_load_int_relaxed(&state->call_stats) &&
-                _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at) == 0, 1)
-            ) {
-                return run_native(tstate, frame, fast, code_state);
-            }
+    if (__builtin_expect(throwflag == 0 && !monitored, 1)) {
+        JitEntry fast = reinterpret_cast<JitEntry>(_Py_atomic_load_ptr_acquire(&code_state->fast_gen_entry));
+        if (
+            __builtin_expect(fast != nullptr &&
+            !_Py_atomic_load_int_relaxed(&state->call_stats) &&
+            _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at) == 0, 1)
+        ) {
+            return run_native(tstate, frame, fast, code_state);
         }
     }
 
@@ -610,6 +636,9 @@ vectorcall_entry(PyObject *func, PyObject *const *args, size_t nargsf, PyObject 
         return default_function_vectorcall(func, args, nargsf, kwnames);
     }
     if (__builtin_expect(!global_monitors_clean(tstate), 0)) {
+        if (__builtin_expect(_Py_atomic_load_int_relaxed(&any_monitoring_mark) == 0, 1)) {
+            return default_function_vectorcall(func, args, nargsf, kwnames);
+        }
         RtState *state = nullptr;
         CodeState *cs = hot_code_state(
             tstate, reinterpret_cast<PyCodeObject *>(f->func_code), &state);

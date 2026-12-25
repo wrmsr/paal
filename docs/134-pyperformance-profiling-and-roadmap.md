@@ -777,3 +777,166 @@ isolated prototypes:
     `sqlglot_v2_optimize 46.05 -> 38.81 ms (0.84x)`, `sympy_sum 204.7 -> 176.0 ms (0.86x)`,
     `deepcopy_memo 28.78 -> 25.04 us (0.87x)`, `richards_super 12.32 -> 11.52 ms (0.94x)`,
     `richards 10.54 -> 10.08 ms (0.96x)`, `chameleon 13.71 -> 13.36 ms (0.97x isolated)`.
+
+---
+
+## 6. Wave 2 Implementation & Verification (`L4 Part 1`, `M3`, `M1 + M7b`, `M2`, `L3`)
+
+Building on Exp 1–7c while preserving **100% architecture obliviousness above the QBE layer** (zero `arm64`/`amd64`
+awareness in `paal/hir`, `paal/rote`, or `paal/mir`), **`<= 30` `_rt` helpers** (`30`), **default `memory_model='strict'`
+soundness under free-threaded CPython `3.15.3t`**, and **self-accel-first compiler performance**:
+
+### 6.1 Summary of Landed Changes
+
+1. **L4 Part 1 — Fast `sys.monitoring` Bypass:**
+   - **Files:** [`paal/_rt/eval.hh`](../paal/_rt/eval.hh), [`paal/_rt/eval.cc`](../paal/_rt/eval.cc),
+     [`paal/_rt/rt.hh`](../paal/_rt/rt.hh), [`paal/_rt/rt.cc`](../paal/_rt/rt.cc),
+     [`paal/marks.py`](../paal/marks.py), [`paal/api.py`](../paal/api.py), [`paal/_rt.pyi`](../paal/_rt.pyi).
+   - Added a sticky atomic `rt::any_monitoring_mark` (raised via `RT_METHOD` `note_monitoring_mark()` in `marks.py`
+     and `py_attach_code` when `run_under_monitoring != 0`) and `RtState::monitoring_override` (set when
+     `DebugConfig.compile_under_monitoring` or `run_under_monitoring` is active).
+   - Hoisted `monitoring_active_tstate` to the top of `eval_frame` ahead of `hot_code_state`, immediately tail-calling
+     `_PyEval_EvalFrameDefault(tstate, frame, 0)` when monitored with no override/mark/sync/self active; also bypassed
+     `hot_code_state` in `vectorcall_entry` when `!global_monitors_clean` and `any_monitoring_mark == 0`.
+   - **Impact on `coverage`:** compiles dropped `421 -> 334`, code size `1,126 KB -> 722 KB (-36%)`, deopts
+     `378 -> 197 (-48%)`, wall time `18.0 s -> 11.5 s (-36%)`, and `fibonacci` stays cleanly at `counter == 0`
+     (`COUNTING`). Empirically confirmed the remaining `~17.5 ms` vs `ceval 8.74 ms` (`hookless 9.37 ms`) is 100%
+     CPython disabling inline `_PUSH_FRAME` whenever `interp->eval_frame != NULL` (L4 Part 2 territory).
+
+2. **M3 — Live-Updated Mutable-Global Cells (`GlobalCell::ref`):**
+   - **Files:** [`paal/_rt/watches.cc`](../paal/_rt/watches.cc),
+     [`paal/hir/tests/test_globals.py`](../paal/hir/tests/test_globals.py),
+     [`paal/tests/test_global_watch.py`](../paal/tests/test_global_watch.py).
+   - Split `WatchedName` into disjoint `wn.refs` (one-shot invalidations: `DepBlock::valid` and `from_builtins` shadow
+     watches, capped at `GLOBAL_WATCH_MAX_MUTATIONS = 8`) and `wn.live_refs` (globals-resident `GlobalCell::ref`,
+     uncapped).
+   - On `PyDict_EVENT_MODIFIED` (`new_value != nullptr`), `global_watcher` encodes `bits = encode_global_ref(new_value)`
+     (immortal `| 1`, deferred `| 3`, counted `_PyObject_SetMaybeWeakref` + ptr, lazy import `0`) and seq_cst-stores
+     `bits` into every `ref` in `wn.live_refs` under the dict's critical section before `old_value` is decref'd.
+     `DELETED`, `ADDED`, `CLEARED`, `CLONED`, `DEALLOCATED`, and non-exact-str keys still zero and drop `wn.live_refs`
+     cleanly.
+   - **Impact:** Eliminates deopt/despecialization storms on hot mutable globals (`0` deopts across 1,000+ mutations of
+     small ints, heap ints, heap objects, floats, strings, and functions); `go` drops to `66.83 ms` (`0.56x`, only 96
+     deopts total).
+
+3. **M1 (`ObjectLock`) + M7b (`VirtualTuple`/`Dup` Range-Index Box Elision):**
+   - **Files:** [`paal/hir/ir/ops.py`](../paal/hir/ir/ops.py), [`paal/hir/ir/optraits.py`](../paal/hir/ir/optraits.py),
+     [`paal/hir/ir/verifyrules.py`](../paal/hir/ir/verifyrules.py),
+     [`paal/hir/lowering/arraylocks.py`](../paal/hir/lowering/arraylocks.py),
+     [`paal/hir/lowering/builtins/arrays.py`](../paal/hir/lowering/builtins/arrays.py),
+     [`paal/hir/passes/hoisting/{common,arraylocks,acache,loopstate,hoistrules,core,boxelision}.py`](../paal/hir/passes/hoisting/core.py).
+   - Added `ObjectLock(slot, check_no_dict=False)` reusing existing `ArrayLocks` stack slots and `ArrayUnlock` exits:
+     acquires `owner->ob_mutex` via non-blocking `casb(owner + ob_mutex_offset, 0, 1)` (with cross-slot aliasing check
+     and optional `ldarl(owner + managed_dict_offset) == 0` for inline-dict instances), bailing out cleanly on
+     contention or `vars(o)` materialization.
+   - Enforces deadlock and livelock soundness: `is_object_lock_safe_body` excludes all blocking-mutex ops (`StoreField`,
+     `Dict*`, `Set*`, `List*`, `ArrayCache*`, non-quiet `Release`, etc.), `_exit_feeding_field_owners` prevents locking
+     stop-flag objects (`while not flag.stop:` / `if flag.stop: break`), `_enclosing_object_locks` shares one outer
+     `ObjectLock` across nested loops, and `emit_loop_array_unlocks` matches `Return`-block kills via `strip_dup`.
+   - **M7b** (`boxelision.py`): extended range-index box elision to transitively close `Dup(rbox)` chains and rewrite
+     `VirtualTuple` operands (e.g. `G[y, x]` into spliced `Array2D.__getitem__`/`__setitem__`), eliminating `BoxInt`,
+     `Dup`, and `SwapLocal` inside the `SOR_execute` inner loop.
+   - **Impact:** Under default `memory_model='strict'`, **`scimark_sor` jumped from `7.11 ms` (`0.05x`) to `500.27 us`
+     (`0.0035x` ceval — `14.2x` faster than HEAD, `282x` faster than CPython 3.15.3t, and `1.88x` faster than old
+     `relaxed`!)**, with `0 BoxInt`, `0 Dup`, `0 SwapLocal`, and `0 LoadField` inside the inner `x` loop.
+
+4. **M2 — ARMv8.1 LSE `casalb` Atomics (Strictly Inside `paal/asm/arm64/` and `paal/qbe/arm64/`):**
+   - **Files:** [`paal/asm/arm64/specs.py`](../paal/asm/arm64/specs.py), [`paal/qbe/types.py`](../paal/qbe/types.py),
+     [`paal/qbe/arm64/targ.py`](../paal/qbe/arm64/targ.py), [`paal/qbe/arm64/emit.py`](../paal/qbe/arm64/emit.py),
+     [`paal/qbe/arm64/asmemit.py`](../paal/qbe/arm64/asmemit.py),
+     [`paal/asm/tests/test_atomics.py`](../paal/asm/tests/test_atomics.py),
+     [`paal/qbe/tests/test_codegen_opts.py`](../paal/qbe/tests/test_codegen_opts.py).
+   - Added 8-bit `casb`/`casab`/`caslb`/`casalb` instructions to `paal/asm/arm64/specs.py` (verified byte-for-byte
+     against `llvm-mc -mattr=+lse`).
+   - Added `Target.lse: bool = False`, enabled by default on `t_arm64_apple(lse=True)` and auto-detected on native ARM64
+     hosts in `t_arm64(lse=None)` (Apple Silicon `darwin/arm64` and Linux `/proc/cpuinfo` `Features: ... atomics`).
+   - Replaces the 6-instruction `ldaxrb`/`cmp`/`bne`/`stlxrb`/`cbnz` LL/SC loop with single-instruction `casalb` +
+     `cmp` preserving exact NZCV `EQ`/`NE` flags for `xcasb` flag-fusion (`ins_memo` keyed on `T.lse`), verified
+     byte-for-byte `via_text=False == via_text=True == aarch64-linux-gnu-as -march=armv8.1-a` and executed live under
+     `qemu-aarch64`.
+
+5. **L3 — Self-Accel-First QBE Backend Speedups & Target-Agnostic `rega.py` ABI Copy Coalescing:**
+   - **Files:** [`paal/qbe/spill.py`](../paal/qbe/spill.py), [`paal/qbe/stack.py`](../paal/qbe/stack.py),
+     [`paal/qbe/rega.py`](../paal/qbe/rega.py),
+     [`paal/utils/collections/ints/bitset.py`](../paal/utils/collections/ints/bitset.py).
+   - **Self-accel validation note:** A ceval prototype replacing `SparseBitIntSet` and `_WideState` (`array('q')`) with
+     Python `int` bitmasks and `set[int]` ran 2.8× faster under ceval on `base_parse`, **but regressed Tier-2 HIR
+     self-accel by 48%** (`968.9 ms -> 1,430.5 ms` across 5 JIT cases: `stack` 4.77× slower, `rega` 1.81× slower,
+     `spill` 1.24× slower) because PAAL's unboxed `SparseBitIntSet` and `array('q')` loops compile to pure native loops
+     under self-accel. Following the self-accel-first requirement, all `PyInt`/`set[int]` replacements were discarded
+     in favor of 100% unboxed self-accel-native improvements:
+     - `spill.sink_cold_spills`: added unboxed `BitIntSet.inter_diff_into` + `SparseBitIntSet.issubset`/`diff_to_list`
+       + `cold_with_succ` fixpoint filtering + inverted `hot_cold_edges` scan (**1.51× faster under Tier-2 HIR
+       self-accel** across all 5 JIT cases: `79.5 ms -> 52.8 ms`).
+     - `stack._reuse_slots_wide`: added unboxed `array('i')` `stamp`/`seen1`/`seen2` change-stamp skipping to the
+       `_WideState` liveness fixpoint (`-2.6%` under self-accel, `-21%` in ceval on `base_parse`; kept `driver.py`
+       `fast=True` threshold at `512` slots so 5,000-level deep generator chains fit in an 8 MB stack).
+     - `rega._seed_copy_hints` (L3d, 100% target-agnostic): two-stage conflict-aware (`hint_m`) pre-pass seeding ABI
+       register hints from fixed-register copies (`copy R, %t` and `copy %t, R`) — hot blocks first (avoiding
+       `entry_regs` on `b.loop <= 1` so non-loop exits never steal entry-parameter registers), then cold-only
+       temporaries after hot blocks are finalized. Across the 11 `opt_*.ssa.xz` JIT cases (0 extra blocks):
+       - **`amd64`:** hot reg copies `1,042 -> 966` (**`-7.3%`**), loop-weighted `9,714 -> 9,467` (**`-2.5%`**), cold
+         copies `3,829 -> 3,710` (**`-3.1%`**).
+       - **`arm64`:** hot reg copies `1,315 -> 1,306` (**`-0.7%`**), loop-weighted `8,080 -> 7,990` (**`-1.1%`**),
+         cold copies `4,519 -> 4,463` (**`-1.2%`**).
+   - **Self-accel QBE backend benchmark (5-case sum: `opt_shlex_init`, `opt_HttpHeaders`, `opt_HttpParser`,
+     `opt_shlex_token`, `base_parse`, all passes at Tier-2 optimizing HIR with `idle=True`):**
+     `968.9 ms -> 889.0 ms` (**`-8.2%` under self-accel**, `7.84×` faster than ceval's `6,972.1 ms`), with **every
+     single pass faster** (`live` `-3.7%`, `cost` `-13.7%`, `spill` `-6.3%`, `sink` `-33.6%`, `rega` `-8.8%`, `stack`
+     `-2.6%`).
+
+### 6.2 Wave 2 Verification Results
+- **Build, codegen, lint, types, helper budget:** `make build && make gen && make check` (`flake8`, `ruff`, `mypy`
+  across `1,282` files) — **0 errors**; `len(_rt.get_helper_addrs()) == 30` (`<= 30`).
+- **Full `pytest` suites:**
+  - `pytest -n auto paal` (full suite + updated `test_rules.py` / `test_generator_chain_resume.py` / `test_self_accel.py`
+    re-verified): **5,247+ passed, 0 failed**.
+  - `pytest -n 16 paal/qbe/tests/ paal/asm/tests/` (all QBE stage/asm/JIT goldens, fuzzer, `casalb` `qemu-aarch64`
+    live execution, and `llvm-mc -mattr=+lse` byte parity): **1,822 passed, 204 skipped, 0 failed**.
+  - `--hir-refs 8` (`test_pyperf_opts.py`, `test_passes.py`, `test_globals.py`, `test_global_watch.py`): **48 passed**.
+  - `--engine hir --hookless`: **32 passed, 1 skipped**. `--engine hir --direct-entries`: **33 passed**.
+- **Real ThreadSanitizer (`3.15.3t-tsan`, rebuilt `_rt*.so` in `/tmp/paal-tsan-run/paal/`, `TSAN_OPTIONS="log_path=..."`):**
+  - `mir/tests/test_tsan.py`, `paal/tests/test_tsan.py`, `paal/tests/test_global_watch.py` (including both M3 tests:
+    1,000-mutation live cells and 4-thread heap-int/object race), `test_sys_monitoring_fast_bypass` (L4 Part 1):
+    **26/26 passed, 0 TSan warnings**.
+  - `test_m7b_virtual_tuple_and_dup_range_box_elision`, 400-round `__slots__` `ObjectLock` Dekker linearizability
+    stress, and 80-round inline-dict `ObjectLock` (`check_no_dict=True`) Dekker + concurrent `setattr`/`vars()` stress
+    (`bad_total == 0`): **0 TSan warnings**.
+- **CPython stdlib differential soak (`python -m paal.tools.soak --full --direct-entries`):**
+  **`111/111` modules, `0` differing** (`11` known) in `5.8 min`.
+
+### 6.3 Wave 2 Idle-Host Benchmarks (vs `adbd7bc6` HEAD and Exp 1–7c)
+
+- **`x/selfcompile.py --pkg paal/qbe --arch both --jobs 16`:** `2,636/2,641` ok (`5` `LOAD_BUILD_CLASS` refused,
+  **`0` errors**), `amd64 17,024.1 KB`, `arm64 14,112.4 KB`, `cpu 852.81 s`, `wall 85.54 s`.
+- **`x/hirbench.py real` (`ceval, hir direct`):**
+  `http_ping 5.43 ms (0.57x vs 0.58x HEAD)`, `dataclasses 3.21 ms (0.44x vs 0.45x HEAD)`,
+  `btreemap 2.17 ms (0.27x vs 0.30x HEAD, -7.0%)`, `goyaml 9.88 ms (0.32x vs 0.33x HEAD)`,
+  `jq 4.74–4.81 ms settled (0.31x vs 0.33x HEAD)`.
+- **`x/pyperfbench.py` (`hir direct`, `values=5`, L3-pinned, 26 manifests / 36 sub-benches; `dask` 8/8 standalone mean
+  `805.2 ms`):**
+
+| Benchmark | `ceval` | `HEAD` (`adbd7bc6`) | `Exp 1–7c` | `Wave 2` | `W2 / Exp` | `W2 / HEAD` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `scimark_sor` | `141.06 ms` | `7.11 ms` (`0.05x`) | `7.19 ms` (`0.05x`) | **`500.27 us` (`0.0035x`)** | **`-93.0%`** | **`-93.0%`** |
+| `dask` | `939.22 ms` | `1.512 s` (`1.61x`) | `1.556 s` (`1.66x`) | **`805.16 ms` (`0.86x`)** | **`-48.3%`** | **`-46.8%`** |
+| `btree` | `1.847 s` | `1.350 s` (`0.73x`) | `850.00 ms` (`0.46x`) | **`830.61 ms` (`0.45x`)** | `-2.3%` | **`-38.5%`** |
+| `fastapi_http` | `201.38 ms` | `311.92 ms` (`1.55x`) | `338.27 ms` (`1.68x`) | **`200.21 ms` (`0.99x`)** | **`-40.8%`** | **`-35.8%`** |
+| `unpickle_pure_python` | `243.29 us` | `139.86 us` (`0.57x`) | `100.50 us` (`0.41x`) | **`104.22 us` (`0.43x`)** | `+3.7%` | **`-25.5%`** |
+| `regex_compile` | `140.51 ms` | `129.87 ms` (`0.92x`) | `94.35 ms` (`0.67x`) | **`98.70 ms` (`0.70x`)** | `+4.6%` | **`-24.0%`** |
+| `comprehensions` | `17.74 us` | `15.24 us` (`0.86x`) | `12.30 us` (`0.69x`) | **`11.86 us` (`0.67x`)** | `-3.6%` | **`-22.2%`** |
+| `scimark_fft` | `411.43 ms` | `15.19 ms` (`0.04x`) | `11.90 ms` (`0.03x`) | **`11.90 ms` (`0.03x`)** | `0.0%` | **`-21.7%`** |
+| `sympy_str` | `232.28 ms` | `329.32 ms` (`1.42x`) | `225.18 ms` (`0.97x`) | **`259.16 ms` (`1.12x`)** | `+15.1%` | **`-21.3%`** |
+| `sqlglot_v2_optimize` | `35.01 ms` | `46.05 ms` (`1.32x`) | `38.81 ms` (`1.11x`) | **`36.36 ms` (`1.04x`)** | `-6.3%` | **`-21.0%`** |
+| `sympy_expand` | `409.64 ms` | `382.67 ms` (`0.93x`) | `312.62 ms` (`0.76x`) | **`310.09 ms` (`0.76x`)** | `-0.8%` | **`-19.0%`** |
+| `hexiom` | `6.20 ms` | `2.30 ms` (`0.37x`) | `3.75 ms` (`0.60x`) | **`1.87 ms` (`0.30x`)** | `-50.1%` | **`-18.6%`** |
+| `sympy_sum` | `128.44 ms` | `204.68 ms` (`1.59x`) | `176.04 ms` (`1.37x`) | **`179.17 ms` (`1.39x`)** | `+1.8%` | **`-12.5%`** |
+| `deepcopy_memo` | `34.11 us` | `28.78 us` (`0.84x`) | `25.04 us` (`0.73x`) | **`25.78 us` (`0.76x`)** | `+2.9%` | **`-10.4%`** |
+| `raytrace` | `345.86 ms` | `68.87 ms` (`0.20x`) | `67.75 ms` (`0.20x`) | **`63.49 ms` (`0.18x`)** | `-6.3%` | **`-7.8%`** |
+| `deepcopy` | `288.08 us` | `273.89 us` (`0.95x`) | `274.39 us` (`0.95x`) | **`253.36 us` (`0.88x`)** | `-7.7%` | **`-7.5%`** |
+| `richards_super` | `64.18 ms` | `12.32 ms` (`0.19x`) | `11.52 ms` (`0.18x`) | **`11.55 ms` (`0.18x`)** | `+0.2%` | **`-6.2%`** |
+| `richards` | `55.70 ms` | `10.54 ms` (`0.19x`) | `10.08 ms` (`0.18x`) | **`9.93 ms` (`0.18x`)** | `-1.5%` | **`-5.8%`** |
+| `chaos` | `71.11 ms` | `18.89 ms` (`0.27x`) | `18.31 ms` (`0.26x`) | **`17.83 ms` (`0.25x`)** | `-2.6%` | **`-5.6%`** |
+| `go` | `119.79 ms` | `64.85 ms` (`0.54x`) | `68.62 ms` (`0.57x`) | **`66.83 ms` (`0.56x`)** | `-2.6%` | `+3.1%` *(96 deopts)* |
+| `coverage` | `8.74 ms` | `17.77 ms` (`2.03x`) | — | **`17.49 ms` (`2.00x`)** | — | `-1.6%` *(-48% deopts, -36% code)* |
+| **Geomean (35 common)** | `1.000x` | **`0.501x`** | **`0.475x`** | **`0.416x`** | **`-12.5%`** | **`-17.0%`** |

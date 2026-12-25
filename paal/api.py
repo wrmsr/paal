@@ -392,6 +392,7 @@ def install(
     # enter `paal_eval_frame` or enqueue stdlib `threading` internals for compilation.
     start_runtime(compile_workers, self_accel=self_accel, debug=debug)
     sync_cb = _RUNTIME._drain_sync if dbg_sync else None  # noqa: SLF001
+    dbg_mon_override = bool(debug is not None and (debug.compile_under_monitoring or debug.run_under_monitoring))
     # Keep the eval-frame hook disabled on the installing thread while completing install teardown/setup so
     # internal setup helpers (`disable_scratch_runner_code`, `_disable_api_code`) never enqueue themselves.
     _rt.set_thread_disabled(True)
@@ -416,6 +417,7 @@ def install(
                     low_watermark_bytes=low_watermark_bytes,
                     evict_idle_ns=evict_idle_ns,
                     sync_callback=sync_cb,
+                    monitoring_override=dbg_mon_override,
                 )
                 if _rt.entry_mode() != 'vectorcall':
                     raise RuntimeError(
@@ -444,6 +446,7 @@ def install(
                     low_watermark_bytes=low_watermark_bytes,
                     evict_idle_ns=evict_idle_ns,
                     sync_callback=sync_cb,
+                    monitoring_override=dbg_mon_override,
                 )
                 if _rt.entry_mode() != 'hook':
                     raise RuntimeError(

@@ -121,20 +121,15 @@ _test:
 	movl $1, %eax
 	callq _printf
 	callq _t6
-	movq %rax, %rcx
-	movq %rdx, %rax
-	movq %rcx, -104(%rbp)
-	movq %rax, -96(%rbp)
+	movq %rax, -104(%rbp)
+	movq %rdx, -96(%rbp)
 	leaq -104(%rbp), %rsi
 	leaq _fmt6(%rip), %rdi
 	xorl %eax, %eax
 	callq _printf
 	callq _t7
-	movsd %xmm0, %xmm15
-	movsd %xmm1, %xmm0
-	movsd %xmm15, %xmm1
-	movq %xmm1, -48(%rbp)
-	movq %xmm0, -40(%rbp)
+	movq %xmm0, -48(%rbp)
+	movq %xmm1, -40(%rbp)
 	movss -48(%rbp), %xmm0
 	cvtss2sd %xmm0, %xmm0
 	movsd -40(%rbp), %xmm1
@@ -142,10 +137,8 @@ _test:
 	movl $2, %eax
 	callq _printf
 	callq _t8
-	movq %rax, %rcx
-	movq %rdx, %rax
-	movq %rcx, -120(%rbp)
-	movq %rax, -112(%rbp)
+	movq %rax, -120(%rbp)
+	movq %rdx, -112(%rbp)
 	movl -120(%rbp), %esi
 	movl -116(%rbp), %edx
 	movl -112(%rbp), %ecx

@@ -9,6 +9,7 @@ from ...ir.graphs import Jump
 from ...ir.graphs import Leave
 from ...ir.graphs import Return
 from ...ir.graphs import dominators
+from ...ir.ops import AbcToken
 from ...ir.ops import ArrayBuf
 from ...ir.ops import ArrayCacheLoad
 from ...ir.ops import ArrayCacheSuspend
@@ -18,6 +19,7 @@ from ...ir.ops import ArrayLen
 from ...ir.ops import ArrayUnlock
 from ...ir.ops import BackEdge
 from ...ir.ops import BisectInt
+from ...ir.ops import BuildDict
 from ...ir.ops import ByteArrayExtend
 from ...ir.ops import ByteArrayExtendZero
 from ...ir.ops import ByteArrayItem
@@ -26,11 +28,21 @@ from ...ir.ops import CallC
 from ...ir.ops import Close
 from ...ir.ops import Compare
 from ...ir.ops import Contains
+from ...ir.ops import ContainsDictInt
+from ...ir.ops import ContainsListInt
+from ...ir.ops import ContainsSetInt
+from ...ir.ops import DeleteField
+from ...ir.ops import DictGet
+from ...ir.ops import DictItem
+from ...ir.ops import DictIterVal
+from ...ir.ops import DictPop
 from ...ir.ops import Generic
 from ...ir.ops import GuardNonNull
 from ...ir.ops import GuardType
+from ...ir.ops import IsInstanceKnown
 from ...ir.ops import IsNone
 from ...ir.ops import IsSame
+from ...ir.ops import IsSubclassKnown
 from ...ir.ops import Item
 from ...ir.ops import Length
 from ...ir.ops import ListAppend
@@ -41,11 +53,20 @@ from ...ir.ops import ListSlice
 from ...ir.ops import ListSliceStep
 from ...ir.ops import ListToTuple
 from ...ir.ops import LoadField
+from ...ir.ops import ObjectLock
 from ...ir.ops import Op
 from ...ir.ops import Release
+from ...ir.ops import SetAdd
+from ...ir.ops import SetAndLen
+from ...ir.ops import SetBinop
+from ...ir.ops import SetDiscard
+from ...ir.ops import SetIorSub
+from ...ir.ops import SetIsDisjoint
 from ...ir.ops import StoreArrayDouble
 from ...ir.ops import StoreArrayInt
 from ...ir.ops import StoreByteArrayItem
+from ...ir.ops import StoreDictItem
+from ...ir.ops import StoreField
 from ...ir.ops import StoreListInt
 from ...ir.ops import StoreListSlice
 from ...ir.ops import StructPackInto
@@ -64,6 +85,7 @@ from .common import is_non_clobbering_loop
 from .common import is_single_kill
 from .common import natural_loops
 from .common import state_safe_for_hoisted_ref
+from .common import strip_dup
 
 
 ##
@@ -304,6 +326,54 @@ _LIST_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
     UnpackList,
 )
 
+# Any op whose slow/fast path can acquire a blocking `PyMutex_Lock` (critical section / ABC lock) and therefore
+# cannot safely execute while a loop-scoped `ObjectLock` holds `owner->ob_mutex` (preventing AB-BA / self-deadlock).
+_OBJECT_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
+    StoreField,
+    DeleteField,
+    DictItem,
+    DictGet,
+    DictPop,
+    StoreDictItem,
+    DictIterVal,
+    BuildDict,
+    StoreListInt,
+    *_LIST_LOCK_UNSAFE_OPS,
+    SetAdd,
+    SetDiscard,
+    SetIorSub,
+    SetBinop,
+    SetAndLen,
+    SetIsDisjoint,
+    ContainsDictInt,
+    ContainsListInt,
+    ContainsSetInt,
+    AbcToken,
+    IsInstanceKnown,
+    IsSubclassKnown,
+    ArrayCacheLoad,
+    ArrayCacheSuspend,
+    *_ARRAY_LOCK_UNSAFE_OPS,
+)
+
+
+def is_object_lock_safe_body(body: set[Block]) -> bool:
+    """True when `body` contains zero ops that can execute a blocking `PyMutex_Lock` while `ObjectLock` is held."""
+
+    for b in body:
+        for op in b.ops:
+            if isinstance(op, _OBJECT_LOCK_UNSAFE_OPS):
+                return False
+            if isinstance(op, Release) and (op.observed or not op.quiet):
+                return False
+            if isinstance(op, LoadField) and op.cold_attr:
+                return False
+            if isinstance(op, StructUnpackByteArray) and len(op.args) != 4:
+                return False
+            if isinstance(op, StructPackInto) and len(op.args) != 4 + len(op.plan.fields):
+                return False
+    return True
+
 
 def _is_array_lock_unsafe_op(op: Op, *, has_list_buf: bool = False) -> bool:
     if isinstance(op, StructUnpackByteArray):
@@ -351,31 +421,42 @@ def _collect_uses_by_val(order: list[Block]) -> dict[Value, list[tuple[Block, Op
     return uses_by_val
 
 
-def _first_free_lock_slot(
+def _op_lock_slot(op: Op) -> int:
+    if isinstance(op, ArrayBuf):
+        return op.lock_slot
+    if isinstance(op, ObjectLock):
+        return op.slot
+    return -1
+
+
+def first_free_lock_slot(
         body: set[Block],
         pre: Block,
         loops: dict[Block, set[Block]],
         index: dict[Block, int],
 ) -> int:
-    used_max = max(
-        (op.lock_slot for b in body for op in b.ops if isinstance(op, ArrayBuf) and op.lock_slot >= 0),
-        default=-1,
-    )
+    used_max = max((_op_lock_slot(op) for b in body for op in b.ops), default=-1)
     for op in pre.ops:
-        if isinstance(op, ArrayBuf) and op.lock_slot > used_max:
-            used_max = op.lock_slot
+        s = _op_lock_slot(op)
+        if s > used_max:
+            used_max = s
     for other_hdr, other_body in loops.items():
         if other_body is not body and pre in other_body:
             for b in other_body:
                 for op in b.ops:
-                    if isinstance(op, ArrayBuf) and op.lock_slot > used_max:
-                        used_max = op.lock_slot
+                    s = _op_lock_slot(op)
+                    if s > used_max:
+                        used_max = s
             for opred in other_hdr.preds:
                 if opred in index and opred not in other_body:
                     for op in opred.ops:
-                        if isinstance(op, ArrayBuf) and op.lock_slot > used_max:
-                            used_max = op.lock_slot
+                        s = _op_lock_slot(op)
+                        if s > used_max:
+                            used_max = s
     return used_max + 1
+
+
+_first_free_lock_slot = first_free_lock_slot
 
 
 def _can_lock_all_bufs(
@@ -409,7 +490,7 @@ def _can_lock_all_bufs(
     return True
 
 
-def _emit_loop_array_unlocks(
+def emit_loop_array_unlocks(
         graph: Graph,
         body: set[Block],
         index: dict[Block, int],
@@ -440,12 +521,12 @@ def _emit_loop_array_unlocks(
         ]
         tgt.ops[0:0] = unlocks
 
-    locked_arrs = {arr for arr, _ in locked}
+    locked_bases = {strip_dup(arr) for arr, _ in locked}
     for b in sorted_body:
         if isinstance(b.term, Return):
             ins_at = len(b.ops)
             for idx_op, bop in enumerate(b.ops):
-                if isinstance(bop, (Close, Release)) and any(a in locked_arrs for a in bop.args):
+                if isinstance(bop, (Close, Release)) and any(strip_dup(a) in locked_bases for a in bop.args):
                     ins_at = idx_op
                     break
             unlocks = [
@@ -456,7 +537,7 @@ def _emit_loop_array_unlocks(
 
 
 def _block_span_op_safe(op: Op, lst: Value) -> bool:
-    if isinstance(op, (BackEdge, ArrayBuf, ArrayUnlock, ArrayCacheLoad, ArrayCacheSuspend)):
+    if isinstance(op, (BackEdge, ArrayBuf, ObjectLock, ArrayUnlock, ArrayCacheLoad, ArrayCacheSuspend)):
         return False
     if not is_non_clobbering(op):
         return False
@@ -480,10 +561,7 @@ def _attach_block_list_locks(graph: Graph, order: list[Block]) -> bool:
     `ArrayUnlock` span (e.g. `v[0] -= ...; v[1] -= ...; v[2] -= ...` in `nbody`).
     """
 
-    max_slot = max(
-        (op.lock_slot for b in order for op in b.ops if isinstance(op, ArrayBuf) and op.lock_slot >= 0),
-        default=-1,
-    )
+    max_slot = max((_op_lock_slot(op) for b in order for op in b.ops), default=-1)
     block_slot = max_slot + 1
     if block_slot >= MAX_ARRAY_LOCK_SLOTS:
         return False
@@ -639,7 +717,7 @@ def attach_array_locks(graph: Graph) -> bool:
                 for be in back_edges:
                     be.deopt_on_pending = True
 
-                _emit_loop_array_unlocks(graph, body, index, locked)
+                emit_loop_array_unlocks(graph, body, index, locked)
                 changed = True
 
     if _attach_block_list_locks(graph, order):

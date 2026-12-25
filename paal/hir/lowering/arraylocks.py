@@ -16,6 +16,7 @@ from ...utils.abstract import Abstract
 from ..ir.graphs import Block
 from ..ir.ops import ArrayBuf
 from ..ir.ops import ArrayCacheLoad
+from ..ir.ops import ObjectLock
 from .assets import RuntimeAssets
 from .mirstate import MirEmitter
 
@@ -91,7 +92,12 @@ class StandardArrayLocks(ArrayLocks):
     def init_for_order(self, order: list[Block]) -> None:
         b = self._mir.b
         max_alock = max(
-            (op.lock_slot for blk in order for op in blk.ops if isinstance(op, ArrayBuf) and op.lock_slot >= 0),
+            (
+                op.lock_slot if isinstance(op, ArrayBuf) else op.slot
+                for blk in order
+                for op in blk.ops
+                if (isinstance(op, ArrayBuf) and op.lock_slot >= 0) or isinstance(op, ObjectLock)
+            ),
             default=-1,
         )
         if max_alock >= 0 and self._assets.can_resolve_helper('PyMutex_Unlock'):

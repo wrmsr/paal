@@ -19,8 +19,7 @@ test:
 	movl %ecx, %eax
 	cltd
 	idivl %edi
-	movl %edx, %eax
-	testl %eax, %eax
+	testl %edx, %edx
 	jz .Lbb1
 	addl $2, %edi
 	jmp .Lbb3

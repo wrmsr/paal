@@ -70,13 +70,16 @@ unicode_keys_index(PyDictKeysObject *keys, PyObject *name)
 // registered under that pair, and a registration ends with the dict (DEALLOCATED) or the cell block (released by its
 // owner before it is freed: the block is allocated here for that reason).
 //
-// A name whose value keeps changing is not worth watching - every change costs the watcher a lookup, every read after
-// it a refill: past PAAL_GLOBAL_WATCH_MAX_MUTATIONS events the name is left to the versioned cell, which a changed
-// value never invalidates.
+// A name whose value keeps changing: for one-shot invalidation watches (`DepBlock::valid` and builtin-shadowed cells),
+// past PAAL_GLOBAL_WATCH_MAX_MUTATIONS events the name leaves the watch. For `ReadGlobal` cells backed by a live entry
+// in `globals` (`live_refs`), `PyDict_EVENT_MODIFIED` directly updates the cell word with the encoded `new_value`
+// under the dict's critical section (before `old_value` is decref'd), so hot mutable globals stay lock-free and
+// frameless across unbounded mutations without zeroing, refilling, or triggering deopt storms.
 struct WatchedName {
-    PyObject *name;                       // an interned, immortal str: compared by identity, no reference held
-    std::unordered_set<uint64_t *> refs;  // the `ref` word of every cell planned on the name in this dict
-    uint32_t mutations;                   // watcher events seen for the name
+    PyObject *name;                           // an interned, immortal str: compared by identity, no reference held
+    std::unordered_set<uint64_t *> refs;      // one-shot invalidation words (DepBlock::valid, builtin/shadow cells)
+    std::unordered_set<uint64_t *> live_refs; // GlobalCell::ref words live-updated on MODIFIED (globals dict only)
+    uint32_t mutations;                       // watcher events seen for one-shot `refs`
 };
 
 struct WatchedDict {
@@ -137,7 +140,7 @@ watch_bloom_rebuild(GlobalWatch *w)
     for (const auto &d : w->dicts) {
         for (const auto &kv : d.second.names) {
             for (const WatchedName &wn : kv.second) {
-                if (!wn.refs.empty()) {
+                if (!wn.refs.empty() || !wn.live_refs.empty()) {
                     size_t b1, b2;
                     watch_bloom_bits(d.first, kv.first, b1, b2);
                     tmp[b1 >> 6] |= UINT64_C(1) << (b1 & 63);
@@ -161,6 +164,27 @@ static int global_watch_init = 0;
 static GlobalWatch *global_watch = nullptr;  // allocated once, never freed (watchers fire to the very end)
 
 
+static uint64_t
+encode_global_ref(PyObject *value)
+{
+    if (value == nullptr || PyLazyImport_CheckExact(value)) {
+        return 0;
+    }
+    uint64_t bits = reinterpret_cast<uintptr_t>(value);
+    if (_Py_IsImmortal(value)) {
+        bits |= GLOBAL_REF_IMMORTAL;
+    }
+    else if (_PyObject_HasDeferredRefcount(value)) {
+        bits |= GLOBAL_REF_DEFERRED;
+    }
+    else {
+        // Enable lock-free `_Py_TryIncrefCompare` from non-owner threads reading this watched global cell.
+        _PyObject_SetMaybeWeakref(value);
+    }
+    return bits;
+}
+
+
 static void
 watched_name_clear(WatchedName &wn)
 {
@@ -170,12 +194,26 @@ watched_name_clear(WatchedName &wn)
 }
 
 
+static bool
+watched_name_clear_live(WatchedName &wn)
+{
+    if (wn.live_refs.empty()) {
+        return false;
+    }
+    for (uint64_t *ref : wn.live_refs) {
+        _Py_atomic_store_uint64(ref, 0);
+    }
+    wn.live_refs.clear();
+    return true;
+}
+
+
 static int
 global_watcher(
     PyDict_WatchEvent event,
     PyObject *dict,
     PyObject *key,
-    PyObject *Py_UNUSED(new_value)
+    PyObject *new_value
 ) {
     GlobalWatch *w = static_cast<GlobalWatch *>(_Py_atomic_load_ptr_acquire(&global_watch));
     if (w == nullptr) {
@@ -196,13 +234,30 @@ global_watcher(
             if (names != it->second.names.end()) {
                 for (WatchedName &wn : names->second) {
                     if (wn.name == key || PyUnicode_Equal(wn.name, key) == 1) {
-                        watched_name_clear(wn);
-                        if (wn.mutations < GLOBAL_WATCH_MAX_MUTATIONS) {
-                            wn.mutations++;
+                        if (!wn.refs.empty()) {
+                            watched_name_clear(wn);
+                            if (wn.mutations < GLOBAL_WATCH_MAX_MUTATIONS) {
+                                wn.mutations++;
+                            }
+                            if (wn.mutations >= GLOBAL_WATCH_MAX_MUTATIONS) {
+                                wn.refs.clear();
+                                rebuild = true;
+                            }
                         }
-                        if (wn.mutations >= GLOBAL_WATCH_MAX_MUTATIONS && !wn.refs.empty()) {
-                            wn.refs.clear();
-                            rebuild = true;
+                        if (!wn.live_refs.empty()) {
+                            if (event == PyDict_EVENT_MODIFIED && new_value != nullptr) {
+                                uint64_t bits = encode_global_ref(new_value);
+                                for (uint64_t *ref : wn.live_refs) {
+                                    _Py_atomic_store_uint64(ref, bits);
+                                }
+                            }
+                            else {
+                                // DELETED, ADDED (before a possible resize), or null new_value: zero and drop live
+                                // cells so the next read refills cleanly (re-classifying globals vs builtins).
+                                if (watched_name_clear_live(wn)) {
+                                    rebuild = true;
+                                }
+                            }
                         }
                     }
                 }
@@ -212,6 +267,9 @@ global_watcher(
             for (auto &names : it->second.names) {
                 for (WatchedName &wn : names.second) {
                     watched_name_clear(wn);
+                    if (watched_name_clear_live(wn)) {
+                        rebuild = true;
+                    }
                 }
             }
             if (event == PyDict_EVENT_DEALLOCATED) {
@@ -228,16 +286,17 @@ global_watcher(
 }
 
 
-// Under the registry's mutex and `dict`'s critical section: put the cell's word among those the watcher zeroes for
-// `name` in `dict` (watching the dict from now on if it was not). False: the name is no longer watched, or the
-// registry could not grow.
+// Under the registry's mutex and `dict`'s critical section: put the cell's word among those the watcher updates
+// (`live=true`, globals-only `GlobalCell::ref`) or zeroes (`live=false`, `DepBlock::valid` / builtin-shadowed cells)
+// for `name` in `dict` (watching the dict from now on if it was not). Maintains `wn.refs ∩ wn.live_refs == ∅`.
 static bool
 global_watch_register(
     GlobalWatch *w,
     PyObject *dict,
     PyObject *name,
     Py_hash_t hash,
-    uint64_t *ref
+    uint64_t *ref,
+    bool live = false
 ) {
     try {
         auto [it, fresh] = w->dicts.try_emplace(dict);
@@ -249,15 +308,29 @@ global_watch_register(
         std::vector<WatchedName> &names = it->second.names[hash];
         for (WatchedName &wn : names) {
             if (wn.name == name) {
-                if (wn.mutations >= GLOBAL_WATCH_MAX_MUTATIONS) {
-                    return false;
+                if (live) {
+                    wn.refs.erase(ref);
+                    wn.live_refs.insert(ref);
                 }
-                wn.refs.insert(ref);
+                else {
+                    wn.live_refs.erase(ref);
+                    if (wn.mutations >= GLOBAL_WATCH_MAX_MUTATIONS) {
+                        return false;
+                    }
+                    wn.refs.insert(ref);
+                }
                 watch_bloom_set(w, dict, hash);
                 return true;
             }
         }
-        names.push_back(WatchedName{name, {ref}, 0});
+        WatchedName wn{name, {}, {}, 0};
+        if (live) {
+            wn.live_refs.insert(ref);
+        }
+        else {
+            wn.refs.insert(ref);
+        }
+        names.push_back(std::move(wn));
         watch_bloom_set(w, dict, hash);
         return true;
     } catch (...) {
@@ -303,27 +376,17 @@ global_watch_fill(
             }
         }
     }
-    if (value != nullptr && !PyLazyImport_CheckExact(value)) {
-        uint64_t bits = reinterpret_cast<uintptr_t>(value);
-        if (_Py_IsImmortal(value)) {
-            bits |= GLOBAL_REF_IMMORTAL;
-        }
-        else if (_PyObject_HasDeferredRefcount(value)) {
-            bits |= GLOBAL_REF_DEFERRED;
-        }
-        else {
-            // Enable lock-free `_Py_TryIncrefCompare` from non-owner threads reading this watched global cell.
-            _PyObject_SetMaybeWeakref(value);
-        }
+    uint64_t bits = encode_global_ref(value);
+    if (bits != 0) {
         PyMutex_LockFlags(&w->mutex, _Py_LOCK_DONT_DETACH);
-        // (the builtin form is watched in both: the name appearing in globals shadows it)
-        bool ok = (
-            global_watch_register(w, reinterpret_cast<PyObject *>(globals), name, hash, &cell->ref) &&
-            (
-                !from_builtins ||
-                global_watch_register(w, reinterpret_cast<PyObject *>(builtins), name, hash, &cell->ref)
-            )
-         );
+        // A globals-resident name gets a live-updated cell (MODIFIED writes the new encoded ref directly); a builtin
+        // name is watched one-shot in both dicts (an addition in globals shadows it).
+        bool ok = !from_builtins
+            ? global_watch_register(w, reinterpret_cast<PyObject *>(globals), name, hash, &cell->ref, true)
+            : (
+                global_watch_register(w, reinterpret_cast<PyObject *>(globals), name, hash, &cell->ref, false) &&
+                global_watch_register(w, reinterpret_cast<PyObject *>(builtins), name, hash, &cell->ref, false)
+            );
         PyMutex_Unlock(&w->mutex);
         if (ok) {
             // still under the critical sections: no change to either dict - so no watcher event - since the lookup
@@ -382,6 +445,9 @@ global_cells_release(uintptr_t addr, size_t nbytes)
                 for (WatchedName &wn : names.second) {
                     for (auto ref = wn.refs.begin(); ref != wn.refs.end();) {
                         ref = (*ref >= lo && *ref < hi) ? wn.refs.erase(ref) : std::next(ref);
+                    }
+                    for (auto ref = wn.live_refs.begin(); ref != wn.live_refs.end();) {
+                        ref = (*ref >= lo && *ref < hi) ? wn.live_refs.erase(ref) : std::next(ref);
                     }
                 }
             }

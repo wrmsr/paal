@@ -87,6 +87,7 @@ _HEAP_FREE_SET: frozenset[type[Op]] = frozenset((
     _ops.IsSubclassKnown,
     _ops.AbcToken,
     _ops.ResolveMethod,
+    _ops.ObjectLock,
     _ops.ArrayUnlock,
     _ops.ArrayCacheSuspend,
     # Pure scalar / numeric / boolean arithmetic and conversions
@@ -278,6 +279,7 @@ _CAN_LEAVE_SET: frozenset[type[Op]] = frozenset((
     _ops.BoolOf,
     _ops.GuardIs,
     _ops.GuardGlobal,
+    _ops.ObjectLock,
 ))
 
 _VIRTUAL_SET: frozenset[type[Op]] = frozenset((
@@ -364,6 +366,7 @@ _NEEDS_STATE_SET: frozenset[type[Op]] = frozenset((
     _ops.BoolOf,
     _ops.GuardIs,
     _ops.GuardGlobal,
+    _ops.ObjectLock,
 ))
 
 _DEFINITELY_NON_NULL_SET: frozenset[type[Op]] = frozenset((
@@ -619,6 +622,7 @@ _PROVES_NON_NULL_ARG0_SET: frozenset[type[Op]] = frozenset((
     _ops.GuardFieldIs,
     _ops.GuardListOrTuple,
     _ops.GuardNonNull,
+    _ops.ObjectLock,
     _ops.IntArithObj,
     _ops.ListRepeat,
     _ops.StrRepeat,
@@ -659,6 +663,7 @@ _PROVES_NON_NULL_ARG0_SET: frozenset[type[Op]] = frozenset((
 # Ops that only borrow REF operands (never steal, store into heap/locals, or retain beyond the op).
 _BORROW_ONLY_SET: frozenset[type[Op]] = frozenset((
     _ops.ArrayBuf,
+    _ops.ObjectLock,
     _ops.ArrayLen,
     _ops.ArrayDoubleItem,
     _ops.ArrayIntItem,
@@ -786,6 +791,7 @@ _BORROWING_ARGS_SET: frozenset[type[Op]] = frozenset((
     _ops.ArrayCacheLoad,
     _ops.ArrayCacheSuspend,
     _ops.ArrayLen,
+    _ops.ObjectLock,
     _ops.ArrayUnlock,
     _ops.ArrayDoubleItem,
     _ops.StoreArrayDouble,

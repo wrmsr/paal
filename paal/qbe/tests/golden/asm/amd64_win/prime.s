@@ -15,8 +15,7 @@ Lbb2:
 	movl %esi, %eax
 	cltd
 	idivl %ecx
-	movl %edx, %eax
-	testl %eax, %eax
+	testl %edx, %edx
 	jz Lbb1
 	addl $2, %ecx
 	movl %ecx, %eax
