@@ -241,6 +241,7 @@ class ReleaseLowering:
             cont: str,
             *,
             leave: bool,
+            check_frame_obj: bool = True,
     ) -> None:
         mir = self._mir
         assets = self._assets
@@ -260,7 +261,13 @@ class ReleaseLowering:
         # number as an object made for the occasion), the instruction the one being run.
         b.block(slow, cold=True)
         if assets.use_deopt_vm:
-            self._deopt_emit.emit_framed_release_slow(op, state, cont, leave=leave)
+            self._deopt_emit.emit_framed_release_slow(
+                op,
+                state,
+                cont,
+                leave=leave,
+                check_frame_obj=check_frame_obj,
+            )
             b.block(cont)
             return
 
@@ -290,6 +297,8 @@ class ReleaseLowering:
         b.sr_xclose(ref)
         if leave:
             b.jmp(left)
+        elif not check_frame_obj:
+            b.jmp(back)
         else:
             # Python that ran can have written this frame's locals only through a frame object (docs/74)
             frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
@@ -374,6 +383,7 @@ class ReleaseLowering:
         if (
             mir.fast and
             not leave and
+            op.check_frame and
             mir.force_side is None and
             not self._deps.deps.has_deps and
             not state.pending and
@@ -393,4 +403,12 @@ class ReleaseLowering:
             self._release_quiet(op, state, ref, slow, cont, leave=leave)
             return
 
-        self._release_slow(op, state, ref, slow, cont, leave=leave)
+        self._release_slow(
+            op,
+            state,
+            ref,
+            slow,
+            cont,
+            leave=leave,
+            check_frame_obj=op.check_frame,
+        )

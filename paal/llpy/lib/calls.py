@@ -745,7 +745,10 @@ def ll_getattr_site(tstate: ptr, frame: ptr, owner: ptr, oparg: u32, words: ptr)
 # cpy: Python/bytecodes.c:_LOAD_ATTR_INSTANCE_VALUE, Python/bytecodes.c:_LOAD_ATTR_SLOT
 @mir_fn
 def ll_getattr_site_frameless(owner: ptr, name: ptr, words: ptr, tid: u64) -> ptr:
-    """Pure non-Python 8-way attribute site cache for frameless entries: returns owned object or NULL to bail."""
+    """
+    Pure non-Python 8-way attribute site cache for frameless entries: returns owned object,
+    `ptr(1)` for a transient race (soft deopt), or `NULL` for an unplannable/overflowed site (hard deopt).
+    """
 
     if name == ptr(STR_CLASS_ADDR):
         cls: ptr = stub_call(ll_load_class, owner)
@@ -771,7 +774,7 @@ def ll_getattr_site_frameless(owner: ptr, name: ptr, words: ptr, tid: u64) -> pt
         nidx: i64 = i64((nver ^ (nver >> u32(5))) & u32(7))
         atomic_store_u64_relaxed(words, nidx * 8, w0)
         if unlikely(nver != ver):
-            return NULL
+            return ptr(1)
 
     kind: u32 = u32(w0 & u64(0xf))
     val_off: i64 = i64((w0 >> u64(16)) & u64(0xffff))
@@ -781,12 +784,14 @@ def ll_getattr_site_frameless(owner: ptr, name: ptr, words: ptr, tid: u64) -> pt
             slot_in: ptr = owner + val_off
             v_in: ptr = atomic_load_ptr_acquire(slot_in)
             if v_in != NULL:
-                return sr_try_new_compare_strong(slot_in, v_in, tid)
+                out_in: ptr = sr_try_new_compare_strong(slot_in, v_in, tid)
+                return out_in if out_in != NULL else ptr(1)
     elif kind == u32(ATTR_SLOT):
         slot_sl: ptr = owner + val_off
         v_sl: ptr = atomic_load_ptr_acquire(slot_sl)
         if v_sl != NULL:
-            return sr_try_new_compare_strong(slot_sl, v_sl, tid)
+            out_sl: ptr = sr_try_new_compare_strong(slot_sl, v_sl, tid)
+            return out_sl if out_sl != NULL else ptr(1)
 
     return NULL
 

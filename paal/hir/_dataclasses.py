@@ -29,7 +29,7 @@ IMPLEMENTATION_KEY = '6edd1e1376cc776e4aa3debbfad8eeba96364f413a2e407e2e770a9887
 
 
 @_register(
-    installer_sha1='b49be4e4592a34f1395c7e05c664c006043686bf',
+    installer_sha1='5d2c8ec94e91cdab61fcd0f3184428d3fd5aec22',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, True, False, None, False, False, False, False"
@@ -45,48 +45,52 @@ IMPLEMENTATION_KEY = '6edd1e1376cc776e4aa3debbfad8eeba96364f413a2e407e2e770a9887
             "False, None, False, None), 'instance', 'factory', 'short'), (('loop_reentered', True, True, None, True, Fa"
             "lse, None, False, None), 'instance', 'factory', 'short'), (('loop_number_locals', True, True, None, True, "
             "False, None, False, None), 'instance', 'value', 'short'), (('handlers', True, True, None, True, False, Non"
-            "e, False, None), 'instance', 'factory', 'short'), (('landings', True, True, None, True, False, None, False"
-            ", None), 'instance', 'factory', 'short'), (('landing_pop_except_offsets', True, True, None, True, False, N"
-            "one, False, None), 'instance', 'factory', 'short'), (('in_stopval_landing', True, True, None, True, False,"
-            " None, False, None), 'instance', 'value', False), (('landing_entries', True, True, None, True, False, None"
-            ", False, None), 'instance', 'factory', 'short'), (('dispatch', True, True, None, True, False, None, False,"
-            " None), 'instance', 'value', 'short'), (('dispatch_at', True, True, None, True, False, None, False, None),"
-            " 'instance', 'value', 'short'), (('resumed', True, True, None, True, False, None, False, None), 'instance'"
-            ", 'value', False), (('await_end', True, True, None, True, False, None, False, None), 'instance', 'value', "
-            "'short'), (('await_done', True, True, None, True, False, None, False, None), 'instance', 'value', False)),"
-            " False), ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (No"
-            "ne,), (None,)))"
+            "e, False, None), 'instance', 'factory', 'short'), (('in_handler', True, True, None, True, False, None, Fal"
+            "se, None), 'instance', 'value', False), (('no_frameless_attrs', True, True, None, True, False, None, False"
+            ", None), 'instance', 'factory', 'short'), (('landings', True, True, None, True, False, None, False, None),"
+            " 'instance', 'factory', 'short'), (('landing_pop_except_offsets', True, True, None, True, False, None, Fal"
+            "se, None), 'instance', 'factory', 'short'), (('in_stopval_landing', True, True, None, True, False, None, F"
+            "alse, None), 'instance', 'value', False), (('landing_entries', True, True, None, True, False, None, False,"
+            " None), 'instance', 'factory', 'short'), (('dispatch', True, True, None, True, False, None, False, None), "
+            "'instance', 'value', 'short'), (('dispatch_at', True, True, None, True, False, None, False, None), 'instan"
+            "ce', 'value', 'short'), (('resumed', True, True, None, True, False, None, False, None), 'instance', 'value"
+            "', False), (('await_end', True, True, None, True, False, None, False, None), 'instance', 'value', 'short')"
+            ", (('await_done', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False),"
+            " ((False,), (), ('set_none',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (N"
+            "one,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.lifting.capabilities.cfgstate', 'CfgState'),
     ),
 )
-def _process_dataclass__b49be4e4592a34f1395c7e05c664c006043686bf():
+def _process_dataclass__5d2c8ec94e91cdab61fcd0f3184428d3fd5aec22():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__await_done__ = __dc_gen__spec__.fields[21].default
-        __dc_gen__init__default__await_end__ = __dc_gen__spec__.fields[20].default
-        __dc_gen__init__default__dispatch__ = __dc_gen__spec__.fields[17].default
-        __dc_gen__init__default__dispatch_at__ = __dc_gen__spec__.fields[18].default
-        __dc_gen__init__default__in_stopval_landing__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__await_done__ = __dc_gen__spec__.fields[23].default
+        __dc_gen__init__default__await_end__ = __dc_gen__spec__.fields[22].default
+        __dc_gen__init__default__dispatch__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__dispatch_at__ = __dc_gen__spec__.fields[20].default
+        __dc_gen__init__default__in_handler__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__in_stopval_landing__ = __dc_gen__spec__.fields[17].default
         __dc_gen__init__default__loop_number_locals__ = __dc_gen__spec__.fields[11].default
-        __dc_gen__init__default__resumed__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__resumed__ = __dc_gen__spec__.fields[21].default
         __dc_gen__init__factory__blocks__ = __dc_gen__spec__.fields[1].default_factory
         __dc_gen__init__factory__entry_states__ = __dc_gen__spec__.fields[5].default_factory
         __dc_gen__init__factory__handlers__ = __dc_gen__spec__.fields[12].default_factory
         __dc_gen__init__factory__joins__ = __dc_gen__spec__.fields[6].default_factory
-        __dc_gen__init__factory__landing_entries__ = __dc_gen__spec__.fields[16].default_factory
-        __dc_gen__init__factory__landing_pop_except_offsets__ = __dc_gen__spec__.fields[14].default_factory
-        __dc_gen__init__factory__landings__ = __dc_gen__spec__.fields[13].default_factory
+        __dc_gen__init__factory__landing_entries__ = __dc_gen__spec__.fields[18].default_factory
+        __dc_gen__init__factory__landing_pop_except_offsets__ = __dc_gen__spec__.fields[16].default_factory
+        __dc_gen__init__factory__landings__ = __dc_gen__spec__.fields[15].default_factory
         __dc_gen__init__factory__loop_members__ = __dc_gen__spec__.fields[9].default_factory
         __dc_gen__init__factory__loop_reentered__ = __dc_gen__spec__.fields[10].default_factory
         __dc_gen__init__factory__loop_unprofiled_ints__ = __dc_gen__spec__.fields[8].default_factory
         __dc_gen__init__factory__loops__ = __dc_gen__spec__.fields[7].default_factory
+        __dc_gen__init__factory__no_frameless_attrs__ = __dc_gen__spec__.fields[14].default_factory
         __dc_gen__init__factory__phi_home__ = __dc_gen__spec__.fields[3].default_factory
         __dc_gen__init__factory__preds__ = __dc_gen__spec__.fields[2].default_factory
         __dc_gen__init__factory__typed_loop_phis__ = __dc_gen__spec__.fields[4].default_factory
@@ -116,6 +120,8 @@ def _process_dataclass__b49be4e4592a34f1395c7e05c664c006043686bf():
                     self.loop_reentered == other.loop_reentered and
                     self.loop_number_locals == other.loop_number_locals and
                     self.handlers == other.handlers and
+                    self.in_handler == other.in_handler and
+                    self.no_frameless_attrs == other.no_frameless_attrs and
                     self.landings == other.landings and
                     self.landing_pop_except_offsets == other.landing_pop_except_offsets and
                     self.in_stopval_landing == other.in_stopval_landing and
@@ -147,6 +153,8 @@ def _process_dataclass__b49be4e4592a34f1395c7e05c664c006043686bf():
             loop_reentered=__dc_gen__HAS_DEFAULT_FACTORY__,
             loop_number_locals=__dc_gen__init__default__loop_number_locals__,
             handlers=__dc_gen__HAS_DEFAULT_FACTORY__,
+            in_handler=__dc_gen__init__default__in_handler__,
+            no_frameless_attrs=__dc_gen__HAS_DEFAULT_FACTORY__,
             landings=__dc_gen__HAS_DEFAULT_FACTORY__,
             landing_pop_except_offsets=__dc_gen__HAS_DEFAULT_FACTORY__,
             in_stopval_landing=__dc_gen__init__default__in_stopval_landing__,
@@ -170,6 +178,8 @@ def _process_dataclass__b49be4e4592a34f1395c7e05c664c006043686bf():
             self.loop_reentered = __dc_gen__init__factory__loop_reentered__() if loop_reentered is __dc_gen__HAS_DEFAULT_FACTORY__ else loop_reentered
             self.loop_number_locals = loop_number_locals
             self.handlers = __dc_gen__init__factory__handlers__() if handlers is __dc_gen__HAS_DEFAULT_FACTORY__ else handlers
+            self.in_handler = in_handler
+            self.no_frameless_attrs = __dc_gen__init__factory__no_frameless_attrs__() if no_frameless_attrs is __dc_gen__HAS_DEFAULT_FACTORY__ else no_frameless_attrs
             self.landings = __dc_gen__init__factory__landings__() if landings is __dc_gen__HAS_DEFAULT_FACTORY__ else landings
             self.landing_pop_except_offsets = __dc_gen__init__factory__landing_pop_except_offsets__() if landing_pop_except_offsets is __dc_gen__HAS_DEFAULT_FACTORY__ else landing_pop_except_offsets
             self.in_stopval_landing = in_stopval_landing
@@ -200,6 +210,8 @@ def _process_dataclass__b49be4e4592a34f1395c7e05c664c006043686bf():
                 'loop_reentered',
                 'loop_number_locals',
                 'handlers',
+                'in_handler',
+                'no_frameless_attrs',
                 'landings',
                 'landing_pop_except_offsets',
                 'in_stopval_landing',
@@ -242,6 +254,9 @@ def _process_dataclass__b49be4e4592a34f1395c7e05c664c006043686bf():
                 parts.append(f"loop_number_locals={s}")
             if (s := __dc_gen__short_repr__(self.handlers)) is not None:
                 parts.append(f"handlers={s}")
+            parts.append(f"in_handler={self.in_handler!r}")
+            if (s := __dc_gen__short_repr__(self.no_frameless_attrs)) is not None:
+                parts.append(f"no_frameless_attrs={s}")
             if (s := __dc_gen__short_repr__(self.landings)) is not None:
                 parts.append(f"landings={s}")
             if (s := __dc_gen__short_repr__(self.landing_pop_except_offsets)) is not None:

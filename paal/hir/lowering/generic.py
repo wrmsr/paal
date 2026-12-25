@@ -333,10 +333,19 @@ class GenericLowering:
                 ],
                 ty=Ty.L,
             ))
-            ok_ga, miss_ga = mir.cont(), mir.cont(cold=True)
-            b.jnz_nonnull(res, ok_ga, miss_ga)
+            ok_ga, miss_ga, soft_ga, hard_ga = (
+                mir.cont(),
+                mir.cont(cold=True),
+                mir.cont(cold=True),
+                mir.cont(cold=True),
+            )
+            b.jnz(b.cmp('cugtl', res, 1, ty=Ty.W), ok_ga, miss_ga)
             b.block(miss_ga, cold=True)
+            b.jnz_nonnull(res, soft_ga, hard_ga)
+            b.block(soft_ga, cold=True)
             fl.emit_resume_exit(state, offset=instr.offset, next_offset=FRAMELESS_SOFT_DEOPT, is_leaf=True)
+            b.block(hard_ga, cold=True)
+            fl.emit_resume_exit(state, offset=instr.offset, is_leaf=True)
             b.block(ok_ga)
             res_sr = b.sr_steal(res)
             needs_close = (

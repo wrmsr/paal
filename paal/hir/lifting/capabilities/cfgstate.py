@@ -39,6 +39,8 @@ class CfgState:
     loop_reentered: set[str] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
     loop_number_locals: frozenset[int] = dc.field(default=frozenset()) | dc.field_options(repr_fn='short')
     handlers: set[str] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
+    in_handler: bool = False
+    no_frameless_attrs: set[int] = dc.field(default_factory=set) | dc.field_options(repr_fn='short')
     landings: dict[int, tuple[str, frozenset[str], HandlerLandingInfo]] = (
         dc.field(default_factory=dict) | dc.field_options(repr_fn='short')
     )

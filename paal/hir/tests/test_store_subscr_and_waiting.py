@@ -289,7 +289,8 @@ def test_waiting_wakes_outer_caller_when_callee_optimizes() -> None:
         assert md_before is not None and md_before.get('kind') == 'hir', md_before
         assert get_compiled_metadata(_waiting_inner) is None
         assert md_before.get('held_back', 0) >= 1, md_before
-        assert ' in _waiting_inner@' not in graph_of(outer), graph_of(outer)
+        g_before = graph_of(outer)
+        assert ' in _waiting_inner@' not in g_before and 'Item list' not in g_before, g_before
 
         # 4. Warm ONLY `_waiting_inner` directly (ZERO more calls to `outer`!).
         for _ in range(10):
@@ -308,7 +309,8 @@ def test_waiting_wakes_outer_caller_when_callee_optimizes() -> None:
         assert md_after is not None and md_after.get('kind') == 'hir', md_after
         assert md_after.get('retiers', 0) >= 1, md_after
         assert md_after.get('held_back', 0) == 0, md_after
-        assert ' in _waiting_inner@' in graph_of(outer), graph_of(outer)
+        g_after = graph_of(outer)
+        assert (' in _waiting_inner@' in g_after or ('Item list' in g_after and 'CallKnown' not in g_after)), g_after
         assert outer([7], True) == 22
         assert outer([7], False) == 1
     gc.collect()

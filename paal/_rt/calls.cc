@@ -1794,8 +1794,21 @@ bind_borrowed_dict_args(
             }
         }
         if (found < 0) {
+            bool kw_str = PyUnicode_CheckExact(keyword);
+            bool kw_interned = kw_str && PyUnicode_CHECK_INTERNED(keyword) != 0;
+            Py_ssize_t kw_len = kw_str ? PyUnicode_GET_LENGTH(keyword) : -1;
             for (int j = posonly; j < nparams; j++) {
-                if (PyUnicode_CheckExact(varnames[j]) && PyUnicode_Compare(varnames[j], keyword) == 0) {
+                PyObject *vn = varnames[j];
+                if (!PyUnicode_CheckExact(vn)) {
+                    continue;
+                }
+                if (kw_interned && PyUnicode_CHECK_INTERNED(vn) != 0) {
+                    continue;
+                }
+                if (kw_len >= 0 && PyUnicode_GET_LENGTH(vn) != kw_len) {
+                    continue;
+                }
+                if (PyUnicode_Compare(vn, keyword) == 0) {
                     found = j;
                     break;
                 }

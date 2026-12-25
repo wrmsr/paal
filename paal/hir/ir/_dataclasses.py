@@ -4468,7 +4468,6 @@ def _process_dataclass__b47fac58024bd6cc841a8b261fa630b6065420b5():
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'CheckBreaker'),
-        ('paal.hir.ir.ops', 'Generic'),
         ('paal.hir.ir.ops', 'IsSubclass'),
         ('paal.hir.ir.ops', 'WeakrefNew'),
     ),
@@ -5943,6 +5942,110 @@ def _process_dataclass__6e949bdeee44f52cba629a5958f63d7cb17ebe88():
             if (s := __dc_gen__short_repr__(self.state)) is not None:
                 parts.append(f"state={s}")
             parts.append(f"cond={self.cond!r}")
+            return (
+                f"{self.__class__.__qualname__}("
+                f"{', '.join(parts)}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='13a40e92b370fae1f82ac8ca45f4f1824fddb1e8',
+    spec_keys=(
+        (
+            "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
+            ", False, False), ((('rep', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('type', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('number', True,"
+            " True, None, True, True, 'i32', False, None), 'instance', 'value', False), (('args', True, True, None, Tru"
+            "e, True, None, False, None), 'instance', 'factory', 'short'), (('state', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', 'short'), (('ARG_REPS', True, True, None, True, False, None, False, "
+            "None), 'class_var', 'value', False), (('LEAVES', True, True, None, True, False, None, False, None), 'class"
+            "_var', 'value', False), (('MEETS', True, True, None, True, False, None, False, None), 'class_var', 'value'"
+            ", False), (('MEETS_W', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (("
+            "'SCRATCH', True, True, None, True, False, None, False, None), 'class_var', 'value', False), (('OP_ID', Tru"
+            "e, True, None, True, False, None, False, None), 'class_var', 'value', False), (('TRAITS', True, True, None"
+            ", True, False, None, False, None), 'class_var', 'value', False), (('instr', True, True, None, True, True, "
+            "None, False, None), 'instance', 'missing', 'short'), (('frameless_ok', True, True, None, True, True, None,"
+            " False, None), 'instance', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), Fa"
+            "lse, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.ir.ops', 'Generic'),
+    ),
+)
+def _process_dataclass__13a40e92b370fae1f82ac8ca45f4f1824fddb1e8():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__frameless_ok__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__rep__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__state__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__type__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__factory__args__ = __dc_gen__spec__.fields[3].default_factory
+        __dc_gen__HAS_DEFAULT_FACTORY__ = __dc_gen__globals__['__dc_gen__HAS_DEFAULT_FACTORY__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+        __dc_gen__short_repr__ = __dc_gen__globals__['__dc_gen__short_repr__']
+
+        def __init__(
+            self,
+            *,
+            rep=__dc_gen__init__default__rep__,
+            type=__dc_gen__init__default__type__,
+            number=__dc_gen__init__default__number__,
+            args=__dc_gen__HAS_DEFAULT_FACTORY__,
+            state=__dc_gen__init__default__state__,
+            instr,
+            frameless_ok=__dc_gen__init__default__frameless_ok__,
+        ):
+            self.rep = rep
+            self.type = type
+            self.number = number
+            self.args = __dc_gen__init__factory__args__() if args is __dc_gen__HAS_DEFAULT_FACTORY__ else args
+            self.state = state
+            self.instr = instr
+            self.frameless_ok = frameless_ok
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'frameless_ok',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            parts = []
+            parts.append(f"rep={self.rep!r}")
+            parts.append(f"type={self.type!r}")
+            parts.append(f"number={self.number!r}")
+            if (s := __dc_gen__short_repr__(self.args)) is not None:
+                parts.append(f"args={s}")
+            if (s := __dc_gen__short_repr__(self.state)) is not None:
+                parts.append(f"state={s}")
+            if (s := __dc_gen__short_repr__(self.instr)) is not None:
+                parts.append(f"instr={s}")
+            parts.append(f"frameless_ok={self.frameless_ok!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
@@ -10001,7 +10104,7 @@ def _process_dataclass__29d1056c29c1f3534b31d298b5ae804ce032405b():
 
 
 @_register(
-    installer_sha1='b7c2658e95f0afd4d93282d7748946908ca9fdd1',
+    installer_sha1='ff843a7fc76065a873c5ae6fa7b18c052a628eeb',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, None, False, False, False, False"
@@ -10018,21 +10121,23 @@ def _process_dataclass__29d1056c29c1f3534b31d298b5ae804ce032405b():
             ", True, False, None, False, None), 'class_var', 'value', False), (('at', True, True, None, True, True, Non"
             "e, False, None), 'instance', 'missing', 'short'), (('observed', True, True, None, True, True, None, False,"
             " None), 'instance', 'value', False), (('quiet', True, True, None, True, True, None, False, None), 'instanc"
-            "e', 'value', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False"
-            ",), (False,), (None,), (None,)))"
+            "e', 'value', False), (('check_frame', True, True, None, True, True, None, False, None), 'instance', 'value"
+            "', False)), False), ((False,), (), ('none',), (False, False), ((), (), False, False), (), (False,), (False"
+            ",), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.ir.ops', 'Release'),
     ),
 )
-def _process_dataclass__b7c2658e95f0afd4d93282d7748946908ca9fdd1():
+def _process_dataclass__ff843a7fc76065a873c5ae6fa7b18c052a628eeb():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__check_frame__ = __dc_gen__spec__.fields[15].default
         __dc_gen__init__default__number__ = __dc_gen__spec__.fields[2].default
         __dc_gen__init__default__observed__ = __dc_gen__spec__.fields[13].default
         __dc_gen__init__default__quiet__ = __dc_gen__spec__.fields[14].default
@@ -10056,6 +10161,7 @@ def _process_dataclass__b7c2658e95f0afd4d93282d7748946908ca9fdd1():
             at,
             observed=__dc_gen__init__default__observed__,
             quiet=__dc_gen__init__default__quiet__,
+            check_frame=__dc_gen__init__default__check_frame__,
         ):
             self.rep = rep
             self.type = type
@@ -10065,6 +10171,7 @@ def _process_dataclass__b7c2658e95f0afd4d93282d7748946908ca9fdd1():
             self.at = at
             self.observed = observed
             self.quiet = quiet
+            self.check_frame = check_frame
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -10081,6 +10188,7 @@ def _process_dataclass__b7c2658e95f0afd4d93282d7748946908ca9fdd1():
                 'at',
                 'observed',
                 'quiet',
+                'check_frame',
             ),
             return_type=None,
         )
@@ -10099,6 +10207,7 @@ def _process_dataclass__b7c2658e95f0afd4d93282d7748946908ca9fdd1():
                 parts.append(f"at={s}")
             parts.append(f"observed={self.observed!r}")
             parts.append(f"quiet={self.quiet!r}")
+            parts.append(f"check_frame={self.check_frame!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"

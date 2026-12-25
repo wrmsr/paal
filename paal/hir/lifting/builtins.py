@@ -1020,7 +1020,7 @@ class BuiltinRules:
         st = self._frames.state
         negate = bool(instr.oparg & 1)
 
-        if nt is int and (known_h is list or (scopes.inline is None and ht is list)):
+        if nt is int and (known_h is list or ((scopes.inline is None or scopes.inline.resumed is None) and ht is list)):
             if known_h is list or self._exactly(haystack.value, list, state):
                 nv = self._coercer.int_of(needle, state)
                 flag = graph.emit(ContainsListInt(negate=negate, args=[nv, haystack.value], state=state))
@@ -1157,7 +1157,7 @@ class BuiltinRules:
                 ok = self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
                 return (True, list) if ok else (False, None)
             if (
-                inline is None and
+                (inline is None or inline.resumed is None) and
                 self._exactly(haystack.value, list, state) and
                 self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
             ):

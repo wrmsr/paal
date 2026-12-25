@@ -105,6 +105,10 @@ class FrameEffects(Abstract):
     def pop_top(self, instr: DecodedInstr) -> None:
         raise NotImplementedError
 
+    @abc.abstractmethod
+    def mark_no_frameless_attr(self, offset: int) -> None:
+        raise NotImplementedError
+
 
 class StandardFrameEffects(FrameEffects):
     """Concrete Layer-3 `FrameEffects` depending strictly downward on Layers 0-2 capabilities."""
@@ -165,7 +169,7 @@ class StandardFrameEffects(FrameEffects):
         if self._policy.observed:
             self.forget(block=block, state=state)
 
-        elif self._policy.rereads and self.forget_locals(st):
+        elif (self._policy.rereads or self._cfg.in_handler) and self.forget_locals(st):
             st.needs_frame_guard_mask = 0
 
         elif (
@@ -259,6 +263,7 @@ class StandardFrameEffects(FrameEffects):
             args=[e.value for e in st.stack[len(st.stack) - n_in:]],
             state=self._frames.frame_state_at(instr),
             rep=Rep.BOOL if oi.control == 'branch' else None,
+            frameless_ok=instr.offset not in self._cfg.no_frameless_attrs,
         )))
         del st.stack[len(st.stack) - n_in:]
         base = len(st.stack)
@@ -321,9 +326,20 @@ class StandardFrameEffects(FrameEffects):
             self._frames.materialize_locals()
             self._frames.materialize_stack()
 
+        check_frame = True
+        if not self._policy.observed and self._cfg.in_handler and self.forget_locals(st):
+            st.needs_frame_guard_mask = 0
+            check_frame = False
+
         state = self._frames.frame_state_at(then if then is not None else self._scopes.after(instr))
         for at in range(len(refs)):
-            self._graph.emit_at(Release(args=refs[at:], state=state, at=instr, observed=self._policy.observed))
+            self._graph.emit_at(Release(
+                args=refs[at:],
+                state=state,
+                at=instr,
+                observed=self._policy.observed,
+                check_frame=check_frame,
+            ))
         st.clear_types()
         if self._policy.observed:
             self.forget()
@@ -336,3 +352,6 @@ class StandardFrameEffects(FrameEffects):
             self._graph.emit_at(Close(args=[entry.value]))
         else:
             self.release(instr, [entry.value])
+
+    def mark_no_frameless_attr(self, offset: int) -> None:
+        self._cfg.no_frameless_attrs.add(offset)

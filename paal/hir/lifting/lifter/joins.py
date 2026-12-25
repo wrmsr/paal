@@ -1228,32 +1228,52 @@ class JoinAndLoopLifter:
             label: str,
             inv_pending: list[int],
             pred_cands: list[int],
+            merge_pending: list[int],
             stack_borrowed: set[int],
     ) -> set[int]:
         cfg = self._cfg
-        loop_reads: set[int] = set()
-        for lbl in cfg.loop_members.get(label, ()):
+        members = cfg.loop_members.get(label, ())
+        # Weight each local by loop-nesting depth of blocks in `members` that access it so innermost-loop
+        # temporaries beat outer-loop variables when > `_MAX_NUMBER_LOCALS` numeric locals compete.
+        depth_by_lbl: dict[str, int] = {}
+        for lbl in members:
+            d = 0
+            for mset in cfg.loop_members.values():
+                if lbl in mset:
+                    d += 1
+            depth_by_lbl[lbl] = d
+
+        weight: dict[int, int] = {}
+        for lbl in members:
+            w = 1 << (2 * min(depth_by_lbl.get(lbl, 1), 6))
             for ins in cfg.by_label[lbl].instrs:
                 nm = ins.opinfo.name
-                if nm in ('LOAD_FAST', 'LOAD_FAST_BORROW', 'LOAD_FAST_CHECK', 'LOAD_FAST_AND_CLEAR'):
-                    loop_reads.add(ins.oparg)
-                elif nm in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
-                    loop_reads.add(ins.oparg >> 4)
-                    loop_reads.add(ins.oparg & 0xF)
-                elif nm == 'STORE_FAST_LOAD_FAST':
-                    loop_reads.add(ins.oparg & 0xF)
+                if nm in (
+                        'LOAD_FAST', 'LOAD_FAST_BORROW', 'LOAD_FAST_CHECK', 'LOAD_FAST_AND_CLEAR',
+                        'STORE_FAST',
+                ):
+                    weight[ins.oparg] = weight.get(ins.oparg, 0) + w
+                elif nm in (
+                        'LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
+                        'STORE_FAST_LOAD_FAST', 'STORE_FAST_STORE_FAST',
+                ):
+                    a = ins.oparg >> 4
+                    b = ins.oparg & 0xF
+                    weight[a] = weight.get(a, 0) + w
+                    weight[b] = weight.get(b, 0) + w
 
         pinned_inv = [i for i in inv_pending if i in stack_borrowed]
-        free_inv_used = [i for i in inv_pending if i not in stack_borrowed and i in loop_reads]
-        free_inv_dead = [i for i in inv_pending if i not in stack_borrowed and i not in loop_reads]
-        budget = _MAX_NUMBER_LOCALS - len(pinned_inv)
-        budget = max(0, budget - min(budget, len(pred_cands)))
-        keep_inv: set[int] = set(pinned_inv)
-        for i in (*free_inv_used, *free_inv_dead):
-            if budget > 0:
-                keep_inv.add(i)
-                budget -= 1
-        return {i for i in inv_pending if i not in keep_inv}
+        keep: set[int] = set(pinned_inv)
+        budget = max(0, _MAX_NUMBER_LOCALS - len(keep))
+        pred_set = set(pred_cands)
+        pool = [i for i in (*pred_cands, *inv_pending, *merge_pending) if i not in keep]
+        pool.sort(key=lambda i: (weight.get(i, 0), 1 if i in pred_set else 0, -i), reverse=True)
+        for i in pool:
+            if budget <= 0:
+                break
+            keep.add(i)
+            budget -= 1
+        return {i for i in (*pred_cands, *inv_pending, *merge_pending) if i not in keep}
 
     def open_join(self, block: DecodedBlock) -> State:
         """The state a block where several edges meet is entered with: phis, fed by the edges recorded so far."""
@@ -1324,27 +1344,27 @@ class JoinAndLoopLifter:
             elif info.rep in NUMBERS and not info.stored:
                 merge_pending.append(index)
 
-        spill_inv: set[int] = set()
+        spill_set: set[int] = set()
         if (
                 looping and
                 self._scopes.inline is None and
                 len(pred_cands) + len(inv_pending) + len(merge_pending) > _MAX_NUMBER_LOCALS
         ):
-            spill_inv = self._select_loop_spills(block.label, inv_pending, pred_cands, stack_borrowed)
+            spill_set = self._select_loop_spills(block.label, inv_pending, pred_cands, merge_pending, stack_borrowed)
 
         numbers = 0
         rereads = self._policy.rereads
         for index, info in enumerate(local_infos):
             local: Local
             if info.same_local:
-                if index in spill_inv:
+                if index in spill_set:
                     local = None
                 else:
                     local = info.vals[0]
                     if info.lives[0] is not None:
                         st.live[index] = info.lives[0]
 
-            elif info.same_pending_val is not None and numbers < _MAX_NUMBER_LOCALS:
+            elif info.same_pending_val is not None and index not in spill_set and numbers < _MAX_NUMBER_LOCALS:
                 local = info.same_pending_val
                 if info.lives[0] is not None:
                     st.live[index] = info.lives[0]
@@ -1356,7 +1376,12 @@ class JoinAndLoopLifter:
             ):
                 local = None
 
-            elif info.predicted is not None and (info.bound or info.droppable) and numbers < _MAX_NUMBER_LOCALS:
+            elif (
+                    info.predicted is not None and
+                    (info.bound or info.droppable) and
+                    index not in spill_set and
+                    numbers < _MAX_NUMBER_LOCALS
+            ):
                 # What the loop stores to it looks to be a machine number: taken to be one all the way round. Where
                 # it is not bound every way in - a loop's own temporary, first stored to inside it - a flag goes
                 # round with the number, saying whether the number is the local's value yet.
@@ -1364,7 +1389,7 @@ class JoinAndLoopLifter:
                 if not info.bound or info.flagged:
                     st.live[index] = join.live_phis.setdefault(index, phi_of(Rep.BOOL))
 
-            elif info.rep in NUMBERS and not info.stored and numbers < _MAX_NUMBER_LOCALS:
+            elif info.rep in NUMBERS and not info.stored and index not in spill_set and numbers < _MAX_NUMBER_LOCALS:
                 local = join.local_phis.setdefault(index, phi_of(info.rep))
                 if info.flagged:
                     st.live[index] = join.live_phis.setdefault(index, phi_of(Rep.BOOL))

@@ -653,11 +653,28 @@ class Lifter:
         else:
             cfg.entry_states[entry_label] = entered
 
+        normal_reach: set[str] = set()
+        if cfg.handlers:
+            work = [entry_label]
+            while work:
+                cur_lbl = work.pop()
+                if cur_lbl in normal_reach or cur_lbl not in cfg.by_label:
+                    continue
+                normal_reach.add(cur_lbl)
+                blk_c = cfg.by_label[cur_lbl]
+                if cfg.cut(blk_c) is None:
+                    for succ_lbl in blk_c.successors:
+                        if succ_lbl not in normal_reach:
+                            work.append(succ_lbl)
+        handler_only = ({b.label for b in order} - normal_reach) if cfg.handlers else set()
+
         check_abort = policy.check_abort
         for block in order:
             if check_abort is not None:
                 check_abort()
+            cfg.in_handler = block.label in handler_only and not cfg.blocks[block.label].loop
             ctrl.block(block, self.lift_instr)
+            cfg.in_handler = False
             if (sv_list := stopval_by_body.get(block.label)) is not None:
                 for s_entry, sinfo in sv_list:
                     ctrl.lift_stop_value_landing(s_entry, block, sinfo, self.lift_instr)

@@ -236,8 +236,10 @@ def set_probe0_str_inline(anyset: ptr, key: ptr, h: i64, frozen: i32, tid: u64) 
             mutex_unlock(anyset)
         return 0
 
-    idx: u64 = u64(h) & u64(so.mask)
-    entry: ptr = so.table + i64(idx) * SETENTRY_SIZE
+    mask: u64 = u64(so.mask)
+    idx: u64 = u64(h) & mask
+    tbl: ptr = so.table
+    entry: ptr = tbl + i64(idx) * SETENTRY_SIZE
     ek: ptr = load_ptr(entry, SETENTRY_KEY_OFF)
     if ek == NULL:
         if locked:
@@ -248,6 +250,42 @@ def set_probe0_str_inline(anyset: ptr, key: ptr, h: i64, frozen: i32, tid: u64) 
         if locked:
             mutex_unlock(anyset)
         return 1
+
+    # CPython's `set_do_lookup` performs `LINEAR_PROBES = 9` linear steps iff `idx + 9 <= mask`.
+    # Check up to 3 linear neighbors inline when hash-mismatching (zero calls for non-colliding entries).
+    if idx + u64(9) <= mask and load_i64(entry, SETENTRY_HASH_OFF) != h:
+        p1: ptr = entry + SETENTRY_SIZE
+        k1: ptr = load_ptr(p1, SETENTRY_KEY_OFF)
+        if k1 == NULL:
+            if locked:
+                mutex_unlock(anyset)
+            return 0
+        if k1 == key:
+            if locked:
+                mutex_unlock(anyset)
+            return 1
+        if load_i64(p1, SETENTRY_HASH_OFF) != h:
+            p2: ptr = p1 + SETENTRY_SIZE
+            k2: ptr = load_ptr(p2, SETENTRY_KEY_OFF)
+            if k2 == NULL:
+                if locked:
+                    mutex_unlock(anyset)
+                return 0
+            if k2 == key:
+                if locked:
+                    mutex_unlock(anyset)
+                return 1
+            if load_i64(p2, SETENTRY_HASH_OFF) != h:
+                p3: ptr = p2 + SETENTRY_SIZE
+                k3: ptr = load_ptr(p3, SETENTRY_KEY_OFF)
+                if k3 == NULL:
+                    if locked:
+                        mutex_unlock(anyset)
+                    return 0
+                if k3 == key:
+                    if locked:
+                        mutex_unlock(anyset)
+                    return 1
 
     if locked:
         mutex_unlock(anyset)

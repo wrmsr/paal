@@ -129,6 +129,7 @@ DICT_UNICODE_ENTRY_SIZE: int = LL['dict_unicode_entry_size']
 DICT_UNICODE_ENTRY_KEY_OFF: int = LL['dict_unicode_entry_key_offset']
 DICT_UNICODE_ENTRY_VAL_OFF: int = LL['dict_unicode_entry_value_offset']
 DICTVALUES_VALUES_OFF: int = LL['dictvalues_values_offset']
+DICTVALUES_CAPACITY_OFF: int = LL['dictvalues_capacity_offset']
 MANAGED_DICT_OFF: int = LL['managed_dict_offset']
 
 SETENTRY_SIZE: int = LL['setentry_size']
@@ -596,6 +597,12 @@ def pure_key_equal(a: ptr, b: ptr) -> i32:
                 if ((taga & LONG_SIGN_MASK) == (tagb & LONG_SIGN_MASK) and la.ob_digit[0] == lb.ob_digit[0])
                 else 0
             )
+        nda: u64 = taga >> u64(3)
+        ndb: u64 = tagb >> u64(3)
+        if nda != ndb or (taga & LONG_SIGN_MASK) != (tagb & LONG_SIGN_MASK):
+            return 0
+        if nda == u64(2):
+            return 1 if (la.ob_digit[0] == lb.ob_digit[0] and la.ob_digit[1] == lb.ob_digit[1]) else 0
 
     return stub_call(ll_pure_key_equal_slow, a, b)
 
@@ -620,6 +627,12 @@ def pure_key_equal_k(key_kind: i32, a: ptr, b: ptr) -> i32:
                     if ((taga & LONG_SIGN_MASK) == (tagb & LONG_SIGN_MASK) and la.ob_digit[0] == lb.ob_digit[0])
                     else 0
                 )
+            nda: u64 = taga >> u64(3)
+            ndb: u64 = tagb >> u64(3)
+            if nda != ndb or (taga & LONG_SIGN_MASK) != (tagb & LONG_SIGN_MASK):
+                return 0
+            if nda == u64(2):
+                return 1 if (la.ob_digit[0] == lb.ob_digit[0] and la.ob_digit[1] == lb.ob_digit[1]) else 0
 
         return stub_call(ll_pure_key_equal_slow, a, b)
 

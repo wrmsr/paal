@@ -328,6 +328,8 @@ def _collect_hir_metadata(
         for op in block.ops:
             if isinstance(op, Release) and op.quiet and not op.observed and op.state is not None:
                 site_leaves.add(op.state.instr.resume_offset)
+            elif isinstance(op, Release) and not op.check_frame:
+                continue
             elif isinstance(op, (GuardNoFrameObject, Release)):
                 frame_guards.add(check.not_none(op.state).instr.offset)
             elif isinstance(op, Generic):
@@ -350,6 +352,8 @@ def _collect_hir_metadata(
                     inline_attr_sites.add(op.state.instr.offset)
 
         if isinstance(block.term, ForIter):
+            if block.term.state is not None:
+                site_leaves.add(block.term.state.instr.offset)
             frame_guards.add(block.term.body_at.offset)
             frame_guards.add(block.term.exhausted_at.offset)
 

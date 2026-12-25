@@ -1,0 +1,821 @@
+# ruff: noqa: ANN001, ANN201, ANN202, ANN204, S101
+"""
+Regression tests for pyperformance optimization wave (docs/134):
+- Exp 1: `__slots__`-only `plan_class_value`, `bind_borrowed_dict_args` fast-skip, frameless `Generic LOAD_ATTR`
+  hard/soft deopt split + monomorphic `Generic.frameless_ok` gate.
+- Exp 2b: `<genexpr>` fusion via `hints.take` fallback, unknown-type `BoolOf`, and `CONTAINS_OP` on `list`.
+- Exp 3b: hot-only MIR block counting in `inline_refcounts_for` and raised compact lowering thresholds.
+- Exp 5: `identity_ctor` on borrowed pending locals (preserving `x is float(x)` and zero aliasing on mutation),
+  read-only `Item` in pure leaf-abort splicing, and CPython 3.15 constant-slice loop splice recognition.
+- Exp 6: frameless `len` fallback, frameless non-ABC `IsSubclass`, and pure-C `list.insert` / `BytesIO.getbuffer` /
+  `ContextVar.get` / `math.gcd` / 2-arg `str.encode`.
+- Exp 7c: `ForIter` leave-site classification, non-looping `handler_only` `Release(check_frame=False)` (including
+  `__del__` `f_locals` mutation soundness and post-handler loop exclusion), and loop-depth weighted spill priority.
+"""
+import abc
+import builtins
+import codecs
+import contextvars
+import functools
+import io
+import math
+import sys
+import types
+import typing as ta
+
+import pytest
+
+from ... import _rt
+from ... import get_code_state
+from ... import get_compiled_metadata
+from ...targets import Target
+from ...testing import wait_jit_idle
+from ...utils import dataclasses as dc
+from ..lowering.mirlowering import COMPACT_MAX_BLOCKS
+from ..lowering.mirlowering import COMPACT_MAX_OPS
+from ..profiling.profile import EmptyProfile
+from ..runtime.compiling import OPTIMIZING
+from ..runtime.compiling import Inputs
+from ..runtime.compiling import generate
+from ..runtime.compiling import inline_refcounts_for
+from ..runtime.compiling import made_from
+from ..runtime.compiling import plan_sites
+from ..testing import check
+from ..testing import drive
+from ..testing import graph_of
+from ..testing import hir_session
+
+
+##
+
+
+_F = ta.TypeVar('_F', bound=ta.Callable[..., ta.Any])
+
+
+def _fresh_code(code: types.CodeType) -> types.CodeType:
+    consts = tuple(_fresh_code(c) if isinstance(c, types.CodeType) else c for c in code.co_consts)
+    return code.replace(co_consts=consts)
+
+
+def _fresh(fn: _F) -> _F:
+    raw = ta.cast('types.FunctionType', fn)
+    clone = types.FunctionType(
+        _fresh_code(raw.__code__),
+        raw.__globals__,
+        raw.__name__,
+        raw.__defaults__,
+        raw.__closure__,
+    )
+    clone.__qualname__ = raw.__qualname__
+    clone.__kwdefaults__ = raw.__kwdefaults__
+    return ta.cast('_F', clone)
+
+
+def test_exp1_slotted_class_value_and_frameless_attr_gate_and_kw_bind() -> None:
+    class Slotted:
+        __slots__ = ('x',)
+        TAG = 42
+
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+        def bump(self, d: int) -> int:
+            return self.x + self.TAG + d
+
+    # 1. `_rt.plan_class_value` succeeds for `__slots__`-only types (`keys_version == 0`, `valid_offset == 0`).
+    plan = _rt.plan_class_value(Slotted, 'TAG')
+    assert plan is not None, plan
+    _ver, kv, voff, val = plan
+    assert kv == 0 and voff == 0 and val == 42, plan
+
+    def read_slotted_tag(o: Slotted) -> int:
+        return o.TAG + o.x
+
+    def call_slotted_bump(o: Slotted, d: int) -> int:
+        return o.bump(d)
+
+    s1, s2 = Slotted(10), Slotted(20)
+    check(read_slotted_tag, [(s1,), (s2,)])
+    check(call_slotted_bump, [(s1, 3), (s2, 5)])
+
+    # 2. Monomorphic unspecializable `@cached_property` on an overflowed-dict class must set `frameless_ok=False`
+    #    so it runs natively in framed HIR with 0 deopts instead of soft-deopting forever on a doomed frameless entry.
+    class BigOverflow:
+        def __init__(self, base: int) -> None:
+            for i in range(25):
+                setattr(self, f'f{i}', base + i)
+
+        @functools.cached_property
+        def computed(self) -> int:
+            return self.f0 + self.f24  # type: ignore[attr-defined]
+
+    @_fresh
+    def read_overflow_cached(o: BigOverflow) -> int:
+        return o.computed
+
+    # 3. `bind_borrowed_dict_args` with interned / non-interned and same / different-length keyword keys.
+    def target_kw(alpha, beta=10, *, gamma=100, **extra):
+        return (alpha, beta, gamma, sorted(extra.items()))
+
+    def target_strict(alpha, beta=10):
+        return alpha + beta
+
+    @_fresh
+    def call_ex_kw(fn, pos, kw):
+        return fn(*pos, **kw)
+
+    with hir_session(threshold=3, direct_entries=True):
+        rs_fresh = _fresh(read_slotted_tag)
+        drive(rs_fresh, [(s1,), (s2,)])
+        g_rs = graph_of(rs_fresh)
+        assert 'Generic LOAD_ATTR' not in g_rs, g_rs
+        assert _rt.state_frameless_status(_rt.code_state_addr(rs_fresh.__code__)) == 1
+        d0 = get_code_state(rs_fresh)['deopts']
+        for _ in range(50):
+            assert rs_fresh(s1) == 52
+            assert rs_fresh(s2) == 62
+        assert get_code_state(rs_fresh)['deopts'] == d0
+        # Mutating class attribute invalidates cleanly.
+        Slotted.TAG = 99
+        assert rs_fresh(s1) == 109
+        Slotted.TAG = 42
+
+        # Overflowed `@cached_property`: framed HIR (`frameless_status != 1`), zero deopts on fresh instances.
+        b_warm = BigOverflow(1)
+        _ = b_warm.computed
+        drive(read_overflow_cached, [(b_warm,)])
+        assert _rt.state_frameless_status(_rt.code_state_addr(read_overflow_cached.__code__)) != 1
+        d_ov = get_code_state(read_overflow_cached)['deopts']
+        for i in range(40):
+            assert read_overflow_cached(BigOverflow(i)) == 2 * i + 24
+        assert get_code_state(read_overflow_cached)['deopts'] == d_ov
+
+        # Megamorphic frameless `Generic LOAD_ATTR` hitting an unplannable `@property` hard-deopts and stays sound.
+        mega_classes = [
+            type(f'M{i}', (), {'__init__': lambda self, v, _i=i: setattr(self, 'val', v + _i)})
+            for i in range(8)
+        ]
+        mega_objs = [cls(10) for cls in mega_classes]
+
+        class WithProp:
+            @property
+            def val(self) -> int:
+                return 777
+
+        @_fresh
+        def mega_read(o: object) -> int:
+            return o.val  # type: ignore[attr-defined]
+
+        drive(mega_read, [(o,) for o in mega_objs])
+        assert _rt.state_frameless_status(_rt.code_state_addr(mega_read.__code__)) == 1
+        assert [mega_read(o) for o in mega_objs] == [10 + i for i in range(8)]
+        # Repeatedly hitting unplannable property returns exact 777 and retires frameless entry cleanly.
+        p = WithProp()
+        for _ in range(40):
+            assert mega_read(p) == 777
+        assert [mega_read(o) for o in mega_objs] == [10 + i for i in range(8)]
+
+        # `bind_borrowed_dict_args` interned vs non-interned & same/diff lengths.
+        drive(target_kw, [(1, 2)], until=target_kw)
+        drive(target_strict, [(1, 2)], until=target_strict)
+        drive(
+            call_ex_kw,
+            [
+                (target_kw, (1,), {'beta': 2, 'gamma': 3}),
+                (target_strict, (1,), {'beta': 2}),
+            ],
+            until=call_ex_kw,
+        )
+        assert wait_jit_idle()
+        non_intern_beta = ''.join(['b', 'e', 't', 'a'])
+        non_intern_same_len = ''.join(['z', 'e', 't', 'a'])
+        non_intern_diff_len = ''.join(['l', 'o', 'n', 'g', 'e', 'r'])
+        assert call_ex_kw(
+            target_kw,
+            (5,),
+            {
+                non_intern_beta: 20,
+                'gamma': 30,
+                'xxxx': 1,  # interned, same length as beta (4), non-matching
+                non_intern_same_len: 2,
+                non_intern_diff_len: 3,
+            },
+        ) == (5, 20, 30, [('longer', 3), ('xxxx', 1), ('zeta', 2)])
+        assert call_ex_kw(target_strict, (5,), {non_intern_beta: 7}) == 12
+        with pytest.raises(TypeError):
+            call_ex_kw(target_strict, (5,), {non_intern_same_len: 7})
+        with pytest.raises(TypeError):
+            call_ex_kw(target_strict, (5,), {'xxxx': 7})
+
+
+def test_exp2b_genexpr_hints_boolof_and_contains_list() -> None:
+    class FlipBool:
+        def __init__(self, flag: bool, *, boom: bool = False) -> None:
+            self.flag = flag
+            self.boom = boom
+
+        def __bool__(self) -> bool:
+            if self.boom:
+                raise ValueError('bool boom')
+            return self.flag
+
+    def any_in_cells(v: int, cells: list[list[int]]) -> bool:
+        return any(v in cell for cell in cells)
+
+    def all_not_in_cells(v: int, cells: list[list[int]]) -> bool:
+        return all(v not in cell for cell in cells)
+
+    def sum_in_cells(v: int, cells: list[list[int]]) -> int:
+        return sum((1 if v in cell else 0) for cell in cells)
+
+    def any_poly_truth(xs: list[object]) -> bool:
+        return any(x for x in xs)
+
+    def all_poly_truth(xs: list[object]) -> bool:
+        return all(x for x in xs)
+
+    def sum_via_hints(xs: list[int]) -> int:
+        return sum(x * 2 for x in xs)
+
+    check(
+        any_in_cells,
+        [(2, [[4, 5], [1, 2, 3]]), (9, [[1, 2], [3, 4]])],
+        [(1, []), (1, [[]]), (1, [[True]]), (0, [[False]]), (2, [[2.0]])],
+    )
+    check(
+        all_not_in_cells,
+        [(9, [[4, 5], [1, 2]]), (2, [[4, 5], [1, 2]])],
+        [(1, []), (1, [[]]), (1, [[True]])],
+    )
+    check(
+        sum_in_cells,
+        [(2, [[4, 5], [1, 2, 3], [2]]), (9, [[1, 2], [3, 4]])],
+        [(1, []), (1, [[True], [1, 2]])],
+    )
+    check(
+        any_poly_truth,
+        [([0, '', None, FlipBool(False)],), ([0, 'ok'],), ([0, FlipBool(True)],)],
+        [([0, FlipBool(False, boom=True)],), ([],)],
+    )
+    check(
+        all_poly_truth,
+        [([1, 'a', FlipBool(True)],), ([1, FlipBool(False), 'a'],)],
+        [([1, FlipBool(True, boom=True)],), ([],)],
+    )
+
+    # Warm `sum_via_hints` in CPython so the interpreter specializes `FOR_ITER_LIST` inside the `<genexpr>`
+    # code object, then compile directly without profiling `<genexpr>` (`policy.profiles(gen_code) is None`) ->
+    # `_detect_genexpr_source` falls back to `take_hints(gen_code)` and fuses `<genexpr>` on first compile!
+    for _ in range(60):
+        assert sum_via_hints([1, 2, 3, 4]) == 20
+
+    with hir_session(threshold=3, direct_entries=True):
+        f_any_in = _fresh(any_in_cells)
+        drive(f_any_in, [(2, [[4, 5], [1, 2, 3]]), (9, [[1, 2], [3, 4]])])
+        g_in = graph_of(f_any_in)
+        assert 'genexpr hdr' in g_in and 'ContainsListInt' in g_in and 'CallKnown' not in g_in, g_in
+        d0 = get_code_state(f_any_in)['deopts']
+        for _ in range(50):
+            assert f_any_in(3, [[9, 8], [1, 3]]) is True
+            assert f_any_in(3, [[9, 8], [7, 6]]) is False
+        assert get_code_state(f_any_in)['deopts'] == d0
+
+        f_sum_in = _fresh(sum_in_cells)
+        drive(f_sum_in, [(2, [[4, 5], [1, 2, 3], [2]]), (9, [[1, 2], [3, 4]])])
+        g_sum = graph_of(f_sum_in)
+        assert 'genexpr hdr' in g_sum and 'ContainsListInt' in g_sum and 'CallKnown' not in g_sum, g_sum
+        assert f_sum_in(2, [[4, 5], [1, 2, 3], [2]]) == 2
+
+        f_poly = _fresh(any_poly_truth)
+        drive(f_poly, [([0, '', None, FlipBool(False)],), ([0, 'ok'],), ([0, FlipBool(True)],)])
+        g_poly = graph_of(f_poly)
+        assert 'genexpr hdr' in g_poly and 'BoolOf' in g_poly and 'CallKnown' not in g_poly, g_poly
+        assert f_poly([0, '', FlipBool(True)]) is True
+        assert f_poly([0, '', FlipBool(False)]) is False
+        with pytest.raises(ValueError, match='bool boom'):
+            f_poly([0, FlipBool(False, boom=True)])
+
+        g_hints = generate(
+            sum_via_hints.__code__,
+            Inputs(
+                tier=OPTIMIZING,
+                profile=EmptyProfile(),
+                profiles=lambda _c: None,
+                dicts=(sum_via_hints.__globals__, builtins.__dict__),
+                site_plans=plan_sites(
+                    sum_via_hints.__code__,
+                    EmptyProfile(),
+                    global_dicts=(id(sum_via_hints.__globals__), id(builtins.__dict__)),
+                ),
+            ),
+        ).text
+        assert 'genexpr hdr' in g_hints and 'CallKnown' not in g_hints, g_hints
+
+
+def test_exp3b_hot_only_large_blocks_and_compact_thresholds() -> None:
+    assert COMPACT_MAX_BLOCKS == 160
+    assert COMPACT_MAX_OPS == 400
+
+    # 200 hot + 200 cold = 400 total > 300, but hot == 200 <= 300 -> must stay `'hot'`.
+    mixed_ir = types.SimpleNamespace(
+        blocks=[
+            *[types.SimpleNamespace(cold=False, loop=False) for _ in range(200)],
+            *[types.SimpleNamespace(cold=True, loop=False) for _ in range(200)],
+        ],
+    )
+    assert inline_refcounts_for(mixed_ir, True) == 'hot'
+
+    # 301 hot blocks without loops -> False; with a loop -> `'loops'`.
+    hot_no_loop = types.SimpleNamespace(blocks=[types.SimpleNamespace(cold=False, loop=False) for _ in range(301)])
+    assert inline_refcounts_for(hot_no_loop, True) is False
+    hot_with_loop = types.SimpleNamespace(
+        blocks=[
+            types.SimpleNamespace(cold=False, loop=True),
+            *[types.SimpleNamespace(cold=False, loop=False) for _ in range(300)],
+        ],
+    )
+    assert inline_refcounts_for(hot_with_loop, True) == 'loops'
+
+    # Multi-branch medium function exercises compact lowering + cross-arch codegen.
+    def medium_dispatch(x: int, k: int) -> int:
+        acc = 0
+        for i in range(k):
+            v = (x + i) & 15
+            if v == 0:
+                acc += i + 1
+            elif v == 1:
+                acc += i * 2
+            elif v == 2:
+                acc += i * 3 - 1
+            elif v == 3:
+                acc += i ^ 7
+            elif v == 4:
+                acc += (i << 1) + 5
+            elif v == 5:
+                acc += i - 3
+            elif v == 6:
+                acc += i + 11
+            elif v == 7:
+                acc += i * 4
+            elif v == 8:
+                acc += i + 17
+            elif v == 9:
+                acc += i * 5
+            elif v == 10:
+                acc += i - 9
+            else:
+                acc += i + v
+        return acc
+
+    check(medium_dispatch, [(3, 20), (11, 15)], [(0, 0), (-5, 8)])
+    with hir_session():
+        fm = _fresh(medium_dispatch)
+        drive(fm, [(3, 20), (11, 15)])
+        md = get_compiled_metadata(fm)
+        assert md is not None and md['kind'] == 'hir'
+        made = made_from(md)
+        made = dc.replace(made, site_plans=plan_sites(fm.__code__, made.profile))
+        for arch in ('amd64', 'arm64'):
+            gen = generate(fm.__code__, made, target=Target(arch, 'linux'))
+            assert len(gen.machine) > 0, arch
+
+
+def test_exp5_identity_ctor_pure_leaf_item_and_const_slice() -> None:
+    class SubInt(int):
+        pass
+
+    class SubFloat(float):
+        pass
+
+    class SubStr(str):
+        __slots__ = ()
+
+    # 1. `identity_ctor` on borrowed pending locals: conversions (`float(i)`, `int(f)`, `str(i)`) stay unboxed,
+    #    identity (`float(x)`, `int(x)`, `str(s)`) preserves exact object identity (`y is x`) AND has zero aliasing
+    #    when the source local is subsequently mutated!
+    def convert_pending_loop(n: int) -> float:
+        total = 0.0
+        for i in range(n):
+            total += float(i) * 0.5
+        return total
+
+    def mutate_after_pending_int(a: int, b: int) -> tuple[int, int, type]:
+        x = a * b
+        y = int(x)
+        x = 999
+        return y, x, type(y)
+
+    def mutate_after_pending_float(a: float, b: float) -> tuple[float, float, type]:
+        x = a * b
+        y = float(x)
+        x = 999.5
+        return y, x, type(y)
+
+    def identity_pending_float(a: float, b: float) -> tuple[bool, float]:
+        x = a * b
+        y = float(x)
+        return (x is y), y
+
+    def identity_pending_int(a: int, b: int) -> tuple[bool, int]:
+        x = a * b
+        y = int(x)
+        return (x is y), y
+
+    def mutate_after_ref_str(s: str) -> tuple[str, str, type]:
+        y = str(s)
+        s = 'changed'
+        return y, s, type(y)
+
+    def ctor_exact_int(x: object) -> tuple[int, type]:
+        y = int(x)  # type: ignore[call-overload]
+        return y, type(y)
+
+    def ctor_exact_float(x: object) -> tuple[float, type]:
+        y = float(x)  # type: ignore[arg-type]
+        return y, type(y)
+
+    def ctor_exact_str(x: object) -> tuple[str, type]:
+        y = str(x)
+        return y, type(y)
+
+    check(convert_pending_loop, [(20,), (5,)], [(0,)])
+    check(mutate_after_pending_int, [(300, 700), (3, 4)], [(10**20, 2)])
+    check(mutate_after_pending_float, [(1.5, 2.5), (10.0, 20.0)], [(0.0, 1.0)])
+    check(identity_pending_float, [(1.5, 2.5), (1234.5, 2.0)])
+    check(identity_pending_int, [(300, 700), (1000, 2000)])
+    check(mutate_after_ref_str, [('hello',), ('world',)], [(SubStr('sub'),)])
+    check(ctor_exact_int, [(42,), (1000,)], [(True,), (False,), (SubInt(7),), (3.9,), ('12',)])
+    check(ctor_exact_float, [(1.5,), (2.5,)], [(SubFloat(3.5),), (7,), ('4.5',)])
+    check(ctor_exact_str, [('abc',), ('xyz',)], [(SubStr('sub'),), (123,)])
+
+    # 2. Read-only `Item` in pure leaf-abort splicing + CPython 3.15 constant-slice loop splice.
+    def peek_item(xs: list[int], i: int) -> int:
+        return xs[i]
+
+    def sum_via_peek(xs: list[int], n: int) -> int:
+        total = 0
+        for i in range(n):
+            total += peek_item(xs, i)
+        return total
+
+    def sum_const_slice(xs: list[int]) -> int:
+        total = 0
+        for x in xs[1:]:
+            total += x
+        return total
+
+    def outer_const_slice(rows: list[list[int]]) -> int:
+        total = 0
+        for r in rows:
+            total += sum_const_slice(r)
+        return total
+
+    data = list(range(20))
+    rows = [[i, i + 1, i + 2, i + 3] for i in range(10)]
+    check(sum_via_peek, [(data, 20), (data, 5)], [(data, 25)])
+    check(outer_const_slice, [(rows,)], [([[], [1], [1, 2]],)])
+
+    with hir_session(threshold=3, direct_entries=True):
+        f_conv = _fresh(convert_pending_loop)
+        drive(f_conv, [(20,), (5,)])
+        g_conv = graph_of(f_conv)
+        assert 'IntToFloat' in g_conv and 'Generic CALL' not in g_conv and '= Call' not in g_conv, g_conv
+        assert f_conv(20) == sum(float(i) * 0.5 for i in range(20))
+
+        f_id_f = _fresh(identity_pending_float)
+        drive(f_id_f, [(1.5, 2.5), (1234.5, 2.0)])
+        assert f_id_f(1234.5, 2.0) == (True, 2469.0)
+
+        f_id_i = _fresh(identity_pending_int)
+        drive(f_id_i, [(300, 700), (1000, 2000)])
+        assert f_id_i(1000, 2000) == (True, 2000000)
+
+        f_mut_f = _fresh(mutate_after_pending_float)
+        drive(f_mut_f, [(1.5, 2.5)])
+        assert f_mut_f(1.5, 2.5) == (3.75, 999.5, float)
+
+        f_mut_i = _fresh(mutate_after_pending_int)
+        drive(f_mut_i, [(300, 700)])
+        assert f_mut_i(300, 700) == (210000, 999, int)
+
+        drive(peek_item, [(data, 0), (data, 5)])
+        drive(sum_via_peek, [(data, 20)])
+        g_peek = graph_of(sum_via_peek)
+        assert 'Item list' in g_peek and '= Call' not in g_peek and 'Generic CALL' not in g_peek, g_peek
+        assert sum_via_peek(data, 20) == sum(data)
+        with pytest.raises(IndexError):
+            sum_via_peek(data, 25)
+
+        drive(sum_const_slice, [(data,)])
+        drive(outer_const_slice, [(rows,)])
+        assert outer_const_slice(rows) == sum(sum(r[1:]) for r in rows)
+
+
+def test_exp6_frameless_len_issubclass_and_pure_c_methods() -> None:
+    class CustomSized:
+        def __init__(self, n: int, *, fail: bool = False) -> None:
+            self.n = n
+            self.fail = fail
+
+        def __len__(self) -> int:
+            if self.fail:
+                raise RuntimeError('len boom')
+            return self.n
+
+    class PlainBase:
+        pass
+
+    class PlainSub(PlainBase):
+        pass
+
+    class Unrelated:
+        pass
+
+    class HookAbc(abc.ABC):  # noqa: B024
+        @classmethod
+        def __subclasshook__(cls, sub: type) -> bool:
+            return hasattr(sub, 'magic_marker')
+
+    class HasMarker:
+        magic_marker = 1
+
+    @_fresh
+    def poly_len(x: object) -> int:
+        return len(x)  # type: ignore[arg-type]
+
+    # Use globals (no closure freevars) so `is_plain_sub` is eligible for frameless `IsSubclass`,
+    # while `is_hook_sub` with an ABC target must NOT be frameless.
+    ns_sub: dict[str, ta.Any] = {'PlainBase': PlainBase, 'HookAbc': HookAbc}
+    exec(  # noqa: S102
+        'def is_plain_sub(c):\n'
+        '    return issubclass(c, PlainBase)\n'
+        'def is_hook_sub(c):\n'
+        '    return issubclass(c, HookAbc)\n',
+        ns_sub,
+    )
+    is_plain_sub = ns_sub['is_plain_sub']
+    is_hook_sub = ns_sub['is_hook_sub']
+
+    cv: contextvars.ContextVar[int] = contextvars.ContextVar('paal_exp6_cv', default=123)
+
+    @_fresh
+    def run_pure_c_ops(
+            xs: list[int],
+            bio: io.BytesIO,
+            idx: int,
+            val: int,
+            a: int,
+            b: int,
+            s: str,
+    ) -> tuple[ta.Any, ...]:
+        xs.insert(idx, val)
+        buf = bio.getbuffer()
+        nbytes = len(buf)
+        return (
+            len(xs),
+            nbytes,
+            cv.get(),
+            cv.get(-1),
+            math.gcd(a, b),
+            s.encode('utf-8', 'replace'),
+            s.encode('utf-8', 'ignore'),
+            s.encode('utf-8', 'strict'),
+        )
+
+    @_fresh
+    def encode_custom_err(s: str) -> bytes:
+        return s.encode('utf-8', 'paal_exp6_err')
+
+    codecs.register_error('paal_exp6_err', lambda err: (b'?', err.end))
+
+    check(
+        poly_len,
+        [([1, 2],), ((1, 2, 3),), ('abcd',), ({'a': 1},), ({1, 2},), (CustomSized(7),)],
+        [(CustomSized(0, fail=True),), (42,)],
+    )
+    check(is_plain_sub, [(PlainSub,), (PlainBase,), (Unrelated,)], [(int,), (123,)])
+    check(is_hook_sub, [(HasMarker,), (Unrelated,)], [(PlainSub,), (123,)])
+    check(
+        run_pure_c_ops,
+        [
+            lambda: ([1, 2, 3], io.BytesIO(b'abcdef'), 0, 99, 48, 18, 'héllo'),
+            lambda: ([1, 2], io.BytesIO(b'xy'), -1, 7, -12, 8, 'abc'),
+        ],
+        [
+            lambda: ([], io.BytesIO(b''), 10, 5, 0, 0, '€😀'),
+            lambda: ([1], io.BytesIO(b'123456'), -10, 5, 10**25, 10**15, 'ok'),
+        ],
+    )
+
+    with hir_session(threshold=3, direct_entries=True):
+        f_len = _fresh(poly_len)
+        drive(
+            f_len,
+            [([1, 2],), ((1, 2, 3),), ('abcd',), ({'a': 1},), ({1, 2},)],
+        )
+        g_len = graph_of(f_len)
+        assert 'CallBuiltin len' in g_len, g_len
+        assert _rt.state_frameless_status(_rt.code_state_addr(f_len.__code__)) == 1
+        d_len = get_code_state(f_len)['deopts']
+        assert [f_len(v) for v in ([1, 2], (1, 2, 3), 'abcd', {'a': 1}, {1, 2}, b'xyz')] == [2, 3, 4, 1, 2, 3]
+        assert get_code_state(f_len)['deopts'] == d_len
+        # Custom Python `__len__` and non-sized objects bail out cleanly.
+        assert f_len(CustomSized(9)) == 9
+        with pytest.raises(RuntimeError, match='len boom'):
+            f_len(CustomSized(0, fail=True))
+        with pytest.raises(TypeError):
+            f_len(42)
+
+        f_sub = _fresh(is_plain_sub)
+        drive(f_sub, [(PlainSub,), (PlainBase,), (Unrelated,)])
+        g_sub = graph_of(f_sub)
+        assert 'IsSubclass' in g_sub, g_sub
+        assert _rt.state_frameless_status(_rt.code_state_addr(f_sub.__code__)) == 1
+        assert f_sub(PlainSub) is True
+        assert f_sub(PlainBase) is True
+        assert f_sub(Unrelated) is False
+        with pytest.raises(TypeError):
+            f_sub(123)
+
+        f_hook = _fresh(is_hook_sub)
+        drive(f_hook, [(HasMarker,), (Unrelated,)])
+        assert _rt.state_frameless_status(_rt.code_state_addr(f_hook.__code__)) != 1
+        assert f_hook(HasMarker) is True
+        assert f_hook(Unrelated) is False
+
+        f_pc = _fresh(run_pure_c_ops)
+        drive(f_pc, [lambda: ([1, 2], io.BytesIO(b'abcdef'), 0, 9, 48, 18, 'héllo')])
+        g_pc = graph_of(f_pc)
+        assert 'GuardNoFrameObject' not in g_pc, g_pc
+        tok = cv.set(555)
+        try:
+            res = f_pc([10, 20], io.BytesIO(b'abcdef'), 1, 15, 48, 18, 'héllo')
+            assert res == (3, 6, 555, 555, 6, b'h\xc3\xa9llo', b'h\xc3\xa9llo', b'h\xc3\xa9llo')
+        finally:
+            cv.reset(tok)
+        assert f_pc([10], io.BytesIO(b'ab'), 0, 1, 0, 15, 'ok')[2:4] == (123, -1)
+        with pytest.raises(UnicodeEncodeError):
+            f_pc([1], io.BytesIO(b'ab'), 0, 1, 4, 6, '\ud800')
+
+        # Custom error handler is NOT in `_PURE_ENCODE_ERRORS` -> falls back cleanly and invokes registered handler.
+        drive(encode_custom_err, [('abc',), ('a\ud800b',)])
+        assert encode_custom_err('a\ud800b') == b'a?b'
+
+
+def test_exp7c_for_iter_leave_handler_release_and_loop_spill_priority() -> None:
+    # 1. `ForIter` deopt does NOT falsely trigger `observed=True`.
+    class CustomIter:
+        def __init__(self, xs: list[int]) -> None:
+            self._xs = xs
+            self._i = 0
+
+        def __iter__(self):
+            return self
+
+        def __next__(self) -> int:
+            if self._i >= len(self._xs):
+                raise StopIteration
+            v = self._xs[self._i]
+            self._i += 1
+            return v
+
+    @_fresh
+    def sum_iter(xs: ta.Iterable[int]) -> int:
+        s = 0
+        for x in xs:
+            s += x
+        return s
+
+    # 2. Non-looping `handler_only` `Release(check_frame=False)`: stays `observed=False` with 0 deopts on caught
+    #    exceptions, AND if `e.__del__` mutates `f_locals['result']` before returning, `forget_locals` ensures the
+    #    mutated local is STILL observed accurately!
+    class SimpleError(Exception):
+        def __init__(self, code: int) -> None:
+            super().__init__(code)
+            self.code = code
+
+    class MutatingError(Exception):
+        def __init__(self, code: int) -> None:
+            super().__init__(code)
+            self.code = code
+
+        def __del__(self) -> None:
+            f = sys._getframe(1)
+            if 'result' in f.f_locals:
+                f.f_locals['result'] = 777
+
+    @_fresh
+    def catch_and_return(flag: bool, mutate: bool) -> int:
+        result = 10
+        try:
+            if flag:
+                if mutate:
+                    raise MutatingError(42)
+                raise SimpleError(42)
+        except (SimpleError, MutatingError) as e:
+            result = e.code
+        return result
+
+    # 3. Post-handler loop (like `copy._deepcopy_tuple`): block reachable from handler that IS a loop must NOT
+    #    receive `in_handler=True`, and pending loop locals must remain exact.
+    @_fresh
+    def loop_after_except(d: dict[int, int], xs: list[int]) -> int:
+        try:
+            return d[xs[0]]
+        except KeyError:
+            pass
+        acc = 0
+        for x in xs:
+            acc += x * 2
+        return acc
+
+    # 4. >16 numeric locals (outer-loop invariants + inner-loop temps): inner-loop depth priority keeps inner temps
+    #    unboxed cleanly and matches interpreter exactly.
+    @_fresh
+    def nested_many_numerics(n: int, m: int, base: float) -> float:
+        o0 = base + 1.0
+        o1 = base + 2.0
+        o2 = base + 3.0
+        o3 = base + 4.0
+        o4 = base + 5.0
+        o5 = base + 6.0
+        o6 = base + 7.0
+        o7 = base + 8.0
+        o8 = base + 9.0
+        o9 = base + 10.0
+        o10 = base + 11.0
+        o11 = base + 12.0
+        total = 0.0
+        for i in range(n):
+            o0 += 0.1
+            o1 += 0.2
+            o2 += 0.3
+            o3 += 0.4
+            o4 += 0.5
+            o5 += 0.6
+            o6 += 0.7
+            o7 += 0.8
+            o8 += 0.9
+            o9 += 1.0
+            o10 += 1.1
+            o11 += 1.2
+            a = o0 + o1
+            b = o2 + o3
+            c = o4 + o5
+            d = o6 + o7
+            e = o8 + o9
+            f = o10 + o11
+            for j in range(m):
+                t1 = a * 0.5 + float(j)
+                t2 = b * 0.25 + t1
+                t3 = c * 0.125 + t2
+                t4 = d * 0.0625 + t3
+                t5 = e * 0.03125 + t4
+                t6 = f * 0.015625 + t5
+                total += t1 + t2 + t3 + t4 + t5 + t6
+            total += float(i)
+        return total
+
+    check(catch_and_return, [(False, False), (True, False)], [(True, True)])
+    check(loop_after_except, [({1: 99}, [1, 2, 3]), ({}, [1, 2, 3, 4])], [({}, [])])
+    check(nested_many_numerics, [(4, 6, 1.5), (3, 5, 2.0)], [(0, 4, 1.0), (4, 0, 1.0)])
+
+    with hir_session(threshold=3, direct_entries=True):
+        # 1. `ForIter` deopt leaves `observed=False`.
+        drive(sum_iter, [([1, 2, 3, 4],)])
+        for _ in range(100):
+            assert sum_iter(CustomIter([1, 2, 3, 4])) == 10
+        assert wait_jit_idle()
+        md_it = dict(get_compiled_metadata(sum_iter) or {})
+        assert md_it.get('kind') == 'hir', md_it
+        assert not md_it.get('observed'), md_it
+
+        # 2. `Release(check_frame=False)` in handler: zero deopts + `observed=False` + `__del__` mutation observed!
+        drive(catch_and_return, [(False, False), (True, False)])
+        g_exc = graph_of(catch_and_return)
+        assert 'no-frame-check' in g_exc, g_exc
+        d_exc = get_code_state(catch_and_return)['deopts']
+        for _ in range(200):
+            assert catch_and_return(True, False) == 42
+        assert wait_jit_idle()
+        assert get_code_state(catch_and_return)['deopts'] == d_exc
+        assert not (get_compiled_metadata(catch_and_return) or {}).get('observed')
+        # Soundness: `MutatingExc.__del__` modifies `f_locals['result'] = 777` while `e` is being released ->
+        # subsequent `LOAD_FAST result` MUST reload 777 from the frame!
+        assert catch_and_return(True, True) == 777
+
+        # 3. Loop after `except: pass` works with zero deopts.
+        drive(loop_after_except, [({1: 99}, [1, 2, 3]), ({}, [1, 2, 3, 4])])
+        d_lae = get_code_state(loop_after_except)['deopts']
+        for _ in range(50):
+            assert loop_after_except({1: 99}, [1, 2, 3]) == 99
+            assert loop_after_except({}, [1, 2, 3, 4]) == 20
+        assert get_code_state(loop_after_except)['deopts'] == d_lae
+
+        # 4. Nested many numerics stays compiled with 0 steady-state deopts.
+        want_mn = nested_many_numerics(4, 6, 1.5)
+        drive(nested_many_numerics, [(4, 6, 1.5)])
+        d_mn = get_code_state(nested_many_numerics)['deopts']
+        for _ in range(20):
+            assert nested_many_numerics(4, 6, 1.5) == want_mn
+        assert get_code_state(nested_many_numerics)['deopts'] == d_mn

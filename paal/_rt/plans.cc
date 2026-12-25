@@ -598,10 +598,14 @@ py_plan_class_value(PyObject *module, PyObject *args)
         return nullptr;
     }
     PyTypeObject *type = reinterpret_cast<PyTypeObject *>(type_obj);
+    bool no_dict = (
+        (type->tp_flags & Py_TPFLAGS_MANAGED_DICT) == 0 &&
+        type->tp_dictoffset == 0
+    );
     if (
         !PyUnicode_CheckExact(name) ||
         type->tp_getattro != PyObject_GenericGetAttr ||
-        !is_inline_managed_heap(type)
+        (!no_dict && !is_inline_managed_heap(type))
     ) {
         Py_RETURN_NONE;
     }
@@ -639,12 +643,16 @@ py_plan_class_value(PyObject *module, PyObject *args)
             Py_RETURN_NONE;
         }
     }
-    uint32_t keys_version = split_keys_absent_version(type, name);
-    if (keys_version == 0) {
-        Py_DECREF(value);
-        Py_RETURN_NONE;
+    uint32_t keys_version = 0;
+    Py_ssize_t valid_offset = 0;
+    if (!no_dict) {
+        keys_version = split_keys_absent_version(type, name);
+        if (keys_version == 0) {
+            Py_DECREF(value);
+            Py_RETURN_NONE;
+        }
+        valid_offset = inline_valid_offset(type);
     }
-    Py_ssize_t valid_offset = inline_valid_offset(type);
     if (allow_mutable) {
         return Py_BuildValue(
             "(IInNI)",

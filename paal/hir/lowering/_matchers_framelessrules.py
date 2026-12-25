@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'frameless_op_allowed' (fingerprint=5b52ccaf312af387)."""
+"""Prebuilt compiled matcher for 'frameless_op_allowed' (fingerprint=caf340f6ba0ac247)."""
 import typing as ta
 
 from ..ir.ops import Call as _T_Call
@@ -36,6 +36,7 @@ from .framelessrules import _fa_compare as _h__fa_compare
 from .framelessrules import _fa_disallow as _h__fa_disallow
 from .framelessrules import _fa_generic as _h__fa_generic
 from .framelessrules import _fa_isinstance as _h__fa_isinstance
+from .framelessrules import _fa_issubclass as _h__fa_issubclass
 from .framelessrules import _fa_leaf as _h__fa_leaf
 from .framelessrules import _fa_load_field as _h__fa_load_field
 from .framelessrules import _fa_load_stack as _h__fa_load_stack
@@ -47,7 +48,7 @@ from .framelessrules import _fa_store_field as _h__fa_store_field
 
 MATCHER_NAME: str = 'frameless_op_allowed'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '5b52ccaf312af38780330e7e81a75209489fd99deabdb788f24bf3212ef63f3e'
+FINGERPRINT: str = 'caf340f6ba0ac2471b22dc18efb559b2b9b78cd23ffda598e3fab96f9f7d25bf'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_fa_disallow',
@@ -58,6 +59,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_fa_compare',
     '_fa_call_builtin',
     '_fa_isinstance',
+    '_fa_issubclass',
     '_fa_call_c',
     '_fa_call_record',
     '_fa_store_field',
@@ -74,7 +76,6 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_DeleteField: _h__fa_disallow,
     _T_MakeContainer: _h__fa_disallow,
     _T_MakeGen1: _h__fa_disallow,
-    _T_IsSubclass: _h__fa_disallow,
     _T_Generic: _h__fa_generic,
     _T_LoadStack: _h__fa_load_stack,
     _T_Leaf: _h__fa_leaf,
@@ -83,6 +84,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_CallBuiltin: _h__fa_call_builtin,
     _T_IsInstance: _h__fa_isinstance,
     _T_IsInstanceKnown: _h__fa_isinstance,
+    _T_IsSubclass: _h__fa_issubclass,
     _T_CallC: _h__fa_call_c,
     _T_CallRecord: _h__fa_call_record,
     _T_StoreField: _h__fa_store_field,

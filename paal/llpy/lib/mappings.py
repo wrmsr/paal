@@ -27,6 +27,10 @@ from . import sets
 from .attrs import store_attr_slot_keep_fast_inline  # noqa: F401
 from .attrs import store_attr_values_fresh_inline  # noqa: F401
 from .attrs import store_attr_values_keep_fast_inline  # noqa: F401
+from .containers import SMALL_INT_NEG
+from .containers import SMALL_INT_SPAN
+from .containers import SMALL_INT_STRIDE
+from .containers import SMALL_INT_ZERO_ADDR
 from .dicts import dict_lookup_tuple2_inline  # noqa: F401
 from .dicts import dict_probe0_contains_gen_inline  # noqa: F401
 from .dicts import dict_probe0_contains_str_inline  # noqa: F401
@@ -158,8 +162,21 @@ def ll_contains_list_int(lst: ptr, needle: i64, tid: u64) -> i32:
     items: ptr = l_obj.ob_item
     i: i64 = 0
     res: i32 = 0
+    small_target: ptr = (
+        ptr(SMALL_INT_ZERO_ADDR + needle * SMALL_INT_STRIDE)
+        if u64(needle + SMALL_INT_NEG) < u64(SMALL_INT_SPAN)
+        else NULL
+    )
+    small_lo: u64 = u64(SMALL_INT_ZERO_ADDR - SMALL_INT_NEG * SMALL_INT_STRIDE)
+    small_bytes: u64 = u64(SMALL_INT_SPAN * SMALL_INT_STRIDE)
     while i < n:
         item: ptr = load_ptr(items, i * 8)
+        if item == small_target and small_target != NULL:
+            res = 1
+            break
+        if u64(item) - small_lo < small_bytes:
+            i += 1
+            continue
         tp: ptr = PyObj(item).ob_type
         if tp == INT_TYPE_ADDR:
             lg = PyLong(item)

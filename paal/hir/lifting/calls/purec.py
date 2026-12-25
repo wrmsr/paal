@@ -8,6 +8,7 @@ import abc
 import array
 import builtins
 import collections
+import contextvars
 import ctypes as ct
 import dataclasses as dc
 import io
@@ -76,6 +77,17 @@ _PURE_C_ENCODINGS: frozenset[str] = frozenset({
     'iso8859-1',
 })
 
+_PURE_C_ERRORS: frozenset[str] = frozenset({
+    'strict',
+    'ignore',
+    'replace',
+    'surrogateescape',
+    'xmlcharrefreplace',
+    'backslashreplace',
+    'namereplace',
+    'surrogatepass',
+})
+
 _STRUCT_PACK_ARG_TYPES: tuple[type, ...] = (
     int,
     float,
@@ -106,6 +118,10 @@ def _is_utf8_encoding(obj: object) -> bool:
     return type(obj) is str and obj.lower().replace('_', '-') in ('utf-8', 'utf8')
 
 
+def _is_pure_errors(obj: object) -> bool:
+    return type(obj) is str and obj in _PURE_C_ERRORS
+
+
 ##
 # Declarative PureCSpec table
 
@@ -125,6 +141,7 @@ class PureCSpec:
     vararg_req: tuple[type, ...] | None = None
     check_const_arg0: ta.Callable[[object], bool] | None = None
     check_const_arg0_n2: ta.Callable[[object], bool] | None = None
+    check_const_arg1: ta.Callable[[object], bool] | None = None
 
 
 def _build_pure_c_specs() -> ta.Mapping[object, PureCSpec]:
@@ -169,7 +186,14 @@ def _build_pure_c_specs() -> ta.Mapping[object, PureCSpec]:
             ret_type=_NONE_TYPE,
             arg_reqs=(_BYTES_OR_BA,),
         ),
-        str.encode: PureCSpec(min_args=0, max_args=1, ret_type=bytes, check_const_arg0=_is_pure_encoding),
+        str.encode: PureCSpec(
+            min_args=0,
+            max_args=2,
+            ret_type=bytes,
+            arg_reqs=((), (str,)),
+            check_const_arg0=_is_pure_encoding,
+            check_const_arg1=_is_pure_errors,
+        ),
         bytes.decode: PureCSpec(
             min_args=0,
             max_args=2,
@@ -242,6 +266,10 @@ def _build_pure_c_specs() -> ta.Mapping[object, PureCSpec]:
             arg_reqs=(_BYTES_OR_BA, (int,)),
         ),
         math.frexp: PureCSpec(min_args=1, max_args=1, ret_type=tuple, arg_reqs=(_INT_OR_FLOAT,)),
+        math.gcd: PureCSpec(min_args=0, max_args=None, ret_type=int, vararg_req=(int,)),
+        list.insert: PureCSpec(min_args=2, max_args=2, mutates=True, ret_type=_NONE_TYPE, arg_reqs=((int,), ())),
+        io.BytesIO.getbuffer: PureCSpec(min_args=0, max_args=0, ret_type=memoryview),
+        contextvars.ContextVar.get: PureCSpec(min_args=0, max_args=1, ret_type=None),
     }
 
     def _add(objs: ta.Iterable[object], spec: PureCSpec) -> None:
@@ -398,6 +426,10 @@ def pure_c_info(
             isinstance(arg_vals[0], Const) and
             spec.check_const_arg0_n2(arg_vals[0].obj)
         ):
+            return None
+
+    if spec.check_const_arg1 is not None and n >= 2:
+        if not (len(arg_vals) >= 2 and isinstance(arg_vals[1], Const) and spec.check_const_arg1(arg_vals[1].obj)):
             return None
 
     reqs: list[tuple[int, tuple[type, ...]]] = []

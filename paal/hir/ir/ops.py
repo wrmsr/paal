@@ -199,12 +199,17 @@ class Release(Op):
     # over to the interpreter if a non-scalar actually deallocates, guaranteeing zero Python ran along the hot path
     # (`is_non_clobbering(op)` is True).
     quiet: bool = False
+    # Whether the cold destructor path must check `frame->frame_obj != NULL` and deopt. False for releases in
+    # non-looping exception-handler-only blocks (where `PyTraceBack_Here` already materialized `frame_obj` and
+    # cached locals have been forgotten via `forget_locals`).
+    check_frame: bool = True
 
     def attrs(self) -> str:
         return (
             f'@{self.at.offset}' +
             (' observed' if self.observed else '') +
-            (' quiet' if self.quiet else '')
+            (' quiet' if self.quiet else '') +
+            (' no-frame-check' if not self.check_frame else '')
         )
 
 
@@ -3622,6 +3627,7 @@ class Generic(Op):
     """
 
     instr: DecodedInstr = dc.field() | dc.field_options(repr_fn='short')
+    frameless_ok: bool = True
 
     def attrs(self) -> str:
         return f'{self.instr.opinfo.name} {self.instr.oparg} @{self.instr.offset}'

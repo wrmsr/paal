@@ -828,6 +828,24 @@ class CallRules:
             isinstance(callee, Const) and
             has_self is False and
             not policy.observed and
+            callee.obj is len and
+            nargs == 1 and
+            (cal_len := scopes.profile.read(Callees, instr.offset)) is not None and
+            cal_len.kind != 'never'
+        ):
+            return CallBuiltin(
+                kind='len',
+                func_addr=id(len),
+                sure=True,
+                type=int,
+                **common,
+            )
+
+        if (
+            not many and
+            isinstance(callee, Const) and
+            has_self is False and
+            not policy.observed and
             (ll_kind := ll_builtin_kind(callee.obj, nargs, window[2].value if nargs >= 1 else None)) is not None
         ):
             landing_b = (

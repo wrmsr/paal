@@ -807,7 +807,15 @@ class DeoptEmitter:
         sid, svals = assets.deopt_table.finish_site(prog)
         b.cold_exit(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
 
-    def emit_framed_release_slow(self, op: Release, state: FrameState, cont: str, *, leave: bool) -> None:
+    def emit_framed_release_slow(
+            self,
+            op: Release,
+            state: FrameState,
+            cont: str,
+            *,
+            leave: bool,
+            check_frame_obj: bool = True,
+    ) -> None:
         mir = self._mir
         assets = self._assets
         held_map = self._frames.held
@@ -834,12 +842,21 @@ class DeoptEmitter:
         if not leave:
             deps = self._deps
             v_dep = prog.const_addr(deps.deps.addr) if deps.has_deps else VREF_NONE
-            t_bad = prog.check_frame_or_deps(check_frame_obj=True, v_dep_valid=v_dep)
-            j_left = prog.jump_if_nonzero_placeholder(t_bad)
-            prog.xclose_many(made)
-            self._emit_unflush_virtual_pending(prog, state)
-            prog.ret(V_NULL)
-            prog.patch_jump(j_left)
+            if check_frame_obj or deps.has_deps:
+                t_bad = prog.check_frame_or_deps(check_frame_obj=check_frame_obj, v_dep_valid=v_dep)
+                j_left = prog.jump_if_nonzero_placeholder(t_bad)
+                prog.xclose_many(made)
+                self._emit_unflush_virtual_pending(prog, state)
+                prog.ret(V_NULL)
+                prog.patch_jump(j_left)
+            else:
+                prog.xclose_many(made)
+                self._emit_unflush_virtual_pending(prog, state)
+                prog.ret(V_NULL)
+                sid, svals = assets.deopt_table.finish_site(prog)
+                b.cold_call(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
+                b.jmp(cont)
+                return
 
         self.emit_unlock_arrays(prog)
         self._emit_materialize_viter_slots(prog, state, viter_loads)

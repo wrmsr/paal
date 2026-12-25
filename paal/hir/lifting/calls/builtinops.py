@@ -464,13 +464,16 @@ class BuiltinOpEmitters:
         st = frames.state
         arg = st.stack[-1]
         v = arg.value
-        if arg.local is not None:
-            return False
 
         if v.rep is Rep.INT:
             if cls is int:
+                if arg.local is not None:
+                    cur = frames.materialize_local(arg.local)
+                    del st.stack[-3:]
+                    st.stack.append(Entry(graph.emit(Dup(args=[cur], type=int)), owned=True))
+                    return True
                 del st.stack[-3:]
-                st.stack.append(arg)
+                st.stack.append(Entry(v))
                 return True
             if cls is float:
                 f = graph.emit(IntToFloat(args=[v]))
@@ -496,8 +499,13 @@ class BuiltinOpEmitters:
 
         if v.rep is Rep.FLOAT:
             if cls is float:
+                if arg.local is not None:
+                    cur = frames.materialize_local(arg.local)
+                    del st.stack[-3:]
+                    st.stack.append(Entry(graph.emit(Dup(args=[cur], type=float)), owned=True))
+                    return True
                 del st.stack[-3:]
-                st.stack.append(arg)
+                st.stack.append(Entry(v))
                 return True
             if cls is int:
                 iv = graph.emit(FloatToInt(args=[v], state=frames.frame_state(instr)))
@@ -523,7 +531,7 @@ class BuiltinOpEmitters:
                     return False
                 frames.guard_type(v, cls, ver, frames.frame_state(instr))
             del st.stack[-3:]
-            if arg.owned:
+            if arg.owned and arg.local is None:
                 st.stack.append(arg)
             else:
                 st.stack.append(Entry(graph.emit(Dup(args=[v], type=cls)), owned=True))

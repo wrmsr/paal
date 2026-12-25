@@ -1452,3 +1452,171 @@ def test_ll_int_and_u59_edge_cases() -> None:
 
     for bad in (True, False, SubInt(7), Flag.A, 1.5, 'x', None, CustomAnd()):
         assert and_u59(bad, 0xFFFFFFFF) == -1, repr(bad)
+
+
+def test_exp4b_container_fastpaths_edge_cases() -> None:
+    """
+    Direct ABI + edge-case tests for Exp 4b (`ll_contains_list_int`, 2-digit int + `True == 1` key equality,
+    large dicts with `dk_log2_size >= 16`, `set_probe0_str_inline` linear probes + end-of-table wrap, and
+    split-dict `ll_dict_iter_step`).
+    """
+
+    reg = ensure_loaded()
+    syms = SymbolTable(_rt.get_helper_addrs())
+
+    def _addr(name: str) -> int:
+        return check.not_none(reg.resolve_addr(name, syms))
+
+    ob_tid_off = _rt.get_object_layout()['ob_tid_offset']
+    probe_obj = object()
+    tid = ct.c_uint64.from_address(id(probe_obj) + ob_tid_off).value
+
+    # 1. `ll_contains_list_int`: small-int range boundaries, 1-digit compact ints, bools, str/None skips, and
+    #    multi-digit/float `-1` bailout (which callers hand to `PySequence_Contains`).
+    contains_int = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.c_int64, ct.c_uint64)(_addr('ll_contains_list_int'))
+    for needle in (-6, -5, -1, 0, 1, 255, 256, 257, 999, -(1 << 29), (1 << 29) - 1):
+        assert contains_int([needle], needle, tid) == 1, needle
+        assert contains_int([-5, 0, 1, 256, 999], needle, tid) == int(needle in (-5, 0, 1, 256, 999)), needle
+    for big_needle in (10**12, -(1 << 63), (1 << 63) - 1):
+        # Fast-path skips small ints / 1-digit ints accurately and bails (-1) on multi-digit elements.
+        assert contains_int([-5, 0, 1, 256, 999], big_needle, tid) == 0, big_needle
+        assert contains_int([big_needle], big_needle, tid) == -1, big_needle
+    assert contains_int([], 0, tid) == 0
+    assert contains_int([True], 1, tid) == 1
+    assert contains_int([False], 0, tid) == 1
+    assert contains_int([True], 2, tid) == 0
+    assert contains_int([5.0], 5, tid) == -1
+    assert contains_int(['5', None, 5], 5, tid) == 1
+    assert contains_int(['5', None, 3.5], 5, tid) == -1
+    assert contains_int(['5', None], 5, tid) == 0
+
+    # 2. 2-digit int key equality + bit-2 `lv_tag` reserved flag (`True == 1`, `False == 0`) in
+    #    `ll_dict_probe_any_noout` and `ll_set_probe_pure`.
+    dict_contains = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object, ct.c_uint64)(
+        _addr('ll_dict_probe_any_noout'),
+    )
+    set_contains = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object, ct.c_uint64)(_addr('ll_set_probe_pure'))
+    big2_a = (1 << 40) + 1234567
+    big2_b = (1 << 40) + 1234567  # fresh distinct 2-digit int object
+    big2_neg_a = -((1 << 42) + 987654)
+    big2_neg_b = -((1 << 42) + 987654)
+    big3_a = (1 << 70) + 55
+    big3_b = (1 << 70) + 55
+    d_ints: dict[object, int] = {0: 0, 1: 1, big2_a: 2, big2_neg_a: 3, big3_a: 4}
+    s_ints: set[object] = {0, 1, big2_a, big2_neg_a, big3_a}
+    for k, want in (
+        (True, 1),
+        (False, 1),
+        (1, 1),
+        (0, 1),
+        (2, 0),
+        (big2_b, 1),
+        (big2_b + 1, 0),
+        (-big2_b, 0),
+        (big2_neg_b, 1),
+        (-big2_neg_b, 0),
+        (big3_b, 1),
+        (big3_b + 1, 0),
+    ):
+        assert dict_contains(d_ints, k, tid) == want, k
+        assert set_contains(s_ints, k, tid) == want, k
+    d_bools: dict[object, str] = {True: 't', False: 'f'}
+    assert dict_contains(d_bools, 1, tid) == 1
+    assert dict_contains(d_bools, 0, tid) == 1
+    assert dict_contains(d_bools, 2, tid) == 0
+
+    # 3. Large dicts (`dk_log2_size >= 16`, >65k buckets) + `set_probe0_str_inline` end-of-table & collisions.
+    from ...hir.testing import drive  # noqa: PLC0415
+    from ...hir.testing import hir_session  # noqa: PLC0415
+
+    n_big = 50_000  # forces dk_log2_size == 17 (131,072 buckets, 32-bit dk_indices!)
+    big_str_dict = {f'k{i}': i for i in range(n_big)}
+    big_int_dict = {i * 3 + 1: i for i in range(n_big)}
+
+    # Build a set of 100 strings and delete half to create tombstones + linear chains including near `idx == mask`.
+    str_keys = [f'item_{i}' for i in range(128)]
+    s_str = set(str_keys)
+    for i in range(0, 128, 3):
+        s_str.discard(str_keys[i])
+
+    def probe_big_str(d: dict[str, int], k: str) -> int:
+        if k in d:
+            return d[k]
+        return -1
+
+    def probe_big_int(d: dict[int, int], k: int) -> int:
+        if k in d:
+            return d[k]
+        return -1
+
+    def probe_str_set(s: set[str], k: str) -> bool:
+        return k in s
+
+    # 4. Split-dict `ll_dict_iter_step` (keys, values, items, deleted slots, and mutation detection).
+    class SplitBox:
+        def __init__(self, a: int, b: int, c: int) -> None:
+            self.a = a
+            self.b = b
+            self.c = c
+
+    def iter_split_dict(d: dict[str, int]) -> tuple[list[str], list[int], list[tuple[str, int]]]:
+        ks: list[str] = []
+        for k in d:
+            ks.append(k)  # noqa: PERF402
+        vs: list[int] = []
+        for v in d.values():
+            vs.append(v)  # noqa: PERF402
+        its: list[tuple[str, int]] = []
+        for k, v in d.items():
+            its.append((k, v))
+        return ks, vs, its
+
+    def iter_split_mutate(d: dict[str, int]) -> list[str]:
+        out: list[str] = []
+        for k in d:
+            out.append(k)
+            d['extra'] = 99
+        return out
+
+    with hir_session(threshold=3, direct_entries=True):
+        drive(probe_big_str, [(big_str_dict, 'k0'), (big_str_dict, 'k49999'), (big_str_dict, 'miss')])
+        drive(probe_big_int, [(big_int_dict, 1), (big_int_dict, 49999 * 3 + 1), (big_int_dict, 2)])
+        drive(probe_str_set, [(s_str, str_keys[1]), (s_str, str_keys[0]), (s_str, 'missing')])
+
+        for i in (0, 1, 1000, 32767, 32768, 49999):
+            assert probe_big_str(big_str_dict, f'k{i}') == i
+            assert probe_big_int(big_int_dict, i * 3 + 1) == i
+        assert probe_big_str(big_str_dict, 'k50000') == -1
+        assert probe_big_int(big_int_dict, 50000 * 3 + 1) == -1
+
+        for i, sk in enumerate(str_keys):
+            want_s = (i % 3) != 0
+            # Test both identical string object and freshly built equal non-interned string!
+            assert probe_str_set(s_str, sk) is want_s
+            assert probe_str_set(s_str, ''.join(list(sk))) is want_s
+        for i in range(64):
+            assert probe_str_set(s_str, f'absent_{i}') is False
+
+        boxes = [SplitBox(1, 2, 3), SplitBox(4, 5, 6)]
+        drive(iter_split_dict, [(b.__dict__,) for b in boxes])
+        assert iter_split_dict(boxes[0].__dict__) == (['a', 'b', 'c'], [1, 2, 3], [('a', 1), ('b', 2), ('c', 3)])
+
+        # Deleted slot in split dict (`del b.b`) -> NULL value skipped cleanly!
+        b_del = SplitBox(10, 20, 30)
+        del b_del.b
+        assert iter_split_dict(b_del.__dict__) == (['a', 'c'], [10, 30], [('a', 10), ('c', 30)])
+
+        # Empty split dict (`del` all attributes).
+        b_empty = SplitBox(1, 2, 3)
+        del b_empty.a, b_empty.b, b_empty.c
+        assert iter_split_dict(b_empty.__dict__) == ([], [], [])
+
+        # Combined-table fallback (`int` key added to `__dict__`).
+        b_comb = SplitBox(7, 8, 9)
+        b_comb.__dict__[123] = 456  # type: ignore[index]
+        assert iter_split_dict(b_comb.__dict__)[0] == ['a', 'b', 'c', 123]
+
+        # Mid-iteration size mutation raises `RuntimeError`!
+        drive(iter_split_mutate, [({},)])
+        with pytest.raises(RuntimeError, match='changed size'):
+            iter_split_mutate(SplitBox(1, 2, 3).__dict__)

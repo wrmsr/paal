@@ -140,8 +140,8 @@ _TY: ta.Mapping[Rep, Ty] = frozendict({
 
 SMALL_MAX_BLOCKS: int = 24
 SMALL_MAX_OPS: int = 250
-COMPACT_MAX_BLOCKS: int = 64
-COMPACT_MAX_OPS: int = 320
+COMPACT_MAX_BLOCKS: int = 160
+COMPACT_MAX_OPS: int = 400
 
 
 _DEFAULT_LOWER_TABLE_FN: ta.Callable[

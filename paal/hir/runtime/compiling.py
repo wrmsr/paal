@@ -144,7 +144,7 @@ def inline_refcounts_for(
 
     mode = config.mode if config is not None else INLINE_REFCOUNTS
     large_blocks = config.large_blocks if config is not None else INLINE_REFCOUNTS_LARGE_BLOCKS
-    if mode == 'hot' and len(ir.blocks) > large_blocks:
+    if mode == 'hot' and sum(1 for b in ir.blocks if not getattr(b, 'cold', False)) > large_blocks:
         return 'loops' if any(b.loop for b in ir.blocks) else False
 
     return mode
@@ -1037,6 +1037,9 @@ def _collect_leave_sites(
             if isinstance(op, Release) and op.quiet and not op.observed and op.state is not None:
                 site_leaves.add(op.state.instr.resume_offset)
 
+            elif isinstance(op, Release) and not op.check_frame:
+                continue
+
             elif isinstance(op, (GuardNoFrameObject, Release)):
                 # (a non-quiet Release's way out is the same question, asked after a finalizer ran)
                 frame_guards.add(check.not_none(op.state).instr.offset)
@@ -1079,6 +1082,8 @@ def _collect_leave_sites(
             ):
                 site_leaves.add(block.term.state.instr.offset)
         elif isinstance(block.term, ForIter):
+            if block.term.state is not None:
+                site_leaves.add(block.term.state.instr.offset)
             frame_guards.add(block.term.body_at.offset)
             frame_guards.add(block.term.exhausted_at.offset)
 

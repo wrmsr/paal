@@ -118,6 +118,7 @@ def _check_pure_leaf_op(
             not op.cold_attr and
             not op.keys_version
         ) or
+        (isinstance(op, _ops.Item) and op.landing is None) or
         (isinstance(op, _ops.Length) and op.kind is not None)
     )
 

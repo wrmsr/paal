@@ -26,6 +26,7 @@ from ..types import load_i16
 from ..types import load_i32
 from ..types import load_i64
 from ..types import load_ptr
+from ..types import load_u8
 from ..types import mir_fn
 from ..types import mir_inline
 from ..types import mutex_trylock
@@ -70,6 +71,7 @@ from .mappingcommon import DICT_UNICODE_ENTRY_SIZE
 from .mappingcommon import DICT_UNICODE_ENTRY_VAL_OFF
 from .mappingcommon import DICT_WATCHER_MASK
 from .mappingcommon import DICTKEYS_INDICES_OFF
+from .mappingcommon import DICTVALUES_CAPACITY_OFF
 from .mappingcommon import DICTVALUES_VALUES_OFF
 from .mappingcommon import DKIX_DUMMY
 from .mappingcommon import DKIX_EMPTY
@@ -500,12 +502,15 @@ def dict_probe0_str_inline(
         return ptr(1)
 
     log2: u8 = PyDictKeys(dk).dk_log2_size
-    if unlikely(log2 >= 16):
+    if unlikely(log2 >= 32):
         return ptr(1)
 
     i: u64 = u64(h) & ((u64(1) << u64(log2)) - 1)
     idx_base: ptr = dk + DICTKEYS_INDICES_OFF
-    ix: i64 = i64(load_i8(idx_base, i64(i))) if log2 < 8 else i64(load_i16(idx_base, i64(i) * 2))
+    ix: i64 = (
+        i64(load_i8(idx_base, i64(i))) if log2 < 8
+        else (i64(load_i16(idx_base, i64(i) * 2)) if log2 < 16 else i64(load_i32(idx_base, i64(i) * 4)))
+    )
     if ix < 0:
         if ix == DKIX_EMPTY and (owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
             return NULL
@@ -571,12 +576,15 @@ def dict_probe0_gen_inline(
         return ptr(1)
 
     log2: u8 = PyDictKeys(dk).dk_log2_size
-    if unlikely(log2 >= 16):
+    if unlikely(log2 >= 32):
         return ptr(1)
 
     i: u64 = u64(h) & ((u64(1) << u64(log2)) - 1)
     idx_base: ptr = dk + DICTKEYS_INDICES_OFF
-    ix: i64 = i64(load_i8(idx_base, i64(i))) if log2 < 8 else i64(load_i16(idx_base, i64(i) * 2))
+    ix: i64 = (
+        i64(load_i8(idx_base, i64(i))) if log2 < 8
+        else (i64(load_i16(idx_base, i64(i) * 2)) if log2 < 16 else i64(load_i32(idx_base, i64(i) * 4)))
+    )
     if ix < 0:
         if ix == DKIX_EMPTY and (owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
             return NULL
@@ -659,12 +667,15 @@ def dict_probe0_contains_str_inline(
         return -1
 
     log2: u8 = PyDictKeys(dk).dk_log2_size
-    if unlikely(log2 >= 16):
+    if unlikely(log2 >= 32):
         return -1
 
     i: u64 = u64(h) & ((u64(1) << u64(log2)) - 1)
     idx_base: ptr = dk + DICTKEYS_INDICES_OFF
-    ix: i64 = i64(load_i8(idx_base, i64(i))) if log2 < 8 else i64(load_i16(idx_base, i64(i) * 2))
+    ix: i64 = (
+        i64(load_i8(idx_base, i64(i))) if log2 < 8
+        else (i64(load_i16(idx_base, i64(i) * 2)) if log2 < 16 else i64(load_i32(idx_base, i64(i) * 4)))
+    )
     if ix < 0:
         if ix == DKIX_EMPTY and (owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
             return 0
@@ -714,12 +725,15 @@ def dict_probe0_contains_gen_inline(
         return -1
 
     log2: u8 = PyDictKeys(dk).dk_log2_size
-    if unlikely(log2 >= 16):
+    if unlikely(log2 >= 32):
         return -1
 
     i: u64 = u64(h) & ((u64(1) << u64(log2)) - 1)
     idx_base: ptr = dk + DICTKEYS_INDICES_OFF
-    ix: i64 = i64(load_i8(idx_base, i64(i))) if log2 < 8 else i64(load_i16(idx_base, i64(i) * 2))
+    ix: i64 = (
+        i64(load_i8(idx_base, i64(i))) if log2 < 8
+        else (i64(load_i16(idx_base, i64(i) * 2)) if log2 < 16 else i64(load_i32(idx_base, i64(i) * 4)))
+    )
     if ix < 0:
         if ix == DKIX_EMPTY and (owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
             return 0
@@ -1339,8 +1353,31 @@ def ll_dict_iter_step(
                 return 1
             pos += 1
     else:
-        mutex_unlock(dict_obj)
-        return -1
+        if unlikely(dk_kind != u8(DICT_KEYS_UNICODE)):
+            mutex_unlock(dict_obj)
+            return -1
+        cap: u64 = u64(load_u8(values + DICTVALUES_CAPACITY_OFF))
+        if unlikely(u64(nentries) > cap):
+            mutex_unlock(dict_obj)
+            return -1
+        while u64(pos) < u64(nentries):
+            sval: ptr = load_ptr(values + DICTVALUES_VALUES_OFF + pos * 8)
+            if sval != NULL:
+                if unlikely(rem <= 0):
+                    mutex_unlock(dict_obj)
+                    return -1
+                store_i64(pos_ptr, pos + 1)
+                store_i64(rem_ptr, rem - 1)
+                if mode == 1:
+                    store_sr(next_slot, sr_new(sval, tid))
+                else:
+                    skey: ptr = load_ptr(entries + pos * DICT_UNICODE_ENTRY_SIZE + DICT_UNICODE_ENTRY_KEY_OFF)
+                    store_sr(next_slot, sr_new(skey, tid))
+                    if mode == 2:
+                        store_sr(val_home, sr_new(sval, tid))
+                mutex_unlock(dict_obj)
+                return 1
+            pos += 1
 
     if unlikely(rem != 0):
         mutex_unlock(dict_obj)
@@ -1661,12 +1698,15 @@ def dict_probe0_i64_inline(dict_obj: ptr, k: i64, tid: u64) -> ptr:
         return ptr(1)
 
     log2: u8 = PyDictKeys(dk).dk_log2_size
-    if unlikely(log2 >= 16):
+    if unlikely(log2 >= 32):
         return ptr(1)
 
     i: u64 = u64(h) & ((u64(1) << u64(log2)) - 1)
     idx_base: ptr = dk + DICTKEYS_INDICES_OFF
-    ix: i64 = i64(load_i8(idx_base, i64(i))) if log2 < 8 else i64(load_i16(idx_base, i64(i) * 2))
+    ix: i64 = (
+        i64(load_i8(idx_base, i64(i))) if log2 < 8
+        else (i64(load_i16(idx_base, i64(i) * 2)) if log2 < 16 else i64(load_i32(idx_base, i64(i) * 4)))
+    )
     if ix < 0:
         if ix == DKIX_EMPTY and (owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
             return NULL
@@ -1732,12 +1772,15 @@ def dict_probe0_i64_contains_inline(dict_obj: ptr, k: i64, tid: u64) -> i32:
         return -1
 
     log2: u8 = PyDictKeys(dk).dk_log2_size
-    if unlikely(log2 >= 16):
+    if unlikely(log2 >= 32):
         return -1
 
     i: u64 = u64(h) & ((u64(1) << u64(log2)) - 1)
     idx_base: ptr = dk + DICTKEYS_INDICES_OFF
-    ix: i64 = i64(load_i8(idx_base, i64(i))) if log2 < 8 else i64(load_i16(idx_base, i64(i) * 2))
+    ix: i64 = (
+        i64(load_i8(idx_base, i64(i))) if log2 < 8
+        else (i64(load_i16(idx_base, i64(i) * 2)) if log2 < 16 else i64(load_i32(idx_base, i64(i) * 4)))
+    )
     if ix < 0:
         if ix == DKIX_EMPTY and (owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
             return 0

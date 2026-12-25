@@ -174,11 +174,17 @@ class AttributeRules:
                     scopes.inline.monomorphized = True
                 return True
 
+            if scopes.inline is None and not (instr.oparg & 1):
+                self._effects.mark_no_frameless_attr(instr.offset)
             return False
 
         itself = scopes.profile.receiver(instr.offset)
         if itself is not None:
-            return self._off_class(instr, owner, name, itself, known=False)
+            if self._off_class(instr, owner, name, itself, known=False):
+                return True
+            if scopes.inline is None and not (instr.oparg & 1):
+                self._effects.mark_no_frameless_attr(instr.offset)
+            return False
 
         poly_classes = scopes.profile.receiver_classes(instr.offset)
         if poly_classes is not None:
@@ -234,6 +240,8 @@ class AttributeRules:
             return True
 
         if not self._off_instance(instr, owner, name, cls, lift_instr):
+            if scopes.inline is None and not (instr.oparg & 1):
+                self._effects.mark_no_frameless_attr(instr.offset)
             return False
         if scopes.inline is not None and known is not None and (not seen or seen[0] is None):
             scopes.inline.monomorphized = True

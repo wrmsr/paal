@@ -14,6 +14,7 @@ from ..ir.ops import CallKnown
 from ..ir.ops import CallMapCtor
 from ..ir.ops import CallRecord
 from ..ir.ops import Compare
+from ..ir.ops import Const
 from ..ir.ops import DeleteField
 from ..ir.ops import Generic
 from ..ir.ops import IsInstance
@@ -46,13 +47,11 @@ _DISALLOWED_FRAMELESS_OPS: tuple[type[Op], ...] = (
     DeleteField,
     MakeContainer,
     MakeGen1,
-    IsSubclass,
 )
 
 _FRAMELESS_BUILTINS: frozenset[str] = frozenset({
     'object_init',
     'weakref_call',
-    'len',
     'list_clear',
 })
 
@@ -133,6 +132,7 @@ def _fa_disallow(ctx: FramelessAllowCtx, op: Op) -> bool:
 def _is_fl_generic_load_attr(op: Op, despecialized: frozenset[int]) -> bool:
     return (
         isinstance(op, Generic) and
+        op.frameless_ok and
         op.instr.opinfo.name == 'LOAD_ATTR' and
         (op.instr.oparg & 1) == 0 and
         op.state is not None and
@@ -226,6 +226,8 @@ def _fa_call_builtin(ctx: FramelessAllowCtx, op: CallBuiltin) -> bool:
         return False
     if op.kind in _FRAMELESS_BUILTINS:
         return True
+    if op.kind == 'len':
+        return op.instr.offset not in ctx.despecialized
     if op.kind in ('any', 'all') and len(op.args) >= 3 and op.args[2].type in (bytes, bytearray):
         return True
     if op.kind == 'bool1' and len(op.args) >= 3:
@@ -249,6 +251,13 @@ def _fa_isinstance(ctx: FramelessAllowCtx, op: IsInstance | IsInstanceKnown) -> 
     # Frameless cannot invoke `ll_isinstance` to populate paal's process-wide `ABC_YES`/`ABC_NO` cache, so a
     # cold ABC cache (vault reload, fresh type, or `ABC.register()`) would otherwise deopt 100% of calls forever.
     return not op.abc_cached
+
+
+def _fa_issubclass(ctx: FramelessAllowCtx, op: IsSubclass) -> bool:
+    if len(op.args) != 2 or not isinstance(op.args[1], Const):
+        return False
+    cls = op.args[1].obj
+    return isinstance(cls, type) and not hasattr(cls, '_abc_impl')
 
 
 def _fa_call_c(ctx: FramelessAllowCtx, op: CallC) -> bool:
@@ -308,6 +317,7 @@ def _frameless_allow_rules() -> RuleSet[FramelessAllowCtx, bool]:
     rb.dispatch(Compare, _fa_compare)
     rb.dispatch(CallBuiltin, _fa_call_builtin)
     rb.dispatch((IsInstance, IsInstanceKnown), _fa_isinstance)
+    rb.dispatch(IsSubclass, _fa_issubclass)
     rb.dispatch(CallC, _fa_call_c)
     rb.dispatch(CallRecord, _fa_call_record)
     rb.dispatch(StoreField, _fa_store_field)

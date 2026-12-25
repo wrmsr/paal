@@ -286,7 +286,11 @@ def _prepare_splice_plan(
         scopes.inline is None and
         not graph.cur.loop and
         any(b.instrs[-1].opinfo.control == 'for_iter' for b in order) and
-        any(i.opinfo.name == 'BINARY_SLICE' for b in order for i in b.instrs)
+        any(
+            i.opinfo.name == 'BINARY_SLICE' or
+            (i.opinfo.name == 'LOAD_CONST' and isinstance(code.co_consts[i.oparg], slice))
+            for b in order for i in b.instrs
+        )
     ):
         return None
 

@@ -16,6 +16,7 @@ from ...ir.graphs import Branch
 from ...ir.graphs import Jump
 from ...ir.graphs import Leave
 from ...ir.ops import BackEdge
+from ...ir.ops import BoolOf
 from ...ir.ops import BoxBool
 from ...ir.ops import Call
 from ...ir.ops import Close
@@ -40,6 +41,8 @@ from ...ir.reps import Rep
 from ...ir.states import FrameState
 from ...ir.values import Phi
 from ...ir.values import Value
+from ...profiling.hints import InterpreterHints
+from ...profiling.hints import take as take_hints
 from ..capabilities.cfgstate import CfgState
 from ..capabilities.coercer import ValueCoercer
 from ..capabilities.effects import FrameEffects
@@ -109,6 +112,9 @@ def _detect_genexpr_source(
     seen_it = gen_prof.operand_types(get_iter_ins.offset) if gen_prof is not None else None
     if seen_it and seen_it[0] in (list, tuple) and (ver := _rt.type_version(seen_it[0])):
         return False, seen_it[0], ver
+    hint_it = take_hints(gen_code).get(get_iter_ins.offset)
+    if hint_it and hint_it[0] in (list, tuple) and (ver := _rt.type_version(hint_it[0])):
+        return False, hint_it[0], ver
     return None
 
 
@@ -462,7 +468,7 @@ class _GenexprFuser:
             return graph.emit_at(IsTrue(args=[v]))
         if kt_y in (int, float, str, list, tuple, dict, set, bytes):
             return graph.emit_at(Truth(kind=kt_y, args=[v]))
-        raise NotInlinedError('genexpr non-trivial truth')
+        return graph.emit_at(BoolOf(args=[v], state=check.not_none(self._call0_state)))
 
     def _send_edge(
             self,
@@ -845,6 +851,8 @@ class _GenexprFuser:
                 dict(caller.types),
             )
             profile = policy.profiles(self._gen_code) if policy.profiles is not None else None
+            if profile is None and (gen_hints := take_hints(self._gen_code)):
+                profile = InterpreterHints(gen_hints)
             with scopes.enter_callee(
                 code=self._gen_code,
                 decoded=self._plan.decoded,
