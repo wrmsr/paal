@@ -101,7 +101,7 @@ class _PlanFinalizer:
                 derived_children.setdefault(src_v, []).append(d_vid)
         self._derived_children = derived_children
 
-        # Precompute placeholder -> owning VId map (`MatRequest`, `SyntheticPhi`, and `Dup` capture placeholders).
+        # Precompute placeholder -> owning VId map (`MatRequest`, `SyntheticPhi`, `Dup` capture, and `MultiRet` outs).
         self._ph_owner: dict[Value, VId] = {
             ph: src_rec.vid
             for ph, src_rec in effects.placeholders.items()
@@ -111,6 +111,11 @@ class _PlanFinalizer:
             for b in cfg.order
             for c_vid, _, _, _, cap_ph in effects.block_captures.get(b, ())
             if cap_ph.number < 0
+        } | {
+            out_ph: o_vid
+            for o_vid, o_desc in vtable.descs.items()
+            for out_ph in getattr(o_desc, 'out_placeholders', ())
+            if out_ph.number < 0
         }
 
     def _cut_active(self, cut: ResumedCut) -> bool:
@@ -322,6 +327,13 @@ class _PlanFinalizer:
             if has_mat_in_alloc and not has_meaningful_fold:
                 self.plan.aborted_vids.add(vid)
                 continue
+
+            if vid_mats and getattr(desc, 'from_call', False):
+                # Multi-return call specialization only pays off when allocation is eliminated on >=1 normal path;
+                # if every path materializes it, keep the regular boxed frameless call with zero regression!
+                if not self._has_non_mat_return_path(desc.alloc_block, vid_mats):
+                    self.plan.aborted_vids.add(vid)
+                    continue
 
             if vid_mats and isinstance(desc, AllocDesc):
                 # If every normal return path still materializes an `AllocDesc`, sinking `AllocInstance` +
@@ -1166,7 +1178,11 @@ class _PlanFinalizer:
                     else:
                         snap_by_term[b] = sn
 
-            active_alloc_set: set[Op] = {vt.descs[vid].alloc_op for vid in self.active}
+            active_alloc_set: set[Op] = {
+                vt.descs[vid].alloc_op
+                for vid in self.active
+                if not getattr(vt.descs[vid], 'from_call', False)
+            }
             if self._check_non_slot_and_snap_fields(active_cut_preds, folded_active_ops, active_alloc_set, del_val_owner):  # noqa: E501
                 changed = True
             if self._check_kept_block_refs(

@@ -309,7 +309,8 @@ def _emit_mat_record(
         if isinstance(fv, (BoxInt, BoxFloat, BoxBool)) and fv in out_ops:
             temp_boxes.append(fv)
 
-    orig_cr = ta.cast(CallRecord, desc.alloc_op)
+    cell_cr = desc.alloc_op.cell if isinstance(desc.alloc_op, CallRecord) else 0
+    instr_cr = desc.alloc_op.instr  # type: ignore[attr-defined]
     c_cls_cr = ta.cast(Op, g.add(Const(obj=desc.cls, type=type)))
     c_null_cr = ta.cast(Op, g.add(Null()))
     out_ops.append(c_cls_cr)
@@ -317,8 +318,8 @@ def _emit_mat_record(
     cr = ta.cast(Op, g.add(CallRecord(
         args=[c_cls_cr, c_null_cr, *fargs],
         ctor=desc.ctor,
-        cell=orig_cr.cell,
-        instr=orig_cr.instr,
+        cell=cell_cr,
+        instr=instr_cr,
         pure=True,
         unchecked=True,
         state=mat_state,

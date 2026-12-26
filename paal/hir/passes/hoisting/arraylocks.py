@@ -59,6 +59,7 @@ from ...ir.ops import Release
 from ...ir.ops import SetAdd
 from ...ir.ops import SetAndLen
 from ...ir.ops import SetBinop
+from ...ir.ops import SetCompare
 from ...ir.ops import SetDiscard
 from ...ir.ops import SetIorSub
 from ...ir.ops import SetIsDisjoint
@@ -344,6 +345,7 @@ _OBJECT_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
     SetIorSub,
     SetBinop,
     SetAndLen,
+    SetCompare,
     SetIsDisjoint,
     ContainsDictInt,
     ContainsListInt,

@@ -321,7 +321,7 @@ class GenericLowering:
             base = len(state.stack) - 1
             owner_entry = state.stack[base]
             owner_val = owner_entry.value
-            words = assets.site_words(9)
+            words = assets.site_words(25)
             name = mir.names[instr.oparg >> 1]
             res = check.not_none(b.call(
                 assets.helper('ll_getattr_site_frameless'),
@@ -546,7 +546,7 @@ def _load_attr(at: _At) -> None:
     owner = at.load(base)
     owner_obj = b.sr_as_obj_borrow(owner)
     at.may_fail()
-    words = assets.site_words(9)
+    words = assets.site_words(25)
     res = check.not_none(b.call(
         assets.helper('ll_getattr_site'),
         [

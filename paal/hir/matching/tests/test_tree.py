@@ -134,14 +134,14 @@ def test_deterministic_fingerprint_and_direct_passthrough() -> None:
     m3 = compile_matcher(rs1.without_group('guard'))
     assert m3.fingerprint != m1.fingerprint
 
-    # Direct passthrough optimization: 60/60 core lower rules, 52/52 PEA step rules, and >=24/28 range rules emit
+    # Direct passthrough optimization: 61/61 core lower rules, 54/54 PEA step rules, and >=24/28 range rules emit
     # zero wrapper functions.
     ml = default_core_lower_matcher()
-    assert len(ml.source.root_specs) == 60
+    assert len(ml.source.root_specs) == 61
     assert all(s.direct_sym is not None for s in ml.source.root_specs)
 
     mp = default_pea_step_matcher()
-    assert len(mp.source.root_specs) == 52
+    assert len(mp.source.root_specs) == 54
     assert all(s.direct_sym is not None for s in mp.source.root_specs)
 
     mr = default_range_matcher()

@@ -1294,11 +1294,37 @@ RT_METHOD(
 );
 
 
-// Populate a single-word per-site lock-free cache entry for Generic LOAD_ATTR (inline value or __slots__ member).
-// Encodes only (tp_version_tag, byte offsets, kind) — zero PyObject* pointers, single atomic word, zero tearing.
-uint64_t
-plan_attr_site(PyTypeObject *tp, PyObject *name)
+// True when `descr` is a non-descriptor class attribute whose type is immutable and whose lifetime is
+// immortal or deferred-RC (safe to read from a write-once per-site cache guarded by `tp_version_tag`).
+static inline bool
+can_cache_class_val(PyObject *descr, bool &is_immortal)
 {
+    if (descr == nullptr) {
+        return false;
+    }
+    PyTypeObject *vt = Py_TYPE(descr);
+    if (
+        vt->tp_descr_get != nullptr ||
+        vt->tp_descr_set != nullptr ||
+        (vt->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) == 0
+    ) {
+        return false;
+    }
+    is_immortal = _Py_IsImmortal(descr);
+    return is_immortal || _PyObject_HasDeferredRefcount(descr);
+}
+
+
+// Populate a per-site lock-free cache entry for Generic LOAD_ATTR:
+//   ATTR_SLOT   : __slots__ member at fixed offset
+//   ATTR_INLINE : inline PyDictValues slot (+ optional immortal/deferred class default in out_w1/out_w2)
+//   ATTR_CLASS  : immortal/deferred non-descriptor class attribute (no_dict or unshadowed inline-managed-heap)
+//   ATTR_DICT   : overflowed managed-dict attribute (not in tp's split keys, no data descriptor)
+uint64_t
+plan_attr_site(PyTypeObject *tp, PyObject *name, uint64_t *out_w1, uint64_t *out_w2)
+{
+    *out_w1 = 0;
+    *out_w2 = 0;
     if (!PyUnicode_CheckExact(name) || tp->tp_getattro != PyObject_GenericGetAttr) {
         return 0;
     }
@@ -1325,7 +1351,11 @@ plan_attr_site(PyTypeObject *tp, PyObject *name)
             return (static_cast<uint64_t>(ver) << 32) | (static_cast<uint64_t>(slot_off) << 16) | ATTR_SLOT;
         }
     }
-    if (is_inline_managed_heap(tp) && (descr == nullptr || Py_TYPE(descr)->tp_descr_set == nullptr)) {
+    bool inline_heap = is_inline_managed_heap(tp);
+    bool no_data_descr = (descr == nullptr || Py_TYPE(descr)->tp_descr_set == nullptr);
+    bool is_imm = false;
+    bool cacheable_class = can_cache_class_val(descr, is_imm);
+    if (inline_heap && no_data_descr) {
         Py_ssize_t index = find_split_key_index(tp, name);
         if (index >= 0) {
             Py_ssize_t val_off = inline_value_offset(tp, index);
@@ -1337,12 +1367,58 @@ plan_attr_site(PyTypeObject *tp, PyObject *name)
                 valid_off <= 0xfff &&
                 type_version_matches(tp, ver)
             ) {
+                if (cacheable_class) {
+                    *out_w1 = reinterpret_cast<uint64_t>(descr);
+                    *out_w2 = is_imm ? 1 : 0;
+                }
                 Py_XDECREF(descr);
                 return (static_cast<uint64_t>(ver) << 32) |
                     (static_cast<uint64_t>(val_off) << 16) |
                     (static_cast<uint64_t>(valid_off) << 4) |
                     ATTR_INLINE;
             }
+        }
+    }
+    if (cacheable_class) {
+        bool no_dict = (
+            (tp->tp_flags & Py_TPFLAGS_MANAGED_DICT) == 0 &&
+            tp->tp_dictoffset == 0
+        );
+        if (no_dict) {
+            if (type_version_matches(tp, ver)) {
+                *out_w1 = reinterpret_cast<uint64_t>(descr);
+                *out_w2 = 0;
+                Py_DECREF(descr);
+                return (static_cast<uint64_t>(ver) << 32) |
+                    (is_imm ? ATTR_CLASS_IMMORTAL_BIT : 0) |
+                    ATTR_CLASS;
+            }
+        } else if (inline_heap) {
+            uint32_t kver = split_keys_absent_version(tp, name);
+            Py_ssize_t valid_off = inline_valid_offset(tp);
+            if (
+                kver != 0 &&
+                valid_off > 0 &&
+                valid_off <= 0xfff &&
+                type_version_matches(tp, ver)
+            ) {
+                *out_w1 = reinterpret_cast<uint64_t>(descr);
+                *out_w2 = kver;
+                Py_DECREF(descr);
+                return (static_cast<uint64_t>(ver) << 32) |
+                    (is_imm ? ATTR_CLASS_IMMORTAL_BIT : 0) |
+                    (static_cast<uint64_t>(valid_off) << 4) |
+                    ATTR_CLASS;
+            }
+        }
+    }
+    if (inline_heap && no_data_descr) {
+        Py_ssize_t valid_off = inline_valid_offset(tp);
+        if (valid_off > 0 && valid_off <= 0xfff && type_version_matches(tp, ver)) {
+            Py_XDECREF(descr);
+            return (static_cast<uint64_t>(ver) << 32) |
+                (static_cast<uint64_t>(valid_off) << 4) |
+                ATTR_DICT;
         }
     }
     Py_XDECREF(descr);

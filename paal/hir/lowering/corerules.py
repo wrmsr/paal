@@ -29,6 +29,7 @@ from ..ir.ops import ConstInt
 from ..ir.ops import DictIterVal
 from ..ir.ops import Dup
 from ..ir.ops import EnumIdx
+from ..ir.ops import ExtractOut
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
 from ..ir.ops import FloatSqrt
@@ -139,10 +140,25 @@ _locals = RuleBuilder[Lowerer, LowerResult](name='lower_locals')
 def _lower_load_local(lo: Lowerer, op: LoadLocal) -> LowerResult:
     fl = lo.callouts.frameless
     if fl is not None:
-        if fl.is_unboxed_load(op):
+        if fl.is_unboxed_load(op) or fl.is_unboxed_float_load(op):
             return fl.arg_params[op.index]
         return fl.load_local(op.index)
     return lo.mir.b.load(lo.addr.local_slot(op.index), ty=Ty.L)
+
+
+@_locals.on(group='locals')
+def _lower_extract_out(lo: Lowerer, op: ExtractOut) -> LowerResult:
+    b = lo.mir.b
+    buf = lo.mir.val(op.args[0])
+    addr = b.add(buf, 8 * op.index) if op.index else buf
+    if op.rep is Rep.FLOAT:
+        return b.load(addr, ty=Ty.D)
+    raw = b.load(addr, ty=Ty.L)
+    if op.rep is Rep.BOOL:
+        return b.cmp('cnel', raw, 0, ty=Ty.W)
+    if op.rep is Rep.INT:
+        return raw
+    return b.sr_steal(raw)
 
 
 @_locals.on(group='locals')
@@ -314,6 +330,9 @@ def _lower_unbox_int(lo: Lowerer, op: UnboxInt) -> LowerResult:
 
 @_box.on(group='box')
 def _lower_unbox_float(lo: Lowerer, op: UnboxFloat) -> LowerResult:
+    fl = lo.callouts.frameless
+    if fl is not None and fl.is_unboxed_float_load(op.args[0]):
+        return fl.arg_params[op.args[0].index]
     mir = lo.mir
     guards = lo.guards
     state = check.not_none(op.state)
@@ -511,7 +530,10 @@ _guards = RuleBuilder[Lowerer, LowerResult](name='lower_guards')
 @_guards.on(group='guards')
 def _lower_guard_type(lo: Lowerer, op: GuardType) -> LowerResult | None:
     fl = lo.callouts.frameless
-    if fl is not None and op.cls is int and fl.is_unboxed_load(op.args[0]):
+    if fl is not None and (
+        (op.cls is int and fl.is_unboxed_load(op.args[0])) or
+        (op.cls is float and fl.is_unboxed_float_load(op.args[0]))
+    ):
         return SKIP_OUT
 
     if (

@@ -10,6 +10,7 @@ from ...ir.ops import BuildEmptySet
 from ...ir.ops import SetAdd
 from ...ir.ops import SetAndLen
 from ...ir.ops import SetBinop
+from ...ir.ops import SetCompare
 from ...ir.ops import SetDiscard
 from ...ir.ops import SetIorSub
 from ...ir.ops import SetIsDisjoint
@@ -178,6 +179,17 @@ class SetLowering:
         self._guards.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
         return rc
 
+    def set_compare(self, op: SetCompare) -> MirValue | None:
+        mir = self._mir
+        b = mir.b
+        rc = check.not_none(b.call(
+            self._assets.helper(f'll_set_compare_{op.cond}'),
+            [(Ty.L, mir.obj(op.args[0])), (Ty.L, mir.obj(op.args[1])), (Ty.L, mir.tid)],
+            ty=Ty.W,
+        ))
+        self._guards.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
+        return rc
+
     def build_empty_set(self, op: BuildEmptySet) -> MirValue | None:
         mir = self._mir
         b = mir.b
@@ -223,6 +235,11 @@ def _set_and_len(lo: Lowerer, op: SetAndLen) -> MirValue | None:
 @lowers(SetIsDisjoint)
 def _set_isdisjoint(lo: Lowerer, op: SetIsDisjoint) -> MirValue | None:
     return lo.builtins.sets.set_isdisjoint(op)
+
+
+@lowers(SetCompare)
+def _set_compare(lo: Lowerer, op: SetCompare) -> MirValue | None:
+    return lo.builtins.sets.set_compare(op)
 
 
 @lowers(BuildEmptySet)

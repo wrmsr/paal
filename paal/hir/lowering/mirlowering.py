@@ -42,6 +42,7 @@ from ..ir.graphs import Return
 from ..ir.graphs import Send
 from ..ir.ops import ArrayUnlock
 from ..ir.ops import BackEdge
+from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
 from ..ir.ops import CallBound
 from ..ir.ops import CallKnown
@@ -130,6 +131,7 @@ from .typechecks import TypecheckLowering
 
 
 _OBJ = object_layout()
+_FLOAT = _rt.get_float_layout()
 
 _TY: ta.Mapping[Rep, Ty] = frozendict({
     Rep.REF: Ty.L,
@@ -194,7 +196,10 @@ class Lowerer:
         code = target.code
         b = FrameFunctionBuilder(
             target.name,
-            params=frameless_params(code.co_argcount + code.co_kwonlyargcount) if variant.frameless else None,
+            params=(
+                frameless_params(code.co_argcount + code.co_kwonlyargcount, unboxed_sig=variant.unboxed_sig)
+                if variant.frameless else None
+            ),
         )
         if options.notes is not None:
             b.fn.meta['comments'] = True
@@ -637,6 +642,34 @@ class Lowerer:
             b.ret(ub_ret)
             return
 
+        if self._fl is not None and self._fl.unboxed_ret_float:
+            if v.rep is Rep.FLOAT:
+                ub_flt: MirValue = mir.val(v)
+
+            elif isinstance(v, Const) and type(v.obj) is float:
+                ub_flt = b.load(id(v.obj) + _FLOAT['fval_offset'], ty=Ty.D)
+
+            elif isinstance(v, BoxFloat):
+                ub_flt = mir.val(v.args[0])
+                if v not in self._fl.skip_return_mats and term.owned:
+                    b.sr_xclose(mir.val(v))
+
+            elif isinstance(v, MaterializeLocal):
+                ub_flt = mir.val(v.args[0])
+
+            else:
+                raise TypeError(f'unexpected unboxed_ret_float return value: {v!r}')
+
+            b.store(ub_flt, check.not_none(self._fl.out_buf), ty=Ty.D)
+            self._fl.emit_epilogue_cleanup()
+            b.ret(MirConst(0))
+            return
+
+        if self._fl is not None and self._fl.unboxed_ret_multi:
+            self._fl.emit_epilogue_cleanup()
+            b.ret(MirConst(0))
+            return
+
         if v.rep is Rep.INT:
             raw = mir.val(v)
             if isinstance(raw, MirConst) and SMALL_INT_LO <= raw.value < SMALL_INT_HI:
@@ -702,6 +735,10 @@ class Lowerer:
             mir.leaves += 1
 
         if self._fl is not None and op in self._fl.skip_return_mats:
+            return
+
+        if self._fl is not None and op in self._fl.multi_ret_ctors:
+            self._fl.emit_multi_ret_store(op, self._guards.leave)
             return
 
         mir.forced_leave = forced

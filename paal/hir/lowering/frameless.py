@@ -18,6 +18,7 @@ and re-exports the planning API for callers.
 """
 import typing as ta
 
+from ... import _rt
 from ...cpy.layout import object_layout
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Temp
@@ -30,7 +31,12 @@ from ..ir.graphs import Leave
 from ..ir.graphs import Raise
 from ..ir.graphs import Return
 from ..ir.ops import UNBOXED_RET_OBJ  # noqa: F401
+from ..ir.ops import BoxBool
+from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
+from ..ir.ops import BuildTuple
+from ..ir.ops import CallRecord
+from ..ir.ops import Const
 from ..ir.ops import ConstInt
 from ..ir.ops import CopyFreeVars
 from ..ir.ops import LoadLocal
@@ -76,8 +82,10 @@ from .framelessplan import UNBOXED_INT_OK_MIN  # noqa: F401
 from .framelessplan import UNBOXED_INT_RESUME
 from .framelessplan import UNBOXED_MAX_MACHINE_BYTES  # noqa: F401
 from .framelessplan import FramelessConfig  # noqa: F401
+from .framelessplan import analyze_multi_ret_plan
 from .framelessplan import can_frameless  # noqa: F401
 from .framelessplan import can_frameless_coro  # noqa: F401
+from .framelessplan import compute_unboxed_plan  # noqa: F401
 from .framelessplan import compute_unboxed_sig  # noqa: F401
 from .framelessplan import frameless_active_plan  # noqa: F401
 from .framelessplan import frameless_params  # noqa: F401
@@ -85,8 +93,10 @@ from .framelessplan import frameless_reachable  # noqa: F401
 from .framelessplan import frameless_waiting_states  # noqa: F401
 from .framelessplan import is_frameless_op_allowed  # noqa: F401
 from .framelessplan import is_reachable_const_none  # noqa: F401
+from .framelessplan import lookup_unboxed_ret_shape  # noqa: F401
 from .framelessplan import op_never_leaves as _op_never_leaves
 from .framelessplan import reachable_from  # noqa: F401
+from .framelessplan import register_unboxed_ret_shape  # noqa: F401
 from .framelessplan import unboxed_waiting_states  # noqa: F401
 from .framelessrules import FRAMELESS_MAX_ARGS  # noqa: F401
 from .framesync import FrameSync
@@ -106,6 +116,11 @@ if ta.TYPE_CHECKING:
 _DISCARD_RESULT: int = 1 << 29
 _PUSH_NULL: int = 1 << 30
 _OBJ = object_layout()
+_TYPE = _rt.get_type_layout()
+_FLOAT = _rt.get_float_layout()
+_CELL_REF_OFF: int = _OBJ.cell_ref_offset
+_OBJECT_SETATTR_ADDR: int = id(object.__setattr__)
+_BASEOBJECT_ADDR: int = id(object)
 
 
 class FramelessHelper:
@@ -172,8 +187,36 @@ class FramelessHelper:
         return self._st.unboxed_arg_set
 
     @property
+    def unboxed_int_arg_set(self) -> frozenset[int]:
+        return self._st.unboxed_int_arg_set
+
+    @property
+    def unboxed_float_arg_set(self) -> frozenset[int]:
+        return self._st.unboxed_float_arg_set
+
+    @property
     def unboxed_ret_int(self) -> bool:
         return self._st.unboxed_ret_int
+
+    @property
+    def unboxed_ret_float(self) -> bool:
+        return self._st.unboxed_ret_float
+
+    @property
+    def unboxed_ret_multi(self) -> bool:
+        return self._st.unboxed_ret_multi
+
+    @property
+    def unboxed_out_reps(self) -> tuple[Rep, ...]:
+        return self._st.unboxed_out_reps
+
+    @property
+    def out_buf(self) -> Temp | None:
+        return self._st.out_buf
+
+    @property
+    def multi_ret_ctors(self) -> dict[Op, tuple[Value, ...]]:
+        return self._st.multi_ret_ctors
 
     @property
     def skip_return_mats(self) -> set[Op]:
@@ -218,6 +261,9 @@ class FramelessHelper:
     def is_unboxed_load(self, v: Value) -> ta.TypeGuard[LoadLocal]:
         return self._st.is_unboxed_load(v)
 
+    def is_unboxed_float_load(self, v: Value) -> ta.TypeGuard[LoadLocal]:
+        return self._st.is_unboxed_float_load(v)
+
     def next_offset_of(self, offset: int) -> int:
         return self._st.next_offset_of(offset)
 
@@ -253,6 +299,44 @@ class FramelessHelper:
         mir = self._mir
         st = self._st
         b = mir.b
+
+        # Compute skipped return materializations / multi-return plan FIRST so skipped dead local writes
+        # do not allocate unused `local_slots`.
+        if st.unboxed_ret_int:
+            for blk in order:
+                if blk not in st.bailed_at and isinstance(blk.term, Return) and blk.ops:
+                    last_op = blk.ops[-1]
+                    if last_op is blk.term.value and (
+                        isinstance(last_op, BoxInt) or
+                        (
+                            isinstance(last_op, MaterializeLocal) and
+                            len(last_op.args) == 1 and
+                            last_op.args[0].rep is Rep.INT
+                        )
+                    ):
+                        st.skip_return_mats.add(last_op)
+
+        elif st.unboxed_ret_float:
+            for blk in order:
+                if blk not in st.bailed_at and isinstance(blk.term, Return) and blk.ops:
+                    last_op = blk.ops[-1]
+                    if last_op is blk.term.value and (
+                        isinstance(last_op, BoxFloat) or
+                        (
+                            isinstance(last_op, MaterializeLocal) and
+                            len(last_op.args) == 1 and
+                            last_op.args[0].rep is Rep.FLOAT
+                        )
+                    ):
+                        st.skip_return_mats.add(last_op)
+
+        elif st.unboxed_ret_multi:
+            mplan = check.not_none(
+                analyze_multi_ret_plan(order, st.bailed_at, st.argcount, allow_record=True, make_shape=False),
+            )
+            st.multi_ret_ctors.update(mplan.ctor_slots)
+            st.skip_return_mats.update(mplan.skip_ops)
+
         written: set[int] = set()
         stack_depths: set[int] = set()
         max_slots = mir.nlp
@@ -267,6 +351,9 @@ class FramelessHelper:
                         max_slots = self._record_state_slots(bst, written, max_slots)
                     bailed = True
                     break
+
+                if op in st.skip_return_mats:
+                    continue
 
                 if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)):
                     written.add(op.index)
@@ -303,20 +390,6 @@ class FramelessHelper:
 
         for sidx in sorted(stack_depths):
             st.stack_slots[sidx] = b.alloc8(8)
-
-        if st.unboxed_ret_int:
-            for blk in order:
-                if blk not in st.bailed_at and isinstance(blk.term, Return) and blk.ops:
-                    last_op = blk.ops[-1]
-                    if last_op is blk.term.value and (
-                        isinstance(last_op, BoxInt) or
-                        (
-                            isinstance(last_op, MaterializeLocal) and
-                            len(last_op.args) == 1 and
-                            last_op.args[0].rep is Rep.INT
-                        )
-                    ):
-                        st.skip_return_mats.add(last_op)
 
     def _prologue_deopt(self) -> str:
         if self._st.deopt_prologue_lbl is None:
@@ -402,6 +475,113 @@ class FramelessHelper:
 
         depth_at = b.add(mir.tstate, lay.tstate_py_recursion_remaining_offset)
         b.store(b.add(b.load(depth_at, ty=Ty.W), 1, ty=Ty.W), depth_at, ty=Ty.W)
+
+    def _emit_multi_ret_record_guards(self, op: CallRecord, miss: str) -> None:
+        mir = self._mir
+        b = mir.b
+        lay = entry_layout()
+        ctor = op.ctor
+        callee = mir.obj(op.args[0])
+
+        # 1. Class version tag check
+        cur_ok = mir.cont()
+        ver = b.load_u32(b.add(callee, _TYPE['version_offset']), atomic='relaxed')
+        b.jnz(b.cmp('ceqw', ver, ctor.version, ty=Ty.W), cur_ok, miss)
+        b.block(cur_ok)
+
+        # 2. `__init__` function code & plain vectorcall check
+        init_fn = b.copy(ctor.new_fn_addr)
+        code_ok = mir.cont()
+        fc = b.load(b.add(init_fn, _OBJ.function_code_offset), ty=Ty.L)
+        b.jnz(b.cmp('ceql', fc, ctor.new_code_addr, ty=Ty.W), code_ok, miss)
+        b.block(code_ok)
+
+        vc = b.load(b.add(init_fn, lay.function_vectorcall_offset), ty=Ty.L, atomic='relaxed')
+        vc_ok, vc_rt = mir.cont(), mir.cont(cold=True)
+        b.jnz(b.cmp('ceql', vc, lay.function_default_vectorcall_addr, ty=Ty.W), vc_ok, vc_rt)
+        b.block(vc_rt, cold=True)
+        b.jnz(b.cmp('ceql', vc, lay.function_rt_vectorcall_addr, ty=Ty.W), vc_ok, miss)
+        b.block(vc_ok)
+
+        # 3. Local monitors inactive on `__init__.__code__`
+        emit_code_local_monitors_check(
+            b,
+            mir.cont,
+            mir.tstate,
+            ctor.new_code_addr,
+            self._assets.helper('ll_code_local_monitors_active'),
+            miss,
+        )
+
+        # 4. Frozen dataclass closure cell check (when present)
+        if ctor.cell_addr:
+            cell_obj = ctor.cell_addr & ~1
+            want = _OBJECT_SETATTR_ADDR if (ctor.cell_addr & 1) else _BASEOBJECT_ADDR
+            cell_ok = mir.cont()
+            got_cell = b.load(b.copy(cell_obj + _CELL_REF_OFF), ty=Ty.L, op='ldarl')
+            b.jnz(b.cmp('ceql', got_cell, want, ty=Ty.W), cell_ok, miss)
+            b.block(cell_ok)
+
+    def _raw_multi_slot_val(self, a: Value, slot_rep: Rep) -> MirValue:
+        mir = self._mir
+        b = mir.b
+        if slot_rep is Rep.INT:
+            if a.rep is Rep.INT:
+                return mir.val(a)
+            if isinstance(a, Const) and type(a.obj) is int:
+                return MirConst(a.obj)
+            if isinstance(a, (BoxInt, MaterializeLocal)):
+                return mir.val(a.args[0])
+            raise TypeError(f'unexpected INT multi-ret slot value: {a!r}')
+
+        if slot_rep is Rep.FLOAT:
+            if a.rep is Rep.FLOAT:
+                return mir.val(a)
+            if isinstance(a, Const) and type(a.obj) is float:
+                return b.load(id(a.obj) + _FLOAT['fval_offset'], ty=Ty.D)
+            if isinstance(a, (BoxFloat, MaterializeLocal)):
+                return mir.val(a.args[0])
+            raise TypeError(f'unexpected FLOAT multi-ret slot value: {a!r}')
+
+        if slot_rep is Rep.BOOL:
+            if a.rep is Rep.BOOL:
+                return b.extuw(mir.val(a))
+            if isinstance(a, Const) and type(a.obj) is bool:
+                return MirConst(1 if a.obj else 0)
+            if isinstance(a, BoxBool):
+                return b.extuw(mir.val(a.args[0]))
+            raise TypeError(f'unexpected BOOL multi-ret slot value: {a!r}')
+
+        raise TypeError(f'unexpected scalar slot rep: {slot_rep!r}')
+
+    def emit_multi_ret_store(self, op: Op, leave_fn: ta.Callable[[FrameState], str]) -> None:
+        """Guard (for checked `CallRecord`) and populate `out_buf[0..n_out-1]` directly at `op`."""
+
+        mir = self._mir
+        b = mir.b
+        buf = check.not_none(self.out_buf)
+        fargs = self.multi_ret_ctors[op]
+        out_reps = self.unboxed_out_reps
+
+        if isinstance(op, CallRecord) and not op.unchecked:
+            self._emit_multi_ret_record_guards(op, leave_fn(check.not_none(op.state)))
+
+        is_tuple = isinstance(op, BuildTuple)
+        owned_flags = op.owned if isinstance(op, BuildTuple) else ()
+
+        for k, (a, rep) in enumerate(zip(fargs, out_reps, strict=True)):
+            dst = b.add(buf, 8 * k) if k else buf
+            if rep is Rep.REF:
+                if is_tuple and owned_flags[k]:
+                    obj_ptr = b.sr_as_obj_steal(mir.val(a))
+                else:
+                    obj_ptr = b.sr_as_obj_steal(b.sr_borrow(mir.val(a)))
+                b.store(obj_ptr, dst, ty=Ty.L)
+            else:
+                raw_v = self._raw_multi_slot_val(a, rep)
+                b.store(raw_v, dst, ty=Ty.D if rep is Rep.FLOAT else Ty.L)
+                if is_tuple and owned_flags[k] and isinstance(a, (BoxInt, BoxFloat, BoxBool)) and a not in self.skip_return_mats:  # noqa: E501
+                    b.sr_xclose(mir.val(a))
 
     #
     # Cold deopt value packing (non-deopt-VM fallback path)
@@ -542,8 +722,21 @@ class FramelessHelper:
         if (viter_ref := self._pack_virtual_iter(v, temps)) is not None:
             return viter_ref
 
-        if isinstance(v, LoadLocal) and v.index in self.unboxed_arg_set:
+        if isinstance(v, LoadLocal) and v.index in self.unboxed_int_arg_set:
             ref = mat.box_int_sr(self.arg_params[v.index])
+            temps.append(ref)
+            return ref
+
+        if isinstance(v, LoadLocal) and v.index in self.unboxed_float_arg_set:
+            ref = b.sr_steal(mat.box(self.arg_params[v.index], Rep.FLOAT))
+            temps.append(ref)
+            return ref
+
+        if isinstance(v, (BoxInt, BoxFloat, BoxBool)) and v in self.skip_return_mats:
+            inner = v.args[0]
+            if inner.rep is Rep.BOOL:
+                return mir.bool_ref(mir.val(inner))
+            ref = b.sr_steal(mat.box(mir.val(inner), check.not_none(inner.rep)))
             temps.append(ref)
             return ref
 
@@ -628,8 +821,10 @@ class FramelessHelper:
             pending_set = {i for i, _ in state.pending}
             live_set = {i for i, _ in state.live}
             for idx in self.written_locals:
-                if idx in self.unboxed_arg_set and (idx not in pending_set or idx in live_set):
+                if idx in self.unboxed_int_arg_set and (idx not in pending_set or idx in live_set):
                     b.store(mat.box_int_sr(self.arg_params[idx]), self.local_slots[idx], ty=Ty.L)
+                elif idx in self.unboxed_float_arg_set and (idx not in pending_set or idx in live_set):
+                    b.store(b.sr_steal(mat.box(self.arg_params[idx], Rep.FLOAT)), self.local_slots[idx], ty=Ty.L)
 
         # Flush pending numeric locals into self.local_slots first so deopt_buf[idx] has exact values.
         objects = self._frames.flush(state)
@@ -637,8 +832,13 @@ class FramelessHelper:
             if idx in objects:
                 b.store(objects[idx], b.add(buf, 8 * idx), ty=Ty.L)
 
-            elif idx in self.unboxed_arg_set and idx not in self.local_slots:
+            elif idx in self.unboxed_int_arg_set and idx not in self.local_slots:
                 ref = mat.box_int_sr(self.arg_params[idx])
+                temps.append(ref)
+                b.store(ref, b.add(buf, 8 * idx), ty=Ty.L)
+
+            elif idx in self.unboxed_float_arg_set and idx not in self.local_slots:
+                ref = b.sr_steal(mat.box(self.arg_params[idx], Rep.FLOAT))
                 temps.append(ref)
                 b.store(ref, b.add(buf, 8 * idx), ty=Ty.L)
 
@@ -901,6 +1101,7 @@ class FramelessHelper:
                 v.rep is Rep.REF and
                 id(v) not in drop_ids and
                 not (isinstance(v, LoadLocal) and v.index in self.unboxed_arg_set) and
+                v not in self.skip_return_mats and
                 type(v) not in NO_RELEASE_REF_OR_RANGE_OPS
             ):
                 b.sr_xclose(mir.val(v))

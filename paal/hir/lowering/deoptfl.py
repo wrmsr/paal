@@ -9,6 +9,9 @@ import typing as ta
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import check
+from ..ir.ops import BoxBool
+from ..ir.ops import BoxFloat
+from ..ir.ops import BoxInt
 from ..ir.ops import ConstInt
 from ..ir.ops import LoadLocal
 from ..ir.ops import Null
@@ -194,10 +197,27 @@ def _emit_fl_pack_value(
     if (viter_v := _emit_fl_pack_virtual_iter(emit, prog, v, viter_loads, pack_temps)) is not None:
         return viter_v
 
-    if isinstance(v, LoadLocal) and v.index in fl.unboxed_arg_set:
+    if isinstance(v, LoadLocal) and v.index in fl.unboxed_int_arg_set:
         t = prog.box_int(prog.val(fl.arg_params[v.index]), as_sr=True)
         pack_temps.append(t)
         return t
+
+    if isinstance(v, LoadLocal) and v.index in fl.unboxed_float_arg_set:
+        t = prog.box_float(prog.val(fl.arg_params[v.index]), as_sr=True)
+        pack_temps.append(t)
+        return t
+
+    if isinstance(v, (BoxInt, BoxFloat, BoxBool)) and v in fl.skip_return_mats:
+        inner = v.args[0]
+        if inner.rep is Rep.INT:
+            t = prog.box_int(emit.hir_val(prog, inner), as_sr=True)
+            pack_temps.append(t)
+            return t
+        if inner.rep is Rep.FLOAT:
+            t = prog.box_float(emit.hir_val(prog, inner), as_sr=True)
+            pack_temps.append(t)
+            return t
+        return prog.box_bool(emit.hir_val(prog, inner), as_sr=True)
 
     if v.rep is Rep.INT:
         t = prog.box_int(emit.hir_val(prog, v), as_sr=True)
@@ -285,8 +305,12 @@ def _emit_fl_pack_local(
             j_done = prog.jump_placeholder()
             prog.patch_jump(j_not_live)
 
-            if idx in fl.unboxed_arg_set:
+            if idx in fl.unboxed_int_arg_set:
                 v_ab = prog.box_int(prog.val(fl.arg_params[idx]), as_sr=True)
+                prog.mov(out_t, v_ab)
+                prog.mov(own_t, v_ab)
+            elif idx in fl.unboxed_float_arg_set:
+                v_ab = prog.box_float(prog.val(fl.arg_params[idx]), as_sr=True)
                 prog.mov(out_t, v_ab)
                 prog.mov(own_t, v_ab)
             elif idx in written_vals:
@@ -310,8 +334,13 @@ def _emit_fl_pack_local(
         pack_temps.append(v_mat)
         return v_mat
 
-    if idx in fl.unboxed_arg_set:
+    if idx in fl.unboxed_int_arg_set:
         v_ab = prog.box_int(prog.val(fl.arg_params[idx]), as_sr=True)
+        pack_temps.append(v_ab)
+        return v_ab
+
+    if idx in fl.unboxed_float_arg_set:
+        v_ab = prog.box_float(prog.val(fl.arg_params[idx]), as_sr=True)
         pack_temps.append(v_ab)
         return v_ab
 
@@ -627,6 +656,7 @@ def _collect_fl_deopt_closes(
             v.rep is Rep.REF and
             id(v) not in drop_ids and
             not (isinstance(v, LoadLocal) and v.index in fl.unboxed_arg_set) and
+            v not in fl.skip_return_mats and
             type(v) not in NO_RELEASE_REF_OR_RANGE_OPS
         ):
             fl_closes.append(emit.hir_val(prog, v))

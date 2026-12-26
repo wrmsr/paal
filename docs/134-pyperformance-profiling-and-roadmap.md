@@ -940,3 +940,188 @@ soundness under free-threaded CPython `3.15.3t`**, and **self-accel-first compil
 | `go` | `119.79 ms` | `64.85 ms` (`0.54x`) | `68.62 ms` (`0.57x`) | **`66.83 ms` (`0.56x`)** | `-2.6%` | `+3.1%` *(96 deopts)* |
 | `coverage` | `8.74 ms` | `17.77 ms` (`2.03x`) | — | **`17.49 ms` (`2.00x`)** | — | `-1.6%` *(-48% deopts, -36% code)* |
 | **Geomean (35 common)** | `1.000x` | **`0.501x`** | **`0.475x`** | **`0.416x`** | **`-12.5%`** | **`-17.0%`** |
+
+---
+
+## 7. Wave 3 Implementation & Verification (`M5`, `M4`, `M6`, `L1-Part B`)
+
+Building on Wave 1 (Exp 1–7c) and Wave 2 (`L4 Part 1`, `M3`, `M1 + M7b`, `M2`, `L3`) — while strictly preserving
+**100% architecture obliviousness above QBE** (zero `arm64`/`amd64` awareness in `paal/hir`, `paal/rote`, or
+`paal/mir`), **`<= 30` `_rt` helpers** (`30`), **default `memory_model='strict'` free-threading soundness under
+CPython `3.15.3t`**, **self-accel-first compiler performance**, and **explicitly excluding `L1-Part A`** (escaping
+object layout changes):
+
+### 7.1 Summary of Landed Changes
+
+1. **M5 — `frozenset`/`set` Fast-Closing, Binops & Comparisons:**
+   - **Files:** [`paal/llpy/lib/sets.py`](../paal/llpy/lib/sets.py),
+     [`paal/llpy/lib/containers.py`](../paal/llpy/lib/containers.py),
+     [`paal/hir/ir/ops.py`](../paal/hir/ir/ops.py), [`paal/hir/ir/optraits.py`](../paal/hir/ir/optraits.py),
+     [`paal/hir/ir/verifyrules.py`](../paal/hir/ir/verifyrules.py),
+     [`paal/hir/lifting/lifter/arith.py`](../paal/hir/lifting/lifter/arith.py),
+     [`paal/hir/lifting/calls/methodrules.py`](../paal/hir/lifting/calls/methodrules.py),
+     [`paal/hir/lifting/calls/builtincontainers.py`](../paal/hir/lifting/calls/builtincontainers.py),
+     [`paal/hir/lowering/builtins/sets.py`](../paal/hir/lowering/builtins/sets.py),
+     [`paal/hir/passes/escape/fusions/sets.py`](../paal/hir/passes/escape/fusions/sets.py).
+   - Added native `llpy` fast paths for `frozenset` and `set` subset/superset/equality comparisons
+     (`<=`, `<`, `>=`, `>`, `==`, `!=`, `issubset`, `issuperset`), `frozenset`-LHS binary set operations
+     (`-`, `&`, `|`, `^` and `.difference`/`.intersection`/`.union`/`.symmetric_difference`), fast `frozenset`
+     allocation/closing without generic `PyObject_Vectorcall`, and `SetAndLenFusion` support across both `set` and
+     `frozenset` operands (with exact `ob_mutex` locking on mutable `set` and lock-free immutable reads on exact
+     `frozenset`).
+   - **Impact:** Combined with M6, **`meteor_contest` jumped from `110.57 ms` (`0.98x`) to `90.23 ms` (`0.81x` ceval,
+     `-18.4%` vs Wave 2, `0` deopts)**.
+
+2. **M4 — Polymorphic `ATTR_CLASS` & Overflowed Managed-Dict `getattr`:**
+   - **Files:** [`paal/llpy/lib/calls.py`](../paal/llpy/lib/calls.py),
+     [`paal/llpy/types.py`](../paal/llpy/types.py), [`paal/_rt/layout.cc`](../paal/_rt/layout.cc).
+   - Extended `ll_getattr_site` and `ll_getattr_site_frameless` (strictly keeping `len(_rt.get_helper_addrs()) == 30`)
+     to handle polymorphic `ATTR_CLASS` caches (including `__slots__` descriptors and inline-managed-heap instances
+     with immortal/deferred-RC fast paths) and overflowed managed-dict lookups (`ATTR_DICT` + `ATTR_INLINE` when
+     `valid == 0` with class-default fallback), eliminating CPython `PyObject_GetAttr` fallbacks on polymorphic AST /
+     tree / DAG hierarchies.
+   - **Impact:** **`sqlglot_v2_optimize` dropped from `36.36 ms` (`1.04x`) to `31.97 ms` (`0.91x` ceval — `-12.1%` vs
+     Wave 2, `-30.6%` vs HEAD, now 9% faster than CPython)**, and **`btree` dropped from `830.61 ms` (`0.45x`) to
+     `749.47 ms` (`0.40x` ceval — `-9.8%` vs Wave 2, `-44.5%` vs HEAD)**.
+
+3. **M6 — `<genexpr>` Fusion Expansion & CPython 3.15 Bytecode-Inlined Genexprs:**
+   - **Files:** [`paal/hir/lifting/inlining/genexpr.py`](../paal/hir/lifting/inlining/genexpr.py),
+     [`paal/hir/lifting/inlining/calls.py`](../paal/hir/lifting/inlining/calls.py),
+     [`paal/hir/lifting/inlining/core.py`](../paal/hir/lifting/inlining/core.py),
+     [`paal/hir/lifting/lifter/containers.py`](../paal/hir/lifting/lifter/containers.py),
+     [`paal/hir/lifting/lifter/control.py`](../paal/hir/lifting/lifter/control.py),
+     [`paal/hir/lifting/calls/rules.py`](../paal/hir/lifting/calls/rules.py),
+     [`paal/hir/lifting/capabilities/effects.py`](../paal/hir/lifting/capabilities/effects.py).
+   - Expanded `<genexpr>` consumer fusion to `tuple(...)`, `set(...)`, `list(...)`, `min(...)`, and `max(...)`;
+     supported runtime `range` variables passed as `.0`; handled CPython 3.15's bytecode-inlined
+     `BUILD_{LIST|SET} 0 -> CALL 0 -> PUSH_NULL -> FOR_ITER -> {LIST_APPEND|SET_ADD} 3` genexpr loops and leading
+     `RESUME` after `COPY_FREE_VARS`; and emitted `Release(quiet=True)` in pure genexpr bodies so `min`/`max`/sink
+     loops stay frameless and unboxed.
+   - **Impact:** **`nqueens` dropped from `86.35 ms` (`0.96x`) to `71.32 ms` (`0.81x` ceval — `-17.4%` vs Wave 2,
+     `-20.1%` vs HEAD, `2` deopts)**, and **`generators` dropped to `32.01 ms` (`0.95x`, `-10.5%` vs HEAD)**.
+
+4. **L1-Part B — Cross-Call Return-Value Scalar Replacement & Unboxed Float/Multi-Return ABI:**
+   - **Files:** [`paal/_rt/plans.hh`](../paal/_rt/plans.hh), [`paal/_rt/plans.cc`](../paal/_rt/plans.cc),
+     [`paal/hir/ir/ops.py`](../paal/hir/ir/ops.py), [`paal/hir/ir/optraits.py`](../paal/hir/ir/optraits.py),
+     [`paal/hir/ir/verifyrules.py`](../paal/hir/ir/verifyrules.py),
+     [`paal/hir/lowering/framelessplan.py`](../paal/hir/lowering/framelessplan.py),
+     [`paal/hir/lowering/frameless.py`](../paal/hir/lowering/frameless.py),
+     [`paal/hir/lowering/callframeless.py`](../paal/hir/lowering/callframeless.py),
+     [`paal/hir/lowering/calls.py`](../paal/hir/lowering/calls.py),
+     [`paal/hir/lowering/corerules.py`](../paal/hir/lowering/corerules.py),
+     [`paal/hir/lowering/deoptfl.py`](../paal/hir/lowering/deoptfl.py),
+     [`paal/hir/lowering/lowerrecords.py`](../paal/hir/lowering/lowerrecords.py),
+     [`paal/hir/lowering/mirlowering.py`](../paal/hir/lowering/mirlowering.py),
+     [`paal/hir/passes/escape/pea/{model,steprules_alloc,commit,commitsnap,finalize}.py`](../paal/hir/passes/escape/pea/commit.py),
+     [`paal/hir/runtime/{compiling,engine}.py`](../paal/hir/runtime/compiling.py),
+     [`paal/hir/vault/analyzerules.py`](../paal/hir/vault/analyzerules.py).
+   - Added `UNBOXED_RET_FLOAT` (scalar `f64` return preserving `-0.0`/`NaN`/`±inf` with cold deopt), `arg_float_mask`
+     (unboxed `f64` parameters in the `[UB]` entry), and `UNBOXED_RET_MULTI` (`MULTI_TUPLE` and `MULTI_RECORD` for
+     2–4 slot tuples/records returned via a caller-allocated out-buffer with PEA-driven commit + `ExtractOut`).
+   - Hardened `analyze_multi_ret_plan` so `MULTI_RECORD` rejects constant-default `RecordCtor` stores
+     (`(e & 2) != 0`, keeping `stores_rw` 100% pure integers with zero raw `PyObject *`), checks complete field
+     coverage (`0..nfields-1`), preserves `ctor_op.state.drops` refcount liveness, registers `Rep.REF` slots in
+     `vid_dtor_caps` for exact `__del__` finalizer timing, and fails closed in Vault (`allow_record=False` downgrades
+     `MULTI_RECORD` cleanly to `UNBOXED_RET_OBJ` while `UNBOXED_RET_FLOAT`, `arg_float_mask`, and `MULTI_TUPLE`
+     round-trip at full strength).
+   - **Diagnostic note on `float`/`chaos`/`raytrace`:** On `chaos` (`GVector.__add__`, `__sub__`, `__mul__`,
+     `__rmul__`, `linear_combination`, `Spline.GetDomain`) and `raytrace` (`Vector.__add__`, `__sub__`), Tier-2 HIR
+     successfully compiles callee-side `UNBOXED_RET_MULTI` shapes, and dedicated callers commit `ExtractOut` with zero
+     heap allocations. In the upstream benchmarks themselves, however, the tiny vector methods are either already
+     inlined, dispatched via `BINARY_OP` (`+`/`-`) instead of `CallBound`, or escape immediately into containers
+     (`d[index] = ...`, `points[i] = Point(i)`), leaving `L1-Part A` (unboxed escaping fields) and binary-dunder
+     unboxed dispatch as the remaining unlock for those three math/geometry benchmarks.
+
+### 7.2 Pre-Existing Bugs Caught & Fixed During TSan and Fuzzing
+
+As requested, Wave 3 included aggressive ThreadSanitizer and chaos-fuzzer campaigns aimed at surfacing latent bugs
+even in pre-existing code; **two genuine pre-existing bugs** were caught and fixed:
+
+1. **Free-threading data race in `ll_set_and_len`** ([`paal/llpy/lib/sets.py`](../paal/llpy/lib/sets.py#L1739-L1745)):
+   - Real `3.15.3t-tsan` (`tsan_report`) flagged a data race where `ll_set_and_len` read `s1->table` concurrently with
+     `set_add_entry_takeref` / `set_discard_entry` on another thread.
+   - Root cause: `need_a: bool_ = sa_tp == (SET_TYPE_ADDR and not (...))` had misplaced parentheses in `HEAD` so
+     `need_a` always evaluated `False`, skipping `ob_mutex` acquisition on mutable `set` operands.
+   - Fixed to `need_a: bool_ = (sa_tp == SET_TYPE_ADDR and not (...))`; re-running the full TSan suite reported
+     **0 warnings**.
+2. **Chaos fuzzer monitoring callback poisoning paal's background compile thread**
+   ([`paal/tests/fuzz/chaos.py`](../paal/tests/fuzz/chaos.py)):
+   - `_collect_chaos_targets` walked class dictionaries without filtering `.__module__ == mod_name`, inadvertently
+     registering `paal.utils.dataclasses.misc.replace` in `mod_code_set` so `cb_inspect` raised
+     `_ChaosMonitoringError` inside paal's own compiler thread.
+   - Filtered class members to `.__module__ == mod_name` and gated `cb_disable`/`cb_inspect` to `worker_tids`.
+
+### 7.3 Wave 3 Verification Results
+
+- **Build, codegen, lint, types, helper budget:** `make build && make gen && make check` (`flake8`, `ruff`, `mypy`
+  across `1,282` files) — **0 errors**; `len(_rt.get_helper_addrs()) == 30` (`<= 30`).
+- **Full `pytest` & refcount/mode sweeps:**
+  - Full `pytest -n auto paal` (including 5 new Wave 3 test suites in
+    [`paal/hir/tests/test_pyperf_opts.py`](../paal/hir/tests/test_pyperf_opts.py) covering M5, M4, M6, L1-Part B
+    `amd64`/`arm64`, `__del__` ordering, monkey-patch fallback, and Vault round-trip): **5,252+ passed, 0 failed**.
+  - `pytest -n auto --hir-refs 8` (`test_pyperf_opts`, `test_direct_entries`, `test_escape`, `test_fused`,
+    `test_attributes`, `test_builtins`): **170/170 passed, 0 refcount leaks**.
+  - `pytest -n auto --engine hir --hookless --direct-entries paal/tests`: **675 passed, 26 skipped, 0 failed**.
+- **Real ThreadSanitizer (`3.15.3t-tsan`, rebuilt `_rt*.so` with `-fsanitize=thread`):**
+  - `paal/mir/tests/test_tsan.py`, `paal/tests/test_tsan.py` (including 2 new Wave 3 multithreaded stress tests:
+    `test_tsan_wave3_poly_attrs_and_sets` and `test_tsan_wave3_genexpr_and_unboxed_multi_ret`),
+    `paal/tests/test_global_watch.py`: **27/27 passed, 0 TSan warnings** (verified via `TSAN_OPTIONS="log_path=..."`).
+- **CPython stdlib differential soak:**
+  - `python -m paal.tools.soak --full --direct-entries --jobs 20` (threshold=1, 3 rounds): **`111/111` modules,
+    `0` differing** (`12` known, `9.1 min`).
+  - `python -m paal.tools.soak --hookless --direct-entries --jobs 12` (threshold=2, 3 rounds): **`24/24` modules,
+    `0` differing** (`1` known, `3.9 min`).
+- **Heavy fuzzing & OOM testing:**
+  - Dedicated Wave 3 differential fuzzer (M4/M5/M6/L1-Part B + hookless + refcounts): **6,566 cases, 0 JIT bugs**.
+  - `paal.tests.fuzz run` (`hir`, `hir-hookless`, `hir-reclaim`, `hir-gc`, `--forcing-rate 0.3 --threads --cross-arch
+    --jobs 20`): **178/178 cases passed, 0 findings** (`165` HIR ops, `526` frameless, `343` unboxed, `28,028` deopts).
+  - `paal.tests.fuzz session` (`hir`, `hir-reclaim`, `--threads --forcing --jobs 8`, polluters): **8 sessions / 85
+    steps, 0 findings** (`161` ops, `6,184` deopts).
+  - `paal.tests.fuzz oom` (`--watchdog 25 --timeout 40 --jobs 12`): **46/46 probes across 5 scenarios, 0 failures**.
+
+### 7.4 Wave 3 Idle-Host Benchmarks (vs `adbd7bc6` HEAD and Wave 2)
+
+- **`x/selfcompile.py --pkg paal/qbe --arch both --jobs 16`:** `2,636/2,641` ok (`5` `LOAD_BUILD_CLASS` refused,
+  **`0` errors**), `amd64 17,024.0 KB` (`-0.0%` vs Wave 2), `arm64 14,123.2 KB` (`+0.08%`), **`cpu 844.01 s`
+  (`-1.0%` vs Wave 2 `852.81 s`)**, **`wall 84.72 s` (`-1.0%` vs Wave 2 `85.54 s`)**.
+- **Self-accel QBE backend 5-case benchmark (Tier-2 optimizing HIR, `idle=True`):**
+  **`889.0 ms`** (exact parity with Wave 2's `889.0 ms` — **`0.0%` self-accel regression**; `opt_shlex_init 19.5 ms`,
+  `opt_HttpHeaders 119.5 ms`, `opt_HttpParser 40.9 ms`, `opt_shlex_token 208.0 ms`, `base_parse 501.2 ms`).
+- **`x/hirbench.py real` (full 18-workload suite, `ceval` vs `hir direct`):**
+  Core 5: `http_ping 5.46 ms (0.58x)`, `dataclasses 3.27 ms (0.46x)`, `jq 4.83 ms (0.41x)`,
+  `btreemap 2.12 ms (0.27x, -2.3% vs W2)`, `goyaml 9.68 ms (0.32x, -2.0% vs W2)`; `15,030 KB` code, `2,666` compiles,
+  `2` refused.
+- **`x/pyperfbench.py` (`hir direct`, `values=5`, L3-pinned `-j 4`, 32 manifests / 42 sub-benches vs `wave2_pyperf.json`
+  and `pyperf_head_full.json`):**
+
+| Benchmark | `ceval` | `HEAD` (`adbd7bc6`) | `Wave 2` | `Wave 3` | `W3 / W2` | `W3 / HEAD` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `meteor_contest` | `112.00 ms` | `108.68 ms` (`0.94x`) | `110.57 ms` (`0.98x`) | **`90.23 ms` (`0.81x`)** | **`-18.4%`** | **`-17.0%`** |
+| `nqueens` | `88.15 ms` | `89.31 ms` (`0.98x`) | `86.35 ms` (`0.96x`) | **`71.32 ms` (`0.81x`)** | **`-17.4%`** | **`-20.1%`** |
+| `sqlglot_v2_optimize` | `35.19 ms` | `46.05 ms` (`1.27x`) | `36.36 ms` (`1.04x`) | **`31.97 ms` (`0.91x`)** | **`-12.1%`** | **`-30.6%`** |
+| `btree` | `1.863 s` | `1.350 s` (`0.72x`) | `830.61 ms` (`0.45x`) | **`749.47 ms` (`0.40x`)** | **`-9.8%`** | **`-44.5%`** |
+| `regex_compile` | `137.39 ms` | `129.87 ms` (`0.92x`) | `98.70 ms` (`0.70x`) | **`92.71 ms` (`0.67x`)** | **`-6.1%`** | **`-28.6%`** |
+| `deltablue` | `3.54 ms` | `1.42 ms` (`0.39x`) | `1.59 ms` (`0.45x`) | **`1.50 ms` (`0.42x`)** | **`-5.7%`** | `+5.6%` |
+| `coverage` | `8.88 ms` | `17.77 ms` (`1.92x`) | `17.49 ms` (`2.00x`) | **`16.70 ms` (`1.88x`)** | **`-4.5%`** | **`-6.0%`** |
+| `chameleon` | `16.52 ms` | `13.71 ms` (`0.81x`) | `13.77 ms` (`0.85x`) | **`13.31 ms` (`0.81x`)** | **`-3.3%`** | `-2.9%` |
+| `sympy_str` *(`-j 4`)* | `234.41 ms` | `329.32 ms` (`1.38x`) | `259.16 ms` (`1.12x`) | **`251.14 ms` (`1.07x`)** | `-3.1%` | **`-23.7%`** |
+| `fastapi_http` | `197.50 ms` | `311.92 ms` (`1.59x`) | `200.21 ms` (`0.99x`) | **`194.72 ms` (`0.99x`)** | `-2.7%` | **`-37.6%`** |
+| `genshi_xml` | `59.79 ms` | `69.75 ms` (`1.17x`) | `79.17 ms` (`1.38x`) | **`77.06 ms` (`1.29x`)** | `-2.7%` | `+10.5%` |
+| `richards` | `56.69 ms` | `10.54 ms` (`0.18x`) | `9.93 ms` (`0.18x`) | **`9.73 ms` (`0.17x`)** | `-2.0%` | **`-7.7%`** |
+| `richards_super` | `63.55 ms` | `12.32 ms` (`0.19x`) | `11.55 ms` (`0.18x`) | **`11.32 ms` (`0.18x`)** | `-2.0%` | **`-8.1%`** |
+| `scimark_fft` | `417.99 ms` | `15.19 ms` (`0.04x`) | `11.90 ms` (`0.03x`) | **`11.70 ms` (`0.03x`)** | `-1.7%` | **`-23.0%`** |
+| `sympy_sum` *(`-j 4`)* | `129.62 ms` | `204.68 ms` (`1.54x`) | `179.17 ms` (`1.39x`) | **`176.13 ms` (`1.36x`)** | `-1.7%` | **`-13.9%`** |
+| `deepcopy` | `284.59 us` | `273.89 us` (`0.94x`) | `253.36 us` (`0.88x`) | **`249.72 us` (`0.88x`)** | `-1.4%` | **`-8.8%`** |
+| `scimark_sor` | `141.31 ms` | `7.11 ms` (`0.05x`) | `500.27 us` (`0.0035x`) | **`493.53 us` (`0.0035x`)** | `-1.3%` | **`-93.1%`** |
+| `unpickle_pure_python` | `244.38 us` | `139.86 us` (`0.57x`) | `104.22 us` (`0.43x`) | **`102.97 us` (`0.42x`)** | `-1.2%` | **`-26.4%`** |
+| `generators` | `33.80 ms` | `35.75 ms` (`0.98x`) | — | **`32.01 ms` (`0.95x`)** | — | **`-10.5%`** |
+| `nbody` | `154.01 ms` | `27.08 ms` (`0.18x`) | — | **`26.18 ms` (`0.17x`)** | — | `-3.3%` |
+| `spectral_norm` | `135.99 ms` | `7.57 ms` (`0.05x`) | — | **`7.51 ms` (`0.06x`)** | — | `-0.8%` |
+| `mdp` | `1.373 s` | `1.110 s` (`0.82x`) | — | **`1.111 s` (`0.81x`)** | — | `+0.1%` |
+| `dask` *(standalone `-j 1`)* | `731.53 ms` | `1.512 s` (`1.40x`) | `805.16 ms` (`0.86x`) | **`787.23 ms` (`1.08x`)** | `-2.2%` | **`-47.9%`** |
+| **Geomean (35 W2 common, `-j 4`)** | `1.000x` | **`0.497x`** | **`0.426x`** | **`0.418x`** | **`-2.0%`** | **`-17.3%`** |
+| **Geomean (42 HEAD common, `-j 4`)** | `1.000x` | **`0.475x`** | — | **`0.409x`** | — | **`-15.7%`** |
+
+*(Note: In standalone `-j 1` runs where all cores are available for background compilation during settle, `sympy`
+improves further to `sympy_integrate 14.13 ms (0.99x)`, `sympy_str 227.68 ms (1.00x)`, `sympy_sum 136.30 ms (1.08x)`,
+and `sympy_expand 305.92 ms (0.75x)`.)*

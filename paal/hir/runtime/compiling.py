@@ -53,6 +53,7 @@ from ..ir.ops import IntBinary
 from ..ir.ops import IntUnary
 from ..ir.ops import LoadField
 from ..ir.ops import Release
+from ..ir.ops import UnboxedRetShape
 from ..ir.ops import UnboxInt
 from ..ir.printing import format_graph
 from ..ir.verifying import verify
@@ -82,7 +83,8 @@ from ..lowering.frameless import FRAMELESS_MAX_MACHINE_BYTES
 from ..lowering.frameless import UNBOXED_MAX_MACHINE_BYTES
 from ..lowering.frameless import can_frameless
 from ..lowering.frameless import can_frameless_coro
-from ..lowering.frameless import compute_unboxed_sig
+from ..lowering.frameless import compute_unboxed_plan
+from ..lowering.frameless import compute_unboxed_sig  # noqa: F401
 from ..lowering.frameless import frameless_waiting_states
 from ..lowering.frameless import unboxed_waiting_states
 from ..lowering.inputs import LowerFeedback
@@ -180,9 +182,10 @@ class Generated:
     )
     # callee state addresses solely blocking `can_frameless` (so engine can retier once they gain frameless)
     fl_wait_states: tuple[int, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
-    # optional typed unboxed-int frameless entry bytes + signature + keepalives
+    # optional typed unboxed frameless entry bytes + signature + optional multi-return shape + keepalives
     unboxed_machine: bytes | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     unboxed_sig: int = 0
+    unboxed_ret_shape: UnboxedRetShape | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     unboxed_keepalive: ta.Any = dc.field(default=()) | dc.field_options(repr_fn='short')
     # callee state addresses whose unboxed-int readiness was unsettled at compile time
     ub_wait_states: tuple[int, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
@@ -721,6 +724,7 @@ def generate(
 
         ub_machine: bytes | None = None
         ub_sig: int = 0
+        ub_shape: UnboxedRetShape | None = None
         ub_keep: ta.Any = ()
         ub_wait_states: tuple[int, ...] = ()
 
@@ -763,27 +767,29 @@ def generate(
                     fl_eligible and
                     coro_start is None and
                     fl_machine is not None and
-                    len(normal_machine) <= UNBOXED_MAX_MACHINE_BYTES and
-                    (cand_ub_sig := compute_unboxed_sig(graph, code)) != 0
+                    len(normal_machine) <= UNBOXED_MAX_MACHINE_BYTES
                 ):
-                    ub_machine, ub_keep, ub_deferred, ub_deopt_bytes = _lower_and_assemble_variant(
-                        graph,
-                        code,
-                        made,
-                        helpers=helpers,
-                        suffix='_ub',
-                        comments=comments,
-                        direct_entries=direct_entries,
-                        arch=tgt.arch,
-                        inline_rc=inline_rc,
-                        abort_cb=abort_cb,
-                        unboxed_sig=cand_ub_sig,
-                    )
-                    if ub_machine is not None:
-                        ub_sig = cand_ub_sig
-                        deopt_table_bytes += ub_deopt_bytes
-                        if ub_deferred:
-                            lowerer.assets.deferred_tuples.extend(ub_deferred)
+                    cand_ub_sig, cand_ub_shape = compute_unboxed_plan(graph, code, allow_record=True)
+                    if cand_ub_sig != 0:
+                        ub_machine, ub_keep, ub_deferred, ub_deopt_bytes = _lower_and_assemble_variant(
+                            graph,
+                            code,
+                            made,
+                            helpers=helpers,
+                            suffix='_ub',
+                            comments=comments,
+                            direct_entries=direct_entries,
+                            arch=tgt.arch,
+                            inline_rc=inline_rc,
+                            abort_cb=abort_cb,
+                            unboxed_sig=cand_ub_sig,
+                        )
+                        if ub_machine is not None:
+                            ub_sig = cand_ub_sig
+                            ub_shape = cand_ub_shape
+                            deopt_table_bytes += ub_deopt_bytes
+                            if ub_deferred:
+                                lowerer.assets.deferred_tuples.extend(ub_deferred)
 
         return Generated(
             normal_machine,
@@ -802,6 +808,7 @@ def generate(
             fl_wait_states,
             ub_machine,
             ub_sig,
+            ub_shape,
             ub_keep,
             ub_wait_states,
             deopt_table_rw,
@@ -1283,7 +1290,12 @@ def compile_code(
     body_cells = gen.body_cells
     site_words = gen.site_words.detach()
     deps = gen.deps
-    fl_keep, ub_sig, ub_keep = gen.frameless_keepalive, gen.unboxed_sig, gen.unboxed_keepalive
+    fl_keep, ub_sig, ub_shape, ub_keep = (
+        gen.frameless_keepalive,
+        gen.unboxed_sig,
+        gen.unboxed_ret_shape,
+        gen.unboxed_keepalive,
+    )
     fl_wait_states = gen.fl_wait_states
     deopt_table, deopt_table_bytes = gen.deopt_table, gen.deopt_table_bytes
 
@@ -1332,6 +1344,7 @@ def compile_code(
         'frameless_keepalive': fl_keep,
         'unboxed_offset': ub_off,
         'unboxed_sig': ub_sig,
+        'unboxed_ret_shape': ub_shape,
         'unboxed_keepalive': ub_keep,
     }
     if deopt_table is not None:

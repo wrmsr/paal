@@ -23,6 +23,7 @@ from .common import NO_BOUND_SELF
 from .common import LiftInstrFn
 from .common import is_plain_code
 from .genexpr import try_fuse_any_all_genexpr as _try_fuse_any_all_genexpr
+from .genexpr import try_fuse_container_genexpr as _try_fuse_container_genexpr
 from .genexpr import try_fuse_genexpr as _try_fuse_genexpr
 from .polymorphic import call_polymorphic as _call_polymorphic
 from .polymorphic import split_conjunction as _split_conjunction
@@ -96,6 +97,30 @@ class Splicer:
             reducer,
             ex_lbl,
             short_lbl,
+            lift_instr=lift_instr,
+        )
+
+    def try_fuse_container_genexpr(
+            self,
+            call0_ins: DecodedInstr,
+            reducer: object,
+            ex_lbl: str,
+            *,
+            lift_instr: LiftInstrFn,
+    ) -> bool:
+        return _try_fuse_container_genexpr(
+            self._graph,
+            self._scopes,
+            self._policy,
+            self._frames,
+            self._coercer,
+            self._effects,
+            self._cfg,
+            self._inlining_state,
+            self._joins,
+            call0_ins,
+            reducer,
+            ex_lbl,
             lift_instr=lift_instr,
         )
 

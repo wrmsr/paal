@@ -1,5 +1,6 @@
 """Pure-Python MIR intrinsics for pure-key `set` and `frozenset` operations."""
 from ..compiler import StubRegistry
+from ..layouts import LL
 from ..layouts import PyLong
 from ..layouts import PyObj
 from ..layouts import PySet
@@ -26,6 +27,7 @@ from ..types import store_i64
 from ..types import store_ptr
 from ..types import store_sr
 from ..types import store_u32
+from ..types import u8
 from ..types import u32
 from ..types import u64
 from ..types import unlikely
@@ -42,6 +44,7 @@ from .mappingcommon import SETENTRY_HASH_OFF
 from .mappingcommon import SETENTRY_KEY_OFF
 from .mappingcommon import SETENTRY_SIZE
 from .mappingcommon import STACKREF_NULL
+from .mappingcommon import TUPLE_TYPE_ADDR
 from .mappingcommon import _box_s59_for_set
 from .mappingcommon import compact_int_hash_fast
 from .mappingcommon import int_obj_eq_i64
@@ -56,8 +59,17 @@ from .mappingcommon import str_hash_fast
 from .mappingcommon import unlock_pair
 
 
+GC_BITS_TRACKED: int = LL['gc_bits_tracked']
+
+
+# cpy: Objects/setobject.c:PySet_New, Objects/setobject.c:PyFrozenSet_New
+@mir_inline
+def _new_anyset(src: ptr, frozen: bool_) -> ptr:
+    return cpy.PyFrozenSet_New(src) if frozen else cpy.PySet_New(src)
+
+
 ##
-# Set & frozenset ops (`probe`, `add`, `discard`, `binop`, `isdisjoint`)
+# Set & frozenset ops (`probe`, `add`, `discard`, `binop`, `isdisjoint`, `compare`)
 
 
 # cpy: none (PAAL set element purity scan; reads PySetObject.table)
@@ -133,6 +145,12 @@ def set_add_owned_kh(so_ptr: ptr, key: ptr, h: i64, tid: u64) -> i32:
         while True:
             ek: ptr = load_ptr(entry, SETENTRY_KEY_OFF)
             if ek == NULL:
+                if (
+                    PyObj(key).ob_type == TUPLE_TYPE_ADDR and
+                    (PyObj(key).ob_gc_bits & u8(GC_BITS_TRACKED)) != u8(0) and
+                    (so.ob_gc_bits & u8(GC_BITS_TRACKED)) == u8(0)
+                ):
+                    cpy.PyObject_GC_Track(so_ptr)
                 if freeslot != NULL:
                     incref(key, tid)
                     store_i64(freeslot, SETENTRY_HASH_OFF, h)
@@ -856,25 +874,30 @@ def _set_copy_pure_into(out: ptr, src: ptr, tid: u64) -> bool_:
 
 # cpy: Objects/setobject.c:set_or
 @mir_inline
-def _set_binop_or(a: ptr, b: ptr, need_a: bool_, need_b: bool_, tid: u64) -> ptr:
+def _set_binop_or(a: ptr, b: ptr, need_a: bool_, need_b: bool_, a_frozen: bool_, tid: u64) -> ptr:
     sa = PySet(a)
     sb = PySet(b)
+    if a_frozen and (sb.used == 0 or a == b):
+        unlock_pair(need_a, a, need_b, b)
+        incref(a, tid)
+        return a
+
     if not need_a and not need_b:
         if sa.used == 0:
-            out0: ptr = cpy.PySet_New(b)
+            out0: ptr = _new_anyset(b, a_frozen)
             if unlikely(out0 == NULL):
                 cpy.PyErr_Clear()
             return out0
 
         if sb.used == 0 or a == b:
-            out1: ptr = cpy.PySet_New(a)
+            out1: ptr = _new_anyset(a, a_frozen)
             if unlikely(out1 == NULL):
                 cpy.PyErr_Clear()
             return out1
 
         small_p: ptr = a if sa.mask <= sb.mask else b
         big_o: ptr = b if small_p == a else a
-        out: ptr = cpy.PySet_New(big_o)
+        out: ptr = _new_anyset(big_o, a_frozen)
         if unlikely(out == NULL):
             cpy.PyErr_Clear()
             return NULL
@@ -884,7 +907,7 @@ def _set_binop_or(a: ptr, b: ptr, need_a: bool_, need_b: bool_, tid: u64) -> ptr
             return NULL
         return out
 
-    out_l: ptr = cpy.PySet_New(NULL)
+    out_l: ptr = _new_anyset(NULL, a_frozen)
     if unlikely(out_l == NULL):
         cpy.PyErr_Clear()
         unlock_pair(need_a, a, need_b, b)
@@ -901,12 +924,12 @@ def _set_binop_or(a: ptr, b: ptr, need_a: bool_, need_b: bool_, tid: u64) -> ptr
 
 # cpy: Objects/setobject.c:set_and
 @mir_inline
-def _set_binop_and(a: ptr, b: ptr, need_a: bool_, need_b: bool_, tid: u64) -> ptr:
+def _set_binop_and(a: ptr, b: ptr, need_a: bool_, need_b: bool_, a_frozen: bool_, tid: u64) -> ptr:
     sa = PySet(a)
     sb = PySet(b)
     small_p: ptr = a if sa.mask <= sb.mask else b
     big_p: ptr = b if small_p == a else a
-    out: ptr = cpy.PySet_New(NULL)
+    out: ptr = _new_anyset(NULL, a_frozen)
     if unlikely(out == NULL):
         cpy.PyErr_Clear()
         unlock_pair(need_a, a, need_b, b)
@@ -973,25 +996,30 @@ def _set_copy_diff_pure_into(out: ptr, src: ptr, other: ptr, tid: u64) -> bool_:
 
 # cpy: Objects/setobject.c:set_sub
 @mir_inline
-def _set_binop_sub(a: ptr, b: ptr, need_a: bool_, need_b: bool_, tid: u64) -> ptr:
+def _set_binop_sub(a: ptr, b: ptr, need_a: bool_, need_b: bool_, a_frozen: bool_, tid: u64) -> ptr:
     sa = PySet(a)
     sb = PySet(b)
     if sa.used == 0 or a == b:
         unlock_pair(need_a, a, need_b, b)
-        out_e: ptr = cpy.PySet_New(NULL)
+        out_e: ptr = _new_anyset(NULL, a_frozen)
         if unlikely(out_e == NULL):
             cpy.PyErr_Clear()
         return out_e
 
+    if a_frozen and sb.used == 0:
+        unlock_pair(need_a, a, need_b, b)
+        incref(a, tid)
+        return a
+
     if not need_a and not need_b:
         if sb.used == 0:
-            out_a: ptr = cpy.PySet_New(a)
+            out_a: ptr = _new_anyset(a, a_frozen)
             if unlikely(out_a == NULL):
                 cpy.PyErr_Clear()
             return out_a
 
         if sa.used > sb.used * 4:
-            out: ptr = cpy.PySet_New(a)
+            out: ptr = _new_anyset(a, a_frozen)
             if unlikely(out == NULL):
                 cpy.PyErr_Clear()
                 return NULL
@@ -1027,7 +1055,7 @@ def _set_binop_sub(a: ptr, b: ptr, need_a: bool_, need_b: bool_, tid: u64) -> pt
 
             return out
 
-    out2: ptr = cpy.PySet_New(NULL)
+    out2: ptr = _new_anyset(NULL, a_frozen)
     if unlikely(out2 == NULL):
         cpy.PyErr_Clear()
         unlock_pair(need_a, a, need_b, b)
@@ -1052,15 +1080,15 @@ def _set_binop_sub(a: ptr, b: ptr, need_a: bool_, need_b: bool_, tid: u64) -> pt
 
 # cpy: Objects/setobject.c:set_xor
 @mir_inline
-def _set_binop_xor(a: ptr, b: ptr, need_a: bool_, need_b: bool_, tid: u64) -> ptr:
+def _set_binop_xor(a: ptr, b: ptr, need_a: bool_, need_b: bool_, a_frozen: bool_, tid: u64) -> ptr:
     if a == b:
         unlock_pair(need_a, a, need_b, b)
-        out_xe: ptr = cpy.PySet_New(NULL)
+        out_xe: ptr = _new_anyset(NULL, a_frozen)
         if unlikely(out_xe == NULL):
             cpy.PyErr_Clear()
         return out_xe
 
-    out_x: ptr = cpy.PySet_New(NULL)
+    out_x: ptr = _new_anyset(NULL, a_frozen)
     if unlikely(out_x == NULL):
         cpy.PyErr_Clear()
         unlock_pair(need_a, a, need_b, b)
@@ -1420,11 +1448,20 @@ def _set_binop_ixor(a: ptr, b: ptr, need_a: bool_, need_b: bool_, tid: u64) -> p
 def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
     sa = PySet(a)
     sb = PySet(b)
+    sa_tp: ptr = sa.ob_type
     sb_tp: ptr = sb.ob_type
-    if unlikely(sa.ob_type != SET_TYPE_ADDR or (sb_tp != SET_TYPE_ADDR and sb_tp != FROZENSET_TYPE_ADDR)):
-        return NULL
+    a_frozen: bool_ = sa_tp == FROZENSET_TYPE_ADDR
+    if kind >= 4:
+        if unlikely(sa_tp != SET_TYPE_ADDR or (sb_tp != SET_TYPE_ADDR and sb_tp != FROZENSET_TYPE_ADDR)):
+            return NULL
+    else:
+        if unlikely(
+            (sa_tp != SET_TYPE_ADDR and not a_frozen) or
+            (sb_tp != SET_TYPE_ADDR and sb_tp != FROZENSET_TYPE_ADDR),
+        ):
+            return NULL
 
-    need_a: bool_ = not (
+    need_a: bool_ = (not a_frozen) and not (
         sa.ob_tid == tid and (sa.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(a, tid)
     )
     need_b: bool_ = sb_tp == SET_TYPE_ADDR and a != b and not (
@@ -1440,13 +1477,13 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
             return NULL
 
     if kind == 0:
-        return _set_binop_or(a, b, need_a, need_b, tid)
+        return _set_binop_or(a, b, need_a, need_b, a_frozen, tid)
     if kind == 1:
-        return _set_binop_and(a, b, need_a, need_b, tid)
+        return _set_binop_and(a, b, need_a, need_b, a_frozen, tid)
     if kind == 2:
-        return _set_binop_sub(a, b, need_a, need_b, tid)
+        return _set_binop_sub(a, b, need_a, need_b, a_frozen, tid)
     if kind == 3:
-        return _set_binop_xor(a, b, need_a, need_b, tid)
+        return _set_binop_xor(a, b, need_a, need_b, a_frozen, tid)
     if kind == 4:
         return _set_binop_ior(a, b, need_a, need_b, tid)
     if kind == 5:
@@ -1699,8 +1736,8 @@ def ll_set_and_len(a: ptr, b: ptr, tid: u64) -> i64:
     ):
         return -1
 
-    need_a: bool_ = sa_tp == (
-        SET_TYPE_ADDR and
+    need_a: bool_ = (
+        sa_tp == SET_TYPE_ADDR and
         not (
             sa.ob_tid == tid and
             (sa.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(a, tid)
@@ -1921,6 +1958,95 @@ def ll_set_isdisjoint_pure(a: ptr, b: ptr, tid: u64) -> i32:
     return 1
 
 
+# cpy: Objects/setobject.c:set_issubset, Objects/setobject.c:set_richcompare
+@mir_fn
+def ll_set_compare_pure(cond: i32, a: ptr, b: ptr, tid: u64) -> i32:
+    """
+    Pure-key `set`/`frozenset` comparison:
+    `cond`: `0=le` (`<=` / `issubset`), `1=lt` (`<`), `2=eq` (`==`), `3=ne` (`!=`).
+    Returns `1` (True), `0` (False), or `-1` (deopt to CPython).
+    """
+
+    sa = PySet(a)
+    sb = PySet(b)
+    ta: ptr = sa.ob_type
+    tb: ptr = sb.ob_type
+    a_set: bool_ = ta == SET_TYPE_ADDR
+    b_set: bool_ = tb == SET_TYPE_ADDR
+    if unlikely((not a_set and ta != FROZENSET_TYPE_ADDR) or (not b_set and tb != FROZENSET_TYPE_ADDR)):
+        return -1
+
+    need_a: bool_ = a_set and not (
+        sa.ob_tid == tid and (sa.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(a, tid)
+    )
+    need_b: bool_ = b_set and a != b and not (
+        sb.ob_tid == tid and (sb.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(b, tid)
+    )
+    if need_a:
+        if unlikely(not mutex_trylock(a)):
+            return -1
+    if need_b:
+        if unlikely(not mutex_trylock(b)):
+            if need_a:
+                mutex_unlock(a)
+            return -1
+
+    ua: i64 = sa.used
+    ub: i64 = sb.used
+    if cond == 0:
+        if ua > ub:
+            unlock_pair(need_a, a, need_b, b)
+            return 0
+        if ua == 0 or a == b:
+            unlock_pair(need_a, a, need_b, b)
+            return 1
+    elif cond == 1:
+        if ua >= ub or a == b:
+            unlock_pair(need_a, a, need_b, b)
+            return 0
+        if ua == 0:
+            unlock_pair(need_a, a, need_b, b)
+            return 1
+    else:
+        if ua != ub:
+            unlock_pair(need_a, a, need_b, b)
+            return 1 if cond == 3 else 0
+        if ua == 0 or a == b:
+            unlock_pair(need_a, a, need_b, b)
+            return 0 if cond == 3 else 1
+
+    # For `eq`/`ne`, both sets have identical `used`: walk whichever table has fewer slots (`mask`).
+    src_p: ptr = a
+    dst_p: ptr = b
+    if cond >= 2 and sb.mask < sa.mask:
+        src_p = b
+        dst_p = a
+    ssrc = PySet(src_p)
+    n: i64 = ssrc.mask + 1
+    tbl: ptr = ssrc.table
+    i: i64 = 0
+    while i < n:
+        k: ptr = load_ptr(tbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF)
+        if k != NULL and k != SET_DUMMY_ADDR:
+            if not is_pure_key_elem(k):
+                unlock_pair(need_a, a, need_b, b)
+                return -1
+            found: i32 = set_probe_owned_kh(
+                KEY_ANY, dst_p, k, load_i64(tbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF), NULL,
+            )
+            if found < 0:
+                unlock_pair(need_a, a, need_b, b)
+                return -1
+            if found == 0:
+                unlock_pair(need_a, a, need_b, b)
+                return 1 if cond == 3 else 0
+
+        i += 1
+
+    unlock_pair(need_a, a, need_b, b)
+    return 0 if cond == 3 else 1
+
+
 ##
 # Registration
 
@@ -1959,3 +2085,6 @@ def register(reg: StubRegistry) -> None:
         reg.register(f'll_set_binop_{op_name}', ll_set_binop_pure, spec={'kind': kind})
 
     reg.register('ll_set_isdisjoint_pure', ll_set_isdisjoint_pure)
+
+    for cmp_name, cmp_cond in (('le', 0), ('lt', 1), ('eq', 2), ('ne', 3)):
+        reg.register(f'll_set_compare_{cmp_name}', ll_set_compare_pure, spec={'cond': cmp_cond})

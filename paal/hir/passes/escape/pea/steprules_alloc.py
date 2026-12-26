@@ -1,4 +1,5 @@
 """Allocation, lifecycle (Resumed/Unbox/Dup/Close/Release), and frame-local stepping rules for PEA."""
+from .....utils import dataclasses as dc
 from ....ir.graphs import Leave
 from ....ir.ops import AllocInstance
 from ....ir.ops import BoolOf
@@ -6,6 +7,8 @@ from ....ir.ops import BuildDict
 from ....ir.ops import BuildEmptyDict
 from ....ir.ops import BuildList
 from ....ir.ops import BuildTuple
+from ....ir.ops import CallBound
+from ....ir.ops import CallKnown
 from ....ir.ops import CallRecord
 from ....ir.ops import Close
 from ....ir.ops import Dup
@@ -22,10 +25,14 @@ from ....ir.reps import Rep
 from ....ir.values import Value
 from ....matching import RuleBuilder
 from ....matching import RuleSet
+from .cfgindex import make_placeholder
 from .effects import FoldOp
 from .model import FieldKey
 from .model import FieldSlot
 from .model import LocalBinding
+from .model import ObjState
+from .model import RecordDesc
+from .model import TupleDesc
 from .model import VId
 from .model import canon_dict_key
 from .model import make_desc
@@ -209,6 +216,70 @@ def _step_alloc_dict(ctx: PeaStepCtx, op: BuildDict) -> PeaStepResult | None:
         fields[fk_d] = slot
 
     return finish_alloc(ctx, op, vid, desc, fields)
+
+
+@_allocs.on(group='allocs')
+def _step_alloc_multi_ret(ctx: PeaStepCtx, op: CallKnown | CallBound) -> PeaStepResult | None:
+    if not (op.ret_ub_sig and op.ret_shape is not None and not op.unboxed_sig):
+        return None
+
+    blk = ctx.blk
+    st = ctx.st
+    vt = ctx.vtable
+    tr = ctx.tracker
+    cfg = ctx.cfg
+
+    # `op` is a real Python call: ALWAYS run operand escaping, clobbering, and pre-call state snapshots first!
+    ctx.stepper._step_unhandled(blk, op, st)  # noqa: SLF001
+
+    if op in vt.skip_allocs or vt.next_vid >= vt.config.max_candidates:
+        return HANDLED
+
+    desc = make_desc(blk, op)
+    if not isinstance(desc, (TupleDesc, RecordDesc)):
+        return HANDLED
+
+    out_reps = op.ret_shape.out_reps
+    existing_vid = vt._alloc_to_vid.get(op)  # noqa: SLF001
+    existing_desc = vt.descs.get(existing_vid) if existing_vid is not None else None
+    if isinstance(existing_desc, (TupleDesc, RecordDesc)) and len(existing_desc.out_placeholders) == len(out_reps):
+        phs = existing_desc.out_placeholders
+    else:
+        phs = tuple(make_placeholder(rep) for rep in out_reps)
+        for ph in phs:
+            cfg.record_placeholder_def(ph, blk)
+    desc = dc.replace(desc, out_placeholders=phs)
+
+    vid = vt.alloc_vid(desc, op)
+    if vid in tr.never_virtual_vids:
+        return HANDLED
+
+    key_tag = 't' if isinstance(desc, TupleDesc) else 'r'
+    fields: dict[FieldKey, FieldSlot] = {}
+    for k, (rep, ph) in enumerate(zip(out_reps, phs, strict=True)):
+        is_ref = rep is Rep.REF
+        fields[(key_tag, k)] = FieldSlot(
+            val=ph,
+            owned=is_ref,
+            stolen_from_alloc=is_ref,
+        )
+        if is_ref:
+            caps_l = tr.vid_dtor_caps.setdefault(vid, [])
+            if ph not in caps_l:
+                caps_l.append(ph)
+            tr.dtor_cap_owners.setdefault(ph, set()).add(vid)
+
+    st.objects[vid] = ObjState(
+        vid=vid,
+        desc=desc,
+        kind='virtual',
+        fields=fields,
+        init_rewind_clean=False,
+        live_refs={op},
+    )
+    st.aliases[op] = vid
+    tr.escaped_at_def_only.setdefault(vid, False)
+    return HANDLED
 
 
 # 2. Lifecycle, scalar unbox, Dup, Close, and Release rules

@@ -255,6 +255,54 @@ class ControlLifter:
         reducer: object = any if body_blk.instrs[1].opinfo.name == 'POP_JUMP_IF_TRUE' else all
         return reducer, ex_lbl, short_lbl
 
+    def container_genexpr_target(self, block: DecodedBlock) -> tuple[object, str] | None:
+        """
+        Recognize CPython 3.15's bytecode-inlined `list`/`tuple`/`set` `<genexpr>` loop immediately following
+        `CALL 0; PUSH_NULL` at the end of `block` (`FOR_ITER -> {LIST_APPEND|SET_ADD} 3 -> JUMP_BACKWARD`).
+        """
+
+        policy = self._policy
+        cfg = self._cfg
+        if self._scopes.inline is not None or policy.is_recording or policy.observed:
+            return None
+        if (
+                len(block.instrs) < 2 or
+                block.instrs[-2].opinfo.name != 'CALL' or
+                block.instrs[-2].oparg != 0 or
+                block.instrs[-1].opinfo.name != 'PUSH_NULL'
+        ):
+            return None
+        if len(block.successors) != 1 or block.instrs[-1].opinfo.control != 'next':
+            return None
+
+        for_lbl = block.successors[0]
+        if cfg.preds.get(for_lbl, 0) != 2:
+            return None
+        for_blk = cfg.by_label.get(for_lbl)
+        if (
+                for_blk is None or
+                len(for_blk.instrs) != 1 or
+                for_blk.instrs[0].opinfo.name != 'FOR_ITER' or
+                len(for_blk.successors) != 2 or
+                cfg.cut(for_blk) is not None
+        ):
+            return None
+
+        ex_lbl, body_lbl = for_blk.successors
+        body_blk = cfg.by_label.get(body_lbl)
+        if (
+                body_blk is None or
+                len(body_blk.instrs) != 2 or
+                body_blk.instrs[0].opinfo.name not in ('LIST_APPEND', 'SET_ADD') or
+                body_blk.instrs[0].oparg != 3 or
+                body_blk.instrs[1].opinfo.name != 'JUMP_BACKWARD' or
+                body_blk.successors != (for_lbl,)
+        ):
+            return None
+
+        reducer: object = list if body_blk.instrs[0].opinfo.name == 'LIST_APPEND' else set
+        return reducer, ex_lbl
+
     def block(self, block: DecodedBlock, lift_instr: LiftInstrFn) -> None:
         cfg = self._cfg
         graph = self._graph
@@ -289,6 +337,10 @@ class ControlLifter:
 
         if (aa_info := self.any_all_genexpr_target(block)) is not None:
             self._lift_any_all_block(block, aa_info, lift_instr)
+            return
+
+        if (cg_info := self.container_genexpr_target(block)) is not None:
+            self._lift_container_genexpr_block(block, cg_info, lift_instr)
             return
 
         last = block.instrs[-1]
@@ -363,6 +415,29 @@ class ControlLifter:
                 aa_reducer,
                 aa_ex_lbl,
                 aa_short_lbl,
+                lift_instr=lift_instr,
+        ):
+            return
+        lift_instr(block.instrs[-2])
+        lift_instr(block.instrs[-1])
+        graph.cur.term = Jump(
+            target=self._joins.edge(graph.cur, block.successors[0], self._frames.state, two_way=False),
+        )
+
+    def _lift_container_genexpr_block(
+            self,
+            block: DecodedBlock,
+            cg_info: tuple[object, str],
+            lift_instr: LiftInstrFn,
+    ) -> None:
+        graph = self._graph
+        for ins in block.instrs[:-2]:
+            lift_instr(ins)
+        cg_reducer, cg_ex_lbl = cg_info
+        if self._splicer.try_fuse_container_genexpr(
+                block.instrs[-2],
+                cg_reducer,
+                cg_ex_lbl,
                 lift_instr=lift_instr,
         ):
             return

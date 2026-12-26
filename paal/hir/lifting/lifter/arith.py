@@ -38,6 +38,7 @@ from ...ir.ops import ListSlice
 from ...ir.ops import PolyEq
 from ...ir.ops import ReadGlobal
 from ...ir.ops import SetBinop
+from ...ir.ops import SetCompare
 from ...ir.ops import StoreListSlice
 from ...ir.ops import StrConcat
 from ...ir.ops import StrEqual
@@ -647,12 +648,13 @@ class ArithLifter:
         set_op = _SET_BINOPS.get(instr.oparg)
         if (
                 set_op is not None and
-                lt is set and
+                lt in (set, frozenset) and
                 rt in (set, frozenset) and
                 not policy.observed and
-                self.exact_pair(left, right, set, state, rhs_cls=rt)
+                self.exact_pair(left, right, lt, state, rhs_cls=rt)
         ):
-            res_set = graph.emit(SetBinop(op=set_op, args=[left.value, right.value], state=state))
+            actual_op = set_op[1:] if (lt is frozenset and set_op.startswith('i')) else set_op
+            res_set = graph.emit(SetBinop(op=actual_op, type=lt, args=[left.value, right.value], state=state))
             self._finish_binary_num(left, right, res_set, owned=True)
             return
 
@@ -1297,6 +1299,24 @@ class ArithLifter:
                 ))
             else:
                 res = graph.emit(TupleCompare(op=cond, args=[left.value, right.value], state=state))
+            del st.stack[-2:]
+            st.stack.append(Entry(res))
+            effects.release(instr, [e.value for e in (left, right) if e.owned])
+            return
+
+        if (
+                cond is not None and
+                lt in (set, frozenset) and
+                rt in (set, frozenset) and
+                not self._policy.observed and
+                self.exact_pair(left, right, lt, state, rhs_cls=rt)
+        ):
+            if cond == 'ge':
+                res = graph.emit(SetCompare(cond='le', args=[right.value, left.value], state=state))
+            elif cond == 'gt':
+                res = graph.emit(SetCompare(cond='lt', args=[right.value, left.value], state=state))
+            else:
+                res = graph.emit(SetCompare(cond=cond, args=[left.value, right.value], state=state))
             del st.stack[-2:]
             st.stack.append(Entry(res))
             effects.release(instr, [e.value for e in (left, right) if e.owned])

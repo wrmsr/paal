@@ -588,6 +588,8 @@ def test_stage3_hard_cap_pauses_and_resumes_compilation() -> None:
     late_fn = ns['late_fn']
 
     # Opt-in tight max_code_bytes via public paal.install() API (relative to any already-live test code).
+    gc.collect()
+    api.reclaim_code_memory()
     base_b = (
         api.code_arena_stats()['budget']['active_code_bytes'] +
         api.code_arena_stats()['budget']['active_deopt_bytes']

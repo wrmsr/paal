@@ -27,6 +27,8 @@ from ...ir.ops import IsSame
 from ...ir.ops import LoadField
 from ...ir.ops import LoadLocal
 from ...ir.ops import Null
+from ...ir.ops import UnboxedRetShape
+from ...ir.ops import UnboxFloat
 from ...ir.ops import UnboxInt
 from ...ir.ops import VirtualBoundMethod
 from ...ir.ops import VirtualDict
@@ -37,6 +39,7 @@ from ...ir.reps import Rep
 from ...ir.states import FrameState
 from ...ir.values import Phi
 from ...ir.values import Value
+from ...lowering.framelessplan import lookup_unboxed_ret_shape
 from ...profiling.kinds.callees import Callees
 from ..capabilities.branchpolicy import LandingBranchPolicy
 from ..capabilities.cfgstate import CfgState
@@ -566,7 +569,7 @@ def _try_unboxed_bound_args(
         call_state: FrameState,
         ctor_cls: type | None,
         then: DecodedInstr | None,
-) -> tuple[list[Value], int]:
+) -> tuple[list[Value], int, Rep, type | None, int, UnboxedRetShape | None]:
     if not (
         ctor_cls is None and
         scopes.inline is None and
@@ -576,39 +579,74 @@ def _try_unboxed_bound_args(
         then is not None and
         0 <= total_params <= 7
     ):
-        return bound_args, 0
+        return bound_args, 0, Rep.REF, None, 0, None
 
     cand_ub = policy.state_unboxed_sig(state_addr)
     if cand_ub <= 0:
-        return bound_args, 0
+        return bound_args, 0, Rep.REF, None, 0, None
 
-    ub_mask, ub_ret, ub_nparams = _ops.unpack_unboxed_sig(cand_ub)
-    if ub_ret != _ops.UNBOXED_RET_INT or ub_nparams != total_params:
-        return bound_args, 0
+    info = _ops.unpack_unboxed_sig_full(cand_ub)
+    if info.nparams != total_params:
+        return bound_args, 0, Rep.REF, None, 0, None
+    if info.ret_kind not in (_ops.UNBOXED_RET_INT, _ops.UNBOXED_RET_FLOAT, _ops.UNBOXED_RET_MULTI):
+        return bound_args, 0, Rep.REF, None, 0, None
 
     for arg_i, a in enumerate(bound_args):
-        if not ((ub_mask >> arg_i) & 1):
-            continue
-        if not (
-            a.rep is Rep.INT or
-            isinstance(a, _ops.BoxInt) or
-            (isinstance(a, Const) and _ops.is_s59_int(a.obj)) or
-            (
-                isinstance(a, _ops.MaterializeLocal) and
-                len(a.args) == 1 and
-                a.args[0].rep is Rep.INT
-            ) or
-            (
-                a.rep is Rep.REF and
-                not isinstance(a, Null) and
-                type(a) not in VIRTUAL_STATIC_VALUE_OPS
-            )
-        ):
-            return bound_args, 0
+        if (info.arg_int_mask >> arg_i) & 1:
+            if not (
+                a.rep is Rep.INT or
+                isinstance(a, _ops.BoxInt) or
+                (isinstance(a, Const) and _ops.is_s59_int(a.obj)) or
+                (
+                    isinstance(a, _ops.MaterializeLocal) and
+                    len(a.args) == 1 and
+                    a.args[0].rep is Rep.INT
+                ) or
+                (
+                    a.rep is Rep.REF and
+                    not isinstance(a, Null) and
+                    type(a) not in VIRTUAL_STATIC_VALUE_OPS
+                )
+            ):
+                return bound_args, 0, Rep.REF, None, 0, None
+        elif (info.arg_float_mask >> arg_i) & 1:
+            if not (
+                a.rep is Rep.FLOAT or
+                isinstance(a, _ops.BoxFloat) or
+                (isinstance(a, Const) and type(a.obj) is float) or
+                (
+                    isinstance(a, _ops.MaterializeLocal) and
+                    len(a.args) == 1 and
+                    a.args[0].rep is Rep.FLOAT
+                ) or
+                (
+                    a.rep is Rep.REF and
+                    not isinstance(a, Null) and
+                    type(a) not in VIRTUAL_STATIC_VALUE_OPS
+                )
+            ):
+                return bound_args, 0, Rep.REF, None, 0, None
+
+    if info.ret_kind == _ops.UNBOXED_RET_MULTI:
+        shape: UnboxedRetShape | None
+        if info.multi_kind == _ops.UNBOXED_MULTI_TUPLE:
+            shape = UnboxedRetShape(kind='tuple', out_rep_codes=info.out_rep_codes)
+        elif info.multi_kind == _ops.UNBOXED_MULTI_RECORD:
+            shape = lookup_unboxed_ret_shape(state_addr, cand_ub)
+            if (
+                shape is None or
+                shape.kind != 'record' or
+                shape.shape_hash != info.shape_hash or
+                shape.cls is None
+            ):
+                return bound_args, 0, Rep.REF, None, 0, None
+        else:
+            return bound_args, 0, Rep.REF, None, 0, None
+        return bound_args, 0, Rep.REF, None, cand_ub, shape
 
     new_bargs: list[Value] = []
     for arg_i, a in enumerate(bound_args):
-        if (ub_mask >> arg_i) & 1:
+        if (info.arg_int_mask >> arg_i) & 1:
             if a.rep is Rep.INT or (isinstance(a, Const) and _ops.is_s59_int(a.obj)):
                 new_bargs.append(a)
             elif (
@@ -622,9 +660,26 @@ def _try_unboxed_bound_args(
                 new_bargs.append(a.args[0])
             else:
                 new_bargs.append(graph.emit_at(UnboxInt(args=[a], state=call_state)))
+        elif (info.arg_float_mask >> arg_i) & 1:
+            if a.rep is Rep.FLOAT or (isinstance(a, Const) and type(a.obj) is float):
+                new_bargs.append(a)
+            elif (
+                isinstance(a, _ops.BoxFloat) or
+                (
+                    isinstance(a, _ops.MaterializeLocal) and
+                    len(a.args) == 1 and
+                    a.args[0].rep is Rep.FLOAT
+                )
+            ):
+                new_bargs.append(a.args[0])
+            else:
+                new_bargs.append(graph.emit_at(UnboxFloat(args=[a], state=call_state)))
         else:
             new_bargs.append(a)
-    return new_bargs, cand_ub
+
+    if info.ret_kind == _ops.UNBOXED_RET_INT:
+        return new_bargs, cand_ub, Rep.INT, int, 0, None
+    return new_bargs, cand_ub, Rep.FLOAT, float, 0, None
 
 
 def call_bound(
@@ -724,7 +779,7 @@ def call_bound(
     func_const = graph.emit_at(Const(obj=func, type=fixed_type(func)))
     win_entries = st.stack[len(st.stack) - window:]
     call_state = frames.frame_state(instr, next_instr=then)
-    bound_args, ub_sig = _try_unboxed_bound_args(
+    bound_args, ub_sig, ub_rep, ub_type, ret_ub_sig, ret_shape = _try_unboxed_bound_args(
         graph,
         scopes,
         policy,
@@ -745,8 +800,10 @@ def call_bound(
         state_addr=state_addr,
         ctor=ctor_cls is not None,
         unboxed_sig=ub_sig,
-        rep=Rep.INT if ub_sig else Rep.REF,
-        type=int if ub_sig else None,
+        ret_ub_sig=ret_ub_sig,
+        ret_shape=ret_shape,
+        rep=ub_rep,
+        type=ub_type,
     ))
     del st.stack[len(st.stack) - window:]
     st.stack.append(Entry(result, owned=not ub_sig))

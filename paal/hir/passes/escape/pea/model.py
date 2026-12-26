@@ -23,6 +23,8 @@ from ....ir.ops import BuildDict
 from ....ir.ops import BuildEmptyDict
 from ....ir.ops import BuildList
 from ....ir.ops import BuildTuple
+from ....ir.ops import CallBound
+from ....ir.ops import CallKnown
 from ....ir.ops import CallRecord
 from ....ir.ops import Const
 from ....ir.ops import ConstInt
@@ -156,6 +158,8 @@ class RecordDesc(ObjectDesc):
     cell_want: ta.Any = dc.field() | dc.field_options(repr_fn='short')
     offset_to_idx: ta.Mapping[int, int] = dc.field() | dc.field_options(repr_fn='short')
     nfields: int
+    from_call: bool = False
+    out_placeholders: tuple[Value, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
 
     @property
     def version(self) -> int:
@@ -171,9 +175,11 @@ class RecordDesc(ObjectDesc):
 
 @dc.dataclass(frozen=True, slots=True)
 class TupleDesc(ObjectDesc):
-    """Descriptor for `BuildTuple` of fixed arity `size`."""
+    """Descriptor for `BuildTuple` (or `UNBOXED_RET_MULTI` tuple call) of fixed arity `size`."""
 
     size: int
+    from_call: bool = False
+    out_placeholders: tuple[Value, ...] = dc.field(default=()) | dc.field_options(repr_fn='short')
 
     @property
     def fixed_keys(self) -> tuple[FieldKey, ...]:
@@ -325,6 +331,76 @@ def make_desc(blk: Block, op: Op) -> ObjectDesc | None:
             alloc_block=blk,
             init_size=n_pairs,
         )
+
+    if isinstance(op, (CallKnown, CallBound)) and op.ret_ub_sig and op.ret_shape is not None and not op.unboxed_sig:
+        shape = op.ret_shape
+        if shape.kind == 'tuple':
+            return TupleDesc(
+                cls=tuple,
+                alloc_op=op,
+                alloc_block=blk,
+                size=len(shape.out_rep_codes),
+                from_call=True,
+            )
+
+        if shape.kind == 'record':
+            s_cls = shape.cls
+            s_ctor = shape.ctor
+            if (
+                s_cls is None or
+                s_ctor is None or
+                s_ctor.kind != 'dataclass' or
+                s_ctor.meta_addr != 0 or
+                s_ctor.init_fn is None or
+                len(s_ctor.field_map) != s_ctor.nfields or
+                len(shape.out_rep_codes) != s_ctor.nfields or
+                not is_nofin_cls(s_cls)
+            ):
+                return None
+
+            init_fn = s_ctor.init_fn
+            init_ver = shape.init_ver
+            if not init_ver:
+                return None
+
+            cell_obj_c: ta.Any = None
+            cell_want_c: ta.Any = None
+            if s_ctor.cell_addr:
+                cell_raw = s_ctor.cell_addr & ~1
+                cell_want_c = object.__setattr__ if (s_ctor.cell_addr & 1) else object
+                for c in (init_fn.__closure__ or ()):
+                    if id(c) == cell_raw:
+                        cell_obj_c = c
+                        break
+                if cell_obj_c is None:
+                    return None
+                try:
+                    if cell_obj_c.cell_contents is not cell_want_c:
+                        return None
+                except ValueError:
+                    return None
+
+            offset_to_idx_c = dict(s_ctor.field_map)
+            if len(offset_to_idx_c) != s_ctor.nfields:
+                return None
+
+            return RecordDesc(
+                cls=s_cls,
+                alloc_op=op,
+                alloc_block=blk,
+                ctor=s_ctor,
+                cls_val=op.args[0],
+                null_val=op.args[0],
+                init_fn=init_fn,
+                init_ver=init_ver,
+                cell_obj=cell_obj_c,
+                cell_want=cell_want_c,
+                offset_to_idx=offset_to_idx_c,
+                nfields=s_ctor.nfields,
+                from_call=True,
+            )
+
+        return None
 
     return None
 

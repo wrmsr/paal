@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=ec558e8c973aaf63)."""
+"""Prebuilt compiled matcher for 'verify_ops' (fingerprint=171c3b26d4dd56ed)."""
 import typing as ta
 
 from .ops import AllocInstance as _T_AllocInstance
@@ -22,6 +22,7 @@ from .ops import Compare as _T_Compare
 from .ops import DictGet as _T_DictGet
 from .ops import DictItem as _T_DictItem
 from .ops import DictPop as _T_DictPop
+from .ops import ExtractOut as _T_ExtractOut
 from .ops import Generic as _T_Generic
 from .ops import IntAbs as _T_IntAbs
 from .ops import IntBinary as _T_IntBinary
@@ -65,6 +66,7 @@ from .verifyrules import _v_build_seq as _h__v_build_seq
 from .verifyrules import _v_compare as _h__v_compare
 from .verifyrules import _v_concat as _h__v_concat
 from .verifyrules import _v_dict_pop as _h__v_dict_pop
+from .verifyrules import _v_extract_out as _h__v_extract_out
 from .verifyrules import _v_generic as _h__v_generic
 from .verifyrules import _v_int_abs as _h__v_int_abs
 from .verifyrules import _v_int_binary as _h__v_int_binary
@@ -99,7 +101,7 @@ from .verifyrules import _v_virtual_tuple_iter as _h__v_virtual_tuple_iter
 
 MATCHER_NAME: str = 'verify_ops'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = 'ec558e8c973aaf63507aa1c9a398e831c9b88f25b2d04bfab879cade7971c841'
+FINGERPRINT: str = '171c3b26d4dd56edaddf1663cd5fd3f13f3cbc35cb9d6a3db8b739ae7d17dd3d'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_v_virtual_list',
@@ -139,6 +141,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_v_store_array_double',
     '_v_store_array_int',
     '_v_poly_eq',
+    '_v_extract_out',
     '_v_compare',
     '_v_generic',
 )
@@ -191,6 +194,7 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_StoreArrayDouble: _h__v_store_array_double,
     _T_StoreArrayInt: _h__v_store_array_int,
     _T_PolyEq: _h__v_poly_eq,
+    _T_ExtractOut: _h__v_extract_out,
     _T_Compare: _h__v_compare,
     _T_Generic: _h__v_generic,
 })

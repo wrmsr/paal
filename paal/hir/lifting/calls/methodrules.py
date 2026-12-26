@@ -91,6 +91,36 @@ def _m_set_isdisjoint(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
     return ctx.containers.set_isdisjoint(site.instr)
 
 
+@_rb.on_key(set.issubset, frozenset.issubset, attrs={'nargs': 1}, group='set')
+def _m_set_issubset(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
+    return ctx.containers.set_compare(site.instr, swap=False)
+
+
+@_rb.on_key(set.issuperset, frozenset.issuperset, attrs={'nargs': 1}, group='set')
+def _m_set_issuperset(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
+    return ctx.containers.set_compare(site.instr, swap=True)
+
+
+@_rb.on_key(set.difference, frozenset.difference, attrs={'nargs': 1}, group='set')
+def _m_set_difference(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
+    return ctx.containers.set_binop_method(site.instr, op='sub')
+
+
+@_rb.on_key(set.intersection, frozenset.intersection, attrs={'nargs': 1}, group='set')
+def _m_set_intersection(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
+    return ctx.containers.set_binop_method(site.instr, op='and')
+
+
+@_rb.on_key(set.union, frozenset.union, attrs={'nargs': 1}, group='set')
+def _m_set_union(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
+    return ctx.containers.set_binop_method(site.instr, op='or')
+
+
+@_rb.on_key(set.symmetric_difference, frozenset.symmetric_difference, attrs={'nargs': 1}, group='set')
+def _m_set_symmetric_difference(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
+    return ctx.containers.set_binop_method(site.instr, op='xor')
+
+
 @_rb.on_key(set.add, attrs={'nargs': 1}, group='set')
 def _m_set_add(ctx: BuiltinOpEmitters, site: BuiltinCallSite) -> bool:
     return ctx.containers.set_mut(site.instr, is_add=True)

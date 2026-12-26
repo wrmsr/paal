@@ -15,6 +15,10 @@ from ...mir.nodes import Temp
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import check
+from ..ir.ops import UNBOXED_RET_FLOAT
+from ..ir.ops import UNBOXED_RET_INT
+from ..ir.ops import UNBOXED_RET_MULTI
+from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
 from ..ir.ops import Call
 from ..ir.ops import CallBuiltin
@@ -24,7 +28,7 @@ from ..ir.ops import LoadLocal
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualRecord
-from ..ir.ops import unpack_unboxed_sig
+from ..ir.ops import unpack_unboxed_sig_full
 from ..ir.optraits import NO_RELEASE_STATIC_OPS
 from ..ir.optraits import is_virtual_static_value
 from ..ir.reps import Rep
@@ -55,6 +59,7 @@ from .mirstate import MirEmitter
 
 _OBJ = object_layout()
 _LONG = _rt.get_long_layout()
+_FLOAT = _rt.get_float_layout()
 _TYPE = _rt.get_type_layout()
 
 _partial_inited = False
@@ -301,6 +306,37 @@ class CallDispatchHelper:
 
         return None
 
+    def has_raw_float_arg(self, a: Value) -> bool:
+        """Whether a raw IEEE-754 `double` MIR value is available for `a` without unboxing."""
+
+        if a.rep is Rep.FLOAT:
+            return True
+        if isinstance(a, Const) and type(a.obj) is float:
+            return True
+        if isinstance(a, BoxFloat):
+            return True
+        if isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.FLOAT:
+            return True
+        fl = self._callouts.frameless
+        return isinstance(a, LoadLocal) and fl is not None and fl.is_unboxed_float_load(a)
+
+    def raw_float_arg(self, a: Value) -> MirValue:
+        """Extract a raw IEEE-754 `double` MIR value for `a` (caller verified `has_raw_float_arg(a)`)."""
+
+        mir = self._mir
+        if a.rep is Rep.FLOAT:
+            return mir.val(a)
+        if isinstance(a, Const) and type(a.obj) is float:
+            return mir.b.load(id(a.obj) + _FLOAT['fval_offset'], ty=Ty.D)
+        if isinstance(a, BoxFloat):
+            return mir.val(a.args[0])
+        if isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.FLOAT:
+            return mir.val(a.args[0])
+        fl = self._callouts.frameless
+        if isinstance(a, LoadLocal) and fl is not None and fl.is_unboxed_float_load(a):
+            return fl.arg_params[a.index]
+        raise TypeError(f'not a raw float arg: {a!r}')
+
     def pick_unboxed_obj_sig(
             self,
             state_addr: int,
@@ -309,7 +345,8 @@ class CallDispatchHelper:
     ) -> int:
         """
         When calling a `Rep.REF`-returning callee whose `fast_unboxed_target` has `ret_kind == UNBOXED_RET_OBJ` and
-        `arg_int_mask != 0`, return its `sig` if every masked arg already has a raw s59 `int64_t` available, else `0`.
+        non-zero `arg_int_mask`/`arg_float_mask`, return its `sig` if every masked arg already has a raw scalar value
+        available, else `0`.
         """
 
         fl = self._callouts.frameless
@@ -320,13 +357,21 @@ class CallDispatchHelper:
         )
         if cand_sig <= 0:
             return 0
+        if self._mir.relocating and cand_sig > 0xFFFF:
+            return 0
 
-        arg_int_mask, ret_kind, nparams = unpack_unboxed_sig(cand_sig)
-        if ret_kind != UNBOXED_RET_OBJ or arg_int_mask == 0 or nparams != len(call_args):
+        info = unpack_unboxed_sig_full(cand_sig)
+        if (
+            info.ret_kind != UNBOXED_RET_OBJ or
+            (info.arg_int_mask == 0 and info.arg_float_mask == 0) or
+            info.nparams != len(call_args)
+        ):
             return 0
 
         for i, a in enumerate(call_args):
-            if ((arg_int_mask >> i) & 1) and self.try_raw_int_arg(a) is None:
+            if ((info.arg_int_mask >> i) & 1) and self.try_raw_int_arg(a) is None:
+                return 0
+            if ((info.arg_float_mask >> i) & 1) and not self.has_raw_float_arg(a):
                 return 0
 
         return cand_sig
@@ -336,6 +381,8 @@ class CallDispatchHelper:
             func_val: MirValue,
             call_args: list,
             arg_int_mask: int,
+            arg_float_mask: int = 0,
+            out_buf: MirValue | None = None,
     ) -> tuple[list[tuple[Ty, MirValue]], list[MirValue]]:
         mir = self._mir
         mat = self._mat
@@ -345,6 +392,9 @@ class CallDispatchHelper:
         for arg_i, a in enumerate(call_args):
             if (arg_int_mask >> arg_i) & 1:
                 cargs.append((Ty.L, check.not_none(self.try_raw_int_arg(a))))
+
+            elif (arg_float_mask >> arg_i) & 1:
+                cargs.append((Ty.D, self.raw_float_arg(a)))
 
             elif is_virtual_static_value(a):
                 sr_tmp = mat.materialize_virtual(a)
@@ -370,6 +420,9 @@ class CallDispatchHelper:
 
             else:
                 cargs.append((Ty.L, mir.obj(a)))
+
+        if out_buf is not None:
+            cargs.append((Ty.L, out_buf))
 
         return cargs, boxed_temps
 
@@ -428,6 +481,40 @@ class CallDispatchHelper:
         b.block(ub_fail, cold=True)
         self._frames.emit_leave_after_call(op.instr, state, n_in, res2)
 
+    def emit_cold_unbox_float_after_finish(
+            self,
+            op: Call,
+            state: FrameState,
+            n_in: int,
+            res2: MirValue,
+            made: ta.Sequence[MirValue],
+            *,
+            steals_inputs: bool,
+            done: str,
+            out_buf: MirValue,
+    ) -> None:
+        mir = self._mir
+        b = mir.b
+        if state.callee is not None:
+            self._frames.emit_leave_after_call(op.instr, state, n_in, res2)
+            return
+
+        ub_ok, ub_fail = mir.cont(cold=True), mir.cont(cold=True)
+        tp2 = b.load(b.add(res2, _OBJ.ob_type_offset), ty=Ty.L)
+        b.jnz(b.cmp('ceql', tp2, _FLOAT['float_type_addr'], ty=Ty.W), ub_ok, ub_fail)
+
+        b.block(ub_ok, cold=True)
+        fval = b.load(b.add(res2, _FLOAT['fval_offset']), ty=Ty.D)
+        b.store(fval, out_buf, ty=Ty.D)
+        b.sr_close(b.sr_steal(res2))
+        if steals_inputs:
+            self.close_active_inputs(state, n_in)
+        self._callouts.end_call_out_side(op, None, made)
+        b.jmp(done)
+
+        b.block(ub_fail, cold=True)
+        self._frames.emit_leave_after_call(op.instr, state, n_in, res2)
+
     def emit_frameless_resume_path(
             self,
             op: Call,
@@ -438,15 +525,22 @@ class CallDispatchHelper:
             fallback: str,
             done: str,
             steals_inputs: bool,
-            unboxed_ret_int: bool,
+            unboxed_ret_int: bool = False,
+            unboxed_ret_kind: int = UNBOXED_RET_OBJ,
+            out_buf: MirValue | None = None,
             ctor_inst: MirValue | None = None,
     ) -> None:
         mir = self._mir
         assets = self._assets
         callouts = self._callouts
         b = mir.b
+        eff_ret_kind = UNBOXED_RET_INT if unboxed_ret_int else unboxed_ret_kind
         fl_resume = mir.cont(cold=True)
-        deopt_val: MirValue = MirConst(UNBOXED_INT_DEOPT) if unboxed_ret_int else MirConst(FRAMELESS_DEOPT)
+        deopt_val: MirValue = (
+            MirConst(UNBOXED_INT_DEOPT)
+            if eff_ret_kind == UNBOXED_RET_INT else
+            MirConst(FRAMELESS_DEOPT)
+        )
         b.jnz(b.cmp('ceql', res, deopt_val, ty=Ty.W), fallback, fl_resume)
         b.block(fl_resume, cold=True)
 
@@ -497,9 +591,24 @@ class CallDispatchHelper:
             b.jmp(done)
             return
 
+        if eff_ret_kind == UNBOXED_RET_MULTI:
+            self._frames.emit_leave_after_call(op.instr, state, n_in, res2)
+            return
+
         self.check_pending_frame_obj(op, state, n_in, res2, taken=False, cold=True)
-        if unboxed_ret_int:
+        if eff_ret_kind == UNBOXED_RET_INT:
             self.emit_cold_unbox_s59_after_finish(op, state, n_in, res2, made, steals_inputs=steals_inputs, done=done)
+        elif eff_ret_kind == UNBOXED_RET_FLOAT:
+            self.emit_cold_unbox_float_after_finish(
+                op,
+                state,
+                n_in,
+                res2,
+                made,
+                steals_inputs=steals_inputs,
+                done=done,
+                out_buf=check.not_none(out_buf),
+            )
         else:
             if steals_inputs:
                 self.close_active_inputs(state, n_in)
@@ -516,13 +625,16 @@ class CallDispatchHelper:
             is_function: bool,
             unboxed_sig: int,
             fallback: str,
-    ) -> tuple[MirValue, int]:
+    ) -> tuple[MirValue, int, int]:
         mir = self._mir
         b = mir.b
         lay = entry_layout()
         arg_int_mask = 0
+        arg_float_mask = 0
         if unboxed_sig:
-            arg_int_mask, _, _ = unpack_unboxed_sig(unboxed_sig)
+            info = unpack_unboxed_sig_full(unboxed_sig)
+            arg_int_mask = info.arg_int_mask
+            arg_float_mask = info.arg_float_mask
             ub_tgt = b.load(b.add(b.copy(state_addr), lay.code_state_fast_unboxed_offset), ty=Ty.L, op='ldarl')
             has_ub = mir.cont()
             b.jnz_nonnull(ub_tgt, has_ub, fallback)
@@ -561,7 +673,7 @@ class CallDispatchHelper:
         b.jnz(b.cmp('ceql', vc, lay.function_rt_vectorcall_addr, ty=Ty.W), vc_ok, fallback)
         b.block(vc_ok)
 
-        return fast_fn, arg_int_mask
+        return fast_fn, arg_int_mask, arg_float_mask
 
     def emit_frameless_prefix(
             self,
@@ -579,13 +691,15 @@ class CallDispatchHelper:
             await_coro: bool = False,
             unboxed_sig: int = 0,
             unboxed_ret_int: bool = False,
+            unboxed_ret_kind: int = UNBOXED_RET_OBJ,
+            out_buf: MirValue | None = None,
             ctor_inst: MirValue | None = None,
     ) -> str:
         """
-        Emit the fast register-passing frameless (or typed unboxed-int frameless) call path before `call_out`.
-        On normal return (`res > FRAMELESS_RESUME`, or `res >s UNBOXED_INT_OK_MIN` when `unboxed_ret_int`), stores
-        `res` into `mir.meet` and jumps to `done` with zero caller stack flush, zero `hir_push_callee`, and zero
-        `_PyInterpreterFrame`.
+        Emit the fast register-passing frameless (or typed unboxed frameless) call path before `call_out`.
+        On normal return (`res > FRAMELESS_RESUME`, `res >s UNBOXED_INT_OK_MIN`, or `res == 0` for out-buf returns),
+        stores `res` into `mir.meet` (when non-out-buf) and jumps to `done` with zero caller stack flush, zero
+        `hir_push_callee`, and zero `_PyInterpreterFrame`.
         Returns the cold `fallback` label for callers to emit the normal framed call path (or frameless deopt).
         """
 
@@ -594,9 +708,10 @@ class CallDispatchHelper:
         callouts = self._callouts
         b = mir.b
         lay = entry_layout()
+        eff_ret_kind = UNBOXED_RET_INT if unboxed_ret_int else unboxed_ret_kind
         fallback = mir.cont(cold=True)
 
-        fast_fn, arg_int_mask = self._emit_frameless_target_guards(
+        fast_fn, arg_int_mask, arg_float_mask = self._emit_frameless_target_guards(
             func_val,
             state_addr=state_addr,
             code_addr=code_addr,
@@ -615,7 +730,13 @@ class CallDispatchHelper:
             b.jnz(b.cmp('csgtw', cur_rem, spliced_depth, ty=Ty.W), rem_ok, fallback)
             b.block(rem_ok)
 
-        cargs, boxed_temps = self.prepare_frameless_call_args(func_val, call_args, arg_int_mask)
+        cargs, boxed_temps = self.prepare_frameless_call_args(
+            func_val,
+            call_args,
+            arg_int_mask,
+            arg_float_mask,
+            out_buf=out_buf,
+        )
 
         if spliced_depth > 0:
             b.store(b.sub(check.not_none(cur_rem), spliced_depth, ty=Ty.W), check.not_none(depth_at), ty=Ty.W)
@@ -645,8 +766,10 @@ class CallDispatchHelper:
             b.sr_close(t)
 
         fl_ok, fl_slow = mir.cont(), mir.cont(cold=True)
-        if unboxed_ret_int:
+        if eff_ret_kind == UNBOXED_RET_INT:
             b.jnz(b.cmp('csgtl', res, MirConst(UNBOXED_INT_OK_MIN), ty=Ty.W), fl_ok, fl_slow)
+        elif eff_ret_kind in (UNBOXED_RET_FLOAT, UNBOXED_RET_MULTI):
+            b.jnz(b.cmp('ceql', res, 0, ty=Ty.W), fl_ok, fl_slow)
         else:
             b.jnz(b.cmp('cugtl', res, FRAMELESS_RESUME, ty=Ty.W), fl_ok, fallback if await_coro else fl_slow)
 
@@ -677,7 +800,8 @@ class CallDispatchHelper:
         else:
             if steals_inputs:
                 self.close_active_inputs(state, n_in)
-            b.store(res, mir.meet, ty=Ty.L)
+            if eff_ret_kind not in (UNBOXED_RET_FLOAT, UNBOXED_RET_MULTI):
+                b.store(res, mir.meet, ty=Ty.L)
             b.jmp(done)
 
         if not await_coro:
@@ -690,7 +814,8 @@ class CallDispatchHelper:
                 fallback=fallback,
                 done=done,
                 steals_inputs=steals_inputs,
-                unboxed_ret_int=unboxed_ret_int,
+                unboxed_ret_kind=eff_ret_kind,
+                out_buf=out_buf,
                 ctor_inst=ctor_inst,
             )
 

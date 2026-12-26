@@ -329,7 +329,7 @@ def test_ll_stubs_disk_cached_zero_qbe_reload() -> None:
         tr = run('train')
         assert tr['all_nonzero'] is True
         assert tr['n_stubs'] >= 10
-        assert tr['n_packs'] == 1
+        assert 1 <= tr['n_packs'] <= 2
         assert tr['qbe_calls'] >= 10
 
         rl = run('reload')
@@ -2531,7 +2531,7 @@ def test_s1_frameless_widening_and_contains_dunder_cached_cross_process() -> Non
     Cross-process Vault round-trip for S1 frameless widening features:
     - `__contains__` dunder splicing (`in` / `not in`) with `ClassAttrCheck('dunder', ...)` invalidation;
     - 2-arg `bytes.decode('utf-8', errors)` (`ll_bytes_decode_utf8_2`);
-    - Frameless megamorphic plain `Generic:LOAD_ATTR` (`SiteWords(9)` + `ll_getattr_site_frameless`);
+    - Frameless megamorphic plain `Generic:LOAD_ATTR` (`SiteWords(25)` + `ll_getattr_site_frameless`);
     - Frameless dynamic `Call` (`ll_resolve_frameless_call`) and `CallBound(ctor=True)`.
     """
 

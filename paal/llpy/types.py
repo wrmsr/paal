@@ -214,6 +214,7 @@ C_SIGS: ta.Mapping[str, tuple[ta.Any, tuple[ta.Any, ...]]] = frozendict({
     'PyDict_SetItem_KnownHash_LockHeld': (i32, (ptr, ptr, ptr, i64)),
     'PyDict_GetItemRef_KnownHash_LockHeld': (i32, (ptr, ptr, i64, ptr)),
     'PySet_New': (ptr, (ptr,)),
+    'PyFrozenSet_New': (ptr, (ptr,)),
     'PySet_Add': (i32, (ptr, ptr)),
     'PySet_Clear': (i32, (ptr,)),
     'PySet_Contains': (i32, (ptr, ptr)),

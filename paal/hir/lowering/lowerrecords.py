@@ -20,7 +20,10 @@ from ...mir.nodes import Value as MirValue
 from ...utils import dataclasses as dc
 from ..ir.graphs import Block
 from ..ir.graphs import Graph
+from ..ir.ops import UNBOXED_RET_FLOAT
 from ..ir.ops import UNBOXED_RET_INT
+from ..ir.ops import UNBOXED_RET_MULTI
+from ..ir.ops import UNBOXED_RET_OBJ
 from ..ir.ops import LoadLocal
 from ..ir.ops import Op
 from ..ir.ops import VirtualDictIter
@@ -30,7 +33,7 @@ from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTupleIter
-from ..ir.ops import unpack_unboxed_sig
+from ..ir.ops import unpack_unboxed_sig_full
 from ..ir.optraits import VIRTUAL_VALUE_OPS
 from ..ir.optraits import is_virtual_composite
 from ..ir.reps import Rep
@@ -314,7 +317,16 @@ class FramelessState:
         'unboxed_sig',
         'unboxed_arg_mask',
         'unboxed_arg_set',
+        'unboxed_int_arg_set',
+        'unboxed_float_arg_mask',
+        'unboxed_float_arg_set',
+        'unboxed_ret_kind',
         'unboxed_ret_int',
+        'unboxed_ret_float',
+        'unboxed_ret_multi',
+        'unboxed_out_reps',
+        'out_buf',
+        'multi_ret_ctors',
         'skip_return_mats',
         'active_order',
         'bailed_at',
@@ -350,17 +362,39 @@ class FramelessState:
         self.self_state_addr: int = _rt.code_state_addr(code)
         self.unboxed_sig: int = unboxed_sig
         if unboxed_sig:
-            ub_mask, ub_ret, _ = unpack_unboxed_sig(unboxed_sig)
-            self.unboxed_arg_mask: int = ub_mask
-            self.unboxed_arg_set: frozenset[int] = frozenset(
-                i for i in range(self.argcount) if (ub_mask >> i) & 1
+            info = unpack_unboxed_sig_full(unboxed_sig)
+            self.unboxed_arg_mask: int = info.arg_int_mask
+            self.unboxed_int_arg_set: frozenset[int] = frozenset(
+                i for i in range(self.argcount) if (info.arg_int_mask >> i) & 1
             )
-            self.unboxed_ret_int: bool = ub_ret == UNBOXED_RET_INT
+            self.unboxed_float_arg_mask: int = info.arg_float_mask
+            self.unboxed_float_arg_set: frozenset[int] = frozenset(
+                i for i in range(self.argcount) if (info.arg_float_mask >> i) & 1
+            )
+            self.unboxed_arg_set: frozenset[int] = self.unboxed_int_arg_set | self.unboxed_float_arg_set
+            self.unboxed_ret_kind: int = info.ret_kind
+            self.unboxed_ret_int: bool = info.ret_kind == UNBOXED_RET_INT
+            self.unboxed_ret_float: bool = info.ret_kind == UNBOXED_RET_FLOAT
+            self.unboxed_ret_multi: bool = info.ret_kind == UNBOXED_RET_MULTI
+            self.unboxed_out_reps: tuple[Rep, ...] = info.out_reps
+            self.out_buf: Temp | None = (
+                b.param('out_buf')
+                if info.ret_kind in (UNBOXED_RET_FLOAT, UNBOXED_RET_MULTI) else None
+            )
         else:
             self.unboxed_arg_mask = 0
+            self.unboxed_int_arg_set = frozenset()
+            self.unboxed_float_arg_mask = 0
+            self.unboxed_float_arg_set = frozenset()
             self.unboxed_arg_set = frozenset()
+            self.unboxed_ret_kind = UNBOXED_RET_OBJ
             self.unboxed_ret_int = False
+            self.unboxed_ret_float = False
+            self.unboxed_ret_multi = False
+            self.unboxed_out_reps = ()
+            self.out_buf = None
 
+        self.multi_ret_ctors: dict[Op, tuple[Value, ...]] = {}
         self.skip_return_mats: set[Op] = set()
         self.active_order: list[Block] = active_order
         self.bailed_at: dict[Block, Op] = bailed_at
@@ -378,7 +412,10 @@ class FramelessState:
         }
 
     def is_unboxed_load(self, v: Value) -> ta.TypeGuard[LoadLocal]:
-        return isinstance(v, LoadLocal) and v.index in self.unboxed_arg_set
+        return isinstance(v, LoadLocal) and v.index in self.unboxed_int_arg_set
+
+    def is_unboxed_float_load(self, v: Value) -> ta.TypeGuard[LoadLocal]:
+        return isinstance(v, LoadLocal) and v.index in self.unboxed_float_arg_set
 
     def next_offset_of(self, offset: int) -> int:
         return self.next_off.get(offset, -1)

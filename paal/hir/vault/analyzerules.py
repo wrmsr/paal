@@ -12,6 +12,8 @@ from ...opinfo.intrinsics import OpargHi
 from ...opinfo.intrinsics import OpargLo
 from ...qbe.bits import wrap64
 from ...utils import check
+from ..ir.ops import UNBOXED_MULTI_RECORD
+from ..ir.ops import UNBOXED_RET_MULTI
 from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
 from ..ir.ops import ArrayCacheLoad
@@ -56,6 +58,7 @@ from ..ir.ops import StoreField
 from ..ir.ops import StoreMember
 from ..ir.ops import UnboxIntIndex
 from ..ir.ops import VirtualRecord
+from ..ir.ops import unpack_unboxed_sig_full
 from ..ir.optraits import ARRAY_ITEM_OPS
 from ..lifting.plans import plan_delete
 from ..lifting.plans import plan_delete_via_object
@@ -635,6 +638,11 @@ def _an_call_known(ctx: AnalyzeCtx, op: CallKnown) -> None:
     cref = ctx.register_obj(cobj)
     ctx.add_pin(cref)
     ctx.addr_map.setdefault(op.state_addr, CodeStateSlot(cref))
+    if op.unboxed_sig:
+        info = unpack_unboxed_sig_full(op.unboxed_sig)
+        if info.ret_kind == UNBOXED_RET_MULTI and info.multi_kind == UNBOXED_MULTI_RECORD:
+            raise UncacheableError('call_known_unboxed_multi_record', f'{op.unboxed_sig:#x}')
+        ctx.op_extra_imms.add(op.unboxed_sig)
 
 
 def _an_call_bound(ctx: AnalyzeCtx, op: CallBound) -> None:
@@ -644,6 +652,11 @@ def _an_call_bound(ctx: AnalyzeCtx, op: CallBound) -> None:
     cref = ctx.register_obj(fn0.__code__)
     ctx.add_pin(cref)
     ctx.addr_map.setdefault(op.state_addr, CodeStateSlot(cref))
+    if op.unboxed_sig:
+        info = unpack_unboxed_sig_full(op.unboxed_sig)
+        if info.ret_kind == UNBOXED_RET_MULTI and info.multi_kind == UNBOXED_MULTI_RECORD:
+            raise UncacheableError('call_bound_unboxed_multi_record', f'{op.unboxed_sig:#x}')
+        ctx.op_extra_imms.add(op.unboxed_sig)
 
 
 def _an_call_getter(ctx: AnalyzeCtx, op: CallGetter) -> None:

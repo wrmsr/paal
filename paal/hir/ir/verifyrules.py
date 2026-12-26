@@ -10,6 +10,7 @@ from .ops import MEMBER_INT_KINDS
 from .ops import MEMBER_KINDS
 from .ops import MEMBER_LOAD_LEAVES
 from .ops import MEMBER_STORE_LEAVES
+from .ops import UNBOXED_RET_MULTI
 from .ops import AllocInstance
 from .ops import ArrayBuf
 from .ops import ArrayCacheLoad
@@ -23,11 +24,14 @@ from .ops import BuildEmptySet
 from .ops import BuildList
 from .ops import BuildTuple
 from .ops import BytesConcat
+from .ops import CallBound
+from .ops import CallKnown
 from .ops import Compare
 from .ops import ConstInt
 from .ops import DictGet
 from .ops import DictItem
 from .ops import DictPop
+from .ops import ExtractOut
 from .ops import Generic
 from .ops import IntAbs
 from .ops import IntBinary
@@ -60,6 +64,7 @@ from .ops import VirtualList
 from .ops import VirtualRangeIter
 from .ops import VirtualSeqIter
 from .ops import VirtualTupleIter
+from .ops import unpack_unboxed_sig_full
 from .optraits import VIRTUAL_COMPOSITE_OPS
 from .reps import Rep
 
@@ -497,6 +502,21 @@ def _v_poly_eq(op: PolyEq) -> None:
     want_n = 1 if op.mode in ('none', 'empty_list', 'empty_dict') else 2
     if len(op.args) != want_n or any(a.rep is not Rep.REF for a in op.args):
         raise VerifyError(f'{_what(op)} takes {want_n} REF args, has {[a.rep for a in op.args]}')
+
+
+@_rb.on()
+def _v_extract_out(op: ExtractOut) -> None:
+    if len(op.args) != 1 or not isinstance(op.args[0], (CallKnown, CallBound)):
+        raise VerifyError(f'{_what(op)} must take 1 CallKnown/CallBound argument')
+    sig = op.args[0].unboxed_sig
+    if not sig:
+        raise VerifyError(f'{_what(op)} source {op.args[0].name} has no committed unboxed_sig')
+    info = unpack_unboxed_sig_full(sig)
+    if info.ret_kind != UNBOXED_RET_MULTI or not (0 <= op.index < info.n_out):
+        raise VerifyError(f'{_what(op)} index {op.index} invalid for sig={sig:#x}')
+    want_rep = info.out_reps[op.index]
+    if op.rep is not want_rep:
+        raise VerifyError(f'{_what(op)} has rep {op.rep}, expected {want_rep}')
 
 
 @_rb.on()

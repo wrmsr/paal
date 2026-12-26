@@ -1062,3 +1062,675 @@ def test_m7b_virtual_tuple_and_dup_range_box_elision() -> None:
         g_oob.w = 20
         with pytest.raises(IndexError):
             f_sor(1.25, g_oob, 1)
+
+
+def test_m5_frozenset_fast_close_binops_and_comparisons() -> None:
+    """
+    M5: `frozenset`/`set` fast-closing (incl. `mask >= 64, used <= 128` and GC-tracked tuple keys),
+    `frozenset` LHS `SetBinop` (`|`, `&`, `-`, `^` and methods), `SetCompare` (`<=`, `<`, `>=`, `>`, `==`, `!=`,
+    `.issubset`, `.issuperset`), `SetAndLenFusion` on `frozenset`, and non-set operand despecialization.
+    """
+
+    def fs_ops_and_cmp(a: frozenset, b: frozenset, c: set) -> tuple:
+        u = a | b
+        i = a & b
+        d = a - b
+        x = a ^ b
+        return (
+            len(a & b),
+            len(a - c),
+            len(u),
+            len(i),
+            len(d),
+            len(x),
+            a <= u,
+            a < u,
+            u >= b,
+            u > b,
+            a == b,
+            a != b,
+            a.issubset(u),
+            u.issuperset(b),
+            a.difference(b) == d,
+            a.intersection(b) == i,
+            a.union(b) == u,
+            a.symmetric_difference(b) == x,
+            c <= u,
+            c < u,
+            c.issubset(u),
+            c.issuperset(i),
+        )
+
+    def fs_large_mask_loop(items: list[frozenset]) -> int:
+        # Exercise mask >= 64, used <= 128 fast-close path & GC-tracked tuple elements
+        acc = 0
+        base = frozenset((k, k + 1) for k in range(40))
+        for fs in items:
+            tmp = (base | fs) - fs
+            acc += len(tmp & base)
+        return acc
+
+    def set_cmp_nonset(s: set, other: object) -> tuple[bool, bool, bool]:
+        return (s == other, s != other, s.issubset(other) if isinstance(other, (list, set, frozenset)) else False)
+
+    fs1 = frozenset(range(12))
+    fs2 = frozenset(range(6, 18))
+    s1 = set(range(2, 10))
+    fs_same = frozenset(range(12))
+    fs_empty: frozenset[int] = frozenset()
+    tup_items = [frozenset((k, k + 1) for k in range(i, i + 25)) for i in range(0, 20, 5)]
+
+    check(
+        fs_ops_and_cmp,
+        [(fs1, fs2, s1), (fs1, fs_same, s1), (fs_empty, fs1, set())],
+        [(fs2, fs_empty, set(range(100)))],
+    )
+    check(fs_large_mask_loop, [(tup_items,)])
+    check(set_cmp_nonset, [(s1, fs1), (s1, list(s1)), (s1, {1: 2}), (s1, 'not_a_set')])
+
+    with hir_session(threshold=3, direct_entries=True):
+        f_ops = _fresh(fs_ops_and_cmp)
+        drive(f_ops, [(fs1, fs2, s1), (fs1, fs_same, s1)])
+        hir_txt = graph_of(f_ops)
+        assert 'SetCompare' in hir_txt, hir_txt
+        assert 'SetBinop' in hir_txt, hir_txt
+        assert 'SetAndLen' in hir_txt, hir_txt
+        d0 = get_code_state(f_ops)['deopts']
+        for _ in range(30):
+            assert f_ops(fs1, fs2, s1) == fs_ops_and_cmp(fs1, fs2, s1)
+            assert f_ops(fs1, fs_same, s1) == fs_ops_and_cmp(fs1, fs_same, s1)
+            assert f_ops(fs_empty, fs1, set()) == fs_ops_and_cmp(fs_empty, fs1, set())
+        assert get_code_state(f_ops)['deopts'] == d0
+
+
+def test_m4_polymorphic_class_and_overflowed_dict_getattr() -> None:
+    """
+    M4: polymorphic `ATTR_CLASS` (slotted + inline-dict, immortal + deferred-RC values), overflowed managed
+    `__dict__` (`ATTR_DICT` + `ATTR_INLINE` `valid == 0` + class default fallback), class attribute mutation /
+    deletion invalidation, 8-way cache saturation fallback, and frameless `ll_getattr_site_frameless`.
+    """
+
+    class _HelperObj:
+        pass
+
+    def _fn_a() -> int:
+        return 1
+
+    def _fn_b() -> int:
+        return 2
+
+    class SlotA:
+        __slots__ = ('x',)
+        TAG = 10
+        KIND = _HelperObj
+        CB = _fn_a
+
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+    class SlotB:
+        __slots__ = ('x',)
+        TAG = 20
+        KIND = int
+        CB = _fn_b
+
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+    class DictA:
+        TAG = 30
+        KIND = str
+        CB = _fn_a
+
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+    class DictB:
+        TAG = 40
+        KIND = float
+        CB = _fn_b
+
+        def __init__(self, x: int) -> None:
+            self.x = x
+
+    # Extra classes to saturate the 8-way cache (> 8 distinct classes at one site).
+    extra_classes = [type(f'ExtraCls{k}', (), {'TAG': 100 + k}) for k in range(10)]
+
+    def read_poly_tag(objs: list) -> int:
+        total = 0
+        for o in objs:
+            total += o.TAG
+        return total
+
+    def read_poly_deferred(objs: list) -> list:
+        return [(o.KIND, o.CB) for o in objs]
+
+    def read_single_frameless(o: ta.Any) -> int:
+        return o.TAG
+
+    a_slot = SlotA(1)
+    b_slot = SlotB(2)
+    a_dict = DictA(3)
+    b_dict = DictB(4)
+
+    # Instance shadowing via inline dict
+    a_shadow = DictA(5)
+    a_shadow.TAG = 300
+
+    # Instance with overflowed managed dict (many dynamic attrs -> materializes PyDictObject, `valid == 0`)
+    b_overflow = DictB(6)
+    for k in range(40):
+        setattr(b_overflow, f'dyn_{k}', k)
+    b_overflow_shadow = DictB(7)
+    for k in range(40):
+        setattr(b_overflow_shadow, f'dyn_{k}', k)
+    b_overflow_shadow.TAG = 400
+
+    base_objs = [a_slot, b_slot, a_dict, b_dict, a_shadow, b_overflow, b_overflow_shadow]
+    many_objs = [*base_objs, *(c() for c in extra_classes)]
+
+    check(read_poly_tag, [(base_objs,), (many_objs,)])
+    check(read_poly_deferred, [(base_objs[:4],)])
+    check(read_single_frameless, [(o,) for o in base_objs])
+
+    with hir_session(threshold=3, direct_entries=True):
+        f_poly = _fresh(read_poly_tag)
+        f_def = _fresh(read_poly_deferred)
+        f_fl = _fresh(read_single_frameless)
+
+        drive(f_poly, [(base_objs,)])
+        drive(f_def, [(base_objs[:4],)])
+        drive(f_fl, [(o,) for o in base_objs])
+
+        assert f_poly(base_objs) == read_poly_tag(base_objs)
+        assert f_poly(many_objs) == read_poly_tag(many_objs)
+        assert f_def(base_objs[:4]) == read_poly_deferred(base_objs[:4])
+        for o in base_objs:
+            assert f_fl(o) == read_single_frameless(o)
+
+        # Class attribute mutation & deletion invalidation!
+        DictA.TAG = 31
+        SlotA.TAG = 11
+        assert f_poly(base_objs) == read_poly_tag(base_objs)
+        assert f_fl(a_dict) == 31
+        assert f_fl(a_slot) == 11
+        assert f_fl(a_shadow) == 300  # instance shadow still wins
+
+        # Delete instance shadow -> must fall back to mutated class attr (31)
+        del a_shadow.TAG
+        assert f_fl(a_shadow) == 31
+        assert f_poly(base_objs) == read_poly_tag(base_objs)
+
+        # Delete overflowed instance shadow -> must fall back to DictB.TAG (40)
+        del b_overflow_shadow.TAG
+        assert f_fl(b_overflow_shadow) == 40
+        assert f_poly(base_objs) == read_poly_tag(base_objs)
+
+        # Delete class attribute -> must raise AttributeError
+        del DictB.TAG
+        with pytest.raises(AttributeError):
+            f_fl(b_dict)
+        with pytest.raises(AttributeError):
+            f_fl(b_overflow)
+
+
+def test_m6_genexpr_fusion_expansion_and_runtime_range() -> None:
+    """
+    M6: `<genexpr>` fusion for `tuple`, `set`, `list`, `min`, `max` (incl. CPython 3.15 bytecode-inlined
+    `BUILD_LIST`/`BUILD_SET` loops), closure-capturing genexprs (`COPY_FREE_VARS; RESUME`), runtime `range`
+    variables, empty/NaN edge cases, and `Release(quiet=True)` inside pure genexpr bodies.
+    """
+
+    def fused_collectors(xs: list[int], offset: int) -> tuple:
+        t = tuple(x * 2 + offset for x in xs if x % 2 == 0)
+        s = set(x + offset for x in xs if x > 1)  # noqa: C401
+        ls = list(x - offset for x in xs)  # noqa: C400
+        mn = min(x * x - offset for x in xs)
+        mx = max(x * x + offset for x in xs)
+        return (t, s, ls, mn, mx)
+
+    def fused_runtime_range(start: int, stop: int, step: int, bias: int) -> tuple:
+        r = range(start, stop, step)
+        t = tuple(i + bias for i in r if (i & 1) == 0)
+        s = sum(i * 3 + bias for i in r)
+        mn = min(i + bias for i in r)
+        mx = max(i + bias for i in r)
+        return (t, s, mn, mx)
+
+    def fused_min_max_edge(xs: list[float]) -> tuple[float, float]:
+        return (min(x * 1.0 for x in xs), max(x * 1.0 for x in xs))
+
+    def fused_with_closure(xs: list[int], k: int) -> tuple:
+        # Nested closure capturing `k` inside genexpr (`COPY_FREE_VARS` followed by `RESUME`)
+        def inner() -> tuple:
+            return (
+                tuple(x + k for x in xs),
+                set(x * k for x in xs),  # noqa: C401
+                min(x - k for x in xs),
+                max(x + k for x in xs),
+            )
+        return inner()
+
+    xs = [3, -2, 5, 0, 8, -1, 4]
+    check(fused_collectors, [(xs, 7), ([1, 2, 3], -3)])
+    check(fused_runtime_range, [(0, 15, 2, 1), (10, -4, -3, 5), (0, 5, 1, 0)])
+    check(fused_min_max_edge, [([3.0, -1.5, 2.5],), ([float('nan'), 1.0, 2.0],), ([1.0, float('nan'), 2.0],)])
+    check(fused_with_closure, [(xs, 4), ([10, 20], -2)])
+
+    with hir_session(threshold=3, direct_entries=True):
+        f_col = _fresh(fused_collectors)
+        f_rng = _fresh(fused_runtime_range)
+        f_mm = _fresh(fused_min_max_edge)
+
+        drive(f_col, [(xs, 7), ([1, 2, 3], -3)])
+        drive(f_rng, [(0, 15, 2, 1), (10, -4, -3, 5)])
+        drive(f_mm, [([3.0, -1.5, 2.5],)])
+
+        assert f_col(xs, 7) == fused_collectors(xs, 7)
+        assert f_rng(0, 15, 2, 1) == fused_runtime_range(0, 15, 2, 1)
+        assert f_rng(10, -4, -3, 5) == fused_runtime_range(10, -4, -3, 5)
+
+        # Empty min/max raises ValueError cleanly
+        with pytest.raises(ValueError, match='empty'):
+            f_mm([])
+        # NaN propagation matches CPython exactly
+        got_nan_first = f_mm([float('nan'), 1.0, 2.0])
+        assert math.isnan(got_nan_first[0]) and math.isnan(got_nan_first[1])
+        assert f_mm([1.0, float('nan'), 2.0]) == (1.0, 2.0)
+        # Runtime range step == 0 raises ValueError cleanly
+        with pytest.raises(ValueError, match='zero'):
+            f_rng(0, 5, 0, 1)
+
+
+class _L1BVec3Dict:
+    def __init__(self, x: float, y: float, z: float) -> None:
+        self.x = x
+        self.y = y
+        self.z = z
+
+
+class _L1BVec3Slot:
+    __slots__ = ('x', 'y', 'z')
+
+    def __init__(self, x: float, y: float, z: float) -> None:
+        self.x = x
+        self.y = y
+        self.z = z
+
+
+class _L1BVecConstDefault:
+    def __init__(self, x: float, y: float) -> None:
+        self.x = x
+        self.y = y
+        self.kind = 'const_tag'
+
+
+_L1B_DEL_EVENTS: list[str] = []
+
+
+class _L1BTrackedDel:
+    def __init__(self, label: str) -> None:
+        self.label = label
+
+    def __del__(self) -> None:
+        _L1B_DEL_EVENTS.append(f'del:{self.label}')
+
+
+def test_l1b_unboxed_float_and_multi_return_abi_and_pea() -> None:
+    """
+    L1-Part B: `UNBOXED_RET_FLOAT`, `arg_float_mask`, `UNBOXED_RET_MULTI` (`MULTI_TUPLE` & `MULTI_RECORD`),
+    caller PEA-driven `ExtractOut` commitment (non-escaping, partial escape, unconditionally escaping abort),
+    `__del__` finalizer ordering on unused `Rep.REF` slots, dynamic `__init__` monkey-patch fallback,
+    constant-default record rejection, frameless-calling-frameless multi-return, and `amd64`/`arm64` codegen.
+    """
+
+    from ..ir.ops import UNBOXED_MULTI_RECORD
+    from ..ir.ops import UNBOXED_MULTI_TUPLE
+    from ..ir.ops import UNBOXED_RET_FLOAT
+    from ..ir.ops import UNBOXED_RET_INT
+    from ..ir.ops import UNBOXED_RET_MULTI
+    from ..ir.ops import UNBOXED_RET_OBJ
+    from ..ir.ops import unpack_unboxed_sig_full
+    from ..ir.reps import Rep
+    from ..lowering.framelessplan import lookup_unboxed_ret_shape
+
+    # Large-enough bodies so they do NOT inline into callers -> guarantees cross-call ABI + PEA `ExtractOut`!
+    def _big_float_fn(x: float, y: float, n: int) -> float:
+        acc = x * 1.0
+        for i in range(n):
+            acc = acc + y * 0.5 - float(i & 1) * 0.0
+            if acc > 1e9:
+                acc = acc * 0.5
+        return acc
+
+    def _big_float_to_int(x: float, y: float, n: int) -> int:
+        acc = 0
+        for i in range(n):
+            if x + y > float(i):
+                acc += 1
+            else:
+                acc += 2
+        return acc
+
+    def _big_float_to_obj(x: float, y: float, n: int) -> list:
+        out = []
+        for i in range(n):
+            if x + y > float(i):
+                out.append(i)
+        return out
+
+    def _big_multi_tuple(a: int, b: float, tag: object, n: int) -> tuple:
+        si = a
+        sf = b
+        for i in range(n):
+            si += (i & 3)
+            sf += 0.25
+        return (si, sf, si > 10, tag)
+
+    def _make_vec_dict(x: float, y: float, z: float, n: int) -> _L1BVec3Dict:
+        ax, ay, az = x + 0.0, y + 0.0, z + 0.0
+        for i in range(n):
+            ax = ax + 0.5
+            ay = ay - 0.25
+            az = az + float(i & 1) * 0.125
+        return _L1BVec3Dict(ax, ay, az)
+
+    def _make_vec_slot(x: float, y: float, z: float, n: int) -> _L1BVec3Slot:
+        ax, ay, az = x + 0.0, y + 0.0, z + 0.0
+        for i in range(n):
+            ax = ax + 0.5
+            ay = ay - 0.25
+            az = az + float(i & 1) * 0.125
+        return _L1BVec3Slot(ax, ay, az)
+
+    def _make_vec_const_default(x: float, y: float, n: int) -> _L1BVecConstDefault:
+        ax, ay = x + 0.0, y + 0.0
+        for _ in range(n):
+            ax = ax + 0.5
+            ay = ay - 0.25
+        return _L1BVecConstDefault(ax, ay)
+
+    # Callers exercising non-escaping, partial escape, unconditionally escaping, and frameless-to-frameless
+    def caller_float_and_tuple(x: float, y: float, tag: object, n: int, esc: bool) -> tuple:
+        f_val = _big_float_fn(x, y, n)
+        i_val = _big_float_to_int(x, y, n)
+        o_val = _big_float_to_obj(x, y, n)
+        if esc:
+            t_esc = _big_multi_tuple(i_val, f_val, tag, n)
+            return (t_esc, len(o_val))
+        a, b, c, d = _big_multi_tuple(i_val, f_val, tag, n)
+        return (a, b, c, d, len(o_val))
+
+    def caller_vec_no_escape(x: float, y: float, z: float, n: int) -> float:
+        total = 0.0
+        for _ in range(4):
+            v1 = _make_vec_dict(x, y, z, n)
+            v2 = _make_vec_slot(x, y, z, n)
+            total += v1.x + v1.y + v1.z + v2.x + v2.y + v2.z
+        return total
+
+    def caller_vec_partial_escape(x: float, y: float, z: float, n: int, esc: bool) -> object:
+        v = _make_vec_dict(x, y, z, n)
+        if esc:
+            return v
+        return v.x + v.y + v.z
+
+    def caller_vec_always_escape(x: float, y: float, z: float, n: int) -> _L1BVec3Dict:
+        return _make_vec_dict(x, y, z, n)
+
+    def caller_frameless_vec(x: float, y: float, z: float, n: int) -> float:
+        v = _make_vec_slot(x, y, z, n)
+        return v.x * 2.0 + v.y + v.z
+
+    def _make_with_del(a: int, label: str, n: int) -> tuple:
+        s = a
+        for i in range(n):
+            s += i
+        return (s, _L1BTrackedDel(label))
+
+    def caller_del_order(a: int, label: str, n: int) -> int:
+        pair = _make_with_del(a, label, n)
+        x = pair[0]
+        _L1B_DEL_EVENTS.append(f'mid:{label}')
+        return x
+
+    with hir_session(threshold=3, direct_entries=True):
+        # 1. Warm all callees first so their `[UB]` entries & shapes are published before callers compile.
+        drive(_big_float_fn, [(1.5, 2.5, 4), (-0.0, 0.0, 1)])
+        drive(_big_float_to_int, [(1.5, 2.5, 4)])
+        drive(_big_float_to_obj, [(1.5, 2.5, 4)])
+        drive(_big_multi_tuple, [(5, 1.5, 'ok', 4)])
+        drive(_make_vec_dict, [(1.0, 2.0, 3.0, 4)])
+        drive(_make_vec_slot, [(1.0, 2.0, 3.0, 4)])
+        drive(_make_vec_const_default, [(1.0, 2.0, 4)])
+        drive(_make_with_del, [(3, 'w', 4)])
+        assert wait_jit_idle()
+
+        # Verify expected unboxed signatures on every callee
+        sig_f = (get_compiled_metadata(_big_float_fn) or {}).get('unboxed_sig', 0)
+        inf_f = unpack_unboxed_sig_full(sig_f)
+        assert (
+            inf_f.ret_kind == UNBOXED_RET_FLOAT and
+            inf_f.arg_float_mask == 0b011 and
+            inf_f.arg_int_mask == 0b100
+        ), inf_f
+
+        sig_fi = (get_compiled_metadata(_big_float_to_int) or {}).get('unboxed_sig', 0)
+        inf_fi = unpack_unboxed_sig_full(sig_fi)
+        assert (
+            inf_fi.ret_kind == UNBOXED_RET_INT and
+            inf_fi.arg_float_mask == 0b011 and
+            inf_fi.arg_int_mask == 0b100
+        ), inf_fi
+
+        sig_fo = (get_compiled_metadata(_big_float_to_obj) or {}).get('unboxed_sig', 0)
+        inf_fo = unpack_unboxed_sig_full(sig_fo)
+        assert (
+            inf_fo.ret_kind == UNBOXED_RET_OBJ and
+            inf_fo.arg_float_mask == 0b011 and
+            inf_fo.arg_int_mask == 0b100
+        ), inf_fo
+
+        sig_mt = (get_compiled_metadata(_big_multi_tuple) or {}).get('unboxed_sig', 0)
+        inf_mt = unpack_unboxed_sig_full(sig_mt)
+        assert inf_mt.ret_kind == UNBOXED_RET_MULTI and inf_mt.multi_kind == UNBOXED_MULTI_TUPLE, inf_mt
+        assert inf_mt.out_reps == (Rep.INT, Rep.FLOAT, Rep.BOOL, Rep.REF), inf_mt
+
+        sig_vd = (get_compiled_metadata(_make_vec_dict) or {}).get('unboxed_sig', 0)
+        inf_vd = unpack_unboxed_sig_full(sig_vd)
+        assert inf_vd.ret_kind == UNBOXED_RET_MULTI and inf_vd.multi_kind == UNBOXED_MULTI_RECORD, inf_vd
+        assert inf_vd.out_reps == (Rep.FLOAT, Rep.FLOAT, Rep.FLOAT), inf_vd
+        st_vd = _rt.code_state_addr(_make_vec_dict.__code__)
+        assert lookup_unboxed_ret_shape(st_vd, sig_vd) is not None
+
+        sig_vs = (get_compiled_metadata(_make_vec_slot) or {}).get('unboxed_sig', 0)
+        inf_vs = unpack_unboxed_sig_full(sig_vs)
+        assert inf_vs.ret_kind == UNBOXED_RET_MULTI and inf_vs.multi_kind == UNBOXED_MULTI_RECORD, inf_vs
+        assert inf_vs.out_reps == (Rep.FLOAT, Rep.FLOAT, Rep.FLOAT), inf_vs
+
+        # Constant-default record must NOT publish UNBOXED_RET_MULTI (no raw PyObject* in stores_rw)
+        sig_vc = (get_compiled_metadata(_make_vec_const_default) or {}).get('unboxed_sig', 0)
+        assert unpack_unboxed_sig_full(sig_vc).ret_kind != UNBOXED_RET_MULTI
+
+        # 2. Warm callers and verify `ExtractOut` fires ONLY where beneficial!
+        drive(caller_float_and_tuple, [(1.5, 2.5, 't', 4, False)])
+        drive(caller_vec_no_escape, [(1.0, 2.0, 3.0, 4)])
+        drive(caller_vec_partial_escape, [(1.0, 2.0, 3.0, 4, False)])
+        drive(caller_vec_always_escape, [(1.0, 2.0, 3.0, 4)])
+        drive(caller_frameless_vec, [(1.0, 2.0, 3.0, 4)])
+        drive(caller_del_order, [(3, 'warm', 4)])
+        assert wait_jit_idle()
+
+        g_ft = graph_of(caller_float_and_tuple)
+        g_noesc = graph_of(caller_vec_no_escape)
+        g_part = graph_of(caller_vec_partial_escape)
+        g_always = graph_of(caller_vec_always_escape)
+        g_flvec = graph_of(caller_frameless_vec)
+
+        assert 'ExtractOut' in g_ft, g_ft
+        assert 'ExtractOut' in g_noesc, g_noesc
+        assert 'ExtractOut' in g_part, g_part
+        assert 'ExtractOut' not in g_always, g_always
+        assert 'ExtractOut' in g_flvec, g_flvec
+        assert (get_compiled_metadata(caller_frameless_vec) or {}).get('frameless_offset') is not None
+
+        # 3. Functional parity: special floats (-0.0, NaN, ±inf), partial escape, cold deopt!
+        assert math.copysign(1.0, _big_float_fn(-0.0, 0.0, 0)) == -1.0
+        assert math.isnan(_big_float_fn(float('nan'), 1.0, 2))
+        assert math.isinf(_big_float_fn(float('inf'), 1.0, 2))
+        assert caller_float_and_tuple(1.5, 2.5, 'hi', 4, False) == (10, 7.5, False, 'hi', 4)
+        assert caller_float_and_tuple(1.5, 2.5, 'hi', 4, True) == ((10, 7.5, False, 'hi'), 4)
+        assert caller_vec_no_escape(1.0, 2.0, 3.0, 4) == pytest.approx(58.0)
+        assert caller_vec_partial_escape(1.0, 2.0, 3.0, 4, False) == pytest.approx(7.25)
+        esc_v = caller_vec_partial_escape(1.0, 2.0, 3.0, 4, True)
+        assert isinstance(esc_v, _L1BVec3Dict) and (esc_v.x, esc_v.y, esc_v.z) == (3.0, 1.0, 3.25)
+        alw_v = caller_vec_always_escape(1.0, 2.0, 3.0, 4)
+        assert isinstance(alw_v, _L1BVec3Dict) and (alw_v.x, alw_v.y, alw_v.z) == (3.0, 1.0, 3.25)
+        assert caller_frameless_vec(1.0, 2.0, 3.0, 4) == pytest.approx(10.25)
+
+        # Cold deopt inside UNBOXED_RET_FLOAT callee (non-float arg / int arg triggering deopt + resume)
+        assert _big_float_fn(1, 2.5, 3) == pytest.approx(4.75)
+
+        # 4. __del__ finalizer ordering: `_L1BTrackedDel.__del__` MUST run AFTER `mid:chk` (not eagerly at ExtractOut)!
+        _L1B_DEL_EVENTS.clear()
+        assert caller_del_order(5, 'chk', 4) == 11
+        assert _L1B_DEL_EVENTS == ['mid:chk', 'del:chk'], _L1B_DEL_EVENTS
+
+        # 5. Cross-arch (`amd64` + `arm64`) codegen check on unboxed float, multi-tuple, and multi-record callers
+        for fn_c in (_big_float_fn, _big_multi_tuple, _make_vec_dict, caller_vec_no_escape, caller_float_and_tuple):
+            md_c = get_compiled_metadata(fn_c)
+            assert md_c is not None and md_c['kind'] == 'hir'
+            made_c = made_from(md_c)
+            made_c = dc.replace(made_c, site_plans=plan_sites(fn_c.__code__, made_c.profile))
+            for arch in ('amd64', 'arm64'):
+                gen_c = generate(fn_c.__code__, made_c, target=Target(arch, 'linux'), direct_entries=True)
+                assert len(gen_c.machine) > 0, (fn_c.__name__, arch)
+
+        # 6. Dynamic monkey-patch of `_L1BVec3Dict.__init__` triggers cold `FRAMELESS_RESUME` cleanly!
+        patched_calls: list[tuple[float, float, float]] = []
+        orig_init = _L1BVec3Dict.__init__
+
+        def _patched_init(self: _L1BVec3Dict, x: float, y: float, z: float) -> None:
+            patched_calls.append((x, y, z))
+            self.x = x * 10.0
+            self.y = y * 10.0
+            self.z = z * 10.0
+
+        _L1BVec3Dict.__init__ = _patched_init  # type: ignore[method-assign]
+        try:
+            assert caller_vec_partial_escape(1.0, 2.0, 3.0, 4, False) == pytest.approx(72.5)
+            assert len(patched_calls) == 1
+        finally:
+            _L1BVec3Dict.__init__ = orig_init  # type: ignore[method-assign]
+
+
+def test_l1b_vault_roundtrip_and_record_fail_closed(tmp_path) -> None:
+    """
+    L1-Part B Vault soundness: `UNBOXED_RET_FLOAT`, `arg_float_mask`, and `MULTI_TUPLE` round-trip cleanly across
+    processes through `paal/hir/vault`, while `MULTI_RECORD` fails closed (never crashes or loads stale pointers).
+    """
+
+    import json
+    import subprocess
+    import textwrap
+
+    mod_dir = tmp_path / 'mod'
+    cache_dir = tmp_path / 'cache'
+    mod_dir.mkdir()
+    cache_dir.mkdir()
+
+    (mod_dir / 'l1b_mod.py').write_text(textwrap.dedent("""
+        class Rec:
+            __slots__ = ('x', 'y')
+            def __init__(self, x, y):
+                self.x = x
+                self.y = y
+
+        def ub_float(a, b, n):
+            s = a
+            for _ in range(n):
+                s = s + b * 0.5
+            return s
+
+        def ub_tuple(a, b, n):
+            si = a
+            sf = b
+            for i in range(n):
+                si += i
+                sf += 0.25
+            return (si, sf)
+
+        def ub_record(a, b, n):
+            ax = a
+            ay = b
+            for _ in range(n):
+                ax += 0.5
+                ay -= 0.25
+            return Rec(ax, ay)
+
+        def driver(x, y, n):
+            f = ub_float(x, y, n)
+            t = ub_tuple(n, f, n)
+            r = ub_record(f, y, n)
+            return (f, t[0], t[1], r.x + r.y)
+    """))
+
+    runner = textwrap.dedent("""
+        import json, sys
+        import paal
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import l1b_mod
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
+        register_engine(cfg, name='hir-l1b-cc')
+        paal.install(engine='hir-l1b-cc', threshold=3, direct_entries=True)
+        try:
+            for _ in range(12 if phase == 'train' else 6):
+                for _ in range(8):
+                    l1b_mod.ub_float(1.5, 2.0, 4)
+                    l1b_mod.ub_tuple(3, 1.5, 4)
+                    l1b_mod.ub_record(1.0, 2.0, 4)
+                    l1b_mod.driver(1.5, 2.0, 4)
+                assert wait_jit_idle()
+            res = l1b_mod.driver(1.5, 2.0, 4)
+            info = {}
+            for name in ('ub_float', 'ub_tuple', 'ub_record', 'driver'):
+                fn = getattr(l1b_mod, name)
+                md = paal.get_compiled_metadata(fn.__code__) or {}
+                info[name] = {
+                    'from_cache': bool(md.get('from_disk_cache')),
+                    'sig': md.get('unboxed_sig', 0),
+                }
+            print(json.dumps({'res': list(res), 'info': info}))
+        finally:
+            paal.uninstall()
+            paal.shutdown()
+    """)
+
+    for phase in ('train', 'reload'):
+        p = subprocess.run(
+            [sys.executable, '-c', runner, str(mod_dir), str(cache_dir), phase],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert p.returncode == 0, f'{phase} failed:\n{p.stdout}\n{p.stderr}'
+        data = json.loads(p.stdout.strip().splitlines()[-1])
+        assert data['res'] == [5.5, 10, 6.5, 8.5], (phase, data)
+        if phase == 'reload':
+            from ..ir.ops import UNBOXED_MULTI_TUPLE
+            from ..ir.ops import UNBOXED_RET_FLOAT
+            from ..ir.ops import UNBOXED_RET_MULTI
+            from ..ir.ops import unpack_unboxed_sig_full
+
+            assert data['info']['ub_float']['from_cache'], data
+            assert data['info']['ub_tuple']['from_cache'], data
+            assert unpack_unboxed_sig_full(data['info']['ub_float']['sig']).ret_kind == UNBOXED_RET_FLOAT, data
+            tup_info = unpack_unboxed_sig_full(data['info']['ub_tuple']['sig'])
+            assert tup_info.ret_kind == UNBOXED_RET_MULTI and tup_info.multi_kind == UNBOXED_MULTI_TUPLE, data
+            # `ub_record` is cached safely with `allow_record=False` -> must NEVER cache `UNBOXED_RET_MULTI` record!
+            assert unpack_unboxed_sig_full(data['info']['ub_record']['sig']).ret_kind != UNBOXED_RET_MULTI, data

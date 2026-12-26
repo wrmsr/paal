@@ -40,6 +40,7 @@ from ..lifting.errors import HirUnsupportedError
 from ..lifting.tracking import SplicedSites
 from ..lowering.entries import has_direct_entry
 from ..lowering.entries import stubs
+from ..lowering.framelessplan import register_unboxed_ret_shape
 from ..profiling.hints import InterpreterHints
 from ..profiling.hints import take as take_hints
 from ..profiling.kinds.callees import Callees
@@ -911,7 +912,12 @@ class HirEngine:
             if (fl_off := md.get('frameless_offset')) is not None:
                 _rt.set_frameless_entry(code, compiled_mem.addr + fl_off)
             if (ub_off := md.get('unboxed_offset')) is not None and (ub_sig := md.get('unboxed_sig')):
+                register_unboxed_ret_shape(code, _rt.code_state_addr(code), ub_sig, md.get('unboxed_ret_shape'))
                 _rt.set_unboxed_entry(code, compiled_mem.addr + ub_off, ub_sig)
+            else:
+                register_unboxed_ret_shape(code, _rt.code_state_addr(code), 0, None)
+        else:
+            register_unboxed_ret_shape(code, _rt.code_state_addr(code), 0, None)
 
     @staticmethod
     def _register_state_waiters(

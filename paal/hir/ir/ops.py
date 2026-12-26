@@ -24,13 +24,38 @@ from .values import Value
 ##
 
 
-# Typed unboxed-int frameless calling convention signature packing (`fast_unboxed_target`).
-# Signature bits (always in 1..0x3FFF when non-zero; 0 = none):
-#   bits  0..6  : arg_int_mask (bit i = 1 iff param i is passed as raw s59 int64_t instead of PyObject*)
-#   bits  8..9  : ret_kind     (0 = PyObject* with FRAMELESS_DEOPT/RESUME, 1 = raw s59 int64_t)
-#   bits 10..13 : nparams      (exact co_argcount + co_kwonlyargcount, 0..7)
+# Typed unboxed frameless calling convention signature packing (`fast_unboxed_target`).
+# 64-bit signature layout (bit 63 is always 0 so sig > 0 in signed & unsigned 64-bit; 0 = none):
+#   bits  0.. 6 : arg_int_mask   (bit i = 1 iff param i is passed as raw s59 int64_t instead of PyObject*)
+#   bits  8.. 9 : ret_kind       (0=OBJ, 1=INT, 2=FLOAT via out_buf, 3=MULTI via out_buf)
+#   bits 10..13 : nparams        (exact co_argcount + co_kwonlyargcount, 0..7)
+#   bits 14..20 : arg_float_mask (bit i = 1 iff param i is passed as raw IEEE-754 double; disjoint from arg_int_mask)
+#   bits 21..22 : multi_kind     (0=TUPLE, 1=RECORD when ret_kind == UNBOXED_RET_MULTI)
+#   bits 23..25 : n_out          (1..4 output slots when ret_kind == UNBOXED_RET_MULTI, else 0)
+#   bits 26..33 : out_reps       (4 x 2-bit slot rep codes: 0=REF, 1=INT, 2=FLOAT, 3=BOOL)
+#   bits 34..62 : shape_hash     (non-zero 29-bit record shape fingerprint for MULTI_RECORD, else 0)
 UNBOXED_RET_OBJ: int = 0
 UNBOXED_RET_INT: int = 1
+UNBOXED_RET_FLOAT: int = 2
+UNBOXED_RET_MULTI: int = 3
+
+UNBOXED_MULTI_TUPLE: int = 0
+UNBOXED_MULTI_RECORD: int = 1
+
+UNBOXED_SLOT_REF: int = 0
+UNBOXED_SLOT_INT: int = 1
+UNBOXED_SLOT_FLOAT: int = 2
+UNBOXED_SLOT_BOOL: int = 3
+
+UNBOXED_MAX_OUT: int = 4
+
+_SLOT_CODE_TO_REP: tuple[Rep, ...] = (Rep.REF, Rep.INT, Rep.FLOAT, Rep.BOOL)
+_REP_TO_SLOT_CODE: ta.Mapping[Rep, int] = frozendict({
+    Rep.REF: UNBOXED_SLOT_REF,
+    Rep.INT: UNBOXED_SLOT_INT,
+    Rep.FLOAT: UNBOXED_SLOT_FLOAT,
+    Rep.BOOL: UNBOXED_SLOT_BOOL,
+})
 
 _S59_MIN: int = -(1 << 59)
 _S59_MAX: int = (1 << 59) - 1
@@ -40,14 +65,126 @@ def is_s59_int(obj: object) -> bool:
     return type(obj) is int and _S59_MIN <= obj <= _S59_MAX
 
 
-def pack_unboxed_sig(arg_int_mask: int, ret_kind: int, nparams: int) -> int:
-    if arg_int_mask == 0 and ret_kind == UNBOXED_RET_OBJ:
+class UnboxedSigInfo(ta.NamedTuple):
+    arg_int_mask: int
+    arg_float_mask: int
+    ret_kind: int
+    nparams: int
+    multi_kind: int
+    n_out: int
+    out_rep_codes: tuple[int, ...]
+    shape_hash: int
+
+    @property
+    def out_reps(self) -> tuple[Rep, ...]:
+        return tuple(_SLOT_CODE_TO_REP[c] for c in self.out_rep_codes)
+
+
+class UnboxedRetShape(ta.NamedTuple):
+    """
+    Process-local shape descriptor for `UNBOXED_RET_MULTI` callees (`clone_clean`-safe NamedTuple).
+    For `kind == 'record'`, `stores_rw` owns a copy of the `RecordCtor` store table so callers pinning the shape
+    stay 100% immune to callee recompilation or GC.
+    """
+
+    kind: str  # 'tuple' | 'record'
+    out_rep_codes: tuple[int, ...]
+    shape_hash: int = 0
+    cls: type | None = None
+    ctor: RecordCtor | None = None
+    init_ver: int = 0
+    stores_rw: ta.Any = None
+
+    @property
+    def out_reps(self) -> tuple[Rep, ...]:
+        return tuple(_SLOT_CODE_TO_REP[c] for c in self.out_rep_codes)
+
+
+def unboxed_shape_hash(
+        cls_id: int,
+        version: int,
+        field_map: tuple[tuple[int, int], ...],
+        init_code_id: int,
+        init_ver: int,
+        cell_addr: int,
+) -> int:
+    """Compute a non-zero 29-bit FNV-1a fingerprint for a `UNBOXED_MULTI_RECORD` shape."""
+
+    h = 2166136261
+    for x in (cls_id, version, init_code_id, init_ver, cell_addr, len(field_map)):
+        v = x & 0xFFFF_FFFF_FFFF_FFFF
+        h = ((h ^ (v & 0xFFFF_FFFF)) * 16777619) & 0xFFFF_FFFF
+        h = ((h ^ (v >> 32)) * 16777619) & 0xFFFF_FFFF
+    for off, idx in field_map:
+        h = ((h ^ (off & 0xFFFF_FFFF)) * 16777619) & 0xFFFF_FFFF
+        h = ((h ^ (idx & 0xFFFF_FFFF)) * 16777619) & 0xFFFF_FFFF
+    out = (h ^ (h >> 29)) & 0x1FFF_FFFF
+    return out if out != 0 else 1
+
+
+def pack_unboxed_sig(
+        arg_int_mask: int,
+        ret_kind: int,
+        nparams: int,
+        *,
+        arg_float_mask: int = 0,
+        multi_kind: int = 0,
+        out_reps: ta.Sequence[Rep | int] = (),
+        shape_hash: int = 0,
+) -> int:
+    if arg_int_mask == 0 and arg_float_mask == 0 and ret_kind == UNBOXED_RET_OBJ:
         return 0
-    return (arg_int_mask & 0x7F) | ((ret_kind & 0x3) << 8) | ((nparams & 0xF) << 10)
+    sig = (
+        (arg_int_mask & 0x7F) |
+        ((ret_kind & 0x3) << 8) |
+        ((nparams & 0xF) << 10) |
+        ((arg_float_mask & 0x7F) << 14)
+    )
+    if ret_kind == UNBOXED_RET_MULTI:
+        n_out = len(out_reps)
+        rep_bits = 0
+        for k, r in enumerate(out_reps):
+            code = _REP_TO_SLOT_CODE[r] if isinstance(r, Rep) else int(r)
+            rep_bits |= (code & 0x3) << (2 * k)
+        sig |= (
+            ((multi_kind & 0x3) << 21) |
+            ((n_out & 0x7) << 23) |
+            ((rep_bits & 0xFF) << 26) |
+            ((shape_hash & 0x1FFF_FFFF) << 34)
+        )
+    return sig
 
 
 def unpack_unboxed_sig(sig: int) -> tuple[int, int, int]:
     return sig & 0x7F, (sig >> 8) & 0x3, (sig >> 10) & 0xF
+
+
+def unpack_unboxed_sig_full(sig: int) -> UnboxedSigInfo:
+    arg_int_mask = sig & 0x7F
+    ret_kind = (sig >> 8) & 0x3
+    nparams = (sig >> 10) & 0xF
+    arg_float_mask = (sig >> 14) & 0x7F
+    if ret_kind == UNBOXED_RET_MULTI:
+        multi_kind = (sig >> 21) & 0x3
+        n_out = (sig >> 23) & 0x7
+        rep_bits = (sig >> 26) & 0xFF
+        out_rep_codes = tuple((rep_bits >> (2 * k)) & 0x3 for k in range(n_out))
+        shape_hash = (sig >> 34) & 0x1FFF_FFFF
+    else:
+        multi_kind = 0
+        n_out = 0
+        out_rep_codes = ()
+        shape_hash = 0
+    return UnboxedSigInfo(
+        arg_int_mask=arg_int_mask,
+        arg_float_mask=arg_float_mask,
+        ret_kind=ret_kind,
+        nparams=nparams,
+        multi_kind=multi_kind,
+        n_out=n_out,
+        out_rep_codes=out_rep_codes,
+        shape_hash=shape_hash,
+    )
 
 
 # How the printer names an object of the program's that the graph refers to. A graph is printed at every compile, on
@@ -1143,8 +1280,9 @@ class SetDiscard(Op):
 @dc.class_options(no_gc=True)
 class SetBinop(Op):
     """
-    Pure C set algebra (`or`, `and`, `sub`, `xor`, `ior`, `iand`, `isub`, `ixor`) on thread-owned exact `set`s of
-    NO_FINALIZER pure built-in keys (`int`, `str`, `bytes`, `bool`, `None`); leaves through `state` otherwise.
+    Pure C set algebra (`or`, `and`, `sub`, `xor` on exact `set`/`frozenset`, and `ior`, `iand`, `isub`, `ixor` on
+    exact `set`) of NO_FINALIZER pure built-in keys (`int`, `str`, `bytes`, `bool`, `None`); leaves through `state`
+    otherwise.
     """
 
     op: str
@@ -1196,6 +1334,24 @@ class SetIsDisjoint(Op):
 
     ARG_REPS = (Rep.REF, Rep.REF)
     LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class SetCompare(Op):
+    """
+    Pure C `set`/`frozenset` comparison (`le`, `lt`, `eq`, `ne`, plus `issubset`/`issuperset`) on exact
+    `set`/`frozenset` of pure keys using cached hashes; leaves through `state` otherwise.
+    """
+
+    cond: str
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return self.cond
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -2622,6 +2778,9 @@ class CallKnown(Call):
     is_generator: bool = False
     await_coro: bool = False
     unboxed_sig: int = 0
+    # Candidate `UNBOXED_RET_MULTI` signature & shape attached during lifting for PEA-driven commit.
+    ret_ub_sig: int = 0
+    ret_shape: UnboxedRetShape | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     MEETS = True
 
@@ -2645,6 +2804,8 @@ class CallBound(Call):
     state_addr: int
     ctor: bool = False
     unboxed_sig: int = 0
+    ret_ub_sig: int = 0
+    ret_shape: UnboxedRetShape | None = dc.field(default=None) | dc.field_options(repr_fn='short')
 
     SCRATCH = 18
     MEETS = True
@@ -2656,6 +2817,21 @@ class CallBound(Call):
     def attrs(self) -> str:
         ub = f' ub={self.unboxed_sig:#x}' if self.unboxed_sig else ''
         return f'{len(self.args) - 1} @{self.instr.offset}' + (' ctor' if self.ctor else '') + ub
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_options(no_gc=True)
+class ExtractOut(Op):
+    """
+    Read output slot `index` from the caller-allocated `out_buf` populated by a committed `UNBOXED_RET_MULTI`
+    `CallKnown`/`CallBound` (`args[0]`). Produces an unboxed `INT`/`FLOAT`/`BOOL` or an owned `Rep.REF` stackref.
+    """
+
+    index: int
+    rep: Rep | None = Rep.REF
+
+    def attrs(self) -> str:
+        return f'[{self.index}]'
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)

@@ -8,9 +8,12 @@ Pure HIR graph analysis deciding:
 - Which callee `state_addr`s are solely blocking frameless / unboxed eligibility (`frameless_waiting_states`,
   `unboxed_waiting_states`).
 """
+import ctypes as ct
 import opcode
+import threading
 import types
 import typing as ta
+import weakref
 
 from ... import _rt
 from ...bytecode.codeattrs import code_bytes
@@ -31,15 +34,27 @@ from ..ir.graphs import Return
 from ..ir.graphs import Send
 from ..ir.graphs import dominates
 from ..ir.graphs import dominators
+from ..ir.ops import UNBOXED_MAX_OUT
+from ..ir.ops import UNBOXED_MULTI_RECORD
+from ..ir.ops import UNBOXED_MULTI_TUPLE
+from ..ir.ops import UNBOXED_RET_FLOAT
 from ..ir.ops import UNBOXED_RET_INT
+from ..ir.ops import UNBOXED_RET_MULTI
 from ..ir.ops import UNBOXED_RET_OBJ
+from ..ir.ops import UNBOXED_SLOT_BOOL
+from ..ir.ops import UNBOXED_SLOT_FLOAT
+from ..ir.ops import UNBOXED_SLOT_INT
+from ..ir.ops import UNBOXED_SLOT_REF
 from ..ir.ops import AllocInstance
 from ..ir.ops import ArrayAppendInt
 from ..ir.ops import ArrayCacheLoad
 from ..ir.ops import ArrayCacheSuspend
 from ..ir.ops import ArrayPopInt
 from ..ir.ops import ArrayUnlock
+from ..ir.ops import BoxBool
+from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
+from ..ir.ops import BuildTuple
 from ..ir.ops import ByteArrayExtend
 from ..ir.ops import ByteArrayExtendZero
 from ..ir.ops import Call
@@ -49,6 +64,7 @@ from ..ir.ops import CallC
 from ..ir.ops import CallKnown
 from ..ir.ops import CallLruCache
 from ..ir.ops import CallRecord
+from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import CopyFreeVars
 from ..ir.ops import DictPop
@@ -57,13 +73,16 @@ from ..ir.ops import GuardNonNull
 from ..ir.ops import GuardType
 from ..ir.ops import IntAbs
 from ..ir.ops import IntBinary
+from ..ir.ops import Item
 from ..ir.ops import Leaf
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
 from ..ir.ops import ListReversePrefix
+from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadMember
 from ..ir.ops import LoadStack
+from ..ir.ops import LoadTupleItem
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Op
 from ..ir.ops import Release
@@ -83,11 +102,17 @@ from ..ir.ops import StoreMember
 from ..ir.ops import StructPackInto
 from ..ir.ops import StructUnpackBytes
 from ..ir.ops import SwapLocal
+from ..ir.ops import TupleItem
+from ..ir.ops import UnboxedRetShape
+from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxIntIndex
+from ..ir.ops import UnboxNumber
 from ..ir.ops import WeakrefNew
 from ..ir.ops import is_s59_int
 from ..ir.ops import pack_unboxed_sig
+from ..ir.ops import unboxed_shape_hash
+from ..ir.ops import unpack_unboxed_sig_full
 from ..ir.optraits import VIRTUAL_LOOP_ITER_SET
 from ..ir.reps import Rep
 from ..ir.states import FrameState
@@ -593,19 +618,427 @@ def frameless_waiting_states(graph: Graph, code: types.CodeType) -> tuple[int, .
 
 
 ##
-# Typed unboxed-int signature planning
+# Typed unboxed signature & multi-return shape planning
 
 
-def compute_unboxed_sig(graph: Graph, code: types.CodeType) -> int:
+_SHAPE_LOCK = threading.Lock()
+_UNBOXED_RET_SHAPES: dict[int, tuple[int, weakref.ref[types.CodeType], UnboxedRetShape]] = {}
+_UNBOXED_SHAPE_FINALIZERS: dict[int, weakref.finalize] = {}
+
+
+def _discard_unboxed_ret_shape(state_addr: int, sig: int) -> None:
+    with _SHAPE_LOCK:
+        cur = _UNBOXED_RET_SHAPES.get(state_addr)
+        if cur is not None and cur[0] == sig:
+            _UNBOXED_RET_SHAPES.pop(state_addr, None)
+            _UNBOXED_SHAPE_FINALIZERS.pop(state_addr, None)
+
+
+def register_unboxed_ret_shape(
+        code: types.CodeType,
+        state_addr: int,
+        sig: int,
+        shape: UnboxedRetShape | None,
+) -> None:
+    """Publish (or clear) the `UnboxedRetShape` for `state_addr` synchronized with `_rt.set_unboxed_entry`."""
+
+    if not state_addr:
+        return
+    with _SHAPE_LOCK:
+        if sig <= 0 or shape is None:
+            _UNBOXED_RET_SHAPES.pop(state_addr, None)
+            fin = _UNBOXED_SHAPE_FINALIZERS.pop(state_addr, None)
+            if fin is not None:
+                fin.detach()
+            return
+        old_fin = _UNBOXED_SHAPE_FINALIZERS.pop(state_addr, None)
+        if old_fin is not None:
+            old_fin.detach()
+        _UNBOXED_RET_SHAPES[state_addr] = (sig, weakref.ref(code), shape)
+        _UNBOXED_SHAPE_FINALIZERS[state_addr] = weakref.finalize(
+            code,
+            _discard_unboxed_ret_shape,
+            state_addr,
+            sig,
+        )
+
+
+def lookup_unboxed_ret_shape(state_addr: int, expected_sig: int) -> UnboxedRetShape | None:
+    """Return the published `UnboxedRetShape` for `state_addr` if it still matches `expected_sig`, else `None`."""
+
+    if not state_addr or expected_sig <= 0:
+        return None
+    with _SHAPE_LOCK:
+        entry = _UNBOXED_RET_SHAPES.get(state_addr)
+        if entry is None:
+            return None
+        sig, code_ref, shape = entry
+        if sig != expected_sig or code_ref() is None:
+            return None
+        return shape
+
+
+def _is_nofin_record_cls(cls: type) -> bool:
+    return all('__del__' not in c.__dict__ for c in cls.__mro__ if c is not object)
+
+
+def _natural_slot_rep(v: Value) -> Rep:
+    if (
+        v.rep is Rep.INT or
+        isinstance(v, BoxInt) or
+        (isinstance(v, Const) and is_s59_int(v.obj)) or
+        (isinstance(v, MaterializeLocal) and len(v.args) == 1 and v.args[0].rep is Rep.INT)
+    ):
+        return Rep.INT
+    if (
+        v.rep is Rep.FLOAT or
+        isinstance(v, BoxFloat) or
+        (isinstance(v, Const) and type(v.obj) is float) or
+        (isinstance(v, MaterializeLocal) and len(v.args) == 1 and v.args[0].rep is Rep.FLOAT)
+    ):
+        return Rep.FLOAT
+    if (
+        v.rep is Rep.BOOL or
+        isinstance(v, BoxBool) or
+        (isinstance(v, Const) and type(v.obj) is bool)
+    ):
+        return Rep.BOOL
+    return Rep.REF
+
+
+_REP_CODE: ta.Mapping[Rep, int] = frozendict({
+    Rep.REF: UNBOXED_SLOT_REF,
+    Rep.INT: UNBOXED_SLOT_INT,
+    Rep.FLOAT: UNBOXED_SLOT_FLOAT,
+    Rep.BOOL: UNBOXED_SLOT_BOOL,
+})
+
+
+@dc.dataclass(frozen=True, slots=True)
+class MultiRetPlan:
+    """Shared callee multi-return analysis result used by both `compute_unboxed_plan` and `FramelessHelper`."""
+
+    multi_kind: int
+    out_reps: tuple[Rep, ...]
+    shape_hash: int
+    shape: UnboxedRetShape | None
+    ctor_slots: ta.Mapping[Op, tuple[Value, ...]]
+    skip_ops: frozenset[Op]
+
+
+def analyze_multi_ret_plan(
+        order: ta.Sequence[Block],
+        bailed_at: ta.Mapping[Block, Op],
+        argcount: int,
+        *,
+        allow_record: bool = True,
+        make_shape: bool = False,
+) -> MultiRetPlan | None:
     """
-    Analyze a frameless-eligible `graph`/`code` and compute its typed unboxed-int calling convention signature
-    (`pack_unboxed_sig(arg_int_mask, ret_kind, nparams)`), or `0` when neither any argument nor the return value
-    benefits from raw s59 `int64_t` passing.
+    Recognize uniform 1..4-slot `BuildTuple` or pure dataclass `CallRecord` returns across all reachable
+    non-bailed `Return` blocks in `order`. Single source of truth for `compute_unboxed_plan` and `init_slots`.
+    """
+
+    ret_blocks: list[Block] = []
+    local_reads: set[int] = set()
+    local_writes: dict[int, int] = {}
+    val_arg_users: dict[Value, list[Op]] = {}
+    val_state_users: dict[Value, list[Op | Block]] = {}
+    val_phi_or_nonret_term: set[Value] = set()
+    ret_val_blocks: dict[Value, list[Block]] = {}
+
+    for blk in order:
+        for phi in blk.phis:
+            val_phi_or_nonret_term.update(phi.incoming)
+
+        bail_op = bailed_at.get(blk)
+        bailed = False
+        for op in blk.ops:
+            if op is bail_op:
+                if op.state is not None:
+                    for sv in op.state.values():
+                        val_state_users.setdefault(sv, []).append(op)
+                bailed = True
+                break
+
+            if isinstance(op, LoadLocal):
+                local_reads.add(op.index)
+            elif isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)):
+                local_writes[op.index] = local_writes.get(op.index, 0) + 1
+            elif isinstance(op, CopyFreeVars):
+                for idx in range(op.base, op.base + op.count):
+                    local_writes[idx] = local_writes.get(idx, 0) + 1
+
+            for a in op.args:
+                val_arg_users.setdefault(a, []).append(op)
+
+            if op.state is not None and not op_never_leaves(op):
+                for sv in op.state.values():
+                    val_state_users.setdefault(sv, []).append(op)
+
+        if not bailed and blk.term is not None:
+            term = blk.term
+            if isinstance(term, Return):
+                ret_blocks.append(blk)
+                ret_val_blocks.setdefault(term.value, []).append(blk)
+            else:
+                val_phi_or_nonret_term.update(term.operands())
+                if isinstance(term, (Leave, Raise, ForIter)) and term.state is not None:
+                    for sv in term.state.values():
+                        val_state_users.setdefault(sv, []).append(blk)
+
+    if not ret_blocks:
+        return None
+
+    # Validate each Return block and check uniform shape across all Return blocks.
+    common_kind: int | None = None
+    common_nout: int | None = None
+    common_rec_key: tuple[ta.Any, ...] | None = None
+    rec_meta: tuple[type, ta.Any, int] | None = None  # (cls, ctor, init_ver)
+    per_ret: list[tuple[Block, Op, int, tuple[Value, ...], set[Op]]] = []
+
+    for blk in ret_blocks:
+        term = check.isinstance(blk.term, Return)
+        ctor_op = term.value
+        if not isinstance(ctor_op, (BuildTuple, CallRecord)):
+            return None
+
+        c_idx = -1
+        for i, op in enumerate(blk.ops):
+            if op is ctor_op:
+                c_idx = i
+                break
+        if c_idx < 0:
+            return None
+
+        if isinstance(ctor_op, BuildTuple):
+            if not (1 <= len(ctor_op.args) <= UNBOXED_MAX_OUT):
+                return None
+            r_kind = UNBOXED_MULTI_TUPLE
+            fargs = tuple(ctor_op.args)
+            r_key = None
+        else:
+            if not allow_record or not ctor_op.pure:
+                return None
+            ctor = ctor_op.ctor
+            if (
+                ctor.kind != 'dataclass' or
+                ctor.meta_addr != 0 or
+                ctor.init_fn is None or
+                not ctor.stores_addr or
+                not (1 <= ctor.nfields <= UNBOXED_MAX_OUT) or
+                len(ctor.field_map) != ctor.nfields or
+                len(ctor_op.args) != 2 + ctor.nfields or
+                ctor_op.state is None or
+                not isinstance(ctor_op.args[0], Const) or
+                not isinstance(ctor_op.args[0].obj, type) or
+                id(ctor_op.args[0].obj) != ctor.type_addr or
+                sorted(idx for _, idx in ctor.field_map) != list(range(ctor.nfields))
+            ):
+                return None
+            # Reject constant-default stores (`(e & 2) != 0`), which embed raw `PyObject *` pointers.
+            stores_chk = (ct.c_uint64 * (2 * ctor.nfields)).from_address(ctor.stores_addr)
+            if any(
+                (stores_chk[2 * wi] & 2) != 0 or stores_chk[2 * wi + 1] >= ctor.nfields
+                for wi in range(ctor.nfields)
+            ):
+                return None
+            cls = ctor_op.args[0].obj
+            if not _is_nofin_record_cls(cls):
+                return None
+            init_ver = _rt.code_version(ctor.init_fn.__code__)
+            if not init_ver:
+                return None
+            if ctor.cell_addr:
+                cell_raw = ctor.cell_addr & ~1
+                want = object.__setattr__ if (ctor.cell_addr & 1) else object
+                found_cell = None
+                for c in (ctor.init_fn.__closure__ or ()):
+                    if id(c) == cell_raw:
+                        found_cell = c
+                        break
+                if found_cell is None:
+                    return None
+                try:
+                    if found_cell.cell_contents is not want:
+                        return None
+                except ValueError:
+                    return None
+            r_kind = UNBOXED_MULTI_RECORD
+            fargs = tuple(ctor_op.args[2:])
+            r_key = (id(cls), ctor.version, ctor.field_map, ctor.new_fn_addr, ctor.new_code_addr, ctor.cell_addr)
+            if rec_meta is None:
+                rec_meta = (cls, ctor, init_ver)
+
+        if common_kind is None:
+            common_kind = r_kind
+            common_nout = len(fargs)
+            common_rec_key = r_key
+        elif common_kind != r_kind or common_nout != len(fargs) or common_rec_key != r_key:
+            return None
+
+        # Validate every op in `blk.ops[c_idx + 1:]` (tail between `ctor_op` and `Return`).
+        tail_ops = blk.ops[c_idx + 1:]
+        tail_set = set(tail_ops)
+        dead_tail: set[Op] = set()
+        dead_swaps: set[Op] = set()
+        for t_op in tail_ops:
+            if isinstance(t_op, Close):
+                if t_op.args and t_op.args[0] is ctor_op:
+                    return None
+                if t_op.args and t_op.args[0] in dead_swaps:
+                    dead_tail.add(t_op)
+                continue
+
+            if (
+                isinstance(t_op, StoreLocal) and
+                t_op.args and t_op.args[0] is ctor_op and
+                t_op.index >= argcount and
+                t_op.index not in local_reads and
+                local_writes.get(t_op.index, 0) == 1
+            ):
+                dead_tail.add(t_op)
+                continue
+
+            if (
+                isinstance(t_op, SwapLocal) and
+                t_op.args and t_op.args[0] is ctor_op and
+                t_op.index >= argcount and
+                t_op.index not in local_reads and
+                local_writes.get(t_op.index, 0) == 1 and
+                t_op not in val_phi_or_nonret_term and
+                t_op not in ret_val_blocks and
+                all(
+                    u in tail_set and isinstance(u, (Close, Release)) and u.args == [t_op]
+                    for u in val_arg_users.get(t_op, ())
+                ) and
+                not val_state_users.get(t_op)
+            ):
+                dead_tail.add(t_op)
+                dead_swaps.add(t_op)
+                continue
+
+            if isinstance(t_op, Release) and len(t_op.args) == 1 and t_op.args[0] in dead_swaps:
+                dead_tail.add(t_op)
+                continue
+
+            return None
+
+        # Verify `ctor_op` has no uses outside `Return` of `blk` and `dead_tail`.
+        if ctor_op in val_phi_or_nonret_term or ret_val_blocks.get(ctor_op) != [blk]:
+            return None
+        if any(u not in dead_tail for u in val_arg_users.get(ctor_op, ())):
+            return None
+        if any(u not in dead_tail for u in val_state_users.get(ctor_op, ())):
+            return None
+
+        per_ret.append((blk, ctor_op, c_idx, fargs, dead_tail))
+
+    ck = check.not_none(common_kind)
+    cn = check.not_none(common_nout)
+    # Unify slot reps across all Return blocks.
+    unified_reps: list[Rep] = []
+    for k in range(cn):
+        reps_k = {_natural_slot_rep(fargs[k]) for _, _, _, fargs, _ in per_ret}
+        unified_reps.append(next(iter(reps_k)) if len(reps_k) == 1 else Rep.REF)
+    out_reps = tuple(unified_reps)
+
+    # Determine skipped ops: `dead_tail` plus sole-use `BoxInt`/`BoxFloat`/`BoxBool` (and their tail `Close`s)
+    # for scalar output slots.
+    skip_ops: set[Op] = set()
+    ctor_slots: dict[Op, tuple[Value, ...]] = {}
+    for blk, ctor_op, c_idx, fargs, dead_tail in per_ret:
+        ctor_slots[ctor_op] = fargs
+        skip_ops.update(dead_tail)
+        tail_ops = blk.ops[c_idx + 1:]
+        tail_set = set(tail_ops)
+        blk_ops_before = set(blk.ops[:c_idx])
+
+        box_reps: dict[Op, set[Rep]] = {}
+        for k, a in enumerate(fargs):
+            if isinstance(a, (BoxInt, BoxFloat, BoxBool)) and a in blk_ops_before:
+                box_reps.setdefault(a, set()).add(out_reps[k])
+
+        for bx, reps_used in box_reps.items():
+            if Rep.REF in reps_used:
+                continue
+            if bx in val_phi_or_nonret_term or bx in ret_val_blocks:
+                continue
+            arg_u = val_arg_users.get(bx, ())
+            if not all(
+                u is ctor_op or u in dead_tail or (isinstance(u, Close) and u in tail_set)
+                for u in arg_u
+            ):
+                continue
+            st_u = val_state_users.get(bx, ())
+            if not all(u is ctor_op or u in dead_tail for u in st_u):
+                continue
+            if ctor_op.state is not None and bx in ctor_op.state.drops:
+                continue
+            skip_ops.add(bx)
+            for u in arg_u:
+                if isinstance(u, Close) and u in tail_set:
+                    skip_ops.add(u)
+
+    rep_codes = tuple(_REP_CODE[r] for r in out_reps)
+    if ck == UNBOXED_MULTI_RECORD:
+        cls_r, ctor_r, init_ver_r = check.not_none(rec_meta)
+        s_hash = unboxed_shape_hash(
+            id(cls_r),
+            ctor_r.version,
+            ctor_r.field_map,
+            ctor_r.new_code_addr,
+            init_ver_r,
+            ctor_r.cell_addr,
+        )
+        shape: UnboxedRetShape | None = None
+        if make_shape:
+            n_words = 2 * ctor_r.nfields
+            rw = _rt.RawWords(n_words)
+            src_arr = (ct.c_uint64 * n_words).from_address(ctor_r.stores_addr)
+            for wi in range(n_words):
+                rw.write_u64(wi, src_arr[wi])
+            owned_ctor = ctor_r._replace(stores_addr=rw.addr)
+            shape = UnboxedRetShape(
+                kind='record',
+                out_rep_codes=rep_codes,
+                shape_hash=s_hash,
+                cls=cls_r,
+                ctor=owned_ctor,
+                init_ver=init_ver_r,
+                stores_rw=rw,
+            )
+    else:
+        s_hash = 0
+        shape = UnboxedRetShape(kind='tuple', out_rep_codes=rep_codes) if make_shape else None
+
+    return MultiRetPlan(
+        multi_kind=ck,
+        out_reps=out_reps,
+        shape_hash=s_hash,
+        shape=shape,
+        ctor_slots=ctor_slots,
+        skip_ops=frozenset(skip_ops),
+    )
+
+
+def compute_unboxed_plan(
+        graph: Graph,
+        code: types.CodeType,
+        *,
+        allow_record: bool = True,
+) -> tuple[int, UnboxedRetShape | None]:
+    """
+    Analyze a frameless-eligible `graph`/`code` and compute its typed unboxed calling convention signature and
+    optional `UnboxedRetShape`:
+    - `arg_int_mask`: strict `UnboxInt`/`UnboxIntIndex` params passed as raw s59 `int64_t`
+    - `arg_float_mask`: strict `UnboxFloat` params passed as raw IEEE-754 `double` (disjoint from `arg_int_mask`)
+    - `ret_kind`: priority `UNBOXED_RET_INT` -> `UNBOXED_RET_FLOAT` -> `UNBOXED_RET_MULTI` (`TUPLE`/`RECORD`) -> `OBJ`.
     """
 
     nparams = code.co_argcount + code.co_kwonlyargcount
     if not (0 <= nparams <= FRAMELESS_MAX_ARGS):
-        return 0
+        return 0, None
 
     self_code_addr = id(code)
     self_state_addr = _rt.code_state_addr(code)
@@ -629,25 +1062,31 @@ def compute_unboxed_sig(graph: Graph, code: types.CodeType) -> int:
             elif isinstance(op, LoadLocal) and 0 <= op.index < nparams:
                 param_loads[op] = op.index
 
-    disqualified: set[int] = set(direct_written)
-    seen_unbox: set[int] = set()
+    disqualified_int: set[int] = set(direct_written)
+    disqualified_flt: set[int] = set(direct_written)
+    seen_unbox_int: set[int] = set()
+    seen_unbox_flt: set[int] = set()
 
     def _check_state(st: FrameState) -> None:
         for v in st.drops:
             if (pidx := param_loads.get(v)) is not None:
-                disqualified.add(pidx)
+                disqualified_int.add(pidx)
+                disqualified_flt.add(pidx)
 
         for entry in st.stack:
             if entry.owned and not entry.dup and (pidx := param_loads.get(entry.value)) is not None:
-                disqualified.add(pidx)
+                disqualified_int.add(pidx)
+                disqualified_flt.add(pidx)
 
     n_returns = 0
     all_ret_int = True
+    all_ret_float = True
     for blk in order:
         for phi in blk.phis:
             for inc in phi.incoming:
                 if (pidx := param_loads.get(inc)) is not None:
-                    disqualified.add(pidx)
+                    disqualified_int.add(pidx)
+                    disqualified_flt.add(pidx)
 
         bail_op = bailed_at.get(blk)
         bailed = False
@@ -661,11 +1100,20 @@ def compute_unboxed_sig(graph: Graph, code: types.CodeType) -> int:
             for a in op.args:
                 if (pidx := param_loads.get(a)) is not None:
                     if isinstance(op, (UnboxInt, UnboxIntIndex)):
-                        seen_unbox.add(pidx)
-                    elif (isinstance(op, GuardType) and op.cls is int) or isinstance(op, GuardNonNull):
+                        seen_unbox_int.add(pidx)
+                        disqualified_flt.add(pidx)
+                    elif isinstance(op, UnboxFloat):
+                        seen_unbox_flt.add(pidx)
+                        disqualified_int.add(pidx)
+                    elif isinstance(op, GuardType) and op.cls is int:
+                        disqualified_flt.add(pidx)
+                    elif isinstance(op, GuardType) and op.cls is float:
+                        disqualified_int.add(pidx)
+                    elif isinstance(op, GuardNonNull):
                         pass
                     else:
-                        disqualified.add(pidx)
+                        disqualified_int.add(pidx)
+                        disqualified_flt.add(pidx)
 
             if op.state is not None and not op_never_leaves(op):
                 _check_state(op.state)
@@ -674,7 +1122,8 @@ def compute_unboxed_sig(graph: Graph, code: types.CodeType) -> int:
             term = blk.term
             for a in term.operands():
                 if (pidx := param_loads.get(a)) is not None:
-                    disqualified.add(pidx)
+                    disqualified_int.add(pidx)
+                    disqualified_flt.add(pidx)
 
             if isinstance(term, (Leave, Raise, ForIter)) and term.state is not None:
                 _check_state(term.state)
@@ -689,14 +1138,49 @@ def compute_unboxed_sig(graph: Graph, code: types.CodeType) -> int:
                     (isinstance(v, MaterializeLocal) and len(v.args) == 1 and v.args[0].rep is Rep.INT)
                 ):
                     all_ret_int = False
+                if not (
+                    v.rep is Rep.FLOAT or
+                    (isinstance(v, Const) and type(v.obj) is float) or
+                    isinstance(v, BoxFloat) or
+                    (isinstance(v, MaterializeLocal) and len(v.args) == 1 and v.args[0].rep is Rep.FLOAT)
+                ):
+                    all_ret_float = False
 
     arg_int_mask = 0
+    arg_float_mask = 0
     for i in range(nparams):
-        if i in seen_unbox and i not in disqualified:
+        if i in seen_unbox_int and i not in disqualified_int:
             arg_int_mask |= 1 << i
+        elif i in seen_unbox_flt and i not in disqualified_flt:
+            arg_float_mask |= 1 << i
 
-    ret_kind = UNBOXED_RET_INT if (n_returns > 0 and all_ret_int) else UNBOXED_RET_OBJ
-    return pack_unboxed_sig(arg_int_mask, ret_kind, nparams)
+    if n_returns > 0 and all_ret_int:
+        return pack_unboxed_sig(arg_int_mask, UNBOXED_RET_INT, nparams, arg_float_mask=arg_float_mask), None
+
+    if n_returns > 0 and all_ret_float:
+        return pack_unboxed_sig(arg_int_mask, UNBOXED_RET_FLOAT, nparams, arg_float_mask=arg_float_mask), None
+
+    if n_returns > 0:
+        mplan = analyze_multi_ret_plan(order, bailed_at, nparams, allow_record=allow_record, make_shape=True)
+        if mplan is not None:
+            sig = pack_unboxed_sig(
+                arg_int_mask,
+                UNBOXED_RET_MULTI,
+                nparams,
+                arg_float_mask=arg_float_mask,
+                multi_kind=mplan.multi_kind,
+                out_reps=mplan.out_reps,
+                shape_hash=mplan.shape_hash,
+            )
+            return sig, mplan.shape
+
+    return pack_unboxed_sig(arg_int_mask, UNBOXED_RET_OBJ, nparams, arg_float_mask=arg_float_mask), None
+
+
+def compute_unboxed_sig(graph: Graph, code: types.CodeType, *, allow_record: bool = False) -> int:
+    """Backwards-compatible wrapper returning just the packed signature (defaults `allow_record=False` for Vault)."""
+
+    return compute_unboxed_plan(graph, code, allow_record=allow_record)[0]
 
 
 def _is_int_like_call_arg(a: Value) -> bool:
@@ -708,10 +1192,19 @@ def _is_int_like_call_arg(a: Value) -> bool:
     )
 
 
+def _is_float_like_call_arg(a: Value) -> bool:
+    return (
+        a.rep is Rep.FLOAT or
+        isinstance(a, BoxFloat) or
+        (isinstance(a, Const) and type(a.obj) is float) or
+        (isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.FLOAT)
+    )
+
+
 def unboxed_waiting_states(graph: Graph, code: types.CodeType) -> tuple[int, ...]:
     """
-    Callee `state_addr`s called via frameless-eligible `CallKnown`/`CallBound` with int-like args or an `UnboxInt`
-    result consumer whose unboxed-int readiness is still unsettled (`_rt.state_unboxed_sig == 0`), so the engine can
+    Callee `state_addr`s called via frameless-eligible `CallKnown`/`CallBound` with scalar args or an unbox/field/item
+    result consumer whose unboxed readiness is still unsettled (`_rt.state_unboxed_sig == 0`), so the engine can
     retier this caller once those callees publish a `fast_unboxed_target`.
     """
 
@@ -719,15 +1212,28 @@ def unboxed_waiting_states(graph: Graph, code: types.CodeType) -> tuple[int, ...
         return ()
 
     self_state_addr = _rt.code_state_addr(code)
+    reachable = graph.reachable()
+    ub_consumed: set[Value] = set()
+    for blk in reachable:
+        for op in blk.ops:
+            if (
+                isinstance(
+                    op,
+                    (UnboxInt, UnboxIntIndex, UnboxFloat, UnboxNumber, LoadField, TupleItem, LoadTupleItem, Item),
+                ) and
+                op.args
+            ):
+                ub_consumed.add(op.args[0])
+
     seen: set[int] = set()
     out: list[int] = []
-    for blk in graph.reachable():
-        unboxed_results = {op.args[0] for op in blk.ops if isinstance(op, (UnboxInt, UnboxIntIndex))}
+    for blk in reachable:
         for op in blk.ops:
             if isinstance(op, CallKnown):
                 call_args = [op.args[1], *op.args[2:]] if op.has_self else list(op.args[2:])
                 if (
                     not op.unboxed_sig and
+                    not op.ret_ub_sig and
                     op.exact and
                     not op.is_generator and
                     op.self_known and
@@ -737,7 +1243,10 @@ def unboxed_waiting_states(graph: Graph, code: types.CodeType) -> tuple[int, ...
                     op.state_addr and
                     op.state_addr != self_state_addr and
                     op.state_addr not in seen and
-                    (op in unboxed_results or any(_is_int_like_call_arg(a) for a in call_args)) and
+                    (
+                        op in ub_consumed or
+                        any(_is_int_like_call_arg(a) or _is_float_like_call_arg(a) for a in call_args)
+                    ) and
                     _rt.state_unboxed_sig(op.state_addr) == 0
                 ):
                     seen.add(op.state_addr)
@@ -747,13 +1256,17 @@ def unboxed_waiting_states(graph: Graph, code: types.CodeType) -> tuple[int, ...
                 call_args = list(op.args[1:])
                 if (
                     not op.unboxed_sig and
+                    not op.ret_ub_sig and
                     not op.ctor and
                     not op.observed and
                     0 <= len(call_args) <= FRAMELESS_MAX_ARGS and
                     op.state_addr and
                     op.state_addr != self_state_addr and
                     op.state_addr not in seen and
-                    (op in unboxed_results or any(_is_int_like_call_arg(a) for a in call_args)) and
+                    (
+                        op in ub_consumed or
+                        any(_is_int_like_call_arg(a) or _is_float_like_call_arg(a) for a in call_args)
+                    ) and
                     _rt.state_unboxed_sig(op.state_addr) == 0
                 ):
                     seen.add(op.state_addr)
@@ -920,7 +1433,15 @@ def can_frameless_coro(
     return coro_start
 
 
-def frameless_params(argcount: int) -> list[tuple[Ty, str]]:
-    """MIR parameter list for a frameless entry of `argcount` positional arguments."""
+def frameless_params(argcount: int, *, unboxed_sig: int = 0) -> list[tuple[Ty, str]]:
+    """MIR parameter list for a frameless or typed unboxed entry of `argcount` positional arguments."""
 
-    return [(Ty.L, 'tstate'), (Ty.L, 'func'), (Ty.L, 'tid'), *((Ty.L, f'a{i}') for i in range(argcount))]
+    if not unboxed_sig:
+        return [(Ty.L, 'tstate'), (Ty.L, 'func'), (Ty.L, 'tid'), *((Ty.L, f'a{i}') for i in range(argcount))]
+    info = unpack_unboxed_sig_full(unboxed_sig)
+    params: list[tuple[Ty, str]] = [(Ty.L, 'tstate'), (Ty.L, 'func'), (Ty.L, 'tid')]
+    for i in range(argcount):
+        params.append((Ty.D if ((info.arg_float_mask >> i) & 1) else Ty.L, f'a{i}'))
+    if info.ret_kind in (UNBOXED_RET_FLOAT, UNBOXED_RET_MULTI):
+        params.append((Ty.L, 'out_buf'))
+    return params

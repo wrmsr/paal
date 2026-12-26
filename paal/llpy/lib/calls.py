@@ -19,6 +19,7 @@ from ..layouts import ROTE
 from ..layouts import STOP_ITER_VALUE_OFF
 from ..layouts import PyAsyncMethods
 from ..layouts import PyCode
+from ..layouts import PyDictKeys
 from ..layouts import PyFrame
 from ..layouts import PyFunction
 from ..layouts import PyList
@@ -32,10 +33,11 @@ from ..types import atomic_load_i32_relaxed
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_load_ptr_relaxed
 from ..types import atomic_load_u8_relaxed
+from ..types import atomic_load_u32_relaxed
 from ..types import atomic_load_u64_acquire
 from ..types import atomic_load_u64_relaxed
 from ..types import atomic_store_u8_release
-from ..types import atomic_store_u64_relaxed
+from ..types import atomic_store_u32_relaxed
 from ..types import atomic_store_u64_release
 from ..types import bool_
 from ..types import call_ptr
@@ -77,6 +79,7 @@ from ..types import u16
 from ..types import u32
 from ..types import u64
 from ..types import unlikely
+from .attrs import ll_load_managed_dict
 from .builtins import ll_for_iter_map_filter
 from .runtime import ll_code_local_monitors_active
 from .runtime import ll_tcs_get
@@ -260,6 +263,10 @@ SPECIAL_METHOD_SUG_OFF: int = LL['special_method_suggestion_offset']
 
 ATTR_INLINE: int = LL['attr_inline']
 ATTR_SLOT: int = LL['attr_slot']
+ATTR_DICT: int = LL['attr_dict']
+ATTR_CLASS: int = LL['attr_class']
+ATTR_CLASS_IMMORTAL_BIT: int = 1 << 16
+HEAPTYPE_CACHED_KEYS_OFF: int = OBJ.heaptype_cached_keys_offset
 MAX_BOUND_BYTES: int = LL['max_bound'] * 8
 MAX_BOUND_P1_BYTES: int = (LL['max_bound'] + 1) * 8
 
@@ -684,6 +691,131 @@ def ll_getattr(tstate: ptr, frame: ptr, owner: ptr, oparg: u32) -> ptr:
     return res
 
 
+# Write-once 8-slot x 3-word per-site polymorphic LOAD_ATTR cache (`SiteWords(25)` = 200 bytes):
+#   slot i at `words + i * 24` : w0 (release-published meta), w1 (aux ptr/val), w2 (aux flags/keys_ver)
+#   lock byte at `words + 192`, atomic u32 `fills` counter at `words + 196`.
+# Slots transition strictly `0 -> final_w0` via release store, so an acquire load seeing `w0 >> 32 == ver`
+# guarantees `w1`/`w2` are immutable forever with zero tearing and zero read-side locks.
+# cpy: Python/bytecodes.c:_LOAD_ATTR_INSTANCE_VALUE, Python/bytecodes.c:_LOAD_ATTR_SLOT
+# cpy: Python/bytecodes.c:_LOAD_ATTR_NONDESCRIPTOR_WITH_VALUES, Objects/object.c:_PyObject_GenericGetAttrWithDict
+@mir_inline
+def _attr_site_eval(
+        owner: ptr,
+        tp: ptr,
+        name: ptr,
+        ver: u32,
+        w0: u64,
+        w1: u64,
+        w2: u64,
+        tid: u64,
+        is_frameless: bool_,
+) -> ptr:
+    kind: u32 = u32(w0 & u64(0xf))
+    if kind == u32(ATTR_INLINE):
+        val_off: i64 = i64((w0 >> u64(16)) & u64(0xffff))
+        valid_off: i64 = i64((w0 >> u64(4)) & u64(0xfff))
+        if atomic_load_u8_relaxed(owner, valid_off) != u8(0):
+            slot_in: ptr = owner + val_off
+            v_in: ptr = atomic_load_ptr_acquire(slot_in)
+            if v_in != NULL:
+                got_in: ptr = sr_try_new_compare_strong(slot_in, v_in, tid)
+                if got_in != NULL:
+                    return got_in
+                return ptr(1) if is_frameless else NULL
+            if w1 != u64(0) and atomic_load_u8_relaxed(owner, valid_off) != u8(0):
+                if (w2 & u64(1)) != u64(0):
+                    return ptr(w1)
+                if PyType(tp).tp_version_tag == ver:
+                    incref(ptr(w1), tid)
+                    return ptr(w1)
+            return NULL
+
+        got_md: ptr = stub_call(ll_load_managed_dict, owner, name, NULL, tid)
+        if u64(got_md) > u64(1):
+            return got_md
+        if got_md == ptr(1) and w1 != u64(0):
+            if (w2 & u64(1)) != u64(0):
+                return ptr(w1)
+            if PyType(tp).tp_version_tag == ver:
+                incref(ptr(w1), tid)
+                return ptr(w1)
+        return NULL
+
+    if kind == u32(ATTR_SLOT):
+        slot_sl: ptr = owner + i64((w0 >> u64(16)) & u64(0xffff))
+        v_sl: ptr = atomic_load_ptr_acquire(slot_sl)
+        if v_sl != NULL:
+            got_sl: ptr = sr_try_new_compare_strong(slot_sl, v_sl, tid)
+            if got_sl != NULL:
+                return got_sl
+            return ptr(1) if is_frameless else NULL
+        return NULL
+
+    if kind == u32(ATTR_CLASS):
+        val_c: ptr = ptr(w1)
+        valid_off_c: i64 = i64((w0 >> u64(4)) & u64(0xfff))
+        ok_c: bool_ = True
+        if valid_off_c != 0:
+            if atomic_load_u8_relaxed(owner, valid_off_c) != u8(0):
+                keys_c: ptr = load_ptr(tp, HEAPTYPE_CACHED_KEYS_OFF)
+                if unlikely(
+                    keys_c == NULL or
+                    PyDictKeys(keys_c).dk_version != u32(w2) or
+                    atomic_load_u8_relaxed(owner, valid_off_c) == u8(0),
+                ):
+                    ok_c = False
+            else:
+                got_ov: ptr = stub_call(ll_load_managed_dict, owner, name, NULL, tid)
+                if u64(got_ov) > u64(1):
+                    return got_ov
+                if got_ov != ptr(1):
+                    ok_c = False
+        if ok_c:
+            if (w0 & u64(ATTR_CLASS_IMMORTAL_BIT)) != u64(0):
+                return val_c
+            if PyType(tp).tp_version_tag == ver:
+                incref(val_c, tid)
+                return val_c
+        return NULL
+
+    if kind == u32(ATTR_DICT):
+        valid_off_d: i64 = i64((w0 >> u64(4)) & u64(0xfff))
+        if atomic_load_u8_relaxed(owner, valid_off_d) == u8(0):
+            got_d: ptr = stub_call(ll_load_managed_dict, owner, name, NULL, tid)
+            if u64(got_d) > u64(1):
+                return got_d
+        return NULL
+
+    return NULL
+
+
+# cpy: none (PAAL write-once per-site attribute cache insertion)
+@mir_inline
+def _attr_site_insert(words: ptr, nw0: u64, nw1: u64, nw2: u64) -> None:
+    if casb(words + 192, 0, 1):
+        fills: u32 = atomic_load_u32_relaxed(words, 196)
+        if fills < u32(32):
+            atomic_store_u32_relaxed(words, 196, fills + u32(1))
+        if nw0 != u64(0):
+            nver: u32 = u32(nw0 >> u64(32))
+            i0: i64 = i64((nver ^ (nver >> u32(5))) & u32(7))
+            s0: ptr = words + i0 * 24
+            cur0: u64 = atomic_load_u64_relaxed(s0)
+            if cur0 == u64(0):
+                store_u64(s0, 8, nw1)
+                store_u64(s0, 16, nw2)
+                atomic_store_u64_release(s0, nw0)
+            elif u32(cur0 >> u64(32)) != nver:
+                i1: i64 = (i0 + 1) & 7
+                s1: ptr = words + i1 * 24
+                cur1: u64 = atomic_load_u64_relaxed(s1)
+                if cur1 == u64(0):
+                    store_u64(s1, 8, nw1)
+                    store_u64(s1, 16, nw2)
+                    atomic_store_u64_release(s1, nw0)
+        atomic_store_u8_release(words + 192, u8(0))
+
+
 # cpy: Python/bytecodes.c:_LOAD_ATTR_INSTANCE_VALUE, Python/bytecodes.c:_LOAD_ATTR_SLOT
 @mir_fn
 def ll_getattr_site(tstate: ptr, frame: ptr, owner: ptr, oparg: u32, words: ptr) -> ptr:
@@ -703,41 +835,42 @@ def ll_getattr_site(tstate: ptr, frame: ptr, owner: ptr, oparg: u32, words: ptr)
     ver: u32 = PyType(tp).tp_version_tag
     same_ver: bool_ = False
     if ver != u32(0):
-        idx: i64 = i64((ver ^ (ver >> u32(5))) & u32(7))
-        w0: u64 = atomic_load_u64_relaxed(words, idx * 8)
+        idx0: i64 = i64((ver ^ (ver >> u32(5))) & u32(7))
+        slot: ptr = words + idx0 * 24
+        w0: u64 = atomic_load_u64_acquire(slot)
+        if u32(w0 >> u64(32)) != ver and w0 != u64(0):
+            slot = words + ((idx0 + 1) & 7) * 24
+            w0 = atomic_load_u64_acquire(slot)
         if u32(w0 >> u64(32)) == ver:
             same_ver = True
-            kind: u32 = u32(w0 & u64(0xf))
-            val_off: i64 = i64((w0 >> u64(16)) & u64(0xffff))
             tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
-            if kind == u32(ATTR_INLINE):
-                valid_off: i64 = i64((w0 >> u64(4)) & u64(0xfff))
-                if atomic_load_u8_relaxed(owner, valid_off) != u8(0):
-                    slot_in: ptr = owner + val_off
-                    v_in: ptr = atomic_load_ptr_acquire(slot_in)
-                    if v_in != NULL:
-                        got_in: ptr = sr_try_new_compare_strong(slot_in, v_in, tid)
-                        if got_in != NULL:
-                            return got_in
-
-            elif kind == u32(ATTR_SLOT):
-                slot_sl: ptr = owner + val_off
-                v_sl: ptr = atomic_load_ptr_acquire(slot_sl)
-                if v_sl != NULL:
-                    got_sl: ptr = sr_try_new_compare_strong(slot_sl, v_sl, tid)
-                    if got_sl != NULL:
-                        return got_sl
+            hit: ptr = _attr_site_eval(
+                owner,
+                tp,
+                name,
+                ver,
+                w0,
+                load_u64(slot, 8),
+                load_u64(slot, 16),
+                tid,
+                False,
+            )
+            if hit != NULL:
+                return hit
 
     res: ptr = cpy.PyObject_GetAttr(owner, name)
     if res != NULL and not same_ver and PyObj(owner).ob_type == tp:
-        fills: u64 = atomic_load_u64_relaxed(words, 64)
-        if fills < u64(32):
-            atomic_store_u64_relaxed(words, 64, fills + u64(1))
-            nw0: u64 = call_ptr(ptr(RT_PLAN_ATTR_SITE_ADDR), u64, (ptr, tp), (ptr, name))
-            if nw0 != u64(0):
-                nver: u32 = u32(nw0 >> u64(32))
-                nidx: i64 = i64((nver ^ (nver >> u32(5))) & u32(7))
-                atomic_store_u64_relaxed(words, nidx * 8, nw0)
+        if atomic_load_u32_relaxed(words, 196) < u32(32):
+            aux: ptr = stack_alloc(16)
+            nw0: u64 = call_ptr(
+                ptr(RT_PLAN_ATTR_SITE_ADDR),
+                u64,
+                (ptr, tp),
+                (ptr, name),
+                (ptr, aux),
+                (ptr, aux + 8),
+            )
+            _attr_site_insert(words, nw0, load_u64(aux, 0), load_u64(aux, 8))
 
     return res
 
@@ -746,8 +879,8 @@ def ll_getattr_site(tstate: ptr, frame: ptr, owner: ptr, oparg: u32, words: ptr)
 @mir_fn
 def ll_getattr_site_frameless(owner: ptr, name: ptr, words: ptr, tid: u64) -> ptr:
     """
-    Pure non-Python 8-way attribute site cache for frameless entries: returns owned object,
-    `ptr(1)` for a transient race (soft deopt), or `NULL` for an unplannable/overflowed site (hard deopt).
+    Pure non-Python 8-slot x 3-word write-once attribute site cache for frameless entries: returns owned object,
+    `ptr(1)` for a transient race (soft deopt), or `NULL` for an unplannable/missing site (hard deopt).
     """
 
     if name == ptr(STR_CLASS_ADDR):
@@ -760,40 +893,39 @@ def ll_getattr_site_frameless(owner: ptr, name: ptr, words: ptr, tid: u64) -> pt
     if unlikely(ver == u32(0)):
         return NULL
 
-    idx: i64 = i64((ver ^ (ver >> u32(5))) & u32(7))
-    w0: u64 = atomic_load_u64_relaxed(words, idx * 8)
+    idx0: i64 = i64((ver ^ (ver >> u32(5))) & u32(7))
+    slot: ptr = words + idx0 * 24
+    w0: u64 = atomic_load_u64_acquire(slot)
+    if u32(w0 >> u64(32)) != ver and w0 != u64(0):
+        slot = words + ((idx0 + 1) & 7) * 24
+        w0 = atomic_load_u64_acquire(slot)
+
+    w1: u64 = u64(0)
+    w2: u64 = u64(0)
     if unlikely(u32(w0 >> u64(32)) != ver):
-        fills: u64 = atomic_load_u64_relaxed(words, 64)
-        if unlikely(fills >= u64(32)):
+        if unlikely(atomic_load_u32_relaxed(words, 196) >= u32(32)):
             return NULL
-        atomic_store_u64_relaxed(words, 64, fills + u64(1))
-        w0 = call_ptr(ptr(RT_PLAN_ATTR_SITE_ADDR), u64, (ptr, tp), (ptr, name))
+        aux: ptr = stack_alloc(16)
+        w0 = call_ptr(
+            ptr(RT_PLAN_ATTR_SITE_ADDR),
+            u64,
+            (ptr, tp),
+            (ptr, name),
+            (ptr, aux),
+            (ptr, aux + 8),
+        )
+        w1 = load_u64(aux, 0)
+        w2 = load_u64(aux, 8)
+        _attr_site_insert(words, w0, w1, w2)
         if unlikely(w0 == u64(0)):
             return NULL
-        nver: u32 = u32(w0 >> u64(32))
-        nidx: i64 = i64((nver ^ (nver >> u32(5))) & u32(7))
-        atomic_store_u64_relaxed(words, nidx * 8, w0)
-        if unlikely(nver != ver):
+        if unlikely(u32(w0 >> u64(32)) != ver):
             return ptr(1)
+    else:
+        w1 = load_u64(slot, 8)
+        w2 = load_u64(slot, 16)
 
-    kind: u32 = u32(w0 & u64(0xf))
-    val_off: i64 = i64((w0 >> u64(16)) & u64(0xffff))
-    if kind == u32(ATTR_INLINE):
-        valid_off: i64 = i64((w0 >> u64(4)) & u64(0xfff))
-        if atomic_load_u8_relaxed(owner, valid_off) != u8(0):
-            slot_in: ptr = owner + val_off
-            v_in: ptr = atomic_load_ptr_acquire(slot_in)
-            if v_in != NULL:
-                out_in: ptr = sr_try_new_compare_strong(slot_in, v_in, tid)
-                return out_in if out_in != NULL else ptr(1)
-    elif kind == u32(ATTR_SLOT):
-        slot_sl: ptr = owner + val_off
-        v_sl: ptr = atomic_load_ptr_acquire(slot_sl)
-        if v_sl != NULL:
-            out_sl: ptr = sr_try_new_compare_strong(slot_sl, v_sl, tid)
-            return out_sl if out_sl != NULL else ptr(1)
-
-    return NULL
+    return _attr_site_eval(owner, tp, name, ver, w0, w1, w2, tid, True)
 
 
 # cpy: Objects/funcobject.c:_PyFunction_Vectorcall, Objects/codeobject.c:PyUnstable_Code_GetExtra

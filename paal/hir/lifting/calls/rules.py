@@ -23,9 +23,14 @@ from ....cpy.layout import object_layout
 from ....sites.caches import BuiltinCall
 from ....sites.caches import KnownCall
 from ....utils import dataclasses as dc
+from ...ir.ops import UNBOXED_MULTI_RECORD
+from ...ir.ops import UNBOXED_MULTI_TUPLE
+from ...ir.ops import UNBOXED_RET_FLOAT
 from ...ir.ops import UNBOXED_RET_INT
+from ...ir.ops import UNBOXED_RET_MULTI
 from ...ir.ops import AllocInstance
 from ...ir.ops import BisectInt
+from ...ir.ops import BoxFloat
 from ...ir.ops import BoxInt
 from ...ir.ops import Call
 from ...ir.ops import CallBuiltin
@@ -45,15 +50,18 @@ from ...ir.ops import MaterializeLocal
 from ...ir.ops import Null
 from ...ir.ops import ReadGlobal
 from ...ir.ops import TypeOf
+from ...ir.ops import UnboxedRetShape
+from ...ir.ops import UnboxFloat
 from ...ir.ops import UnboxInt
 from ...ir.ops import VirtualBoundMethod
 from ...ir.ops import VirtualEmptyDict
 from ...ir.ops import VirtualTuple
 from ...ir.ops import is_s59_int
-from ...ir.ops import unpack_unboxed_sig
+from ...ir.ops import unpack_unboxed_sig_full
 from ...ir.optraits import VIRTUAL_STATIC_VALUE_OPS
 from ...ir.reps import Rep
 from ...ir.values import Value
+from ...lowering.framelessplan import lookup_unboxed_ret_shape
 from ...matching import CompiledMatcher
 from ...profiling.kinds.callees import Callees
 from ..capabilities.branchpolicy import LandingBranchPolicy
@@ -599,7 +607,7 @@ class CallRules:
             known: KnownCall | None,
             *,
             many: bool,
-    ) -> tuple[bool, int]:
+    ) -> tuple[bool, int, int]:
         policy = self._policy
         st = self._frames.state
         if not (
@@ -635,14 +643,14 @@ class CallRules:
             ) and
             _rt.state_frameless_status(known.state_addr) != -1
         ):
-            return False, 0
+            return False, 0, 0
 
         cand_ub_pre = policy.state_unboxed_sig(known.state_addr)
         if cand_ub_pre > 0:
-            pre_mask, _, pre_np = unpack_unboxed_sig(cand_ub_pre)
-            if pre_np == nargs + known.expected_self and pre_mask:
-                return True, pre_mask
-        return True, 0
+            info_pre = unpack_unboxed_sig_full(cand_ub_pre)
+            if info_pre.nparams == nargs + known.expected_self and (info_pre.arg_int_mask or info_pre.arg_float_mask):
+                return True, info_pre.arg_int_mask, info_pre.arg_float_mask
+        return True, 0, 0
 
     def _try_coro_sync_call(
             self,
@@ -691,7 +699,7 @@ class CallRules:
         cfg.await_done = True
         return True
 
-    def _try_specialize_unboxed_int_call(
+    def _try_specialize_unboxed_call(
             self,
             op: CallKnown,
             then: DecodedInstr | None,
@@ -715,34 +723,73 @@ class CallRules:
         ub_sig = policy.state_unboxed_sig(op.state_addr)
         if ub_sig <= 0:
             return
-        ub_mask, ub_ret, ub_nparams = unpack_unboxed_sig(ub_sig)
-        if ub_ret != UNBOXED_RET_INT or ub_nparams != len(ub_call_args) or op.state is None:
+        info = unpack_unboxed_sig_full(ub_sig)
+        if info.nparams != len(ub_call_args) or op.state is None:
+            return
+        if info.ret_kind not in (UNBOXED_RET_INT, UNBOXED_RET_FLOAT, UNBOXED_RET_MULTI):
             return
 
         for arg_i, a in enumerate(ub_call_args):
-            if not ((ub_mask >> arg_i) & 1):
-                continue
-            if not (
-                a.rep is Rep.INT or
-                isinstance(a, BoxInt) or
-                (isinstance(a, Const) and is_s59_int(a.obj)) or
-                (
-                    isinstance(a, MaterializeLocal) and
-                    len(a.args) == 1 and
-                    a.args[0].rep is Rep.INT
-                ) or
-                (
-                    a.rep is Rep.REF and
-                    not isinstance(a, Null) and
-                    type(a) not in VIRTUAL_STATIC_VALUE_OPS
-                )
-            ):
+            if (info.arg_int_mask >> arg_i) & 1:
+                if not (
+                    a.rep is Rep.INT or
+                    isinstance(a, BoxInt) or
+                    (isinstance(a, Const) and is_s59_int(a.obj)) or
+                    (
+                        isinstance(a, MaterializeLocal) and
+                        len(a.args) == 1 and
+                        a.args[0].rep is Rep.INT
+                    ) or
+                    (
+                        a.rep is Rep.REF and
+                        not isinstance(a, Null) and
+                        type(a) not in VIRTUAL_STATIC_VALUE_OPS
+                    )
+                ):
+                    return
+            elif (info.arg_float_mask >> arg_i) & 1:
+                if not (
+                    a.rep is Rep.FLOAT or
+                    isinstance(a, BoxFloat) or
+                    (isinstance(a, Const) and type(a.obj) is float) or
+                    (
+                        isinstance(a, MaterializeLocal) and
+                        len(a.args) == 1 and
+                        a.args[0].rep is Rep.FLOAT
+                    ) or
+                    (
+                        a.rep is Rep.REF and
+                        not isinstance(a, Null) and
+                        type(a) not in VIRTUAL_STATIC_VALUE_OPS
+                    )
+                ):
+                    return
+
+        if info.ret_kind == UNBOXED_RET_MULTI:
+            shape: UnboxedRetShape | None
+            if info.multi_kind == UNBOXED_MULTI_TUPLE:
+                shape = UnboxedRetShape(kind='tuple', out_rep_codes=info.out_rep_codes)
+            elif info.multi_kind == UNBOXED_MULTI_RECORD:
+                shape = lookup_unboxed_ret_shape(op.state_addr, ub_sig)
+                if (
+                    shape is None or
+                    shape.kind != 'record' or
+                    shape.shape_hash != info.shape_hash or
+                    shape.cls is None
+                ):
+                    return
+            else:
                 return
+            # Defer actual commitment to PEA (so unconditionally escaping calls stay on `fast_frameless_entry`
+            # with zero regression and `op.type` stays None unless PEA commits!).
+            op.ret_ub_sig = ub_sig
+            op.ret_shape = shape
+            return
 
         ub_state = op.state
         new_ub_args: list[Value] = []
         for arg_i, a in enumerate(ub_call_args):
-            if (ub_mask >> arg_i) & 1:
+            if (info.arg_int_mask >> arg_i) & 1:
                 if a.rep is Rep.INT or (isinstance(a, Const) and is_s59_int(a.obj)):
                     new_ub_args.append(a)
                 elif isinstance(a, BoxInt) or (
@@ -753,13 +800,28 @@ class CallRules:
                     new_ub_args.append(a.args[0])
                 else:
                     new_ub_args.append(self._graph.emit(UnboxInt(args=[a], state=ub_state)))
+            elif (info.arg_float_mask >> arg_i) & 1:
+                if a.rep is Rep.FLOAT or (isinstance(a, Const) and type(a.obj) is float):
+                    new_ub_args.append(a)
+                elif isinstance(a, BoxFloat) or (
+                    isinstance(a, MaterializeLocal) and
+                    len(a.args) == 1 and
+                    a.args[0].rep is Rep.FLOAT
+                ):
+                    new_ub_args.append(a.args[0])
+                else:
+                    new_ub_args.append(self._graph.emit(UnboxFloat(args=[a], state=ub_state)))
             else:
                 new_ub_args.append(a)
 
         op.args = [op.args[0], *new_ub_args] if op.has_self else [op.args[0], op.args[1], *new_ub_args]
         op.unboxed_sig = ub_sig
-        op.rep = Rep.INT
-        op.type = int
+        if info.ret_kind == UNBOXED_RET_INT:
+            op.rep = Rep.INT
+            op.type = int
+        else:
+            op.rep = Rep.FLOAT
+            op.type = float
 
     def _select_call_op(
             self,
@@ -1014,7 +1076,7 @@ class CallRules:
         if known is None and not many and (speculate or isinstance(callee, Const)):
             known = self._known_function(callee, nargs)
 
-        fl_keep_locals, fl_skip_ub_mask = self._check_frameless_keep_locals(
+        fl_keep_locals, fl_skip_int_mask, fl_skip_float_mask = self._check_frameless_keep_locals(
             callee,
             has_self_pre,
             nargs,
@@ -1026,14 +1088,17 @@ class CallRules:
             many=many,
         )
 
-        if fl_skip_ub_mask:
+        if fl_skip_int_mask or fl_skip_float_mask:
             effects.call_out(keep_locals=True, skip_top=n_in)
             base_w = len(st.stack) - n_in
             arg_start = 1 if has_self_pre else 2
             for j in range(n_in):
                 ent = st.stack[base_w + j]
                 arg_i = j - arg_start
-                if arg_i >= 0 and ((fl_skip_ub_mask >> arg_i) & 1) and ent.value.rep is Rep.INT:
+                if arg_i >= 0 and (
+                    (((fl_skip_int_mask >> arg_i) & 1) and ent.value.rep is Rep.INT) or
+                    (((fl_skip_float_mask >> arg_i) & 1) and ent.value.rep is Rep.FLOAT)
+                ):
                     continue
                 st.stack[base_w + j] = frames.as_object(ent)
         else:
@@ -1072,7 +1137,7 @@ class CallRules:
         if isinstance(op, CallKnown):
             if self._try_coro_sync_call(instr, op, callee, n_in):
                 return True
-            self._try_specialize_unboxed_int_call(op, then)
+            self._try_specialize_unboxed_call(op, then)
 
         if op is None:
             vc = (

@@ -15,6 +15,10 @@ from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import check
+from ..ir.ops import UNBOXED_RET_FLOAT
+from ..ir.ops import UNBOXED_RET_INT
+from ..ir.ops import UNBOXED_RET_MULTI
+from ..ir.ops import UNBOXED_RET_OBJ
 from ..ir.ops import Call
 from ..ir.ops import CallBound
 from ..ir.ops import CallEx
@@ -22,6 +26,7 @@ from ..ir.ops import CallGetter
 from ..ir.ops import CallKnown
 from ..ir.ops import CheckBreaker
 from ..ir.ops import ResolveMethod
+from ..ir.ops import unpack_unboxed_sig_full
 from ..ir.reps import Rep
 from ..ir.states import FrameState
 from .assets import RuntimeAssets
@@ -226,12 +231,20 @@ class CallLowering:
         mir = self._mir
         fl = self._callouts.frameless
         b = mir.b
-        is_ub_int = not op.await_coro
+        is_ub = not op.await_coro
+        info = unpack_unboxed_sig_full(op.unboxed_sig) if is_ub else None
+        ret_kind = info.ret_kind if info is not None else UNBOXED_RET_OBJ
         call_args = [op.args[1], *op.args[2:]] if op.has_self else list(op.args[2:])
-        if is_ub_int and fl is None and self._frames.has_held_from(len(state.stack) - n_in):
+        if is_ub and fl is None and self._frames.has_held_from(len(state.stack) - n_in):
             depth = len(state.stack) - n_in
             self._addr.set_sp(depth)
             self._frames.forget_from(depth)
+
+        out_buf: MirValue | None = None
+        if ret_kind == UNBOXED_RET_FLOAT:
+            out_buf = b.alloc8(8)
+        elif ret_kind == UNBOXED_RET_MULTI:
+            out_buf = b.alloc8(8 * check.not_none(info).n_out)
 
         done = mir.cont()
         fallback = self._dispatch.emit_frameless_prefix(
@@ -246,8 +259,9 @@ class CallLowering:
             steals_inputs=True,
             done=done,
             await_coro=op.await_coro,
-            unboxed_sig=op.unboxed_sig if is_ub_int else 0,
-            unboxed_ret_int=is_ub_int,
+            unboxed_sig=op.unboxed_sig if is_ub else 0,
+            unboxed_ret_kind=ret_kind,
+            out_buf=out_buf,
         )
         b.block(fallback, cold=True)
         if fl is not None:
@@ -256,8 +270,12 @@ class CallLowering:
             b.jmp(self._guards.leave(state))
 
         b.block(done)
+        if ret_kind == UNBOXED_RET_FLOAT:
+            return b.load(check.not_none(out_buf), ty=Ty.D)
+        if ret_kind == UNBOXED_RET_MULTI:
+            return check.not_none(out_buf)
         raw_out = b.load(mir.meet, ty=Ty.L)
-        return raw_out if is_ub_int else b.sr_steal(raw_out)
+        return raw_out if ret_kind == UNBOXED_RET_INT else b.sr_steal(raw_out)
 
     def _emit_call_known_frameless(
             self,
@@ -358,7 +376,7 @@ class CallLowering:
         n_in = op.window
         total_args = op.instr.oparg + (1 if op.has_self else 0)
 
-        if op.await_coro or (op.unboxed_sig and op.rep is Rep.INT):
+        if op.await_coro or (op.unboxed_sig and op.rep in (Rep.INT, Rep.FLOAT)):
             return self._emit_call_known_unboxed_or_coro(op, state, n_in, callee)
 
         can_try_fl = (
@@ -591,12 +609,20 @@ class CallLowering:
         base = state.active_depth() - n_in
         nparams = len(op.args) - 1
 
-        if op.unboxed_sig and op.rep is Rep.INT:
+        if op.unboxed_sig and op.rep in (Rep.INT, Rep.FLOAT):
+            info = unpack_unboxed_sig_full(op.unboxed_sig)
+            ret_kind = info.ret_kind
             call_args = list(op.args[1:])
             if fl is None and self._frames.has_held_from(len(state.stack) - n_in):
                 depth = len(state.stack) - n_in
                 self._addr.set_sp(depth)
                 self._frames.forget_from(depth)
+
+            out_buf: MirValue | None = None
+            if ret_kind == UNBOXED_RET_FLOAT:
+                out_buf = b.alloc8(8)
+            elif ret_kind == UNBOXED_RET_MULTI:
+                out_buf = b.alloc8(8 * info.n_out)
 
             done = mir.cont()
             fallback = dispatch.emit_frameless_prefix(
@@ -611,7 +637,8 @@ class CallLowering:
                 steals_inputs=False,
                 done=done,
                 unboxed_sig=op.unboxed_sig,
-                unboxed_ret_int=True,
+                unboxed_ret_kind=ret_kind,
+                out_buf=out_buf,
             )
             b.block(fallback, cold=True)
             if fl is not None:
@@ -619,6 +646,10 @@ class CallLowering:
             else:
                 b.jmp(self._guards.leave(state))
             b.block(done)
+            if ret_kind == UNBOXED_RET_FLOAT:
+                return b.load(check.not_none(out_buf), ty=Ty.D)
+            if ret_kind == UNBOXED_RET_MULTI:
+                return check.not_none(out_buf)
             return b.load(mir.meet, ty=Ty.L)
 
         can_try_fl = (

@@ -73,7 +73,7 @@ class SetIorSubFusion(FusionRule):
             ):
                 j = m
                 break
-            if isinstance(mop, GuardType) and mop.cls is set and mop.args[0] is op:
+            if isinstance(mop, GuardType) and mop.cls in (set, frozenset) and mop.args[0] is op:
                 del_between.add(m)
                 continue
             if (
@@ -164,10 +164,10 @@ class SetAndLenFusion(FusionRule):
         del_between: set[int] = set()
         for m in range(idx + 1, len(block.ops)):
             mop = block.ops[m]
-            if isinstance(mop, Length) and mop.kind is set and mop.args[0] is op:
+            if isinstance(mop, Length) and mop.kind in (set, frozenset) and mop.args[0] is op:
                 j = m
                 break
-            if isinstance(mop, GuardType) and mop.cls is set and mop.args[0] is op:
+            if isinstance(mop, GuardType) and mop.cls in (set, frozenset) and mop.args[0] is op:
                 del_between.add(m)
                 continue
             if isinstance(mop, Close) and mop.args[0] is not op:

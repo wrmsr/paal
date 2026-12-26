@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'lower_core' (fingerprint=0ffde8c9d2dbde37)."""
+"""Prebuilt compiled matcher for 'lower_core' (fingerprint=9a655600d14baea0)."""
 import typing as ta
 
 from ..ir.ops import BoolNot as _T_BoolNot
@@ -18,6 +18,7 @@ from ..ir.ops import ConstInt as _T_ConstInt
 from ..ir.ops import DictIterVal as _T_DictIterVal
 from ..ir.ops import Dup as _T_Dup
 from ..ir.ops import EnumIdx as _T_EnumIdx
+from ..ir.ops import ExtractOut as _T_ExtractOut
 from ..ir.ops import FloatBinary as _T_FloatBinary
 from ..ir.ops import FloatCompare as _T_FloatCompare
 from ..ir.ops import FloatSqrt as _T_FloatSqrt
@@ -78,6 +79,7 @@ from .corerules import _lower_const_int as _h__lower_const_int
 from .corerules import _lower_dict_iter_val as _h__lower_dict_iter_val
 from .corerules import _lower_dup as _h__lower_dup
 from .corerules import _lower_enum_idx as _h__lower_enum_idx
+from .corerules import _lower_extract_out as _h__lower_extract_out
 from .corerules import _lower_float_binary as _h__lower_float_binary
 from .corerules import _lower_float_compare as _h__lower_float_compare
 from .corerules import _lower_float_sqrt as _h__lower_float_sqrt
@@ -127,10 +129,11 @@ from .corerules import _lower_virtual_tuple_iter as _h__lower_virtual_tuple_iter
 
 MATCHER_NAME: str = 'lower_core'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '0ffde8c9d2dbde37487f372f054600a7956d06e91b68378a7ba323cb5ea888a2'
+FINGERPRINT: str = '9a655600d14baea002890a7431bb8b51d95955091cb8c7284b3068a96687259c'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_lower_load_local',
+    '_lower_extract_out',
     '_lower_load_stack',
     '_lower_store_local',
     '_lower_swap_local',
@@ -190,6 +193,7 @@ RULE_NAMES: tuple[str, ...] = (
 
 DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_LoadLocal: _h__lower_load_local,
+    _T_ExtractOut: _h__lower_extract_out,
     _T_LoadStack: _h__lower_load_stack,
     _T_StoreLocal: _h__lower_store_local,
     _T_SwapLocal: _h__lower_swap_local,

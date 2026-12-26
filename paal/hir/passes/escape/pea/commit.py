@@ -32,12 +32,15 @@ from ....ir.ops import BoxBool
 from ....ir.ops import BoxFloat
 from ....ir.ops import BoxInt
 from ....ir.ops import BuildTuple
+from ....ir.ops import CallBound
+from ....ir.ops import CallKnown
 from ....ir.ops import Close
 from ....ir.ops import Const
 from ....ir.ops import ConstBool
 from ....ir.ops import ConstFloat
 from ....ir.ops import ConstInt
 from ....ir.ops import Dup
+from ....ir.ops import ExtractOut
 from ....ir.ops import IsNone
 from ....ir.ops import LoadLocal
 from ....ir.ops import MaterializeLocal
@@ -47,6 +50,10 @@ from ....ir.ops import Release
 from ....ir.ops import StoreField
 from ....ir.ops import StoreLocal
 from ....ir.ops import SwapLocal
+from ....ir.ops import UnboxFloat
+from ....ir.ops import UnboxInt
+from ....ir.ops import is_s59_int
+from ....ir.ops import unpack_unboxed_sig_full
 from ....ir.reps import Rep
 from ....ir.states import FrameState
 from ....ir.values import Phi
@@ -154,15 +161,12 @@ class _Committer:
             )
         }
 
-        # Active allocation ops to delete/replace
-        self._active_alloc_ops: dict[Op, VId] = {
-            desc.alloc_op: vid
-            for vid, desc in plan.descs.items()
-            if (
-                vid in plan.active_vids and
-                desc.alloc_op in self._all_ops()
-            )
-        }
+        # Active allocation ops to delete/replace (first/original vid wins over any merged synthetic vid)
+        all_ops = self._all_ops()
+        self._active_alloc_ops: dict[Op, VId] = {}
+        for vid, desc in plan.descs.items():
+            if vid in plan.active_vids and desc.alloc_op in all_ops:
+                self._active_alloc_ops.setdefault(desc.alloc_op, vid)
         # Track emitted synthetic owned captures that need linear liveness cleanup
         self._owned_captures: set[Value] = set()
         # Track recursively materialized nested objects (without `into_locals`) that may need `Close`
@@ -584,6 +588,14 @@ class _Committer:
                 if op in self._active_alloc_ops:
                     vid = self._active_alloc_ops[op]
                     desc = plan.descs[vid]
+                    if getattr(desc, 'from_call', False):
+                        if op in arg_rewrites_by_op:
+                            for ai, new_v in arg_rewrites_by_op[op]:
+                                op.args[ai] = self._emit_const_for_sentinel(new_ops, self._resolve(new_v))
+                        if op in snaps_by_op:
+                            self._apply_snapshot(cur_blk, new_ops, op, snaps_by_op[op], blk_vr_cache)
+                        self._commit_multi_ret_call(new_ops, op, desc)
+                        continue
                     if isinstance(desc, RecordDesc):
                         self._emit_record_guards(new_ops, desc, op, snaps_by_op.get(op), blk_vr_cache)
                     deleted_ops.add(op)
@@ -744,7 +756,65 @@ class _Committer:
             for q in b_join.phis:
                 q.incoming.pop(cold_idx)
 
-    # Stage 4 helpers: guards, folds, materializations, snapshots
+    # Stage 4 helpers: multi-return call commit, guards, folds, materializations, snapshots
+
+    def _commit_multi_ret_call(
+            self,
+            out_ops: list[Op],
+            op: Op,
+            desc: ta.Any,
+    ) -> None:
+        g = self._g
+        call_op = check.isinstance(op, (CallKnown, CallBound))
+        sig = call_op.ret_ub_sig
+        shape = check.not_none(call_op.ret_shape)
+        info = unpack_unboxed_sig_full(sig)
+        arg_start = (1 if call_op.has_self else 2) if isinstance(call_op, CallKnown) else 1
+        ub_state = call_op.state
+
+        for arg_i in range(info.nparams):
+            pos = arg_start + arg_i
+            a = self._resolve(call_op.args[pos])
+            if (info.arg_int_mask >> arg_i) & 1:
+                if a.rep is Rep.INT or (isinstance(a, Const) and is_s59_int(a.obj)):
+                    new_a: Value = a
+                elif isinstance(a, BoxInt) or (
+                    isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.INT
+                ):
+                    new_a = self._resolve(a.args[0])
+                else:
+                    ub_i = ta.cast(Op, g.add(UnboxInt(args=[a], state=ub_state)))
+                    out_ops.append(ub_i)
+                    new_a = ub_i
+                call_op.args[pos] = new_a
+            elif (info.arg_float_mask >> arg_i) & 1:
+                if a.rep is Rep.FLOAT or (isinstance(a, Const) and type(a.obj) is float):
+                    new_a = a
+                elif isinstance(a, BoxFloat) or (
+                    isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.FLOAT
+                ):
+                    new_a = self._resolve(a.args[0])
+                else:
+                    ub_f = ta.cast(Op, g.add(UnboxFloat(args=[a], state=ub_state)))
+                    out_ops.append(ub_f)
+                    new_a = ub_f
+                call_op.args[pos] = new_a
+
+        call_op.unboxed_sig = sig
+        call_op.rep = Rep.INT
+        call_op.type = None
+        if shape.kind == 'record':
+            g.pins.append(shape)
+        out_ops.append(call_op)
+
+        out_reps = shape.out_reps
+        out_phs = desc.out_placeholders
+        for k, (rep, ph) in enumerate(zip(out_reps, out_phs, strict=True)):
+            ext = ta.cast(Op, g.add(ExtractOut(index=k, rep=rep, args=[call_op])))
+            out_ops.append(ext)
+            self._repl[ph] = ext
+            if rep is Rep.REF:
+                self._owned_captures.add(ext)
 
     def _emit_record_guards(
             self,

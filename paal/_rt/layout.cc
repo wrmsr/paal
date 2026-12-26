@@ -974,6 +974,8 @@ py_get_ll_layout(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
     RT_LL("special_method_suggestion_offset", offsetof(_Py_SpecialMethod, error_suggestion));
     RT_LL("attr_inline", ATTR_INLINE);
     RT_LL("attr_slot", ATTR_SLOT);
+    RT_LL("attr_dict", ATTR_DICT);
+    RT_LL("attr_class", ATTR_CLASS);
     RT_LL("max_bound", MAX_BOUND);
     RT_LL("object_generic_getattr_addr", reinterpret_cast<uintptr_t>(PyObject_GenericGetAttr));
     RT_LL("abc_sga_state_addr", abc_sga_state_addr());

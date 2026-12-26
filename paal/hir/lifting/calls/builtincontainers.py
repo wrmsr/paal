@@ -30,6 +30,8 @@ from ...ir.ops import ListAppend
 from ...ir.ops import ListExtend
 from ...ir.ops import ResolveMethod
 from ...ir.ops import SetAdd
+from ...ir.ops import SetBinop
+from ...ir.ops import SetCompare
 from ...ir.ops import SetDiscard
 from ...ir.ops import SetIsDisjoint
 from ...ir.ops import StoreField
@@ -366,6 +368,7 @@ class BuiltinContainerEmitters:
         st = frames.state
         if (
             self._policy.observed or
+            instr.offset in self._scopes.despecialized or
             st.stack[-2].value.rep is not Rep.REF or
             st.stack[-2].local is not None or
             frames.known_type(st.stack[-2].value) not in (set, frozenset) or
@@ -383,6 +386,63 @@ class BuiltinContainerEmitters:
         ))
         del st.stack[-3:]
         st.stack.append(Entry(res_dj))
+        self._effects.release(instr, [e.value for e in (recv, arg_e) if e.owned and e.value.rep is Rep.REF])
+        return True
+
+    def set_compare(self, instr: DecodedInstr, *, swap: bool) -> bool:
+        frames = self._frames
+        st = frames.state
+        if (
+            self._policy.observed or
+            instr.offset in self._scopes.despecialized or
+            st.stack[-2].value.rep is not Rep.REF or
+            st.stack[-2].local is not None or
+            frames.known_type(st.stack[-2].value) not in (set, frozenset) or
+            st.stack[-1].value.rep is not Rep.REF or
+            st.stack[-1].local is not None or
+            isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or
+            frames.known_type(st.stack[-1].value) not in (None, set, frozenset)
+        ):
+            return False
+
+        recv, arg_e = st.stack[-2], st.stack[-1]
+        args = [arg_e.value, recv.value] if swap else [recv.value, arg_e.value]
+        res_cmp = self._graph.emit(SetCompare(
+            cond='le',
+            args=args,
+            state=frames.frame_state(instr),
+        ))
+        del st.stack[-3:]
+        st.stack.append(Entry(res_cmp))
+        self._effects.release(instr, [e.value for e in (recv, arg_e) if e.owned and e.value.rep is Rep.REF])
+        return True
+
+    def set_binop_method(self, instr: DecodedInstr, *, op: str) -> bool:
+        frames = self._frames
+        st = frames.state
+        recv_kt = frames.known_type(st.stack[-2].value)
+        if (
+            self._policy.observed or
+            instr.offset in self._scopes.despecialized or
+            st.stack[-2].value.rep is not Rep.REF or
+            st.stack[-2].local is not None or
+            recv_kt not in (set, frozenset) or
+            st.stack[-1].value.rep is not Rep.REF or
+            st.stack[-1].local is not None or
+            isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or
+            frames.known_type(st.stack[-1].value) not in (None, set, frozenset)
+        ):
+            return False
+
+        recv, arg_e = st.stack[-2], st.stack[-1]
+        res_sb = self._graph.emit(SetBinop(
+            op=op,
+            type=recv_kt,
+            args=[recv.value, arg_e.value],
+            state=frames.frame_state(instr),
+        ))
+        del st.stack[-3:]
+        st.stack.append(Entry(res_sb, owned=True))
         self._effects.release(instr, [e.value for e in (recv, arg_e) if e.owned and e.value.rep is Rep.REF])
         return True
 

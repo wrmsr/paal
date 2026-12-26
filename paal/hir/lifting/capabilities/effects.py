@@ -313,6 +313,18 @@ class StandardFrameEffects(FrameEffects):
                 ctx.deferred.extend(refs)
                 return
 
+            if ctx.resumed is None:
+                state = self._frames.frame_state_at(instr)
+                for at in range(len(refs)):
+                    self._graph.emit_at(Release(
+                        args=refs[at:],
+                        state=state,
+                        at=state.instr,
+                        observed=False,
+                        quiet=True,
+                    ))
+                return
+
             next_i = then if then is not None else self._scopes.after(instr)
             state = self._frames.frame_state_at(instr, next_instr=next_i)
             for at in range(len(refs)):

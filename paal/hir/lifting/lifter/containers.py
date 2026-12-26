@@ -12,6 +12,7 @@ from ...ir.ops import BoolNot
 from ...ir.ops import BoolOf
 from ...ir.ops import BuildDict
 from ...ir.ops import BuildEmptyDict
+from ...ir.ops import BuildEmptySet
 from ...ir.ops import BuildList
 from ...ir.ops import BuildTuple
 from ...ir.ops import Close
@@ -479,6 +480,9 @@ class ContainerAndOpLifter:
         return self.make_container_fallback(instr)
 
     def build_set(self, instr: DecodedInstr) -> bool:
+        if instr.oparg == 0 and not self._policy.observed:
+            self._frames.state.stack.append(Entry(self._graph.emit(BuildEmptySet()), owned=True))
+            return True
         return self.make_container_fallback(instr)
 
     def build_slice(self, instr: DecodedInstr) -> bool:

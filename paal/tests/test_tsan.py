@@ -802,3 +802,222 @@ def test_tsan_concurrent_array_cache() -> None:
             assert len(_pin) == 3
 
         _run_threads(4, worker)
+
+
+class _TsanL1BRecDict:
+    def __init__(self, x: float, y: float, z: float) -> None:
+        self.x = x
+        self.y = y
+        self.z = z
+
+
+class _TsanL1BRecSlot:
+    __slots__ = ('x', 'y', 'z')
+
+    def __init__(self, x: float, y: float, z: float) -> None:
+        self.x = x
+        self.y = y
+        self.z = z
+
+
+def test_tsan_wave3_poly_attrs_and_sets() -> None:
+    """
+    TSan stress for Wave 3 M4 (polymorphic class/overflowed-dict attrs) and M5 (`set`/`frozenset` comparisons,
+    binops, and fused `len(a & b)` in both operand orders) under concurrent mutation and GC.
+    """
+
+    class _SlotA:
+        __slots__ = ('v',)
+        TAG = 10
+
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+    class _SlotB:
+        __slots__ = ('v',)
+        TAG = 20
+
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+    class _DictA:
+        TAG = 30
+
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+    class _DictB:
+        TAG = 40
+
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+    def read_poly_tags(objs: list) -> int:
+        s = 0
+        for o in objs:
+            s += o.TAG
+        return s
+
+    def set_ops_and_cmps(fs: frozenset, mut_s: set, other_fs: frozenset) -> int:
+        u = fs | other_fs
+        inter = fs & other_fs
+        diff = fs - other_fs
+        sym = fs ^ other_fs
+        acc = len(u) + len(inter) + len(diff) + len(sym) + len(fs & mut_s) + len(mut_s & fs)
+        if fs <= u:
+            acc += 1
+        if inter < u:
+            acc += 2
+        if u >= other_fs:
+            acc += 4
+        if fs == other_fs:
+            acc += 8
+        if fs != mut_s:
+            acc += 16
+        if mut_s.issubset(u):
+            acc += 32
+        if u.issuperset(mut_s):
+            acc += 64
+        return acc
+
+    a_slot = _SlotA(1)
+    b_slot = _SlotB(2)
+    a_dict = _DictA(3)
+    b_dict = _DictB(4)
+    a_shadow = _DictA(5)
+    a_shadow.TAG = 300
+    b_over = _DictB(6)
+    for k in range(36):
+        setattr(b_over, f'ov_{k}', k)
+    b_over_shadow = _DictB(7)
+    for k in range(36):
+        setattr(b_over_shadow, f'ov_{k}', k)
+    b_over_shadow.TAG = 400
+    poly_objs = [a_slot, b_slot, a_dict, b_dict, a_shadow, b_over, b_over_shadow]
+
+    fs1 = frozenset(range(16))
+    fs2 = frozenset(range(8, 24))
+    shared_set = set(range(4, 14))
+    iters = 80 if _TSAN else 200
+
+    with jit_session(threshold=6, engine='hir', direct_entries=True):
+        _warm_stubs()
+        _drive_tier2(read_poly_tags, lambda _i: read_poly_tags(poly_objs))
+        _drive_tier2(set_ops_and_cmps, lambda _i: set_ops_and_cmps(fs1, shared_set, fs2))
+
+        def worker(tid: int) -> None:
+            for i in range(iters):
+                if tid == 0:
+                    _DictA.TAG = 30 + (i & 3)
+                    _SlotB.TAG = 20 + (i & 3)
+                    if (i & 7) == 0:
+                        b_over_shadow.TAG = 400 + (i & 7)
+                    elif (i & 7) == 4:
+                        try:
+                            del b_over_shadow.TAG
+                        except AttributeError:
+                            pass
+                    shared_set.add(i & 31)
+                    shared_set.discard((i + 5) & 31)
+                    if (i % 25) == 0:
+                        gc.collect()
+                else:
+                    assert read_poly_tags(poly_objs) >= 0
+                    assert set_ops_and_cmps(fs1, shared_set, fs2) >= 0
+
+        _run_threads(4, worker)
+
+
+def test_tsan_wave3_genexpr_and_unboxed_multi_ret() -> None:
+    """
+    TSan stress for Wave 3 M6 (genexpr fusion) and L1-Part B (unboxed float + multi-return tuple/record ABI & PEA)
+    under concurrent list mutation, `__init__` monkey-patching, recompilation, and GC.
+    """
+
+    def fused_genexpr_work(xs: list[int], start: int, stop: int, step: int) -> int:
+        t = tuple(x + 1 for x in xs if x >= 0)
+        s = set(x & 7 for x in xs)  # noqa: C401
+        r = range(start, stop, step)
+        mn = min(i * 2 for i in r)
+        mx = max(i * 2 for i in r)
+        return len(t) + len(s) + mn + mx
+
+    def ub_float_callee(a: float, b: float, n: int) -> float:
+        acc = a * 1.0
+        for i in range(n):
+            acc = acc + b * 0.25 + float(i & 1) * 0.0
+        return acc
+
+    def ub_tuple_callee(a: int, b: float, tag: object, n: int) -> tuple:
+        si = a
+        sf = b
+        for i in range(n):
+            si += (i & 3)
+            sf += 0.5
+        return (si, sf, si > 5, tag)
+
+    def ub_rec_dict_callee(x: float, y: float, z: float, n: int) -> _TsanL1BRecDict:
+        ax, ay, az = x + 0.0, y + 0.0, z + 0.0
+        for i in range(n):
+            ax = ax + 0.5
+            ay = ay - 0.25
+            az = az + float(i & 1) * 0.125
+        return _TsanL1BRecDict(ax, ay, az)
+
+    def ub_rec_slot_callee(x: float, y: float, z: float, n: int) -> _TsanL1BRecSlot:
+        ax, ay, az = x + 0.0, y + 0.0, z + 0.0
+        for i in range(n):
+            ax = ax + 0.5
+            ay = ay - 0.25
+            az = az + float(i & 1) * 0.125
+        return _TsanL1BRecSlot(ax, ay, az)
+
+    def l1b_caller(x: float, y: float, z: float, tag: object, n: int, esc: bool) -> float:
+        fv = ub_float_callee(x, y, n)
+        a, b, c, d = ub_tuple_callee(n, fv, tag, n)
+        rd = ub_rec_dict_callee(fv, y, z, n)
+        rs = ub_rec_slot_callee(fv, y, z, n)
+        if esc:
+            return rd.x + rd.y + rd.z + (1.0 if (rd is not None and c and d is not None) else 0.0)
+        return float(a) + b + rd.x + rd.y + rd.z + rs.x + rs.y + rs.z
+
+    shared_list = list(range(16))
+    iters = 60 if _TSAN else 200
+    orig_init = _TsanL1BRecDict.__init__
+
+    def _alt_init(self: _TsanL1BRecDict, x: float, y: float, z: float) -> None:
+        self.x = x + 1.0
+        self.y = y + 1.0
+        self.z = z + 1.0
+
+    with jit_session(threshold=6, engine='hir', direct_entries=True):
+        _warm_stubs()
+        _drive_tier2(fused_genexpr_work, lambda _i: fused_genexpr_work(shared_list, 0, 12, 2))
+        _drive_tier2(ub_float_callee, lambda _i: ub_float_callee(1.5, 2.0, 4))
+        _drive_tier2(ub_tuple_callee, lambda _i: ub_tuple_callee(4, 1.5, 'ok', 4))
+        _drive_tier2(ub_rec_dict_callee, lambda _i: ub_rec_dict_callee(1.0, 2.0, 3.0, 4))
+        _drive_tier2(ub_rec_slot_callee, lambda _i: ub_rec_slot_callee(1.0, 2.0, 3.0, 4))
+        _drive_tier2(l1b_caller, lambda _i: l1b_caller(1.0, 2.0, 3.0, 'ok', 4, False))
+
+        try:
+            def worker(tid: int) -> None:
+                for i in range(iters):
+                    if tid == 0:
+                        if len(shared_list) < 24:
+                            shared_list.append(i & 15)
+                        elif len(shared_list) > 8:
+                            shared_list.pop()
+                        if (i % 17) == 0:
+                            _TsanL1BRecDict.__init__ = _alt_init  # type: ignore[method-assign]
+                        elif (i % 17) == 8:
+                            _TsanL1BRecDict.__init__ = orig_init  # type: ignore[method-assign]
+                        if (i % 25) == 0:
+                            gc.collect()
+                    else:
+                        assert fused_genexpr_work(shared_list, 0, 12, 2) >= 0
+                        v = l1b_caller(1.0 + (i & 3), 2.0, 3.0, ('t', i), 4, (i & 7) == 0)
+                        assert isinstance(v, float) and v > -1e9
+
+            _run_threads(4, worker)
+        finally:
+            _TsanL1BRecDict.__init__ = orig_init  # type: ignore[method-assign]

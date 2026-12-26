@@ -75,15 +75,15 @@ def _collect_chaos_targets(
             if not issubclass(val, BaseException):
                 classes.append(val)
             for member in vars(val).values():
-                if isinstance(member, types.FunctionType):
+                if isinstance(member, types.FunctionType) and member.__module__ == mod_name:
                     add_code(member.__code__)
                 elif isinstance(member, (classmethod, staticmethod)):
                     inner = getattr(member, '__func__', None)
-                    if isinstance(inner, types.FunctionType):
+                    if isinstance(inner, types.FunctionType) and inner.__module__ == mod_name:
                         add_code(inner.__code__)
                 elif isinstance(member, property):
                     for part in (member.fget, member.fset, member.fdel):
-                        if isinstance(part, types.FunctionType):
+                        if isinstance(part, types.FunctionType) and part.__module__ == mod_name:
                             add_code(part.__code__)
 
     return codes, classes, fns_with_defaults
@@ -131,6 +131,7 @@ def run_module_chaos(
     stop = threading.Event()
     unexpected: list[str] = []
     err_lock = threading.Lock()
+    worker_tids: set[int] = set()
 
     def _hammer_shared_gen(rng: random.Random) -> None:
         if not shared_gens:
@@ -154,6 +155,7 @@ def run_module_chaos(
                         pass
 
     def worker(tid: int) -> None:
+        worker_tids.add(threading.get_ident())
         rng = random.Random(seed + tid * 97 + 1)
         while not stop.is_set():
             if shared_gens and rng.random() < 0.35:
@@ -187,7 +189,6 @@ def run_module_chaos(
     def chaos() -> None:
         if disable_chaos_thread is not None:
             disable_chaos_thread()
-        chaos_tid = threading.get_ident()
         rng = random.Random(seed + 1337)
         mon = sys.monitoring
         tool = 4
@@ -211,13 +212,13 @@ def run_module_chaos(
         cb_ticks = 0
 
         def cb_disable(code: types.CodeType, _offset: int) -> ta.Any:
-            if threading.get_ident() == chaos_tid or code not in mod_code_set:
+            if threading.get_ident() not in worker_tids or code not in mod_code_set:
                 return None
             return mon.DISABLE
 
         def cb_inspect(code: types.CodeType, _offset: int, *_rest: ta.Any) -> ta.Any:
             nonlocal cb_ticks
-            if threading.get_ident() == chaos_tid or code not in mod_code_set:
+            if threading.get_ident() not in worker_tids or code not in mod_code_set:
                 return None
             cb_ticks += 1
             if (cb_ticks & 63) == 17:

@@ -2,7 +2,7 @@
 # type: ignore
 # ruff: noqa
 # flake8: noqa
-"""Prebuilt compiled matcher for 'pea_stepping' (fingerprint=65d626742fb76545)."""
+"""Prebuilt compiled matcher for 'pea_stepping' (fingerprint=ce7e2bad0e0e1673)."""
 import typing as ta
 
 from ....ir.ops import AllocInstance as _T_AllocInstance
@@ -11,7 +11,9 @@ from ....ir.ops import BuildDict as _T_BuildDict
 from ....ir.ops import BuildEmptyDict as _T_BuildEmptyDict
 from ....ir.ops import BuildList as _T_BuildList
 from ....ir.ops import BuildTuple as _T_BuildTuple
+from ....ir.ops import CallBound as _T_CallBound
 from ....ir.ops import CallC as _T_CallC
+from ....ir.ops import CallKnown as _T_CallKnown
 from ....ir.ops import CallRecord as _T_CallRecord
 from ....ir.ops import Close as _T_Close
 from ....ir.ops import Contains as _T_Contains
@@ -79,6 +81,7 @@ from .steprules_alloc import _step_alloc_dict as _h__step_alloc_dict
 from .steprules_alloc import _step_alloc_empty_dict as _h__step_alloc_empty_dict
 from .steprules_alloc import _step_alloc_instance as _h__step_alloc_instance
 from .steprules_alloc import _step_alloc_list as _h__step_alloc_list
+from .steprules_alloc import _step_alloc_multi_ret as _h__step_alloc_multi_ret
 from .steprules_alloc import _step_alloc_record as _h__step_alloc_record
 from .steprules_alloc import _step_alloc_tuple as _h__step_alloc_tuple
 from .steprules_alloc import _step_close as _h__step_close
@@ -110,7 +113,7 @@ from .steprules_guards import _step_type_of as _h__step_type_of
 
 MATCHER_NAME: str = 'pea_stepping'
 IMPLEMENTATION_KEY: str = '905cf085e430778a42fff5efcbf9e6567a904acb813da7e94ba993f8d6be040e'
-FINGERPRINT: str = '65d626742fb7654504b28c0309b79b3e5a5bbfd19b26baf62026138d07e08116'
+FINGERPRINT: str = 'ce7e2bad0e0e167387c3dbed85d23be7f94267a90dae9cb6c2fc70d11a3ea88e'
 DISPATCH_BY: ta.Any = 'type'
 RULE_NAMES: tuple[str, ...] = (
     '_step_alloc_instance',
@@ -119,6 +122,7 @@ RULE_NAMES: tuple[str, ...] = (
     '_step_alloc_list',
     '_step_alloc_empty_dict',
     '_step_alloc_dict',
+    '_step_alloc_multi_ret',
     '_step_resumed',
     '_step_unbox_scalar',
     '_step_dup',
@@ -169,6 +173,8 @@ DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({
     _T_BuildList: _h__step_alloc_list,
     _T_BuildEmptyDict: _h__step_alloc_empty_dict,
     _T_BuildDict: _h__step_alloc_dict,
+    _T_CallKnown: _h__step_alloc_multi_ret,
+    _T_CallBound: _h__step_alloc_multi_ret,
     _T_Resumed: _h__step_resumed,
     _T_UnboxInt: _h__step_unbox_scalar,
     _T_UnboxFloat: _h__step_unbox_scalar,

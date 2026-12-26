@@ -127,6 +127,7 @@ LIST_TYPE_ADDR: int = OBJ.list_type_addr
 TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
 DICT_TYPE_ADDR: int = OBJ.dict_type_addr
 SET_TYPE_ADDR: int = LL['set_type_addr']
+FROZENSET_TYPE_ADDR: int = LL['frozenset_type_addr']
 METHOD_TYPE_ADDR: int = OBJ.method_type_addr
 CFUNCTION_TYPE_ADDR: int = OBJ.builtin_function_type_addr
 WEAKREF_TYPE_ADDR: int = OBJ.weakref_type_addr
@@ -2125,7 +2126,7 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
             return 0
         return 1
 
-    if tp == SET_TYPE_ADDR:
+    if tp in (SET_TYPE_ADDR, FROZENSET_TYPE_ADDR):
         so = PySet(obj)
         if so.weakreflist != NULL:
             return 1
@@ -2134,7 +2135,7 @@ def ll_close_unique_if_nofin(obj: ptr, tp: ptr, tstate: ptr, tid: u64) -> i32:
             _dealloc_unique(obj)
             return 0
         mask: i64 = so.mask
-        if used <= 32 and mask < 64:
+        if used <= 128 and mask < 256:
             _nl_init(nl)
             tbl: ptr = so.table
             fm_s: u32 = u32(used)
