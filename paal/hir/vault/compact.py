@@ -520,12 +520,12 @@ def _compact_locked(
                         source_size=meta.source_size,
                     )
 
-        # Enforce `max_variants` per `code_digest` for `ARTIFACT` entries (prefer non-held-back, newest-first).
-        artifacts_by_key: dict[bytes, list[_Candidate]] = {}
+        # Enforce `max_variants` per `(code_digest, cpu_caps)` so different CPU tiers coexist cleanly.
+        artifacts_by_key: dict[tuple[bytes, int], list[_Candidate]] = {}
         candidates: list[_Candidate] = []
         for cand in chosen.values():
             if cand.meta.kind == EntryKind.ARTIFACT:
-                artifacts_by_key.setdefault(cand.meta.key, []).append(cand)
+                artifacts_by_key.setdefault((cand.meta.key, cand.meta.cpu_caps), []).append(cand)
             else:
                 candidates.append(cand)
 
@@ -579,6 +579,7 @@ def _compact_locked(
                 source_mtime_ns=cand.source_mtime_ns,
                 source_size=cand.source_size,
                 qualname=cand.meta.qualname,
+                cpu_caps=cand.meta.cpu_caps,
                 precompressed_bytes=stored,
                 precompressed_codec=cand.meta.codec,
                 precompressed_crc=cand.meta.payload_crc,

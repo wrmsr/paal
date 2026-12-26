@@ -34,6 +34,11 @@ class VaultConfig:
     enabled: bool = True
     cache_dir: str | None = None
     fallback_dir: str | None = None
+    shared_cache_dir: str | None = None
+    shared_cache_read_only: bool = False
+    use_bundled: bool = True
+    bundled_dir: str | None = None
+    target_cpu_caps: int | None = None
     read_only: bool = False
     write_only: bool = False
     compress: bool = True

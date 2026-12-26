@@ -36,14 +36,15 @@ PACK_MAGIC = b'PAALPK01'
 PACK_EXT = '.pvpack'
 
 PACK_FLAG_COMPACTED = 1 << 0
+PACK_FLAG_BUNDLED = 1 << 1
 
 ENTRY_FLAG_HELD_BACK = 1 << 0
 
 _NO_STR = 0xFFFF_FFFF
 
-_HDR_STRUCT = struct.Struct('<8sHHBBHQI')
-_HDR_PREFIX = struct.Struct('<8sHHBBHQ')
-_ENTRY_STRUCT = struct.Struct('<BBHHHIIQQQIII')
+_HDR_STRUCT = struct.Struct('<8sHHBBHQQI')
+_HDR_PREFIX = struct.Struct('<8sHHBBHQQ')
+_ENTRY_STRUCT = struct.Struct('<BBHHHIIQQQQIII')
 _FTR_STRUCT = struct.Struct('<QIIIIHHI8s')
 _FTR_PREFIX = struct.Struct('<QIIIIHH')
 _U32_STRUCT = struct.Struct('<I')
@@ -95,6 +96,7 @@ class PackEntryMeta:
     payload_len: int
     raw_len: int
     payload_crc: int
+    cpu_caps: int = 0
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -109,6 +111,7 @@ class PackWriteItem:
     source_mtime_ns: int = 0
     source_size: int = 0
     qualname: str = ''
+    cpu_caps: int = 0
     # Optional pre-compressed payload for zero-recompress streaming during compaction.
     precompressed_bytes: bytes | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     precompressed_codec: int = 0
@@ -126,6 +129,7 @@ class PackHeader:
     created_ns: int
     entry_count: int
     file_size: int
+    cpu_caps: int = 0
 
 
 ##
@@ -248,6 +252,7 @@ def _encode_index(entries: ta.Sequence[PackEntryMeta], *, compress: bool) -> tup
             qual_id,
             e.source_mtime_ns,
             e.source_size,
+            e.cpu_caps,
             e.payload_off,
             e.payload_len,
             e.raw_len,
@@ -277,6 +282,7 @@ def encode_pack_bytes(
         items: ta.Sequence[PackWriteItem],
         compress: bool = True,
         created_ns: int | None = None,
+        pack_flags: int = 0,
 ) -> bytes:
     """Serialize `items` into a complete immutable `.pvpack` byte image."""
 
@@ -285,17 +291,27 @@ def encode_pack_bytes(
     if len(arch_b) > 255 or len(epoch_b) > 255:
         raise ValueError('arch and epoch must be <= 255 UTF-8 bytes')
 
-    pack_flags = PACK_FLAG_COMPACTED if level >= 1 else 0
+    eff_flags = pack_flags | (PACK_FLAG_COMPACTED if level >= 1 else 0)
     ts = created_ns if created_ns is not None else time.time_ns()
+
+    # Header `cpu_caps` stores the bitwise AND of all entries' required capability bits: if any bit set here is
+    # missing from a host CPU, EVERY entry in the pack is guaranteed incompatible so readers can skip it in O(1).
+    if items:
+        pack_min_caps = items[0].cpu_caps
+        for it in items[1:]:
+            pack_min_caps &= it.cpu_caps
+    else:
+        pack_min_caps = 0
 
     hdr_prefix = _HDR_PREFIX.pack(
         PACK_MAGIC,
         CACHE_FORMAT_VERSION,
-        pack_flags,
+        eff_flags,
         len(arch_b),
         len(epoch_b),
         0,
         ts,
+        pack_min_caps,
     )
     hdr_crc = zlib.crc32(hdr_prefix + arch_b + epoch_b) & 0xFFFF_FFFF
 
@@ -303,11 +319,12 @@ def encode_pack_bytes(
     buf += _HDR_STRUCT.pack(
         PACK_MAGIC,
         CACHE_FORMAT_VERSION,
-        pack_flags,
+        eff_flags,
         len(arch_b),
         len(epoch_b),
         0,
         ts,
+        pack_min_caps,
         hdr_crc,
     )
     buf += arch_b
@@ -342,6 +359,7 @@ def encode_pack_bytes(
             payload_len=len(stored),
             raw_len=raw_len,
             payload_crc=crc,
+            cpu_caps=it.cpu_caps,
         ))
 
     index_offset = len(buf)
@@ -383,6 +401,7 @@ def write_pack(
         fsync: bool = False,
         pack_id: str | None = None,
         created_ns: int | None = None,
+        pack_flags: int = 0,
 ) -> str:
     """Atomically write a new `.pvpack` file in `dest_dir` via temp file + `os.replace`."""
 
@@ -394,6 +413,7 @@ def write_pack(
         items=items,
         compress=compress,
         created_ns=created_ns,
+        pack_flags=pack_flags,
     )
     final_name = pack_filename(arch, epoch, level, pack_id=pack_id)
     dest = os.path.join(dest_dir, final_name)
@@ -477,6 +497,7 @@ def _decode_index(raw: bytes, entry_count: int, payload_limit: int) -> tuple[Pac
             qual_id,
             src_mtime_ns,
             src_size,
+            cpu_caps,
             payload_off,
             payload_len,
             raw_len,
@@ -521,6 +542,7 @@ def _decode_index(raw: bytes, entry_count: int, payload_limit: int) -> tuple[Pac
             payload_len=payload_len,
             raw_len=raw_len,
             payload_crc=payload_crc,
+            cpu_caps=cpu_caps,
         ))
 
     if pos != n:
@@ -583,6 +605,7 @@ class PackReader:
                 epoch_len,
                 _reserved,
                 created_ns,
+                pack_cpu_caps,
                 hdr_crc,
             ) = _HDR_STRUCT.unpack(hdr_raw)
             if hdr_magic != PACK_MAGIC:
@@ -616,6 +639,7 @@ class PackReader:
             created_ns=created_ns,
             entry_count=entry_count,
             file_size=fsize,
+            cpu_caps=pack_cpu_caps,
         )
         self._entries = entries
         by_key: dict[tuple[int, bytes], list[PackEntryMeta]] = {}

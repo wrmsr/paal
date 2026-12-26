@@ -81,6 +81,9 @@ namespaces = false
 
     'autoload/autoload.start',
 
+    'hir/vault/bundled/**/*.pvpack',
+    'hir/vault/bundled/**/*.json',
+
     '.manifests.json',
 
     'viz/viz.html',

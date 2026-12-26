@@ -179,10 +179,11 @@ class VariantSpec:
     observed: bool
     watched_dicts: bool
     memory_model: str = 'strict'
+    cpu_caps: int = 0
 
     def tag(self) -> str:
         return (
             f'{self.arch}:{self.kind}:{self.entry_mode}:'
             f'de={int(self.direct_entries)}:obs={int(self.observed)}:wd={int(self.watched_dicts)}:'
-            f'mm={self.memory_model}'
+            f'mm={self.memory_model}:caps={self.cpu_caps:x}'
         )

@@ -3934,6 +3934,779 @@ def _process_dataclass__88bfadcc06c02e8aa302812124ad124a57f8b674():
 
 
 @_register(
+    installer_sha1='9a5effa6edb1c96ebc27fec3686bb27725c7f7d1',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
+            " False, False), ((('target_share', True, True, None, True, True, None, False, None), 'instance', 'value', "
+            "False), (('max_functions', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('max_code_bytes', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_"
+            "bytecode', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('entry_modes',"
+            " True, True, None, True, True, None, False, None), 'instance', 'value', False), (('memory_model', True, Tr"
+            "ue, None, True, True, None, False, None), 'instance', 'value', False), (('direct_entries', True, True, Non"
+            "e, True, True, None, False, None), 'instance', 'value', False), (('include_vault', True, True, None, True,"
+            " True, None, False, None), 'instance', 'value', False), (('max_vault_functions', True, True, None, True, T"
+            "rue, None, False, None), 'instance', 'value', False), (('cpu_caps', True, True, None, True, True, None, Fa"
+            "lse, None), 'instance', 'value', False), (('revision', True, True, None, True, True, None, False, None), '"
+            "instance', 'value', False), (('epoch', True, True, None, True, True, None, False, None), 'instance', 'valu"
+            "e', False), (('corpus_modules', True, True, None, True, True, None, False, None), 'instance', 'value', Fal"
+            "se), (('corpus_max_functions', True, True, None, True, True, None, False, None), 'instance', 'value', Fals"
+            "e), (('corpus_max_bytecode', True, True, None, True, True, None, False, None), 'instance', 'value', False)"
+            ", (('compiler_packages', True, True, None, True, True, None, False, None), 'instance', 'value', False), (("
+            "'compile_workers', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('worke"
+            "rs', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('compress', True, Tr"
+            "ue, None, True, True, None, False, None), 'instance', 'value', False), (('write_manifest', True, True, Non"
+            "e, True, True, None, False, None), 'instance', 'value', False), (('pack_id', True, True, None, True, True,"
+            " None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), ("
+            "), False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.vault.bundle', 'BundleConfig'),
+    ),
+)
+def _process_dataclass__9a5effa6edb1c96ebc27fec3686bb27725c7f7d1():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__compile_workers__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__compiler_packages__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__compress__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__corpus_max_bytecode__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__corpus_max_functions__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__corpus_modules__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__cpu_caps__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__direct_entries__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__entry_modes__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__epoch__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__include_vault__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__max_bytecode__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__max_code_bytes__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__max_functions__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__max_vault_functions__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__memory_model__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__pack_id__ = __dc_gen__spec__.fields[20].default
+        __dc_gen__init__default__revision__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__init__default__target_share__ = __dc_gen__spec__.fields[0].default
+        __dc_gen__init__default__workers__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__write_manifest__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.target_share == other.target_share and
+                    self.max_functions == other.max_functions and
+                    self.max_code_bytes == other.max_code_bytes and
+                    self.max_bytecode == other.max_bytecode and
+                    self.entry_modes == other.entry_modes and
+                    self.memory_model == other.memory_model and
+                    self.direct_entries == other.direct_entries and
+                    self.include_vault == other.include_vault and
+                    self.max_vault_functions == other.max_vault_functions and
+                    self.cpu_caps == other.cpu_caps and
+                    self.revision == other.revision and
+                    self.epoch == other.epoch and
+                    self.corpus_modules == other.corpus_modules and
+                    self.corpus_max_functions == other.corpus_max_functions and
+                    self.corpus_max_bytecode == other.corpus_max_bytecode and
+                    self.compiler_packages == other.compiler_packages and
+                    self.compile_workers == other.compile_workers and
+                    self.workers == other.workers and
+                    self.compress == other.compress and
+                    self.write_manifest == other.write_manifest and
+                    self.pack_id == other.pack_id
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('target_share', 'max_functions', 'max_code_bytes', 'max_bytecode', 'entry_modes', 'memory_model', 'direct_entries', 'include_vault', 'max_vault_functions', 'cpu_caps', 'revision', 'epoch', 'corpus_modules', 'corpus_max_functions', 'corpus_max_bytecode', 'compiler_packages', 'compile_workers', 'workers', 'compress', 'write_manifest', 'pack_id'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.target_share,
+                self.max_functions,
+                self.max_code_bytes,
+                self.max_bytecode,
+                self.entry_modes,
+                self.memory_model,
+                self.direct_entries,
+                self.include_vault,
+                self.max_vault_functions,
+                self.cpu_caps,
+                self.revision,
+                self.epoch,
+                self.corpus_modules,
+                self.corpus_max_functions,
+                self.corpus_max_bytecode,
+                self.compiler_packages,
+                self.compile_workers,
+                self.workers,
+                self.compress,
+                self.write_manifest,
+                self.pack_id,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            *,
+            target_share=__dc_gen__init__default__target_share__,
+            max_functions=__dc_gen__init__default__max_functions__,
+            max_code_bytes=__dc_gen__init__default__max_code_bytes__,
+            max_bytecode=__dc_gen__init__default__max_bytecode__,
+            entry_modes=__dc_gen__init__default__entry_modes__,
+            memory_model=__dc_gen__init__default__memory_model__,
+            direct_entries=__dc_gen__init__default__direct_entries__,
+            include_vault=__dc_gen__init__default__include_vault__,
+            max_vault_functions=__dc_gen__init__default__max_vault_functions__,
+            cpu_caps=__dc_gen__init__default__cpu_caps__,
+            revision=__dc_gen__init__default__revision__,
+            epoch=__dc_gen__init__default__epoch__,
+            corpus_modules=__dc_gen__init__default__corpus_modules__,
+            corpus_max_functions=__dc_gen__init__default__corpus_max_functions__,
+            corpus_max_bytecode=__dc_gen__init__default__corpus_max_bytecode__,
+            compiler_packages=__dc_gen__init__default__compiler_packages__,
+            compile_workers=__dc_gen__init__default__compile_workers__,
+            workers=__dc_gen__init__default__workers__,
+            compress=__dc_gen__init__default__compress__,
+            write_manifest=__dc_gen__init__default__write_manifest__,
+            pack_id=__dc_gen__init__default__pack_id__,
+        ):
+            __dc_gen__object_setattr__(self, 'target_share', target_share)
+            __dc_gen__object_setattr__(self, 'max_functions', max_functions)
+            __dc_gen__object_setattr__(self, 'max_code_bytes', max_code_bytes)
+            __dc_gen__object_setattr__(self, 'max_bytecode', max_bytecode)
+            __dc_gen__object_setattr__(self, 'entry_modes', entry_modes)
+            __dc_gen__object_setattr__(self, 'memory_model', memory_model)
+            __dc_gen__object_setattr__(self, 'direct_entries', direct_entries)
+            __dc_gen__object_setattr__(self, 'include_vault', include_vault)
+            __dc_gen__object_setattr__(self, 'max_vault_functions', max_vault_functions)
+            __dc_gen__object_setattr__(self, 'cpu_caps', cpu_caps)
+            __dc_gen__object_setattr__(self, 'revision', revision)
+            __dc_gen__object_setattr__(self, 'epoch', epoch)
+            __dc_gen__object_setattr__(self, 'corpus_modules', corpus_modules)
+            __dc_gen__object_setattr__(self, 'corpus_max_functions', corpus_max_functions)
+            __dc_gen__object_setattr__(self, 'corpus_max_bytecode', corpus_max_bytecode)
+            __dc_gen__object_setattr__(self, 'compiler_packages', compiler_packages)
+            __dc_gen__object_setattr__(self, 'compile_workers', compile_workers)
+            __dc_gen__object_setattr__(self, 'workers', workers)
+            __dc_gen__object_setattr__(self, 'compress', compress)
+            __dc_gen__object_setattr__(self, 'write_manifest', write_manifest)
+            __dc_gen__object_setattr__(self, 'pack_id', pack_id)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'target_share',
+                'max_functions',
+                'max_code_bytes',
+                'max_bytecode',
+                'entry_modes',
+                'memory_model',
+                'direct_entries',
+                'include_vault',
+                'max_vault_functions',
+                'cpu_caps',
+                'revision',
+                'epoch',
+                'corpus_modules',
+                'corpus_max_functions',
+                'corpus_max_bytecode',
+                'compiler_packages',
+                'compile_workers',
+                'workers',
+                'compress',
+                'write_manifest',
+                'pack_id',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"target_share={self.target_share!r}, "
+                f"max_functions={self.max_functions!r}, "
+                f"max_code_bytes={self.max_code_bytes!r}, "
+                f"max_bytecode={self.max_bytecode!r}, "
+                f"entry_modes={self.entry_modes!r}, "
+                f"memory_model={self.memory_model!r}, "
+                f"direct_entries={self.direct_entries!r}, "
+                f"include_vault={self.include_vault!r}, "
+                f"max_vault_functions={self.max_vault_functions!r}, "
+                f"cpu_caps={self.cpu_caps!r}, "
+                f"revision={self.revision!r}, "
+                f"epoch={self.epoch!r}, "
+                f"corpus_modules={self.corpus_modules!r}, "
+                f"corpus_max_functions={self.corpus_max_functions!r}, "
+                f"corpus_max_bytecode={self.corpus_max_bytecode!r}, "
+                f"compiler_packages={self.compiler_packages!r}, "
+                f"compile_workers={self.compile_workers!r}, "
+                f"workers={self.workers!r}, "
+                f"compress={self.compress!r}, "
+                f"write_manifest={self.write_manifest!r}, "
+                f"pack_id={self.pack_id!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='8d868f48e1727f0d3aadb25e65ddc87bf0df424e',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
+            ", False, False), ((('pack_path', True, True, None, True, False, None, False, None), 'instance', 'missing',"
+            " False), (('manifest_path', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
+            "e), (('arch', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('platfor"
+            "m', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('cpu_caps', True, "
+            "True, None, True, False, None, False, None), 'instance', 'missing', False), (('cpu_caps_name', True, True,"
+            " None, True, False, None, False, None), 'instance', 'missing', False), (('epoch', True, True, None, True, "
+            "False, None, False, None), 'instance', 'missing', False), (('revision', True, True, None, True, False, Non"
+            "e, False, None), 'instance', 'missing', False), (('entry_modes', True, True, None, True, False, None, Fals"
+            "e, None), 'instance', 'missing', False), (('discovered_compiler', True, True, None, True, False, None, Fal"
+            "se, None), 'instance', 'missing', False), (('discovered_vault', True, True, None, True, False, None, False"
+            ", None), 'instance', 'missing', False), (('bundled_artifacts', True, True, None, True, False, None, False,"
+            " None), 'instance', 'missing', False), (('bundled_entry_stubs', True, True, None, True, False, None, False"
+            ", None), 'instance', 'missing', False), (('bundled_ll_stubs', True, True, None, True, False, None, False, "
+            "None), 'instance', 'missing', False), (('captured_share', True, True, None, True, False, None, False, None"
+            "), 'instance', 'missing', False), (('total_text_bytes', True, True, None, True, False, None, False, None),"
+            " 'instance', 'missing', False), (('pack_bytes', True, True, None, True, False, None, False, None), 'instan"
+            "ce', 'missing', False), (('build_seconds', True, True, None, True, False, None, False, None), 'instance', "
+            "'missing', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,),"
+            " (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.vault.bundle', 'BundleResult'),
+    ),
+)
+def _process_dataclass__8d868f48e1727f0d3aadb25e65ddc87bf0df424e():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.pack_path == other.pack_path and
+                    self.manifest_path == other.manifest_path and
+                    self.arch == other.arch and
+                    self.platform == other.platform and
+                    self.cpu_caps == other.cpu_caps and
+                    self.cpu_caps_name == other.cpu_caps_name and
+                    self.epoch == other.epoch and
+                    self.revision == other.revision and
+                    self.entry_modes == other.entry_modes and
+                    self.discovered_compiler == other.discovered_compiler and
+                    self.discovered_vault == other.discovered_vault and
+                    self.bundled_artifacts == other.bundled_artifacts and
+                    self.bundled_entry_stubs == other.bundled_entry_stubs and
+                    self.bundled_ll_stubs == other.bundled_ll_stubs and
+                    self.captured_share == other.captured_share and
+                    self.total_text_bytes == other.total_text_bytes and
+                    self.pack_bytes == other.pack_bytes and
+                    self.build_seconds == other.build_seconds
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('pack_path', 'manifest_path', 'arch', 'platform', 'cpu_caps', 'cpu_caps_name', 'epoch', 'revision', 'entry_modes', 'discovered_compiler', 'discovered_vault', 'bundled_artifacts', 'bundled_entry_stubs', 'bundled_ll_stubs', 'captured_share', 'total_text_bytes', 'pack_bytes', 'build_seconds'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.pack_path,
+                self.manifest_path,
+                self.arch,
+                self.platform,
+                self.cpu_caps,
+                self.cpu_caps_name,
+                self.epoch,
+                self.revision,
+                self.entry_modes,
+                self.discovered_compiler,
+                self.discovered_vault,
+                self.bundled_artifacts,
+                self.bundled_entry_stubs,
+                self.bundled_ll_stubs,
+                self.captured_share,
+                self.total_text_bytes,
+                self.pack_bytes,
+                self.build_seconds,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            pack_path,
+            manifest_path,
+            arch,
+            platform,
+            cpu_caps,
+            cpu_caps_name,
+            epoch,
+            revision,
+            entry_modes,
+            discovered_compiler,
+            discovered_vault,
+            bundled_artifacts,
+            bundled_entry_stubs,
+            bundled_ll_stubs,
+            captured_share,
+            total_text_bytes,
+            pack_bytes,
+            build_seconds,
+        ):
+            __dc_gen__object_setattr__(self, 'pack_path', pack_path)
+            __dc_gen__object_setattr__(self, 'manifest_path', manifest_path)
+            __dc_gen__object_setattr__(self, 'arch', arch)
+            __dc_gen__object_setattr__(self, 'platform', platform)
+            __dc_gen__object_setattr__(self, 'cpu_caps', cpu_caps)
+            __dc_gen__object_setattr__(self, 'cpu_caps_name', cpu_caps_name)
+            __dc_gen__object_setattr__(self, 'epoch', epoch)
+            __dc_gen__object_setattr__(self, 'revision', revision)
+            __dc_gen__object_setattr__(self, 'entry_modes', entry_modes)
+            __dc_gen__object_setattr__(self, 'discovered_compiler', discovered_compiler)
+            __dc_gen__object_setattr__(self, 'discovered_vault', discovered_vault)
+            __dc_gen__object_setattr__(self, 'bundled_artifacts', bundled_artifacts)
+            __dc_gen__object_setattr__(self, 'bundled_entry_stubs', bundled_entry_stubs)
+            __dc_gen__object_setattr__(self, 'bundled_ll_stubs', bundled_ll_stubs)
+            __dc_gen__object_setattr__(self, 'captured_share', captured_share)
+            __dc_gen__object_setattr__(self, 'total_text_bytes', total_text_bytes)
+            __dc_gen__object_setattr__(self, 'pack_bytes', pack_bytes)
+            __dc_gen__object_setattr__(self, 'build_seconds', build_seconds)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'pack_path',
+                'manifest_path',
+                'arch',
+                'platform',
+                'cpu_caps',
+                'cpu_caps_name',
+                'epoch',
+                'revision',
+                'entry_modes',
+                'discovered_compiler',
+                'discovered_vault',
+                'bundled_artifacts',
+                'bundled_entry_stubs',
+                'bundled_ll_stubs',
+                'captured_share',
+                'total_text_bytes',
+                'pack_bytes',
+                'build_seconds',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"pack_path={self.pack_path!r}, "
+                f"manifest_path={self.manifest_path!r}, "
+                f"arch={self.arch!r}, "
+                f"platform={self.platform!r}, "
+                f"cpu_caps={self.cpu_caps!r}, "
+                f"cpu_caps_name={self.cpu_caps_name!r}, "
+                f"epoch={self.epoch!r}, "
+                f"revision={self.revision!r}, "
+                f"entry_modes={self.entry_modes!r}, "
+                f"discovered_compiler={self.discovered_compiler!r}, "
+                f"discovered_vault={self.discovered_vault!r}, "
+                f"bundled_artifacts={self.bundled_artifacts!r}, "
+                f"bundled_entry_stubs={self.bundled_entry_stubs!r}, "
+                f"bundled_ll_stubs={self.bundled_ll_stubs!r}, "
+                f"captured_share={self.captured_share!r}, "
+                f"total_text_bytes={self.total_text_bytes!r}, "
+                f"pack_bytes={self.pack_bytes!r}, "
+                f"build_seconds={self.build_seconds!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='dde9e1c1d4e1cbafab720ad25fe98d0c24db689b',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
+            ", False, False), ((('compiler_entries', True, True, None, True, False, None, False, None), 'instance', 'mi"
+            "ssing', False), (('vault_entries', True, True, None, True, False, None, False, None), 'instance', 'missing"
+            "', False), (('total_compiler_self_seconds', True, True, None, True, False, None, False, None), 'instance',"
+            " 'missing', False), (('captured_compiler_self_seconds', True, True, None, True, False, None, False, None),"
+            " 'instance', 'missing', False), (('captured_share', True, True, None, True, False, None, False, None), 'in"
+            "stance', 'missing', False), (('corpus_compiled', True, True, None, True, False, None, False, None), 'insta"
+            "nce', 'missing', False), (('profile_seconds', True, True, None, True, False, None, False, None), 'instance"
+            "', 'missing', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False"
+            ",), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.vault.bundle', 'DiscoveryResult'),
+    ),
+)
+def _process_dataclass__dde9e1c1d4e1cbafab720ad25fe98d0c24db689b():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.compiler_entries == other.compiler_entries and
+                    self.vault_entries == other.vault_entries and
+                    self.total_compiler_self_seconds == other.total_compiler_self_seconds and
+                    self.captured_compiler_self_seconds == other.captured_compiler_self_seconds and
+                    self.captured_share == other.captured_share and
+                    self.corpus_compiled == other.corpus_compiled and
+                    self.profile_seconds == other.profile_seconds
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('compiler_entries', 'vault_entries', 'total_compiler_self_seconds', 'captured_compiler_self_seconds', 'captured_share', 'corpus_compiled', 'profile_seconds'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.compiler_entries,
+                self.vault_entries,
+                self.total_compiler_self_seconds,
+                self.captured_compiler_self_seconds,
+                self.captured_share,
+                self.corpus_compiled,
+                self.profile_seconds,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            compiler_entries,
+            vault_entries,
+            total_compiler_self_seconds,
+            captured_compiler_self_seconds,
+            captured_share,
+            corpus_compiled,
+            profile_seconds,
+        ):
+            __dc_gen__object_setattr__(self, 'compiler_entries', compiler_entries)
+            __dc_gen__object_setattr__(self, 'vault_entries', vault_entries)
+            __dc_gen__object_setattr__(self, 'total_compiler_self_seconds', total_compiler_self_seconds)
+            __dc_gen__object_setattr__(self, 'captured_compiler_self_seconds', captured_compiler_self_seconds)
+            __dc_gen__object_setattr__(self, 'captured_share', captured_share)
+            __dc_gen__object_setattr__(self, 'corpus_compiled', corpus_compiled)
+            __dc_gen__object_setattr__(self, 'profile_seconds', profile_seconds)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'compiler_entries',
+                'vault_entries',
+                'total_compiler_self_seconds',
+                'captured_compiler_self_seconds',
+                'captured_share',
+                'corpus_compiled',
+                'profile_seconds',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"compiler_entries={self.compiler_entries!r}, "
+                f"vault_entries={self.vault_entries!r}, "
+                f"total_compiler_self_seconds={self.total_compiler_self_seconds!r}, "
+                f"captured_compiler_self_seconds={self.captured_compiler_self_seconds!r}, "
+                f"captured_share={self.captured_share!r}, "
+                f"corpus_compiled={self.corpus_compiled!r}, "
+                f"profile_seconds={self.profile_seconds!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
+    installer_sha1='63662fafd81f1d9d16ced4c15be4d6aee4ac87ce',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
+            ", False, False), ((('module', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse), (('qualname', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('d"
+            "igest_hex', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('self_seco"
+            "nds', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('cum_seconds', T"
+            "rue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('calls', True, True, No"
+            "ne, True, False, None, False, None), 'instance', 'missing', False), (('bytecode_bytes', True, True, None, "
+            "True, False, None, False, None), 'instance', 'missing', False), (('role', True, True, None, True, False, N"
+            "one, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (),"
+            " False, False), (), (False,), (False,), (None,), (None,)))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.vault.bundle', 'HotFuncEntry'),
+    ),
+)
+def _process_dataclass__63662fafd81f1d9d16ced4c15be4d6aee4ac87ce():
+    def _process_dataclass(
+        __class__,
+        __dc_gen__spec__,
+        __dc_gen__ctx__,
+        __dc_gen__globals__,
+    ):
+        __dc_gen__init__default__role__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
+        __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
+        __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
+        __dc_gen__set_cls_attr__ = __dc_gen__globals__['__dc_gen__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.module == other.module and
+                    self.qualname == other.qualname and
+                    self.digest_hex == other.digest_hex and
+                    self.self_seconds == other.self_seconds and
+                    self.cum_seconds == other.cum_seconds and
+                    self.calls == other.calls and
+                    self.bytecode_bytes == other.bytecode_bytes and
+                    self.role == other.role
+                )
+            return NotImplemented
+
+        __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __dc_gen__frozen_field_names__ = frozenset(('module', 'qualname', 'digest_hex', 'self_seconds', 'cum_seconds', 'calls', 'bytecode_bytes', 'role'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __dc_gen__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __dc_gen__frozen_field_names__:
+                raise __dc_gen__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __dc_gen__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.module,
+                self.qualname,
+                self.digest_hex,
+                self.self_seconds,
+                self.cum_seconds,
+                self.calls,
+                self.bytecode_bytes,
+                self.role,
+            ))
+
+        __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            module,
+            qualname,
+            digest_hex,
+            self_seconds,
+            cum_seconds,
+            calls,
+            bytecode_bytes,
+            role=__dc_gen__init__default__role__,
+        ):
+            __dc_gen__object_setattr__(self, 'module', module)
+            __dc_gen__object_setattr__(self, 'qualname', qualname)
+            __dc_gen__object_setattr__(self, 'digest_hex', digest_hex)
+            __dc_gen__object_setattr__(self, 'self_seconds', self_seconds)
+            __dc_gen__object_setattr__(self, 'cum_seconds', cum_seconds)
+            __dc_gen__object_setattr__(self, 'calls', calls)
+            __dc_gen__object_setattr__(self, 'bytecode_bytes', bytecode_bytes)
+            __dc_gen__object_setattr__(self, 'role', role)
+
+        __dc_gen__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=(
+                'module',
+                'qualname',
+                'digest_hex',
+                'self_seconds',
+                'cum_seconds',
+                'calls',
+                'bytecode_bytes',
+                'role',
+            ),
+            return_type=None,
+        )
+
+        @__dc_gen__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"module={self.module!r}, "
+                f"qualname={self.qualname!r}, "
+                f"digest_hex={self.digest_hex!r}, "
+                f"self_seconds={self.self_seconds!r}, "
+                f"cum_seconds={self.cum_seconds!r}, "
+                f"calls={self.calls!r}, "
+                f"bytecode_bytes={self.bytecode_bytes!r}, "
+                f"role={self.role!r}"
+                ")"
+            )
+
+        __dc_gen__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass
+
+
+@_register(
     installer_sha1='e428faa3d5a875e52780527024919b054444a59d',
     spec_keys=(
         (
@@ -4250,69 +5023,79 @@ def _process_dataclass__a6420c4b99efcf0110684bcfd8e907a15fbed708():
 
 
 @_register(
-    installer_sha1='0152ade2587ab611bfa758157d3d997401fbc8cf',
+    installer_sha1='083fdd914fff829b25ad599a2c749149f3c8c765',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
             ", False, False), ((('cache_dir', True, True, None, True, False, None, False, None), 'instance', 'value', F"
             "alse), (('fallback_dir', True, True, None, True, False, None, False, None), 'instance', 'value', False), ("
-            "('read_only', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('write_onl"
-            "y', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('compress', True, Tr"
-            "ue, None, True, False, None, False, None), 'instance', 'value', False), (('single_pass', True, True, None,"
-            " True, False, None, False, None), 'instance', 'value', False), (('use_profiles', True, True, None, True, F"
-            "alse, None, False, None), 'instance', 'value', False), (('include_modules', True, True, None, True, False,"
-            " None, False, None), 'instance', 'value', False), (('exclude_modules', True, True, None, True, False, None"
-            ", False, None), 'instance', 'value', False), (('min_compile_seconds', True, True, None, True, False, None,"
-            " False, None), 'instance', 'value', False), (('flush_entries', True, True, None, True, False, None, False,"
-            " None), 'instance', 'value', False), (('flush_bytes', True, True, None, True, False, None, False, None), '"
-            "instance', 'value', False), (('compact_threshold', True, True, None, True, False, None, False, None), 'ins"
-            "tance', 'value', False), (('auto_compact', True, True, None, True, False, None, False, None), 'instance', "
-            "'value', False), (('max_package_bytes', True, True, None, True, False, None, False, None), 'instance', 'va"
-            "lue', False), (('max_variants', True, True, None, True, False, None, False, None), 'instance', 'value', Fa"
-            "lse), (('epoch', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('epoch_"
-            "mode', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('use_reloc_worker"
-            "', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('worker_preload_cache"
-            "', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('preload_self', True,"
-            " True, None, True, False, None, False, None), 'instance', 'value', False), (('preload_modules', True, True"
-            ", None, True, False, None, False, None), 'instance', 'value', False), (('preload_workers', True, True, Non"
-            "e, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False,"
-            " False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "('shared_cache_dir', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('sh"
+            "ared_cache_read_only', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('"
+            "use_bundled', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('bundled_d"
+            "ir', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('target_cpu_caps', "
+            "True, True, None, True, False, None, False, None), 'instance', 'value', False), (('read_only', True, True,"
+            " None, True, False, None, False, None), 'instance', 'value', False), (('write_only', True, True, None, Tru"
+            "e, False, None, False, None), 'instance', 'value', False), (('compress', True, True, None, True, False, No"
+            "ne, False, None), 'instance', 'value', False), (('single_pass', True, True, None, True, False, None, False"
+            ", None), 'instance', 'value', False), (('use_profiles', True, True, None, True, False, None, False, None),"
+            " 'instance', 'value', False), (('include_modules', True, True, None, True, False, None, False, None), 'ins"
+            "tance', 'value', False), (('exclude_modules', True, True, None, True, False, None, False, None), 'instance"
+            "', 'value', False), (('min_compile_seconds', True, True, None, True, False, None, False, None), 'instance'"
+            ", 'value', False), (('flush_entries', True, True, None, True, False, None, False, None), 'instance', 'valu"
+            "e', False), (('flush_bytes', True, True, None, True, False, None, False, None), 'instance', 'value', False"
+            "), (('compact_threshold', True, True, None, True, False, None, False, None), 'instance', 'value', False), "
+            "(('auto_compact', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('max_p"
+            "ackage_bytes', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('max_vari"
+            "ants', True, True, None, True, False, None, False, None), 'instance', 'value', False), (('epoch', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'value', False), (('epoch_mode', True, True, None, "
+            "True, False, None, False, None), 'instance', 'value', False), (('use_reloc_worker', True, True, None, True"
+            ", False, None, False, None), 'instance', 'value', False), (('worker_preload_cache', True, True, None, True"
+            ", False, None, False, None), 'instance', 'value', False), (('preload_self', True, True, None, True, False,"
+            " None, False, None), 'instance', 'value', False), (('preload_modules', True, True, None, True, False, None"
+            ", False, None), 'instance', 'value', False), (('preload_workers', True, True, None, True, False, None, Fal"
+            "se, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, "
+            "False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.engine', 'CacheConfig'),
     ),
 )
-def _process_dataclass__0152ade2587ab611bfa758157d3d997401fbc8cf():
+def _process_dataclass__083fdd914fff829b25ad599a2c749149f3c8c765():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__auto_compact__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__auto_compact__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__bundled_dir__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__cache_dir__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__compact_threshold__ = __dc_gen__spec__.fields[12].default
-        __dc_gen__init__default__compress__ = __dc_gen__spec__.fields[4].default
-        __dc_gen__init__default__epoch__ = __dc_gen__spec__.fields[16].default
-        __dc_gen__init__default__epoch_mode__ = __dc_gen__spec__.fields[17].default
-        __dc_gen__init__default__exclude_modules__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__compact_threshold__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__compress__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__epoch__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__epoch_mode__ = __dc_gen__spec__.fields[22].default
+        __dc_gen__init__default__exclude_modules__ = __dc_gen__spec__.fields[13].default
         __dc_gen__init__default__fallback_dir__ = __dc_gen__spec__.fields[1].default
-        __dc_gen__init__default__flush_bytes__ = __dc_gen__spec__.fields[11].default
-        __dc_gen__init__default__flush_entries__ = __dc_gen__spec__.fields[10].default
-        __dc_gen__init__default__include_modules__ = __dc_gen__spec__.fields[7].default
-        __dc_gen__init__default__max_package_bytes__ = __dc_gen__spec__.fields[14].default
-        __dc_gen__init__default__max_variants__ = __dc_gen__spec__.fields[15].default
-        __dc_gen__init__default__min_compile_seconds__ = __dc_gen__spec__.fields[9].default
-        __dc_gen__init__default__preload_modules__ = __dc_gen__spec__.fields[21].default
-        __dc_gen__init__default__preload_self__ = __dc_gen__spec__.fields[20].default
-        __dc_gen__init__default__preload_workers__ = __dc_gen__spec__.fields[22].default
-        __dc_gen__init__default__read_only__ = __dc_gen__spec__.fields[2].default
-        __dc_gen__init__default__single_pass__ = __dc_gen__spec__.fields[5].default
-        __dc_gen__init__default__use_profiles__ = __dc_gen__spec__.fields[6].default
-        __dc_gen__init__default__use_reloc_worker__ = __dc_gen__spec__.fields[18].default
-        __dc_gen__init__default__worker_preload_cache__ = __dc_gen__spec__.fields[19].default
-        __dc_gen__init__default__write_only__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__flush_bytes__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__flush_entries__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__include_modules__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__max_package_bytes__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__max_variants__ = __dc_gen__spec__.fields[20].default
+        __dc_gen__init__default__min_compile_seconds__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__preload_modules__ = __dc_gen__spec__.fields[26].default
+        __dc_gen__init__default__preload_self__ = __dc_gen__spec__.fields[25].default
+        __dc_gen__init__default__preload_workers__ = __dc_gen__spec__.fields[27].default
+        __dc_gen__init__default__read_only__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__shared_cache_dir__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__shared_cache_read_only__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__single_pass__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__init__default__target_cpu_caps__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__use_bundled__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__use_profiles__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__use_reloc_worker__ = __dc_gen__spec__.fields[23].default
+        __dc_gen__init__default__worker_preload_cache__ = __dc_gen__spec__.fields[24].default
+        __dc_gen__init__default__write_only__ = __dc_gen__spec__.fields[8].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -4328,6 +5111,11 @@ def _process_dataclass__0152ade2587ab611bfa758157d3d997401fbc8cf():
                 return (
                     self.cache_dir == other.cache_dir and
                     self.fallback_dir == other.fallback_dir and
+                    self.shared_cache_dir == other.shared_cache_dir and
+                    self.shared_cache_read_only == other.shared_cache_read_only and
+                    self.use_bundled == other.use_bundled and
+                    self.bundled_dir == other.bundled_dir and
+                    self.target_cpu_caps == other.target_cpu_caps and
                     self.read_only == other.read_only and
                     self.write_only == other.write_only and
                     self.compress == other.compress and
@@ -4354,7 +5142,7 @@ def _process_dataclass__0152ade2587ab611bfa758157d3d997401fbc8cf():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('cache_dir', 'fallback_dir', 'read_only', 'write_only', 'compress', 'single_pass', 'use_profiles', 'include_modules', 'exclude_modules', 'min_compile_seconds', 'flush_entries', 'flush_bytes', 'compact_threshold', 'auto_compact', 'max_package_bytes', 'max_variants', 'epoch', 'epoch_mode', 'use_reloc_worker', 'worker_preload_cache', 'preload_self', 'preload_modules', 'preload_workers'))
+        __dc_gen__frozen_field_names__ = frozenset(('cache_dir', 'fallback_dir', 'shared_cache_dir', 'shared_cache_read_only', 'use_bundled', 'bundled_dir', 'target_cpu_caps', 'read_only', 'write_only', 'compress', 'single_pass', 'use_profiles', 'include_modules', 'exclude_modules', 'min_compile_seconds', 'flush_entries', 'flush_bytes', 'compact_threshold', 'auto_compact', 'max_package_bytes', 'max_variants', 'epoch', 'epoch_mode', 'use_reloc_worker', 'worker_preload_cache', 'preload_self', 'preload_modules', 'preload_workers'))
 
         def __setattr__(
             self,
@@ -4381,6 +5169,11 @@ def _process_dataclass__0152ade2587ab611bfa758157d3d997401fbc8cf():
             return hash((
                 self.cache_dir,
                 self.fallback_dir,
+                self.shared_cache_dir,
+                self.shared_cache_read_only,
+                self.use_bundled,
+                self.bundled_dir,
+                self.target_cpu_caps,
                 self.read_only,
                 self.write_only,
                 self.compress,
@@ -4410,6 +5203,11 @@ def _process_dataclass__0152ade2587ab611bfa758157d3d997401fbc8cf():
             self,
             cache_dir=__dc_gen__init__default__cache_dir__,
             fallback_dir=__dc_gen__init__default__fallback_dir__,
+            shared_cache_dir=__dc_gen__init__default__shared_cache_dir__,
+            shared_cache_read_only=__dc_gen__init__default__shared_cache_read_only__,
+            use_bundled=__dc_gen__init__default__use_bundled__,
+            bundled_dir=__dc_gen__init__default__bundled_dir__,
+            target_cpu_caps=__dc_gen__init__default__target_cpu_caps__,
             read_only=__dc_gen__init__default__read_only__,
             write_only=__dc_gen__init__default__write_only__,
             compress=__dc_gen__init__default__compress__,
@@ -4434,6 +5232,11 @@ def _process_dataclass__0152ade2587ab611bfa758157d3d997401fbc8cf():
         ):
             __dc_gen__object_setattr__(self, 'cache_dir', cache_dir)
             __dc_gen__object_setattr__(self, 'fallback_dir', fallback_dir)
+            __dc_gen__object_setattr__(self, 'shared_cache_dir', shared_cache_dir)
+            __dc_gen__object_setattr__(self, 'shared_cache_read_only', shared_cache_read_only)
+            __dc_gen__object_setattr__(self, 'use_bundled', use_bundled)
+            __dc_gen__object_setattr__(self, 'bundled_dir', bundled_dir)
+            __dc_gen__object_setattr__(self, 'target_cpu_caps', target_cpu_caps)
             __dc_gen__object_setattr__(self, 'read_only', read_only)
             __dc_gen__object_setattr__(self, 'write_only', write_only)
             __dc_gen__object_setattr__(self, 'compress', compress)
@@ -4465,6 +5268,11 @@ def _process_dataclass__0152ade2587ab611bfa758157d3d997401fbc8cf():
             annotation_fields=(
                 'cache_dir',
                 'fallback_dir',
+                'shared_cache_dir',
+                'shared_cache_read_only',
+                'use_bundled',
+                'bundled_dir',
+                'target_cpu_caps',
                 'read_only',
                 'write_only',
                 'compress',
@@ -4496,6 +5304,11 @@ def _process_dataclass__0152ade2587ab611bfa758157d3d997401fbc8cf():
                 f"{self.__class__.__qualname__}("
                 f"cache_dir={self.cache_dir!r}, "
                 f"fallback_dir={self.fallback_dir!r}, "
+                f"shared_cache_dir={self.shared_cache_dir!r}, "
+                f"shared_cache_read_only={self.shared_cache_read_only!r}, "
+                f"use_bundled={self.use_bundled!r}, "
+                f"bundled_dir={self.bundled_dir!r}, "
+                f"target_cpu_caps={self.target_cpu_caps!r}, "
                 f"read_only={self.read_only!r}, "
                 f"write_only={self.write_only!r}, "
                 f"compress={self.compress!r}, "
@@ -5121,7 +5934,7 @@ def _process_dataclass__71abd06f8610ac786d69230ccef7b2b372e8a7fb():
 
 
 @_register(
-    installer_sha1='f7579474fb2ccd6d293158cc7c968c6c08ef18f8',
+    installer_sha1='00f6b3bbfd2bb4a5f0dd30ff97e61cedf54780ba',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
@@ -5131,21 +5944,23 @@ def _process_dataclass__71abd06f8610ac786d69230ccef7b2b372e8a7fb():
             ", True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('observed', True, Tr"
             "ue, None, True, False, None, False, None), 'instance', 'missing', False), (('watched_dicts', True, True, N"
             "one, True, False, None, False, None), 'instance', 'missing', False), (('memory_model', True, True, None, T"
-            "rue, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, Fal"
-            "se), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "rue, False, None, False, None), 'instance', 'value', False), (('cpu_caps', True, True, None, True, False, "
+            "None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), ()"
+            ", False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.keys', 'VariantSpec'),
     ),
 )
-def _process_dataclass__f7579474fb2ccd6d293158cc7c968c6c08ef18f8():
+def _process_dataclass__00f6b3bbfd2bb4a5f0dd30ff97e61cedf54780ba():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__cpu_caps__ = __dc_gen__spec__.fields[7].default
         __dc_gen__init__default__memory_model__ = __dc_gen__spec__.fields[6].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
@@ -5166,13 +5981,14 @@ def _process_dataclass__f7579474fb2ccd6d293158cc7c968c6c08ef18f8():
                     self.direct_entries == other.direct_entries and
                     self.observed == other.observed and
                     self.watched_dicts == other.watched_dicts and
-                    self.memory_model == other.memory_model
+                    self.memory_model == other.memory_model and
+                    self.cpu_caps == other.cpu_caps
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('arch', 'kind', 'entry_mode', 'direct_entries', 'observed', 'watched_dicts', 'memory_model'))
+        __dc_gen__frozen_field_names__ = frozenset(('arch', 'kind', 'entry_mode', 'direct_entries', 'observed', 'watched_dicts', 'memory_model', 'cpu_caps'))
 
         def __setattr__(
             self,
@@ -5204,6 +6020,7 @@ def _process_dataclass__f7579474fb2ccd6d293158cc7c968c6c08ef18f8():
                 self.observed,
                 self.watched_dicts,
                 self.memory_model,
+                self.cpu_caps,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -5217,6 +6034,7 @@ def _process_dataclass__f7579474fb2ccd6d293158cc7c968c6c08ef18f8():
             observed,
             watched_dicts,
             memory_model=__dc_gen__init__default__memory_model__,
+            cpu_caps=__dc_gen__init__default__cpu_caps__,
         ):
             __dc_gen__object_setattr__(self, 'arch', arch)
             __dc_gen__object_setattr__(self, 'kind', kind)
@@ -5225,6 +6043,7 @@ def _process_dataclass__f7579474fb2ccd6d293158cc7c968c6c08ef18f8():
             __dc_gen__object_setattr__(self, 'observed', observed)
             __dc_gen__object_setattr__(self, 'watched_dicts', watched_dicts)
             __dc_gen__object_setattr__(self, 'memory_model', memory_model)
+            __dc_gen__object_setattr__(self, 'cpu_caps', cpu_caps)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -5240,6 +6059,7 @@ def _process_dataclass__f7579474fb2ccd6d293158cc7c968c6c08ef18f8():
                 'observed',
                 'watched_dicts',
                 'memory_model',
+                'cpu_caps',
             ),
             return_type=None,
         )
@@ -5254,7 +6074,8 @@ def _process_dataclass__f7579474fb2ccd6d293158cc7c968c6c08ef18f8():
                 f"direct_entries={self.direct_entries!r}, "
                 f"observed={self.observed!r}, "
                 f"watched_dicts={self.watched_dicts!r}, "
-                f"memory_model={self.memory_model!r}"
+                f"memory_model={self.memory_model!r}, "
+                f"cpu_caps={self.cpu_caps!r}"
                 ")"
             )
 
@@ -5727,7 +6548,7 @@ def _process_dataclass__3811c0647f3f12bc0a9ad0c8df2fd43ec261a7d0():
 
 
 @_register(
-    installer_sha1='81a54ac94c0b91541b6eec1fa933a1e50af86258',
+    installer_sha1='5d18026c93f7b57df31e8675a3463ca17d8132c1',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
@@ -5743,21 +6564,23 @@ def _process_dataclass__3811c0647f3f12bc0a9ad0c8df2fd43ec261a7d0():
             "nstance', 'missing', False), (('payload_len', True, True, None, True, False, None, False, None), 'instance"
             "', 'missing', False), (('raw_len', True, True, None, True, False, None, False, None), 'instance', 'missing"
             "', False), (('payload_crc', True, True, None, True, False, None, False, None), 'instance', 'missing', Fals"
-            "e)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (Non"
-            "e,), (None,)))"
+            "e), (('cpu_caps', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False),"
+            " ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)"
+            "))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.pack', 'PackEntryMeta'),
     ),
 )
-def _process_dataclass__81a54ac94c0b91541b6eec1fa933a1e50af86258():
+def _process_dataclass__5d18026c93f7b57df31e8675a3463ca17d8132c1():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__cpu_caps__ = __dc_gen__spec__.fields[13].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -5784,13 +6607,14 @@ def _process_dataclass__81a54ac94c0b91541b6eec1fa933a1e50af86258():
                     self.payload_off == other.payload_off and
                     self.payload_len == other.payload_len and
                     self.raw_len == other.raw_len and
-                    self.payload_crc == other.payload_crc
+                    self.payload_crc == other.payload_crc and
+                    self.cpu_caps == other.cpu_caps
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('kind', 'key', 'subkey', 'flags', 'codec', 'source_relpath', 'source_mtime_ns', 'source_size', 'qualname', 'payload_off', 'payload_len', 'raw_len', 'payload_crc'))
+        __dc_gen__frozen_field_names__ = frozenset(('kind', 'key', 'subkey', 'flags', 'codec', 'source_relpath', 'source_mtime_ns', 'source_size', 'qualname', 'payload_off', 'payload_len', 'raw_len', 'payload_crc', 'cpu_caps'))
 
         def __setattr__(
             self,
@@ -5828,6 +6652,7 @@ def _process_dataclass__81a54ac94c0b91541b6eec1fa933a1e50af86258():
                 self.payload_len,
                 self.raw_len,
                 self.payload_crc,
+                self.cpu_caps,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -5847,6 +6672,7 @@ def _process_dataclass__81a54ac94c0b91541b6eec1fa933a1e50af86258():
             payload_len,
             raw_len,
             payload_crc,
+            cpu_caps=__dc_gen__init__default__cpu_caps__,
         ):
             __dc_gen__object_setattr__(self, 'kind', kind)
             __dc_gen__object_setattr__(self, 'key', key)
@@ -5861,6 +6687,7 @@ def _process_dataclass__81a54ac94c0b91541b6eec1fa933a1e50af86258():
             __dc_gen__object_setattr__(self, 'payload_len', payload_len)
             __dc_gen__object_setattr__(self, 'raw_len', raw_len)
             __dc_gen__object_setattr__(self, 'payload_crc', payload_crc)
+            __dc_gen__object_setattr__(self, 'cpu_caps', cpu_caps)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -5882,6 +6709,7 @@ def _process_dataclass__81a54ac94c0b91541b6eec1fa933a1e50af86258():
                 'payload_len',
                 'raw_len',
                 'payload_crc',
+                'cpu_caps',
             ),
             return_type=None,
         )
@@ -5904,6 +6732,7 @@ def _process_dataclass__81a54ac94c0b91541b6eec1fa933a1e50af86258():
             parts.append(f"payload_len={self.payload_len!r}")
             parts.append(f"raw_len={self.raw_len!r}")
             parts.append(f"payload_crc={self.payload_crc!r}")
+            parts.append(f"cpu_caps={self.cpu_caps!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"
@@ -5916,7 +6745,7 @@ def _process_dataclass__81a54ac94c0b91541b6eec1fa933a1e50af86258():
 
 
 @_register(
-    installer_sha1='2ce5ec33141d1550d2f20894de5349fc5b677a9f',
+    installer_sha1='44531cb33a645d4d8d05411fd375e6c157f7a8ba',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
@@ -5926,21 +6755,23 @@ def _process_dataclass__81a54ac94c0b91541b6eec1fa933a1e50af86258():
             "ue, True, None, True, False, None, False, None), 'instance', 'missing', False), (('created_ns', True, True"
             ", None, True, False, None, False, None), 'instance', 'missing', False), (('entry_count', True, True, None,"
             " True, False, None, False, None), 'instance', 'missing', False), (('file_size', True, True, None, True, Fa"
-            "lse, None, False, None), 'instance', 'missing', False)), False), ((False,), (), ('add',), (False, False), "
-            "((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "lse, None, False, None), 'instance', 'missing', False), (('cpu_caps', True, True, None, True, False, None,"
+            " False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), Fal"
+            "se, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.pack', 'PackHeader'),
     ),
 )
-def _process_dataclass__2ce5ec33141d1550d2f20894de5349fc5b677a9f():
+def _process_dataclass__44531cb33a645d4d8d05411fd375e6c157f7a8ba():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__cpu_caps__ = __dc_gen__spec__.fields[7].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -5960,13 +6791,14 @@ def _process_dataclass__2ce5ec33141d1550d2f20894de5349fc5b677a9f():
                     self.epoch == other.epoch and
                     self.created_ns == other.created_ns and
                     self.entry_count == other.entry_count and
-                    self.file_size == other.file_size
+                    self.file_size == other.file_size and
+                    self.cpu_caps == other.cpu_caps
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('format_ver', 'pack_flags', 'arch', 'epoch', 'created_ns', 'entry_count', 'file_size'))
+        __dc_gen__frozen_field_names__ = frozenset(('format_ver', 'pack_flags', 'arch', 'epoch', 'created_ns', 'entry_count', 'file_size', 'cpu_caps'))
 
         def __setattr__(
             self,
@@ -5998,6 +6830,7 @@ def _process_dataclass__2ce5ec33141d1550d2f20894de5349fc5b677a9f():
                 self.created_ns,
                 self.entry_count,
                 self.file_size,
+                self.cpu_caps,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -6011,6 +6844,7 @@ def _process_dataclass__2ce5ec33141d1550d2f20894de5349fc5b677a9f():
             created_ns,
             entry_count,
             file_size,
+            cpu_caps=__dc_gen__init__default__cpu_caps__,
         ):
             __dc_gen__object_setattr__(self, 'format_ver', format_ver)
             __dc_gen__object_setattr__(self, 'pack_flags', pack_flags)
@@ -6019,6 +6853,7 @@ def _process_dataclass__2ce5ec33141d1550d2f20894de5349fc5b677a9f():
             __dc_gen__object_setattr__(self, 'created_ns', created_ns)
             __dc_gen__object_setattr__(self, 'entry_count', entry_count)
             __dc_gen__object_setattr__(self, 'file_size', file_size)
+            __dc_gen__object_setattr__(self, 'cpu_caps', cpu_caps)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -6034,6 +6869,7 @@ def _process_dataclass__2ce5ec33141d1550d2f20894de5349fc5b677a9f():
                 'created_ns',
                 'entry_count',
                 'file_size',
+                'cpu_caps',
             ),
             return_type=None,
         )
@@ -6048,7 +6884,8 @@ def _process_dataclass__2ce5ec33141d1550d2f20894de5349fc5b677a9f():
                 f"epoch={self.epoch!r}, "
                 f"created_ns={self.created_ns!r}, "
                 f"entry_count={self.entry_count!r}, "
-                f"file_size={self.file_size!r}"
+                f"file_size={self.file_size!r}, "
+                f"cpu_caps={self.cpu_caps!r}"
                 ")"
             )
 
@@ -6058,7 +6895,7 @@ def _process_dataclass__2ce5ec33141d1550d2f20894de5349fc5b677a9f():
 
 
 @_register(
-    installer_sha1='3693482a12ae7fc92f1c43e8b1e40e54b9189505',
+    installer_sha1='e6a177a3dd189d4827cc5c1d7659ccfe9277af54',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
@@ -6070,30 +6907,32 @@ def _process_dataclass__2ce5ec33141d1550d2f20894de5349fc5b677a9f():
             ", False, None, False, None), 'instance', 'value', False), (('source_mtime_ns', True, True, None, True, Fal"
             "se, None, False, None), 'instance', 'value', False), (('source_size', True, True, None, True, False, None,"
             " False, None), 'instance', 'value', False), (('qualname', True, True, None, True, False, None, False, None"
-            "), 'instance', 'value', False), (('precompressed_bytes', True, True, None, True, False, None, False, None)"
-            ", 'instance', 'value', 'short'), (('precompressed_codec', True, True, None, True, False, None, False, None"
-            "), 'instance', 'value', False), (('precompressed_crc', True, True, None, True, False, None, False, None), "
-            "'instance', 'value', False), (('precompressed_raw_len', True, True, None, True, False, None, False, None),"
-            " 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), ()"
-            ", (False,), (False,), (None,), (None,)))"
+            "), 'instance', 'value', False), (('cpu_caps', True, True, None, True, False, None, False, None), 'instance"
+            "', 'value', False), (('precompressed_bytes', True, True, None, True, False, None, False, None), 'instance'"
+            ", 'value', 'short'), (('precompressed_codec', True, True, None, True, False, None, False, None), 'instance"
+            "', 'value', False), (('precompressed_crc', True, True, None, True, False, None, False, None), 'instance', "
+            "'value', False), (('precompressed_raw_len', True, True, None, True, False, None, False, None), 'instance',"
+            " 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), "
+            "(False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.pack', 'PackWriteItem'),
     ),
 )
-def _process_dataclass__3693482a12ae7fc92f1c43e8b1e40e54b9189505():
+def _process_dataclass__e6a177a3dd189d4827cc5c1d7659ccfe9277af54():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__cpu_caps__ = __dc_gen__spec__.fields[9].default
         __dc_gen__init__default__flags__ = __dc_gen__spec__.fields[4].default
-        __dc_gen__init__default__precompressed_bytes__ = __dc_gen__spec__.fields[9].default
-        __dc_gen__init__default__precompressed_codec__ = __dc_gen__spec__.fields[10].default
-        __dc_gen__init__default__precompressed_crc__ = __dc_gen__spec__.fields[11].default
-        __dc_gen__init__default__precompressed_raw_len__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__precompressed_bytes__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__init__default__precompressed_codec__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__precompressed_crc__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__precompressed_raw_len__ = __dc_gen__spec__.fields[13].default
         __dc_gen__init__default__qualname__ = __dc_gen__spec__.fields[8].default
         __dc_gen__init__default__source_mtime_ns__ = __dc_gen__spec__.fields[6].default
         __dc_gen__init__default__source_relpath__ = __dc_gen__spec__.fields[5].default
@@ -6121,6 +6960,7 @@ def _process_dataclass__3693482a12ae7fc92f1c43e8b1e40e54b9189505():
                     self.source_mtime_ns == other.source_mtime_ns and
                     self.source_size == other.source_size and
                     self.qualname == other.qualname and
+                    self.cpu_caps == other.cpu_caps and
                     self.precompressed_bytes == other.precompressed_bytes and
                     self.precompressed_codec == other.precompressed_codec and
                     self.precompressed_crc == other.precompressed_crc and
@@ -6130,7 +6970,7 @@ def _process_dataclass__3693482a12ae7fc92f1c43e8b1e40e54b9189505():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('kind', 'key', 'subkey', 'raw_bytes', 'flags', 'source_relpath', 'source_mtime_ns', 'source_size', 'qualname', 'precompressed_bytes', 'precompressed_codec', 'precompressed_crc', 'precompressed_raw_len'))
+        __dc_gen__frozen_field_names__ = frozenset(('kind', 'key', 'subkey', 'raw_bytes', 'flags', 'source_relpath', 'source_mtime_ns', 'source_size', 'qualname', 'cpu_caps', 'precompressed_bytes', 'precompressed_codec', 'precompressed_crc', 'precompressed_raw_len'))
 
         def __setattr__(
             self,
@@ -6164,6 +7004,7 @@ def _process_dataclass__3693482a12ae7fc92f1c43e8b1e40e54b9189505():
                 self.source_mtime_ns,
                 self.source_size,
                 self.qualname,
+                self.cpu_caps,
                 self.precompressed_bytes,
                 self.precompressed_codec,
                 self.precompressed_crc,
@@ -6183,6 +7024,7 @@ def _process_dataclass__3693482a12ae7fc92f1c43e8b1e40e54b9189505():
             source_mtime_ns=__dc_gen__init__default__source_mtime_ns__,
             source_size=__dc_gen__init__default__source_size__,
             qualname=__dc_gen__init__default__qualname__,
+            cpu_caps=__dc_gen__init__default__cpu_caps__,
             precompressed_bytes=__dc_gen__init__default__precompressed_bytes__,
             precompressed_codec=__dc_gen__init__default__precompressed_codec__,
             precompressed_crc=__dc_gen__init__default__precompressed_crc__,
@@ -6197,6 +7039,7 @@ def _process_dataclass__3693482a12ae7fc92f1c43e8b1e40e54b9189505():
             __dc_gen__object_setattr__(self, 'source_mtime_ns', source_mtime_ns)
             __dc_gen__object_setattr__(self, 'source_size', source_size)
             __dc_gen__object_setattr__(self, 'qualname', qualname)
+            __dc_gen__object_setattr__(self, 'cpu_caps', cpu_caps)
             __dc_gen__object_setattr__(self, 'precompressed_bytes', precompressed_bytes)
             __dc_gen__object_setattr__(self, 'precompressed_codec', precompressed_codec)
             __dc_gen__object_setattr__(self, 'precompressed_crc', precompressed_crc)
@@ -6218,6 +7061,7 @@ def _process_dataclass__3693482a12ae7fc92f1c43e8b1e40e54b9189505():
                 'source_mtime_ns',
                 'source_size',
                 'qualname',
+                'cpu_caps',
                 'precompressed_bytes',
                 'precompressed_codec',
                 'precompressed_crc',
@@ -6241,6 +7085,7 @@ def _process_dataclass__3693482a12ae7fc92f1c43e8b1e40e54b9189505():
             parts.append(f"source_mtime_ns={self.source_mtime_ns!r}")
             parts.append(f"source_size={self.source_size!r}")
             parts.append(f"qualname={self.qualname!r}")
+            parts.append(f"cpu_caps={self.cpu_caps!r}")
             if (s := __dc_gen__short_repr__(self.precompressed_bytes)) is not None:
                 parts.append(f"precompressed_bytes={s}")
             parts.append(f"precompressed_codec={self.precompressed_codec!r}")
@@ -8541,30 +9386,38 @@ def _process_dataclass__2a9fd9f5db54ce28c3f1c4ad7b46ec7258f51815():
 
 
 @_register(
-    installer_sha1='1a32ba8f6b18ba112cc2553e633b558985758faf',
+    installer_sha1='de3ef864826425175f648a296e347c8a0e846b6b',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
             " False, False), ((('cache_dir', True, True, None, True, True, None, False, None), 'instance', 'value', Fal"
             "se), (('fallback_dir', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('s"
-            "tore', True, True, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), "
-            "(), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "hared_cache_dir', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('shared"
+            "_cache_read_only', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('use_b"
+            "undled', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('bundled_dir', T"
+            "rue, True, None, True, True, None, False, None), 'instance', 'value', False), (('store', True, True, None,"
+            " True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, Fa"
+            "lse), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.routing', 'VaultRouterConfig'),
     ),
 )
-def _process_dataclass__1a32ba8f6b18ba112cc2553e633b558985758faf():
+def _process_dataclass__de3ef864826425175f648a296e347c8a0e846b6b():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__bundled_dir__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__cache_dir__ = __dc_gen__spec__.fields[0].default
         __dc_gen__init__default__fallback_dir__ = __dc_gen__spec__.fields[1].default
-        __dc_gen__init__default__store__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__shared_cache_dir__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__shared_cache_read_only__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__store__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__use_bundled__ = __dc_gen__spec__.fields[4].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -8580,13 +9433,17 @@ def _process_dataclass__1a32ba8f6b18ba112cc2553e633b558985758faf():
                 return (
                     self.cache_dir == other.cache_dir and
                     self.fallback_dir == other.fallback_dir and
+                    self.shared_cache_dir == other.shared_cache_dir and
+                    self.shared_cache_read_only == other.shared_cache_read_only and
+                    self.use_bundled == other.use_bundled and
+                    self.bundled_dir == other.bundled_dir and
                     self.store == other.store
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('cache_dir', 'fallback_dir', 'store'))
+        __dc_gen__frozen_field_names__ = frozenset(('cache_dir', 'fallback_dir', 'shared_cache_dir', 'shared_cache_read_only', 'use_bundled', 'bundled_dir', 'store'))
 
         def __setattr__(
             self,
@@ -8613,6 +9470,10 @@ def _process_dataclass__1a32ba8f6b18ba112cc2553e633b558985758faf():
             return hash((
                 self.cache_dir,
                 self.fallback_dir,
+                self.shared_cache_dir,
+                self.shared_cache_read_only,
+                self.use_bundled,
+                self.bundled_dir,
                 self.store,
             ))
 
@@ -8623,10 +9484,18 @@ def _process_dataclass__1a32ba8f6b18ba112cc2553e633b558985758faf():
             *,
             cache_dir=__dc_gen__init__default__cache_dir__,
             fallback_dir=__dc_gen__init__default__fallback_dir__,
+            shared_cache_dir=__dc_gen__init__default__shared_cache_dir__,
+            shared_cache_read_only=__dc_gen__init__default__shared_cache_read_only__,
+            use_bundled=__dc_gen__init__default__use_bundled__,
+            bundled_dir=__dc_gen__init__default__bundled_dir__,
             store=__dc_gen__init__default__store__,
         ):
             __dc_gen__object_setattr__(self, 'cache_dir', cache_dir)
             __dc_gen__object_setattr__(self, 'fallback_dir', fallback_dir)
+            __dc_gen__object_setattr__(self, 'shared_cache_dir', shared_cache_dir)
+            __dc_gen__object_setattr__(self, 'shared_cache_read_only', shared_cache_read_only)
+            __dc_gen__object_setattr__(self, 'use_bundled', use_bundled)
+            __dc_gen__object_setattr__(self, 'bundled_dir', bundled_dir)
             __dc_gen__object_setattr__(self, 'store', store)
 
         __dc_gen__set_cls_attr__(
@@ -8638,6 +9507,10 @@ def _process_dataclass__1a32ba8f6b18ba112cc2553e633b558985758faf():
             annotation_fields=(
                 'cache_dir',
                 'fallback_dir',
+                'shared_cache_dir',
+                'shared_cache_read_only',
+                'use_bundled',
+                'bundled_dir',
                 'store',
             ),
             return_type=None,
@@ -8649,6 +9522,10 @@ def _process_dataclass__1a32ba8f6b18ba112cc2553e633b558985758faf():
                 f"{self.__class__.__qualname__}("
                 f"cache_dir={self.cache_dir!r}, "
                 f"fallback_dir={self.fallback_dir!r}, "
+                f"shared_cache_dir={self.shared_cache_dir!r}, "
+                f"shared_cache_read_only={self.shared_cache_read_only!r}, "
+                f"use_bundled={self.use_bundled!r}, "
+                f"bundled_dir={self.bundled_dir!r}, "
                 f"store={self.store!r}"
                 ")"
             )
@@ -9205,22 +10082,23 @@ def _process_dataclass__b5328fd85accde279f2a64ae6e9001b01ff43767():
 
 
 @_register(
-    installer_sha1='22488f3fe126f2d76df606b29c9b47d7507736c8',
+    installer_sha1='d0758d79eb8859372f262b5f70850b27e35db3be',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
             " False, False), ((('arch', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
-            "(('epoch', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('epoch_mode', "
-            "True, True, None, True, True, None, False, None), 'instance', 'value', False), (('pkg_root_dir', True, Tru"
-            "e, None, True, True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (F"
-            "alse, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "(('cpu_caps', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('epoch', Tr"
+            "ue, True, None, True, True, None, False, None), 'instance', 'value', False), (('epoch_mode', True, True, N"
+            "one, True, True, None, False, None), 'instance', 'value', False), (('pkg_root_dir', True, True, None, True"
+            ", True, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False),"
+            " ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.store', 'PackStoreIdentity'),
     ),
 )
-def _process_dataclass__22488f3fe126f2d76df606b29c9b47d7507736c8():
+def _process_dataclass__d0758d79eb8859372f262b5f70850b27e35db3be():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -9228,9 +10106,10 @@ def _process_dataclass__22488f3fe126f2d76df606b29c9b47d7507736c8():
         __dc_gen__globals__,
     ):
         __dc_gen__init__default__arch__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__epoch__ = __dc_gen__spec__.fields[1].default
-        __dc_gen__init__default__epoch_mode__ = __dc_gen__spec__.fields[2].default
-        __dc_gen__init__default__pkg_root_dir__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__cpu_caps__ = __dc_gen__spec__.fields[1].default
+        __dc_gen__init__default__epoch__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__epoch_mode__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__pkg_root_dir__ = __dc_gen__spec__.fields[4].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -9245,6 +10124,7 @@ def _process_dataclass__22488f3fe126f2d76df606b29c9b47d7507736c8():
             if other.__class__ is self.__class__:
                 return (
                     self.arch == other.arch and
+                    self.cpu_caps == other.cpu_caps and
                     self.epoch == other.epoch and
                     self.epoch_mode == other.epoch_mode and
                     self.pkg_root_dir == other.pkg_root_dir
@@ -9253,7 +10133,7 @@ def _process_dataclass__22488f3fe126f2d76df606b29c9b47d7507736c8():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('arch', 'epoch', 'epoch_mode', 'pkg_root_dir'))
+        __dc_gen__frozen_field_names__ = frozenset(('arch', 'cpu_caps', 'epoch', 'epoch_mode', 'pkg_root_dir'))
 
         def __setattr__(
             self,
@@ -9279,6 +10159,7 @@ def _process_dataclass__22488f3fe126f2d76df606b29c9b47d7507736c8():
         def __hash__(self):
             return hash((
                 self.arch,
+                self.cpu_caps,
                 self.epoch,
                 self.epoch_mode,
                 self.pkg_root_dir,
@@ -9290,11 +10171,13 @@ def _process_dataclass__22488f3fe126f2d76df606b29c9b47d7507736c8():
             self,
             *,
             arch=__dc_gen__init__default__arch__,
+            cpu_caps=__dc_gen__init__default__cpu_caps__,
             epoch=__dc_gen__init__default__epoch__,
             epoch_mode=__dc_gen__init__default__epoch_mode__,
             pkg_root_dir=__dc_gen__init__default__pkg_root_dir__,
         ):
             __dc_gen__object_setattr__(self, 'arch', arch)
+            __dc_gen__object_setattr__(self, 'cpu_caps', cpu_caps)
             __dc_gen__object_setattr__(self, 'epoch', epoch)
             __dc_gen__object_setattr__(self, 'epoch_mode', epoch_mode)
             __dc_gen__object_setattr__(self, 'pkg_root_dir', pkg_root_dir)
@@ -9307,6 +10190,7 @@ def _process_dataclass__22488f3fe126f2d76df606b29c9b47d7507736c8():
             set_qualname=True,
             annotation_fields=(
                 'arch',
+                'cpu_caps',
                 'epoch',
                 'epoch_mode',
                 'pkg_root_dir',
@@ -9319,6 +10203,7 @@ def _process_dataclass__22488f3fe126f2d76df606b29c9b47d7507736c8():
             return (
                 f"{self.__class__.__qualname__}("
                 f"arch={self.arch!r}, "
+                f"cpu_caps={self.cpu_caps!r}, "
                 f"epoch={self.epoch!r}, "
                 f"epoch_mode={self.epoch_mode!r}, "
                 f"pkg_root_dir={self.pkg_root_dir!r}"
@@ -9331,28 +10216,30 @@ def _process_dataclass__22488f3fe126f2d76df606b29c9b47d7507736c8():
 
 
 @_register(
-    installer_sha1='f775f9af5aba364080f8de52d71643f63ba71840',
+    installer_sha1='b0652ccb714710f0a274a7a64eecfa6a8a75c7f0',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
             ", False, False), ((('epoch', True, True, None, True, False, None, False, None), 'instance', 'missing', Fal"
             "se), (('arch', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('code_e"
             "xtra_index', True, True, None, True, False, None, False, None), 'instance', 'missing', False), (('parts', "
-            "True, True, None, True, False, None, False, None), 'instance', 'missing', 'short')), False), ((False,), ()"
-            ", ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
+            "True, True, None, True, False, None, False, None), 'instance', 'missing', 'short'), (('cpu_caps', True, Tr"
+            "ue, None, True, False, None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), "
+            "(False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.stubs_cache', 'CachedStubBundle'),
     ),
 )
-def _process_dataclass__f775f9af5aba364080f8de52d71643f63ba71840():
+def _process_dataclass__b0652ccb714710f0a274a7a64eecfa6a8a75c7f0():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__cpu_caps__ = __dc_gen__spec__.fields[4].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -9370,13 +10257,14 @@ def _process_dataclass__f775f9af5aba364080f8de52d71643f63ba71840():
                     self.epoch == other.epoch and
                     self.arch == other.arch and
                     self.code_extra_index == other.code_extra_index and
-                    self.parts == other.parts
+                    self.parts == other.parts and
+                    self.cpu_caps == other.cpu_caps
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('epoch', 'arch', 'code_extra_index', 'parts'))
+        __dc_gen__frozen_field_names__ = frozenset(('epoch', 'arch', 'code_extra_index', 'parts', 'cpu_caps'))
 
         def __setattr__(
             self,
@@ -9405,6 +10293,7 @@ def _process_dataclass__f775f9af5aba364080f8de52d71643f63ba71840():
                 self.arch,
                 self.code_extra_index,
                 self.parts,
+                self.cpu_caps,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -9415,11 +10304,13 @@ def _process_dataclass__f775f9af5aba364080f8de52d71643f63ba71840():
             arch,
             code_extra_index,
             parts,
+            cpu_caps=__dc_gen__init__default__cpu_caps__,
         ):
             __dc_gen__object_setattr__(self, 'epoch', epoch)
             __dc_gen__object_setattr__(self, 'arch', arch)
             __dc_gen__object_setattr__(self, 'code_extra_index', code_extra_index)
             __dc_gen__object_setattr__(self, 'parts', parts)
+            __dc_gen__object_setattr__(self, 'cpu_caps', cpu_caps)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -9432,6 +10323,7 @@ def _process_dataclass__f775f9af5aba364080f8de52d71643f63ba71840():
                 'arch',
                 'code_extra_index',
                 'parts',
+                'cpu_caps',
             ),
             return_type=None,
         )
@@ -9444,6 +10336,7 @@ def _process_dataclass__f775f9af5aba364080f8de52d71643f63ba71840():
             parts.append(f"code_extra_index={self.code_extra_index!r}")
             if (s := __dc_gen__short_repr__(self.parts)) is not None:
                 parts.append(f"parts={s}")
+            parts.append(f"cpu_caps={self.cpu_caps!r}")
             return (
                 f"{self.__class__.__qualname__}("
                 f"{', '.join(parts)}"

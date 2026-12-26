@@ -192,6 +192,7 @@ def _compile_secondary_part(
         helpers: SymbolTable,
         name_suffix: str,
         arch: str,
+        cpu_caps: int,
         direct_entries: bool,
         use_deps: bool,
         analysis: _Analysis,
@@ -275,6 +276,7 @@ def _compile_secondary_part(
             part_rw,
             len(part_slots),
             arch,
+            cpu_caps=cpu_caps,
             worker=reloc_worker,
             stackmaps_out=part_smaps,
         )
@@ -431,6 +433,8 @@ def compile_relocatable(
 
     tgt = target if target is not None else get_native_target()
     arch = tgt.arch
+    eff_caps = tgt.effective_cpu_caps
+    is_native = target is None or target.arch == get_native_target().arch
     emode = entry_mode if entry_mode is not None else (_rt.entry_mode() or 'eval_frame')
 
     graph = build_graph(code, made, direct_entries=direct_entries, strict_heap=(memory_model == 'strict'))
@@ -456,7 +460,7 @@ def compile_relocatable(
             site_keep=made.site_plans.keepalive if made.site_plans is not None else (),
         )
         base_addr_map = dict(analysis.addr_map)
-        eff_use_deps = use_deps and made.use_deps and target is None
+        eff_use_deps = use_deps and made.use_deps and is_native
 
         hooks = RelocationLowerHooks(analysis)
         lowerer = Lowerer(
@@ -507,6 +511,7 @@ def compile_relocatable(
                 rewritten_mir,
                 len(patch_slots),
                 arch,
+                cpu_caps=eff_caps,
                 worker=reloc_worker,
                 stackmaps_out=normal_smaps,
             )
@@ -536,6 +541,7 @@ def compile_relocatable(
                 helpers=helpers,
                 name_suffix='_fl',
                 arch=arch,
+                cpu_caps=eff_caps,
                 direct_entries=direct_entries,
                 use_deps=eff_use_deps,
                 analysis=analysis,
@@ -560,6 +566,7 @@ def compile_relocatable(
                     helpers=helpers,
                     name_suffix='_ub',
                     arch=arch,
+                    cpu_caps=eff_caps,
                     direct_entries=direct_entries,
                     use_deps=eff_use_deps,
                     analysis=analysis,
@@ -587,6 +594,7 @@ def compile_relocatable(
             observed=graph.observed,
             watched_dicts=watch_dicts is not None,
             memory_model=memory_model,
+            cpu_caps=eff_caps,
         )
         return CachedArtifact(
             epoch=current_epoch(),

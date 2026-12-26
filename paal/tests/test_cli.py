@@ -118,6 +118,14 @@ def test_cli_help_and_validation() -> None:
     assert parsed_preload_only.config.vault is not None
     assert parsed_preload_only.config.vault.enabled is True
     assert parsed_preload_only.config.vault.preload_self is True
+    assert parsed_preload_only.config.vault.shared_cache_dir is None
+    assert parsed_preload_only.config.vault.use_bundled is True
+
+    parsed_shared = cli.parse_args(['--vault-shared-dir', 'var/paal_shared', '--no-vault-bundled', '-c', 'pass'])
+    assert parsed_shared.config.vault is not None
+    assert parsed_shared.config.vault.enabled is True
+    assert parsed_shared.config.vault.shared_cache_dir == 'var/paal_shared'
+    assert parsed_shared.config.vault.use_bundled is False
 
 
 def test_cli_command_c_with_args_and_jit() -> None:

@@ -2,29 +2,41 @@
 Maintenance CLI for `paal/hir/vault` (`python -m paal.hir.vault <command>`).
 
 Commands:
-    info    [PATH ...]   Inspect `__pycache__/__paal__/<ver>/` (or `--cache-dir`) pack counts, entries, and bytes.
+    info    [PATH ...]   Inspect `__pycache__/__paal__/<ver>/`, bundled packs, or `--cache-dir`.
     compact [PATH ...]   Compact `.pvpack` files, run live `.py`/`.pyc` dead-code GC, and prune stale epochs.
     clean   [PATH ...]   Remove cached packfiles (`--stale-only`, `--all-versions`).
+    bundle  [OPTIONS]    Programmatically discover the hot compiler set and build a portable baseline L1 `.pvpack`.
 """
 import argparse
 import json
 import os
 import shutil
 import sys
+import tempfile
 import typing as ta
 
+from ...targets import baseline_cpu_caps
+from ...targets import format_cpu_caps
 from ...targets import get_native_target
+from ...targets import parse_cpu_caps
+from .bundle import BundleConfig
+from .bundle import build_bundle
+from .bundle import discover_hot_set
+from .bundle import inject_bundle_into_wheel
 from .compact import CompactResult
 from .compact import compact_pack_dir
 from .epoch import CACHE_FORMAT_VERSION
 from .epoch import EpochMode
 from .epoch import current_epoch
+from .epoch import epoch_manifest
 from .pack import PACK_EXT
+from .pack import PACK_FLAG_BUNDLED
 from .pack import EntryKind
 from .pack import PackFormatError
 from .pack import PackReader
 from .pack import parse_pack_filename
 from .routing import PAAL_CACHE_DIRNAME
+from .routing import bundled_vault_dir
 from .routing import discover_vault_dirs
 
 
@@ -71,11 +83,12 @@ def _inspect_pack_dir(
         epoch: str,
         include_entries: bool = False,
 ) -> dict[str, ta.Any]:
-    l0 = l1 = stale_packs = foreign_arch_packs = corrupt_packs = 0
+    l0 = l1 = stale_packs = foreign_arch_packs = corrupt_packs = bundled_packs = 0
     active_bytes = stale_bytes = foreign_bytes = 0
     counts: dict[str, int] = {'artifact': 0, 'profile': 0, 'entry_stubs': 0, 'll_stub': 0}
     entry_rows: list[dict[str, ta.Any]] = []
     seen: set[tuple[int, bytes, bytes]] = set()
+    caps_seen: set[str] = set()
 
     if os.path.isdir(pack_dir):
         for entry in sorted(os.scandir(pack_dir), key=lambda e: e.name):
@@ -106,6 +119,9 @@ def _inspect_pack_dir(
 
             try:
                 active_bytes += fsize
+                if rdr.header.pack_flags & PACK_FLAG_BUNDLED:
+                    bundled_packs += 1
+                caps_seen.add(format_cpu_caps(arch, rdr.header.cpu_caps))
                 if parsed.level == 0:
                     l0 += 1
                 else:
@@ -122,6 +138,7 @@ def _inspect_pack_dir(
                             'kind': kname,
                             'qualname': meta.qualname,
                             'source': meta.source_relpath,
+                            'cpu_caps': format_cpu_caps(arch, meta.cpu_caps),
                             'payload_len': meta.payload_len,
                             'raw_len': meta.raw_len,
                         })
@@ -135,6 +152,8 @@ def _inspect_pack_dir(
         'epoch': epoch,
         'l0_packs': l0,
         'l1_packs': l1,
+        'bundled_packs': bundled_packs,
+        'cpu_caps': sorted(caps_seen),
         'stale_packs': stale_packs,
         'foreign_arch_packs': foreign_arch_packs,
         'corrupt_packs': corrupt_packs,
@@ -149,10 +168,30 @@ def _inspect_pack_dir(
 
 
 def _cmd_info(args: argparse.Namespace) -> int:
-    arch = get_native_target().arch
+    tgt = get_native_target()
+    arch = tgt.arch
     ep_mode: EpochMode = args.epoch_mode
     epoch = args.epoch or current_epoch(mode=ep_mode)
+    if args.epoch_manifest:
+        manifest_text = epoch_manifest(mode=ep_mode)
+        if args.json:
+            print(json.dumps({
+                'epoch': epoch,
+                'arch': arch,
+                'host_cpu_caps': format_cpu_caps(arch, tgt.effective_cpu_caps),
+                'baseline_cpu_caps': format_cpu_caps(arch, baseline_cpu_caps(arch, tgt.platform)),
+                'manifest': manifest_text,
+            }, indent=2))
+        else:
+            print(f'# epoch={epoch} arch={arch} host_caps={format_cpu_caps(arch, tgt.effective_cpu_caps)}')
+            print(manifest_text, end='')
+        return 0
+
     targets = _resolve_targets(args.paths, cache_dir=args.cache_dir, all_versions=False)
+    if args.bundled:
+        bdir = bundled_vault_dir()
+        if os.path.isdir(bdir) and all(pdir != bdir for _, pdir in targets):
+            targets.append((None, bdir))
     reports = [
         _inspect_pack_dir(pdir, pkg_root, arch=arch, epoch=epoch, include_entries=bool(args.list))
         for pkg_root, pdir in targets
@@ -162,14 +201,19 @@ def _cmd_info(args: argparse.Namespace) -> int:
         return 0
 
     if not reports:
-        print(f'No vault directories found (format v{CACHE_FORMAT_VERSION}, arch={arch}, epoch={epoch}).')
+        print(
+            f'No vault directories found (format v{CACHE_FORMAT_VERSION}, arch={arch}, '
+            f'host_caps={format_cpu_caps(arch, tgt.effective_cpu_caps)}, epoch={epoch}).',
+        )
         return 0
 
     for rep in reports:
         ent = rep['entries']
+        caps_s = ','.join(rep['cpu_caps']) if rep['cpu_caps'] else '-'
+        b_s = f" bundled={rep['bundled_packs']}" if rep['bundled_packs'] else ''
         print(
             f"{rep['pack_dir']}: "
-            f"L0={rep['l0_packs']} L1={rep['l1_packs']} stale={rep['stale_packs']} "
+            f"L0={rep['l0_packs']} L1={rep['l1_packs']}{b_s} caps=[{caps_s}] stale={rep['stale_packs']} "
             f"bytes={rep['active_bytes']} (stale={rep['stale_bytes']}) "
             f"artifacts={ent['artifact']} profiles={ent['profile']} "
             f"entry_stubs={ent['entry_stubs']} ll_stubs={ent['ll_stub']}",
@@ -179,7 +223,7 @@ def _cmd_info(args: argparse.Namespace) -> int:
                 src = f" [{row['source']}]" if row['source'] else ''
                 print(
                     f"  {row['kind']:11s} {row['qualname'] or '<unnamed>'}{src} "
-                    f"({row['payload_len']}/{row['raw_len']} B)",
+                    f"(caps={row['cpu_caps']} {row['payload_len']}/{row['raw_len']} B)",
                 )
     return 0
 
@@ -293,10 +337,125 @@ def _cmd_clean(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_bundle(args: argparse.Namespace) -> int:
+    tgt = get_native_target()
+    cpu_caps: int | None = None
+    if args.cpu_caps is not None:
+        cpu_caps = parse_cpu_caps(tgt.arch, args.cpu_caps, platform_name=tgt.platform)
+    entry_modes = tuple(m.strip() for m in args.entry_modes.split(',') if m.strip())
+    cfg = BundleConfig(
+        target_share=float(args.target_share),
+        max_functions=int(args.max_functions),
+        max_code_bytes=int(float(args.max_code_mb) * 1024 * 1024),
+        max_bytecode=int(args.max_bytecode),
+        entry_modes=entry_modes,
+        include_vault=not bool(args.no_vault),
+        cpu_caps=cpu_caps,
+        revision=args.revision,
+        epoch=args.epoch,
+        corpus_max_functions=int(args.corpus_max_functions),
+        compile_workers=int(args.compile_workers),
+        workers=int(args.workers),
+    )
+
+    if args.discover_only:
+        disc = discover_hot_set(cfg)
+        payload = {
+            'corpus_compiled': disc.corpus_compiled,
+            'profile_seconds': round(disc.profile_seconds, 3),
+            'total_compiler_self_seconds': round(disc.total_compiler_self_seconds, 4),
+            'captured_compiler_self_seconds': round(disc.captured_compiler_self_seconds, 4),
+            'captured_share': round(disc.captured_share, 4),
+            'compiler_count': len(disc.compiler_entries),
+            'vault_count': len(disc.vault_entries),
+            'top_compiler': [
+                {
+                    'module': e.module,
+                    'qualname': e.qualname,
+                    'self_seconds': round(e.self_seconds, 4),
+                    'bytecode_bytes': e.bytecode_bytes,
+                }
+                for e in disc.compiler_entries[:30]
+            ],
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(
+                f'Discovered {len(disc.compiler_entries)} compiler + {len(disc.vault_entries)} vault hot functions '
+                f'({disc.captured_share * 100:.1f}% of compiler self-time in {disc.profile_seconds:.2f}s).',
+            )
+            for idx, e in enumerate(disc.compiler_entries[:20], 1):
+                print(f'  {idx:2d}. {e.module}:{e.qualname} ({e.self_seconds:.3f}s, {e.bytecode_bytes}B bc)')
+        return 0
+
+    if args.into_wheel:
+        with tempfile.TemporaryDirectory(prefix='paal-whl-bundle-') as tmp_bdir:
+            res = build_bundle(tmp_bdir, config=cfg)
+            inj = inject_bundle_into_wheel(args.into_wheel, tmp_bdir)
+        out_data: dict[str, ta.Any] = {
+            'wheel': inj['wheel'],
+            'added_files': inj['added_files'],
+            'added_bytes': inj['added_bytes'],
+            'arch': res.arch,
+            'platform': res.platform,
+            'cpu_caps': res.cpu_caps_name,
+            'epoch': res.epoch,
+            'bundled_artifacts': res.bundled_artifacts,
+            'bundled_entry_stubs': res.bundled_entry_stubs,
+            'bundled_ll_stubs': res.bundled_ll_stubs,
+            'captured_share': round(res.captured_share, 4),
+            'total_text_bytes': res.total_text_bytes,
+            'pack_bytes': res.pack_bytes,
+            'build_seconds': round(res.build_seconds, 3),
+        }
+        if args.json:
+            print(json.dumps(out_data, indent=2))
+        else:
+            print(
+                f"Injected {res.bundled_artifacts} artifacts + {res.bundled_ll_stubs} ll_stubs "
+                f"({res.captured_share * 100:.1f}% compiler self-time, caps={res.cpu_caps_name}, "
+                f"{res.pack_bytes / (1024 * 1024):.2f} MiB zstd / {res.total_text_bytes / (1024 * 1024):.2f} MiB text) "
+                f"into {inj['wheel']} in {res.build_seconds:.1f}s.",
+            )
+        return 0
+
+    res = build_bundle(args.out_dir, config=cfg)
+    out_data = {
+        'pack_path': res.pack_path,
+        'manifest_path': res.manifest_path,
+        'arch': res.arch,
+        'platform': res.platform,
+        'cpu_caps': res.cpu_caps_name,
+        'epoch': res.epoch,
+        'revision': res.revision,
+        'entry_modes': list(res.entry_modes),
+        'discovered_compiler': res.discovered_compiler,
+        'discovered_vault': res.discovered_vault,
+        'bundled_artifacts': res.bundled_artifacts,
+        'bundled_entry_stubs': res.bundled_entry_stubs,
+        'bundled_ll_stubs': res.bundled_ll_stubs,
+        'captured_share': round(res.captured_share, 4),
+        'total_text_bytes': res.total_text_bytes,
+        'pack_bytes': res.pack_bytes,
+        'build_seconds': round(res.build_seconds, 3),
+    }
+    if args.json:
+        print(json.dumps(out_data, indent=2))
+    else:
+        print(
+            f'Bundled {res.bundled_artifacts} artifacts + {res.bundled_entry_stubs} entry_stubs + '
+            f'{res.bundled_ll_stubs} ll_stubs ({res.captured_share * 100:.1f}% compiler self-time, '
+            f'caps={res.cpu_caps_name}, {res.pack_bytes / (1024 * 1024):.2f} MiB zstd / '
+            f'{res.total_text_bytes / (1024 * 1024):.2f} MiB text) -> {res.pack_path} in {res.build_seconds:.1f}s.',
+        )
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=f'python -m {_ROOT_PKG}.hir.vault',
-        description='Inspect, compact, or clean paal HIR vault packfile caches.',
+        description='Inspect, compact, clean, or bundle paal HIR vault packfile caches.',
     )
     parser.add_argument('--cache-dir', default=None, help='operate on an explicit cache_dir instead of __pycache__')
     parser.add_argument('--epoch', default=None, help='override epoch fingerprint')
@@ -308,6 +467,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_info = sub.add_parser('info', help='inspect vault packfiles and entries')
     p_info.add_argument('paths', nargs='*', help='root paths to search for __pycache__/__paal__')
     p_info.add_argument('--list', action='store_true', help='list individual cached entries')
+    p_info.add_argument('--bundled', action='store_true', help='also inspect the wheel-bundled vault directory')
+    p_info.add_argument('--epoch-manifest', action='store_true', help='print the human-readable epoch manifest')
 
     p_cmp = sub.add_parser('compact', help='compact packfiles and GC dead entries against live .py/.pyc files')
     p_cmp.add_argument('paths', nargs='*', help='root paths to search for __pycache__/__paal__')
@@ -319,6 +480,26 @@ def _build_parser() -> argparse.ArgumentParser:
     p_cln.add_argument('paths', nargs='*', help='root paths to search for __pycache__/__paal__')
     p_cln.add_argument('--stale-only', action='store_true', help='remove only stale-epoch packs')
     p_cln.add_argument('--all-versions', action='store_true', help='include older numeric cache version subdirs')
+
+    p_bnd = sub.add_parser('bundle', help='discover compiler hot set and build a portable baseline wheel bundle')
+    p_bnd.add_argument('--out-dir', default=None, help='output directory (default: paal/hir/vault/bundled/<ver>/)')
+    p_bnd.add_argument('--into-wheel', default=None, help='inject built bundle directly into an existing .whl file')
+    p_bnd.add_argument('--discover-only', action='store_true', help='only profile and print the discovered hot set')
+    p_bnd.add_argument('--target-share', type=float, default=0.88, help='target share of compiler self-time (0..1)')
+    p_bnd.add_argument('--max-functions', type=int, default=400, help='max compiler functions to bundle')
+    p_bnd.add_argument('--max-code-mb', type=float, default=10.0, help='max uncompressed native text budget in MiB')
+    p_bnd.add_argument('--max-bytecode', type=int, default=12288, help='max bytecode length per compiler function')
+    p_bnd.add_argument('--entry-modes', default='hook', help='comma-separated entry modes (hook,vectorcall)')
+    p_bnd.add_argument(
+        '--cpu-caps',
+        default=None,
+        help='target cpu_caps (default: portable baseline; e.g. baseline, host, lse)',
+    )
+    p_bnd.add_argument('--revision', default=None, help='explicit __revision__ stamp to match wheel build epoch')
+    p_bnd.add_argument('--no-vault', action='store_true', help='exclude paal.hir.vault bootstrap functions')
+    p_bnd.add_argument('--corpus-max-functions', type=int, default=100, help='max training corpus functions')
+    p_bnd.add_argument('--compile-workers', type=int, default=0, help='background JIT compile workers (default: 0)')
+    p_bnd.add_argument('--workers', type=int, default=0, help='parallel bundle compile threads (0 = auto)')
 
     return parser
 
@@ -332,6 +513,8 @@ def main(argv: ta.Sequence[str] | None = None) -> int:
         return _cmd_compact(args)
     if args.command == 'clean':
         return _cmd_clean(args)
+    if args.command == 'bundle':
+        return _cmd_bundle(args)
     raise ValueError(f'unknown command: {args.command!r}')
 
 

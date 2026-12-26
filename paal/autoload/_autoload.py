@@ -30,6 +30,7 @@ _SKIP_MODULES = frozenset({
     f'{_ROOT_PKG}.cli',
     f'{_ROOT_PKG}.hir.vault',
     f'{_ROOT_PKG}.hir.vault.__main__',
+    f'{_ROOT_PKG}.hir.vault.bundle',
     f'{_ROOT_PKG}.hir.vault.cli',
     f'{_ROOT_PKG}.hir.vault.worker',
     f'{_ROOT_PKG}.mir.worker',

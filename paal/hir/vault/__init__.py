@@ -27,6 +27,19 @@ from .artifact import (
     variant_subkey,
 )
 
+from .bundle import (
+    BUNDLE_MANIFEST_FILENAME,
+    DEFAULT_BUNDLE_PACKAGES,
+    DEFAULT_CORPUS_MODULES,
+    BundleConfig,
+    BundleResult,
+    DiscoveryResult,
+    HotFuncEntry,
+    build_bundle,
+    discover_hot_set,
+    inject_bundle_into_wheel,
+)
+
 from .compact import (
     CompactResult,
     compact_pack_dir,
@@ -49,6 +62,8 @@ from .epoch import (
     current_epoch,
     current_epoch_inputs,
     epoch_inputs,
+    epoch_manifest,
+    format_epoch_manifest,
 )
 
 from .keys import (
@@ -66,6 +81,8 @@ from .loader import (
 
 from .pack import (
     PACK_EXT,
+    PACK_FLAG_BUNDLED,
+    PACK_FLAG_COMPACTED,
     PACK_MAGIC,
     Codec,
     EntryKind,
@@ -86,12 +103,15 @@ from .reloc import (
 )
 
 from .routing import (
+    BUNDLED_VAULT_DIRNAME,
     DEFAULT_VAULT_ROUTER_CONFIG,
     PAAL_CACHE_DIRNAME,
     SourceProvenance,
     VaultRouter,
     VaultRouterConfig,
+    bundled_vault_dir,
     compute_source_provenance,
+    default_shared_cache_dir,
     discover_vault_dirs,
     pycache_vault_dir,
     resolve_root_package_dir,

@@ -626,6 +626,11 @@ class MirState(MirEmitter):
     def bool_ref(self, flag: MirValue) -> MirValue:
         b = self._b
         norm = b.cmp('cnew', flag, 0, ty=Ty.L)
+        if self._relocating:
+            t_true = b.copy(_PY_TRUE_ADDR | _OBJ.stackref_tag_refcnt)
+            t_false = b.copy(_PY_FALSE_ADDR | _OBJ.stackref_tag_refcnt)
+            delta = b.sub(t_true, t_false)
+            return b.add(t_false, b.mul(norm, delta))
         addr = b.add(_PY_FALSE_ADDR, b.mul(norm, _PY_TRUE_ADDR - _PY_FALSE_ADDR))
         return b.or_(addr, _OBJ.stackref_tag_refcnt)
 

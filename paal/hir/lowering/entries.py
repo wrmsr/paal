@@ -1016,7 +1016,7 @@ class _DirectEntryBuilder:
         return legalize(self.b.fn, self.helpers, inline_refcounts='hot')
 
     def build(self, target: Target) -> bytes:
-        return assemble(self.build_mir(), target.arch)
+        return assemble(self.build_mir(), target.arch, cpu_caps=target.cpu_caps)
 
 
 def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -> bytes:
@@ -1430,7 +1430,7 @@ def _for_iter_stub_mir(helpers: ta.Mapping[str, int]) -> ta.Any:
 
 
 def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
-    return assemble(_for_iter_stub_mir(helpers), target.arch)
+    return assemble(_for_iter_stub_mir(helpers), target.arch, cpu_caps=target.cpu_caps)
 
 
 def _send_stub_mir(helpers: ta.Mapping[str, int]) -> ta.Any:
@@ -1539,4 +1539,4 @@ def _send_stub_mir(helpers: ta.Mapping[str, int]) -> ta.Any:
 
 
 def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
-    return assemble(_send_stub_mir(helpers), target.arch)
+    return assemble(_send_stub_mir(helpers), target.arch, cpu_caps=target.cpu_caps)

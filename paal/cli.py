@@ -38,6 +38,7 @@ _VALUE_OPTS = frozenset({
     '--self-packages',
     '--max-code-bytes',
     '--vault-dir',
+    '--vault-shared-dir',
     '--vault-preload-modules',
     '--vault-preload-workers',
 })
@@ -174,6 +175,21 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
         help='explicit vault cache directory (implies --vault; default uses per-root-package __pycache__/__paal__)',
     )
     parser.add_argument(
+        '--vault-shared-dir',
+        default=None,
+        help=(
+            'opt-in shared user/system vault cache directory layered with __pycache__ '
+            'and bundled packs (implies --vault)'
+        ),
+    )
+    parser.add_argument(
+        '--vault-bundled',
+        dest='vault_bundled',
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help='enable/disable loading wheel-bundled read-only vault packs (default: enabled when --vault is active)',
+    )
+    parser.add_argument(
         '--vault-read-only',
         action='store_true',
         default=False,
@@ -256,6 +272,8 @@ def _config_from_namespace(args: argparse.Namespace) -> InstallConfig:
 
     vault_implied = bool(
         args.vault_dir is not None or
+        args.vault_shared_dir is not None or
+        args.vault_bundled is not None or
         args.vault_read_only or
         args.vault_no_compact or
         args.vault_preload_self or
@@ -268,6 +286,8 @@ def _config_from_namespace(args: argparse.Namespace) -> InstallConfig:
         vault = VaultConfig(
             enabled=vault_enabled,
             cache_dir=args.vault_dir,
+            shared_cache_dir=args.vault_shared_dir,
+            use_bundled=True if args.vault_bundled is None else bool(args.vault_bundled),
             read_only=bool(args.vault_read_only),
             auto_compact=not bool(args.vault_no_compact),
             preload_self=bool(args.vault_preload_self),

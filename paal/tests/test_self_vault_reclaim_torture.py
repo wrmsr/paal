@@ -1,7 +1,7 @@
 """
 Combined torture tests exercising the newest subsystems together under real multi-process and free-threaded load:
 - Live `self_accel=True` + LSM `.pvpack` `VaultConfig` (both hooked and hookless, 2-process cross-ASLR reload)
-- Multi-process concurrent `__pycache__/__paal__/10/` writes, non-blocking L1 compaction, and live `.py`/`.pyc` GC
+- Multi-process concurrent `__pycache__/__paal__/<ver>/` writes, non-blocking L1 compaction, and live `.py`/`.pyc` GC
 - Concurrent MT `self_accel=True` + `CodeReclaimConfig` (eviction & poisoning) + `paal.gc.collect()`
 - Clean-heap (zero scratch-segment leak) invariant under combined `hookless=True`, `self_accel=True`, and `vault`
 """
@@ -263,7 +263,7 @@ def test_multiprocess_concurrent_lsm_vault_compaction_and_live_gc(tmp_path):
         print(json.dumps(out))
     """)
 
-    # 4 concurrent processes (2 hooked + 2 hookless) hammering the SAME `__pycache__/__paal__/10/` simultaneously!
+    # 4 concurrent processes (2 hooked + 2 hookless) hammering the SAME `__pycache__/__paal__/<ver>/` simultaneously!
     with cf.ThreadPoolExecutor(max_workers=4) as pool:
         futs = [
             pool.submit(_run_child, worker_src, str(tmp_path), '1' if i % 2 else '0', '0', timeout=120)
@@ -276,7 +276,9 @@ def test_multiprocess_concurrent_lsm_vault_compaction_and_live_gc(tmp_path):
         r = json.loads(proc.stdout.strip().splitlines()[-1])
         assert r['errs'] == 0 and r['cache_errs'] == 0, (idx, r)
 
-    vault_dir = pkg / '__pycache__' / '__paal__' / '10'
+    from ..hir.vault.epoch import CACHE_FORMAT_VERSION  # noqa: PLC0415
+
+    vault_dir = pkg / '__pycache__' / '__paal__' / str(CACHE_FORMAT_VERSION)
     assert vault_dir.is_dir(), f'expected pycache vault dir at {vault_dir}'
     assert list(vault_dir.glob('*.pvpack'))
 

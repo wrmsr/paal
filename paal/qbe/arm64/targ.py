@@ -1,8 +1,9 @@
 """arm64 target definitions — the translation of qbe's ``arm64/targ.c``."""
 import functools
-import platform
 import sys
 
+from ...targets import CPU_CAP_ARM64_LSE
+from ...targets import host_cpu_caps
 from ..abi import elimsb
 from ..bits import bit
 from ..emit import elf_emitfin
@@ -74,18 +75,7 @@ def _arm64_common() -> dict:
 def _host_arm64_lse() -> bool:
     """True when running natively on an ARM64 CPU advertising ARMv8.1 LSE (`atomics` / Apple Silicon)."""
 
-    if platform.machine() not in ('aarch64', 'arm64'):
-        return False
-    if getattr(sys, 'platform') == 'darwin':
-        return True
-    try:
-        with open('/proc/cpuinfo', encoding='ascii', errors='ignore') as f:
-            for line in f:
-                if line.startswith('Features'):
-                    return 'atomics' in line.split()
-    except OSError:
-        pass
-    return False
+    return bool(host_cpu_caps('arm64', getattr(sys, 'platform')) & CPU_CAP_ARM64_LSE)
 
 
 @functools.cache

@@ -40,6 +40,7 @@ from ...config import VaultConfig
 from ...runtime import JitRuntime
 from ...symbols import SymbolTable
 from ...targets import Target
+from ...targets import caps_compatible
 from ...targets import get_native_target
 from ...utils import dataclasses as dc
 from ..lowering.entries import has_direct_entry
@@ -79,6 +80,15 @@ from .warmup import warm_vault
 
 _ROOT_PKG = __name__.partition('.')[0]
 _VAULT_MOD_PREFIX = f'{_ROOT_PKG}.hir.vault'
+_PRELOAD_SELF_EXTRA_PREFIXES: tuple[str, ...] = (
+    f'{_ROOT_PKG}.hir',
+    f'{_ROOT_PKG}.llpy',
+    f'{_ROOT_PKG}.bytecode',
+    f'{_ROOT_PKG}.opinfo',
+    f'{_ROOT_PKG}.sites',
+    f'{_ROOT_PKG}.utils.collections.ints',
+    f'{_ROOT_PKG}.utils.dataclasses',
+)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -87,6 +97,11 @@ class CacheConfig:
 
     cache_dir: str | None = None
     fallback_dir: str | None = None
+    shared_cache_dir: str | None = None
+    shared_cache_read_only: bool = False
+    use_bundled: bool = True
+    bundled_dir: str | None = None
+    target_cpu_caps: int | None = None
     read_only: bool = False
     write_only: bool = False
     compress: bool = True
@@ -127,6 +142,11 @@ class CacheConfig:
         return cls(
             cache_dir=cfg.cache_dir,
             fallback_dir=cfg.fallback_dir,
+            shared_cache_dir=cfg.shared_cache_dir,
+            shared_cache_read_only=cfg.shared_cache_read_only,
+            use_bundled=cfg.use_bundled,
+            bundled_dir=cfg.bundled_dir,
+            target_cpu_caps=cfg.target_cpu_caps,
             read_only=cfg.read_only,
             write_only=cfg.write_only,
             compress=cfg.compress,
@@ -154,8 +174,13 @@ class CacheConfig:
         return VaultRouterConfig(
             cache_dir=self.cache_dir,
             fallback_dir=self.fallback_dir,
+            shared_cache_dir=self.shared_cache_dir,
+            shared_cache_read_only=self.shared_cache_read_only,
+            use_bundled=self.use_bundled,
+            bundled_dir=self.bundled_dir,
             store=PackStoreConfig(
                 identity=PackStoreIdentity(
+                    cpu_caps=self.target_cpu_caps,
                     epoch=self.epoch,
                     epoch_mode=self.epoch_mode,
                 ),
@@ -316,7 +341,7 @@ class CachingHirEngine(HirEngine):
             warm_compiler(direct_entries=False, run_clean=runtime.run_clean)
             prefixes: list[str] = []
             seen: set[str] = set()
-            for pref in (*self_module_prefixes, *self.config.preload_modules):
+            for pref in (*self_module_prefixes, *_PRELOAD_SELF_EXTRA_PREFIXES, *self.config.preload_modules):
                 if pref not in seen:
                     seen.add(pref)
                     prefixes.append(pref)
@@ -378,11 +403,18 @@ class CachingHirEngine(HirEngine):
     def name(self) -> str:
         return 'hir-cached'
 
+    def _target(self) -> Target:
+        native = get_native_target()
+        if self.config.target_cpu_caps is not None:
+            return Target(arch=native.arch, platform=native.platform, cpu_caps=self.config.target_cpu_caps)
+        return native
+
     def _make_helpers(self, target: Target) -> SymbolTable:
+        eff_tgt = self._target() if self.config.target_cpu_caps is not None else target
         return CachingSymbolTable(
             _rt.get_helper_addrs(),
             store=self.router,
-            target=target,
+            target=eff_tgt,
             read_only=self.config.read_only,
         )
 
@@ -434,15 +466,17 @@ class CachingHirEngine(HirEngine):
         t0 = time.perf_counter()
         if runtime is not None:
             warm_vault(run_clean=runtime.run_clean)
-            target_store, _ = runtime.run_clean(lambda: self.router.store_for_code(code, dicts, for_write=False))
+            read_stores = runtime.run_clean(lambda: self.router.read_stores_for_code(code, dicts))
         else:
-            target_store, _ = self.router.store_for_code(code, dicts, for_write=False)
-        if target_store is None:
+            read_stores = self.router.read_stores_for_code(code, dicts)
+        if not read_stores:
             if not is_preload:
                 with self._stats_lock:
                     self.stats.misses += 1
             return False
 
+        tgt = self._target()
+        host_caps = tgt.effective_cpu_caps
         enable_self_load = (
             not is_preload and
             runtime is not None and
@@ -459,7 +493,7 @@ class CachingHirEngine(HirEngine):
                 digest = code_digest(code)
             if key is None:
                 key = digest.hex()
-            variants = target_store.load_variants(key)
+            variants = self.router.load_variants_from_stores(read_stores, key, cpu_caps=host_caps)
         finally:
             if enable_self_load:
                 _rt.set_thread_disabled(True)
@@ -471,12 +505,11 @@ class CachingHirEngine(HirEngine):
 
             return False
 
-        tgt = get_native_target()
         live_mode = _rt.entry_mode() or 'eval_frame'
         own_g = dicts[0] if dicts is not None else None
         own_b = dicts[1] if dicts is not None else None
 
-        # Prefer variants matching direct_entries, memory_model, & watched_dicts.
+        # Prefer variants matching direct_entries, memory_model, & highest compatible cpu_caps.
         want_de = self.direct_entries
         want_mm = self.memory_model
         if want_de:
@@ -495,9 +528,12 @@ class CachingHirEngine(HirEngine):
             variants,
             key=lambda v: (
                 v.variant.arch != tgt.arch,
+                not caps_compatible(v.variant.cpu_caps, host_caps),
                 v.variant.entry_mode != live_mode,
                 v.variant.memory_model != want_mm,
                 v.variant.direct_entries != want_de,
+                -v.variant.cpu_caps.bit_count(),
+                -v.variant.cpu_caps,
                 v.hir_meta.held_back,
                 v.variant.observed,
             ),
@@ -507,6 +543,8 @@ class CachingHirEngine(HirEngine):
         last_err = ''
         for art in ordered:
             if art.variant.arch != tgt.arch or art.variant.entry_mode != live_mode:
+                continue
+            if not caps_compatible(art.variant.cpu_caps, host_caps):
                 continue
             if art.variant.memory_model != want_mm:
                 continue
@@ -544,7 +582,7 @@ class CachingHirEngine(HirEngine):
             def _finish_load() -> list[types.CodeType]:
                 md = clone_clean_metadata(loaded.metadata) if from_scratch else loaded.metadata
                 if self.config.use_profiles:
-                    raw_prof = target_store.load_profile_bytes(key)
+                    raw_prof = self.router.load_profile_from_stores(read_stores, key)
                     if raw_prof is not None:
                         from .profiles import deserialize_profile  # noqa: PLC0415
 
@@ -652,11 +690,11 @@ class CachingHirEngine(HirEngine):
         warm_vault(run_clean=runtime.run_clean)
         from .profiles import deserialize_profile  # noqa: PLC0415
 
-        target_store, _ = runtime.run_clean(lambda: self.router.store_for_code(code, dicts, for_write=False))
-        if target_store is None:
+        read_stores = runtime.run_clean(lambda: self.router.read_stores_for_code(code, dicts))
+        if not read_stores:
             return False
         key = code_key_hex(code)
-        raw = target_store.load_profile_bytes(key)
+        raw = self.router.load_profile_from_stores(read_stores, key)
         if raw is None:
             return False
         own_g = dicts[0] if dicts is not None else None
@@ -708,6 +746,7 @@ class CachingHirEngine(HirEngine):
         if self.direct_entries and plan.tier.speculates:
             ensure_cached_entry_stubs(
                 self.router,
+                target=self._target(),
                 read_only=self.config.read_only,
                 run_scratch=runtime.run_scratch,
                 run_clean=runtime.run_clean,
@@ -814,6 +853,7 @@ class CachingHirEngine(HirEngine):
                 artifact = compile_relocatable(
                     code,
                     made,
+                    target=self._target() if self.config.target_cpu_caps is not None else None,
                     direct_entries=self.direct_entries,
                     memory_model=self.memory_model,
                     settled=plan.settled,
@@ -880,6 +920,7 @@ class CachingHirEngine(HirEngine):
                 own_builtins=dicts[1] if dicts is not None else None,
                 direct_entries=self.direct_entries,
                 memory_model=self.memory_model,
+                target=self._target(),
                 profile_store=store,
                 verify_epoch=(self.config.epoch is None),
                 cache_store=self.router,
@@ -1028,6 +1069,7 @@ class CachingHirEngine(HirEngine):
         if self.direct_entries:
             ensure_cached_entry_stubs(
                 self.router,
+                target=self._target(),
                 read_only=self.config.read_only,
                 run_scratch=runtime.run_scratch if runtime is not None else None,
                 run_clean=runtime.run_clean if runtime is not None else None,
@@ -1112,6 +1154,7 @@ class CachingHirEngine(HirEngine):
                     artifact = compile_relocatable(
                         code,
                         made,
+                        target=self._target() if self.config.target_cpu_caps is not None else None,
                         direct_entries=self.direct_entries,
                         memory_model=self.memory_model,
                         settled=bool(md.get('settled', True)),
@@ -1431,7 +1474,7 @@ def preload_modules(
             if vault_bootstrapped > 0 or pre_ready:
                 self_accel = True
 
-        tgt = get_native_target()
+        tgt = engine._target()  # noqa: SLF001
         stubs_from_cache = bool(boot_stubs_from_cache)
         if engine.direct_entries:
             _, hit_stubs = ensure_cached_entry_stubs(
@@ -1445,23 +1488,49 @@ def preload_modules(
             engine.helpers_cache.get(tgt, direct_entries=False, store=engine.router, read_only=engine.config.read_only)
 
         pairs = collect_module_codes(module_prefixes, warm_dataclasses=warm_dataclasses)
-        keys_by_pack_dir: dict[str, set[str]] = {}
-        pair_stores: list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], set[str] | None]] = []
+        info_by_pack_dir: dict[str, tuple[set[str], set[str] | None]] = {}
+        union_by_dirs: dict[tuple[str, ...], tuple[set[str], set[str] | None]] = {}
+        stores_by_root_pkg: dict[str, tuple[ta.Any, ...]] = {}
+        pair_stores: list[
+            tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], set[str] | None, set[str] | None]
+        ] = []
         boot_overlap = 0
         for code, dicts in pairs:
             if _rt.get_code_state(code)['state'] == 'READY':
                 if id(code) in boot_loaded_ids:
                     boot_overlap += 1
                 continue
-            st, _ = engine.router.store_for_code(code, dicts, for_write=False)
-            if st is None:
-                pair_stores.append((code, dicts, None))
+            mname = dicts[0].get('__name__') if type(dicts[0]) is dict else None
+            if type(mname) is str and mname and mname != '__main__':
+                rpkg = mname.partition('.')[0]
+                sts = stores_by_root_pkg.get(rpkg)
+                if sts is None:
+                    sts = engine.router.read_stores_for_code(code, dicts)
+                    stores_by_root_pkg[rpkg] = sts
+            else:
+                sts = engine.router.read_stores_for_code(code, dicts)
+            if not sts:
+                pair_stores.append((code, dicts, None, None))
                 continue
-            kset = keys_by_pack_dir.get(st.pack_dir)
-            if kset is None:
-                kset = set(st.list_code_keys())
-                keys_by_pack_dir[st.pack_dir] = kset
-            pair_stores.append((code, dicts, kset))
+            dir_key = tuple(s.pack_dir for s in sts)
+            uinfo = union_by_dirs.get(dir_key)
+            if uinfo is None:
+                ukeys: set[str] = set()
+                uqnames: set[str] | None = set()
+                for s in sts:
+                    sinfo = info_by_pack_dir.get(s.pack_dir)
+                    if sinfo is None:
+                        sinfo = s.list_code_keys_and_qualnames(cpu_caps=tgt.effective_cpu_caps)
+                        info_by_pack_dir[s.pack_dir] = sinfo
+                    ukeys.update(sinfo[0])
+                    if uqnames is not None:
+                        if sinfo[1] is None:
+                            uqnames = None
+                        else:
+                            uqnames.update(sinfo[1])
+                uinfo = (ukeys, uqnames)
+                union_by_dirs[dir_key] = uinfo
+            pair_stores.append((code, dicts, uinfo[0], uinfo[1]))
 
         use_self_accel = bool(self_accel) and _rt.is_installed()
         prime_loaded = prime_skipped = prime_missing = 0
@@ -1473,9 +1542,9 @@ def preload_modules(
             _rt.set_thread_self_accel(True, enqueue=False)
             _rt.set_thread_disabled(False)
             try:
-                for i, (code, dicts, kset) in enumerate(pair_stores):
+                for i, (code, dicts, kset, qset) in enumerate(pair_stores):
                     split_idx = i + 1
-                    if not kset:
+                    if not kset or (qset is not None and code.co_qualname not in qset):
                         prime_missing += 1
                         continue
                     digest = code_digest(code)
@@ -1495,7 +1564,14 @@ def preload_modules(
             pair_stores = pair_stores[split_idx:]
 
         def load_chunk(
-                chunk: list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], set[str] | None]],
+                chunk: list[
+                    tuple[
+                        types.CodeType,
+                        tuple[dict[str, ta.Any], dict[str, ta.Any]],
+                        set[str] | None,
+                        set[str] | None,
+                    ]
+                ],
                 *,
                 accel: bool,
         ) -> tuple[int, int, int]:
@@ -1505,8 +1581,8 @@ def preload_modules(
 
             try:
                 loc_loaded = loc_skipped = loc_missing = 0
-                for code, dicts, kset in chunk:
-                    if not kset:
+                for code, dicts, kset, qset in chunk:
+                    if not kset or (qset is not None and code.co_qualname not in qset):
                         loc_missing += 1
                         continue
                     digest = code_digest(code)
@@ -1544,7 +1620,14 @@ def preload_modules(
 
             def _worker_entry(
                     idx: int,
-                    ch: list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], set[str] | None]],
+                    ch: list[
+                        tuple[
+                            types.CodeType,
+                            tuple[dict[str, ta.Any], dict[str, ta.Any]],
+                            set[str] | None,
+                            set[str] | None,
+                        ]
+                    ],
                     done_lk: ta.Any,
             ) -> None:
                 _rt.set_thread_disabled(True)

@@ -19,6 +19,8 @@ from ...llpy.stubs import ensure_loaded as ensure_ll_loaded
 from ...symbols import SymbolTable
 from ...symbols import cpython_symbol_addr
 from ...targets import Target
+from ...targets import caps_compatible
+from ...targets import format_cpu_caps
 from ...targets import get_native_target
 from ...utils import dataclasses as dc
 from ..lowering import entries as _entries
@@ -47,14 +49,10 @@ if ta.TYPE_CHECKING:
 ##
 
 
-def _resolve_pack_store(store: PackStore | VaultRouter | None) -> PackStore | None:
+def _resolve_stub_store(store: PackStore | VaultRouter | None) -> PackStore | VaultRouter | None:
     if store is None:
         return None
-    fn = getattr(store, 'stubs_store', None)
-    if callable(fn):
-        st = fn()
-        return st if isinstance(st, PackStore) else None
-    if isinstance(store, PackStore):
+    if hasattr(store, 'load_entry_stubs') and hasattr(store, 'load_ll_stub'):
         return store
     return None
 
@@ -87,6 +85,7 @@ class CachedStubBundle:
     arch: str
     code_extra_index: int
     parts: tuple[CachedStubPart, ...] = dc.field() | dc.field_options(repr_fn='short')
+    cpu_caps: int = 0
 
 
 def _encode_slot(s: PatchSlot) -> list[ta.Any]:
@@ -117,6 +116,7 @@ def encode_stub_bundle(bundle: CachedStubBundle) -> bytes:
     meta = {
         'epoch': bundle.epoch,
         'arch': bundle.arch,
+        'cpu_caps': bundle.cpu_caps,
         'code_extra_index': bundle.code_extra_index,
         'parts': [
             {
@@ -176,6 +176,7 @@ def decode_stub_bundle(raw: bytes) -> CachedStubBundle:
         arch=str(meta['arch']),
         code_extra_index=int(meta['code_extra_index']),
         parts=tuple(parts),
+        cpu_caps=int(meta.get('cpu_caps', 0)),
     )
 
 
@@ -192,6 +193,7 @@ def build_relocatable_stubs(
         raise LoadError('entries.layout() called before install()')
 
     captured = _entries.build_stub_mirs(helpers, target)
+    eff_caps = target.effective_cpu_caps
 
     # Build runtime address map AFTER legalize() has populated `SymbolTable` via dlsym.
     addr_map = _build_runtime_addr_map(dict(helpers.items()))
@@ -201,7 +203,7 @@ def build_relocatable_stubs(
         try:
             rw_fn, slots = _rewrite_mir_with_patch_table(mir_fn, addr_map, extra_imms)
             try:
-                text, pt_off, relocs = _assemble_relocatable(rw_fn, len(slots), target.arch)
+                text, pt_off, relocs = _assemble_relocatable(rw_fn, len(slots), target.arch, cpu_caps=eff_caps)
             finally:
                 rw_fn.dispose()
         finally:
@@ -219,6 +221,7 @@ def build_relocatable_stubs(
         arch=target.arch,
         code_extra_index=lay.code_extra_index,
         parts=tuple(parts),
+        cpu_caps=eff_caps,
     )
 
 
@@ -236,6 +239,11 @@ def materialize_stub_bundle(
         raise LoadError(f'stub epoch mismatch: {bundle.epoch} != {want_epoch}')
     if bundle.arch != target.arch:
         raise LoadError(f'stub arch mismatch: {bundle.arch} != {target.arch}')
+    if not caps_compatible(bundle.cpu_caps, target.effective_cpu_caps):
+        raise LoadError(
+            f'stub cpu_caps unsupported: requires {format_cpu_caps(target.arch, bundle.cpu_caps)}, '
+            f'host has {format_cpu_caps(target.arch, target.effective_cpu_caps)}',
+        )
     lay = _entries.layout()
     if lay.code_extra_index != bundle.code_extra_index:
         raise LoadError(f'stub code_extra_index mismatch: {bundle.code_extra_index} != {lay.code_extra_index}')
@@ -306,7 +314,8 @@ def ensure_cached_entry_stubs(
     """
 
     tgt = target or get_native_target()
-    ps = run_clean(lambda: _resolve_pack_store(store)) if run_clean is not None else _resolve_pack_store(store)
+    eff_caps = tgt.effective_cpu_caps
+    ps = run_clean(lambda: _resolve_stub_store(store)) if run_clean is not None else _resolve_stub_store(store)
     prev_disabled = _rt.is_thread_disabled() if disable_hook else True
     if disable_hook and not prev_disabled:
         _rt.set_thread_disabled(True)
@@ -323,12 +332,12 @@ def ensure_cached_entry_stubs(
             if _entries._STUBS:  # noqa: SLF001
                 return _entries._STUBS[0], False  # noqa: SLF001
 
-            eff_ro = read_only or ps.read_only
+            eff_ro = read_only or ps.stubs_read_only
             helpers: SymbolTable = CachingSymbolTable(
                 _rt.get_helper_addrs(), store=ps, target=tgt, read_only=eff_ro,
             )
 
-            raw = ps.load_entry_stubs(lay.code_extra_index)
+            raw = ps.load_entry_stubs(lay.code_extra_index, cpu_caps=eff_caps)
             if raw is not None:
                 try:
                     def _load_hit() -> _entries.Stubs:
@@ -357,7 +366,7 @@ def ensure_cached_entry_stubs(
                 _entries._STUBS.append(st_miss)  # noqa: SLF001
                 if not eff_ro:
                     clean_raw = bytes(bytearray(encoded_raw)) if run_scratch is not None else encoded_raw
-                    ps.save_entry_stubs(lay.code_extra_index, clean_raw)
+                    ps.save_entry_stubs(lay.code_extra_index, clean_raw, cpu_caps=eff_caps)
                 return st_miss
 
             st = run_clean(_install_miss) if run_clean is not None else _install_miss()
@@ -375,10 +384,11 @@ _LL_STUB_MAGIC = b'PAALLL01'
 _FLOAT_FVAL_OFF = _rt.get_float_layout()['fval_offset']
 
 
-def _encode_ll_stub(epoch: str, arch: str, part: CachedStubPart) -> bytes:
+def _encode_ll_stub(epoch: str, arch: str, part: CachedStubPart, *, cpu_caps: int = 0) -> bytes:
     meta = {
         'epoch': epoch,
         'arch': arch,
+        'cpu_caps': cpu_caps,
         'name': part.name,
         'text_len': len(part.text),
         'pt_offset': part.pt_offset,
@@ -392,7 +402,7 @@ def _encode_ll_stub(epoch: str, arch: str, part: CachedStubPart) -> bytes:
     return _LL_STUB_MAGIC + struct.pack('<II', len(payload), crc) + payload
 
 
-def _decode_ll_stub(raw: bytes) -> tuple[str, str, CachedStubPart]:
+def _decode_ll_stub(raw: bytes) -> tuple[str, str, int, CachedStubPart]:
     if len(raw) < 16 or raw[:8] != _LL_STUB_MAGIC:
         raise LoadError('bad ll stub magic')
     plen, crc = struct.unpack('<II', raw[8:16])
@@ -418,7 +428,7 @@ def _decode_ll_stub(raw: bytes) -> tuple[str, str, CachedStubPart]:
         patch_slots=tuple(_decode_slot(s) for s in meta['slots']),
         arm64_relocs=tuple(Arm64RelocSpec(int(r[0]), str(r[1]), int(r[2])) for r in meta['relocs']),
     )
-    return str(meta['epoch']), str(meta['arch']), part
+    return str(meta['epoch']), str(meta['arch']), int(meta.get('cpu_caps', 0)), part
 
 
 def _materialize_ll_part(part: CachedStubPart, helpers: SymbolTable, arch: str) -> CompiledStub:
@@ -468,6 +478,7 @@ def _build_ll_stub_part(
         helpers: SymbolTable,
         arch: str,
         *,
+        cpu_caps: int = 0,
         stub_resolver: ta.Callable[[types.FunctionType], int],
 ) -> CachedStubPart:
     mir_fn = compile_ast(fn, helpers, name=name, spec=spec, arch=arch, stub_resolver=stub_resolver)
@@ -513,7 +524,7 @@ def _build_ll_stub_part(
 
         rw_fn, slots = _rewrite_mir_with_patch_table(mir_fn, addr_map, frozenset())
         try:
-            text, pt_off, relocs = _assemble_relocatable(rw_fn, len(slots), arch)
+            text, pt_off, relocs = _assemble_relocatable(rw_fn, len(slots), arch, cpu_caps=cpu_caps)
         finally:
             rw_fn.dispose()
     finally:
@@ -537,19 +548,20 @@ def ensure_cached_ll_stub(
     reg = ensure_ll_loaded()
     tgt = target or get_native_target()
     arch = tgt.arch
+    eff_caps = tgt.effective_cpu_caps
     key = f'{name}:{arch}'
 
-    ps = _resolve_pack_store(store)
+    ps = _resolve_stub_store(store)
     if ps is None:
         return reg.resolve_addr(name, helpers, arch=arch) if reg.has(name) else None
 
-    eff_ro = read_only or ps.read_only
+    eff_ro = read_only or ps.stubs_read_only
     hit_addr = reg.get_compiled_addr(key)
-    if hit_addr is not None and (eff_ro or not reg.has(name) or ps.has_ll_stub(name)):
+    if hit_addr is not None and (eff_ro or not reg.has(name) or ps.has_ll_stub(name, cpu_caps=eff_caps)):
         return hit_addr
 
     is_known = reg.has(name)
-    if not is_known and not ps.has_ll_stub(name):
+    if not is_known and not ps.has_ll_stub(name, cpu_caps=eff_caps):
         return None
 
     # Coordinate directly on `reg._lock` and `reg._in_flight` (the exact same lock/in-flight map used by
@@ -559,7 +571,7 @@ def ensure_cached_ll_stub(
     while True:
         with reg._lock:  # noqa: SLF001
             hit_addr = reg.get_compiled_addr(key)
-            if hit_addr is not None and (eff_ro or not reg.has(name) or ps.has_ll_stub(name)):
+            if hit_addr is not None and (eff_ro or not reg.has(name) or ps.has_ll_stub(name, cpu_caps=eff_caps)):
                 return hit_addr
             inflight = reg._in_flight.get(key)  # noqa: SLF001
             if inflight is None:
@@ -581,11 +593,11 @@ def ensure_cached_ll_stub(
     try:
         # 1. Try loading from pack store (handles both registered stubs and dynamic `_ll_*` sub-stubs!).
         if hit_addr is None:
-            raw = ps.load_ll_stub(name)
+            raw = ps.load_ll_stub(name, cpu_caps=eff_caps)
             if raw is not None:
                 try:
-                    ep, got_arch, part = _decode_ll_stub(raw)
-                    if ep == ps.epoch and got_arch == arch:
+                    ep, got_arch, got_caps, part = _decode_ll_stub(raw)
+                    if ep == ps.epoch and got_arch == arch and caps_compatible(got_caps, eff_caps):
                         stub = _materialize_ll_part(part, helpers, arch)
                         return reg.store_compiled_mem(key, stub.mem)
                 except LoadError:
@@ -613,9 +625,13 @@ def ensure_cached_ll_stub(
             return addr
 
         try:
-            part = _build_ll_stub_part(name, fn, spec, helpers, arch, stub_resolver=_resolve_sub)
+            part = _build_ll_stub_part(
+                name, fn, spec, helpers, arch, cpu_caps=eff_caps, stub_resolver=_resolve_sub,
+            )
             if not eff_ro:
-                ps.save_ll_stub(name, _encode_ll_stub(ps.epoch, arch, part))
+                ps.save_ll_stub(
+                    name, _encode_ll_stub(ps.epoch, arch, part, cpu_caps=eff_caps), cpu_caps=eff_caps,
+                )
 
             if hit_addr is not None:
                 return hit_addr
@@ -654,7 +670,7 @@ class CachingSymbolTable(SymbolTable):
     ) -> None:
         super().__init__(initial)
 
-        self._store = _resolve_pack_store(store)
+        self._store = _resolve_stub_store(store)
         self._target = target or get_native_target()
         self._read_only = read_only
 

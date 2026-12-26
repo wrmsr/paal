@@ -13,7 +13,6 @@ Modes:
 import hashlib
 import os
 import platform
-import struct
 import sys
 import typing as ta
 
@@ -30,7 +29,7 @@ EpochMode: ta.TypeAlias = ta.Literal['fast', 'content']
 ##
 
 
-CACHE_FORMAT_VERSION = 10
+CACHE_FORMAT_VERSION = 11
 
 # Source trees whose edits alter HIR lifting, lowering, legalization, QBE/ASM emission, ll stubs, or vault reload.
 _PAAL_SUBDIRS: tuple[str, ...] = (
@@ -161,22 +160,27 @@ def epoch_inputs(
         raise ValueError(f'unsupported epoch mode: {mode!r}')
 
     fast = mode == 'fast'
+    rev = revision if revision is not None else _paal_revision
     out: dict[str, str] = {}
     gil_fn = getattr(sys, '_is_gil_enabled', None)
     gil_on = bool(gil_fn()) if gil_fn is not None else True
-    out['python'] = _digest(
-        f'{sys.version}\0{sys.abiflags}\0{sys.byteorder}\0gil={int(gil_on)}\0machine={platform.machine()}\0'.encode(),
+    py_ver = (
+        f'{sys.version_info[0]}.{sys.version_info[1]}.{sys.version_info[2]}'
+        f'-{sys.version_info.releaselevel}'
+    )
+    out['python'] = (
+        f'py={py_ver} abi={sys.abiflags} endian={sys.byteorder} '
+        f'gil={int(gil_on)} os={sys.platform} arch={platform.machine()}'
     )
     if extra_salt:
         out['salt'] = _digest(extra_salt.encode('utf-8'))
 
-    # Build-constant boolean delta (True - False) is baked into _bool_ref arithmetic.
-    out['bool_delta'] = _digest(struct.pack('<q', id(True) - id(False)))
-
     # Fingerprint `_rt` binary so any C++ extension rebuild invalidates the epoch.
+    # In stamped wheel builds (`fast and rev`), hash `_rt.so` bytes (~0.5 ms) so wheel unpack `mtime_ns` never
+    # invalidates bundled packs; in unstamped dev checkouts keep fast `(st_size, st_mtime_ns)` for zero-friction edits.
     rt_file = getattr(_rt, '__file__', None)
     if isinstance(rt_file, str) and os.path.isfile(rt_file):
-        out['_rt'] = _stat_fingerprint(rt_file) if fast else _digest_file(rt_file)
+        out['_rt'] = _stat_fingerprint(rt_file) if (fast and not rev) else _digest_file(rt_file)
     else:
         out['_rt'] = _digest_mapping_structural(_rt.get_build_info())
 
@@ -188,7 +192,6 @@ def epoch_inputs(
     out['float_layout'] = _digest_mapping_structural(_rt.get_float_layout())
     out['ll_layout'] = _digest_mapping_structural(_rt.get_ll_layout())
 
-    rev = revision if revision is not None else _paal_revision
     if fast and rev:
         out['revision'] = rev
         return out
@@ -217,12 +220,29 @@ def epoch_inputs(
     return out
 
 
-def _epoch_of(inputs: ta.Mapping[str, str]) -> str:
-    h = hashlib.sha256()
-    h.update(f'hir-codecache-v{CACHE_FORMAT_VERSION}\0'.encode())
+def format_epoch_manifest(inputs: ta.Mapping[str, str]) -> str:
+    """Canonical human-readable UTF-8 manifest whose SHA-256 prefix defines the cache epoch."""
+
+    lines = [f'format=hir-codecache-v{CACHE_FORMAT_VERSION}']
     for name in sorted(inputs):
-        h.update(f'{name}\0{inputs[name]}\0'.encode())
-    return h.hexdigest()[:16]
+        val = inputs[name].replace('\r', '\\r').replace('\n', '\\n')
+        lines.append(f'{name}={val}')
+    return '\n'.join(lines) + '\n'
+
+
+def epoch_manifest(
+        *,
+        extra_salt: str = '',
+        mode: EpochMode = 'fast',
+        revision: str | None = None,
+) -> str:
+    """Return the exact human-readable manifest string hashed by `compute_epoch(...)`."""
+
+    return format_epoch_manifest(epoch_inputs(extra_salt=extra_salt, mode=mode, revision=revision))
+
+
+def _epoch_of(inputs: ta.Mapping[str, str]) -> str:
+    return hashlib.sha256(format_epoch_manifest(inputs).encode('utf-8')).hexdigest()[:16]
 
 
 def compute_epoch(*, extra_salt: str = '', mode: EpochMode = 'fast', revision: str | None = None) -> str:

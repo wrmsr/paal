@@ -276,6 +276,11 @@ ci-base-image-sha:
 ### Package
 
 MACOSX_DEPLOYMENT_TARGET=26.0
+BUNDLE_VAULT?=1
+
+.PHONY: bundle-vault
+bundle-vault: venv
+	${PYTHON} -m paal.hir.vault bundle
 
 .PHONY: package
 package: venv
@@ -285,6 +290,25 @@ package: venv
 		${PYTHON} -m build ; \
 	else \
 		${PYTHON} -m build ; \
+	fi
+	if [ "${BUNDLE_VAULT}" = "1" ] ; then \
+		set -euo pipefail ; \
+		REV="$$(git rev-parse --verify HEAD)" ; \
+		DIRTY="$$(git status --porcelain --untracked-files=normal)" ; \
+		if [ -n "$$DIRTY" ] ; then \
+			REV="$$REV-dirty" ; \
+		fi ; \
+		${PYTHON} -m paal.tools.stampdist -d dist "paal.__about__:__revision__=$$REV" ; \
+		for WHL in dist/paal-*.whl ; do \
+			[ -f "$$WHL" ] || continue ; \
+			D=$$(mktemp -d) ; \
+			trap 'rm -rf "$$D"' EXIT ; \
+			${PYTHON} -m venv "$$D/venv" ; \
+			"$$D/venv/bin/python" -m pip install --no-deps --no-cache-dir "$$WHL" ; \
+			(cd "$$D" && "$$D/venv/bin/python" -m paal.hir.vault bundle --into-wheel "$(abspath .)/$$WHL") ; \
+			rm -rf "$$D" ; \
+			trap - EXIT ; \
+		done ; \
 	fi
 
 .PHONY: package-autoload
@@ -329,11 +353,17 @@ _docker-build-wheel:
 	set -e ; \
 	\
 	: "$${DOCKER_WHEEL_ARCH:?DOCKER_WHEEL_ARCH must be set}" ; \
+	REV="$$(git rev-parse --verify HEAD)" ; \
+	DIRTY="$$(git status --porcelain --untracked-files=normal)" ; \
+	if [ -n "$$DIRTY" ] ; then \
+		REV="$$REV-dirty" ; \
+	fi ; \
 	\
 	tar -chzf - \
 		$(if $(filter Darwin,$(shell uname -s)),--no-mac-metadata) \
 		--exclude './build' --exclude './dist' \
 		--exclude '.git' --exclude '__pycache__' \
+		--exclude 'paal/hir/vault/bundled' \
 		${DOCKER_BUILD_WHEEL_FILES} \
 		-C "$(DOCKER_WHEEL_REPO_ROOT)" docker/wheel/Dockerfile \
 	\
@@ -341,6 +371,8 @@ _docker-build-wheel:
 		--platform "linux/$$DOCKER_WHEEL_ARCH" \
 		--file docker/wheel/Dockerfile \
 		--build-arg "PYTHONS=$(DOCKER_WHEEL_PYTHONS)" \
+		--build-arg "PAAL_REVISION=$$REV" \
+		--build-arg "BUNDLE_VAULT=$(BUNDLE_VAULT)" \
 		--target dist \
 		--output "type=local,dest=$(DOCKER_WHEEL_DIST)/" \
 		-

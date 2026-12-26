@@ -32,6 +32,7 @@ from ...qbe import il as _qbe_il
 from ...qbe import util as _qbe_util
 from ...qbe.asmemit import AsmOut
 from ...qbe.types import StackMapLoc
+from ...targets import CPU_CAP_ARM64_LSE
 from .artifact import Arm64RelocSpec
 
 
@@ -47,7 +48,7 @@ _ASM_ARCHES = frozendict({
 })
 
 
-def _make_qbe_target(arch: str) -> ta.Any:
+def _make_qbe_target(arch: str, *, cpu_caps: int | None = None) -> ta.Any:
     if arch == 'amd64':
         from ...qbe.amd64 import targ as amd64_targ  # noqa: PLC0415
 
@@ -56,6 +57,8 @@ def _make_qbe_target(arch: str) -> ta.Any:
     if arch == 'arm64':
         from ...qbe.arm64 import targ as arm64_targ  # noqa: PLC0415
 
+        if cpu_caps is not None:
+            return arm64_targ.t_arm64(lse=bool(cpu_caps & CPU_CAP_ARM64_LSE))
         return arm64_targ.t_arm64()
 
     raise ValueError(f'unsupported_arch:{arch}')
@@ -136,6 +139,8 @@ def assemble_records_relocatable(
         fn_name: str,
         n_slots: int,
         arch: str,
+        *,
+        cpu_caps: int | None = None,
 ) -> tuple[bytes, int, tuple[tuple[int, int, int], ...], _SmapTuple]:
     """
     Build QBE IR directly from binary IL records + `.rodata` `$__pt`, compile through QBE+ASM, and return
@@ -143,7 +148,7 @@ def assemble_records_relocatable(
     """
 
     ctx = _qbe_util.Context()
-    _qbe_util.set_target(ctx, _make_qbe_target(arch))
+    _qbe_util.set_target(ctx, _make_qbe_target(arch, cpu_caps=cpu_caps))
     ctx.options['ssa_input'] = True
     ctx.options['comments'] = False
     ctx.options['textonly'] = True
@@ -159,6 +164,8 @@ def assemble_il_text_relocatable(
         fn_name: str,
         n_slots: int,
         arch: str,
+        *,
+        cpu_caps: int | None = None,
 ) -> tuple[bytes, int, tuple[tuple[int, int, int], ...], _SmapTuple]:
     """
     Parse QBE IL text + `.rodata` `$__pt`, compile through QBE+ASM, and return
@@ -166,7 +173,7 @@ def assemble_il_text_relocatable(
     """
 
     ctx = _qbe_util.Context()
-    _qbe_util.set_target(ctx, _make_qbe_target(arch))
+    _qbe_util.set_target(ctx, _make_qbe_target(arch, cpu_caps=cpu_caps))
     ctx.options['ssa_input'] = True
     ctx.options['comments'] = False
     ctx.options['textonly'] = True
@@ -245,14 +252,15 @@ class RelocWorkerClient:
             n_slots: int,
             arch: str,
             *,
+            cpu_caps: int | None = None,
             stackmaps_out: dict[int, tuple[StackMapLoc, ...]] | None = None,
     ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
         """
-        Send `(il_text, fn_name, n_slots, arch)` to the worker subprocess.
+        Send `(il_text, fn_name, n_slots, arch, cpu_caps)` to the worker subprocess.
         Returns `None` if the worker pipe failed (caller should fall back in-process).
         """
 
-        return self._exchange((il_text, fn_name, n_slots, arch), stackmaps_out=stackmaps_out)
+        return self._exchange((il_text, fn_name, n_slots, arch, cpu_caps), stackmaps_out=stackmaps_out)
 
     def run_records(
             self,
@@ -261,6 +269,7 @@ class RelocWorkerClient:
             n_slots: int,
             arch: str,
             *,
+            cpu_caps: int | None = None,
             stackmaps_out: dict[int, tuple[StackMapLoc, ...]] | None = None,
     ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
         """
@@ -268,7 +277,7 @@ class RelocWorkerClient:
         Returns `None` if the worker pipe failed (caller should fall back in-process).
         """
 
-        return self._exchange(('records', records, fn_name, n_slots, arch), stackmaps_out=stackmaps_out)
+        return self._exchange(('records', records, fn_name, n_slots, arch, cpu_caps), stackmaps_out=stackmaps_out)
 
     def close(self) -> None:
         proc, self._proc = self._proc, None
@@ -392,14 +401,25 @@ def worker_main(stdin: ta.BinaryIO, stdout: ta.BinaryIO, *, preload_cache_dir: s
                 break
 
             try:
-                if isinstance(req, tuple) and len(req) == 5 and req[0] == 'records':
-                    _, records, fn_name, n_slots, arch = ta.cast(
-                        'tuple[str, ta.Sequence[_qbe_il.Record], str, int, str]', req,
+                if isinstance(req, tuple) and len(req) in (5, 6) and req[0] == 'records':
+                    records = ta.cast('ta.Sequence[_qbe_il.Record]', req[1])
+                    fn_name = ta.cast(str, req[2])
+                    n_slots = ta.cast(int, req[3])
+                    arch = ta.cast(str, req[4])
+                    cpu_caps = ta.cast('int | None', req[5]) if len(req) == 6 else None
+                    text_bytes, pt_off, relocs, smaps = assemble_records_relocatable(
+                        records, fn_name, n_slots, arch, cpu_caps=cpu_caps,
                     )
-                    text_bytes, pt_off, relocs, smaps = assemble_records_relocatable(records, fn_name, n_slots, arch)
                 else:
-                    il_text, fn_name, n_slots, arch = ta.cast('tuple[str, str, int, str]', req)
-                    text_bytes, pt_off, relocs, smaps = assemble_il_text_relocatable(il_text, fn_name, n_slots, arch)
+                    req_t = ta.cast('tuple[ta.Any, ...]', req)
+                    il_text = ta.cast(str, req_t[0])
+                    fn_name = ta.cast(str, req_t[1])
+                    n_slots = ta.cast(int, req_t[2])
+                    arch = ta.cast(str, req_t[3])
+                    cpu_caps = ta.cast('int | None', req_t[4]) if len(req_t) >= 5 else None
+                    text_bytes, pt_off, relocs, smaps = assemble_il_text_relocatable(
+                        il_text, fn_name, n_slots, arch, cpu_caps=cpu_caps,
+                    )
                 _write_msg(stdout, ('ok', text_bytes, pt_off, relocs, smaps))
             except Exception as e:  # noqa: BLE001
                 _write_msg(stdout, ('error', f'{type(e).__name__}: {e}'))

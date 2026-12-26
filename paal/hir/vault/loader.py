@@ -33,6 +33,8 @@ from ...sites.caches import GlobalCacheCells
 from ...sites.caches import RecordCtor
 from ...symbols import SymbolTable
 from ...targets import Target
+from ...targets import caps_compatible
+from ...targets import format_cpu_caps
 from ...targets import get_native_target
 from ...utils import dataclasses as dc
 from ..lifting.subtypes import collect_subtype_versions
@@ -104,7 +106,7 @@ class LiveHelpersCache:
         super().__init__()
 
         self._lock = threading.Lock()
-        self._cache: dict[tuple[str, bool, str, bool], SymbolTable] = {}
+        self._cache: dict[tuple[str, int, bool, str, bool], SymbolTable] = {}
 
     def get(
             self,
@@ -115,7 +117,7 @@ class LiveHelpersCache:
             read_only: bool = False,
     ) -> SymbolTable:
         store_key = (getattr(store, 'cache_key', '') or getattr(store, 'epoch_dir', '')) if store is not None else ''
-        key = (tgt.arch, direct_entries, store_key, bool(read_only))
+        key = (tgt.arch, tgt.effective_cpu_caps, direct_entries, store_key, bool(read_only))
         cached = self._cache.get(key)
         if cached is not None:
             return cached
@@ -419,6 +421,11 @@ def _validate_artifact_header(
         raise LoadError(f'epoch mismatch: {artifact.epoch} != {current_epoch()}')
     if artifact.variant.arch != tgt.arch:
         raise LoadError(f'arch mismatch: {artifact.variant.arch} != {tgt.arch}')
+    if not caps_compatible(artifact.variant.cpu_caps, tgt.effective_cpu_caps):
+        raise LoadError(
+            f'cpu_caps unsupported: requires {format_cpu_caps(tgt.arch, artifact.variant.cpu_caps)}, '
+            f'host has {format_cpu_caps(tgt.arch, tgt.effective_cpu_caps)}',
+        )
 
     actual_digest = expected_digest if expected_digest is not None else code_digest(code)
     if artifact.code_digest != actual_digest:

@@ -522,6 +522,7 @@ def _lower_and_assemble_variant(
         comments: bool,
         direct_entries: bool,
         arch: str,
+        cpu_caps: int | None = None,
         inline_rc: ta.Literal['loops', 'hot'] | bool,
         abort_cb: ta.Callable[[], None] | None,
         coro_start: ta.Any = None,
@@ -570,7 +571,9 @@ def _lower_and_assemble_variant(
     var_mir = legalize(var_ir, helpers, inline_refcounts=inline_rc)
     var_smaps: dict[int, ta.Any] = {}
     try:
-        var_machine: bytes | None = assemble(var_mir, arch, check_abort=abort_cb, stackmaps_out=var_smaps)
+        var_machine: bytes | None = assemble(
+            var_mir, arch, cpu_caps=cpu_caps, check_abort=abort_cb, stackmaps_out=var_smaps,
+        )
     except QbeDieError:
         var_machine = None
     finally:
@@ -705,6 +708,7 @@ def generate(
                 mir,
                 tgt.arch,
                 fast=not tier.speculates,
+                cpu_caps=tgt.cpu_caps,
                 check_abort=abort_cb,
                 stackmaps_out=normal_smaps,
             )
@@ -755,6 +759,7 @@ def generate(
                     comments=comments,
                     direct_entries=direct_entries,
                     arch=tgt.arch,
+                    cpu_caps=tgt.cpu_caps,
                     inline_rc=inline_rc,
                     abort_cb=abort_cb,
                     coro_start=coro_start,

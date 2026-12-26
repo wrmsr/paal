@@ -19,8 +19,11 @@ import types
 import typing as ta
 
 from ...clean import is_scratch_thread
+from ...targets import caps_compatible
 from ...targets import get_native_target
+from ...targets import host_cpu_caps
 from ...utils import dataclasses as dc
+from .artifact import CachedArtifact
 from .compact import CompactResult
 from .epoch import CACHE_FORMAT_VERSION
 from .epoch import current_epoch
@@ -35,6 +38,28 @@ from .store import PackStoreConfig
 
 _ROOT_PKG = __name__.partition('.')[0]
 PAAL_CACHE_DIRNAME = '__paal__'
+BUNDLED_VAULT_DIRNAME = 'bundled'
+
+
+def bundled_vault_dir(*, version: int = CACHE_FORMAT_VERSION) -> str:
+    """Return the wheel-bundled read-only vault pack directory inside `paal/hir/vault/bundled/<version>`."""
+
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), BUNDLED_VAULT_DIRNAME, str(version))
+
+
+def default_shared_cache_dir() -> str:
+    """
+    Standard opt-in per-user shared vault directory (NEVER enabled by default).
+    Respects `$XDG_CACHE_HOME` when set, uses `~/Library/Caches/paal/vault` on macOS, else `~/.cache/paal/vault`.
+    """
+
+    xdg = os.environ.get('XDG_CACHE_HOME')
+    if xdg:
+        return os.path.join(os.path.abspath(xdg), _ROOT_PKG, 'vault')
+    home = os.path.expanduser('~')
+    if getattr(sys, 'platform') == 'darwin':
+        return os.path.join(home, 'Library', 'Caches', _ROOT_PKG, 'vault')
+    return os.path.join(home, '.cache', _ROOT_PKG, 'vault')
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -190,37 +215,76 @@ def compute_source_provenance(code: types.CodeType, pkg_root_dir: str | None) ->
 
 @dc.dataclass(frozen=True, kw_only=True, slots=True)
 class VaultRouterConfig:
-    """Routing destinations (`cache_dir`, `fallback_dir`) and shared `PackStoreConfig` for `VaultRouter`."""
+    """
+    3-layer vault routing configuration:
+    - Layer 1 (bundled read-only wheel pack): `use_bundled=True`, optional `bundled_dir` override.
+    - Layer 2 (per-venv `__pycache__/__paal__/<ver>/` or explicit `cache_dir`).
+    - Layer 3 (optional opt-in shared user/system cache): `shared_cache_dir` (off by default), plus `fallback_dir`.
+    """
 
     cache_dir: str | None = None
     fallback_dir: str | None = None
+    shared_cache_dir: str | None = None
+    shared_cache_read_only: bool = False
+    use_bundled: bool = True
+    bundled_dir: str | None = None
     store: PackStoreConfig = DEFAULT_PACK_STORE_CONFIG
 
 
 DEFAULT_VAULT_ROUTER_CONFIG = VaultRouterConfig()
 
 
+def _resolve_bundled_pack_dir(bundled_dir: str | None) -> str | None:
+    if bundled_dir is None:
+        cand = bundled_vault_dir()
+        return cand if os.path.isdir(cand) else None
+    abs_b = os.path.abspath(bundled_dir)
+    ver_sub = os.path.join(abs_b, str(CACHE_FORMAT_VERSION))
+    if os.path.isdir(ver_sub):
+        return ver_sub
+    if os.path.isdir(abs_b):
+        return abs_b
+    return None
+
+
 class VaultRouter:
     """
-    Routes code objects and runtime stubs to either:
-    - a single explicit `DiskCacheStore` (when `cache_dir` is set), or
-    - per-root-package `<root_pkg>/__pycache__/__paal__/<CACHE_FORMAT_VERSION>/` `PackStore`s (CPython `.pyc`
-      semantics, with optional `fallback_dir` for non-filesystem or read-only modules).
+    3-layer vault router unifying:
+    - Layer 2: explicit `cache_dir` or per-root-package `<root_pkg>/__pycache__/__paal__/<CACHE_FORMAT_VERSION>/`
+    - Layer 3: optional opt-in `shared_cache_dir` (and/or `fallback_dir`)
+    - Layer 1: read-only wheel-bundled packs under `paal/hir/vault/bundled/<CACHE_FORMAT_VERSION>/`
+
+    Across all readable layers, compatible artifacts/stubs (`(req_caps & host_caps) == req_caps`) are ranked by
+    highest matching `cpu_caps` first, breaking ties by Layer 2 > Layer 3 > Layer 1, so local host-CPU-specialized
+    compiles transparently shadow bundled portable baseline packs without mutating the wheel.
     """
 
     def __init__(self, config: VaultRouterConfig = DEFAULT_VAULT_ROUTER_CONFIG) -> None:
         super().__init__()
 
         ident = config.store.identity
+        native = get_native_target()
         self._cache_dir = os.path.abspath(config.cache_dir) if config.cache_dir is not None else None
         self._fallback_dir = os.path.abspath(config.fallback_dir) if config.fallback_dir is not None else None
-        self._arch = ident.arch if ident.arch is not None else get_native_target().arch
+        self._shared_cache_dir = (
+            os.path.abspath(config.shared_cache_dir) if config.shared_cache_dir is not None else None
+        )
+        self._shared_cache_read_only = bool(config.shared_cache_read_only)
+        self._use_bundled = bool(config.use_bundled)
+        self._arch = ident.arch if ident.arch is not None else native.arch
+        if ident.cpu_caps is not None:
+            self._cpu_caps = int(ident.cpu_caps)
+        elif self._arch == native.arch:
+            self._cpu_caps = native.effective_cpu_caps
+        else:
+            self._cpu_caps = host_cpu_caps(self._arch)
         self._epoch = ident.epoch if ident.epoch is not None else current_epoch(mode=ident.epoch_mode)
         self._store_config = dc.replace(
             config.store,
             identity=dc.replace(
                 ident,
                 arch=self._arch,
+                cpu_caps=self._cpu_caps,
                 epoch=self._epoch,
                 pkg_root_dir=None,
             ),
@@ -230,23 +294,55 @@ class VaultRouter:
         self._stores: dict[str, PackStore] = {}
         self._fixed_store: DiskCacheStore | None = None
         self._fallback_store: DiskCacheStore | None = None
+        self._shared_store: DiskCacheStore | None = None
+        self._bundled_store: PackStore | None = None
         self._stubs_store: PackStore | None = None
 
         if self._cache_dir is not None:
             self._fixed_store = DiskCacheStore(self._cache_dir, self._store_config)
             self._stores[self._fixed_store.pack_dir] = self._fixed_store
             self._stubs_store = self._fixed_store
-        elif self._fallback_dir is not None:
+        if self._shared_cache_dir is not None:
+            shared_cfg = dc.replace(
+                self._store_config,
+                read_only=bool(self._store_config.read_only or self._shared_cache_read_only),
+            )
+            self._shared_store = DiskCacheStore(self._shared_cache_dir, shared_cfg)
+            self._stores.setdefault(self._shared_store.pack_dir, self._shared_store)
+        if self._cache_dir is None and self._fallback_dir is not None:
             self._fallback_store = DiskCacheStore(self._fallback_dir, self._store_config)
-            self._stores[self._fallback_store.pack_dir] = self._fallback_store
+            self._stores.setdefault(self._fallback_store.pack_dir, self._fallback_store)
+
+        if self._use_bundled:
+            bdir = _resolve_bundled_pack_dir(config.bundled_dir)
+            if bdir is not None:
+                bcfg = dc.replace(
+                    self._store_config,
+                    read_only=True,
+                    compaction=dc.replace(self._store_config.compaction, auto_compact=False),
+                )
+                self._bundled_store = PackStore(bdir, bcfg)
 
     @property
     def arch(self) -> str:
         return self._arch
 
     @property
+    def cpu_caps(self) -> int:
+        return self._cpu_caps
+
+    @property
     def epoch(self) -> str:
         return self._epoch
+
+    @property
+    def read_only(self) -> bool:
+        return self._store_config.read_only
+
+    @property
+    def stubs_read_only(self) -> bool:
+        ws = self.stubs_write_store()
+        return ws is None or ws.read_only
 
     @property
     def epoch_dir(self) -> str:
@@ -255,8 +351,15 @@ class VaultRouter:
 
     @property
     def cache_key(self) -> str:
+        parts = [f'router:{self._arch}:{self._cpu_caps:x}:{self._epoch}']
         st = self.stubs_store()
-        return st.cache_key if st is not None else f'router:{self._arch}:{self._epoch}'
+        if st is not None:
+            parts.append(st.pack_dir)
+        if self._shared_store is not None:
+            parts.append(self._shared_store.pack_dir)
+        if self._bundled_store is not None:
+            parts.append(self._bundled_store.pack_dir)
+        return '|'.join(parts)
 
     @property
     def is_fixed_dir(self) -> bool:
@@ -265,6 +368,14 @@ class VaultRouter:
     @property
     def fixed_store(self) -> DiskCacheStore | None:
         return self._fixed_store
+
+    @property
+    def shared_store(self) -> DiskCacheStore | None:
+        return self._shared_store
+
+    @property
+    def bundled_store(self) -> PackStore | None:
+        return self._bundled_store
 
     def _effective_read_only_for_pycache(self) -> bool:
         return self._store_config.read_only or bool(sys.dont_write_bytecode)
@@ -295,9 +406,7 @@ class VaultRouter:
             self._stores[pack_dir] = st
             return st
 
-    def stubs_store(self) -> PackStore | None:
-        """Return the `PackStore` holding `paal`'s direct-entry and `llpy` stubs."""
-
+    def _paal_pycache_store(self) -> PackStore | None:
         if self._stubs_store is not None:
             return self._stubs_store
         paal_dir = _module_root_dir(_ROOT_PKG)
@@ -306,9 +415,194 @@ class VaultRouter:
             if st is not None:
                 self._stubs_store = st
                 return st
+        return None
+
+    def stubs_store(self) -> PackStore | None:
+        """Return the primary writable/local `PackStore` for `paal`'s stubs (or bundled if none writable)."""
+
+        if self._fixed_store is not None:
+            return self._fixed_store
+        if self._shared_store is not None and not self._shared_store.read_only:
+            return self._shared_store
+        st = self._paal_pycache_store()
+        if st is not None:
+            return st
+        if self._shared_store is not None:
+            return self._shared_store
         if self._fallback_store is not None:
-            self._stubs_store = self._fallback_store
             return self._fallback_store
+        return self._bundled_store
+
+    def stubs_write_store(self) -> PackStore | None:
+        """Return the writable `PackStore` for saving stubs (never the read-only bundled wheel store)."""
+
+        if self._store_config.read_only:
+            return None
+        if self._fixed_store is not None:
+            return None if self._fixed_store.read_only else self._fixed_store
+        if self._shared_store is not None and not self._shared_store.read_only:
+            return self._shared_store
+        st = self._paal_pycache_store()
+        if st is not None and not st.read_only:
+            return st
+        if self._fallback_store is not None and not self._fallback_store.read_only:
+            return self._fallback_store
+        return None
+
+    def read_stores_for_stubs(self) -> tuple[PackStore, ...]:
+        """Return deduplicated readable stub stores in precedence order: Layer 2 -> Layer 3 -> Layer 1 (bundled)."""
+
+        out: list[PackStore] = []
+        seen: set[str] = set()
+
+        def _add(st: PackStore | None) -> None:
+            if st is not None and st.pack_dir not in seen:
+                seen.add(st.pack_dir)
+                out.append(st)
+
+        if self._fixed_store is not None:
+            _add(self._fixed_store)
+        else:
+            _add(self._paal_pycache_store())
+        _add(self._shared_store)
+        _add(self._fallback_store)
+        _add(self._bundled_store)
+        return tuple(out)
+
+    def load_entry_stubs(self, code_extra_index: int, *, cpu_caps: int | None = None) -> bytes | None:
+        avail_caps = self._cpu_caps if cpu_caps is None else cpu_caps
+        best_raw: bytes | None = None
+        best_rank = (-1, -1)
+        for st in self.read_stores_for_stubs():
+            hit = st.load_entry_stubs_with_caps(code_extra_index, cpu_caps=avail_caps)
+            if hit is None:
+                continue
+            raw, ecaps = hit
+            rank = (ecaps.bit_count(), ecaps)
+            if rank > best_rank:
+                best_raw = raw
+                best_rank = rank
+        return best_raw
+
+    def save_entry_stubs(
+            self,
+            code_extra_index: int,
+            data: bytes,
+            *,
+            cpu_caps: int | None = None,
+    ) -> str | None:
+        ws = self.stubs_write_store()
+        if ws is None:
+            return None
+        return ws.save_entry_stubs(code_extra_index, data, cpu_caps=cpu_caps)
+
+    def load_ll_stub(self, name: str, *, cpu_caps: int | None = None) -> bytes | None:
+        avail_caps = self._cpu_caps if cpu_caps is None else cpu_caps
+        best_raw: bytes | None = None
+        best_rank = (-1, -1)
+        for st in self.read_stores_for_stubs():
+            hit = st.load_ll_stub_with_caps(name, cpu_caps=avail_caps)
+            if hit is None:
+                continue
+            raw, ecaps = hit
+            rank = (ecaps.bit_count(), ecaps)
+            if rank > best_rank:
+                best_raw = raw
+                best_rank = rank
+        return best_raw
+
+    def has_ll_stub(self, name: str, *, cpu_caps: int | None = None) -> bool:
+        avail_caps = self._cpu_caps if cpu_caps is None else cpu_caps
+        return any(st.has_ll_stub(name, cpu_caps=avail_caps) for st in self.read_stores_for_stubs())
+
+    def save_ll_stub(
+            self,
+            name: str,
+            data: bytes,
+            *,
+            cpu_caps: int | None = None,
+    ) -> str | None:
+        ws = self.stubs_write_store()
+        if ws is None:
+            return None
+        return ws.save_ll_stub(name, data, cpu_caps=cpu_caps)
+
+    def read_stores_for_code(
+            self,
+            code: types.CodeType,
+            dicts: tuple[dict, dict] | None,
+    ) -> tuple[PackStore, ...]:
+        """Return deduplicated readable stores for `code` in precedence order: Layer 2 -> Layer 3 -> Layer 1."""
+
+        out: list[PackStore] = []
+        seen: set[str] = set()
+
+        def _add(st: PackStore | None) -> None:
+            if st is not None and st.pack_dir not in seen:
+                seen.add(st.pack_dir)
+                out.append(st)
+
+        if self._fixed_store is not None:
+            _add(self._fixed_store)
+        else:
+            base_dir = resolve_root_package_dir(code, dicts)
+            if base_dir is not None:
+                _add(self._store_for_base_dir(base_dir))
+        _add(self._shared_store)
+        _add(self._fallback_store)
+        _add(self._bundled_store)
+        return tuple(out)
+
+    def load_variants_from_stores(
+            self,
+            stores: ta.Sequence[PackStore],
+            key_hex: str,
+            *,
+            cpu_caps: int | None = None,
+    ) -> tuple[CachedArtifact, ...]:
+        """
+        Collect compatible variants across `stores`, preferring highest matching `cpu_caps`, then non-`HELD_BACK`,
+        then higher-precedence layer (Layer 2 > Layer 3 > Layer 1).
+        """
+
+        avail_caps = self._cpu_caps if cpu_caps is None else cpu_caps
+        if len(stores) == 1:
+            return stores[0].load_variants(key_hex, cpu_caps=avail_caps)
+
+        chosen: dict[tuple[ta.Any, ta.Any], tuple[int, CachedArtifact]] = {}
+        for layer_idx, st in enumerate(stores):
+            for art in st.load_variants(key_hex, cpu_caps=avail_caps):
+                if not caps_compatible(art.variant.cpu_caps, avail_caps):
+                    continue
+                vk = (art.variant, art.watch_dicts_refs)
+                prev = chosen.get(vk)
+                if prev is None:
+                    chosen[vk] = (layer_idx, art)
+                elif prev[1].hir_meta.held_back and not art.hir_meta.held_back:
+                    chosen[vk] = (layer_idx, art)
+
+        if not chosen:
+            return ()
+        ranked = sorted(
+            chosen.values(),
+            key=lambda pair: (
+                -pair[1].variant.cpu_caps.bit_count(),
+                -pair[1].variant.cpu_caps,
+                pair[1].hir_meta.held_back,
+                pair[0],
+            ),
+        )
+        return tuple(art for _idx, art in ranked)
+
+    def load_profile_from_stores(
+            self,
+            stores: ta.Sequence[PackStore],
+            key_hex: str,
+    ) -> bytes | None:
+        for st in stores:
+            raw = st.load_profile_bytes(key_hex)
+            if raw is not None:
+                return raw
         return None
 
     def store_for_code(
@@ -323,23 +617,27 @@ class VaultRouter:
         if self._fixed_store is not None:
             return self._fixed_store, SourceProvenance()
 
-        base_dir = resolve_root_package_dir(code, dicts)
-        if base_dir is not None:
-            st = self._store_for_base_dir(base_dir)
-            if st is not None:
-                if (
-                    for_write and
-                    st.read_only and
-                    self._fallback_store is not None and
-                    not self._fallback_store.read_only
-                ):
-                    return self._fallback_store, SourceProvenance()
-                prov = compute_source_provenance(code, st.pkg_root_dir) if for_write else SourceProvenance()
-                return st, prov
+        if for_write:
+            if self._shared_store is not None and not self._shared_store.read_only:
+                return self._shared_store, SourceProvenance()
+            base_dir = resolve_root_package_dir(code, dicts)
+            if base_dir is not None:
+                st = self._store_for_base_dir(base_dir)
+                if st is not None:
+                    if (
+                        st.read_only and
+                        self._fallback_store is not None and
+                        not self._fallback_store.read_only
+                    ):
+                        return self._fallback_store, SourceProvenance()
+                    prov = compute_source_provenance(code, st.pkg_root_dir)
+                    return st, prov
+            if self._fallback_store is not None:
+                return self._fallback_store, SourceProvenance()
+            return None, SourceProvenance()
 
-        if self._fallback_store is not None:
-            return self._fallback_store, SourceProvenance()
-        return None, SourceProvenance()
+        stores = self.read_stores_for_code(code, dicts)
+        return (stores[0], SourceProvenance()) if stores else (None, SourceProvenance())
 
     def store_for_module_prefix(self, prefix: str) -> PackStore | None:
         if self._fixed_store is not None:
@@ -348,17 +646,25 @@ class VaultRouter:
         base_dir = _module_root_dir(root_name)
         if base_dir is not None:
             return self._store_for_base_dir(base_dir)
+        if self._shared_store is not None:
+            return self._shared_store
         return self._fallback_store
 
     def stores(self) -> list[PackStore]:
-        self.stubs_store()
+        self._paal_pycache_store()
         with self._lock:
             return list(self._stores.values())
 
     def warm_readers(self) -> None:
         """Warm/refresh open readers on the clean thread so scratch compiles never allocate `PackReader`s."""
 
-        st = self.stubs_store()
+        if self._bundled_store is not None:
+            self._bundled_store.refresh()
+        if self._shared_store is not None:
+            self._shared_store.refresh()
+        if self._fallback_store is not None:
+            self._fallback_store.refresh()
+        st = self._paal_pycache_store()
         if st is not None:
             st.refresh()
         with self._lock:
@@ -367,7 +673,7 @@ class VaultRouter:
             s.refresh()
 
     def flush_all(self, *, compact: bool | None = None) -> int:
-        """Flush buffered memtables across all active package stores. Returns count of packs written."""
+        """Flush buffered memtables across all active writable stores. Returns count of packs written."""
 
         written = 0
         for st in self.stores():
@@ -385,6 +691,8 @@ class VaultRouter:
     ) -> dict[str, CompactResult]:
         out: dict[str, CompactResult] = {}
         for st in self.stores():
+            if st.read_only:
+                continue
             out[st.pack_dir] = st.compact(
                 force=force,
                 blocking=blocking,
@@ -409,7 +717,10 @@ class VaultRouter:
             'stub_bytes': 0,
             'total_bytes': 0,
         }
-        for st in self.stores():
+        all_stores = list(self.stores())
+        if self._bundled_store is not None and all(s.pack_dir != self._bundled_store.pack_dir for s in all_stores):
+            all_stores.append(self._bundled_store)
+        for st in all_stores:
             u = st.disk_usage()
             totals['stores'] += 1
             for k, v in u.items():
@@ -421,6 +732,8 @@ class VaultRouter:
         keys: set[str] = set()
         for st in self.stores():
             keys.update(st.list_code_keys())
+        if self._bundled_store is not None:
+            keys.update(self._bundled_store.list_code_keys())
         return sorted(keys)
 
     def close(self) -> None:
@@ -429,6 +742,8 @@ class VaultRouter:
             stores = list(self._stores.values())
         for st in stores:
             st.close()
+        if self._bundled_store is not None:
+            self._bundled_store.close()
 
 
 ##

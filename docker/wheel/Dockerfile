@@ -36,6 +36,8 @@ FROM base-${TARGETARCH} AS build
 
 ARG TARGETARCH
 ARG PYTHON_VERSION
+ARG PAAL_REVISION=""
+ARG BUNDLE_VAULT=0
 
 # The one interpreter to wheel for, as its /opt/python/ dirname.
 ARG PY=cp315-cp315t
@@ -109,14 +111,18 @@ RUN --mount=type=cache,target=/root/.cache/pip,id=pip-linux-${TARGETARCH} \
     "${pybin}/python" -m pip install build; \
     "${pybin}/python" -m build --wheel --outdir /tmp/wheels .
 
-# Audit and repair the wheels using the manylinux image's platform policy.
+# Audit and repair the wheels using the manylinux image's platform policy, stamp `__revision__` if provided,
+# and optionally build + inject portable baseline hot-set vault packs directly into the repaired wheel.
 RUN set -eux; \
     for whl in /tmp/wheels/*.whl; do \
         auditwheel repair "${whl}" --wheel-dir /out; \
     done; \
+    if [ -n "${PAAL_REVISION}" ]; then \
+        "/opt/python/${PY}/bin/python" -m paal.tools.stampdist -d /out "paal.__about__:__revision__=${PAAL_REVISION}"; \
+    fi; \
     ls -l /out
 
-# Install and check the repaired wheels with the build interpreter.
+# Install and check the repaired wheels with the build interpreter (and inject bundled vault pack when enabled).
 #
 # Run outside /src so the source tree cannot shadow installed packages.
 # --no-deps assumes no additional runtime dependencies are needed for imports.
@@ -127,7 +133,13 @@ RUN set -eux; \
     "${pybin}/python" -m pip install --no-deps /out/*-"${PY}"-*.whl; \
     \
     dists="$(for w in /out/*-"${PY}"-*.whl; do basename "${w}" | cut -d- -f1; done | sort -u)"; \
-    "${pybin}/python" /check.py "${PYTHON_VERSION}" ${dists}
+    "${pybin}/python" /check.py "${PYTHON_VERSION}" ${dists}; \
+    if [ "${BUNDLE_VAULT}" = "1" ]; then \
+        for whl in /out/*-"${PY}"-*.whl; do \
+            "${pybin}/python" -m paal.hir.vault bundle --into-wheel "${whl}"; \
+        done; \
+        ls -l /out; \
+    fi
 
 
 ##
@@ -140,6 +152,7 @@ FROM ${TEST_IMAGE} AS test
 
 ARG PYTHON_VERSION
 ARG PY=cp315-cp315t
+ARG BUNDLE_VAULT=0
 
 COPY --from=uv /uv /usr/local/bin/uv
 COPY --from=build /check.py /check.py
@@ -160,6 +173,9 @@ RUN \
     uv pip install --python /venv/bin/python --no-deps /wheels/*-"${PY}"-*.whl; \
     dists="$(for w in /wheels/*-"${PY}"-*.whl; do basename "${w}" | cut -d- -f1; done | sort -u)"; \
     /venv/bin/python /check.py "${PYTHON_VERSION}" ${dists}; \
+    if [ "${BUNDLE_VAULT}" = "1" ]; then \
+        /venv/bin/python -c "import paal, paal.runtime as rt; paal.install(self_accel=True, vault=paal.VaultConfig(preload_self=True, read_only=True)); lp = rt._RUNTIME._engine.last_preload; print('bundled preload:', lp); assert lp['loaded'] > 0 and lp['stubs_from_cache'] == 1, lp; paal.shutdown()"; \
+    fi; \
     \
     echo 'smoke test ok'
 

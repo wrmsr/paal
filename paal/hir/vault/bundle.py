@@ -1,0 +1,1636 @@
+"""
+Programmatic compiler hot-set discovery and portable wheel-bundle builder (`paal/hir/vault/bundle.py`).
+
+Pipeline:
+1. **Programmatic Hot-Set Discovery (`discover_hot_set`)**:
+   Profiles real `compile_code(..., tier=OPTIMIZING)` across a deterministic, zero-external-dependency training corpus
+   (stdlib modules + `paal`'s own compiler passes) under `cProfile` (`allow_instrumented=True`), ranks compiler
+   functions by Python self-time, and greedily selects the Pareto hot set up to `target_share` (default 88%) and
+   `max_functions` (default 400), lifting `max_bytecode` to `12288` so hot 4-10 KB QBE/MIR pass drivers are included.
+   Optionally profiles a short vault save/load cycle to discover the hot `paal.hir.vault` bootstrap functions too.
+
+2. **Profiled Portable Compilation (`build_bundle`)**:
+   Compiles the discovered hot set (plus `ENTRY_STUBS` and `LL_STUB`s) at explicit portable baseline CPU capabilities
+   (`baseline_cpu_caps(arch, platform)`: `lse=False` on `linux/arm64`, `lse=True` on `darwin/arm64`, `0` on `amd64`),
+   collecting real tier-1/tier-2 profiles during live self-accelerated training and completing any remaining hot-set
+   functions directly via `compile_relocatable`.
+
+3. **Budgeted Single-`L1` Pack Emission & Optional Wheel Injection (`inject_bundle_into_wheel`)**:
+   Enforces `max_code_bytes` (default 10 MB uncompressed native `.text`) in descending self-time order, strips all
+   build-machine source paths and timestamps, emits one zstd-compressed `L1` `.pvpack` (`PACK_FLAG_BUNDLED`) +
+   `bundle-manifest.json`, and can inject the bundle straight into a built `.whl` while updating `RECORD` atomically.
+"""
+import base64
+import concurrent.futures as cf
+import cProfile
+import csv
+import hashlib
+import importlib
+import io
+import json
+import os
+import posixpath
+import pstats
+import shutil
+import tempfile
+import time
+import types
+import typing as ta
+import uuid
+import zipfile
+
+from ... import _rt
+from ...bytecode.codeattrs import code_bytes
+from ...config import VaultConfig
+from ...targets import Target
+from ...targets import baseline_cpu_caps
+from ...targets import caps_compatible
+from ...targets import format_cpu_caps
+from ...targets import get_native_target
+from ...utils import dataclasses as dc
+from ..profiling.reading import RecordedProfile
+from ..profiling.store import ProfileStore
+from ..runtime.compiling import Inputs
+from ..runtime.compiling import compile_code
+from ..runtime.compiling import plan_sites
+from ..runtime.compiling import warm_compiler
+from ..runtime.tiers import FIRST as _FIRST_TIER
+from ..runtime.tiers import OPTIMIZING as _DEFAULT_OPT_TIER
+from .artifact import CachedArtifact
+from .artifact import decode_artifact
+from .artifact import encode_artifact
+from .artifact import variant_subkey
+from .engine import CachingHirEngine
+from .engine import collect_module_codes
+from .epoch import CACHE_FORMAT_VERSION
+from .epoch import compute_epoch
+from .keys import code_digest
+from .loader import materialize_artifact
+from .pack import ENTRY_FLAG_HELD_BACK
+from .pack import PACK_EXT
+from .pack import PACK_FLAG_BUNDLED
+from .pack import EntryKind
+from .pack import PackFormatError
+from .pack import PackReader
+from .pack import PackWriteItem
+from .pack import parse_pack_filename
+from .pack import sort_packs_newest_first
+from .pack import write_pack
+from .reloc import compile_relocatable
+from .routing import BUNDLED_VAULT_DIRNAME
+from .routing import bundled_vault_dir
+from .stubs_cache import build_relocatable_stubs
+from .stubs_cache import encode_stub_bundle
+from .stubs_cache import ensure_cached_entry_stubs
+from .warmup import warm_vault
+
+
+##
+
+
+_ROOT_PKG = __name__.partition('.')[0]
+
+BUNDLE_MANIFEST_FILENAME = 'bundle-manifest.json'
+
+DEFAULT_BUNDLE_PACKAGES: tuple[str, ...] = (
+    'qbe',
+    'asm',
+    'cpy',
+    'mir',
+    'hir',
+    'llpy',
+    'bytecode',
+    'opinfo',
+    'sites',
+    'utils.collections.ints',
+    'utils.dataclasses',
+)
+
+# Zero-external-dependency deterministic training corpus covering loops, integer/bitwise IR, attribute-heavy
+# dataclasses, string/dict/regex parsers, generators, try/except, and medium-to-large CFGs.
+DEFAULT_CORPUS_MODULES: tuple[str, ...] = (
+    'json.decoder',
+    'json.encoder',
+    'difflib',
+    'argparse',
+    'ipaddress',
+    'csv',
+    're._parser',
+    'tomllib._parser',
+    'urllib.parse',
+    'textwrap',
+    f'{_ROOT_PKG}.qbe.gvn',
+    f'{_ROOT_PKG}.qbe.live',
+    f'{_ROOT_PKG}.hir.passes.folding',
+    f'{_ROOT_PKG}.mir.peephole',
+)
+
+_EXCLUDED_MODULE_SUBSTRS: tuple[str, ...] = (
+    '.tests',
+    '.bench',
+    '.cli',
+    '.viz',
+)
+
+_EXCLUDED_VAULT_MODULES: frozenset[str] = frozenset({
+    f'{_ROOT_PKG}.hir.vault.bundle',
+    f'{_ROOT_PKG}.hir.vault.cli',
+    f'{_ROOT_PKG}.hir.vault.worker',
+})
+
+
+@dc.dataclass(frozen=True, kw_only=True, slots=True)
+class BundleConfig:
+    """Configuration for programmatic hot-set discovery and portable wheel-bundle creation."""
+
+    target_share: float = 0.88
+    max_functions: int = 400
+    max_code_bytes: int = 10 * 1024 * 1024
+    max_bytecode: int = 12288
+    entry_modes: tuple[str, ...] = ('hook',)
+    memory_model: ta.Literal['strict', 'relaxed'] = 'strict'
+    direct_entries: bool = True
+    include_vault: bool = True
+    max_vault_functions: int = 80
+    cpu_caps: int | None = None
+    revision: str | None = None
+    epoch: str | None = None
+    corpus_modules: tuple[str, ...] = DEFAULT_CORPUS_MODULES
+    corpus_max_functions: int = 100
+    corpus_max_bytecode: int = 6144
+    compiler_packages: tuple[str, ...] = DEFAULT_BUNDLE_PACKAGES
+    compile_workers: int = 0
+    workers: int = 0
+    compress: bool = True
+    write_manifest: bool = True
+    pack_id: str | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class HotFuncEntry:
+    """One programmatically discovered hot compiler or vault function."""
+
+    module: str
+    qualname: str
+    digest_hex: str
+    self_seconds: float
+    cum_seconds: float
+    calls: int
+    bytecode_bytes: int
+    role: ta.Literal['compiler', 'vault'] = 'compiler'
+
+
+@dc.dataclass(frozen=True, slots=True)
+class DiscoveryResult:
+    """Output of `discover_hot_set`: ranked compiler and vault hot sets plus profiling summary."""
+
+    compiler_entries: tuple[HotFuncEntry, ...]
+    vault_entries: tuple[HotFuncEntry, ...]
+    total_compiler_self_seconds: float
+    captured_compiler_self_seconds: float
+    captured_share: float
+    corpus_compiled: int
+    profile_seconds: float
+
+
+@dc.dataclass(frozen=True, slots=True)
+class BundleResult:
+    """Summary of a completed `build_bundle` invocation."""
+
+    pack_path: str
+    manifest_path: str | None
+    arch: str
+    platform: str
+    cpu_caps: int
+    cpu_caps_name: str
+    epoch: str
+    revision: str | None
+    entry_modes: tuple[str, ...]
+    discovered_compiler: int
+    discovered_vault: int
+    bundled_artifacts: int
+    bundled_entry_stubs: int
+    bundled_ll_stubs: int
+    captured_share: float
+    total_text_bytes: int
+    pack_bytes: int
+    build_seconds: float
+
+
+##
+# Corpus collection & hot-set discovery
+
+
+def _is_excluded_module(mod_name: str) -> bool:
+    return any(sub in mod_name for sub in _EXCLUDED_MODULE_SUBSTRS)
+
+
+def _norm_pkg_prefix(pkg: str) -> str:
+    root_dot = f'{_ROOT_PKG}.'
+    clean = pkg.strip()
+    if clean == _ROOT_PKG or clean.startswith(root_dot):
+        return clean
+    return root_dot + clean
+
+
+def _import_modules_quietly(mod_names: ta.Sequence[str]) -> None:
+    for name in mod_names:
+        try:
+            importlib.import_module(name)
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+
+def _collect_corpus_codes(
+        corpus_modules: ta.Sequence[str],
+        *,
+        max_functions: int,
+        max_bytecode: int,
+) -> list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]]]]:
+    """
+    Collect a deterministic, size-stratified corpus of real Python functions across `corpus_modules` so profiling
+    exercises small, medium, and large optimizing compiles evenly.
+    """
+
+    _import_modules_quietly(corpus_modules)
+    raw_pairs = collect_module_codes(corpus_modules, warm_dataclasses=False)
+    candidates: list[tuple[int, str, str, int, types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]]]] = []
+    seen_digests: set[bytes] = set()
+    for code, dicts in raw_pairs:
+        if code.co_flags & (0x20 | 0x80 | 0x200):
+            # Include generators/coroutines only if small/medium, skip async generators if any unsupported.
+            if code.co_flags & 0x200:
+                continue
+        bc_len = len(code_bytes(code))
+        if bc_len < 24 or bc_len > max_bytecode:
+            continue
+        dig = code_digest(code)
+        if dig in seen_digests:
+            continue
+        seen_digests.add(dig)
+        mname = str(dicts[0].get('__name__', '')) if type(dicts[0]) is dict else ''
+        candidates.append((bc_len, mname, code.co_qualname, code.co_firstlineno, code, dicts))
+
+    # Deterministic order by module + qualname, then stratify evenly across bytecode sizes.
+    candidates.sort(key=lambda t: (t[0], t[1], t[2], t[3]))
+    if len(candidates) <= max_functions:
+        return [(c, d) for _, _, _, _, c, d in candidates]
+
+    step = len(candidates) / max_functions
+    picked: list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]]]] = []
+    used: set[int] = set()
+    for i in range(max_functions):
+        idx = min(len(candidates) - 1, int(i * step))
+        while idx in used and idx + 1 < len(candidates):
+            idx += 1
+        used.add(idx)
+        picked.append((candidates[idx][4], candidates[idx][5]))
+    return picked
+
+
+def _build_code_lookup(
+        prefixes: ta.Sequence[str],
+        *,
+        exclude_prefixes: ta.Sequence[str] = (),
+        exclude_modules: ta.AbstractSet[str] = frozenset(),
+) -> tuple[
+    dict[tuple[str, int, str], tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], str]],
+    dict[str, tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], str]],
+]:
+    """Build `(abs_file, lineno, name) -> (code, dicts, mod_name)` and `digest_hex -> (code, dicts, mod_name)` maps."""
+
+    by_loc: dict[tuple[str, int, str], tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], str]] = {}
+    by_dig: dict[str, tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], str]] = {}
+    for code, dicts in collect_module_codes(prefixes, warm_dataclasses=True):
+        mname = str(dicts[0].get('__name__', '')) if type(dicts[0]) is dict else ''
+        if not mname or mname in exclude_modules or _is_excluded_module(mname):
+            continue
+        if exclude_prefixes and any(mname == p or mname.startswith(p + '.') for p in exclude_prefixes):
+            continue
+        fn = code.co_filename
+        if not fn or fn.startswith('<'):
+            continue
+        rec = (code, dicts, mname)
+        dig_hex = code_digest(code).hex()
+        by_dig.setdefault(dig_hex, rec)
+        abs_fn = os.path.abspath(fn)
+        by_loc.setdefault((abs_fn, code.co_firstlineno, code.co_name), rec)
+        real_fn = os.path.realpath(fn)
+        if real_fn != abs_fn:
+            by_loc.setdefault((real_fn, code.co_firstlineno, code.co_name), rec)
+    return by_loc, by_dig
+
+
+def _rank_profile_stats(
+        prof: cProfile.Profile,
+        by_loc: ta.Mapping[
+            tuple[str, int, str],
+            tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], str],
+        ],
+        *,
+        max_bytecode: int,
+        role: ta.Literal['compiler', 'vault'],
+) -> tuple[list[HotFuncEntry], float]:
+    st = pstats.Stats(prof)
+    raw_stats: dict[tuple[str, int, str], tuple[int, int, float, float, ta.Any]] = getattr(st, 'stats', {})
+    merged: dict[str, list[ta.Any]] = {}
+    total_self = 0.0
+
+    for (fn, lineno, name), (cc, _nc, tt, ct, _callers) in raw_stats.items():
+        if tt <= 0.0 or not fn or fn.startswith('<'):
+            continue
+        hit = by_loc.get((os.path.abspath(fn), lineno, name))
+        if hit is None:
+            hit = by_loc.get((os.path.realpath(fn), lineno, name))
+        if hit is None:
+            continue
+        code, _dicts, mname = hit
+        bc_len = len(code_bytes(code))
+        if bc_len == 0 or bc_len > max_bytecode:
+            continue
+        total_self += tt
+        dhex = code_digest(code).hex()
+        prev = merged.get(dhex)
+        if prev is None:
+            merged[dhex] = [mname, code.co_qualname, dhex, tt, ct, cc, bc_len]
+        else:
+            prev[3] += tt
+            prev[4] += ct
+            prev[5] += cc
+
+    rows = [
+        HotFuncEntry(
+            module=r[0],
+            qualname=r[1],
+            digest_hex=r[2],
+            self_seconds=float(r[3]),
+            cum_seconds=float(r[4]),
+            calls=int(r[5]),
+            bytecode_bytes=int(r[6]),
+            role=role,
+        )
+        for r in merged.values()
+    ]
+    rows.sort(key=lambda e: (-e.self_seconds, -e.calls, e.module, e.qualname, e.digest_hex))
+    return rows, total_self
+
+
+def discover_hot_set(config: BundleConfig = BundleConfig()) -> DiscoveryResult:
+    """
+    Programmatically discover the Pareto hot set of compiler (and optionally vault) functions by profiling real
+    optimizing compilations over `config.corpus_modules`.
+    """
+
+    t0 = time.perf_counter()
+    warm_compiler(direct_entries=False)
+    warm_vault()
+
+    corpus = _collect_corpus_codes(
+        config.corpus_modules,
+        max_functions=config.corpus_max_functions,
+        max_bytecode=config.corpus_max_bytecode,
+    )
+
+    comp_prefixes = tuple(_norm_pkg_prefix(p) for p in config.compiler_packages)
+    vault_prefix = f'{_ROOT_PKG}.hir.vault'
+    strict_heap = config.memory_model == 'strict'
+
+    prof = cProfile.Profile()
+    compiled_ok = 0
+    prof.enable()
+    try:
+        for code, dicts in corpus:
+            try:
+                made = Inputs(
+                    tier=_DEFAULT_OPT_TIER,
+                    profile=RecordedProfile(ProfileStore()),
+                    dicts=dicts,
+                    allow_instrumented=True,
+                )
+                compile_code(
+                    code,
+                    made,
+                    direct_entries=False,
+                    strict_heap=strict_heap,
+                )
+                compiled_ok += 1
+            except Exception:  # noqa: BLE001, S112
+                continue
+    finally:
+        prof.disable()
+
+    comp_by_loc, _ = _build_code_lookup(comp_prefixes, exclude_prefixes=(vault_prefix,))
+    ranked_comp, total_comp_self = _rank_profile_stats(
+        prof,
+        comp_by_loc,
+        max_bytecode=config.max_bytecode,
+        role='compiler',
+    )
+
+    selected_comp: list[HotFuncEntry] = []
+    captured_self = 0.0
+    for entry in ranked_comp:
+        if len(selected_comp) >= config.max_functions:
+            break
+        selected_comp.append(entry)
+        captured_self += entry.self_seconds
+        if total_comp_self > 0.0 and (captured_self / total_comp_self) >= config.target_share:
+            break
+
+    selected_vault: list[HotFuncEntry] = []
+    if config.include_vault and config.max_vault_functions > 0 and corpus:
+        vprof = cProfile.Profile()
+        sample_corpus = corpus[:min(12, len(corpus))]
+        with tempfile.TemporaryDirectory(prefix='paal-vdisc-') as vtmp:
+            from .store import DiskCacheStore  # noqa: PLC0415
+
+            vstore = DiskCacheStore(vtmp)
+            vprof.enable()
+            try:
+                for code, dicts in sample_corpus:
+                    try:
+                        made = Inputs(
+                            tier=_DEFAULT_OPT_TIER,
+                            profile=RecordedProfile(ProfileStore()),
+                            dicts=dicts,
+                            allow_instrumented=True,
+                        )
+                        art = compile_relocatable(
+                            code,
+                            made,
+                            direct_entries=False,
+                            memory_model=config.memory_model,
+                            use_deps=False,
+                        )
+                        vstore.save_artifact(art)
+                    except Exception:  # noqa: BLE001, S112
+                        continue
+                vstore.flush(compact=False)
+                for code, dicts in sample_corpus:
+                    dhex = code_digest(code).hex()
+                    for art in vstore.load_variants(dhex):
+                        try:
+                            materialize_artifact(
+                                art,
+                                code,
+                                own_globals=dicts[0],
+                                own_builtins=dicts[1],
+                                direct_entries=False,
+                                memory_model=config.memory_model,
+                                verify_epoch=False,
+                            )
+                        except Exception:  # noqa: BLE001, S112
+                            continue
+            finally:
+                vprof.disable()
+                vstore.close()
+
+        vault_by_loc, _ = _build_code_lookup((vault_prefix,), exclude_modules=_EXCLUDED_VAULT_MODULES)
+        ranked_vault, total_vault_self = _rank_profile_stats(
+            vprof,
+            vault_by_loc,
+            max_bytecode=config.max_bytecode,
+            role='vault',
+        )
+        v_cap = 0.0
+        for ventry in ranked_vault:
+            if len(selected_vault) >= config.max_vault_functions:
+                break
+            selected_vault.append(ventry)
+            v_cap += ventry.self_seconds
+            if total_vault_self > 0.0 and (v_cap / total_vault_self) >= 0.90:
+                break
+
+    captured_share = (captured_self / total_comp_self) if total_comp_self > 0.0 else 0.0
+    return DiscoveryResult(
+        compiler_entries=tuple(selected_comp),
+        vault_entries=tuple(selected_vault),
+        total_compiler_self_seconds=total_comp_self,
+        captured_compiler_self_seconds=captured_self,
+        captured_share=captured_share,
+        corpus_compiled=compiled_ok,
+        profile_seconds=time.perf_counter() - t0,
+    )
+
+
+##
+# Portable baseline bundle compilation & single-L1 pack emission
+
+
+def _artifact_text_bytes(art: CachedArtifact) -> int:
+    total = len(art.text_bytes)
+    if art.frameless is not None:
+        total += len(art.frameless.text_bytes)
+    if art.unboxed is not None:
+        total += len(art.unboxed.text_bytes)
+    return total
+
+
+def _effective_build_workers(workers: int) -> int:
+    if workers > 0:
+        return workers
+    return max(1, min(16, os.cpu_count() or 1))
+
+
+def _compile_one_hot_entry(
+        entry: HotFuncEntry,
+        code: types.CodeType,
+        dicts: tuple[dict[str, ta.Any], dict[str, ta.Any]],
+        *,
+        engine: CachingHirEngine,
+        runtime: ta.Any,
+        target: Target,
+        epoch: str,
+        entry_mode: str,
+        direct_entries: bool,
+        memory_model: str,
+        use_self_accel: bool,
+        verify_materialize: bool,
+        despecialize: frozenset[int] = frozenset(),
+) -> CachedArtifact | None:
+    md = runtime.get_compiled_metadata(code) if runtime is not None else None
+    live_prof = md.get('profile') if isinstance(md, dict) else None
+    pstore = live_prof if isinstance(live_prof, ProfileStore) else ProfileStore()
+    rprof = RecordedProfile(pstore, resolve_code=runtime.resolve_code if runtime is not None else None)
+
+    prev_disabled = _rt.is_thread_disabled()
+    if use_self_accel:
+        _rt.set_thread_self_accel(True, enqueue=False)
+        _rt.set_thread_disabled(False)
+    else:
+        _rt.set_thread_disabled(True)
+    try:
+        site_plans = plan_sites(
+            code,
+            rprof,
+            global_dicts=(id(dicts[0]), id(dicts[1])),
+            despecialize=despecialize,
+        )
+        made = Inputs(
+            tier=_DEFAULT_OPT_TIER,
+            profile=rprof,
+            dicts=dicts,
+            site_plans=site_plans,
+            despecialize=despecialize,
+            use_deps=True,
+        )
+        art = compile_relocatable(
+            code,
+            made,
+            target=target,
+            direct_entries=direct_entries,
+            memory_model=memory_model,
+            settled=True,
+            use_deps=True,
+            entry_mode=entry_mode,
+            cache_store=engine.router,
+            read_only=False,
+        )
+        if art.epoch != epoch:
+            art = dc.replace(art, epoch=epoch)
+
+        if verify_materialize:
+            materialize_artifact(
+                art,
+                code,
+                own_globals=dicts[0],
+                own_builtins=dicts[1],
+                direct_entries=direct_entries,
+                memory_model=memory_model,
+                target=target,
+                verify_epoch=False,
+                cache_store=engine.router,
+                read_only=False,
+                helpers_cache=engine.helpers_cache,
+            )
+        return art
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        if use_self_accel:
+            _rt.set_thread_disabled(True)
+            _rt.set_thread_self_accel(False)
+        if not prev_disabled:
+            _rt.set_thread_disabled(False)
+
+
+_SHOWCASE_SOURCE = """\
+import dataclasses
+import math
+import struct
+
+class BaseItem:
+    def score(self, k):
+        return k
+
+class SlottedItem(BaseItem):
+    __slots__ = ('a', 'b', 'label')
+    def __init__(self, a, b, label):
+        self.a = a
+        self.b = b
+        self.label = label
+    def score(self, k):
+        return self.a * k + self.b
+
+class DictItem(BaseItem):
+    def __init__(self, a, b, tag):
+        self.a = a
+        self.b = b
+        self.tag = tag
+    def score(self, k):
+        return (self.a ^ k) + self.b
+
+@dataclasses.dataclass
+class VecRecord:
+    x: float
+    y: float
+    n: int
+
+def showcase_poly_and_records(n):
+    items = [SlottedItem(i, i + 1, 's') if (i & 1) else DictItem(i, i + 2, 'd') for i in range(n)]
+    acc = 0
+    for i, it in enumerate(items):
+        acc += it.score(i)
+        if isinstance(it, SlottedItem):
+            it.a += 1
+        else:
+            it.b += 1
+    recs = [VecRecord(float(i), float(i) * 0.5, i) for i in range(n)]
+    fsum = 0.0
+    for r in recs:
+        fsum += math.sqrt(r.x * r.x + r.y * r.y + 1.0)
+    return acc + int(fsum)
+
+def showcase_wide_ints_and_struct(n):
+    mask = 0x123456789ABCDEF0
+    big = (1 << 70) + 12345
+    acc = 0
+    for i in range(n):
+        v = ((i * 0x9E3779B97F4A7C15) ^ mask) & 0xFFFFFFFFFFFFFFFF
+        packed = struct.pack('<Qd', v, float(i) * 1.25)
+        u, f = struct.unpack('<Qd', packed)
+        acc += (u & 0xFFFF) + int(f) + ((big + i) >> 68)
+    return acc
+
+def showcase_containers_and_strings(n):
+    d = {f'k{i}': i * 3 for i in range(n)}
+    s = {i % 7 for i in range(n)}
+    vals = [d.get(f'k{i}', 0) for i in range(n) if (i % 7) in s]
+    parts = [f'{v:04x}' for v in vals[:12]]
+    joined = ':'.join(parts)
+    b = joined.encode('utf-8')
+    return sum(vals) + len(b) + (1 if all(x >= 0 for x in vals) else 0) + (1 if any(x > 5 for x in vals) else 0)
+
+def _gen_inner(n):
+    for i in range(n):
+        yield i * 2 + 1
+
+def showcase_gen_closure_exc(n):
+    total = 0
+    def bump(x):
+        nonlocal total
+        total += x
+        return total
+    def outer(m):
+        yield from _gen_inner(m)
+    for v in outer(n):
+        try:
+            if v == 7:
+                raise ValueError('seven')
+            bump(v)
+        except ValueError:
+            bump(1)
+        finally:
+            total += 0
+    return total
+"""
+
+
+def _build_feature_showcase() -> list[tuple[types.FunctionType, tuple[ta.Any, ...]]]:
+    """
+    Build a small zero-dependency showcase covering diverse HIR/MIR/QBE features (Tier-1 fast, profiled Tier-2,
+    ColdCall/deopt tables, records/dataclasses, floats, wide 64-bit constants, generators, closures, exceptions)
+    so Wave A profiles every hot compiler branch and avoids post-preload deopt storms on real workloads.
+    """
+
+    ns: dict[str, ta.Any] = {'__name__': f'{_ROOT_PKG}._bundle_showcase'}
+    exec(compile(_SHOWCASE_SOURCE, '<paal-bundle-showcase>', 'exec'), ns)  # noqa: S102
+    return [
+        (ns['showcase_poly_and_records'], (12,)),
+        (ns['showcase_wide_ints_and_struct'], (12,)),
+        (ns['showcase_containers_and_strings'], (16,)),
+        (ns['showcase_gen_closure_exc'], (12,)),
+    ]
+
+
+def _run_wave_a_training(
+        *,
+        corpus: ta.Sequence[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]]]],
+        showcase: ta.Sequence[tuple[types.FunctionType, tuple[ta.Any, ...]]],
+        engine: CachingHirEngine,
+        runtime: ta.Any,
+        target: Target,
+        config: BundleConfig,
+        entry_mode: str,
+        use_self_accel: bool,
+        include_vault_pass: bool,
+) -> None:
+    """
+    Exercise the hot compiler (and vault) across BOTH `FIRST` (`fast=True`) and real profiled `OPTIMIZING` compiles
+    (including the feature showcase) so bundled compiler functions see realistic IR/MIR variety before Wave B.
+    """
+
+    import builtins  # noqa: PLC0415
+
+    strict_heap = config.memory_model == 'strict'
+    bdict = builtins.__dict__
+
+    # 1. Profile showcase functions via real Tier-1 execution -> real profiled Tier-2 compilation.
+    showcase_profiles: list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], ProfileStore]] = []
+    for fn, args in showcase:
+        code = fn.__code__
+        dicts = (fn.__globals__, bdict)
+        _rt.set_thread_disabled(True)
+        try:
+            # Compile showcase function to Tier-1 (probes) using our Tier-1/Tier-2 compiler!
+            if use_self_accel:
+                _rt.set_thread_self_accel(True, enqueue=False)
+                _rt.set_thread_disabled(False)
+            try:
+                engine.compile_one(runtime, code, dicts)
+            except Exception:  # noqa: BLE001, S110
+                pass
+            finally:
+                _rt.set_thread_disabled(True)
+                _rt.set_thread_self_accel(False)
+        finally:
+            _rt.set_thread_disabled(False)
+
+        # Execute showcase function to populate its real Tier-1 ProfileStore.
+        try:
+            for _ in range(6):
+                fn(*args)
+        except Exception:  # noqa: BLE001, S110
+            pass
+        md = runtime.get_compiled_metadata(code)
+        pstore = (
+            md['profile']
+            if isinstance(md, dict) and isinstance(md.get('profile'), ProfileStore) else
+            ProfileStore()
+        )
+        showcase_profiles.append((code, dicts, pstore))
+
+    if use_self_accel:
+        _rt.set_thread_self_accel(True, enqueue=False)
+        _rt.set_thread_disabled(False)
+    else:
+        _rt.set_thread_disabled(True)
+    try:
+        # 2. Compile profiled showcase functions at BOTH `FIRST` (`fast=True`) and `OPTIMIZING`!
+        for code, dicts, pstore in showcase_profiles:
+            rprof = RecordedProfile(pstore, resolve_code=runtime.resolve_code)
+            try:
+                compile_code(
+                    code,
+                    Inputs(tier=_FIRST_TIER, profile=rprof, dicts=dicts),
+                    direct_entries=config.direct_entries,
+                    strict_heap=strict_heap,
+                )
+            except Exception:  # noqa: BLE001, S110
+                pass
+            try:
+                sp = plan_sites(code, rprof, global_dicts=(id(dicts[0]), id(dicts[1])))
+                compile_code(
+                    code,
+                    Inputs(tier=_DEFAULT_OPT_TIER, profile=rprof, dicts=dicts, site_plans=sp),
+                    direct_entries=config.direct_entries,
+                    strict_heap=strict_heap,
+                )
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+        # 3. Compile a diverse corpus slice at BOTH `FIRST` (`fast=True`) and `OPTIMIZING`!
+        train_slice = corpus[:min(len(corpus), max(16, min(40, config.corpus_max_functions)))]
+        for idx, (code, dicts) in enumerate(train_slice):
+            if idx < 12:
+                try:
+                    compile_code(
+                        code,
+                        Inputs(tier=_FIRST_TIER, profile=RecordedProfile(ProfileStore()), dicts=dicts),
+                        direct_entries=config.direct_entries,
+                        strict_heap=strict_heap,
+                    )
+                except Exception:  # noqa: BLE001, S110
+                    pass
+            try:
+                compile_code(
+                    code,
+                    Inputs(tier=_DEFAULT_OPT_TIER, profile=RecordedProfile(ProfileStore()), dicts=dicts),
+                    direct_entries=config.direct_entries,
+                    strict_heap=strict_heap,
+                )
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+        # 4. Exercise relocatable compile + materialize on showcase so vault hot functions get Wave A profiles too.
+        if include_vault_pass:
+            for code, dicts, pstore in showcase_profiles:
+                try:
+                    rprof = RecordedProfile(pstore, resolve_code=runtime.resolve_code)
+                    sp = plan_sites(code, rprof, global_dicts=(id(dicts[0]), id(dicts[1])))
+                    art = compile_relocatable(
+                        code,
+                        Inputs(tier=_DEFAULT_OPT_TIER, profile=rprof, dicts=dicts, site_plans=sp),
+                        target=target,
+                        direct_entries=config.direct_entries,
+                        memory_model=config.memory_model,
+                        entry_mode=entry_mode,
+                        cache_store=engine.router,
+                        read_only=False,
+                    )
+                    if caps_compatible(art.variant.cpu_caps, get_native_target().effective_cpu_caps):
+                        materialize_artifact(
+                            art,
+                            code,
+                            own_globals=dicts[0],
+                            own_builtins=dicts[1],
+                            direct_entries=config.direct_entries,
+                            memory_model=config.memory_model,
+                            target=target,
+                            verify_epoch=False,
+                            cache_store=engine.router,
+                            read_only=False,
+                            helpers_cache=engine.helpers_cache,
+                        )
+                except Exception:  # noqa: BLE001, S110
+                    pass
+    finally:
+        if use_self_accel:
+            _rt.set_thread_disabled(True)
+            _rt.set_thread_self_accel(False)
+        else:
+            _rt.set_thread_disabled(False)
+
+
+def _presettle_deopted_entries(
+        entries: ta.Sequence[HotFuncEntry],
+        code_by_dig: ta.Mapping[str, tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], str]],
+        *,
+        engine: CachingHirEngine,
+        runtime: ta.Any,
+        target: Target,
+        epoch: str,
+        entry_mode: str,
+        direct_entries: bool,
+        memory_model: str,
+        workers: int,
+) -> int:
+    """
+    Recompile any bundled hot-set function that recorded deopts during the post-Wave-B settle exercise,
+    despecializing the exact bytecode offsets that deopted so the bundled wheel pack ships pre-settled.
+    """
+
+    store = engine.router.fixed_store
+    if store is None:
+        return 0
+    native_caps = get_native_target().effective_cpu_caps
+    if not caps_compatible(target.effective_cpu_caps, native_caps):
+        return 0
+
+    to_fix: list[tuple[HotFuncEntry, frozenset[int]]] = []
+    for entry in entries:
+        rec = code_by_dig.get(entry.digest_hex)
+        if rec is None:
+            continue
+        code, _dicts, _mname = rec
+        cs = _rt.get_code_state(code)
+        deopts = int(cs.get('deopts', 0))
+        if deopts <= 0:
+            continue
+        ds = cs.get('deopt_sites') or {}
+        md = runtime.get_compiled_metadata(code) if runtime is not None else None
+        prev_despec = frozenset(md.get('despecialized', ())) if isinstance(md, dict) else frozenset()
+        despec = prev_despec | frozenset(int(off) for off, cnt in ds.items() if cnt > 0)
+        if despec:
+            to_fix.append((entry, despec))
+
+    if not to_fix:
+        return 0
+
+    def _fix_one(item: tuple[HotFuncEntry, frozenset[int]]) -> tuple[HotFuncEntry, CachedArtifact | None]:
+        _rt.set_thread_disabled(True)
+        entry, despec = item
+        code, dicts, _mname = code_by_dig[entry.digest_hex]
+        art = _compile_one_hot_entry(
+            entry,
+            code,
+            dicts,
+            engine=engine,
+            runtime=runtime,
+            target=target,
+            epoch=epoch,
+            entry_mode=entry_mode,
+            direct_entries=direct_entries,
+            memory_model=memory_model,
+            use_self_accel=True,
+            verify_materialize=False,
+            despecialize=despec,
+        )
+        return entry, art
+
+    fixed = 0
+    n_workers = max(1, min(workers, len(to_fix)))
+    if n_workers <= 1:
+        results = [_fix_one(it) for it in to_fix]
+    else:
+        with cf.ThreadPoolExecutor(max_workers=n_workers) as pool:
+            results = list(pool.map(_fix_one, to_fix))
+
+    for entry, art in results:
+        if art is None:
+            continue
+        code, dicts, _mname = code_by_dig[entry.digest_hex]
+        store.save_artifact(art)
+        engine.try_load_code(code, dicts, runtime=runtime, is_preload=True)
+        fixed += 1
+    return fixed
+
+
+def _compile_missing_hot_entries(
+        entries: ta.Sequence[HotFuncEntry],
+        code_by_dig: ta.Mapping[str, tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], str]],
+        *,
+        engine: CachingHirEngine,
+        runtime: ta.Any,
+        target: Target,
+        epoch: str,
+        entry_mode: str,
+        direct_entries: bool,
+        memory_model: str,
+        existing_keys: set[str],
+        use_self_accel: bool,
+        attach_loaded: bool = False,
+        workers: int = 1,
+) -> int:
+    """
+    Explicitly compile discovered hot-set functions at `target`, reusing live tier-1 `ProfileStore`s when available.
+    Compiles smaller inner functions first (Batch 1), attaches them so they self-accelerate, then compiles larger
+    pass drivers (Batch 2) across `workers` free-threaded threads.
+    """
+
+    compiled = 0
+    store = engine.router.fixed_store
+    if store is None:
+        return 0
+    native_caps = get_native_target().effective_cpu_caps
+    can_attach = attach_loaded and caps_compatible(target.effective_cpu_caps, native_caps)
+    n_workers = max(1, workers)
+
+    todo = [e for e in entries if e.digest_hex not in existing_keys and e.digest_hex in code_by_dig]
+    batch_small = sorted((e for e in todo if e.bytecode_bytes <= 2048), key=lambda e: -e.self_seconds)
+    batch_large = sorted((e for e in todo if e.bytecode_bytes > 2048), key=lambda e: -e.self_seconds)
+
+    def _run_batch(batch: list[HotFuncEntry], *, do_attach: bool) -> None:
+        if not batch:
+            return
+        verify_mat = (not do_attach) and caps_compatible(target.effective_cpu_caps, native_caps)
+
+        def _commit(entry: HotFuncEntry, art: CachedArtifact | None) -> None:
+            nonlocal compiled
+            if art is None:
+                return
+            code, dicts, _mname = code_by_dig[entry.digest_hex]
+            store.save_artifact(art)
+            if do_attach:
+                if not engine.try_load_code(code, dicts, runtime=runtime, is_preload=True):
+                    return
+                if entry_mode == 'vectorcall' and runtime is not None and _rt.pending_swaps() > 0:
+                    runtime.flush_swaps()
+            existing_keys.add(entry.digest_hex)
+            compiled += 1
+
+        if n_workers <= 1 or len(batch) <= 1:
+            for entry in batch:
+                code, dicts, _mname = code_by_dig[entry.digest_hex]
+                art = _compile_one_hot_entry(
+                    entry,
+                    code,
+                    dicts,
+                    engine=engine,
+                    runtime=runtime,
+                    target=target,
+                    epoch=epoch,
+                    entry_mode=entry_mode,
+                    direct_entries=direct_entries,
+                    memory_model=memory_model,
+                    use_self_accel=use_self_accel,
+                    verify_materialize=verify_mat,
+                )
+                _commit(entry, art)
+            return
+
+        def _worker_task(entry: HotFuncEntry) -> tuple[HotFuncEntry, CachedArtifact | None]:
+            _rt.set_thread_disabled(True)
+            code, dicts, _mname = code_by_dig[entry.digest_hex]
+            art = _compile_one_hot_entry(
+                entry,
+                code,
+                dicts,
+                engine=engine,
+                runtime=runtime,
+                target=target,
+                epoch=epoch,
+                entry_mode=entry_mode,
+                direct_entries=direct_entries,
+                memory_model=memory_model,
+                use_self_accel=use_self_accel,
+                verify_materialize=verify_mat,
+            )
+            return entry, art
+
+        with cf.ThreadPoolExecutor(max_workers=min(n_workers, len(batch))) as pool:
+            futs = [pool.submit(_worker_task, entry) for entry in batch]
+            for fut in cf.as_completed(futs):
+                entry, art = fut.result()
+                _commit(entry, art)
+
+    # Batch 1: smaller inner loops first -> attach so Batch 2 compiles at self-accelerated native speed!
+    _run_batch(batch_small, do_attach=can_attach)
+    # Batch 2: larger pass drivers in parallel across free-threaded workers.
+    _run_batch(batch_large, do_attach=can_attach)
+    return compiled
+
+
+def _train_one_mode(
+        entry_mode: str,
+        *,
+        config: BundleConfig,
+        discovery: DiscoveryResult,
+        corpus: ta.Sequence[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]]]],
+        code_by_dig: ta.Mapping[str, tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], str]],
+        target: Target,
+        epoch: str,
+        stage_dir: str,
+) -> None:
+    from ... import api  # noqa: PLC0415
+    from ... import runtime as prt  # noqa: PLC0415
+
+    hookless = entry_mode == 'vectorcall'
+    train_pkgs = list(config.compiler_packages)
+    if config.include_vault and 'hir.vault' not in train_pkgs:
+        train_pkgs.append('hir.vault')
+
+    # Keep thresholds at 10**9 so ONLY our exact discovered hot set is compiled (zero wasted cold compiles).
+    api.install(
+        engine='hir',
+        hookless=hookless,
+        direct_entries=config.direct_entries,
+        memory_model=config.memory_model,
+        threshold=10**9,
+        compile_workers=config.compile_workers,
+        self_accel=True,
+        self_threshold=10**9,
+        self_interleave=0,
+        self_max_bytecode=config.max_bytecode,
+        max_bytecode=max(config.max_bytecode, 12288),
+        self_packages=tuple(train_pkgs),
+        vault=VaultConfig(
+            enabled=True,
+            cache_dir=stage_dir,
+            use_bundled=False,
+            target_cpu_caps=target.effective_cpu_caps,
+            epoch=epoch,
+            single_pass=True,
+            use_profiles=False,
+            auto_compact=False,
+            flush_entries=64,
+        ),
+    )
+    try:
+        eng = prt._RUNTIME._engine  # noqa: SLF001
+        if not isinstance(eng, CachingHirEngine):
+            raise TypeError(f'expected CachingHirEngine, got {type(eng)}')
+
+        # Ensure entry stubs are compiled & persisted at portable baseline `target.effective_cpu_caps`.
+        if config.direct_entries:
+            ensure_cached_entry_stubs(eng.router, target=target, read_only=False, disable_hook=True)
+
+        all_hot = (*discovery.vault_entries, *discovery.compiler_entries)
+        build_workers = _effective_build_workers(config.workers)
+
+        # Wave A: compile ONLY the discovered hot set to fast tier-1 profiling code, then run a slice of the
+        # training corpus so every hot function collects real production receiver/operand/callee profiles.
+        _rt.set_thread_disabled(True)
+        try:
+            wave_a_pairs = [code_by_dig[e.digest_hex] for e in all_hot if e.digest_hex in code_by_dig]
+            if build_workers <= 1 or len(wave_a_pairs) <= 1:
+                for code, dicts, _mname in wave_a_pairs:
+                    try:
+                        eng.compile_one(prt._RUNTIME, code, dicts)  # noqa: SLF001
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+            else:
+                def _tier1_task(
+                        pair: tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]], str],
+                ) -> None:
+                    _rt.set_thread_disabled(True)
+                    code, dicts, _mname = pair
+                    try:
+                        eng.compile_one(prt._RUNTIME, code, dicts)  # noqa: SLF001
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+
+                with cf.ThreadPoolExecutor(max_workers=min(build_workers, len(wave_a_pairs))) as pool:
+                    list(pool.map(_tier1_task, wave_a_pairs))
+
+            if hookless and _rt.pending_swaps() > 0:
+                prt._RUNTIME.flush_swaps()  # noqa: SLF001
+        finally:
+            _rt.set_thread_disabled(False)
+
+        showcase = _build_feature_showcase()
+        _run_wave_a_training(
+            corpus=corpus,
+            showcase=showcase,
+            engine=eng,
+            runtime=prt._RUNTIME,  # noqa: SLF001
+            target=target,
+            config=config,
+            entry_mode=entry_mode,
+            use_self_accel=True,
+            include_vault_pass=config.include_vault,
+        )
+
+        # Wave B: compile the hot set to relocatable tier-2 optimizing artifacts at portable baseline `cpu_caps`
+        # using the real Wave A profiles, attaching each as it finishes so self-accel speeds up larger functions!
+        existing_keys: set[str] = set()
+        _compile_missing_hot_entries(
+            all_hot,
+            code_by_dig,
+            engine=eng,
+            runtime=prt._RUNTIME,  # noqa: SLF001
+            target=target,
+            epoch=epoch,
+            entry_mode=entry_mode,
+            direct_entries=config.direct_entries,
+            memory_model=config.memory_model,
+            existing_keys=existing_keys,
+            use_self_accel=True,
+            attach_loaded=True,
+            workers=build_workers,
+        )
+
+        # Pre-settle check: exercise the newly attached bundled compiler against the diverse showcase + corpus slice
+        # and recompile any hot-set function that deopted with its deopted sites despecialized.
+        _run_wave_a_training(
+            corpus=corpus[:min(len(corpus), 12)],
+            showcase=showcase,
+            engine=eng,
+            runtime=prt._RUNTIME,  # noqa: SLF001
+            target=target,
+            config=config,
+            entry_mode=entry_mode,
+            use_self_accel=True,
+            include_vault_pass=config.include_vault,
+        )
+        _presettle_deopted_entries(
+            all_hot,
+            code_by_dig,
+            engine=eng,
+            runtime=prt._RUNTIME,  # noqa: SLF001
+            target=target,
+            epoch=epoch,
+            entry_mode=entry_mode,
+            direct_entries=config.direct_entries,
+            memory_model=config.memory_model,
+            workers=build_workers,
+        )
+
+        # Also ensure entry stubs were saved at `target.effective_cpu_caps` (even if `_STUBS` was pre-populated).
+        if config.direct_entries:
+            from ...symbols import SymbolTable  # noqa: PLC0415
+            from ..lowering import entries as _entries  # noqa: PLC0415
+
+            lay = _entries.layout()
+            if lay.code_extra_index < (1 << 63) and eng.router.load_entry_stubs(
+                lay.code_extra_index, cpu_caps=target.effective_cpu_caps,
+            ) is None:
+                ll_helpers = SymbolTable(_rt.get_helper_addrs())
+                raw_st = encode_stub_bundle(build_relocatable_stubs(ll_helpers, target, epoch=epoch))
+                eng.router.save_entry_stubs(lay.code_extra_index, raw_st, cpu_caps=target.effective_cpu_caps)
+
+        eng.flush(compact=False)
+    finally:
+        api.shutdown()
+
+
+def _emit_bundled_l1_pack(
+        stage_dirs: ta.Sequence[str],
+        out_dir: str,
+        *,
+        discovery: DiscoveryResult,
+        config: BundleConfig,
+        target: Target,
+        epoch: str,
+) -> tuple[str, int, int, int, int]:
+    """
+    Filter staged packs strictly to the discovered hot set + stubs, enforce `config.max_code_bytes` in descending
+    self-time order, strip build-machine source metadata, and emit one compacted `L1` bundled `.pvpack`.
+    Returns `(pack_path, n_artifacts, n_entry_stubs, n_ll_stubs, total_text_bytes)`.
+    """
+
+    eff_caps = target.effective_cpu_caps
+    arch = target.arch
+
+    # Preserve deterministic priority: vault bootstrap entries first (small, speeds up preload), then compiler hot set
+    # in descending self-time order.
+    priority_digests: list[bytes] = []
+    seen_prio: set[bytes] = set()
+    for ent in (*discovery.vault_entries, *discovery.compiler_entries):
+        d = bytes.fromhex(ent.digest_hex)
+        if d not in seen_prio:
+            seen_prio.add(d)
+            priority_digests.append(d)
+
+    # Read all staged packs newest-first across every staged mode directory.
+    stub_items: dict[tuple[int, bytes, bytes], PackWriteItem] = {}
+    artifacts_by_digest: dict[bytes, dict[bytes, CachedArtifact]] = {}
+
+    for sroot in stage_dirs:
+        pdir = os.path.join(sroot, str(CACHE_FORMAT_VERSION))
+        if not os.path.isdir(pdir):
+            continue
+        parsed_list = []
+        for entry in os.scandir(pdir):
+            if not entry.name.endswith(PACK_EXT) or entry.name.startswith('.tmp.'):
+                continue
+            p = parse_pack_filename(entry.name)
+            if p is not None and p.arch == arch and p.epoch == epoch:
+                parsed_list.append(p)
+
+        for p in sort_packs_newest_first(parsed_list):
+            ppath = os.path.join(pdir, p.filename)
+            try:
+                rdr = PackReader(ppath, parsed=p)
+            except (OSError, PackFormatError):
+                continue
+            try:
+                for meta in rdr.entries:
+                    if not caps_compatible(meta.cpu_caps, eff_caps):
+                        continue
+                    if meta.kind in (EntryKind.ENTRY_STUBS, EntryKind.LL_STUB):
+                        ck = (meta.kind, meta.key, meta.subkey)
+                        if ck in stub_items:
+                            continue
+                        try:
+                            raw = rdr.read_payload(meta)
+                        except (OSError, PackFormatError):
+                            continue
+                        stub_items[ck] = PackWriteItem(
+                            kind=meta.kind,
+                            key=meta.key,
+                            subkey=meta.subkey,
+                            raw_bytes=raw,
+                            flags=0,
+                            source_relpath='',
+                            source_mtime_ns=0,
+                            source_size=0,
+                            qualname=meta.qualname,
+                            cpu_caps=meta.cpu_caps,
+                        )
+                    elif meta.kind == EntryKind.ARTIFACT:
+                        if meta.key not in seen_prio:
+                            continue
+                        try:
+                            art = decode_artifact(rdr.read_payload(meta))
+                        except Exception:  # noqa: BLE001, S112
+                            continue
+                        if art.epoch != epoch or art.variant.arch != arch:
+                            continue
+                        if not caps_compatible(art.variant.cpu_caps, eff_caps):
+                            continue
+                        if art.variant.entry_mode not in config.entry_modes:
+                            continue
+                        sub = variant_subkey(art)
+                        grp = artifacts_by_digest.setdefault(meta.key, {})
+                        prev = grp.get(sub)
+                        if prev is None or (prev.hir_meta.held_back and not art.hir_meta.held_back):
+                            grp[sub] = art
+            finally:
+                rdr.close()
+
+    write_items: list[PackWriteItem] = list(stub_items.values())
+    n_entry_stubs = sum(1 for it in write_items if it.kind == EntryKind.ENTRY_STUBS)
+    n_ll_stubs = sum(1 for it in write_items if it.kind == EntryKind.LL_STUB)
+
+    total_text_bytes = 0
+    n_artifacts = 0
+    budget = config.max_code_bytes
+
+    for dig in priority_digests:
+        grp_opt = artifacts_by_digest.get(dig)
+        if not grp_opt:
+            continue
+        arts = sorted(
+            grp_opt.values(),
+            key=lambda a: (a.hir_meta.held_back, a.variant.entry_mode, a.variant.observed),
+        )
+        group_bytes = sum(_artifact_text_bytes(a) for a in arts)
+        if budget > 0 and n_artifacts > 0 and (total_text_bytes + group_bytes) > budget:
+            continue
+        for art in arts:
+            raw = encode_artifact(art, compress=False)
+            write_items.append(PackWriteItem(
+                kind=int(EntryKind.ARTIFACT),
+                key=art.code_digest,
+                subkey=variant_subkey(art),
+                raw_bytes=raw,
+                flags=ENTRY_FLAG_HELD_BACK if art.hir_meta.held_back else 0,
+                source_relpath='',
+                source_mtime_ns=0,
+                source_size=0,
+                qualname=art.hir_meta.qualname,
+                cpu_caps=art.variant.cpu_caps,
+            ))
+            total_text_bytes += _artifact_text_bytes(art)
+            n_artifacts += 1
+
+    os.makedirs(out_dir, exist_ok=True)
+    # Remove any older bundled packfiles for this arch so only one clean L1 bundled pack ships per arch.
+    for entry in list(os.scandir(out_dir)):
+        if entry.name.endswith(PACK_EXT):
+            parsed = parse_pack_filename(entry.name)
+            if parsed is not None and parsed.arch == arch:
+                try:
+                    os.unlink(entry.path)
+                except OSError:
+                    pass
+
+    pack_path = write_pack(
+        out_dir,
+        arch=arch,
+        epoch=epoch,
+        level=1,
+        items=write_items,
+        compress=config.compress,
+        pack_id=config.pack_id or uuid.uuid7().hex,
+        pack_flags=PACK_FLAG_BUNDLED,
+    )
+    return pack_path, n_artifacts, n_entry_stubs, n_ll_stubs, total_text_bytes
+
+
+def build_bundle(
+        out_dir: str | None = None,
+        *,
+        config: BundleConfig = BundleConfig(),
+        discovery: DiscoveryResult | None = None,
+) -> BundleResult:
+    """
+    Discover the Pareto compiler hot set (unless `discovery` is passed), compile it at portable baseline CPU
+    capabilities, and emit one compacted `L1` `.pvpack` (+ optional JSON manifest) into `out_dir` (defaulting to
+    `paal/hir/vault/bundled/<CACHE_FORMAT_VERSION>/`).
+    """
+
+    if _rt.is_installed():
+        raise RuntimeError('build_bundle() must be called while paal is uninstalled')
+
+    t0 = time.perf_counter()
+    native = get_native_target()
+    target_caps = (
+        int(config.cpu_caps)
+        if config.cpu_caps is not None
+        else baseline_cpu_caps(native.arch, native.platform)
+    )
+    if not caps_compatible(target_caps, native.effective_cpu_caps):
+        raise ValueError(
+            f'requested cpu_caps ({format_cpu_caps(native.arch, target_caps)}) is not supported on this host '
+            f'({format_cpu_caps(native.arch, native.effective_cpu_caps)})',
+        )
+
+    target = Target(arch=native.arch, platform=native.platform, cpu_caps=target_caps)
+    epoch = config.epoch if config.epoch is not None else compute_epoch(mode='fast', revision=config.revision)
+    dest_dir = os.path.abspath(out_dir) if out_dir is not None else bundled_vault_dir()
+
+    disc = discovery if discovery is not None else discover_hot_set(config)
+    corpus = _collect_corpus_codes(
+        config.corpus_modules,
+        max_functions=config.corpus_max_functions,
+        max_bytecode=config.corpus_max_bytecode,
+    )
+
+    comp_prefixes = tuple(_norm_pkg_prefix(p) for p in config.compiler_packages)
+    vault_prefix = f'{_ROOT_PKG}.hir.vault'
+    _, comp_by_dig = _build_code_lookup(comp_prefixes, exclude_prefixes=(vault_prefix,))
+    _, vault_by_dig = _build_code_lookup((vault_prefix,), exclude_modules=_EXCLUDED_VAULT_MODULES)
+    code_by_dig = {**comp_by_dig, **vault_by_dig}
+
+    stage_dirs: list[str] = []
+    with tempfile.TemporaryDirectory(prefix='paal-bundle-stage-') as tmp_root:
+        for mode in config.entry_modes:
+            if mode not in ('hook', 'vectorcall'):
+                raise ValueError(f'unsupported bundle entry_mode: {mode!r} (expected "hook" or "vectorcall")')
+            sdir = os.path.join(tmp_root, mode)
+            os.makedirs(sdir, exist_ok=True)
+            stage_dirs.append(sdir)
+            _train_one_mode(
+                mode,
+                config=config,
+                discovery=disc,
+                corpus=corpus,
+                code_by_dig=code_by_dig,
+                target=target,
+                epoch=epoch,
+                stage_dir=sdir,
+            )
+
+        pack_path, n_arts, n_estubs, n_llstubs, total_text_bytes = _emit_bundled_l1_pack(
+            stage_dirs,
+            dest_dir,
+            discovery=disc,
+            config=config,
+            target=target,
+            epoch=epoch,
+        )
+
+    pack_bytes = os.path.getsize(pack_path)
+    elapsed = time.perf_counter() - t0
+    caps_name = format_cpu_caps(target.arch, target_caps)
+
+    manifest_path: str | None = None
+    if config.write_manifest:
+        manifest_path = os.path.join(dest_dir, BUNDLE_MANIFEST_FILENAME)
+        manifest = {
+            'format_version': CACHE_FORMAT_VERSION,
+            'arch': target.arch,
+            'platform': target.platform,
+            'cpu_caps': target_caps,
+            'cpu_caps_name': caps_name,
+            'epoch': epoch,
+            'revision': config.revision,
+            'entry_modes': list(config.entry_modes),
+            'memory_model': config.memory_model,
+            'direct_entries': config.direct_entries,
+            'discovered_compiler': len(disc.compiler_entries),
+            'discovered_vault': len(disc.vault_entries),
+            'bundled_artifacts': n_arts,
+            'bundled_entry_stubs': n_estubs,
+            'bundled_ll_stubs': n_llstubs,
+            'captured_share': round(disc.captured_share, 4),
+            'total_text_bytes': total_text_bytes,
+            'pack_bytes': pack_bytes,
+            'pack_filename': os.path.basename(pack_path),
+            'build_seconds': round(elapsed, 3),
+            'top_functions': [
+                {
+                    'module': e.module,
+                    'qualname': e.qualname,
+                    'self_seconds': round(e.self_seconds, 4),
+                    'bytecode_bytes': e.bytecode_bytes,
+                }
+                for e in disc.compiler_entries[:25]
+            ],
+        }
+        tmp_m = manifest_path + f'.tmp.{os.getpid()}'
+        with open(tmp_m, 'w', encoding='utf-8') as f:
+            json.dump(manifest, f, indent=2)
+            f.write('\n')
+        os.replace(tmp_m, manifest_path)
+
+    return BundleResult(
+        pack_path=pack_path,
+        manifest_path=manifest_path,
+        arch=target.arch,
+        platform=target.platform,
+        cpu_caps=target_caps,
+        cpu_caps_name=caps_name,
+        epoch=epoch,
+        revision=config.revision,
+        entry_modes=config.entry_modes,
+        discovered_compiler=len(disc.compiler_entries),
+        discovered_vault=len(disc.vault_entries),
+        bundled_artifacts=n_arts,
+        bundled_entry_stubs=n_estubs,
+        bundled_ll_stubs=n_llstubs,
+        captured_share=disc.captured_share,
+        total_text_bytes=total_text_bytes,
+        pack_bytes=pack_bytes,
+        build_seconds=elapsed,
+    )
+
+
+##
+# Wheel injection helper (atomic `.whl` update with exact `RECORD` hashes)
+
+
+def _record_hash(data: bytes) -> str:
+    digest = hashlib.sha256(data).digest()
+    return 'sha256=' + base64.urlsafe_b64encode(digest).rstrip(b'=').decode('ascii')
+
+
+def inject_bundle_into_wheel(
+        wheel_path: str,
+        bundle_dir: str,
+        *,
+        version: int = CACHE_FORMAT_VERSION,
+) -> dict[str, ta.Any]:
+    """
+    Insert bundled `.pvpack` (and `bundle-manifest.json`) files from `bundle_dir` into an existing `.whl` under
+    `<pkg>/hir/vault/bundled/<version>/`, updating `<dist>.dist-info/RECORD` atomically without touching `_rt.so`
+    or any other existing archive member.
+    """
+
+    abs_whl = os.path.abspath(wheel_path)
+    abs_bdir = os.path.abspath(bundle_dir)
+    if not os.path.isfile(abs_whl):
+        raise FileNotFoundError(f'wheel not found: {abs_whl}')
+    if not os.path.isdir(abs_bdir):
+        raise FileNotFoundError(f'bundle dir not found: {abs_bdir}')
+
+    # Accept either `<dir>/<ver>` or `<dir>` directly.
+    ver_sub = os.path.join(abs_bdir, str(version))
+    src_dir = ver_sub if os.path.isdir(ver_sub) else abs_bdir
+
+    prefix_in_whl = posixpath.join(_ROOT_PKG, 'hir', 'vault', BUNDLED_VAULT_DIRNAME, str(version))
+    to_add: dict[str, bytes] = {}
+    for entry in sorted(os.scandir(src_dir), key=lambda e: e.name):
+        if not entry.is_file(follow_symlinks=True):
+            continue
+        if not (entry.name.endswith(PACK_EXT) or entry.name == BUNDLE_MANIFEST_FILENAME):
+            continue
+        with open(entry.path, 'rb') as f:
+            to_add[posixpath.join(prefix_in_whl, entry.name)] = f.read()
+
+    if not to_add:
+        raise ValueError(f'no bundled {PACK_EXT} files found in {src_dir}')
+
+    fd, tmp_whl = tempfile.mkstemp(prefix='.tmp-bundle-', suffix='.whl', dir=os.path.dirname(abs_whl))
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(abs_whl, 'r') as zin:
+            record_name: str | None = None
+            for info in zin.infolist():
+                if info.filename.endswith('.dist-info/RECORD'):
+                    record_name = info.filename
+                    break
+            if record_name is None:
+                raise ValueError(f'wheel has no .dist-info/RECORD: {abs_whl}')
+
+            old_record_text = zin.read(record_name).decode('utf-8')
+            old_rows = list(csv.reader(io.StringIO(old_record_text)))
+            old_prefix = prefix_in_whl + '/'
+
+            with zipfile.ZipFile(tmp_whl, 'w', compression=zipfile.ZIP_DEFLATED) as zout:
+                for info in zin.infolist():
+                    if info.filename == record_name or info.filename.startswith(old_prefix):
+                        continue
+                    # Preserve member bytes & metadata verbatim.
+                    zout.writestr(info, zin.read(info.filename))
+
+                for arcname, payload in sorted(to_add.items()):
+                    # `.pvpack` is already zstd-compressed, so store uncompressed (`ZIP_STORED`) for zero double-deflate
+                    # overhead and instant wheel extraction!
+                    comp = zipfile.ZIP_STORED if arcname.endswith(PACK_EXT) else zipfile.ZIP_DEFLATED
+                    zinfo = zipfile.ZipInfo(arcname, date_time=(2026, 1, 1, 0, 0, 0))
+                    zinfo.compress_type = comp
+                    zinfo.external_attr = 0o644 << 16
+                    zout.writestr(zinfo, payload)
+
+                # Rebuild RECORD keeping untouched rows + fresh SHA-256 rows for added bundle files.
+                new_rows: list[list[str]] = []
+                record_row: list[str] | None = None
+                for row in old_rows:
+                    if not row:
+                        continue
+                    if row[0] == record_name:
+                        record_row = row
+                        continue
+                    if row[0].startswith(old_prefix):
+                        continue
+                    new_rows.append(row)
+
+                for arcname, payload in sorted(to_add.items()):
+                    new_rows.append([arcname, _record_hash(payload), str(len(payload))])
+                new_rows.append(record_row if record_row is not None else [record_name, '', ''])
+
+                rec_buf = io.StringIO()
+                writer = csv.writer(rec_buf, lineterminator='\n')
+                writer.writerows(new_rows)
+                rec_info = zipfile.ZipInfo(record_name, date_time=(2026, 1, 1, 0, 0, 0))
+                rec_info.compress_type = zipfile.ZIP_DEFLATED
+                rec_info.external_attr = 0o644 << 16
+                zout.writestr(rec_info, rec_buf.getvalue().encode('utf-8'))
+
+        shutil.copymode(abs_whl, tmp_whl)
+        os.replace(tmp_whl, abs_whl)
+    except BaseException:
+        try:
+            os.unlink(tmp_whl)
+        except OSError:
+            pass
+        raise
+
+    return {
+        'wheel': abs_whl,
+        'added_files': sorted(to_add),
+        'added_bytes': sum(len(v) for v in to_add.values()),
+    }

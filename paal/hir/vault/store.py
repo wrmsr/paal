@@ -24,7 +24,9 @@ import weakref
 
 from ...clean import defer_clean_warm
 from ...clean import is_scratch_thread
+from ...targets import caps_compatible
 from ...targets import get_native_target
+from ...targets import host_cpu_caps
 from ...utils import dataclasses as dc
 from .artifact import ArtifactFormatError
 from .artifact import CachedArtifact
@@ -53,6 +55,7 @@ from .pack import write_pack
 
 
 _U64_PACK = struct.Struct('<Q').pack
+_U64X2_PACK = struct.Struct('<QQ').pack
 _ENTRY_STUBS_KEY = b'entry_stubs'
 
 _LIVE_STORES_LOCK = threading.Lock()
@@ -95,9 +98,10 @@ def _dir_sig(path: str) -> tuple[int, int, int] | None:
 
 @dc.dataclass(frozen=True, kw_only=True, slots=True)
 class PackStoreIdentity:
-    """Target architecture, cache epoch, and optional owning package root for a `PackStore`."""
+    """Target architecture, CPU capabilities, cache epoch, and optional owning package root for a `PackStore`."""
 
     arch: str | None = None
+    cpu_caps: int | None = None
     epoch: str | None = None
     epoch_mode: EpochMode = 'fast'
     pkg_root_dir: str | None = None
@@ -162,8 +166,15 @@ class PackStore:
         ident = config.identity
         batch = config.batch
         comp = config.compaction
+        native = get_native_target()
         self._pack_dir = os.path.abspath(pack_dir)
-        self._arch = ident.arch if ident.arch is not None else get_native_target().arch
+        self._arch = ident.arch if ident.arch is not None else native.arch
+        if ident.cpu_caps is not None:
+            self._cpu_caps = int(ident.cpu_caps)
+        elif self._arch == native.arch:
+            self._cpu_caps = native.effective_cpu_caps
+        else:
+            self._cpu_caps = host_cpu_caps(self._arch)
         self._epoch = ident.epoch if ident.epoch is not None else current_epoch(mode=ident.epoch_mode)
         self._pkg_root_dir = os.path.abspath(ident.pkg_root_dir) if ident.pkg_root_dir is not None else None
         self._read_only = bool(config.read_only)
@@ -203,6 +214,10 @@ class PackStore:
         return self._arch
 
     @property
+    def cpu_caps(self) -> int:
+        return self._cpu_caps
+
+    @property
     def epoch(self) -> str:
         return self._epoch
 
@@ -215,13 +230,17 @@ class PackStore:
         return self._read_only
 
     @property
+    def stubs_read_only(self) -> bool:
+        return self._read_only
+
+    @property
     def pending_count(self) -> int:
         with self._lock:
             return len(self._pending)
 
     @property
     def cache_key(self) -> str:
-        return f'{self._pack_dir}:{self._arch}:{self._epoch}'
+        return f'{self._pack_dir}:{self._arch}:{self._cpu_caps:x}:{self._epoch}'
 
     def stubs_store(self) -> PackStore:
         return self
@@ -297,7 +316,11 @@ class PackStore:
                 rdr = PackReader(ppath, parsed=p)
             except (OSError, PackFormatError):
                 continue
-            if rdr.header.arch != self._arch or rdr.header.epoch != self._epoch:
+            if (
+                rdr.header.arch != self._arch or
+                rdr.header.epoch != self._epoch or
+                not caps_compatible(rdr.header.cpu_caps, self._cpu_caps)
+            ):
                 rdr.close()
                 continue
             opened[p.filename] = rdr
@@ -328,10 +351,12 @@ class PackStore:
             self,
             kind: int,
             key: bytes,
-    ) -> list[tuple[bytes, int, bytes]]:
+            *,
+            avail_caps: int,
+    ) -> list[tuple[bytes, int, int, bytes]]:
         """Fallback transient read when `is_scratch_thread()` sees an unrefreshed directory."""
 
-        out: list[tuple[bytes, int, bytes]] = []
+        out: list[tuple[bytes, int, int, bytes]] = []
         seen_sub: dict[bytes, int] = {}
         for p in self._scan_active_pack_names():
             ppath = os.path.join(self._pack_dir, p.filename)
@@ -340,9 +365,15 @@ class PackStore:
             except (OSError, PackFormatError):
                 continue
             try:
-                if rdr.header.arch != self._arch or rdr.header.epoch != self._epoch:
+                if (
+                    rdr.header.arch != self._arch or
+                    rdr.header.epoch != self._epoch or
+                    not caps_compatible(rdr.header.cpu_caps, avail_caps)
+                ):
                     continue
                 for meta in rdr.lookup(kind, key):
+                    if not caps_compatible(meta.cpu_caps, avail_caps):
+                        continue
                     prev_flags = seen_sub.get(meta.subkey)
                     if prev_flags is not None:
                         if not (
@@ -356,24 +387,34 @@ class PackStore:
                     except (OSError, PackFormatError):
                         continue
                     seen_sub[meta.subkey] = meta.flags
-                    out.append((meta.subkey, meta.flags, raw))
+                    out.append((meta.subkey, meta.flags, meta.cpu_caps, raw))
             finally:
                 rdr.close()
         return out
 
-    def _read_entries(self, kind: int, key: bytes) -> list[tuple[bytes, int, bytes]]:
+    def _read_entries(
+            self,
+            kind: int,
+            key: bytes,
+            *,
+            max_cpu_caps: int | None = None,
+    ) -> list[tuple[bytes, int, int, bytes]]:
         """
-        Return `[(subkey, flags, raw_bytes), ...]` for `(kind, key)` across memtable + active packs, deduplicated by
-        `subkey` in newest-first order (preferring non-`HELD_BACK` over `HELD_BACK` for `ARTIFACT`).
+        Return `[(subkey, flags, cpu_caps, raw_bytes), ...]` for `(kind, key)` across memtable + active packs,
+        filtered to `caps_compatible(entry_caps, avail_caps)` and deduplicated by `subkey` in newest-first order
+        (preferring non-`HELD_BACK` over `HELD_BACK` for `ARTIFACT`).
         """
 
-        chosen: dict[bytes, tuple[int, bytes]] = {}
+        avail_caps = self._cpu_caps if max_cpu_caps is None else max_cpu_caps
+        chosen: dict[bytes, tuple[int, int, bytes]] = {}
         order: list[bytes] = []
 
-        def _consider(subkey: bytes, flags: int, raw: bytes) -> None:
+        def _consider(subkey: bytes, flags: int, ecaps: int, raw: bytes) -> None:
+            if not caps_compatible(ecaps, avail_caps):
+                return
             prev = chosen.get(subkey)
             if prev is None:
-                chosen[subkey] = (flags, raw)
+                chosen[subkey] = (flags, ecaps, raw)
                 order.append(subkey)
                 return
             if (
@@ -381,13 +422,13 @@ class PackStore:
                 (prev[0] & ENTRY_FLAG_HELD_BACK) and
                 not (flags & ENTRY_FLAG_HELD_BACK)
             ):
-                chosen[subkey] = (flags, raw)
+                chosen[subkey] = (flags, ecaps, raw)
 
         # 1. Memtable first (read-your-own-writes).
         with self._lock:
             for (pk, pkey, psub), item in self._pending.items():
                 if pk == kind and pkey == key:
-                    _consider(psub, item.flags, item.raw_bytes)
+                    _consider(psub, item.flags, item.cpu_caps, item.raw_bytes)
 
         # 2. Active on-disk packs (retry once on ENOENT from concurrent compaction).
         for attempt in range(2):
@@ -397,18 +438,22 @@ class PackStore:
                     stale = not self._scanned or sig != self._dir_sig
                     readers = self._readers
                 if stale:
-                    for sub, fl, raw in self._scratch_scan_read(kind, key):
-                        _consider(sub, fl, raw)
+                    for sub, fl, ecaps, raw in self._scratch_scan_read(kind, key, avail_caps=avail_caps):
+                        _consider(sub, fl, ecaps, raw)
                     break
             else:
                 readers = self.refresh(force=(attempt > 0))
 
             need_retry = False
             for rdr in readers:
+                if not caps_compatible(rdr.header.cpu_caps, avail_caps):
+                    continue
                 metas = rdr.lookup(kind, key)
                 if not metas:
                     continue
                 for meta in metas:
+                    if not caps_compatible(meta.cpu_caps, avail_caps):
+                        continue
                     prev = chosen.get(meta.subkey)
                     if prev is not None and not (
                         kind == EntryKind.ARTIFACT and
@@ -423,14 +468,14 @@ class PackStore:
                         break
                     except PackFormatError:
                         continue
-                    _consider(meta.subkey, meta.flags, raw)
+                    _consider(meta.subkey, meta.flags, meta.cpu_caps, raw)
                 if need_retry:
                     break
 
             if not need_retry:
                 break
 
-        return [(sub, chosen[sub][0], chosen[sub][1]) for sub in order]
+        return [(sub, chosen[sub][0], chosen[sub][1], chosen[sub][2]) for sub in order]
 
     def _read_single(self, kind: int, key: bytes, subkey: bytes = b'') -> bytes | None:
         with self._lock:
@@ -445,7 +490,7 @@ class PackStore:
                     stale = not self._scanned or sig != self._dir_sig
                     readers = self._readers
                 if stale:
-                    for sub, _fl, raw in self._scratch_scan_read(kind, key):
+                    for sub, _fl, _ecaps, raw in self._scratch_scan_read(kind, key, avail_caps=self._cpu_caps):
                         if sub == subkey:
                             return raw
                     return None
@@ -578,25 +623,31 @@ class PackStore:
     ##
     # Typed artifact / profile / stub operations
 
-    def load_variants(self, key_hex: str) -> tuple[CachedArtifact, ...]:
-        """Read all cached variants for `key_hex`. Returns `()` on miss or corruption."""
+    def load_variants(self, key_hex: str, *, cpu_caps: int | None = None) -> tuple[CachedArtifact, ...]:
+        """
+        Read all compatible cached variants for `key_hex`, ordered by highest matching `cpu_caps` first, then
+        non-`HELD_BACK`, then newest-first. Returns `()` on miss or corruption.
+        """
 
         try:
             digest = bytes.fromhex(key_hex)
         except ValueError:
             return ()
 
-        rows = self._read_entries(EntryKind.ARTIFACT, digest)
+        avail_caps = self._cpu_caps if cpu_caps is None else cpu_caps
+        rows = self._read_entries(EntryKind.ARTIFACT, digest, max_cpu_caps=avail_caps)
         if not rows:
             return ()
 
+        rows.sort(key=lambda r: (-r[2].bit_count(), -r[2], bool(r[1] & ENTRY_FLAG_HELD_BACK)))
+
         out: list[CachedArtifact] = []
-        for _sub, _fl, raw in rows:
+        for _sub, _fl, _ecaps, raw in rows:
             try:
                 art = decode_artifact(raw)
             except ArtifactFormatError:
                 continue
-            if art.epoch == self._epoch:
+            if art.epoch == self._epoch and caps_compatible(art.variant.cpu_caps, avail_caps):
                 out.append(art)
                 if len(out) >= self._max_variants:
                     break
@@ -628,6 +679,7 @@ class PackStore:
             source_mtime_ns=source_mtime_ns,
             source_size=source_size,
             qualname=artifact.hir_meta.qualname,
+            cpu_caps=artifact.variant.cpu_caps,
         )
         return self._put_item(item)
 
@@ -663,61 +715,154 @@ class PackStore:
         )
         return self._put_item(item)
 
-    def load_entry_stubs(self, code_extra_index: int) -> bytes | None:
-        return self._read_single(EntryKind.ENTRY_STUBS, _ENTRY_STUBS_KEY, _U64_PACK(code_extra_index))
+    def load_entry_stubs_with_caps(
+            self,
+            code_extra_index: int,
+            *,
+            cpu_caps: int | None = None,
+    ) -> tuple[bytes, int] | None:
+        avail_caps = self._cpu_caps if cpu_caps is None else cpu_caps
+        prefix = _U64_PACK(code_extra_index)
+        rows = self._read_entries(EntryKind.ENTRY_STUBS, _ENTRY_STUBS_KEY, max_cpu_caps=avail_caps)
+        best: tuple[bytes, int] | None = None
+        best_rank = (-1, -1)
+        for sub, _fl, ecaps, raw in rows:
+            if sub[:8] != prefix:
+                continue
+            rank = (ecaps.bit_count(), ecaps)
+            if rank > best_rank:
+                best = (raw, ecaps)
+                best_rank = rank
+        return best
 
-    def save_entry_stubs(self, code_extra_index: int, data: bytes) -> str | None:
+    def load_entry_stubs(self, code_extra_index: int, *, cpu_caps: int | None = None) -> bytes | None:
+        hit = self.load_entry_stubs_with_caps(code_extra_index, cpu_caps=cpu_caps)
+        return hit[0] if hit is not None else None
+
+    def save_entry_stubs(
+            self,
+            code_extra_index: int,
+            data: bytes,
+            *,
+            cpu_caps: int | None = None,
+    ) -> str | None:
         if self._read_only:
             return None
+        eff_caps = self._cpu_caps if cpu_caps is None else int(cpu_caps)
         item = PackWriteItem(
             kind=int(EntryKind.ENTRY_STUBS),
             key=_ENTRY_STUBS_KEY,
-            subkey=_U64_PACK(code_extra_index),
+            subkey=_U64X2_PACK(code_extra_index, eff_caps),
             raw_bytes=data,
             qualname='entry_stubs',
+            cpu_caps=eff_caps,
         )
         return self._put_item(item)
 
-    def load_ll_stub(self, name: str) -> bytes | None:
-        return self._read_single(EntryKind.LL_STUB, name.encode('utf-8'), b'')
+    def load_ll_stub_with_caps(
+            self,
+            name: str,
+            *,
+            cpu_caps: int | None = None,
+    ) -> tuple[bytes, int] | None:
+        avail_caps = self._cpu_caps if cpu_caps is None else cpu_caps
+        rows = self._read_entries(EntryKind.LL_STUB, name.encode('utf-8'), max_cpu_caps=avail_caps)
+        best: tuple[bytes, int] | None = None
+        best_rank = (-1, -1)
+        for _sub, _fl, ecaps, raw in rows:
+            rank = (ecaps.bit_count(), ecaps)
+            if rank > best_rank:
+                best = (raw, ecaps)
+                best_rank = rank
+        return best
 
-    def has_ll_stub(self, name: str) -> bool:
+    def load_ll_stub(self, name: str, *, cpu_caps: int | None = None) -> bytes | None:
+        hit = self.load_ll_stub_with_caps(name, cpu_caps=cpu_caps)
+        return hit[0] if hit is not None else None
+
+    def has_ll_stub(self, name: str, *, cpu_caps: int | None = None) -> bool:
+        avail_caps = self._cpu_caps if cpu_caps is None else cpu_caps
         key = name.encode('utf-8')
         with self._lock:
-            if (int(EntryKind.LL_STUB), key, b'') in self._pending:
-                return True
+            for (pk, pkey, _psub), item in self._pending.items():
+                if pk == EntryKind.LL_STUB and pkey == key and caps_compatible(item.cpu_caps, avail_caps):
+                    return True
             if is_scratch_thread():
                 readers = self._readers
             else:
                 readers = ()
         if not is_scratch_thread():
             readers = self.refresh()
-        return any(rdr.has_key(EntryKind.LL_STUB, key) for rdr in readers)
+        for rdr in readers:
+            if not caps_compatible(rdr.header.cpu_caps, avail_caps):
+                continue
+            for meta in rdr.lookup(EntryKind.LL_STUB, key):
+                if caps_compatible(meta.cpu_caps, avail_caps):
+                    return True
+        return False
 
-    def save_ll_stub(self, name: str, data: bytes) -> str | None:
+    def save_ll_stub(
+            self,
+            name: str,
+            data: bytes,
+            *,
+            cpu_caps: int | None = None,
+    ) -> str | None:
         if self._read_only:
             return None
+        eff_caps = self._cpu_caps if cpu_caps is None else int(cpu_caps)
         item = PackWriteItem(
             kind=int(EntryKind.LL_STUB),
             key=name.encode('utf-8'),
-            subkey=b'',
+            subkey=_U64_PACK(eff_caps),
             raw_bytes=data,
             qualname=name,
+            cpu_caps=eff_caps,
         )
         return self._put_item(item)
 
     ##
     # Introspection, pruning, & lifecycle
 
-    def list_code_keys(self) -> list[str]:
+    def list_code_keys(self, *, cpu_caps: int | None = None) -> list[str]:
+        keys, _ = self.list_code_keys_and_qualnames(cpu_caps=cpu_caps)
+        return sorted(keys)
+
+    def list_code_keys_and_qualnames(
+            self,
+            *,
+            cpu_caps: int | None = None,
+    ) -> tuple[set[str], set[str] | None]:
+        """
+        Return `(hex_keys, qualnames_or_none)` for compatible `ARTIFACT` entries.
+        `qualnames_or_none` is `None` if any artifact entry has an empty `qualname` (so callers must not skip
+        `code_digest` by qualname pre-filter).
+        """
+
+        avail_caps = self._cpu_caps if cpu_caps is None else cpu_caps
         keys: set[bytes] = set()
+        qnames: set[str] | None = set()
         with self._lock:
-            for (kind, key, _sub) in self._pending:
-                if kind == EntryKind.ARTIFACT:
+            for (kind, key, _sub), item in self._pending.items():
+                if kind == EntryKind.ARTIFACT and caps_compatible(item.cpu_caps, avail_caps):
                     keys.add(key)
+                    if qnames is not None:
+                        if item.qualname:
+                            qnames.add(item.qualname)
+                        else:
+                            qnames = None
         for rdr in self.refresh():
-            keys.update(rdr.keys_of_kind(EntryKind.ARTIFACT))
-        return sorted(k.hex() for k in keys)
+            if not caps_compatible(rdr.header.cpu_caps, avail_caps):
+                continue
+            for meta in rdr.entries:
+                if meta.kind == EntryKind.ARTIFACT and caps_compatible(meta.cpu_caps, avail_caps):
+                    keys.add(meta.key)
+                    if qnames is not None:
+                        if meta.qualname:
+                            qnames.add(meta.qualname)
+                        else:
+                            qnames = None
+        return {k.hex() for k in keys}, qnames
 
     def list_ll_stub_names(self) -> list[str]:
         names: set[str] = set()

@@ -48,6 +48,7 @@ from ...qbe.bits import wrap64
 from ...qbe.ops import O
 from ...qbe.types import StackMapLoc
 from ...sites.caches import GlobalCacheCells
+from ...targets import CPU_CAP_ARM64_LSE
 from ...utils import check
 from ...utils import dataclasses as dc
 from ..ir.graphs import Graph
@@ -625,9 +626,6 @@ def _audit_surviving_constants(
         if allow_packed_shape:
             return
         if abs(val) > 0x10000 and val not in safe:
-            # Allow build-constant bool delta (`id(True) - id(False)`) explicitly verified by epoch.
-            if val == (id(True) - id(False)):
-                return
             raise UncacheableError('unaccounted_large_immediate', f'{val:#x} ({val}) in {where}')
 
     for blk in fn.blocks:
@@ -703,7 +701,7 @@ _ASM_ARCHES: ta.Mapping[str, Arch] = frozendict({
 })
 
 
-def _make_qbe_target(arch: str) -> ta.Any:
+def _make_qbe_target(arch: str, *, cpu_caps: int | None = None) -> ta.Any:
     if arch == 'amd64':
         from ...qbe.amd64 import targ as amd64_targ  # noqa: PLC0415
 
@@ -712,6 +710,8 @@ def _make_qbe_target(arch: str) -> ta.Any:
     if arch == 'arm64':
         from ...qbe.arm64 import targ as arm64_targ  # noqa: PLC0415
 
+        if cpu_caps is not None:
+            return arm64_targ.t_arm64(lse=bool(cpu_caps & CPU_CAP_ARM64_LSE))
         return arm64_targ.t_arm64()
 
     raise UncacheableError('unsupported_arch', arch)
@@ -853,6 +853,7 @@ def _assemble_relocatable(
         n_slots: int,
         arch: str,
         *,
+        cpu_caps: int | None = None,
         worker: ta.Any = None,
         stackmaps_out: dict[int, tuple[StackMapLoc, ...]] | None = None,
 ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]]:
@@ -869,15 +870,15 @@ def _assemble_relocatable(
         cm = worker.lease() if hasattr(worker, 'lease') else contextlib.nullcontext(worker)
         with cm as cli:
             if hasattr(cli, 'run_records'):
-                wres = cli.run_records(records, fn.name, n_slots, arch, stackmaps_out=stackmaps_out)
+                wres = cli.run_records(records, fn.name, n_slots, arch, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out)
             else:
                 il_text = _qbe_il.render(records)
-                wres = cli.run(il_text, fn.name, n_slots, arch, stackmaps_out=stackmaps_out)
+                wres = cli.run(il_text, fn.name, n_slots, arch, cpu_caps=cpu_caps, stackmaps_out=stackmaps_out)
         if wres is not None:
             return wres
 
     ctx = _qbe_util.Context()
-    _qbe_util.set_target(ctx, _make_qbe_target(arch))
+    _qbe_util.set_target(ctx, _make_qbe_target(arch, cpu_caps=cpu_caps))
     ctx.options['ssa_input'] = True
     ctx.options['comments'] = False
     ctx.options['textonly'] = True
