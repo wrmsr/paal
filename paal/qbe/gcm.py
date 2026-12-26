@@ -772,13 +772,20 @@ class _Gcm:
             t.visit = 0
             t.gcmbid = NOBID
 
+        abort = self._ctx.check_abort
         for bid in range(fn.nblk):
+            if abort is not None and (bid & 127) == 0:
+                abort()
             self._earlyblk(fn, bid)
         pruned = False
         for bid in range(fn.nblk):
+            if abort is not None and (bid & 127) == 0:
+                abort()
             if self._lateblk(fn, bid):
                 pruned = True
 
+        if abort is not None:
+            abort()
         moved = self._gcmmove(fn)
         self._ctx.curi = 0
         sunk = self._sink(fn)
@@ -789,6 +796,8 @@ class _Gcm:
 
         changed = moved or pruned or sunk or dced
         if changed:
+            if abort is not None:
+                abort()
             self._schedblk(fn)
         else:
             # No instructions moved or were inserted: SSA order is already valid; only strip any leftover nops.

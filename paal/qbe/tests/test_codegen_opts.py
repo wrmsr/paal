@@ -914,3 +914,50 @@ int main(void) {
             f.write(harness)
         subprocess.run(['cc', s_path, c_path, '-o', exe], check=True)
         subprocess.run([exe], check=True)
+
+
+@pytest.mark.parametrize('arch', ['amd64', 'arm64'])
+def test_check_abort_safepoints_mid_pass_and_parity(arch):
+    """QBE inter-pass and intra-pass safepoints fire frequently, abort cleanly, and preserve byte parity."""
+
+    import io
+    import lzma
+
+    from ...mir import backend
+    from .. import parse
+
+    case_path = os.path.join(
+        os.path.dirname(__file__),
+        'jitcases',
+        'opt_HttpParser_parse_message__parsing_L437.ssa.xz',
+    )
+    with lzma.open(case_path, 'rt') as f:
+        records = parse.parse_records(io.StringIO(f.read()), case_path)
+
+    baseline = backend.records_to_code(records, arch)
+
+    calls = 0
+
+    def count_cb() -> None:
+        nonlocal calls
+        calls += 1
+
+    with_cb = backend.records_to_code(records, arch, check_abort=count_cb)
+    assert with_cb == baseline
+    assert calls >= 40, f'expected fine-grained safepoints across passes, got only {calls} calls'
+
+    class _AbortedError(Exception):
+        pass
+
+    for limit in (1, calls // 3, (2 * calls) // 3, calls):
+        seen = 0
+
+        def abort_at(lim: int = limit) -> None:
+            nonlocal seen
+            seen += 1
+            if seen >= lim:
+                raise _AbortedError
+
+        with pytest.raises(_AbortedError):
+            backend.records_to_code(records, arch, check_abort=abort_at)
+        assert seen == limit

@@ -1640,8 +1640,13 @@ class _Amd64Isel:
         self._anumber_global(num, fn)
         global_keys = set(num)
         saved: list[tuple[int, Num | None]] = []
+        abort = ctx.check_abort
+        blk_i = 0
         b_walk = fn.start
         while b_walk is not None:
+            if abort is not None and (blk_i & 127) == 0:
+                abort()
+            blk_i += 1
             ctx.curi = 0
             for sb in (b_walk.s1, b_walk.s2):
                 if sb is None:

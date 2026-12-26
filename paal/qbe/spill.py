@@ -7,6 +7,7 @@ Replaces in/out liveness with "in registers at block borders" sets.
 """
 import array
 import sys
+import typing as ta
 
 from ..utils.collections.ints.bitset import BitIntSet
 from . import dump
@@ -689,7 +690,10 @@ class _Spill:
         rglob = t_.rglob
         fast_lim = t_.ngpr if t_.ngpr < t_.nfpr else t_.nfpr
 
+        abort = self._ctx.check_abort
         for bn in range(fn.nblk - 1, -1, -1):
+            if abort is not None and (bn & 127) == 0:
+                abort()
             b = fn.rpo[bn]
             nu_cur += 1
             self._nu_cur = nu_cur
@@ -899,7 +903,12 @@ def spill(ctx: Context, fn: Fn) -> None:
     _Spill(ctx).spill(fn)
 
 
-def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]]:
+def sink_cold_spills(
+        fn: Fn,
+        first_slot: int,
+        *,
+        check_abort: ta.Callable[[], None] | None = None,
+) -> dict[tuple[int, int], list[int]]:
     """
     Sink hot spill stores whose spill slot is read only in `.cold` blocks (or on cold edges) onto the hot -> `.cold`
     entry edges where the spilled temporary is still live in a register (`b.out.has(tid)`).
@@ -940,7 +949,9 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
 
     u_set = BitIntSet(capacity_bits=cap)
     d_set = BitIntSet(capacity_bits=cap)
-    for b in rpo:
+    for bi, b in enumerate(rpo):
+        if check_abort is not None and (bi & 127) == 0:
+            check_abort()
         cold = is_cold[b.id]
         p = b.phi
         while p is not None:
@@ -1113,6 +1124,8 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
         new_in = BitIntSet(capacity_bits=cap)
         changed = True
         while changed:
+            if check_abort is not None:
+                check_abort()
             changed = False
             for b in cold_with_succ:
                 bid = b.id

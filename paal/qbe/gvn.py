@@ -582,7 +582,10 @@ class _Gvn:
         self._branch_ranges = []
         self._have_dom_info = False
         self._use_indices = {}
+        abort = self._ctx.check_abort
         for n in range(fn.nblk):
+            if abort is not None and (n & 127) == 0:
+                abort()
             b = fn.rpo[n]
             self._dedupphi(fn, b)
             for i in b.ins:

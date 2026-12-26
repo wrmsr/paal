@@ -1,6 +1,7 @@
 """Reuse spill storage with exact interference coloring and frequency ordering, after regalloc (docs/67)."""
 import array
 import itertools
+import typing as ta
 
 from ..utils import dataclasses as dc
 from .ops import O
@@ -522,6 +523,7 @@ def _reuse_slots_wide(
         indices: dict[int, int],
         widths: list[int],
         blocks: list[Blk],
+        check_abort: ta.Callable[[], None] | None = None,
 ) -> bool:
     """Dense 58-bit/word `array('q')` path for functions with `nslot > 58` (zero multi-digit PyLong bitwise ops)."""
 
@@ -596,7 +598,9 @@ def _reuse_slots_wide(
         loc_arr=loc_arr,
     )
 
-    for b in blocks:
+    for bi, b in enumerate(blocks):
+        if check_abort is not None and (bi & 127) == 0:
+            check_abort()
         if b.phi is not None:
             return False
         bid = b.id
@@ -613,8 +617,12 @@ def _reuse_slots_wide(
     seen2 = array.array('i', [-1]) * nblk
     rpo = fn.rpo
     while True:
+        if check_abort is not None:
+            check_abort()
         changed = False
         for ri in range(nblk - 1, -1, -1):
+            if check_abort is not None and (ri & 127) == 0:
+                check_abort()
             b = rpo[ri]
             bid = b.id
             s1 = b.s1
@@ -652,7 +660,9 @@ def _reuse_slots_wide(
         if not changed:
             break
 
-    for b in blocks:
+    for bi, b in enumerate(blocks):
+        if check_abort is not None and (bi & 127) == 0:
+            check_abort()
         bid = b.id
         s1 = b.s1
         s2 = b.s2
@@ -695,7 +705,9 @@ def _reuse_slots_wide(
     active_slots.sort(key=lambda n: (-hot_weight[n], -cold_weight[n], n))
 
     size = 0
-    for n in active_slots:
+    for idx_s, n in enumerate(active_slots):
+        if check_abort is not None and (idx_s & 255) == 0:
+            check_abort()
         pos = ws.color_slot(n)
         if pos < 0:
             return False
@@ -734,7 +746,13 @@ def _reuse_slots_wide(
     return True
 
 
-def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
+def reuse_slots(
+        fn: Fn,
+        first_slot: int,
+        *,
+        prefer_high: bool = False,
+        check_abort: ta.Callable[[], None] | None = None,
+) -> bool:
     """
     Keep explicit allocations and incoming arguments fixed; reuse only the spiller's private, unaddressed slots.
     Exact block-level liveness builds a per-slot interference bitmask graph (immune to `.cold` block layout order
@@ -770,7 +788,7 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
         b_cur = b_cur.link
 
     if nslot > _WBITS or (fn.slot - first_slot + 1) > _WBITS:
-        return _reuse_slots_wide(fn, first_slot, prefer_high, slots, indices, widths, blocks)
+        return _reuse_slots_wide(fn, first_slot, prefer_high, slots, indices, widths, blocks, check_abort)
 
     nblk = fn.nblk
     use = [0] * nblk
@@ -817,7 +835,9 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
     blk_ins_ops: list[list[tuple[int, int, int]]] = [[] for _ in range(nblk)]
     blk_jmp_reads = [0] * nblk
 
-    for b in blocks:
+    for bi, b in enumerate(blocks):
+        if check_abort is not None and (bi & 127) == 0:
+            check_abort()
         if b.phi is not None:
             return False  # allocation must have resolved every phi
         bid = b.id
@@ -897,6 +917,8 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
     incoming = [0] * nblk
     outgoing = [0] * nblk
     while True:
+        if check_abort is not None:
+            check_abort()
         changed = False
         for b in reversed(fn.rpo):
             out = 0

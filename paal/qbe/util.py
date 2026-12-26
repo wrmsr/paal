@@ -124,6 +124,7 @@ class Context:
         'storage',
         'inpath',
         'lnum',
+        'check_abort',
     )
 
     def __init__(self) -> None:
@@ -178,6 +179,7 @@ class Context:
 
         self.inpath: str = '-'
         self.lnum: int = 0
+        self.check_abort: ta.Callable[[], None] | None = None
 
     def grow_insb(self, needed: int) -> None:
         if needed > NINS:

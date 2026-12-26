@@ -769,18 +769,27 @@ def _fill_live_sparse(ctx: Context, f: Fn, *, loops_only: bool) -> None:
         has_f=has_f,
     )
 
+    abort = ctx.check_abort
     for n in range(nblk):
+        if abort is not None and (n & 127) == 0:
+            abort()
         st.scan_blk(rpo[n])
 
     # Monotonic fixpoint: `in_s` starts at `use_s` and grows only by `out_s - kill_s`; `out_s` grows only by union.
     chg = True
     while chg:
+        if abort is not None:
+            abort()
         chg = False
         for n in range(nblk - 1, -1, -1):
+            if abort is not None and (n & 127) == 0:
+                abort()
             if st.fixpoint_blk(rpo[n]):
                 chg = True
 
     for n in range(nblk):
+        if abort is not None and (n & 127) == 0:
+            abort()
         b = rpo[n]
         if not loops_only or b.loop > 1:
             st.nlive_blk(b, n + 1)
@@ -1527,21 +1536,30 @@ def fill_live(ctx: Context, f: Fn, *, loops_only: bool = False) -> None:
         has_f=has_f,
     )
 
+    abort = ctx.check_abort
     for n in range(nblk):
+        if abort is not None and (n & 127) == 0:
+            abort()
         st.scan_blk(rpo[n])
 
     # the fixpoint. `stamp` counts the changes made to a block's `in`; a block is done again when a successor's has
     # moved on from what it last saw (-1: never done).
     chg = True
     while chg:
+        if abort is not None:
+            abort()
         chg = False
         for n in range(nblk - 1, -1, -1):
+            if abort is not None and (n & 127) == 0:
+                abort()
             if st.fixpoint_blk(rpo[n]):
                 chg = True
 
     # the most that are live at once in each block, per class: qbe's walk, with the final `out`. What is live is
     # `out` and, over it, what the walk has said so far of the temporaries the block mentions (`over`).
     for n in range(nblk):
+        if abort is not None and (n & 127) == 0:
+            abort()
         b = rpo[n]
         if not loops_only or b.loop > 1:
             st.nlive_blk(b, n + 1)

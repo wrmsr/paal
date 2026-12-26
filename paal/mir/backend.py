@@ -264,6 +264,8 @@ def _qbe_to_module(
         ctx.options['stackmap_sink'] = lambda _fn, sid, locs: stackmaps_out.__setitem__(sid, locs)
     out = AsmOut(_asm_arch(arch))
     feed(_qbe_driver.Driver(ctx, None, asm=out, check_abort=check_abort))
+    if check_abort is not None:
+        check_abort()
     return out.finish(ctx)
 
 

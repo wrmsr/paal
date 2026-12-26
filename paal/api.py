@@ -122,7 +122,7 @@ DEFAULT_COMPILE_WORKERS = 0
 DEFAULT_SELF_THRESHOLD = 1000
 DEFAULT_SELF_INTERLEAVE = 0
 DEFAULT_SELF_MAX_BYTECODE = 4096
-DEFAULT_SELF_PACKAGES: tuple[str, ...] = ('qbe', 'asm', 'cpy', 'mir')
+DEFAULT_SELF_PACKAGES: tuple[str, ...] = ('qbe', 'asm', 'cpy', 'mir', 'utils.collections.ints')
 DEFAULT_RECLAIM_CODE = False
 DEFAULT_MAX_CODE_BYTES = 0
 DEFAULT_MEMORY_MODEL: ta.Literal['strict', 'relaxed'] = 'strict'
@@ -161,8 +161,8 @@ def _normalize_self_packages(packages: ta.Sequence[str] | None) -> tuple[str, ..
 def _self_accel_prefixes(packages: ta.Sequence[str] | None = None) -> tuple[str, ...]:
     """
     Filename prefixes of the compiler packages eligible for live self-acceleration on `paal-scratch` threads.
-    Defaults to `('qbe', 'asm', 'cpy', 'mir')` (~73% of total HIR compile time / ~92% of Python compile time in ~480
-    functions), and can be widened via `self_packages` (e.g. adding `'hir.vault'` or `'hir'`).
+    Defaults to `('qbe', 'asm', 'cpy', 'mir', 'utils.collections.ints')` (~73% of total HIR compile time / ~92% of
+    Python compile time), and can be widened via `self_packages` (e.g. adding `'hir.vault'` or `'hir'`).
     """
 
     root = os.path.dirname(_as_code(install).co_filename)

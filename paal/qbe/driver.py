@@ -100,7 +100,6 @@ class Driver:
 
     def _compile_func(self, fn: Fn) -> None:
         ctx = self.ctx
-        t_ = ctx.T
         if self.dbg:
             sys.stderr.write(f'**** Function {fn.name} ****')
 
@@ -111,9 +110,30 @@ class Driver:
         trusted = bool(ctx.options.get('trusted_ir'))
         fast = bool(ctx.options.get('fast'))
         check_abort = self.check_abort
+        prev_abort = ctx.check_abort
+        ctx.check_abort = check_abort
+        try:
+            self._compile_func_body(fn, trusted=trusted, fast=fast, check_abort=check_abort)
+        finally:
+            ctx.check_abort = prev_abort
+
+    def _compile_func_body(
+            self,
+            fn: Fn,
+            *,
+            trusted: bool,
+            fast: bool,
+            check_abort: ta.Callable[[], None] | None,
+    ) -> None:
+        ctx = self.ctx
+        t_ = ctx.T
+        if check_abort is not None:
+            check_abort()
         nn(t_.abi0)(ctx, fn)
         cfg.fill_cfg(fn)
         ssa.fill_use(fn)
+        if check_abort is not None:
+            check_abort()
         if mem.promote(ctx, fn):
             ssa.fill_use(fn)
         if ssa.ssa(ctx, fn):
@@ -125,11 +145,15 @@ class Driver:
 
         if not fast:
             alias.fill_alias(fn)
+            if check_abort is not None:
+                check_abort()
             if load.load_opt(ctx, fn):
                 ssa.fill_use(fn)
                 need_alias = True
             else:
                 need_alias = False
+            if check_abort is not None:
+                check_abort()
 
             # Only allocations in the entry block can participate in slot coalescing. After promotion
             # the usual JIT input has none, so it needs no alias analysis beyond load forwarding.
@@ -148,6 +172,8 @@ class Driver:
             cfg.simpl_cfg(ctx, fn)
             ssa.fill_use(fn)
             cfg.fill_dom(fn)
+            if check_abort is not None:
+                check_abort()
             changed = gcm.gcm(ctx, fn)
             # Until instruction selection only the optional SSA checks consume use lists or dominators.
             if not trusted:
@@ -173,6 +199,8 @@ class Driver:
             cfg.simpl_cfg(ctx, fn)
             ssa.fill_use(fn)
             cfg.fill_dom(fn)
+            if check_abort is not None:
+                check_abort()
             changed = gcm.gcm(ctx, fn)
             if not trusted:
                 if changed:
@@ -185,8 +213,12 @@ class Driver:
         simpl.simpl(ctx, fn)
         cfg.fill_cfg(fn)
         if not fast:
+            if check_abort is not None:
+                check_abort()
             remat.rematerialize(ctx, fn, parameters)
             remat.share_wide_consts(ctx, fn)
+            if check_abort is not None:
+                check_abort()
             remat.sink_cold_uses(ctx, fn)
         # Branch simplification and amd64 selection need only counts and definitions. Build
         # individual use lists for other targets once the branch graph has settled.
@@ -211,12 +243,20 @@ class Driver:
         if not fast:
             ifopt.fold_guarded_updates(fn)
         cfg.fill_loop(fn)
+        if check_abort is not None:
+            check_abort()
         live.fill_live(ctx, fn, loops_only=not ctx.debug['L'])
+        if check_abort is not None:
+            check_abort()
         spill.fill_cost(ctx, fn)
         first_spill_slot = fn.slot
         fn.first_spill_slot = first_spill_slot
+        if check_abort is not None:
+            check_abort()
         spill.spill(ctx, fn)
-        cold_spills = None if fast else spill.sink_cold_spills(fn, first_spill_slot)
+        if check_abort is not None:
+            check_abort()
+        cold_spills = None if fast else spill.sink_cold_spills(fn, first_spill_slot, check_abort=check_abort)
         if check_abort is not None:
             check_abort()
         rega.rega(ctx, fn, cold_spills=cold_spills)
@@ -225,6 +265,8 @@ class Driver:
         cfg.fill_cfg(fn)
         if fn.rpo[0] is not fn.start:
             die('start block must be first in rpo')
+        if check_abort is not None:
+            check_abort()
 
         # Block layout: reverse postorder, as qbe lays blocks out - except that a block whose label ends in `.cold` (a
         # layout hint a producer spells into the label: a guard's miss, a fallback, an error pad) goes after every other
@@ -240,7 +282,10 @@ class Driver:
 
         if not fast or fn.slot - first_spill_slot > 512:
             prefer_high = t_.name.startswith('amd64') and (not fn.leaf or fn.dynalloc) and not fn.vararg
-            stack.reuse_slots(fn, first_spill_slot, prefer_high=prefer_high)
+            stack.reuse_slots(fn, first_spill_slot, prefer_high=prefer_high, check_abort=check_abort)
+
+        if check_abort is not None:
+            check_abort()
 
         if self.dbg:
             sys.stderr.write('\n')

@@ -684,8 +684,13 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         memo: InsMemo = ins_memo(self._ctx, ('arm64', self._ctx.T.apple, self._ctx.T.lse, e.use_pool))
         buf = asm.buffer
 
+        abort = self._ctx.check_abort
+        blk_i = 0
         b: Blk | None = e.fn.start
         while b is not None:
+            if abort is not None and (blk_i & 127) == 0:
+                abort()
+            blk_i += 1
             # (every block gets its label - binding one costs no code - where the text writes only those jumped to)
             buf.bind(self._label(b))
             run_data: bytearray | None = None

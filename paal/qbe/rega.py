@@ -741,8 +741,11 @@ class _Rega:
         tmp = self._tmp
         pkeys = self._prio_keys
         cts = cur.ts
+        abort = self._ctx.check_abort
 
         for idx_b, b in enumerate(blk):
+            if abort is not None and (idx_b & 127) == 0:
+                abort()
             if idx_b == first_cold:
                 self._seed_copy_hints(blk, first_cold, nblk, 0)
             n = b.id
@@ -830,6 +833,8 @@ class _Rega:
             done[n] = True
 
         # 3. emit copies (and unanimous cold reloads / sunk cold spills) shared by multiple edges to the same block
+        if abort is not None:
+            abort()
         mut_cold_spills: dict[tuple[int, int], list[int]] | None = dict(cold_spills) if cold_spills else None
         self._emit_shared_edge_copies(fn, beg, end, is_cold, mut_cold_spills)
 
@@ -845,6 +850,8 @@ class _Rega:
             sys.stderr.write('\n')
 
         # 4. emit remaining copies in new blocks (inlining single-predecessor `.cold` edge blocks into their target)
+        if abort is not None:
+            abort()
         self._emit_edge_blocks(fn, beg, end, is_cold, mut_cold_spills)
 
         b_clr = fn.start

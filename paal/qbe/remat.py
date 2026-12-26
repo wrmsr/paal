@@ -143,8 +143,13 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
 
             loopiter(fn, _mark_blk)
 
+    abort = ctx.check_abort
+    blk_i = 0
     b = fn.start
     while b is not None:
+        if abort is not None and (blk_i & 127) == 0:
+            abort()
+        blk_i += 1
         in_call_free_loop = b.loop > 1 and not loop_with_call[b.id]
         bloop = b.loop
         ins = b.ins
@@ -584,6 +589,7 @@ def sink_cold_uses(ctx: Context, fn: Fn) -> bool:
     if not has_cold:
         return False
 
+    abort = ctx.check_abort
     any_changed = False
     # Bit flags per temp: 1=phi_used, 2=cold_used, 4=hot_non_mem_used, 8=hot_mem_used, 16=to_delete.
     for _ in range(2):
@@ -594,6 +600,8 @@ def sink_cold_uses(ctx: Context, fn: Fn) -> bool:
         hot_def_i: list[Ins] = []
 
         for bi in range(nblk):
+            if abort is not None and (bi & 127) == 0:
+                abort()
             b = rpo[bi]
             is_cold = is_cold_arr[bi]
             phi = b.phi

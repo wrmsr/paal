@@ -618,8 +618,13 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         buf = asm.buffer
 
         lbl = False
+        abort = self._ctx.check_abort
+        blk_i = 0
         b: Blk | None = fn.start
         while b is not None:
+            if abort is not None and (blk_i & 127) == 0:
+                abort()
+            blk_i += 1
             if (lbl or b.npred > 1) and any(pb.id >= b.id for pb in b.pred):
                 asm.align(16)  # (the text's `.p2align 4` ahead of a loop header's label)
             buf.bind(self._label(b))
