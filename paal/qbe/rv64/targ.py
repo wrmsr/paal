@@ -1,5 +1,5 @@
 """rv64 target definitions — the translation of qbe's ``rv64/targ.c``."""
-import functools
+import threading
 
 from ...utils import dataclasses as dc
 from ..abi import elimsb
@@ -32,11 +32,25 @@ class Rv64Op:
     imm: int = 0
 
 
-@functools.cache
+_RV64_LOCK = threading.RLock()
+_RV64_OP: tuple[Rv64Op, ...] | None = None
+_T_RV64: Target | None = None
+
+
 def rv64_op() -> tuple[Rv64Op, ...]:
     """The per-op rv64 column of ops.h (qbe's rv64_op[])."""
 
-    return (Rv64Op(0), *(Rv64Op(v) for _, _, _, _, v in ALL_OPS))
+    global _RV64_OP  # noqa: PLW0603
+    cached = _RV64_OP
+    if cached is not None:
+        return cached
+    with _RV64_LOCK:
+        cached = _RV64_OP
+        if cached is not None:
+            return cached
+        res = (Rv64Op(0), *(Rv64Op(v) for _, _, _, _, v in ALL_OPS))
+        _RV64_OP = res
+        return res
 
 
 RV64_RSAVE = (
@@ -63,32 +77,41 @@ def _rv64_memargs(op: int) -> int:
     return 0
 
 
-@functools.cache
 def t_rv64() -> Target:
-    from .abi import rv64_abi
-    from .abi import rv64_argregs
-    from .abi import rv64_retregs
-    from .emit import rv64_emitfn
-    from .isel import rv64_isel
+    global _T_RV64  # noqa: PLW0603
+    cached = _T_RV64
+    if cached is not None:
+        return cached
+    with _RV64_LOCK:
+        cached = _T_RV64
+        if cached is not None:
+            return cached
+        from .abi import rv64_abi
+        from .abi import rv64_argregs
+        from .abi import rv64_retregs
+        from .emit import rv64_emitfn
+        from .isel import rv64_isel
 
-    return Target(
-        name='rv64',
-        gpr0=T0,
-        ngpr=NGPR,
-        fpr0=FT0,
-        nfpr=NFPR,
-        rglob=_RGLOB,
-        nrglob=5,
-        rsave=RV64_RSAVE,
-        nrsave=(NGPS, NFPS),
-        retregs=rv64_retregs,
-        argregs=rv64_argregs,
-        memargs=_rv64_memargs,
-        abi0=elimsb,
-        abi1=rv64_abi,
-        isel=rv64_isel,
-        emitfn=rv64_emitfn,
-        emitfin=elf_emitfin,
-        asloc='.L',
-        cansel=False,
-    )
+        t = Target(
+            name='rv64',
+            gpr0=T0,
+            ngpr=NGPR,
+            fpr0=FT0,
+            nfpr=NFPR,
+            rglob=_RGLOB,
+            nrglob=5,
+            rsave=RV64_RSAVE,
+            nrsave=(NGPS, NFPS),
+            retregs=rv64_retregs,
+            argregs=rv64_argregs,
+            memargs=_rv64_memargs,
+            abi0=elimsb,
+            abi1=rv64_abi,
+            isel=rv64_isel,
+            emitfn=rv64_emitfn,
+            emitfin=elf_emitfin,
+            asloc='.L',
+            cansel=False,
+        )
+        _T_RV64 = t
+        return t

@@ -1,6 +1,6 @@
 """arm64 target definitions — the translation of qbe's ``arm64/targ.c``."""
-import functools
 import sys
+import threading
 
 from ...targets import CPU_CAP_ARM64_LSE
 from ...targets import host_cpu_caps
@@ -78,31 +78,54 @@ def _host_arm64_lse() -> bool:
     return bool(host_cpu_caps('arm64', getattr(sys, 'platform')) & CPU_CAP_ARM64_LSE)
 
 
-@functools.cache
+_T_ARM64_LOCK = threading.RLock()
+_T_ARM64: dict[bool, Target] = {}
+_T_ARM64_APPLE: dict[bool, Target] = {}
+
+
 def t_arm64(*, lse: bool | None = None) -> Target:
-    from .abi import apple_extsb  # noqa: F401
+    use_lse = _host_arm64_lse() if lse is None else bool(lse)
+    cached = _T_ARM64.get(use_lse)
+    if cached is not None:
+        return cached
+    with _T_ARM64_LOCK:
+        cached = _T_ARM64.get(use_lse)
+        if cached is not None:
+            return cached
+        from .abi import apple_extsb  # noqa: F401
 
-    return Target(
-        name='arm64',
-        abi0=elimsb,
-        emitfin=elf_emitfin,
-        asloc='.L',
-        lse=_host_arm64_lse() if lse is None else lse,
-        **_arm64_common(),
-    )
+        t = Target(
+            name='arm64',
+            abi0=elimsb,
+            emitfin=elf_emitfin,
+            asloc='.L',
+            lse=use_lse,
+            **_arm64_common(),
+        )
+        _T_ARM64[use_lse] = t
+        return t
 
 
-@functools.cache
 def t_arm64_apple(*, lse: bool = True) -> Target:
-    from .abi import apple_extsb
+    use_lse = bool(lse)
+    cached = _T_ARM64_APPLE.get(use_lse)
+    if cached is not None:
+        return cached
+    with _T_ARM64_LOCK:
+        cached = _T_ARM64_APPLE.get(use_lse)
+        if cached is not None:
+            return cached
+        from .abi import apple_extsb
 
-    return Target(
-        name='arm64_apple',
-        apple=True,
-        abi0=apple_extsb,
-        emitfin=macho_emitfin,
-        asloc='L',
-        assym='_',
-        lse=lse,
-        **_arm64_common(),
-    )
+        t = Target(
+            name='arm64_apple',
+            apple=True,
+            abi0=apple_extsb,
+            emitfin=macho_emitfin,
+            asloc='L',
+            assym='_',
+            lse=use_lse,
+            **_arm64_common(),
+        )
+        _T_ARM64_APPLE[use_lse] = t
+        return t

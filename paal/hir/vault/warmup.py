@@ -25,6 +25,8 @@ def warm_vault(*, run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | No
         def _do_warm() -> None:
             from ...llpy import compiler as _llpy_compiler  # noqa: F401, PLC0415
             from ...llpy.lib import typechecks as _llpy_typechecks  # noqa: F401, PLC0415
+            from ...mir.backend import _ensure_backend_loaded  # noqa: PLC0415
+            from ...targets import get_native_target  # noqa: PLC0415
             from . import compact as _compact  # noqa: F401, PLC0415
             from . import loader as _loader  # noqa: PLC0415
             from . import profiles as _profiles  # noqa: F401, PLC0415
@@ -32,11 +34,14 @@ def warm_vault(*, run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | No
             from . import stubs_cache as _stubs_cache  # noqa: F401, PLC0415
             from . import validation as _validation  # noqa: PLC0415
             from .analyzerules import default_analyze_op_matcher  # noqa: PLC0415
+            from .epoch import current_epoch  # noqa: PLC0415
             from .flowtypes import default_flow_type_matcher  # noqa: PLC0415
             from .refrules import default_ref_resolver_matcher  # noqa: PLC0415
             from .slotrules import default_patch_slot_matcher  # noqa: PLC0415
             from .validrules import default_validation_matcher  # noqa: PLC0415
 
+            _ensure_backend_loaded(get_native_target().arch)
+            current_epoch()
             _refs._REF_MATCHER = default_ref_resolver_matcher()  # noqa: SLF001
             _validation._VALIDATION_MATCHER = default_validation_matcher()  # noqa: SLF001
             _loader._SLOT_MATCHER = default_patch_slot_matcher()  # noqa: SLF001

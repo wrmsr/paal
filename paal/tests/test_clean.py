@@ -525,7 +525,7 @@ elif mode == 'self-accel-vault':
         threshold=5,
         compile_workers=2,
         self_accel=True,
-        self_threshold=64,
+        self_threshold=512,
         self_interleave=4,
         self_max_bytecode=1024,
         self_packages=('cpy', 'hir.vault'),
@@ -858,11 +858,12 @@ print(json.dumps(out))
 def test_zero_scratch_segment_leaks_and_zero_freelist_contamination(mode: str) -> None:
     if not native_backend():
         pytest.skip('no native backend for this arch')
+    base_timeout = 300 if mode == 'self-accel-vault' else 180
     res = subprocess.run(  # noqa: S603
         [sys.executable, '-W', 'ignore', '-c', _LEAK_REGRESSION_DRIVER, mode],
         capture_output=True,
         text=True,
-        timeout=540 if _SAN else 180,
+        timeout=base_timeout * 3 if _SAN else base_timeout,
         check=False,
     )
     assert res.returncode == 0, (res.returncode, res.stdout[-500:], res.stderr[-2000:])

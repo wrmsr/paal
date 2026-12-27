@@ -785,6 +785,7 @@ def generate(
                             comments=comments,
                             direct_entries=direct_entries,
                             arch=tgt.arch,
+                            cpu_caps=tgt.cpu_caps,
                             inline_rc=inline_rc,
                             abort_cb=abort_cb,
                             unboxed_sig=cand_ub_sig,

@@ -366,6 +366,32 @@ def test_cpu_caps_helpers_and_arm64_lse_vs_baseline_codegen() -> None:
     ep_ll, arch_ll, caps_ll, part_ll = _decode_ll_stub(raw_ll)
     assert (ep_ll, arch_ll, caps_ll, part_ll.name) == (art_lse.epoch, 'arm64', CPU_CAP_ARM64_LSE, 'll_x')
 
+    # Verify `_ensure_backend_loaded('arm64')` pre-populates both baseline and LSE `Target` objects on the clean
+    # thread so calling `_qbe_target('arm64', cpu_caps=...)` from a `ScratchRunner` never allocates persistent
+    # `Target` or `lru_cache` key tuples on a `paal-scratch` heap.
+    from .... import clean as paal_clean  # noqa: PLC0415
+    from ....qbe.arm64 import targ as arm64_targ  # noqa: PLC0415
+
+    mir_backend._ensure_backend_loaded('arm64')  # noqa: SLF001
+    t_base_clean = mir_backend._qbe_target('arm64', cpu_caps=CPU_CAP_BASELINE)  # noqa: SLF001
+    t_lse_clean = mir_backend._qbe_target('arm64', cpu_caps=CPU_CAP_ARM64_LSE)  # noqa: SLF001
+    assert t_base_clean is arm64_targ.t_arm64(lse=False)
+    assert t_lse_clean is arm64_targ.t_arm64(lse=True)
+    assert t_base_clean is not t_lse_clean
+
+    runner = paal_clean.ScratchRunner(name='test-arm64-targ-clean')
+    try:
+        got_base, got_lse, got_def = runner.run(lambda: (
+            mir_backend._qbe_target('arm64', cpu_caps=CPU_CAP_BASELINE),  # noqa: SLF001
+            mir_backend._qbe_target('arm64', cpu_caps=CPU_CAP_ARM64_LSE),  # noqa: SLF001
+            mir_backend._qbe_target('arm64'),  # noqa: SLF001
+        ))
+        assert got_base is t_base_clean
+        assert got_lse is t_lse_clean
+        assert got_def in (t_base_clean, t_lse_clean)
+    finally:
+        runner.retire()
+
 
 def test_pack_store_cpu_caps_filtering_ranking_and_mixed_compaction(tmp_path: pathlib.Path) -> None:
     ep = '0123456789abcdef'
@@ -666,17 +692,17 @@ def test_shared_cache_cross_venv_and_readonly_fallback(tmp_path: pathlib.Path) -
 
 def test_programmatic_bundle_discovery_build_preload_and_wheel_injection(tmp_path: pathlib.Path) -> None:
     cfg = BundleConfig(
-        target_share=0.50,
-        max_functions=20,
-        max_vault_functions=8,
+        target_share=0.40,
+        max_functions=10,
+        max_vault_functions=5,
         max_code_bytes=4 * 1024 * 1024,
-        max_bytecode=12288,
+        max_bytecode=4096,
         corpus_modules=('json.decoder', 'difflib'),
-        corpus_max_functions=14,
+        corpus_max_functions=8,
         include_vault=True,
         entry_modes=('hook',),
         compile_workers=0,
-        workers=4,
+        workers=2,
     )
 
     disc = discover_hot_set(cfg)

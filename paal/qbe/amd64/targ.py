@@ -4,7 +4,7 @@ amd64 target definitions — the translation of qbe's ``amd64/targ.c``.
 The isel/emitfn callbacks are filled in by the isel/emit modules as they land; the Target instances are constructed
 lazily so this module stays import-light.
 """
-import functools
+import threading
 
 from ..abi import elimsb
 from ..bits import bit
@@ -35,11 +35,27 @@ from .types import Amd64Op
 ##
 
 
-@functools.cache
+_AMD64_LOCK = threading.RLock()
+_AMD64_OP: tuple[Amd64Op, ...] | None = None
+_T_AMD64_SYSV: Target | None = None
+_T_AMD64_APPLE: Target | None = None
+_T_AMD64_WIN: Target | None = None
+
+
 def amd64_op() -> tuple[Amd64Op, ...]:
     """The per-op amd64 columns of ops.h (qbe's amd64_op[])."""
 
-    return (Amd64Op(0, 0, 0), *(Amd64Op(x[0], x[1], x[2]) for _, _, _, x, _ in ALL_OPS))
+    global _AMD64_OP  # noqa: PLW0603
+    cached = _AMD64_OP
+    if cached is not None:
+        return cached
+    with _AMD64_LOCK:
+        cached = _AMD64_OP
+        if cached is not None:
+            return cached
+        res = (Amd64Op(0, 0, 0), *(Amd64Op(x[0], x[1], x[2]) for _, _, _, x, _ in ALL_OPS))
+        _AMD64_OP = res
+        return res
 
 
 _AMD64_NMEM: tuple[int, ...] = (0, *(x[0] for _, _, _, x, _ in ALL_OPS))
@@ -66,59 +82,86 @@ def _amd64_common() -> dict:
     )
 
 
-@functools.cache
 def t_amd64_sysv() -> Target:
-    return Target(
-        name='amd64_sysv',
-        emitfin=elf_emitfin,
-        asloc='.L',
-        abi1=amd64_sysv_abi,
-        rsave=AMD64_SYSV_RSAVE,
-        nrsave=(NGPS_SYSV, NFPS),
-        retregs=amd64_sysv_retregs,
-        argregs=amd64_sysv_argregs,
-        emitfn=amd64_sysv_emitfn,
-        asmemitfn=amd64_sysv_asmemitfn,
-        **_amd64_common(),
-    )
+    global _T_AMD64_SYSV  # noqa: PLW0603
+    cached = _T_AMD64_SYSV
+    if cached is not None:
+        return cached
+    with _AMD64_LOCK:
+        cached = _T_AMD64_SYSV
+        if cached is not None:
+            return cached
+        t = Target(
+            name='amd64_sysv',
+            emitfin=elf_emitfin,
+            asloc='.L',
+            abi1=amd64_sysv_abi,
+            rsave=AMD64_SYSV_RSAVE,
+            nrsave=(NGPS_SYSV, NFPS),
+            retregs=amd64_sysv_retregs,
+            argregs=amd64_sysv_argregs,
+            emitfn=amd64_sysv_emitfn,
+            asmemitfn=amd64_sysv_asmemitfn,
+            **_amd64_common(),
+        )
+        _T_AMD64_SYSV = t
+        return t
 
 
-@functools.cache
 def t_amd64_apple() -> Target:
-    return Target(
-        name='amd64_apple',
-        apple=True,
-        emitfin=macho_emitfin,
-        asloc='L',
-        assym='_',
-        abi1=amd64_sysv_abi,
-        rsave=AMD64_SYSV_RSAVE,
-        nrsave=(NGPS_SYSV, NFPS),
-        retregs=amd64_sysv_retregs,
-        argregs=amd64_sysv_argregs,
-        emitfn=amd64_sysv_emitfn,
-        asmemitfn=amd64_sysv_asmemitfn,
-        **_amd64_common(),
-    )
+    global _T_AMD64_APPLE  # noqa: PLW0603
+    cached = _T_AMD64_APPLE
+    if cached is not None:
+        return cached
+    with _AMD64_LOCK:
+        cached = _T_AMD64_APPLE
+        if cached is not None:
+            return cached
+        t = Target(
+            name='amd64_apple',
+            apple=True,
+            emitfin=macho_emitfin,
+            asloc='L',
+            assym='_',
+            abi1=amd64_sysv_abi,
+            rsave=AMD64_SYSV_RSAVE,
+            nrsave=(NGPS_SYSV, NFPS),
+            retregs=amd64_sysv_retregs,
+            argregs=amd64_sysv_argregs,
+            emitfn=amd64_sysv_emitfn,
+            asmemitfn=amd64_sysv_asmemitfn,
+            **_amd64_common(),
+        )
+        _T_AMD64_APPLE = t
+        return t
 
 
-@functools.cache
 def t_amd64_win() -> Target:
-    from .winabi import AMD64_WINABI_RSAVE
-    from .winabi import amd64_winabi_abi
-    from .winabi import amd64_winabi_argregs
-    from .winabi import amd64_winabi_retregs
+    global _T_AMD64_WIN  # noqa: PLW0603
+    cached = _T_AMD64_WIN
+    if cached is not None:
+        return cached
+    with _AMD64_LOCK:
+        cached = _T_AMD64_WIN
+        if cached is not None:
+            return cached
+        from .winabi import AMD64_WINABI_RSAVE
+        from .winabi import amd64_winabi_abi
+        from .winabi import amd64_winabi_argregs
+        from .winabi import amd64_winabi_retregs
 
-    return Target(
-        name='amd64_win',
-        windows=True,
-        emitfin=pe_emitfin,
-        asloc='L',
-        abi1=amd64_winabi_abi,
-        rsave=AMD64_WINABI_RSAVE,
-        nrsave=(NGPS_WIN, NFPS),
-        retregs=amd64_winabi_retregs,
-        argregs=amd64_winabi_argregs,
-        emitfn=amd64_winabi_emitfn,
-        **_amd64_common(),
-    )
+        t = Target(
+            name='amd64_win',
+            windows=True,
+            emitfin=pe_emitfin,
+            asloc='L',
+            abi1=amd64_winabi_abi,
+            rsave=AMD64_WINABI_RSAVE,
+            nrsave=(NGPS_WIN, NFPS),
+            retregs=amd64_winabi_retregs,
+            argregs=amd64_winabi_argregs,
+            emitfn=amd64_winabi_emitfn,
+            **_amd64_common(),
+        )
+        _T_AMD64_WIN = t
+        return t

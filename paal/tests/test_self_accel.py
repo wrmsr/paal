@@ -291,7 +291,7 @@ def test_rt_self_accel_no_enqueue_and_user_only_idle(hookless: bool) -> None:
     eng = HirEngine() if native_backend() else None
 
     _rt.install(
-        threshold=2,
+        threshold=50,
         call_stats=True,
         fresh=True,
         hookless=hookless,
@@ -355,8 +355,8 @@ def test_rt_self_accel_no_enqueue_and_user_only_idle(hookless: bool) -> None:
             _rt.set_thread_disabled(False)
 
         # Enqueue a user compile -> now `user_only=True` reports busy until user queue drains.
-        assert user_fn(1) == 2
-        assert user_fn(2) == 3
+        for i in range(50):
+            assert user_fn(i) == i + 1
         _rt.set_thread_disabled(True)
         try:
             assert _rt.get_compile_queue_length() == 2
@@ -929,7 +929,7 @@ def test_live_self_accel_no_tail_cascade_and_user_only_wait() -> None:
         ')\n'
         'paal.install(\n'
         '    engine="hir", threshold=2, compile_workers=0,\n'
-        '    self_accel=True, self_threshold=32, self_interleave=0, self_max_bytecode=2048,\n'
+        '    self_accel=True, self_threshold=600, self_interleave=0, self_max_bytecode=2048,\n'
         ')\n'
         'try:\n'
         '    fns = []\n'

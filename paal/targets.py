@@ -1,4 +1,3 @@
-import functools
 import platform
 import sys
 
@@ -24,18 +23,26 @@ _ARCH_CPU_CAP_NAMES: dict[str, tuple[tuple[int, str], ...]] = {
 }
 
 
-@functools.cache
+_LINUX_ARM64_LSE: bool | None = None
+
+
 def _probe_linux_arm64_lse() -> bool:
-    if platform.machine() not in ('aarch64', 'arm64'):
-        return False
-    try:
-        with open('/proc/cpuinfo', encoding='ascii', errors='ignore') as f:
-            for line in f:
-                if line.startswith('Features'):
-                    return 'atomics' in line.split()
-    except OSError:
-        pass
-    return False
+    global _LINUX_ARM64_LSE  # noqa: PLW0603
+    cached = _LINUX_ARM64_LSE
+    if cached is not None:
+        return cached
+    found = False
+    if platform.machine() in ('aarch64', 'arm64'):
+        try:
+            with open('/proc/cpuinfo', encoding='ascii', errors='ignore') as f:
+                for line in f:
+                    if line.startswith('Features'):
+                        found = 'atomics' in line.split()
+                        break
+        except OSError:
+            pass
+    _LINUX_ARM64_LSE = found
+    return found
 
 
 def baseline_cpu_caps(arch: str, platform_name: str) -> int:

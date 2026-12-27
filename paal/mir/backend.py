@@ -208,6 +208,11 @@ def _ensure_backend_loaded(arch: str) -> None:
         from ..qbe import util as _qbe_util  # noqa: F401, PLC0415
         from ..qbe.asmemit import AsmOut  # noqa: PLC0415
         _qbe_target(arch)
+        if arch == 'arm64':
+            # Pre-populate both baseline and LSE arm64 Target objects on the clean thread so scratch compiles
+            # with explicit `cpu_caps` never allocate persistent Target/cache entries on `paal-scratch`.
+            _qbe_target('arm64', cpu_caps=0)
+            _qbe_target('arm64', cpu_caps=CPU_CAP_ARM64_LSE)
         if arch == 'amd64':
             from ..qbe.amd64 import lea as _amd64_lea  # noqa: PLC0415
             from ..qbe.amd64 import targ as _amd64_targ  # noqa: PLC0415
