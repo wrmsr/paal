@@ -937,11 +937,10 @@ def _build_deopt_table_spec(
         addr_map: ta.Mapping[int, PatchSlot],
         stackmaps: ta.Mapping[int, tuple[StackMapLoc, ...]],
 ) -> DeoptTableSpec | None:
-    """Audit and serialize `deopt_table` into a relocatable `DeoptTableSpec` (fail-closed on any unknown address)."""
+    """Serialize `deopt_table` into a relocatable `DeoptTableSpec` (fail-closed on any unaccounted large constant)."""
 
     if not deopt_table.has_sites:
         return None
-    maps = _read_proc_maps()
     const_slots: list[PatchSlot] = []
     for ce in deopt_table.const_entries:
         if isinstance(ce.mir_const, RelocConst):
@@ -953,11 +952,10 @@ def _build_deopt_table_spec(
             const_slots.append(slot)
         elif isinstance(ce.mir_const, ScalarConst):
             const_slots.append(RawU64Slot(ce.value))
-        elif _in_mapped_memory(ce.value, maps):
-            slot = addr_map.get(ce.value)
-            if slot is None:
-                raise UncacheableError('deopt_table_leaked_ptr', f'{ce.value:#x}')
+        elif (slot := addr_map.get(ce.value)) is not None:
             const_slots.append(slot)
+        elif abs(ce.value) > 0x10000:
+            raise UncacheableError('deopt_table_leaked_ptr', f'{ce.value:#x}')
         else:
             const_slots.append(RawU64Slot(ce.value))
 

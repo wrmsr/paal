@@ -75,7 +75,10 @@ def test_deopt_scalar_mapping_collision(is_ptr: bool) -> None:
     table.finish_site(prog)
 
     slot = RuntimeAddrSlot('bool_true')
-    with unittest.mock.patch.object(mirrewrite, '_read_proc_maps', return_value=((_BOUND, _BOUND + 4096),)):
+    # `_build_deopt_table_spec` must never consult `/proc/self/maps` (relocation & fail-closed checks are OS-agnostic).
+    with unittest.mock.patch.object(
+        mirrewrite, '_read_proc_maps', side_effect=AssertionError('must not read /proc/self/maps'),
+    ):
         with pytest.raises(UncacheableError, match=error):
             mirrewrite._build_deopt_table_spec(table, {}, {})
 
