@@ -20,7 +20,12 @@ from paal.tools.bench import bench
 from paal.tools.interpreter import interpreter_build
 
 
-COLUMNS: tuple[str, ...] = ('ceval', 'hir', 'hir direct', 'hir no hook')
+COLUMNS: tuple[str, ...] = (
+    'ceval',
+    'hir',
+    'hir direct',
+    'hir no hook',
+)
 
 
 def _facts() -> dict:
@@ -132,11 +137,18 @@ def main() -> None:
         else:
             columns[name] = column(name, workloads, own_process=False, wait_s=wait_s)
     print(interpreter_build())
-    print(f'{"workload":16}' + ''.join(f'{n + " ns":>18}' for n in chosen) +
-          ''.join(f'{n + "/ceval":>20}' for n in chosen[1:]))
+    print(
+        f'{"workload":16}' +
+        ''.join(f'{n + " ns":>14}' for n in chosen) +
+        ''.join(f'{n + "/ceval":>18}' for n in chosen[1:])
+    )
     for name in workloads:
         ns = [columns[n][name] for n in chosen]
-        print(f'{name:16}' + ''.join(f'{v:18.0f}' for v in ns) + ''.join(f'{v / ns[0]:19.2f}x' for v in ns[1:]))
+        print(
+            f'{name:16}' +
+            ''.join(f'{v:14.0f}' for v in ns) +
+            ''.join(f'{v / ns[0]:17.2f}x' for v in ns[1:])
+        )
     print('\n(ratios < 1.00x mean faster than the interpreter)')
     for name, f in facts.items():
         if not f:
