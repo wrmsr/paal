@@ -84,6 +84,28 @@ class ParallelBuildExt(st.command.build_ext.build_ext):
         if jobs is True or not jobs:
             jobs = os.cpu_count() or 1
 
+        # setuptools/distutils only checks file mtimes (ext.depends vs .o), not content or #include dependencies.
+        #
+        # When you normally edit a file forward in time, BuildConfig.DEPENDS (which already contains *EXT_FILES) makes
+        # setuptools recompile layout.cc anyway.
+        #
+        # Where setuptools fails is if a .cc/.hh file is deleted, or reverted to an older mtime (e.g. git checkout / git
+        # stash), or when upgrading from a pre-existing build/ tree where paal_rt_source_hash.hh didn't exist yet — in
+        # those cases layout.o can look "newer" than all inputs and silently keep a stale PAAL_RT_SOURCE_HASH. Unlinking
+        # layout.o whenever hdr_changed is true forces layout.cc to recompile with the new hash.
+        #
+        # CMakeLists.txt (PAAL_BUILD_DUMP_CONFIG=1): Because this runs inside ParallelBuildExt.build_extensions(),
+        # CMakeLists.txt doesn't see paal_rt_source_hash.hh and compiles with the "" fallback (which makes
+        # paal/hir/vault/epoch.py fall back to _rt.so stat/file-hash for CMake builds).
+        #
+        # Vs. putting a -D flag in BuildConfig.COMPILE_ARGS (or define_macros): Simpler in setup.py (no generated header
+        # or os.walk unlink), and CMakeLists.txt would see it on configure — except CMake only re-runs
+        # PAAL_BUILD_DUMP_CONFIG=1 when setup.py or the file list changes (not on in-place .cc edits), and setuptools
+        # ignores changed COMPILE_ARGS during incremental mtime checks unless layout.o is invalidated anyway.
+        #
+        # Vs. checking ext.depends / adding hdr_path to ext.depends: Adding hdr_path to ext.depends would avoid the
+        # os.walk unlink for layout.o, at the cost of making every .cc recompile when hdr_path is rewritten (though
+        # ext.depends already includes all EXT_FILES so setuptools already rebuilds all .cc files on any .cc/.hh edit).
         os.makedirs(self.build_temp, exist_ok=True)
         src_hash = _compute_rt_source_hash(BuildConfig.EXT_FILES)
         hdr_path = os.path.join(self.build_temp, 'paal_rt_source_hash.hh')
@@ -157,6 +179,7 @@ class BuildConfig:
         *EXT_FILES,
     ]
 
+    #
 
     COMPILE_ARGS = [
         '-std=c++20',
