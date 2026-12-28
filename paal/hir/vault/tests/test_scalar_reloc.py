@@ -82,3 +82,84 @@ def test_deopt_scalar_mapping_collision(is_ptr: bool) -> None:
         spec = mirrewrite._build_deopt_table_spec(table, {_BOUND: slot}, {})
         assert spec is not None
         assert spec.const_slots == (RawU64Slot(_BOUND), slot)
+
+
+def test_all_entry_and_llpy_stubs_relocate_under_low_mapped_memory() -> None:
+    """
+    Simulate a worst-case non-PIE / low-heap address space where the entire `[64 KiB .. 4 GiB)` range is mapped.
+    Every entry stub and every registered `paal/llpy` stub must still relocate cleanly with zero scalar collisions.
+    """
+
+    from .... import _rt  # noqa: PLC0415
+    from .... import api  # noqa: PLC0415
+    from ....llpy.stubs import ensure_loaded  # noqa: PLC0415
+    from ....symbols import SymbolTable  # noqa: PLC0415
+    from ....targets import get_native_target  # noqa: PLC0415
+    from ..stubs_cache import _build_ll_stub_part  # noqa: PLC0415
+    from ..stubs_cache import build_relocatable_stubs  # noqa: PLC0415
+
+    reg = ensure_loaded()
+    tgt = get_native_target()
+    wide_low_map = ((0x0001_0000, 0x1_0000_0000),)
+
+    api.install(engine='hir', threshold=10**9, compile_workers=0)
+    try:
+        helpers = SymbolTable(_rt.get_helper_addrs())
+
+        def _stub_res(sub_fn: object) -> int:
+            for k, (f, _) in reg._defs.items():  # noqa: SLF001
+                if f is sub_fn:
+                    return helpers[k]
+            sub_name = getattr(sub_fn, '__name__', None)
+            if isinstance(sub_name, str) and callable(sub_fn):
+                reg.register(sub_name, sub_fn)
+                return helpers[sub_name]
+            raise KeyError(sub_fn)
+
+        with unittest.mock.patch.object(mirrewrite, '_read_proc_maps', return_value=wide_low_map):
+            bundle = build_relocatable_stubs(helpers, tgt)
+            assert len(bundle.parts) == 6
+
+            failures: list[tuple[str, str]] = []
+            for name in sorted(reg._defs):  # noqa: SLF001
+                fn, spec = reg._defs[name]  # noqa: SLF001
+                try:
+                    _build_ll_stub_part(name, fn, spec, helpers, tgt.arch, stub_resolver=_stub_res)
+                except Exception as exc:  # noqa: BLE001
+                    failures.append((name, f'{type(exc).__name__}: {exc}'))
+            assert not failures, f'{len(failures)} llpy stubs failed relocation under low maps: {failures[:10]}'
+    finally:
+        api.shutdown()
+
+
+def test_showcase_functions_relocate_under_low_mapped_memory() -> None:
+    """
+    Exercise real profiled optimizing HIR compiles (including `compact_value_limit`, deopt tables, frameless/unboxed
+    entries, wide ints, struct ops, dataclasses, generators, closures, exceptions) under `[64 KiB .. 4 GiB)` mapped.
+    """
+
+    import builtins  # noqa: PLC0415
+
+    from ...profiling.reading import RecordedProfile  # noqa: PLC0415
+    from ...profiling.store import ProfileStore  # noqa: PLC0415
+    from ...runtime.compiling import Inputs  # noqa: PLC0415
+    from ...runtime.compiling import plan_sites  # noqa: PLC0415
+    from ...runtime.tiers import OPTIMIZING as _OPT_TIER  # noqa: PLC0415
+    from ..bundle import _build_feature_showcase  # noqa: PLC0415
+    from ..reloc import compile_relocatable  # noqa: PLC0415
+
+    wide_low_map = ((0x0001_0000, 0x1_0000_0000),)
+    showcase = _build_feature_showcase()
+    with unittest.mock.patch.object(mirrewrite, '_read_proc_maps', return_value=wide_low_map):
+        for fn, _args in showcase:
+            code = fn.__code__
+            dicts = (fn.__globals__, builtins.__dict__)
+            rprof = RecordedProfile(ProfileStore())
+            sp = plan_sites(code, rprof, global_dicts=(id(dicts[0]), id(dicts[1])))
+            art = compile_relocatable(
+                code,
+                Inputs(tier=_OPT_TIER, profile=rprof, dicts=dicts, site_plans=sp, allow_instrumented=True),
+                direct_entries=True,
+                entry_mode='hook',
+            )
+            assert len(art.text_bytes) > 0

@@ -7,6 +7,7 @@ from ....llpy.lib.structs import unbox_i64_exact_inline as _ll_unbox_i64_exact_i
 from ....llpy.lib.structs import unbox_u64_exact_inline as _ll_unbox_u64_exact_inline
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Phi as MirPhi
+from ....mir.nodes import ScalarConst
 from ....mir.nodes import Ty
 from ....mir.nodes import Value as MirValue
 from ....utils import check
@@ -72,15 +73,15 @@ def _bswap16(mir: MirEmitter, v: MirValue) -> MirValue:
 
 def _bswap32_l(mir: MirEmitter, v: MirValue) -> MirValue:
     b = mir.b
-    t = b.or_(b.shl(b.and_(v, 0x00FF_00FF), 8), b.and_(b.shr(v, 8), 0x00FF_00FF))
+    t = b.or_(b.shl(b.and_(v, ScalarConst(0x00FF_00FF)), 8), b.and_(b.shr(v, 8), ScalarConst(0x00FF_00FF)))
     return b.or_(b.shl(b.and_(t, 0xFFFF), 16), b.and_(b.shr(t, 16), 0xFFFF))
 
 
 def _bswap32_w(mir: MirEmitter, v: MirValue) -> MirValue:
     b = mir.b
     t = b.or_(
-        b.shl(b.and_(v, 0x00FF_00FF, ty=Ty.W), 8, ty=Ty.W),
-        b.and_(b.shr(v, 8, ty=Ty.W), 0x00FF_00FF, ty=Ty.W),
+        b.shl(b.and_(v, ScalarConst(0x00FF_00FF), ty=Ty.W), 8, ty=Ty.W),
+        b.and_(b.shr(v, 8, ty=Ty.W), ScalarConst(0x00FF_00FF), ty=Ty.W),
         ty=Ty.W,
     )
     return b.or_(
@@ -201,13 +202,13 @@ class StructLowering:
         fval = mir.val(arg_op)
         sval = b.truncd(fval)
         wbits = b.bits32(sval)
-        abs_s = b.and_(wbits, 0x7FFF_FFFF, ty=Ty.W)
-        is_s_inf = b.cmp('ceqw', abs_s, 0x7F80_0000, ty=Ty.W)
+        abs_s = b.and_(wbits, ScalarConst(0x7FFF_FFFF), ty=Ty.W)
+        is_s_inf = b.cmp('ceqw', abs_s, ScalarConst(0x7F80_0000), ty=Ty.W)
         chk_orig, do_store = mir.cont(cold=True), mir.cont()
         b.jnz(is_s_inf, chk_orig, do_store)
         b.block(chk_orig, cold=True)
-        abs_d = b.and_(b.bits(fval), 0x7FFF_FFFF_FFFF_FFFF, ty=Ty.L)
-        self._guards.must(b.cmp('csgel', abs_d, 0x7FF0_0000_0000_0000, ty=Ty.W), state)
+        abs_d = b.and_(b.bits(fval), ScalarConst(0x7FFF_FFFF_FFFF_FFFF), ty=Ty.L)
+        self._guards.must(b.cmp('csgel', abs_d, ScalarConst(0x7FF0_0000_0000_0000), ty=Ty.W), state)
         b.jmp(do_store)
         b.block(do_store)
         if big_endian:
@@ -242,8 +243,8 @@ class StructLowering:
                 val = mir.val(arg_op)
                 bias, limit, sop = _STRUCT_PACK_INT_RANGE[kind]
                 if checked:
-                    shifted = b.add(val, bias) if bias else val
-                    guards.must(b.cmp('cultl', shifted, limit, ty=Ty.W), state)
+                    shifted = b.add(val, ScalarConst(bias)) if bias else val
+                    guards.must(b.cmp('cultl', shifted, ScalarConst(limit), ty=Ty.W), state)
                 if f.big_endian:
                     val = _bswap16(mir, val) if sop == 'storeh' else _bswap32_l(mir, val)
                 b.store(val, dst, ty=Ty.W, op=sop)
@@ -300,7 +301,7 @@ class StructLowering:
                     check.not_none(state),
                 )
             elif kind == 'u64':
-                guards.must(b.cmp('cultl', val, _STRUCT_S59_LIMIT, ty=Ty.W), check.not_none(state))
+                guards.must(b.cmp('cultl', val, ScalarConst(_STRUCT_S59_LIMIT), ty=Ty.W), check.not_none(state))
             return val
 
         if kind == 'f32':
@@ -321,7 +322,7 @@ class StructLowering:
             )
         else:
             check.state(kind == 'u64')
-            guards.must(b.cmp('cultl', sw64, _STRUCT_S59_LIMIT, ty=Ty.W), check.not_none(state))
+            guards.must(b.cmp('cultl', sw64, ScalarConst(_STRUCT_S59_LIMIT), ty=Ty.W), check.not_none(state))
         return sw64
 
     def _emit_struct_ba_eff_offset(

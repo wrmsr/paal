@@ -11,6 +11,7 @@ from ..layouts import PyTuple
 from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..types import NULL
+from ..types import ScalarInt
 from ..types import atomic_load_u8_relaxed
 from ..types import atomic_store_u8_relaxed
 from ..types import bool_
@@ -58,7 +59,7 @@ TPFLAGS_HAVE_GC: int = LL['tpflags_have_gc']
 OB_GC_BITS_OFF: int = OBJ.ob_gc_bits_offset
 GC_BITS_TRACKED: int = LL['gc_bits_tracked']
 BYTES_SVAL_OFF: int = LL['bytes_sval_offset']
-PY_SSIZE_T_MAX: int = (1 << 63) - 1
+PY_SSIZE_T_MAX: int = ScalarInt((1 << 63) - 1)
 
 
 ##

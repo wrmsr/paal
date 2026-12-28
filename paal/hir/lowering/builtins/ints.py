@@ -5,6 +5,7 @@ from ....llpy.lib.ints import i64_bit_count as _ll_i64_bit_count
 from ....llpy.lib.ints import i64_bit_length as _ll_i64_bit_length
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Phi as MirPhi
+from ....mir.nodes import ScalarConst
 from ....mir.nodes import Ty
 from ....mir.nodes import Value as MirValue
 from ....utils import check
@@ -235,12 +236,12 @@ class IntLowering:
     def float_neg(self, op: FloatNeg) -> MirValue | None:
         mir = self._mir
         b = mir.b
-        return b.from_bits(b.xor(b.bits(mir.val(op.args[0])), -(1 << 63)))
+        return b.from_bits(b.xor(b.bits(mir.val(op.args[0])), ScalarConst(-(1 << 63))))
 
     def float_abs(self, op: FloatAbs) -> MirValue | None:
         mir = self._mir
         b = mir.b
-        return b.from_bits(b.and_(b.bits(mir.val(op.args[0])), 0x7FFF_FFFF_FFFF_FFFF))
+        return b.from_bits(b.and_(b.bits(mir.val(op.args[0])), ScalarConst(0x7FFF_FFFF_FFFF_FFFF)))
 
     def int_abs(self, op: IntAbs) -> MirValue | None:
         mir = self._mir

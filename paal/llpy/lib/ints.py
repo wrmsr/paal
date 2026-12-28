@@ -13,6 +13,7 @@ from ..layouts import PyLong
 from ..layouts import PyObj
 from ..layouts import PyType
 from ..types import NULL
+from ..types import ScalarInt
 from ..types import bool_
 from ..types import call_ptr
 from ..types import cpy
@@ -69,10 +70,10 @@ NB_NEG_OFF: int = LL['nb_negative_offset']
 NB_INVERT_OFF: int = LL['nb_invert_offset']
 NB_INDEX_OFF: int = LL['nb_index_offset']
 
-INT64_MIN: int = -(1 << 63)
-INT64_MAX: int = (1 << 63) - 1
-UINT64_MAX: int = (1 << 64) - 1
-COMPACT_BIT_LIMIT: int = 1 << 30
+INT64_MIN: int = ScalarInt(-(1 << 63))
+INT64_MAX: int = ScalarInt((1 << 63) - 1)
+UINT64_MAX: int = ScalarInt((1 << 64) - 1)
+COMPACT_BIT_LIMIT: int = ScalarInt(1 << 30)
 
 SMALL_INT_ZERO_ADDR: int = OBJ.small_int_zero_addr
 SMALL_INT_STRIDE: int = OBJ.small_int_stride

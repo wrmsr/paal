@@ -48,14 +48,15 @@ from .types import ArrayField
 from .types import CStruct
 from .types import Field
 from .types import MType
+from .types import ScalarInt
 
 
 ##
 
 
 _TYPE_FLAGS: ta.Mapping[str, int] = frozendict({
-    key.upper(): val for key, val in _rt.get_ll_layout().items()
-    if key.startswith('tpflags_') and not key.endswith('_addr') and type(val) is int
+    key.upper(): int(val) for key, val in _rt.get_ll_layout().items()
+    if key.startswith('tpflags_') and not key.endswith('_addr') and isinstance(val, int) and not isinstance(val, bool)
 })
 
 
@@ -211,7 +212,10 @@ class _Compiler:
 
         if src.ty == dst.ty and not src.is_float and not dst.is_float and src.bits == dst.bits:
             c = _mask_const(int(val.cval), dst) if isinstance(val.cval, (int, bool)) else None
-            return Val(Const(c) if c is not None else val.v, dst, c)
+            if c is not None:
+                is_sc = not dst.is_ptr and isinstance(val.v, ScalarConst)
+                return Val(ScalarConst(c) if is_sc else Const(c), dst, c)
+            return Val(val.v, dst, None)
 
         if isinstance(val.cval, (int, float, bool)):
             if dst.is_float:
@@ -219,7 +223,8 @@ class _Compiler:
 
             if _is_int(dst):
                 ic = _mask_const(int(val.cval), dst)
-                return Val(Const(ic), dst, ic)
+                is_sc = not dst.is_ptr and isinstance(val.v, ScalarConst)
+                return Val(ScalarConst(ic) if is_sc else Const(ic), dst, ic)
 
         b = self.b
         if src.is_float and _is_int(dst):
@@ -354,10 +359,10 @@ class _Compiler:
             v = node.value
 
             if isinstance(v, bool):
-                return Val(Const(1 if v else 0), _BOOL, v)
+                return Val(ScalarConst(1 if v else 0), _BOOL, v)
 
             if isinstance(v, int):
-                return Val(Const(v), _I64, v)
+                return Val(ScalarConst(v), _I64, v)
 
             if isinstance(v, float):
                 return self._f64_const(v)
@@ -379,7 +384,11 @@ class _Compiler:
                 val = ns[node.id]
 
                 if isinstance(val, bool):
-                    return Val(Const(1 if val else 0), _BOOL, val)
+                    return Val(ScalarConst(1 if val else 0), _BOOL, val)
+
+                if isinstance(val, ScalarInt):
+                    iv = int(val)
+                    return Val(ScalarConst(iv), _I64, iv)
 
                 if isinstance(val, int):
                     return Val(Const(val), _I64, val)
@@ -396,7 +405,11 @@ class _Compiler:
             ok, obj = self._try_const_obj(node)
             if ok and isinstance(obj, (int, bool, float)):
                 if isinstance(obj, bool):
-                    return Val(Const(1 if obj else 0), _BOOL, obj)
+                    return Val(ScalarConst(1 if obj else 0), _BOOL, obj)
+
+                if isinstance(obj, ScalarInt):
+                    iv = int(obj)
+                    return Val(ScalarConst(iv), _I64, iv)
 
                 if isinstance(obj, int):
                     return Val(Const(obj), _I64, obj)
@@ -408,7 +421,7 @@ class _Compiler:
                 raise TypeError(f'attribute .{node.attr} on non-struct type {base.mt.name}')
             fld = base.mt.struct.field(node.attr)
             if isinstance(fld, ArrayField):
-                addr = self.b.add(base.v, fld.offset) if fld.offset else base.v
+                addr = self.b.add(base.v, ScalarConst(int(fld.offset))) if fld.offset else base.v
                 return Val(addr, _PTR)
 
             if node.attr == 'ob_type' and (tp := self._exact.get(base.v)) is not None:
@@ -416,7 +429,7 @@ class _Compiler:
                 check.state(fld.offset == _OB_TYPE_OFFSET and fld.mtype is _PTR)
                 return Val(Const(tp), _PTR, tp)
 
-            addr = self.b.add(base.v, fld.offset) if fld.offset else base.v
+            addr = self.b.add(base.v, ScalarConst(int(fld.offset))) if fld.offset else base.v
             ld_atomic = fld.atomic if fld.atomic in ('relaxed', 'acquire') else None
             return Val(self.b.load(addr, ty=_ty(fld.mtype), op=fld.mtype.load_op, atomic=ld_atomic), fld.mtype)
 
@@ -424,7 +437,10 @@ class _Compiler:
             ok, obj = self._try_const_obj(node)
             if ok and isinstance(obj, (int, bool)):
                 if isinstance(obj, bool):
-                    return Val(Const(1 if obj else 0), _BOOL, obj)
+                    return Val(ScalarConst(1 if obj else 0), _BOOL, obj)
+                if isinstance(obj, ScalarInt):
+                    iv = int(obj)
+                    return Val(ScalarConst(iv), _I64, iv)
                 return Val(Const(obj), _I64, obj)
 
             if isinstance(node.value, ast.Attribute):
@@ -445,16 +461,18 @@ class _Compiler:
                     if operand.mt.is_float:
                         return self._f64_const(-float(operand.cval))
                     ic = _mask_const(-int(operand.cval), operand.mt)
-                    return Val(Const(ic), operand.mt, ic)
+                    is_sc = isinstance(operand.v, ScalarConst)
+                    return Val(ScalarConst(ic) if is_sc else Const(ic), operand.mt, ic)
 
                 if operand.mt.is_float:
-                    return Val(self.b.from_bits(self.b.xor(self.b.bits(operand.v), -(1 << 63))), _F64)
+                    return Val(self.b.from_bits(self.b.xor(self.b.bits(operand.v), ScalarConst(-(1 << 63)))), _F64)
                 return Val(self.b.sub(0, operand.v, ty=_ty(operand.mt)), operand.mt)
 
             if isinstance(node.op, ast.Invert):
                 if isinstance(operand.cval, int) and not isinstance(operand.cval, bool):
                     ic = _mask_const(~int(operand.cval), operand.mt)
-                    return Val(Const(ic), operand.mt, ic)
+                    is_sc = isinstance(operand.v, ScalarConst)
+                    return Val(ScalarConst(ic) if is_sc else Const(ic), operand.mt, ic)
 
                 return Val(self.b.xor(operand.v, -1, ty=_ty(operand.mt)), operand.mt)
 
@@ -488,12 +506,14 @@ class _Compiler:
         raise TypeError(f'unsupported expression in paal.llpy: {ast.dump(node)}')
 
     def _array_elem_addr(self, base: Value, offset: int, idx: Val, elem_size: int) -> Value:
+        off_i = int(offset)
+        elem_i = int(elem_size)
         if isinstance(idx.cval, int):
-            total = offset + idx.cval * elem_size
-            return self.b.add(base, total) if total else base
+            total = off_i + int(idx.cval) * elem_i
+            return self.b.add(base, ScalarConst(total)) if total else base
 
-        scaled = idx.v if elem_size == 1 else self.b.mul(idx.v, elem_size)
-        arr = self.b.add(base, offset) if offset else base
+        scaled = idx.v if elem_i == 1 else self.b.mul(idx.v, ScalarConst(elem_i))
+        arr = self.b.add(base, ScalarConst(off_i)) if off_i else base
         return self.b.add(arr, scaled)
 
     def _eval_binop(self, node: ast.BinOp) -> Val:
@@ -503,7 +523,7 @@ class _Compiler:
         ty = _ty(mt)
         op = node.op
 
-        if isinstance(lhs.cval, (int, bool)) and isinstance(rhs.cval, (int, bool)) and _is_int(mt):
+        if isinstance(lhs.cval, (int, bool)) and isinstance(rhs.cval, (int, bool)) and _is_int(mt) and not mt.is_ptr:
             a, b_ = int(lhs.cval), int(rhs.cval)
             res: int | None = None
             if isinstance(op, ast.Add):
@@ -532,7 +552,8 @@ class _Compiler:
 
             if res is not None:
                 c = _mask_const(res, mt)
-                return Val(Const(c), mt, c)
+                is_sc = isinstance(lhs.v, ScalarConst) and isinstance(rhs.v, ScalarConst)
+                return Val(ScalarConst(c) if is_sc else Const(c), mt, c)
 
         b = self.b
 
@@ -686,10 +707,12 @@ class _Compiler:
         self.open(done_lbl)
         if vt.mt != vf.mt:
             if vt.cval is not None and _is_int(vt.mt) and _is_int(vf.mt):
-                vt = Val(Const(_mask_const(int(vt.cval), vf.mt)), vf.mt)
+                vc = _mask_const(int(vt.cval), vf.mt)
+                vt = Val(ScalarConst(vc) if isinstance(vt.v, ScalarConst) else Const(vc), vf.mt)
 
             elif vf.cval is not None and _is_int(vf.mt) and _is_int(vt.mt):
-                vf = Val(Const(_mask_const(int(vf.cval), vt.mt)), vt.mt)
+                vc = _mask_const(int(vf.cval), vt.mt)
+                vf = Val(ScalarConst(vc) if isinstance(vf.v, ScalarConst) else Const(vc), vt.mt)
 
             elif vt.mt.is_ptr and vf.mt.is_ptr:
                 vt, vf = Val(vt.v, _PTR), Val(vf.v, _PTR)
@@ -777,11 +800,15 @@ class _Compiler:
 
     def _add_off(self, base: Value, off: Val) -> Value:
         if isinstance(off.cval, int):
-            if off.cval == 0:
+            off_i = int(off.cval)
+            if off_i == 0:
                 return base
             if isinstance(base, Const):
-                return Const(base.value + off.cval)
-            return self.b.add(base, off.cval)
+                val = int(base.value) + off_i
+                if isinstance(base, ScalarConst) and isinstance(off.v, ScalarConst):
+                    return ScalarConst(val)
+                return Const(val)
+            return self.b.add(base, off.v if isinstance(off.v, ScalarConst) else off_i)
 
         return self.b.add(base, off.v)
 
@@ -954,7 +981,7 @@ class _Compiler:
             fld = base.mt.struct.field(tgt.attr)
             if not isinstance(fld, Field):
                 raise TypeError(f'cannot assign directly to ArrayField .{tgt.attr}')
-            addr = self.b.add(base.v, fld.offset) if fld.offset else base.v
+            addr = self.b.add(base.v, ScalarConst(int(fld.offset))) if fld.offset else base.v
             v = self._cast(val, fld.mtype)
             st_atomic = fld.atomic if fld.atomic in ('relaxed', 'release') else None
             self.b.store(v.v, addr, ty=_ty(fld.mtype), op=fld.mtype.store_op, atomic=st_atomic)

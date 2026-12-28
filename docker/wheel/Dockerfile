@@ -174,7 +174,7 @@ RUN \
     dists="$(for w in /wheels/*-"${PY}"-*.whl; do basename "${w}" | cut -d- -f1; done | sort -u)"; \
     /venv/bin/python /check.py "${PYTHON_VERSION}" ${dists}; \
     if [ "${BUNDLE_VAULT}" = "1" ]; then \
-        /venv/bin/python -c "import paal, paal.runtime as rt; paal.install(self_accel=True, vault=paal.VaultConfig(preload_self=True, read_only=True)); lp = rt._RUNTIME._engine.last_preload; print('bundled preload:', lp); assert lp['loaded'] > 0 and lp['stubs_from_cache'] == 1, lp; paal.shutdown()"; \
+        /venv/bin/python -c "import paal, paal.runtime as rt; paal.install(self_accel=True, vault=paal.VaultConfig(preload_self=True, read_only=True)); eng = rt._RUNTIME._engine; lp = eng.last_preload; lfr = dict(eng.stats.load_failure_reasons); print('bundled preload:', lp, 'load_failure_reasons:', lfr); assert lp['loaded'] > 0 and lp['skipped'] == 0 and lp['stubs_from_cache'] == 1 and not lfr, (lp, lfr); paal.shutdown()"; \
     fi; \
     \
     echo 'smoke test ok'

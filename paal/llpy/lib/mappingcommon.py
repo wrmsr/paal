@@ -13,6 +13,7 @@ from ..layouts import PyTuple
 from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..types import NULL
+from ..types import ScalarInt
 from ..types import atomic_load_i8_relaxed
 from ..types import atomic_load_i16_relaxed
 from ..types import atomic_load_i32_relaxed
@@ -104,7 +105,7 @@ LONG_BOTH_COMPACT_LIMIT: int = LONG['both_compact_limit']
 OB_MUTEX_OFF: int = LL['ob_mutex_offset']
 CS_SIZE: int = LL['critical_section_size']
 GC_BITS_SHARED: int = OBJ.gc_bits_shared
-IMMORTAL_LOCAL: int = OBJ.immortal_refcnt_local
+IMMORTAL_LOCAL: int = ScalarInt(OBJ.immortal_refcnt_local)
 STACKREF_NULL: int = OBJ.stackref_null
 
 
@@ -136,7 +137,7 @@ SETENTRY_SIZE: int = LL['setentry_size']
 SETENTRY_KEY_OFF: int = LL['setentry_key_offset']
 SETENTRY_HASH_OFF: int = LL['setentry_hash_offset']
 
-U64_MAX: int = (1 << 64) - 1
+U64_MAX: int = ScalarInt((1 << 64) - 1)
 
 DICTVALUES_SIZE_OFF: int = LL['dictvalues_size_offset']
 

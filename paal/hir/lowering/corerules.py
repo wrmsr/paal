@@ -393,7 +393,7 @@ def _lower_int_to_float(lo: Lowerer, op: IntToFloat) -> LowerResult:
     if op.exact:
         ok = mir.cont()
         miss = lo.guards.leave(check.not_none(op.state))
-        b.jnz(b.cmp('cultl', b.add(val, 1 << 53), (1 << 54) + 1, ty=Ty.W), ok, miss)
+        b.jnz(b.cmp('cultl', b.add(val, ScalarConst(1 << 53)), ScalarConst((1 << 54) + 1), ty=Ty.W), ok, miss)
         b.block(ok)
     return b.sltof(val)
 
@@ -404,9 +404,9 @@ def _lower_float_to_int(lo: Lowerer, op: FloatToInt) -> LowerResult:
     b = mir.b
     miss = lo.guards.leave(check.not_none(op.state))
     arg_d = mir.val(op.args[0])
-    abs_bits = b.and_(b.bits(arg_d), 0x7FFF_FFFF_FFFF_FFFF)
+    abs_bits = b.and_(b.bits(arg_d), ScalarConst(0x7FFF_FFFF_FFFF_FFFF))
     ok = mir.cont()
-    b.jnz(b.cmp('cultl', abs_bits, 0x43A0_0000_0000_0000, ty=Ty.W), ok, miss)
+    b.jnz(b.cmp('cultl', abs_bits, ScalarConst(0x43A0_0000_0000_0000), ty=Ty.W), ok, miss)
     b.block(ok)
     return b.dtosi(arg_d)
 
@@ -469,9 +469,9 @@ def _lower_float_trig(lo: Lowerer, op: FloatTrig) -> LowerResult:
     b = mir.b
     miss = lo.guards.leave(check.not_none(op.state))
     arg_d = mir.val(op.args[0])
-    abs_bits = b.and_(b.bits(arg_d), 0x7FFF_FFFF_FFFF_FFFF)
+    abs_bits = b.and_(b.bits(arg_d), ScalarConst(0x7FFF_FFFF_FFFF_FFFF))
     ok = mir.cont()
-    b.jnz(b.cmp('cultl', abs_bits, 0x7FF0_0000_0000_0000, ty=Ty.W), ok, miss)
+    b.jnz(b.cmp('cultl', abs_bits, ScalarConst(0x7FF0_0000_0000_0000), ty=Ty.W), ok, miss)
     b.block(ok)
     return check.not_none(b.call(lo.assets.helper(op.op), [(Ty.D, arg_d)], ty=Ty.D))
 

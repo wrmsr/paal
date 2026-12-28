@@ -33,6 +33,7 @@ from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..layouts import PyVarObj
 from ..types import NULL
+from ..types import ScalarInt
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_load_u8_relaxed
 from ..types import atomic_load_u64_relaxed
@@ -220,8 +221,8 @@ FRAMELESS_DEOPT: int = 2
 FRAMELESS_RESUME: int = 4
 PY_LT: int = 0
 PY_GT: int = 4
-F64_ABS_MASK: int = 0x7FFF_FFFF_FFFF_FFFF
-F64_INF_BITS: int = 0x7FF0_0000_0000_0000
+F64_ABS_MASK: int = ScalarInt(0x7FFF_FFFF_FFFF_FFFF)
+F64_INF_BITS: int = ScalarInt(0x7FF0_0000_0000_0000)
 
 
 ##

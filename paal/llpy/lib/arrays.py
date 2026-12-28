@@ -9,6 +9,7 @@ from ..layouts import OBJ
 from ..layouts import PyBuffer
 from ..layouts import PyObj
 from ..types import NULL
+from ..types import ScalarInt
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_load_u8_relaxed
 from ..types import atomic_load_u32_relaxed
@@ -85,7 +86,7 @@ INT_MIN: int = LL['int_min']
 INT_MAX: int = LL['int_max']
 LONG_MIN: int = LL['long_min']
 LONG_MAX: int = LL['long_max']
-COMPACT_INT_LIMIT: int = 1 << 59
+COMPACT_INT_LIMIT: int = ScalarInt(1 << 59)
 CH_d: int = ord('d')
 CH_i: int = ord('i')
 CH_l: int = ord('l')

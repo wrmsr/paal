@@ -7,6 +7,7 @@ from ....llpy.lib.builtins import ord_fast_inline as _ll_ord_fast_inline
 from ....llpy.lib.seqs import str_ord_item_inline as _ll_str_ord_item_inline
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Phi as MirPhi
+from ....mir.nodes import ScalarConst
 from ....mir.nodes import Ty
 from ....mir.nodes import Value as MirValue
 from ....utils import check
@@ -247,7 +248,7 @@ class StringLowering:
             b.block(done)
             return fast_sr
 
-        guards.must(b.cmp('cultl', v, 0x110000, ty=Ty.W), state)
+        guards.must(b.cmp('cultl', v, ScalarConst(0x110000), ty=Ty.W), state)
         slow_obj = check.not_none(b.call(
             self._assets.helper('PyUnicode_FromOrdinal'),
             [(Ty.W, b.copy(v, ty=Ty.W))],

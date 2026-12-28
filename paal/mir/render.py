@@ -448,6 +448,8 @@ def _qbe_tmpref(tmph: dict[str, Ref], tmps: list[Tmp], name: str) -> Ref:
 def _qbe_con(con_refs: dict[int, Ref], con: list[Con], v: int) -> Ref:
     if not (_INT_MIN <= v <= _INT_MAX):
         v = wrap64(v)
+    elif type(v) is not int:
+        v = int(v)
     r = con_refs.get(v)
     if r is not None:
         return r

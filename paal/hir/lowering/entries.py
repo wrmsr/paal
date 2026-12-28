@@ -44,6 +44,7 @@ from ...cpy.ops import SrXClose
 from ...cpy.pipeline import legalize
 from ...mir.backend import assemble
 from ...mir.builder import FunctionBuilder
+from ...mir.nodes import ScalarConst
 from ...mir.nodes import Ty
 from ...targets import Target
 from ...targets import get_native_target
@@ -229,7 +230,7 @@ def emit_code_local_monitors_check(
         if eval_breaker is not None else
         b.load(b.add(tstate, obj.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed')
     )
-    tv = b.and_(eb, ~obj.eval_events_mask)
+    tv = b.and_(eb, ScalarConst(~obj.eval_events_mask))
     b.jnz(b.cmp('ceql', civ, tv, ty=Ty.W), ver_ok, has_mon_slow)
 
     b.block(ver_ok, cold=True)
@@ -319,7 +320,7 @@ def _emit_tcs_fl_enter(b: FunctionBuilder, lay: Layout, tcs: ta.Any) -> ta.Any:
 
 
 def _emit_tcs_fl_exit(b: FunctionBuilder, lay: Layout, tcs: ta.Any, prev_s: ta.Any) -> None:
-    is_zero = b.cmp('ceql', b.and_(prev_s, lay.tcs_fl_depth_mask), 0, ty=Ty.L)
+    is_zero = b.cmp('ceql', b.and_(prev_s, ScalarConst(lay.tcs_fl_depth_mask)), 0, ty=Ty.L)
     next_s = b.add(prev_s, b.shl(is_zero, lay.tcs_fl_epoch_shift))
     b.store(next_s, b.add(tcs, lay.tcs_fl_state_offset), op='stlrl')
 
@@ -466,7 +467,7 @@ class _DirectEntryBuilder:
 
     def _emit_bound_args(self, function: ta.Any, state: ta.Any) -> ta.Any:
         b, lay = self.b, self.lay
-        given = b.and_(self.params['oparg'], 0xFFFFFFFF)
+        given = b.and_(self.params['oparg'], ScalarConst(0xFFFFFFFF))
         want = b.load(b.add(state, lay.code_state_direct_args_offset), ty=Ty.L, op='loadsw')
         self._must(b.cmp('ceql', want, given, ty=Ty.W))
         fl = b.load(b.add(state, lay.code_state_fast_frameless_offset), op='ldarl')
@@ -530,7 +531,7 @@ class _DirectEntryBuilder:
             b.store(fl_r2, self.fl_res_home)
             b.jmp('fl_close_window')
             b.block('fl_close_window')
-            w_end = b.add(self.window, b.mul(b.add(b.and_(self.params['oparg'], 0xFFFFFFFF), 2), 8))
+            w_end = b.add(self.window, b.mul(b.add(b.and_(self.params['oparg'], ScalarConst(0xFFFFFFFF)), 2), 8))
             b.store(w_end, self.cursor)
             b.jmp('fl_close_next')
             b.block('fl_close_next')
@@ -609,7 +610,7 @@ class _DirectEntryBuilder:
                     b.cmp('cnel', b.load(b.add(self.window, 8)), lay.stackref_null, ty=Ty.L),
                 )
             )
-            given = b.add(b.and_(self.params['oparg'], 0xFFFFFFFF), has_self)
+            given = b.add(b.and_(self.params['oparg'], ScalarConst(0xFFFFFFFF)), has_self)
             exact = b.load(b.add(state, lay.code_state_exact_args_offset), ty=Ty.L, op='loadsw')
             self._must(b.cmp('csgel', exact, 0, ty=Ty.W))
             self._must(b.cmp('cslel', given, exact, ty=Ty.W))
@@ -632,7 +633,8 @@ class _DirectEntryBuilder:
 
         # the arguments are exactly the parameters - the self slot counted, filled or not as it is found
         has_self = b.cmp('cnel', b.load(b.add(self.window, 8)), lay.stackref_null, ty=Ty.L)
-        given = b.add(b.and_(self.params['oparg'], 0xFFFFFFFF), has_self)  # (a C int: upper half is anything)
+        # a C int: upper half is anything
+        given = b.add(b.and_(self.params['oparg'], ScalarConst(0xFFFFFFFF)), has_self)
         want = b.load(b.add(state, lay.code_state_exact_args_offset), ty=Ty.L, op='loadsw')
         self._must(b.cmp('ceql', want, given, ty=Ty.W))
         return b.sub(b.add(self.window, 16), b.mul(has_self, 8))
@@ -830,7 +832,7 @@ class _DirectEntryBuilder:
             b.block('no_self')
             dst_base = b.add(locals_at, b.mul(b.cmp('cnel', self_obj, 0, ty=Ty.L), 8))
             src_args = args
-            loop_bytes = b.mul(b.and_(self.params['oparg'], 0xFFFFFFFF), 8)
+            loop_bytes = b.mul(b.and_(self.params['oparg'], ScalarConst(0xFFFFFFFF)), 8)
             move_bytes = b.load(self.given_bytes_home)
         elif self.found:
             self_obj = b.load(self.self_home)
@@ -841,7 +843,7 @@ class _DirectEntryBuilder:
             b.store(found_self_sr, locals_at)
             b.store(b.add(self.window, 16), self.src_args_home)
             b.store(b.add(locals_at, 8), self.dst_base_home)
-            b.store(b.mul(b.and_(self.params['oparg'], 0xFFFFFFFF), 8), self.loop_bytes_home)
+            b.store(b.mul(b.and_(self.params['oparg'], ScalarConst(0xFFFFFFFF)), 8), self.loop_bytes_home)
             b.jmp('args_prep_done')
             b.block('no_self')
             b.store(args, self.src_args_home)

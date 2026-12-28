@@ -10,6 +10,7 @@ from ..layouts import PyObj
 from ..layouts import PyTuple
 from ..layouts import PyUnicode
 from ..types import NULL
+from ..types import ScalarInt
 from ..types import atomic_load_i64_relaxed
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_load_u8_relaxed
@@ -115,11 +116,11 @@ _LRU_LAY = lru_cache_layout()
 LRU_CACHE_DICT_OFF: int = _LRU_LAY.cache_offset
 LRU_CACHE_HITS_OFF: int = _LRU_LAY.hits_offset
 
-_TUPLE_XXP1: int = 11400714785074694791
-_TUPLE_XXP2: int = 14029467366897019727
-_TUPLE_XXP5: int = 2870177450012600261
-_TUPLE_LEN2_MIX: int = 2 ^ (_TUPLE_XXP5 ^ 3527539)
-_TUPLE_HASH_NEG1_FIX: int = 1546275796
+_TUPLE_XXP1: int = ScalarInt(11400714785074694791)
+_TUPLE_XXP2: int = ScalarInt(14029467366897019727)
+_TUPLE_XXP5: int = ScalarInt(2870177450012600261)
+_TUPLE_LEN2_MIX: int = ScalarInt(2 ^ (_TUPLE_XXP5 ^ 3527539))
+_TUPLE_HASH_NEG1_FIX: int = ScalarInt(1546275796)
 
 
 ##

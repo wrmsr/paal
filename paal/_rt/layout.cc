@@ -43,6 +43,15 @@
 #include "internal/pycore_stackref.h"         // Py_TAG_BITS, PyStackRef_NULL
 #include "internal/pycore_tuple.h"            // _PyTupleIterObject
 
+#if defined(__has_include)
+#if __has_include("paal_rt_source_hash.hh")
+#include "paal_rt_source_hash.hh"
+#endif
+#endif
+#ifndef PAAL_RT_SOURCE_HASH
+#define PAAL_RT_SOURCE_HASH ""
+#endif
+
 
 namespace rt {
 
@@ -180,7 +189,7 @@ py_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
 #endif
 
     return Py_BuildValue(
-        "{s:s,s:s,s:O,s:s,s:s,s:O,s:s,s:s,s:k,s:O,s:O,s:O}",
+        "{s:s,s:s,s:O,s:s,s:s,s:O,s:s,s:s,s:k,s:O,s:O,s:O,s:s}",
         "python_version", Py_GetVersion(),
         "python_platform", Py_GetPlatform(),
         "py_gil_disabled", Py_True,  // always - python.hh refuses to build otherwise
@@ -192,7 +201,8 @@ py_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
         "pinned_python_hexversion", static_cast<unsigned long>(RT_PY_VERSION_HEX),
         "tsan", tsan,
         "asan", asan,
-        "ubsan", ubsan
+        "ubsan", ubsan,
+        "rt_source_hash", PAAL_RT_SOURCE_HASH
     );
 }
 RT_METHOD(

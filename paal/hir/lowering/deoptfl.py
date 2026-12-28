@@ -117,7 +117,7 @@ def _emit_fl_pack_virtual_iter(
             prog.const_addr(assets.address('ll_make_dict_iter_steal')),
             [
                 v_d,
-                prog.const_u64(v.mode | (4 if v.frozen else 0)),
+                prog.const_scalar(v.mode | (4 if v.frozen else 0)),
                 prog.val(viter_loads[('pos', v)]),
                 prog.val(viter_loads[('used', v)]),
                 prog.val(viter_loads[('rem', v)]),
@@ -266,8 +266,8 @@ def _emit_fl_pack_and_push_callee(
     shape = len(cf.locals) | (len(stk) << 16) | (offset << 32) | ((1 << 63) if is_leaf else 0)
     prog.fl_push_deopt(
         prog.const_addr(id(cf.func)),
-        prog.const_u64(shape),
-        prog.const_u64(next_offset),
+        prog.const_scalar(shape),
+        prog.const_scalar(next_offset),
         v_pending_drop,
         vals,
     )
@@ -389,8 +389,8 @@ def _emit_fl_pack_and_push_self(
     shape = mir.nlp | (len(stk) << 16) | (offset << 32) | ((1 << 63) if is_leaf else 0)
     prog.fl_push_deopt(
         prog.val(fl.func),
-        prog.const_u64(shape),
-        prog.const_u64(next_offset),
+        prog.const_scalar(shape),
+        prog.const_scalar(next_offset),
         v_pending_drop,
         local_vrefs + stk_vrefs,
     )

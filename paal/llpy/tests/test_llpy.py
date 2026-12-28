@@ -180,8 +180,8 @@ def test_type_flag_mask_provenance() -> None:
         for arch in ('amd64', 'arm64'):
             assert assemble(fn, arch=arch, via_text=False) == assemble(fn, arch=arch, via_text=True)
 
-    # Same global spelling, instruction and value, but the mask comes from a local.
-    assert type(mask(compile_ast(_shadow_type_flag, syms, spec={'mask': flag}))) is Const
+    # Same global spelling, instruction and value, but an untagged int comes from a local.
+    assert type(mask(compile_ast(_shadow_type_flag, syms, spec={'mask': int(flag)}))) is Const
 
 
 def test_all_registered_stubs_assemble_cross_arch_via_text() -> None:

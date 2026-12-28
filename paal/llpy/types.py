@@ -9,6 +9,10 @@ from ..utils import dataclasses as dc
 # Machine types
 
 
+class ScalarInt(int):
+    """Integer constant explicitly known to be a process-independent scalar (never a process address)."""
+
+
 class CStruct:
     """Base for zero-cost CPython struct views; subclasses declare `Field` / `ArrayField` class attributes."""
 

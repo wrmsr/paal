@@ -2,6 +2,7 @@
 from ... import _rt
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Phi as MirPhi
+from ...mir.nodes import ScalarConst
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import check
@@ -133,17 +134,17 @@ def _int_binary_mul(
         return result
 
     if isinstance(left, MirConst):
-        al: MirValue = MirConst(left.value ^ (-1 if left.value < 0 else 0))
+        al: MirValue = ScalarConst(left.value ^ (-1 if left.value < 0 else 0))
     else:
         al = b.xor(left, b.sar(left, 63, ty=Ty.L), ty=Ty.L)
 
     if isinstance(right, MirConst):
-        ar: MirValue = MirConst(right.value ^ (-1 if right.value < 0 else 0))
+        ar: MirValue = ScalarConst(right.value ^ (-1 if right.value < 0 else 0))
     else:
         ar = b.xor(right, b.sar(right, 63, ty=Ty.L), ty=Ty.L)
 
     if isinstance(al, MirConst) and isinstance(ar, MirConst):
-        mag: MirValue = MirConst(al.value | ar.value)
+        mag: MirValue = ScalarConst(al.value | ar.value)
     elif isinstance(al, MirConst) and al.value == 0:
         mag = ar
     elif isinstance(ar, MirConst) and ar.value == 0:
@@ -152,7 +153,7 @@ def _int_binary_mul(
         mag = b.or_(al, ar, ty=Ty.L)
 
     fast, wide, done = mir.cont(), mir.cont(cold=True), mir.cont()
-    b.jnz(b.cmp('cultl', mag, 1 << 29, ty=Ty.W), fast, wide)
+    b.jnz(b.cmp('cultl', mag, ScalarConst(1 << 29), ty=Ty.W), fast, wide)
     b.block(fast)
     res_f = b.mul(left, right, ty=Ty.L)
     b.jmp(done)
@@ -284,7 +285,7 @@ class ArithLowering:
         ok = mir.cont()
         if op == 'div':
             # nonzero: any bit but the sign set (a 0.0 constant would be a relocation into a data section)
-            magnitude = b.and_(b.bits(right), 0x7FFF_FFFF_FFFF_FFFF)
+            magnitude = b.and_(b.bits(right), ScalarConst(0x7FFF_FFFF_FFFF_FFFF))
             b.jnz(b.cmp('cnel', magnitude, 0, ty=Ty.W), ok, miss)
             b.block(ok)
             return b.div(left, right, ty=Ty.D)
@@ -293,7 +294,7 @@ class ArithLowering:
         if const_right in (0.5, -0.5, -1.5):
             # Strictly positive finite double: bit pattern in [1, 0x7fef_ffff_ffff_ffff].
             bits = b.bits(left)
-            b.jnz(b.cmp('cultl', b.sub(bits, 1), 0x7FEF_FFFF_FFFF_FFFF, ty=Ty.W), ok, miss)
+            b.jnz(b.cmp('cultl', b.sub(bits, 1), ScalarConst(0x7FEF_FFFF_FFFF_FFFF), ty=Ty.W), ok, miss)
             b.block(ok)
             sq = b.sqrtd(left)
             if const_right == 0.5:
@@ -303,7 +304,7 @@ class ArithLowering:
                 return b.div(one, sq, ty=Ty.D)
             res = b.div(one, b.mul(left, sq, ty=Ty.D), ty=Ty.D)
             fin = mir.cont()
-            b.jnz(b.cmp('cultl', b.bits(res), 0x7FF0_0000_0000_0000, ty=Ty.W), fin, miss)
+            b.jnz(b.cmp('cultl', b.bits(res), ScalarConst(0x7FF0_0000_0000_0000), ty=Ty.W), fin, miss)
             b.block(fin)
             return res
 
@@ -311,20 +312,20 @@ class ArithLowering:
             res = b.mul(left, left, ty=Ty.D)
             if const_right == 3.0:
                 res = b.mul(res, left, ty=Ty.D)
-            abs_bits = b.and_(b.bits(res), 0x7FFF_FFFF_FFFF_FFFF)
-            b.jnz(b.cmp('cultl', abs_bits, 0x7FF0_0000_0000_0000, ty=Ty.W), ok, miss)
+            abs_bits = b.and_(b.bits(res), ScalarConst(0x7FFF_FFFF_FFFF_FFFF))
+            b.jnz(b.cmp('cultl', abs_bits, ScalarConst(0x7FF0_0000_0000_0000), ty=Ty.W), ok, miss)
             b.block(ok)
             return res
 
         if const_right == -1.0:
-            mag = b.and_(b.bits(left), 0x7FFF_FFFF_FFFF_FFFF)
+            mag = b.and_(b.bits(left), ScalarConst(0x7FFF_FFFF_FFFF_FFFF))
             b.jnz(b.cmp('cnel', mag, 0, ty=Ty.W), ok, miss)
             b.block(ok)
             one = b.load(id(ONE_FLOAT) + _FLOAT['fval_offset'], ty=Ty.D)
             res = b.div(one, left, ty=Ty.D)
             fin = mir.cont()
-            abs_bits = b.and_(b.bits(res), 0x7FFF_FFFF_FFFF_FFFF)
-            b.jnz(b.cmp('cultl', abs_bits, 0x7FF0_0000_0000_0000, ty=Ty.W), fin, miss)
+            abs_bits = b.and_(b.bits(res), ScalarConst(0x7FFF_FFFF_FFFF_FFFF))
+            b.jnz(b.cmp('cultl', abs_bits, ScalarConst(0x7FF0_0000_0000_0000), ty=Ty.W), fin, miss)
             b.block(fin)
             return res
 

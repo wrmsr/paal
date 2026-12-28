@@ -631,7 +631,7 @@ def _audit_surviving_constants(
             raise UncacheableError('leaked_process_address', f'{val:#x} in {where}')
         if allow_packed_shape:
             return
-        if abs(val) > 0x10000 and val not in safe:
+        if not isinstance(v, ScalarConst) and abs(val) > 0x10000 and val not in safe:
             raise UncacheableError('unaccounted_large_immediate', f'{val:#x} ({val}) in {where}')
 
     for blk in fn.blocks:

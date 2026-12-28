@@ -1,4 +1,5 @@
 import concurrent.futures as cf
+import hashlib
 import os.path
 import sys
 import sysconfig
@@ -62,12 +63,48 @@ _UBSAN = _has_sanitizer('undefined')
 ##
 
 
+def _compute_rt_source_hash(files: list[str]) -> str:
+    h = hashlib.sha256()
+    for fp in sorted(files):
+        rel = fp.replace(os.sep, '/')
+        with open(fp, 'rb') as f:
+            data = f.read()
+        h.update(rel.encode('utf-8'))
+        h.update(b'\0')
+        h.update(str(len(data)).encode('ascii'))
+        h.update(b'\0')
+        h.update(data)
+    return h.hexdigest()
+
+
 class ParallelBuildExt(st.command.build_ext.build_ext):
     def build_extensions(self):  # noqa
         parallel = self.parallel
         jobs = parallel or int(os.environ.get(_JOBS_ENV_VAR, '0'))
         if jobs is True or not jobs:
             jobs = os.cpu_count() or 1
+
+        os.makedirs(self.build_temp, exist_ok=True)
+        src_hash = _compute_rt_source_hash(BuildConfig.EXT_FILES)
+        hdr_path = os.path.join(self.build_temp, 'paal_rt_source_hash.hh')
+        hdr_content = f'#pragma once\n#define PAAL_RT_SOURCE_HASH "{src_hash}"\n'
+        hdr_changed = True
+        if os.path.isfile(hdr_path):
+            with open(hdr_path, encoding='utf-8') as f:
+                hdr_changed = f.read() != hdr_content
+        if hdr_changed:
+            with open(hdr_path, 'w', encoding='utf-8') as f:
+                f.write(hdr_content)
+            for dp, _, fns in os.walk(self.build_temp):
+                for fn in fns:
+                    if fn in ('layout.o', 'layout.obj'):
+                        try:
+                            os.unlink(os.path.join(dp, fn))
+                        except OSError:
+                            pass
+        for ext in self.extensions:
+            if self.build_temp not in ext.include_dirs:
+                ext.include_dirs.append(self.build_temp)
 
         original_compile = self.compiler.compile
 

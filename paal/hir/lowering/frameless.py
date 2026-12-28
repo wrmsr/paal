@@ -21,6 +21,7 @@ import typing as ta
 from ... import _rt
 from ...cpy.layout import object_layout
 from ...mir.nodes import Const as MirConst
+from ...mir.nodes import ScalarConst
 from ...mir.nodes import Temp
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
@@ -462,7 +463,7 @@ class FramelessHelper:
         if self._st.deopt_prologue_lbl is not None:
             b = self._mir.b
             b.block(self._st.deopt_prologue_lbl, cold=True)
-            b.ret(MirConst(UNBOXED_INT_DEOPT if self.unboxed_ret_int else FRAMELESS_DEOPT))
+            b.ret(ScalarConst(UNBOXED_INT_DEOPT if self.unboxed_ret_int else FRAMELESS_DEOPT))
 
     def emit_epilogue_cleanup(self) -> None:
         """Close every written local slot and restore `tstate->py_recursion_remaining`."""
@@ -788,8 +789,8 @@ class FramelessHelper:
                 (Ty.L, mir.tstate),
                 (Ty.L, b.copy(id(cf.func))),
                 (Ty.L, buf),
-                (Ty.L, MirConst(shape)),
-                (Ty.L, MirConst(next_offset)),
+                (Ty.L, ScalarConst(shape)),
+                (Ty.L, ScalarConst(next_offset)),
                 (Ty.L, pending_drop),
             ],
             ty=None,
@@ -861,8 +862,8 @@ class FramelessHelper:
                 (Ty.L, mir.tstate),
                 (Ty.L, self.func),
                 (Ty.L, buf),
-                (Ty.L, MirConst(shape)),
-                (Ty.L, MirConst(next_offset)),
+                (Ty.L, ScalarConst(shape)),
+                (Ty.L, ScalarConst(next_offset)),
                 (Ty.L, pending_drop),
             ],
             ty=None,
@@ -1164,4 +1165,4 @@ class FramelessHelper:
             extra_drops=extra_drops,
         )
         self.emit_epilogue_cleanup()
-        self._mir.b.ret(MirConst(UNBOXED_INT_RESUME if self.unboxed_ret_int else FRAMELESS_RESUME))
+        self._mir.b.ret(ScalarConst(UNBOXED_INT_RESUME if self.unboxed_ret_int else FRAMELESS_RESUME))

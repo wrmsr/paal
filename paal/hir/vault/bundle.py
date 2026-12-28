@@ -81,6 +81,7 @@ from .pack import parse_pack_filename
 from .pack import sort_packs_newest_first
 from .pack import write_pack
 from .refs import ObjRef
+from .reloc import UncacheableError
 from .reloc import compile_relocatable
 from .routing import BUNDLED_VAULT_DIRNAME
 from .routing import bundled_vault_dir
@@ -575,6 +576,14 @@ def _effective_build_workers(workers: int) -> int:
     return max(1, min(16, os.cpu_count() or 1))
 
 
+def _build_failure_bucket(exc: BaseException) -> str:
+    if isinstance(exc, UncacheableError):
+        return f'UncacheableError:{exc.reason}'
+    msg = str(exc)
+    head = msg.split(':', 1)[0].strip() if msg else ''
+    return f'{type(exc).__name__}:{head}' if head else type(exc).__name__
+
+
 def _compile_one_hot_entry(
         entry: HotFuncEntry,
         code: types.CodeType,
@@ -591,7 +600,7 @@ def _compile_one_hot_entry(
         verify_materialize: bool,
         despecialize: frozenset[int] = frozenset(),
         training_profile: ProfileStore | None = None,
-) -> CachedArtifact | None:
+) -> tuple[CachedArtifact | None, str | None, str | None]:
     md = runtime.get_compiled_metadata(code) if runtime is not None else None
     live_prof = training_profile
     if live_prof is None and isinstance(md, dict):
@@ -649,9 +658,9 @@ def _compile_one_hot_entry(
                 read_only=False,
                 helpers_cache=engine.helpers_cache,
             )
-        return art
-    except Exception:  # noqa: BLE001
-        return None
+        return art, None, None
+    except Exception as exc:  # noqa: BLE001
+        return None, _build_failure_bucket(exc), f'{type(exc).__name__}: {exc}'
     finally:
         if use_self_accel:
             _rt.set_thread_disabled(True)
@@ -1007,7 +1016,7 @@ def _presettle_deopted_entries(
         _rt.set_thread_disabled(True)
         entry, despec = item
         code, dicts, _mname = code_by_dig[entry.digest_hex]
-        art = _compile_one_hot_entry(
+        art, _bucket, _detail = _compile_one_hot_entry(
             entry,
             code,
             dicts,
@@ -1064,6 +1073,7 @@ def _compile_missing_hot_entries(
         use_self_accel: bool,
         attach_loaded: bool = False,
         workers: int = 1,
+        failures: dict[str, tuple[str, str]] | None = None,
 ) -> int:
     """
     Explicitly compile discovered hot-set functions at `target`, reusing live tier-1 `ProfileStore`s when available.
@@ -1088,24 +1098,44 @@ def _compile_missing_hot_entries(
             return
         verify_mat = (not do_attach) and caps_compatible(target.effective_cpu_caps, native_caps)
 
-        def _commit(entry: HotFuncEntry, art: CachedArtifact | None) -> None:
+        def _commit(
+                entry: HotFuncEntry,
+                art: CachedArtifact | None,
+                bucket: str | None,
+                detail: str | None,
+        ) -> None:
             nonlocal compiled
             if art is None:
+                if failures is not None:
+                    failures[entry.digest_hex] = (
+                        bucket or 'CompileError',
+                        detail or 'compile_relocatable failed',
+                    )
                 return
             code, dicts, _mname = code_by_dig[entry.digest_hex]
             store.save_artifact(art)
             if do_attach:
+                before_lfr = dict(engine.stats.load_failure_reasons)
                 if not engine.try_load_code(code, dicts, runtime=runtime, is_preload=True):
+                    if failures is not None:
+                        added = [
+                            r for r, cnt in engine.stats.load_failure_reasons.items()
+                            if cnt > before_lfr.get(r, 0)
+                        ]
+                        reason = added[0] if added else 'preload_attach_failed'
+                        failures[entry.digest_hex] = (f'AttachError:{reason}', f'try_load_code failed: {reason}')
                     return
                 if entry_mode == 'vectorcall' and runtime is not None and _rt.pending_swaps() > 0:
                     runtime.flush_swaps()
+            if failures is not None:
+                failures.pop(entry.digest_hex, None)
             existing_keys.add(entry.digest_hex)
             compiled += 1
 
         if n_workers <= 1 or len(batch) <= 1:
             for entry in batch:
                 code, dicts, _mname = code_by_dig[entry.digest_hex]
-                art = _compile_one_hot_entry(
+                art, bucket, detail = _compile_one_hot_entry(
                     entry,
                     code,
                     dicts,
@@ -1119,13 +1149,13 @@ def _compile_missing_hot_entries(
                     use_self_accel=use_self_accel,
                     verify_materialize=verify_mat,
                 )
-                _commit(entry, art)
+                _commit(entry, art, bucket, detail)
             return
 
-        def _worker_task(entry: HotFuncEntry) -> tuple[HotFuncEntry, CachedArtifact | None]:
+        def _worker_task(entry: HotFuncEntry) -> tuple[HotFuncEntry, CachedArtifact | None, str | None, str | None]:
             _rt.set_thread_disabled(True)
             code, dicts, _mname = code_by_dig[entry.digest_hex]
-            art = _compile_one_hot_entry(
+            art, bucket, detail = _compile_one_hot_entry(
                 entry,
                 code,
                 dicts,
@@ -1139,13 +1169,13 @@ def _compile_missing_hot_entries(
                 use_self_accel=use_self_accel,
                 verify_materialize=verify_mat,
             )
-            return entry, art
+            return entry, art, bucket, detail
 
         with cf.ThreadPoolExecutor(max_workers=min(n_workers, len(batch))) as pool:
             futs = [pool.submit(_worker_task, entry) for entry in batch]
             for fut in cf.as_completed(futs):
-                entry, art = fut.result()
-                _commit(entry, art)
+                entry, art, bucket, detail = fut.result()
+                _commit(entry, art, bucket, detail)
 
     # Batch 1: smaller inner loops first -> attach so Batch 2 compiles at self-accelerated native speed!
     _run_batch(batch_small, do_attach=can_attach)
@@ -1164,7 +1194,7 @@ def _train_one_mode(
         target: Target,
         epoch: str,
         stage_dir: str,
-) -> None:
+) -> dict[str, tuple[str, str]]:
     from ... import api  # noqa: PLC0415
     from ... import runtime as prt  # noqa: PLC0415
 
@@ -1274,6 +1304,7 @@ def _train_one_mode(
                     training_profiles[entry.digest_hex] = profile
 
         existing_keys: set[str] = set()
+        mode_failures: dict[str, tuple[str, str]] = {}
         _compile_missing_hot_entries(
             all_hot,
             code_by_dig,
@@ -1288,6 +1319,7 @@ def _train_one_mode(
             use_self_accel=True,
             attach_loaded=True,
             workers=build_workers,
+            failures=mode_failures,
         )
 
         # An early guard can hide a later exit. Re-exercise the replacements once. Take up to twelve
@@ -1337,6 +1369,7 @@ def _train_one_mode(
                 eng.router.save_entry_stubs(lay.code_extra_index, raw_st, cpu_caps=target.effective_cpu_caps)
 
         eng.flush(compact=False)
+        return mode_failures
     finally:
         api.shutdown()
 
@@ -1545,6 +1578,7 @@ def build_bundle(
     code_by_dig = {**comp_by_dig, **vault_by_dig}
 
     stage_dirs: list[str] = []
+    build_failures: dict[str, tuple[str, str]] = {}
     with tempfile.TemporaryDirectory(prefix='paal-bundle-stage-') as tmp_root:
         for mode in config.entry_modes:
             if mode not in ('hook', 'vectorcall'):
@@ -1552,7 +1586,7 @@ def build_bundle(
             sdir = os.path.join(tmp_root, mode)
             os.makedirs(sdir, exist_ok=True)
             stage_dirs.append(sdir)
-            _train_one_mode(
+            mode_failures = _train_one_mode(
                 mode,
                 config=config,
                 discovery=disc,
@@ -1562,6 +1596,8 @@ def build_bundle(
                 epoch=epoch,
                 stage_dir=sdir,
             )
+            for dig_hex, pair in mode_failures.items():
+                build_failures.setdefault(dig_hex, pair)
 
         pack_path, n_arts, n_estubs, n_llstubs, total_text_bytes, bundled = _emit_bundled_l1_pack(
             stage_dirs,
@@ -1582,6 +1618,23 @@ def build_bundle(
 
     manifest_path: str | None = None
     if config.write_manifest:
+        failure_reasons: dict[str, int] = {}
+        missing_details: dict[str, str] = {}
+        seen_missing: set[str] = set()
+        for e in (*disc.vault_entries, *disc.compiler_entries):
+            if e.digest_hex in bundled or e.digest_hex in seen_missing:
+                continue
+            seen_missing.add(e.digest_hex)
+            label = f'{e.module}:{e.qualname}'
+            if e.digest_hex in build_failures:
+                bucket, detail = build_failures[e.digest_hex]
+            elif e.digest_hex not in code_by_dig:
+                bucket, detail = 'LookupError:code_not_found', 'discovered code object missing from lookup'
+            else:
+                bucket, detail = 'BudgetExceeded', 'excluded by max_code_bytes budget'
+            failure_reasons[bucket] = failure_reasons.get(bucket, 0) + 1
+            missing_details[label] = detail
+
         manifest_path = os.path.join(dest_dir, BUNDLE_MANIFEST_FILENAME)
         manifest = {
             'format_version': CACHE_FORMAT_VERSION,
@@ -1604,6 +1657,8 @@ def build_bundle(
             'missing_compiler': [
                 f'{e.module}:{e.qualname}' for e in disc.compiler_entries if e.digest_hex not in bundled
             ],
+            'build_failure_reasons': dict(sorted(failure_reasons.items())),
+            'missing_details': missing_details,
             'vault_functions': [
                 {
                     'module': e.module,

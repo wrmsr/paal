@@ -29,6 +29,7 @@ from ..layouts import PyTuple
 from ..layouts import PyType
 from ..layouts import RtCodeState
 from ..types import NULL
+from ..types import ScalarInt
 from ..types import atomic_load_i32_relaxed
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_load_ptr_relaxed
@@ -161,7 +162,7 @@ QSBR_SEQ_OFF: int = LL['qsbr_seq_offset']
 QSBR_SHARED_OFF: int = LL['qsbr_shared_offset']
 QSBR_SHARED_WR_SEQ_OFF: int = LL['qsbr_shared_wr_seq_offset']
 EVAL_EVENTS_MASK: int = LL['eval_events_mask']
-EVAL_VERSION_MASK: int = ~EVAL_EVENTS_MASK
+EVAL_VERSION_MASK: int = ScalarInt(~EVAL_EVENTS_MASK)
 
 FRAME_RETURN_OFF: int = LL['frame_return_offset_offset']
 FRAME_OWNER_OFF: int = LL['frame_owner_offset']
@@ -265,7 +266,7 @@ ATTR_INLINE: int = LL['attr_inline']
 ATTR_SLOT: int = LL['attr_slot']
 ATTR_DICT: int = LL['attr_dict']
 ATTR_CLASS: int = LL['attr_class']
-ATTR_CLASS_IMMORTAL_BIT: int = 1 << 16
+ATTR_CLASS_IMMORTAL_BIT: int = ScalarInt(1 << 16)
 HEAPTYPE_CACHED_KEYS_OFF: int = OBJ.heaptype_cached_keys_offset
 MAX_BOUND_BYTES: int = LL['max_bound'] * 8
 MAX_BOUND_P1_BYTES: int = (LL['max_bound'] + 1) * 8
@@ -279,7 +280,7 @@ RT_DIAG_ATTR_MISSES_ADDR: int = LL['rt_diag_attr_misses_addr']
 RT_COUNT_ATTR_MISS_ADDR: int = LL['rt_count_attr_miss_addr']
 RT_PLAN_ATTR_SITE_ADDR: int = LL['rt_plan_attr_site_addr']
 
-PY_VECTORCALL_ARGUMENTS_OFFSET: int = 1 << 63
+PY_VECTORCALL_ARGUMENTS_OFFSET: int = ScalarInt(1 << 63)
 
 
 ##

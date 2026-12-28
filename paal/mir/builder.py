@@ -48,7 +48,9 @@ from .nodes import Xor
 
 
 def as_value(x: Value | int) -> Value:
-    return Const(x) if isinstance(x, int) else x
+    if isinstance(x, int):
+        return Const(x if type(x) is int else int(x))
+    return x
 
 
 class FunctionBuilder:
@@ -67,7 +69,9 @@ class FunctionBuilder:
         self.in_loop = False
 
     def _as_value(self, x: Value | int) -> Value:
-        return Const(x) if isinstance(x, int) else x
+        if isinstance(x, int):
+            return Const(x if type(x) is int else int(x))
+        return x
 
     @property
     def fn(self) -> Function:

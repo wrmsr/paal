@@ -7,6 +7,7 @@ from ..cpy.layout import object_layout
 from .types import ArrayField
 from .types import CStruct
 from .types import Field
+from .types import ScalarInt
 from .types import f64
 from .types import i32
 from .types import i64
@@ -19,15 +20,29 @@ from .types import u64
 ##
 
 
+_NON_SCALAR_LAYOUT_KEYS = frozenset({'stackref_none', 'deopt_sentinel', 'code_extra_index'})
+
+
+def _wrap_layout_scalars(d: dict[str, int]) -> dict[str, int]:
+    return {
+        k: (
+            ScalarInt(v)
+            if type(v) is int and not k.endswith('_addr') and k not in _NON_SCALAR_LAYOUT_KEYS else
+            v
+        )
+        for k, v in d.items()
+    }
+
+
 OBJ = object_layout()
-LONG = _rt.get_long_layout()
-FLOAT = _rt.get_float_layout()
-TYPE = _rt.get_type_layout()
-LL = _rt.get_ll_layout()
-ENTRY = _rt.get_entry_layout()
-ROTE = _rt.get_rote_layout()
+LONG = _wrap_layout_scalars(_rt.get_long_layout())
+FLOAT = _wrap_layout_scalars(_rt.get_float_layout())
+TYPE = _wrap_layout_scalars(_rt.get_type_layout())
+LL = _wrap_layout_scalars(_rt.get_ll_layout())
+ENTRY = _wrap_layout_scalars(_rt.get_entry_layout())
+ROTE = _wrap_layout_scalars(_rt.get_rote_layout())
 _STOP_ITER_SLOT = _rt.plan_slot_attr(StopIteration, 'value')
-STOP_ITER_VALUE_OFF: int = _STOP_ITER_SLOT[1] if _STOP_ITER_SLOT is not None else 0
+STOP_ITER_VALUE_OFF: int = ScalarInt(_STOP_ITER_SLOT[1]) if _STOP_ITER_SLOT is not None else ScalarInt(0)
 
 
 class PyObj(CStruct):

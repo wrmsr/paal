@@ -81,6 +81,12 @@ def _digest_mapping_structural(mapping: ta.Mapping[str, ta.Any]) -> str:
     return _digest(''.join(parts).encode('utf-8'))
 
 
+def _digest_rt_build_info(info: ta.Mapping[str, ta.Any]) -> str:
+    # Exclude `python_version` (compiler/build-date banner) so shared vs non-shared and cross-distro builds of the
+    # same pinned CPython ABI match, while `rt_source_hash`, sanitizers, and platform/pin flags are all hashed.
+    return _digest_mapping_structural({k: v for k, v in info.items() if k != 'python_version'})
+
+
 def _digest_struct_fields(obj: ta.Any) -> str:
     if dc.is_dataclass(obj):
         names = tuple(f.name for f in dc.fields(obj))
@@ -175,14 +181,18 @@ def epoch_inputs(
     if extra_salt:
         out['salt'] = _digest(extra_salt.encode('utf-8'))
 
-    # Fingerprint `_rt` binary so any C++ extension rebuild invalidates the epoch.
-    # In stamped wheel builds (`fast and rev`), hash `_rt.so` bytes (~0.5 ms) so wheel unpack `mtime_ns` never
-    # invalidates bundled packs; in unstamped dev checkouts keep fast `(st_size, st_mtime_ns)` for zero-friction edits.
+    # Fingerprint `_rt` by its compiled C++ source-tree hash + build ABI flags (`tsan`/`asan`/`ubsan`/platform/pin)
+    # rather than linked `.so` binary bytes/mtime, so two `_rt.so` binaries built from identical `paal/_rt` sources
+    # (e.g. shared vs non-shared CPython, different toolchains/RUNPATHs, or wheel unpack mtimes) share one epoch
+    # while any C++ edit+rebuild or sanitizer/ABI change invalidates immediately.
+    build_info = _rt.get_build_info()
     rt_file = getattr(_rt, '__file__', None)
-    if isinstance(rt_file, str) and os.path.isfile(rt_file):
+    if build_info.get('rt_source_hash'):
+        out['_rt'] = _digest_rt_build_info(build_info)
+    elif isinstance(rt_file, str) and os.path.isfile(rt_file):
         out['_rt'] = _stat_fingerprint(rt_file) if (fast and not rev) else _digest_file(rt_file)
     else:
-        out['_rt'] = _digest_mapping_structural(_rt.get_build_info())
+        out['_rt'] = _digest_rt_build_info(build_info)
 
     # Structural offsets/flags/masks (excluding ASLR addresses).
     out['object_layout'] = _digest_struct_fields(object_layout())

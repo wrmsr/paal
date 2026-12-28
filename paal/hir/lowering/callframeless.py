@@ -11,6 +11,7 @@ from ... import _rt
 from ...cpy.layout import object_layout
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Phi as MirPhi
+from ...mir.nodes import ScalarConst
 from ...mir.nodes import Temp
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
@@ -537,7 +538,7 @@ class CallDispatchHelper:
         eff_ret_kind = UNBOXED_RET_INT if unboxed_ret_int else unboxed_ret_kind
         fl_resume = mir.cont(cold=True)
         deopt_val: MirValue = (
-            MirConst(UNBOXED_INT_DEOPT)
+            ScalarConst(UNBOXED_INT_DEOPT)
             if eff_ret_kind == UNBOXED_RET_INT else
             MirConst(FRAMELESS_DEOPT)
         )
@@ -641,7 +642,7 @@ class CallDispatchHelper:
             b.block(has_ub)
             sig_val = b.load(b.add(ub_tgt, lay.unboxed_target_sig_offset), ty=Ty.L)
             sig_ok = mir.cont()
-            b.jnz(b.cmp('ceql', sig_val, unboxed_sig, ty=Ty.W), sig_ok, fallback)
+            b.jnz(b.cmp('ceql', sig_val, ScalarConst(unboxed_sig), ty=Ty.W), sig_ok, fallback)
             b.block(sig_ok)
             fast_fn = b.load(b.add(ub_tgt, lay.unboxed_target_entry_offset), ty=Ty.L)
         else:
@@ -754,7 +755,7 @@ class CallDispatchHelper:
         res = check.not_none(b.call(fast_fn, cargs, ty=Ty.L))
 
         if fl_tcs is not None and fl_prev_s is not None:
-            fl_is_zero = b.cmp('ceql', b.and_(fl_prev_s, lay.tcs_fl_depth_mask), 0, ty=Ty.L)
+            fl_is_zero = b.cmp('ceql', b.and_(fl_prev_s, ScalarConst(lay.tcs_fl_depth_mask)), 0, ty=Ty.L)
             fl_next_s = b.add(fl_prev_s, b.shl(fl_is_zero, lay.tcs_fl_epoch_shift))
             b.store(fl_next_s, b.add(fl_tcs, lay.tcs_fl_state_offset), ty=Ty.L, op='stlrl')
 
@@ -767,7 +768,7 @@ class CallDispatchHelper:
 
         fl_ok, fl_slow = mir.cont(), mir.cont(cold=True)
         if eff_ret_kind == UNBOXED_RET_INT:
-            b.jnz(b.cmp('csgtl', res, MirConst(UNBOXED_INT_OK_MIN), ty=Ty.W), fl_ok, fl_slow)
+            b.jnz(b.cmp('csgtl', res, ScalarConst(UNBOXED_INT_OK_MIN), ty=Ty.W), fl_ok, fl_slow)
         elif eff_ret_kind in (UNBOXED_RET_FLOAT, UNBOXED_RET_MULTI):
             b.jnz(b.cmp('ceql', res, 0, ty=Ty.W), fl_ok, fl_slow)
         else:

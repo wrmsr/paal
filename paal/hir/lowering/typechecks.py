@@ -15,6 +15,7 @@ from ...llpy.lib.typechecks import INST_YES_ADDR as _INST_YES_ADDR
 from ...llpy.lib.typechecks import PLAIN_CLASS_CACHE_ADDR as _PLAIN_CLASS_CACHE_ADDR
 from ...llpy.lib.typechecks import PLAIN_CLASS_SHIFT as _PLAIN_CLASS_SHIFT
 from ...mir.nodes import Const as MirConst
+from ...mir.nodes import ScalarConst
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import check
@@ -104,11 +105,11 @@ class TypecheckLowering:
         at = b.copy(words)
         tok = b.load(b.copy(counter_addr), ty=Ty.L, op='ldarl')
         tok_ok = mir.cont()
-        b.jnz(b.cmp('cultl', tok, 1 << 31, ty=Ty.W), tok_ok, asked)
+        b.jnz(b.cmp('cultl', tok, ScalarConst(1 << 31), ty=Ty.W), tok_ok, asked)
         b.block(tok_ok)
 
         version = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
-        key = b.or_(b.mul(tok, 1 << 32), version)
+        key = b.or_(b.mul(tok, ScalarConst(1 << 32)), version)
         chk_no0, chk_no1, no = mir.cont(), mir.cont(), mir.cont()
         b.jnz(b.cmp('ceql', b.load(at, ty=Ty.L, atomic='relaxed'), key, ty=Ty.W), yes, chk_no0)
         b.block(chk_no0)
@@ -159,7 +160,7 @@ class TypecheckLowering:
         ver_ok, ent_ok = mir.cont(), mir.cont()
         b.jnz(b.cmp('cnel', version, 0, ty=Ty.W), ver_ok, asked_cold)
         b.block(ver_ok)
-        idx = b.shr(b.mul(tp, b.copy(_PLAIN_CLASS_HASH_MUL)), _PLAIN_CLASS_SHIFT)
+        idx = b.shr(b.mul(tp, b.copy(ScalarConst(int(_PLAIN_CLASS_HASH_MUL)))), _PLAIN_CLASS_SHIFT)
         ent = b.add(b.copy(_PLAIN_CLASS_CACHE_ADDR), b.shl(idx, 4))
         b.jnz(b.cmp('ceql', b.load(ent, ty=Ty.L, atomic='relaxed'), tp, ty=Ty.W), ent_ok, asked_cold)
         b.block(ent_ok)
@@ -210,7 +211,7 @@ class TypecheckLowering:
         b.block(cv_ok)
 
         key = b.or_(b.shl(tv, 32), cv)
-        off = b.shl(b.shr(b.mul(key, b.copy(_PLAIN_CLASS_HASH_MUL)), _INST_SHIFT), 3)
+        off = b.shl(b.shr(b.mul(key, b.copy(ScalarConst(int(_PLAIN_CLASS_HASH_MUL)))), _INST_SHIFT), 3)
         b.jnz(
             b.cmp('ceql', b.load(b.add(b.copy(_INST_YES_ADDR), off), ty=Ty.L, atomic='relaxed'), key, ty=Ty.W),
             yes,

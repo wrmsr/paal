@@ -14,6 +14,7 @@ from ..layouts import PyObj
 from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..types import NULL
+from ..types import ScalarInt
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_load_u8_relaxed
 from ..types import atomic_load_u64_acquire
@@ -93,7 +94,7 @@ TSTATE_TID_OFF: int = ENTRY['tstate_tid_offset']
 # layout per entry (8 x u64): [seq, wlock_u8, keys, name, (keys_ver<<32)|tp_ver, tp, fn, pad]
 _ABSENT_KEY_CACHE = (ct.c_uint64 * (1024 * 8))()
 ABSENT_KEY_CACHE_ADDR: int = ct.addressof(_ABSENT_KEY_CACHE)
-ABSENT_KEY_HASH_MULT: int = 0x9E3779B97F4A7C15
+ABSENT_KEY_HASH_MULT: int = ScalarInt(0x9E3779B97F4A7C15)
 
 
 ##

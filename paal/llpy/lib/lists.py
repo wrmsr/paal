@@ -17,6 +17,7 @@ from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..layouts import PyVarObj
 from ..types import NULL
+from ..types import ScalarInt
 from ..types import atomic_load_i64_relaxed
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_load_u8_relaxed
@@ -84,7 +85,7 @@ MEMORYVIEW_TYPE_ADDR: int = LL['memoryview_type_addr']
 OB_MUTEX_OFF: int = LL['ob_mutex_offset']
 CS_SIZE: int = LL['critical_section_size']
 GC_BITS_SHARED: int = OBJ.gc_bits_shared
-IMMORTAL_LOCAL: int = OBJ.immortal_refcnt_local
+IMMORTAL_LOCAL: int = ScalarInt(OBJ.immortal_refcnt_local)
 TPFLAGS_HEAPTYPE: int = ROTE['tpflags_heaptype']
 TSTATE_REFCOUNTS_SIZE_OFF: int = LL['tstate_refcounts_size_offset']
 HEAPTYPE_UNIQUE_ID_OFF: int = LL['heaptype_unique_id_offset']

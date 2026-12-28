@@ -37,6 +37,7 @@ from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..layouts import PyVarObj
 from ..types import NULL
+from ..types import ScalarInt
 from ..types import atomic_load_u8_relaxed
 from ..types import atomic_load_u64_acquire
 from ..types import atomic_store_i64_relaxed
@@ -118,7 +119,7 @@ _ARR_LAY = array_layout()
 ARR_ITER_VALID: int = 1 if _ARR_LAY.valid else 0
 ARR_ITER_INDEX_OFF: int = _ARR_LAY.arrayiter_index_offset
 ARRAYITER_TYPE_ADDR: int = id(type(iter(array.array('i'))))
-PY_SSIZE_T_MAX: int = (1 << 63) - 1
+PY_SSIZE_T_MAX: int = ScalarInt((1 << 63) - 1)
 ENUM_TYPE_ADDR: int = LL['enum_type_addr']
 REVERSED_TYPE_ADDR: int = LL['reversed_type_addr']
 LISTREVITER_TYPE_ADDR: int = LL['list_reviter_type_addr']
@@ -188,7 +189,7 @@ FRAME_EXEC_OFF: int = LL['frame_executable_offset']
 FRAME_CLEARED: int = LL['frame_cleared']
 TSTATE_REFCOUNTS_SIZE_OFF: int = LL['tstate_refcounts_size_offset']
 HEAPTYPE_UNIQUE_ID_OFF: int = LL['heaptype_unique_id_offset']
-IMMORTAL_LOCAL: int = OBJ.immortal_refcnt_local
+IMMORTAL_LOCAL: int = ScalarInt(OBJ.immortal_refcnt_local)
 STACKREF_NULL: int = OBJ.stackref_null
 STACKREF_TAG_REFCNT: int = OBJ.stackref_tag_refcnt
 

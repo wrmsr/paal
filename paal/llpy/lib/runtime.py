@@ -31,6 +31,7 @@ from ..layouts import PyTuple
 from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..types import NULL
+from ..types import ScalarInt
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_load_ptr_relaxed
 from ..types import atomic_load_u8_relaxed
@@ -234,7 +235,7 @@ CODE_MONITORING_OFF: int = OBJ.code_monitoring_offset
 CODE_INSTRUMENTATION_VERSION_OFF: int = OBJ.code_instrumentation_version_offset
 MONITORING_LOCAL_TOOLS_OFF: int = OBJ.monitoring_local_tools_offset
 TSTATE_EVAL_BREAKER_OFF: int = OBJ.tstate_eval_breaker_offset
-EVAL_VERSION_MASK: int = ~OBJ.eval_events_mask
+EVAL_VERSION_MASK: int = ScalarInt(~OBJ.eval_events_mask)
 
 STACKREF_NULL: int = OBJ.stackref_null
 STACKREF_ERROR: int = OBJ.stackref_error
@@ -242,7 +243,7 @@ STACKREF_OBJ_MASK: int = OBJ.stackref_obj_mask
 STACKREF_TAG_REFCNT: int = OBJ.stackref_tag_refcnt
 GC_BITS_DEFERRED: int = OBJ.gc_bits_deferred
 GC_BITS_SHARED: int = OBJ.gc_bits_shared
-IMMORTAL_LOCAL: int = OBJ.immortal_refcnt_local
+IMMORTAL_LOCAL: int = ScalarInt(OBJ.immortal_refcnt_local)
 
 TPFLAGS_TYPE_SUBCLASS: int = LL['tpflags_type_subclass']
 TPFLAGS_BASE_EXC_SUBCLASS: int = LL['tpflags_base_exc_subclass']
@@ -267,7 +268,7 @@ CONVERSION_FUNCS_ADDR: int = LL['conversion_funcs_addr']
 INTRINSICS_UNARY_ADDR: int = LL['intrinsics_unary_addr']
 FUNC_ATTR_OFFSETS_ADDR: int = LL['func_attr_offsets_addr']
 
-PY_VECTORCALL_ARGUMENTS_OFFSET: int = 1 << 63
+PY_VECTORCALL_ARGUMENTS_OFFSET: int = ScalarInt(1 << 63)
 SEEN_NUMBER: int = 3
 SEEN_BIG_INT: int = 5
 SEEN_ARRAY_INT: int = 7

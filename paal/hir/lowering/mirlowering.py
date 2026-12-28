@@ -34,6 +34,7 @@ from ...llpy.compiler import push_inline_ast_cache
 from ...mir import Ty
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Function
+from ...mir.nodes import ScalarConst
 from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ..ir.graphs import Block
@@ -1088,7 +1089,7 @@ class Lowerer:
 
         mir.entry_ivers = b.and_(
             b.load(b.add(mir.tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed'),
-            ~_OBJ.eval_events_mask,
+            ScalarConst(~_OBJ.eval_events_mask),
         )
 
         mir.set_trips(None)

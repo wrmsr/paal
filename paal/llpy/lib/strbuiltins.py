@@ -13,6 +13,7 @@ from ..layouts import PyObj
 from ..layouts import PyUnicode
 from ..layouts import PyVarObj
 from ..types import NULL
+from ..types import ScalarInt
 from ..types import bool_
 from ..types import cpy
 from ..types import decref
@@ -80,7 +81,7 @@ ASCII_STRINGS_ADDR: int = OBJ.ascii_strings_addr
 ASCII_STRINGS_STRIDE: int = OBJ.ascii_strings_stride
 BYTES_SVAL_OFF: int = LL['bytes_sval_offset']
 CS_SIZE: int = LL['critical_section_size']
-PY_SSIZE_T_MAX: int = (1 << 63) - 1
+PY_SSIZE_T_MAX: int = ScalarInt((1 << 63) - 1)
 UNICODE_COMPACT_SIZE: int = LL['unicode_compact_size']
 UNICODE_COMPACT_BIT: int = LL['unicode_compact_bit']
 UNICODE_KIND_MASK: int = LL['unicode_kind_mask']

@@ -272,6 +272,11 @@ class SiteProgram:
             return V_NULL
         return self._builder.const_u64(value)
 
+    def const_scalar(self, value: int) -> int:
+        if value == 0:
+            return V_NULL
+        return self._builder.const_mir(ScalarConst(value), is_ptr=False)
+
     def const_addr(self, addr: int, *, borrow_sr: bool = False) -> int:
         if addr == 0 and not borrow_sr:
             return V_NULL

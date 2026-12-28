@@ -18,6 +18,7 @@ from ..layouts import PyObj
 from ..layouts import PyTuple
 from ..layouts import PyType
 from ..types import NULL
+from ..types import ScalarInt
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_load_ptr_relaxed
 from ..types import atomic_load_u32_relaxed
@@ -54,8 +55,8 @@ _PLAIN_CLASS_BITS = 10
 _ABC_SUBMETA_BITS = 8
 _ABC_BITS = 10
 _INST_BITS = 10
-_CACHE_HASH_MUL = 0x9E3779B97F4A7C15
-_ABC_NO_GENERATION = 0xFFFFFFFFFFFFFFFF
+_CACHE_HASH_MUL = ScalarInt(0x9E3779B97F4A7C15)
+_ABC_NO_GENERATION = ScalarInt(0xFFFFFFFFFFFFFFFF)
 
 # Direct-mapped caches (pinned for process lifetime, 8-byte aligned):
 # - plain_class_cache[1024]: 16 bytes/entry (tp: ptr, version: u32, pad: u32)

@@ -12,6 +12,7 @@ import typing as ta
 from ... import _rt
 from ...cpy.layout import object_layout
 from ...mir.nodes import Const as MirConst
+from ...mir.nodes import ScalarConst
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import check
@@ -788,7 +789,7 @@ class CallLowering:
         moved, pending, checked = mir.cont(cold=True), mir.cont(cold=True), mir.cont(cold=True)
         b.jnz(b.cmp('cnel', breaker, mir.entry_breaker, ty=Ty.W), moved, cont)
         b.block(moved, cold=True)
-        version = b.and_(breaker, ~_OBJ.eval_events_mask)
+        version = b.and_(breaker, ScalarConst(~_OBJ.eval_events_mask))
         b.jnz(b.cmp('cnel', version, mir.entry_breaker, ty=Ty.W), leave, pending)
         b.block(pending, cold=True)
         made = callouts.call_out_aside(op.instr, state)

@@ -252,11 +252,38 @@ def test_portable_human_readable_epoch_manifest() -> None:
     with unittest.mock.patch.object(sys, 'version', '3.15.3 (OtherDistro Custom Build, Dec 31 2099) [Clang 99.0]'):
         assert compute_epoch(mode='fast', revision='rev-portable-1') == ep_base
 
-    # Stamped wheel mode hashes `_rt.so` bytes (64-hex SHA-256), immune to wheel-unzip `st_mtime_ns`.
+    # `_rt` is fingerprinted by its compile-time C++ source-tree hash + ABI build flags (64-hex SHA-256),
+    # immune to `_rt.so` `st_mtime_ns` and link/strip byte differences across shared vs non-shared builds.
     stamped_in = epoch_inputs(mode='fast', revision='rev-portable-1')
     assert len(stamped_in['_rt']) == 64
     assert ':' not in stamped_in['_rt']
     assert not any('/' in k for k in stamped_in)
+    assert len(inputs['_rt']) == 64
+    assert inputs['_rt'] == stamped_in['_rt']
+
+    # Immune to `_rt.get_build_info()['python_version']` compiler/build-date banner differences.
+    real_info = _rt.get_build_info()
+    assert len(real_info.get('rt_source_hash', '')) == 64
+    with unittest.mock.patch.object(
+        _rt,
+        'get_build_info',
+        return_value={**real_info, 'python_version': '3.15.3 (OtherBuild) [GCC 99]'},
+    ):
+        assert compute_epoch(mode='fast', revision='rev-portable-1') == ep_base
+
+    # Invalidates immediately if `_rt` C++ source hash or sanitizer/ABI flags change.
+    with unittest.mock.patch.object(
+        _rt,
+        'get_build_info',
+        return_value={**real_info, 'rt_source_hash': '0' * 64},
+    ):
+        assert compute_epoch(mode='fast', revision='rev-portable-1') != ep_base
+    with unittest.mock.patch.object(
+        _rt,
+        'get_build_info',
+        return_value={**real_info, 'asan': not real_info['asan']},
+    ):
+        assert compute_epoch(mode='fast', revision='rev-portable-1') != ep_base
 
     rt_file = getattr(_rt, '__file__', None)
     assert isinstance(rt_file, str) and os.path.isfile(rt_file)
@@ -271,11 +298,61 @@ def test_portable_human_readable_epoch_manifest() -> None:
             ))
         return st
 
+    ep_dev = compute_epoch(mode='fast', revision='')
     with unittest.mock.patch('os.stat', side_effect=_shifted_mtime_stat):
-        # Stamped wheel epoch is 100% invariant to `_rt.so` mtime!
+        # Both stamped and unstamped epochs are invariant to `_rt.so` mtime when `rt_source_hash` is embedded.
         assert compute_epoch(mode='fast', revision='rev-portable-1') == ep_base
-        # Unstamped dev checkout still sees `_rt.so` mtime change immediately!
-        assert compute_epoch(mode='fast', revision='') != compute_epoch(mode='fast') or ':' in inputs['_rt']
+        assert compute_epoch(mode='fast', revision='') == ep_dev
+
+    # When `rt_source_hash` is absent (e.g. out-of-setup build), unstamped mode falls back to `_rt.so` stat.
+    with unittest.mock.patch.object(_rt, 'get_build_info', return_value={**real_info, 'rt_source_hash': ''}):
+        fallback_dev = epoch_inputs(mode='fast', revision='')
+        assert ':' in fallback_dev['_rt']
+        fallback_stamped = epoch_inputs(mode='fast', revision='rev-portable-1')
+        assert len(fallback_stamped['_rt']) == 64 and ':' not in fallback_stamped['_rt']
+
+    # Unstamped dev checkout still invalidates immediately when any compiler `.py` file's mtime changes.
+    epoch_py = os.path.abspath(os.path.join(os.path.dirname(rt_file), 'hir', 'vault', 'epoch.py'))
+    assert os.path.isfile(epoch_py)
+    orig_scandir = os.scandir
+
+    class _ShiftedDirEntry:
+        def __init__(self, inner):
+            self._inner = inner
+            self.name = inner.name
+            self.path = inner.path
+
+        def is_dir(self, *, follow_symlinks=True):
+            return self._inner.is_dir(follow_symlinks=follow_symlinks)
+
+        def is_file(self, *, follow_symlinks=True):
+            return self._inner.is_file(follow_symlinks=follow_symlinks)
+
+        def stat(self, *, follow_symlinks=True):
+            st = self._inner.stat(follow_symlinks=follow_symlinks)
+            if os.path.abspath(self.path) == epoch_py:
+                return os.stat_result((
+                    st.st_mode, st.st_ino, st.st_dev, st.st_nlink, st.st_uid, st.st_gid,
+                    st.st_size, st.st_atime, st.st_mtime + 12345.0, st.st_ctime,
+                ))
+            return st
+
+    class _ShiftedScandir:
+        def __init__(self, path):
+            self._cm = orig_scandir(path)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return self._cm.__exit__(*exc)
+
+        def __iter__(self):
+            return (_ShiftedDirEntry(e) for e in self._cm)
+
+    with unittest.mock.patch('os.scandir', side_effect=_ShiftedScandir):
+        assert compute_epoch(mode='fast', revision='') != ep_dev
+        assert compute_epoch(mode='fast', revision='rev-portable-1') == ep_base
 
 
 ##
@@ -775,6 +852,8 @@ def test_programmatic_bundle_discovery_build_preload_and_wheel_injection(tmp_pat
         assert manifest['missing_compiler'] == [
             f'{e.module}:{e.qualname}' for e in disc.compiler_entries if e.digest_hex not in packed
         ]
+        assert manifest['build_failure_reasons'] == {}
+        assert manifest['missing_details'] == {}
         assert [e['bundled'] for e in manifest['vault_functions']] == [
             e.digest_hex in packed for e in disc.vault_entries
         ]
@@ -844,6 +923,7 @@ def test_programmatic_bundle_discovery_build_preload_and_wheel_injection(tmp_pat
     assert p_reload.returncode == 0, f'{p_reload.stdout}\n{p_reload.stderr}'
     r_reload = json.loads(p_reload.stdout.strip().splitlines()[-1])
     assert r_reload['last_preload']['loaded'] >= 5, r_reload
+    assert r_reload['last_preload']['skipped'] == 0, r_reload
     assert r_reload['last_preload']['stubs_from_cache'] == 1, r_reload
     assert r_reload['last_preload']['vault_bootstrapped'] >= 1, r_reload
     assert r_reload['last_preload']['compiler_loaded'] >= 1, r_reload

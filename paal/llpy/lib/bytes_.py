@@ -7,6 +7,7 @@ from ..layouts import PyBytes
 from ..layouts import PyObj
 from ..layouts import PyUnicode
 from ..types import NULL
+from ..types import ScalarInt
 from ..types import atomic_load_u8_relaxed
 from ..types import atomic_store_i64_relaxed
 from ..types import bool_
@@ -53,7 +54,7 @@ UNICODE_KIND_4BYTE: int = LL['unicode_kind_4byte']
 EMPTY_STR_ADDR: int = id('')
 EMPTY_BYTES_ADDR: int = id(b'')
 BYTES_SVAL_OFF: int = LL['bytes_sval_offset']
-PY_SSIZE_T_MAX: int = (1 << 63) - 1
+PY_SSIZE_T_MAX: int = ScalarInt((1 << 63) - 1)
 _BA_LAY = bytearray_layout()
 BA_VALID: int = 1 if _BA_LAY.valid else 0
 BA_SIZE_OFF: int = _BA_LAY.ob_size_offset
@@ -557,7 +558,7 @@ def ll_bytearray_new_zero(n: i64) -> ptr:
     if unlikely(n < 0 or BA_VALID == 0):
         return NULL
     if n == 0:
-        res0: ptr = cpy.PyByteArray_FromStringAndSize(EMPTY_BYTES_ADDR + BYTES_SVAL_OFF, 0)
+        res0: ptr = cpy.PyByteArray_FromStringAndSize(ptr(EMPTY_BYTES_ADDR) + BYTES_SVAL_OFF, 0)
         if unlikely(res0 == NULL):
             cpy.PyErr_Clear()
         return res0
@@ -686,7 +687,7 @@ def ll_bytearray_slice(ba: ptr, start: i64, stop: i64, none_mask: i32) -> ptr:
 
     cnt: i64 = hi - lo
     if cnt <= 0:
-        res: ptr = cpy.PyByteArray_FromStringAndSize(EMPTY_BYTES_ADDR + BYTES_SVAL_OFF, 0)
+        res: ptr = cpy.PyByteArray_FromStringAndSize(ptr(EMPTY_BYTES_ADDR) + BYTES_SVAL_OFF, 0)
     else:
         res = cpy.PyByteArray_FromStringAndSize(load_ptr(ba, BA_START_OFF) + lo, cnt)
     cpy.PyCriticalSection_End(cs)

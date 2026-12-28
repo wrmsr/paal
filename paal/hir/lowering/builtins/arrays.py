@@ -4,6 +4,7 @@ import typing as ta
 
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Phi as MirPhi
+from ....mir.nodes import ScalarConst
 from ....mir.nodes import Temp as MirTemp
 from ....mir.nodes import Ty
 from ....mir.nodes import Value as MirValue
@@ -168,9 +169,9 @@ def _emit_int_val_range_check(
 ) -> None:
     b = mir.b
     if fmt == 'I':
-        b.jnz(b.cmp('cultl', val, 0x100000000, ty=Ty.W), ok_lbl, fail_lbl)
+        b.jnz(b.cmp('cultl', val, ScalarConst(0x100000000), ty=Ty.W), ok_lbl, fail_lbl)
     elif fmt == 'i':
-        b.jnz(b.cmp('cultl', b.add(val, 0x80000000), 0x100000000, ty=Ty.W), ok_lbl, fail_lbl)
+        b.jnz(b.cmp('cultl', b.add(val, ScalarConst(0x80000000)), ScalarConst(0x100000000), ty=Ty.W), ok_lbl, fail_lbl)
     else:
         b.jnz(b.cmp('cultl', val, 256, ty=Ty.W), ok_lbl, fail_lbl)
 
@@ -483,7 +484,7 @@ class ArrayLowering:
             base = i * 24
             b.store(objs[arg_idx], scratch if base == 0 else b.add(scratch, base), ty=Ty.L)
             b.store(cls_vals[arg_idx], b.add(scratch, base + 8), ty=Ty.L)
-            b.store(MirConst(packed), b.add(scratch, base + 16), ty=Ty.L)
+            b.store(ScalarConst(packed), b.add(scratch, base + 16), ty=Ty.L)
         b.call(
             assets.helper('ll_array_cache_load_batch'),
             [

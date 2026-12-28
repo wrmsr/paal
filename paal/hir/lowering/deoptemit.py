@@ -11,7 +11,6 @@ import typing as ta
 
 from ... import _rt
 from ...mir.nodes import Const as MirConst
-from ...mir.nodes import ScalarConst
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import check
@@ -182,15 +181,15 @@ class DeoptEmitter:
 
         if isinstance(v, ConstInt):
             if self._mir.relocating:
-                return prog.val(ScalarConst(v.value))
+                return prog.const_scalar(v.value)
             return prog.const_u64(v.value)
 
         if isinstance(v, ConstBool):
-            return prog.const_u64(1) if v.value else V_NULL
+            return prog.const_scalar(1) if v.value else V_NULL
 
         if isinstance(v, ConstFloat):
             bits = _U64_STRUCT.unpack(_F64_STRUCT.pack(v.obj))[0]
-            return prog.const_u64(bits)
+            return prog.const_scalar(bits)
 
         return prog.val(self._mir.val(v))
 
@@ -610,7 +609,7 @@ class DeoptEmitter:
                 prog.const_addr(assets.address('ll_make_dict_iter_steal')),
                 [
                     self.hir_val(prog, v.args[0]),
-                    prog.const_u64(v.mode | (4 if v.frozen else 0)),
+                    prog.const_scalar(v.mode | (4 if v.frozen else 0)),
                     prog.val(viter_loads[('pos', v)]),
                     prog.val(viter_loads[('used', v)]),
                     prog.val(viter_loads[('rem', v)]),
@@ -1003,7 +1002,7 @@ class DeoptEmitter:
             else:
                 raw = -1
 
-            v_off = prog.const_u64(raw)
+            v_off = prog.const_scalar(raw)
             if has_ctors and cf.ctor_inst is not None:
                 v_ci = (
                     self.emit_materialize_virtual(prog, cf.ctor_inst, virt_cache)
@@ -1162,7 +1161,7 @@ class DeoptEmitter:
             t_pushed = prog.push_callee_frame(
                 vref_temp(prev_tmp),
                 prog.const_addr(id(cf.func)),
-                prog.const_u64(shape),
+                prog.const_scalar(shape),
                 cf_vals,
             )
             j_ok = prog.jump_if_nonzero_placeholder(t_pushed)

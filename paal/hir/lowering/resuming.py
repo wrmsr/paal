@@ -13,6 +13,7 @@ from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.layout import object_layout
 from ...mir import Ty
 from ...mir.nodes import Const as MirConst
+from ...mir.nodes import ScalarConst
 from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ...utils import dataclasses as dc
@@ -430,7 +431,7 @@ class CalleeResumer:
                 (Ty.L, prev),
                 (Ty.L, b.copy(id(cf.func))),
                 (Ty.L, home),
-                (Ty.L, MirConst(shape)),
+                (Ty.L, ScalarConst(shape)),
             ],
             ty=Ty.L,
         ))
@@ -475,7 +476,7 @@ class CalleeResumer:
             else:
                 raw = packed_next_offset(cf)
 
-            b.store(MirConst(raw), b.add(home, 8 * level * stride), ty=Ty.L)
+            b.store(ScalarConst(raw), b.add(home, 8 * level * stride), ty=Ty.L)
             if has_ctors:
                 orig_idx = len(chain) - 1 - level
                 if cf.ctor_inst is None:

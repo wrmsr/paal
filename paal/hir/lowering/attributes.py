@@ -12,6 +12,7 @@ from ...llpy.lib.mappings import store_attr_values_keep_fast_inline as _ll_store
 from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Phi as MirPhi
+from ...mir.nodes import ScalarConst
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import check
@@ -186,7 +187,7 @@ class AttributeLowering:
                 check.not_none(op.state),
             )
         elif kind == 'u64':
-            self._guards.must(b.cmp('cultl', val, _S59_LIMIT, ty=Ty.W), check.not_none(op.state))
+            self._guards.must(b.cmp('cultl', val, ScalarConst(_S59_LIMIT), ty=Ty.W), check.not_none(op.state))
         return val
 
     def store_member(self, op: StoreMember) -> MirValue | None:
@@ -215,8 +216,8 @@ class AttributeLowering:
 
         bias, limit, sty, sop = _STORE_INT_RANGE[kind]
         if op.checked:
-            shifted = b.add(val, bias) if bias else val
-            self._guards.must(b.cmp('cultl', shifted, limit, ty=Ty.W), check.not_none(op.state))
+            shifted = b.add(val, ScalarConst(bias)) if bias else val
+            self._guards.must(b.cmp('cultl', shifted, ScalarConst(limit), ty=Ty.W), check.not_none(op.state))
         b.store(val, addr, ty=sty, op=sop)
         return None
 

@@ -4,6 +4,7 @@ import collections
 import ctypes as ct
 import typing as ta
 
+from ....mir.nodes import ScalarConst
 from ....mir.nodes import Ty
 from ....mir.nodes import Value as MirValue
 from ....utils import check
@@ -149,7 +150,10 @@ class GuardLowering:
     def abc_token(self, op: AbcToken) -> MirValue | None:
         b = self._mir.b
         val = b.load(b.copy(op.addr), ty=Ty.L)
-        self._guards.must(b.cmp('cultl', val, LONG['compact_value_limit'], ty=Ty.W), check.not_none(op.state))
+        self._guards.must(
+            b.cmp('cultl', val, ScalarConst(LONG['compact_value_limit']), ty=Ty.W),
+            check.not_none(op.state),
+        )
         return val
 
     def truth(self, op: Truth) -> MirValue | None:
@@ -181,7 +185,10 @@ class GuardLowering:
         else:
             size = check.not_none(b.call(self._assets.helper('ll_fast_len'), [(Ty.L, obj)], ty=Ty.L))
 
-        self._guards.must(b.cmp('cultl', size, LONG['compact_value_limit'], ty=Ty.W), check.not_none(op.state))
+        self._guards.must(
+            b.cmp('cultl', size, ScalarConst(LONG['compact_value_limit']), ty=Ty.W),
+            check.not_none(op.state),
+        )
         return size
 
     def guard_non_null(self, op: GuardNonNull) -> MirValue | None:
