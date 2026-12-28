@@ -597,7 +597,6 @@ class _Rega:
         if sb0 is None:
             return
 
-        tmp = self._tmp
         cur_reg = cur.reg
         outs = b.out.s
         sts = self._snap_ts
@@ -623,7 +622,6 @@ class _Rega:
                                     sv = ref_val(src)
                                     if sv >= TMP0 and cur_reg[sv] == -1 and outs.has(sv - TMP0):
                                         self._radd(cur, sv, r)
-                                        tmp[sv].visit = r
                                 break
 
                 p = p.link
@@ -638,7 +636,6 @@ class _Rega:
                             outs.has(t - TMP0)
                     ):
                         self._radd(cur, t, r)
-                        tmp[t].visit = r
 
     def _seed_copy_hints(self, blk: list[Blk], start: int, stop: int, entry_regs: int) -> None:
         """
@@ -771,11 +768,29 @@ class _Rega:
             cur.wmask_lo = 0
             cur.wmask_hi = 0
 
+            outr = b.out.r
+            while outr:
+                bit_r = outr & -outr
+                r = bit_r.bit_length() - 1
+                self._radd(cur, r, r)
+                outr &= outr - 1
+
+            # _seed only adds live-out temporaries. Don't rank or retry the ones that already have
+            # their successor's register. Most blocks have no unresolved live-outs at all.
+            fixed = len(cts)
+            self._seed(b, cur, beg, done, is_cold)
             rl = self._rl_buf
-            n_rl = b.out.s.to_array_into(rl, TMP0)
-            if n_rl < 0:
-                rl = self._rl_buf = array.array('i', bytes((len(b.out.s) + 16) * 4))
-                n_rl = b.out.s.to_array_into(rl, TMP0)
+            n_rl = 0
+            if len(cts) - fixed < len(b.out.s):
+                count = b.out.s.to_array_into(rl, TMP0)
+                if count < 0:
+                    rl = self._rl_buf = array.array('i', bytes((len(b.out.s) + 16) * 4))
+                    count = b.out.s.to_array_into(rl, TMP0)
+                for ii in range(count):
+                    t_i = rl[ii]
+                    if cur_reg[t_i] == -1:
+                        rl[n_rl] = t_i
+                        n_rl += 1
             if n_rl > 1:
                 if n_rl > len(pkeys):
                     pkeys = self._prio_keys = array.array('q', [0]) * (n_rl + 16)
@@ -799,20 +814,21 @@ class _Rega:
                     pkeys[jj + 1] = kt
                     rl[jj + 1] = tt
 
-            outr = b.out.r
-            while outr:
-                bit_r = outr & -outr
-                r = bit_r.bit_length() - 1
-                self._radd(cur, r, r)
-                outr &= outr - 1
-
+            # Preserve the original visit order: rank using old visits, apply predecessor hints,
+            # then let the successor's mapping win for each temporary assigned by _seed.
             if (is_cold[n] and b.npred > 0) or b.npred > 1:
                 self._seed_visit_from_preds(b, end, done, is_cold)
+            for ii in range(fixed, len(cts)):
+                t_i = cts[ii]
+                tmp[t_i].visit = cur_reg[t_i]
 
-            self._seed(b, cur, beg, done, is_cold)
+            retry = 0
             for ii in range(n_rl):
-                self._ralloctry(cur, rl[ii], True)
-            for ii in range(n_rl):
+                t_i = rl[ii]
+                if self._ralloctry(cur, t_i, True) == R:
+                    rl[retry] = t_i
+                    retry += 1
+            for ii in range(retry):
                 self._ralloctry(cur, rl[ii], False)
             end[n] = self._save(cur)
             pred_end = end[b.pred[0].id] if (b.npred == 1 and done[b.pred[0].id]) else None

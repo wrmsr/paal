@@ -11,6 +11,7 @@ import typing as ta
 
 from ... import _rt
 from ...mir.nodes import Const as MirConst
+from ...mir.nodes import ScalarConst
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import check
@@ -180,6 +181,8 @@ class DeoptEmitter:
             return prog.val(mv, is_ptr=isinstance(mv, MirConst))
 
         if isinstance(v, ConstInt):
+            if self._mir.relocating:
+                return prog.val(ScalarConst(v.value))
             return prog.const_u64(v.value)
 
         if isinstance(v, ConstBool):
@@ -651,7 +654,7 @@ class DeoptEmitter:
 
         elif isinstance(v, VirtualRangeIter):
             v_step = (
-                prog.const_u64(v.args[2].value)
+                self.hir_val(prog, v.args[2])
                 if isinstance(v.args[2], ConstInt) else
                 prog.val(viter_loads[('step', v)])
             )

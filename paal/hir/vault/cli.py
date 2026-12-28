@@ -405,6 +405,7 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
             'bundled_entry_stubs': res.bundled_entry_stubs,
             'bundled_ll_stubs': res.bundled_ll_stubs,
             'captured_share': round(res.captured_share, 4),
+            'bundled_share': round(res.bundled_share, 4),
             'total_text_bytes': res.total_text_bytes,
             'pack_bytes': res.pack_bytes,
             'build_seconds': round(res.build_seconds, 3),
@@ -414,7 +415,8 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         else:
             print(
                 f"Injected {res.bundled_artifacts} artifacts + {res.bundled_ll_stubs} ll_stubs "
-                f"({res.captured_share * 100:.1f}% compiler self-time, caps={res.cpu_caps_name}, "
+                f"({res.bundled_share:.1%} compiler self-time bundled, {res.captured_share:.1%} selected, "
+                f"caps={res.cpu_caps_name}, "
                 f"{res.pack_bytes / (1024 * 1024):.2f} MiB zstd / {res.total_text_bytes / (1024 * 1024):.2f} MiB text) "
                 f"into {inj['wheel']} in {res.build_seconds:.1f}s.",
             )
@@ -436,6 +438,7 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
         'bundled_entry_stubs': res.bundled_entry_stubs,
         'bundled_ll_stubs': res.bundled_ll_stubs,
         'captured_share': round(res.captured_share, 4),
+        'bundled_share': round(res.bundled_share, 4),
         'total_text_bytes': res.total_text_bytes,
         'pack_bytes': res.pack_bytes,
         'build_seconds': round(res.build_seconds, 3),
@@ -445,7 +448,8 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
     else:
         print(
             f'Bundled {res.bundled_artifacts} artifacts + {res.bundled_entry_stubs} entry_stubs + '
-            f'{res.bundled_ll_stubs} ll_stubs ({res.captured_share * 100:.1f}% compiler self-time, '
+            f'{res.bundled_ll_stubs} ll_stubs ({res.bundled_share:.1%} compiler self-time bundled, '
+            f'{res.captured_share:.1%} selected, '
             f'caps={res.cpu_caps_name}, {res.pack_bytes / (1024 * 1024):.2f} MiB zstd / '
             f'{res.total_text_bytes / (1024 * 1024):.2f} MiB text) -> {res.pack_path} in {res.build_seconds:.1f}s.',
         )

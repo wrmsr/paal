@@ -393,8 +393,11 @@ class LocalsLifter:
             if not 0 <= at < len(body.local_cells):
                 return False
             cell_val = body.local_cells[at]
+            # A non-resumable splice keeps the caller's CALL as its frame state. Preserve the cell owner
+            # for vault validation because that instruction no longer identifies this LOAD_DEREF.
             value = self._graph.emit_at(LoadField(
                 args=[cell_val],
+                cls=types.CellType,
                 offset=_CELL_REF,
                 valid_offset=0,
                 state=self._frames.frame_state_at(instr),

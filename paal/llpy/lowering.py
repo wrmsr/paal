@@ -3,6 +3,7 @@ import ast
 import types
 import typing as ta
 
+from .. import _rt
 from ..mir.builder import FunctionBuilder
 from ..mir.nodes import Alloc
 from ..mir.nodes import Block
@@ -10,6 +11,7 @@ from ..mir.nodes import Const
 from ..mir.nodes import Conv
 from ..mir.nodes import Copy
 from ..mir.nodes import Phi
+from ..mir.nodes import ScalarConst
 from ..mir.nodes import Temp
 from ..mir.nodes import Ty
 from ..mir.nodes import Value
@@ -49,6 +51,12 @@ from .types import MType
 
 
 ##
+
+
+_TYPE_FLAGS: ta.Mapping[str, int] = frozendict({
+    key.upper(): val for key, val in _rt.get_ll_layout().items()
+    if key.startswith('tpflags_') and not key.endswith('_addr') and type(val) is int
+})
 
 
 @dc.dataclass(slots=True)
@@ -544,7 +552,17 @@ class _Compiler:
             return Val(b.rem(lhs.v, rhs.v, ty=ty) if mt.signed else b.urem(lhs.v, rhs.v, ty=ty), mt)
 
         if isinstance(op, ast.BitAnd):
-            return Val(b.and_(lhs.v, rhs.v, ty=ty), mt)
+            # Mark the mask at its use, after promotion to u64. A flag (e.g. Py_TPFLAGS_LONG_SUBCLASS)
+            # can have the same bits as a mapped address, even in this same function.
+            mask = rhs.v
+            if (
+                    isinstance(node.left, ast.Attribute) and node.left.attr == 'tp_flags' and
+                    isinstance(node.right, ast.Name) and node.right.id not in self._env and
+                    type(mask) is Const and type(flag := self.current_ns().get(node.right.id)) is int and
+                    mask.value == flag == _TYPE_FLAGS.get(node.right.id)
+            ):
+                mask = ScalarConst(mask.value)
+            return Val(b.and_(lhs.v, mask, ty=ty), mt)
 
         if isinstance(op, ast.BitOr):
             return Val(b.or_(lhs.v, rhs.v, ty=ty), mt)

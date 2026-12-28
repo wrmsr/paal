@@ -576,7 +576,8 @@ def ensure_cached_ll_stub(
             inflight = reg._in_flight.get(key)  # noqa: SLF001
             if inflight is None:
                 ev = threading.Event()
-                reg._in_flight[key] = (tid, ev)  # noqa: SLF001
+                claim = (tid, ev)
+                reg._in_flight[key] = claim  # noqa: SLF001
                 break
 
             owner_tid, ev = inflight
@@ -652,7 +653,8 @@ def ensure_cached_ll_stub(
         if not prev_disabled:
             _rt.set_thread_disabled(False)
         with reg._lock:  # noqa: SLF001
-            if reg._in_flight.get(key) == (tid, ev):  # noqa: SLF001
+            # A fallback may already have released this claim and let a different resolver take over.
+            if reg._in_flight.get(key) is claim:  # noqa: SLF001
                 reg._in_flight.pop(key, None)  # noqa: SLF001
                 ev.set()
 

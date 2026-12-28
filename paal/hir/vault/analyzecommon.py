@@ -9,6 +9,7 @@ from ..ir.ops import Const
 from ..ir.ops import GuardFieldIs
 from ..ir.ops import LoadField
 from ..ir.ops import Op
+from ..lowering.resuming import packed_next_offset
 from .artifact import CodeStateSlot
 from .artifact import ObjAddrSlot
 from .artifact import PatchSlot
@@ -101,6 +102,9 @@ class AnalyzeCtx:
 
     def register_callee_frames(self, callee: ta.Any) -> None:
         for cf in callee.chain():
+            # Admit only the exact offset/flag combination emitted for this frame, still subject to the map audit.
+            if cf.push_null or cf.discard_result:
+                self.op_extra_imms.add(packed_next_offset(cf))
             fref = self.register_obj(cf.func)
             self.add_pin(fref)
             cf_code = cf.func.__code__
@@ -296,6 +300,7 @@ def _record_load_field_validation(
             op.offset == _OBJ.cell_ref_offset and
             (
                 owner_cls is _CELL_TYPE or
+                (owner_cls is None and op.cls is _CELL_TYPE and not op.attr and not op.cold_attr) or
                 (sci_lf is not None and sci_lf[1].opinfo.name in ('LOAD_DEREF', 'LOAD_CLASSDEREF'))
             )
     ):

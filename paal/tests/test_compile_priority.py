@@ -170,6 +170,43 @@ def test_compile_queue_backpressure_raises_effective_threshold_and_recovers(requ
         _rt.uninstall()
 
 
+def test_self_no_enqueue_records_deopts_without_scheduling_a_storm(request) -> None:
+    if request.config.getoption('--hookless'):
+        pytest.skip('direct _rt.install hook test')
+
+    fn = _make(0)['hot']
+    mem = _make_deopting_rote(fn)
+    _rt.install(threshold=10 ** 9, fresh=True, storm_window_ns=0)
+    try:
+        _rt.attach_code(fn.__code__, mem, 0, {})
+        _rt.set_thread_self_accel(True, enqueue=False)
+        for _ in range(64):
+            assert fn(1) == 2
+        st = _rt.get_code_state(fn.__code__)
+        assert st['deopts'] == 64 and sum(st['deopt_sites'].values()) == 64
+        assert st['entry'] != 0
+        assert _rt.get_compile_queue_length() == 0
+
+        _rt.set_thread_self_accel(True, enqueue=True)
+        for _ in range(64):
+            assert fn(1) == 2
+        assert _rt.get_code_state(fn.__code__)['entry'] == 0
+        assert _rt.get_queue_stats()['self_tier_up'] == 1
+
+        # Suppression is for ordinary storms only. A failed dependency must still invalidate its entry immediately.
+        dep = _rt.RawWords(1)
+        dep.write_u64(0, 0)
+        invalid = _make(0)['hot']
+        _rt.attach_code(invalid.__code__, mem, 0, {'keep': dep}, 0, False, dep.addr)
+        _rt.set_thread_self_accel(True, enqueue=False)
+        assert invalid(1) == 2
+        assert _rt.get_code_state(invalid.__code__)['entry'] == 0
+        assert _rt.get_queue_stats()['self_tier_up'] == 2
+    finally:
+        _rt.set_thread_self_accel(False)
+        _rt.uninstall()
+
+
 def test_slow_rare_deopts_outside_storm_window_do_not_detach_or_enqueue(request) -> None:
     if request.config.getoption('--hookless'):
         pytest.skip('direct _rt.install hook test')

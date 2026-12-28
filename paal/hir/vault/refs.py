@@ -186,6 +186,7 @@ def _build_singletons() -> tuple[dict[str, object], dict[int, str]]:
         ('re.Match', re.Match),
         ('builtins.dict', builtins.__dict__),
         ('list_iter', type(iter([]))),
+        ('list_reverseiter', type(reversed([]))),
         ('tuple_iter', type(iter(()))),
         ('range_iter', type(iter(range(0)))),
         ('str_iter', type(iter(''))),

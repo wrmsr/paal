@@ -297,6 +297,7 @@ class VaultRouter:
         self._shared_store: DiskCacheStore | None = None
         self._bundled_store: PackStore | None = None
         self._stubs_store: PackStore | None = None
+        self._cache_key: str | None = None
 
         if self._cache_dir is not None:
             self._fixed_store = DiskCacheStore(self._cache_dir, self._store_config)
@@ -351,6 +352,9 @@ class VaultRouter:
 
     @property
     def cache_key(self) -> str:
+        if (key := self._cache_key) is not None:
+            return key
+
         parts = [f'router:{self._arch}:{self._cpu_caps:x}:{self._epoch}']
         st = self.stubs_store()
         if st is not None:
@@ -359,7 +363,12 @@ class VaultRouter:
             parts.append(self._shared_store.pack_dir)
         if self._bundled_store is not None:
             parts.append(self._bundled_store.pack_dir)
-        return '|'.join(parts)
+        key = '|'.join(parts)
+        # Only the fixed or resolved paal pycache store is stable. A shared store can become read-only,
+        # and a scratch thread may temporarily fall back to another layer before the pycache store exists.
+        if st is not None and st is self._stubs_store:
+            self._cache_key = key
+        return key
 
     @property
     def is_fixed_dir(self) -> bool:

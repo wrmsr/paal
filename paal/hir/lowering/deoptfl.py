@@ -162,7 +162,7 @@ def _emit_fl_pack_virtual_iter(
 
     if isinstance(v, VirtualRangeIter):
         v_step = (
-            prog.const_u64(v.args[2].value)
+            emit.hir_val(prog, v.args[2])
             if isinstance(v.args[2], ConstInt) else
             prog.val(viter_loads[('step', v)])
         )

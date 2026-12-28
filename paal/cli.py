@@ -208,6 +208,12 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
         help='eagerly bootstrap vault itself and preload compiler packages on install (implies --vault)',
     )
     parser.add_argument(
+        '--vault-adaptive-self',
+        action='store_true',
+        default=False,
+        help='keep compiling compiler code after --vault-preload-self loads a compiler artifact',
+    )
+    parser.add_argument(
         '--vault-preload-modules',
         default=None,
         help='comma-separated module prefixes to preload from vault on install (implies --vault)',
@@ -277,6 +283,7 @@ def _config_from_namespace(args: argparse.Namespace) -> InstallConfig:
         args.vault_read_only or
         args.vault_no_compact or
         args.vault_preload_self or
+        args.vault_adaptive_self or
         args.vault_preload_modules is not None or
         args.vault_preload_workers is not None,
     )
@@ -291,6 +298,7 @@ def _config_from_namespace(args: argparse.Namespace) -> InstallConfig:
             read_only=bool(args.vault_read_only),
             auto_compact=not bool(args.vault_no_compact),
             preload_self=bool(args.vault_preload_self),
+            adaptive_self=bool(args.vault_adaptive_self),
             preload_modules=vault_preload_modules,
             preload_workers=args.vault_preload_workers if args.vault_preload_workers is not None else 1,
         )

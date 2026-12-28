@@ -326,12 +326,15 @@ class CachingHirEngine(HirEngine):
             *,
             runtime: JitRuntime,
             self_module_prefixes: ta.Sequence[str] = (),
+            adaptive_self: bool = False,
     ) -> dict[str, int]:
         """
         Execute boot-time vault preloading configured on `VaultConfig` (`preload_self` / `preload_modules`).
         When `preload_self=True`, warms vault and native backend modules on the clean thread, bootstraps
         `hir.vault` itself first (interpreted), and then preloads the compiler packages and any user
-        `preload_modules` using the just-loaded compiled vault code.
+        `preload_modules` using the just-loaded compiled vault code. After a compiler hit, self mode uses
+        the loaded compiler without scheduling additional compiler jobs unless `adaptive_self=True`.
+        Vault bootstrap and hits on user modules alone leave live self compilation enabled.
         """
 
         warm_vault(run_clean=runtime.run_clean)
@@ -352,7 +355,9 @@ class CachingHirEngine(HirEngine):
                 workers=self.config.preload_workers,
                 self_accel=runtime.self_accel,
                 bootstrap_vault=True,
+                compiler_prefixes=self_module_prefixes,
             )
+            self.self_enqueue = adaptive_self or not res['compiler_loaded']
             self.last_preload = res
             return res
 
@@ -375,6 +380,7 @@ class CachingHirEngine(HirEngine):
             'missing': 0,
             'stubs_from_cache': 0,
             'vault_bootstrapped': 0,
+            'compiler_loaded': 0,
         }
         self.last_preload = res
         return res
@@ -486,7 +492,7 @@ class CachingHirEngine(HirEngine):
         is_self = runtime.compiling_self if (enable_self_load and runtime is not None) else False
 
         if enable_self_load:
-            _rt.set_thread_self_accel(True, enqueue=not is_self)
+            _rt.set_thread_self_accel(True, enqueue=self.self_enqueue and not is_self)
             _rt.set_thread_disabled(False)
         try:
             if digest is None:
@@ -552,7 +558,7 @@ class CachingHirEngine(HirEngine):
                 continue
 
             if enable_self_load:
-                _rt.set_thread_self_accel(True, enqueue=not is_self)
+                _rt.set_thread_self_accel(True, enqueue=self.self_enqueue and not is_self)
                 _rt.set_thread_disabled(False)
             try:
                 loaded = materialize_artifact(
@@ -827,7 +833,7 @@ class CachingHirEngine(HirEngine):
         enable_self = runtime.self_accel and is_scratch_thread()
         try:
             if enable_self:
-                _rt.set_thread_self_accel(True, enqueue=not is_self)
+                _rt.set_thread_self_accel(True, enqueue=self.self_enqueue and not is_self)
                 _rt.set_thread_disabled(False)
             try:
                 s_site_plans = plan_sites(
@@ -910,7 +916,7 @@ class CachingHirEngine(HirEngine):
         data: _ScratchRelocData = payload
         enable_self_mat = runtime is not None and runtime.self_accel and _rt.is_thread_disabled()
         if enable_self_mat:
-            _rt.set_thread_self_accel(True, enqueue=not is_self)
+            _rt.set_thread_self_accel(True, enqueue=self.self_enqueue and not is_self)
             _rt.set_thread_disabled(False)
         try:
             loaded = materialize_artifact(
@@ -1145,7 +1151,7 @@ class CachingHirEngine(HirEngine):
             enable_self = runtime.self_accel and is_scratch_thread()
             try:
                 if enable_self:
-                    _rt.set_thread_self_accel(True, enqueue=not is_self)
+                    _rt.set_thread_self_accel(True, enqueue=self.self_enqueue and not is_self)
                     _rt.set_thread_disabled(False)
                 try:
                     made = made_from(md, dicts=dicts, resolve_code=runtime.resolve_code)
@@ -1424,6 +1430,7 @@ def preload_modules(
         warm_dataclasses: bool = True,
         self_accel: bool = False,
         bootstrap_vault: bool = False,
+        compiler_prefixes: ta.Sequence[str] = (),
 ) -> dict[str, int]:
     """
     Eagerly load, validate, materialize, and attach all cached artifacts for already-imported modules matching
@@ -1533,7 +1540,14 @@ def preload_modules(
             pair_stores.append((code, dicts, uinfo[0], uinfo[1]))
 
         use_self_accel = bool(self_accel) and _rt.is_installed()
-        prime_loaded = prime_skipped = prime_missing = 0
+
+        def compiler_hit(globs: dict[str, ta.Any]) -> bool:
+            mod = globs.get('__name__') if type(globs) is dict else None
+            if type(mod) is not str or mod == _VAULT_MOD_PREFIX or mod.startswith(_VAULT_MOD_PREFIX + '.'):
+                return False
+            return any(mod == p or mod.startswith(p + '.') for p in compiler_prefixes)
+
+        prime_loaded = prime_skipped = prime_missing = prime_compiler = 0
         if use_self_accel and runtime.hookless_session.is_active() and pair_stores:
             # In hookless mode, bootstrapped vault functions need one `PY_START` encounter + `swap_vectorcalls()`
             # before they dispatch natively via `vectorcall_entry`. Prime on the first cache hit and swap once so
@@ -1554,6 +1568,7 @@ def preload_modules(
                         continue
                     if engine.try_load_code(code, dicts, runtime=runtime, is_preload=True, digest=digest, key=key):
                         prime_loaded += 1
+                        prime_compiler += compiler_hit(dicts[0])
                         break
                     prime_skipped += 1
             finally:
@@ -1574,13 +1589,13 @@ def preload_modules(
                 ],
                 *,
                 accel: bool,
-        ) -> tuple[int, int, int]:
+        ) -> tuple[int, int, int, int]:
             if accel:
                 _rt.set_thread_self_accel(True, enqueue=False)
                 _rt.set_thread_disabled(False)
 
             try:
-                loc_loaded = loc_skipped = loc_missing = 0
+                loc_loaded = loc_skipped = loc_missing = loc_compiler = 0
                 for code, dicts, kset, qset in chunk:
                     if not kset or (qset is not None and code.co_qualname not in qset):
                         loc_missing += 1
@@ -1593,10 +1608,11 @@ def preload_modules(
 
                     if engine.try_load_code(code, dicts, runtime=runtime, is_preload=True, digest=digest, key=key):
                         loc_loaded += 1
+                        loc_compiler += compiler_hit(dicts[0])
                     else:
                         loc_skipped += 1
 
-                return loc_loaded, loc_skipped, loc_missing
+                return loc_loaded, loc_skipped, loc_missing, loc_compiler
             finally:
                 if accel:
                     _rt.set_thread_disabled(True)
@@ -1604,7 +1620,7 @@ def preload_modules(
 
         n_workers = max(1, min(workers, 8))
         if n_workers <= 1 or len(pair_stores) < 64:
-            loaded, skipped, missing = load_chunk(pair_stores, accel=use_self_accel)
+            loaded, skipped, missing, compiler = load_chunk(pair_stores, accel=use_self_accel)
         else:
             # Spawn raw `_thread` workers so no `threading.Thread` bootstrap/Condition/Event Python frames run
             # before `_worker_entry` sets `paal_rt_tls_disabled = True` (avoiding spurious compiles).
@@ -1612,7 +1628,7 @@ def preload_modules(
 
             step = (len(pair_stores) + n_workers - 1) // n_workers
             chunks = [pair_stores[i:i + step] for i in range(0, len(pair_stores), step)]
-            results: list[tuple[int, int, int] | None] = [None] * len(chunks)
+            results: list[tuple[int, int, int, int] | None] = [None] * len(chunks)
             errors: list[BaseException] = []
             dones = [_thread.allocate_lock() for _ in chunks]
             for lk in dones:
@@ -1649,6 +1665,7 @@ def preload_modules(
             loaded = sum(r[0] for r in results if r is not None)
             skipped = sum(r[1] for r in results if r is not None)
             missing = sum(r[2] for r in results if r is not None)
+            compiler = sum(r[3] for r in results if r is not None)
 
         if use_self_accel and runtime.hookless_session.is_active() and _rt.pending_swaps() > 0:
             runtime.flush_swaps()
@@ -1660,6 +1677,7 @@ def preload_modules(
             'missing': prime_missing + missing,
             'stubs_from_cache': int(stubs_from_cache),
             'vault_bootstrapped': vault_bootstrapped,
+            'compiler_loaded': prime_compiler + compiler,
         }
     finally:
         if not prev_disabled:

@@ -160,6 +160,15 @@ def pick_version_mask(versions: tuple[int, ...], *, min_mask: int = 0) -> int | 
     return None
 
 
+def relocatable_version_mask(versions: tuple[int, ...], mask: int) -> int:
+    # The caller already has a collision-free mask. Keep all its bits, and reserve more low bits for
+    # the different version tags a fresh process will assign. The largest table is still 16 KiB.
+    need = min(16 * len(versions), _TABLE_SIZES[-1])
+    if need <= mask + 1:
+        return mask
+    return (1 << (need - 1).bit_length()) - 1
+
+
 def versions_fit_mask(versions: tuple[int, ...], mask: int) -> bool:
     """Whether `versions` (at least 1 non-zero entry) fit in `mask + 1` slots (`mask >= 1`) with zero collisions."""
 

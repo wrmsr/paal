@@ -45,8 +45,10 @@ from ....targets import get_native_target
 from ....targets import parse_cpu_caps
 from ...profiling.reading import RecordedProfile
 from ...profiling.store import ProfileStore
+from ...runtime import compiling
 from ...runtime.compiling import Inputs
 from ...runtime.tiers import TIERS
+from .. import engine as vault_engine
 from ..artifact import CachedArtifact
 from ..artifact import HirMetadataSpec
 from ..artifact import RuntimeAddrSlot
@@ -690,6 +692,39 @@ def test_shared_cache_cross_venv_and_readonly_fallback(tmp_path: pathlib.Path) -
 # 5. Programmatic hot-set discovery, wheel bundling, cross-process reload, wheel injection, & CLI
 
 
+@pytest.mark.parametrize(('module', 'adaptive', 'expected'), [
+    ('paal.qbe.cfg', False, False),
+    ('paal.qbe.cfg', True, True),
+    ('paal.qbe_extra', False, True),
+    ('paal.hir.vault.loader', False, True),
+    ('app.model', False, True),
+])
+def test_self_preload_enqueue_policy(module: str, adaptive: bool, expected: bool) -> None:
+    # Feed one matching artifact through the real preload loop, without installing native code.
+    code = _bool_ref_sample.__code__.replace()
+    pairs = [(code, ({'__name__': module}, builtins.__dict__))]
+    store = unittest.mock.Mock()
+    store.list_code_keys_and_qualnames.return_value = ({vault_engine.code_digest(code).hex()}, None)
+    runtime = unittest.mock.Mock(self_accel=False)
+    eng = unittest.mock.Mock(direct_entries=False)
+    eng.config = VaultConfig(preload_self=True, preload_modules=('app',))
+    eng.router.read_stores_for_code.return_value = (store,)
+    eng.try_load_code.return_value = True
+    with (
+        unittest.mock.patch.object(vault_engine, 'warm_vault'),
+        unittest.mock.patch.object(compiling, 'warm_compiler'),
+        unittest.mock.patch.object(vault_engine, 'collect_module_codes', return_value=pairs),
+    ):
+        res = vault_engine.CachingHirEngine.preload_on_install(
+            eng,
+            runtime=runtime,
+            self_module_prefixes=('paal.qbe', 'paal.hir'),
+            adaptive_self=adaptive,
+        )
+    assert res['compiler_loaded'] == int(module == 'paal.qbe.cfg')
+    assert eng.self_enqueue is expected
+
+
 def test_programmatic_bundle_discovery_build_preload_and_wheel_injection(tmp_path: pathlib.Path) -> None:
     cfg = BundleConfig(
         target_share=0.40,
@@ -732,6 +767,17 @@ def test_programmatic_bundle_discovery_build_preload_and_wheel_injection(tmp_pat
         assert rdr.header.pack_flags & PACK_FLAG_BUNDLED
         assert rdr.header.cpu_caps == res.cpu_caps
         assert rdr.header.epoch == res.epoch
+        packed = {m.key.hex() for m in rdr.entries if m.kind == EntryKind.ARTIFACT}
+        seconds = sum(e.self_seconds for e in disc.compiler_entries if e.digest_hex in packed)
+        assert res.bundled_share == pytest.approx(seconds / disc.total_compiler_self_seconds)
+        manifest = json.loads(pathlib.Path(res.manifest_path).read_text())
+        assert manifest['bundled_share'] == round(res.bundled_share, 4)
+        assert manifest['missing_compiler'] == [
+            f'{e.module}:{e.qualname}' for e in disc.compiler_entries if e.digest_hex not in packed
+        ]
+        assert [e['bundled'] for e in manifest['vault_functions']] == [
+            e.digest_hex in packed for e in disc.vault_entries
+        ]
         for m in rdr.entries:
             assert m.source_relpath == ''
             assert m.source_mtime_ns == 0
@@ -750,6 +796,7 @@ def test_programmatic_bundle_discovery_build_preload_and_wheel_injection(tmp_pat
         paal.install(
             threshold=2,
             self_accel=True,
+            self_threshold=32,
             vault=VaultConfig(
                 use_bundled=True,
                 bundled_dir=bdir,
@@ -761,6 +808,13 @@ def test_programmatic_bundle_discovery_build_preload_and_wheel_injection(tmp_pat
         try:
             eng = prt._RUNTIME._engine
             lp = dict(eng.last_preload or {})
+            self_jobs = []
+
+            def trace(kind, code, payload):
+                if kind in ('compiled', 'failed') and prt._RUNTIME.compiling_self:
+                    self_jobs.append(code.co_qualname)
+
+            prt.add_runtime_trace_listener(trace)
 
             def user_work(n):
                 s = 0
@@ -776,6 +830,8 @@ def test_programmatic_bundle_discovery_build_preload_and_wheel_injection(tmp_pat
                 assert user_work(60) == exp
             print(json.dumps({
                 'last_preload': lp,
+                'self_enqueue': eng.self_enqueue,
+                'self_jobs': self_jobs,
                 'errors': len(eng.errors),
                 'cache_errors': len(eng._cache_errors),
                 'user_compiled': paal.is_compiled(user_work),
@@ -790,6 +846,8 @@ def test_programmatic_bundle_discovery_build_preload_and_wheel_injection(tmp_pat
     assert r_reload['last_preload']['loaded'] >= 5, r_reload
     assert r_reload['last_preload']['stubs_from_cache'] == 1, r_reload
     assert r_reload['last_preload']['vault_bootstrapped'] >= 1, r_reload
+    assert r_reload['last_preload']['compiler_loaded'] >= 1, r_reload
+    assert r_reload['self_enqueue'] is False and not r_reload['self_jobs'], r_reload
     assert r_reload['errors'] == 0 and r_reload['cache_errors'] == 0, r_reload
     assert r_reload['user_compiled'] is True, r_reload
     assert sorted(os.listdir(bundle_out)) == before_files

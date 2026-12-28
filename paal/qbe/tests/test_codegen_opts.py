@@ -17,6 +17,7 @@ from ..amd64 import targ as amd64_targ
 from ..arm64 import targ as arm64_targ
 from ..asmemit import AsmOut
 from ..driver import Driver
+from ..rega import _Rega
 from . import fuzz
 
 
@@ -426,6 +427,39 @@ export function l $sum_ret(l %n) {
         lines = [ln.strip() for ln in asm.splitlines() if ln.strip()]
         ret_idx = next(i for i, ln in enumerate(lines) if ln == 'ret' and i > 4)
         assert not (lines[ret_idx - 1].startswith('mov') and lines[ret_idx - 1].endswith(', %rax')), asm
+
+
+@pytest.mark.parametrize('arch', ['amd64', 'arm64'])
+def test_rega_skips_temporaries_seeded_by_successors(arch, monkeypatch):
+    # The loop has live-outs to allocate, but its predecessor can inherit its assignments.
+    original = _Rega._ralloctry
+    attempts = 0
+
+    def observe(self, m, t, try_):
+        nonlocal attempts
+        if try_:
+            assert m.reg[t] == -1
+            attempts += 1
+        return original(self, m, t, try_)
+
+    monkeypatch.setattr(_Rega, '_ralloctry', observe)
+    il = """
+export function l $count(l %n, l %a, l %b) {
+@start
+    jmp @head
+@head
+    %i =l phi @start 0, @head %next
+    %s =l phi @start %a, @head %sum
+    %sum =l add %s, %b
+    %next =l add %i, 1
+    %more =w csltl %next, %n
+    jnz %more, @head, @done
+@done
+    ret %sum
+}
+"""
+    _compile_both_and_check_parity(il, arch)
+    assert attempts > 0
 
 
 @pytest.mark.parametrize('arch', ['amd64', 'arm64'])

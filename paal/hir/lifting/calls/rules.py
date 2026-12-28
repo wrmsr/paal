@@ -1076,6 +1076,8 @@ class CallRules:
         if known is None and not many and (speculate or isinstance(callee, Const)):
             known = self._known_function(callee, nargs)
 
+        # Keep a statically known target, but use the ordinary boxed call window at a despecialized site.
+        # A missing unboxed or synchronous coroutine entry would otherwise force another side exit.
         fl_keep_locals, fl_skip_int_mask, fl_skip_float_mask = self._check_frameless_keep_locals(
             callee,
             has_self_pre,
@@ -1084,7 +1086,7 @@ class CallRules:
             record,
             builtin,
             target,
-            known,
+            known if speculate else None,
             many=many,
         )
 
@@ -1134,7 +1136,7 @@ class CallRules:
             known_fn=known_fn,
             c_plan=c_plan,
         )
-        if isinstance(op, CallKnown):
+        if speculate and isinstance(op, CallKnown):
             if self._try_coro_sync_call(instr, op, callee, n_in):
                 return True
             self._try_specialize_unboxed_call(op, then)

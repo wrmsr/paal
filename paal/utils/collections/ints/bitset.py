@@ -1095,6 +1095,14 @@ class SparseBitIntSet:
             return
         shift = rem
         if na + rem > len(ab):
+            # The prefix up to ia survives. Each remaining subtraction key can eliminate at most one incoming
+            # word. If even this lower bound forces growth to the same size class as the upper bound, merge
+            # directly into the new buffer without walking the suffix twice.
+            lower = ia + rem - (nc - ic)
+            if lower > len(ab) and (lower - 1).bit_length() == (na + rem - 1).bit_length():
+                _sparse_ior_sub_grow(self, add_src, sub_src, ia, ib, ic, na + rem)
+                return
+
             # Count exact surviving missing keys in `(add_src - sub_src)[ib:nb]` to avoid false buffer growth.
             ja = ia
             jb = ib

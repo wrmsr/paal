@@ -148,6 +148,20 @@ def _pure_sort_key(obj: object) -> tuple[int, ta.Any] | None:
     return (rank, obj)
 
 
+def _is_bounded_int_table(tup: tuple[object, ...]) -> bool:
+    # QBE's per-opcode tables (PIN, ISCMP, etc.) have more than 64 entries. Bound both dimensions so the
+    # larger limit cannot multiply recursively. Every leaf still goes through normal exact-value validation.
+    if len(tup) > 256:
+        return False
+    for item in tup:
+        if type(item) is tuple:
+            if len(item) > 4 or any(type(v) is not int and type(v) is not bool for v in item):
+                return False
+        elif type(item) is not int and type(item) is not bool:
+            return False
+    return True
+
+
 def _encode_const_value(obj: object, sym: RefSymbolizer, *, depth: int = 0) -> ObjRef | None:  # noqa: C901, PLR0911
     """Encode an immutable value constant into a process-independent `ObjRef` for `ValueEqualCheck`."""
 
@@ -169,7 +183,7 @@ def _encode_const_value(obj: object, sym: RefSymbolizer, *, depth: int = 0) -> O
 
     if tp is tuple:
         tup = ta.cast('tuple[object, ...]', obj)
-        if len(tup) > 64:
+        if len(tup) > 64 and (depth != 0 or not _is_bounded_int_table(tup)):
             return None
         items: list[ObjRef] = []
         for elem in tup:

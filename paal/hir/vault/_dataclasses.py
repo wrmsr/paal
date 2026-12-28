@@ -4195,7 +4195,7 @@ def _process_dataclass__9a5effa6edb1c96ebc27fec3686bb27725c7f7d1():
 
 
 @_register(
-    installer_sha1='8d868f48e1727f0d3aadb25e65ddc87bf0df424e',
+    installer_sha1='73e4bbb86b6b5fc7b05070cb0ea30e424e8e6422',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, None, False, False, False, False"
@@ -4216,21 +4216,23 @@ def _process_dataclass__9a5effa6edb1c96ebc27fec3686bb27725c7f7d1():
             "), 'instance', 'missing', False), (('total_text_bytes', True, True, None, True, False, None, False, None),"
             " 'instance', 'missing', False), (('pack_bytes', True, True, None, True, False, None, False, None), 'instan"
             "ce', 'missing', False), (('build_seconds', True, True, None, True, False, None, False, None), 'instance', "
-            "'missing', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,),"
-            " (False,), (None,), (None,)))"
+            "'missing', False), (('bundled_share', True, True, None, True, False, None, False, None), 'instance', 'valu"
+            "e', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False"
+            ",), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.bundle', 'BundleResult'),
     ),
 )
-def _process_dataclass__8d868f48e1727f0d3aadb25e65ddc87bf0df424e():
+def _process_dataclass__73e4bbb86b6b5fc7b05070cb0ea30e424e8e6422():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
+        __dc_gen__init__default__bundled_share__ = __dc_gen__spec__.fields[18].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -4261,13 +4263,14 @@ def _process_dataclass__8d868f48e1727f0d3aadb25e65ddc87bf0df424e():
                     self.captured_share == other.captured_share and
                     self.total_text_bytes == other.total_text_bytes and
                     self.pack_bytes == other.pack_bytes and
-                    self.build_seconds == other.build_seconds
+                    self.build_seconds == other.build_seconds and
+                    self.bundled_share == other.bundled_share
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('pack_path', 'manifest_path', 'arch', 'platform', 'cpu_caps', 'cpu_caps_name', 'epoch', 'revision', 'entry_modes', 'discovered_compiler', 'discovered_vault', 'bundled_artifacts', 'bundled_entry_stubs', 'bundled_ll_stubs', 'captured_share', 'total_text_bytes', 'pack_bytes', 'build_seconds'))
+        __dc_gen__frozen_field_names__ = frozenset(('pack_path', 'manifest_path', 'arch', 'platform', 'cpu_caps', 'cpu_caps_name', 'epoch', 'revision', 'entry_modes', 'discovered_compiler', 'discovered_vault', 'bundled_artifacts', 'bundled_entry_stubs', 'bundled_ll_stubs', 'captured_share', 'total_text_bytes', 'pack_bytes', 'build_seconds', 'bundled_share'))
 
         def __setattr__(
             self,
@@ -4310,6 +4313,7 @@ def _process_dataclass__8d868f48e1727f0d3aadb25e65ddc87bf0df424e():
                 self.total_text_bytes,
                 self.pack_bytes,
                 self.build_seconds,
+                self.bundled_share,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -4334,6 +4338,7 @@ def _process_dataclass__8d868f48e1727f0d3aadb25e65ddc87bf0df424e():
             total_text_bytes,
             pack_bytes,
             build_seconds,
+            bundled_share=__dc_gen__init__default__bundled_share__,
         ):
             __dc_gen__object_setattr__(self, 'pack_path', pack_path)
             __dc_gen__object_setattr__(self, 'manifest_path', manifest_path)
@@ -4353,6 +4358,7 @@ def _process_dataclass__8d868f48e1727f0d3aadb25e65ddc87bf0df424e():
             __dc_gen__object_setattr__(self, 'total_text_bytes', total_text_bytes)
             __dc_gen__object_setattr__(self, 'pack_bytes', pack_bytes)
             __dc_gen__object_setattr__(self, 'build_seconds', build_seconds)
+            __dc_gen__object_setattr__(self, 'bundled_share', bundled_share)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -4379,6 +4385,7 @@ def _process_dataclass__8d868f48e1727f0d3aadb25e65ddc87bf0df424e():
                 'total_text_bytes',
                 'pack_bytes',
                 'build_seconds',
+                'bundled_share',
             ),
             return_type=None,
         )
@@ -4404,7 +4411,8 @@ def _process_dataclass__8d868f48e1727f0d3aadb25e65ddc87bf0df424e():
                 f"captured_share={self.captured_share!r}, "
                 f"total_text_bytes={self.total_text_bytes!r}, "
                 f"pack_bytes={self.pack_bytes!r}, "
-                f"build_seconds={self.build_seconds!r}"
+                f"build_seconds={self.build_seconds!r}, "
+                f"bundled_share={self.bundled_share!r}"
                 ")"
             )
 

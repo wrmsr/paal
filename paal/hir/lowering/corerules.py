@@ -14,6 +14,7 @@ from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.layout import object_layout
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Phi as MirPhi
+from ...mir.nodes import ScalarConst
 from ...mir.nodes import Ty
 from ...utils import check
 from ..ir.ops import BoolNot
@@ -273,7 +274,7 @@ def _lower_const(lo: Lowerer, op: Const) -> LowerResult:
 
 @_consts.on(group='consts')
 def _lower_const_int(lo: Lowerer, op: ConstInt) -> LowerResult:
-    return MirConst(op.value)
+    return ScalarConst(op.value) if lo.mir.relocating else MirConst(op.value)
 
 
 @_consts.on(group='consts')

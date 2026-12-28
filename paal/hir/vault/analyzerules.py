@@ -63,6 +63,7 @@ from ..ir.optraits import ARRAY_ITEM_OPS
 from ..lifting.plans import plan_delete
 from ..lifting.plans import plan_delete_via_object
 from ..lifting.plans import plan_method_behind_dict
+from ..lifting.subtypes import relocatable_version_mask
 from ..lifting.tracking import IMMUTABLE_TYPES
 from ..lowering.entries import layout as entry_layout
 from ..matching import CompiledMatcher
@@ -174,6 +175,8 @@ def _an_guard_type(ctx: AnalyzeCtx, op: GuardType) -> None:
 
 
 def _an_guard_version_set(ctx: AnalyzeCtx, op: GuardVersionSet) -> None:
+    # Set this before lowering so the index in each body and the serialized table agree.
+    op.mask = relocatable_version_mask(op.versions, op.mask)
     ctx.add_pin(ctx.register_obj(op.base))
     if op.method_func is not None:
         ctx.add_pin(ctx.register_obj(op.method_func))

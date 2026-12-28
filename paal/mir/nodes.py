@@ -54,6 +54,15 @@ class Const(Value):
     value: int
 
 
+class ScalarConst(Const):
+    """
+    A known integer operand (e.g. an unboxed Python int or a type flag), even if its bits happen to name a
+    mapped address. Keep this distinction until relocation. Never use for pointers or unclassified constants.
+    """
+
+    __slots__ = ()
+
+
 ##
 # instructions (a body element; may define a result Temp)
 

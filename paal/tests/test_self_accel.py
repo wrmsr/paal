@@ -999,6 +999,8 @@ paal.install_from_config(Config(
     vault=VaultConfig(
         enabled=True,
         cache_dir=vdir,
+        # Exercise cold training even when the checkout already has a matching compiler bundle.
+        use_bundled=False,
         preload_self=True,
         preload_workers=2,
     ),
@@ -1102,6 +1104,8 @@ paal.install_from_config(Config(
     vault=VaultConfig(
         enabled=True,
         cache_dir=vdir,
+        # Only the first process's artifacts should contribute hits or skips on reload.
+        use_bundled=False,
         preload_self=True,
         preload_modules=('_self_vault_user_mod',),
         preload_workers=2,

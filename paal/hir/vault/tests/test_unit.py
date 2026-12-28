@@ -26,6 +26,8 @@ from ..artifact import DeoptTableSpec
 from ..artifact import HelperSlot
 from ..artifact import HirMetadataSpec
 from ..artifact import RawU64Slot
+from ..artifact import _from_tree
+from ..artifact import _to_tree
 from ..artifact import decode_artifact
 from ..artifact import decode_variants
 from ..artifact import encode_artifact
@@ -265,6 +267,21 @@ def _dummy_artifact(epoch: str = '0123456789abcdef', observed: bool = False) -> 
         hir_meta=hm,
         watch_dicts_refs=None,
     )
+
+
+def test_artifact_tree_decoder_checks_nested_tags_and_leaf_fields() -> None:
+    leaf = QualnameRef('example', 'Box')
+    mixed = (None, True, 7, b'text', 'str', (), OwnGlobalsDictRef(), (leaf, ObjTypeRef(leaf)))
+    assert _from_tree(_to_tree(mixed)) == mixed
+    assert _from_tree(_to_tree(leaf)) == leaf
+
+    tag, *_ = _to_tree(leaf)
+    bad: object
+    for bad in ((), (True,), (-1,), (10**9,), (tag, 'short'), (tag, 'ok', 'Box', []), (0, 42, (0, {}))):
+        with pytest.raises(ArtifactFormatError):
+            _from_tree(bad)
+        with pytest.raises(ArtifactFormatError):
+            _from_tree((0, 'prefix', bad, b'end'))
 
 
 def test_artifact_codec_and_corruption() -> None:

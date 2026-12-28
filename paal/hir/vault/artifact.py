@@ -497,25 +497,28 @@ def _to_tree(obj: object) -> ta.Any:
 
 
 def _from_tree(node: object) -> ta.Any:
-    tp = type(node)
-    if tp in _PRIMITIVE_TYPES:
-        return node
+    if type(node) is not tuple:
+        if type(node) in _PRIMITIVE_TYPES:
+            return node
+        raise ArtifactFormatError(f'unexpected serialized type: {type(node)}')
 
-    if tp is tuple:
-        t = ta.cast('tuple[ta.Any, ...]', node)
-        if not t or type(t[0]) is not int:
-            raise ArtifactFormatError('corrupt tuple tag')
-        tag = t[0]
-        if tag == 0:
-            return tuple(_from_tree(x) for x in t[1:])
+    if not node or type(node[0]) is not int:
+        raise ArtifactFormatError('corrupt tuple tag')
+    tag = node[0]
+    if tag:
         idx = tag - 1
         if not (0 <= idx < _N_DC):
             raise ArtifactFormatError(f'bad dataclass tag {idx}')
-        if len(t) - 1 != _DC_ARITIES[idx]:
+        if len(node) - 1 != _DC_ARITIES[idx]:
             raise ArtifactFormatError(f'bad arity for {_DC_CLASSES[idx].__name__}')
-        return _DC_CLASSES[idx](*(_from_tree(x) for x in t[1:]))
 
-    raise ArtifactFormatError(f'unexpected serialized type: {tp}')
+    # Most records are leaves. Keep the validated tuple for these and recurse only for nested fields.
+    fields = node[1:]
+    for x in fields:
+        if type(x) not in _PRIMITIVE_TYPES:
+            decoded = [v if type(v) in _PRIMITIVE_TYPES else _from_tree(v) for v in fields]
+            return _DC_CLASSES[idx](*decoded) if tag else tuple(decoded)
+    return _DC_CLASSES[idx](*fields) if tag else fields
 
 
 def _pack_blob(ver: int, obj: object, *, compress: bool) -> bytes:

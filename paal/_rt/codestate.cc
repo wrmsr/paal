@@ -1176,7 +1176,9 @@ note_deopt(
 
     uint32_t storm_cnt = _Py_atomic_load_uint32_relaxed(&code_state->storm_recompiles);
     uint32_t shift = storm_cnt >= 8 ? (storm_cnt - 7 > 3 ? 3u : storm_cnt - 7) : 0u;
-    if (!dep_invalid && !is_deopt_storm(delta, shift)) {
+    // A preload or self-compile may run READY code, but must not recursively schedule more compiles.
+    // Keep recording the sites for bundle settling. Invalid dependencies still need immediate handling.
+    if (!dep_invalid && (tls_self_no_enqueue || !is_deopt_storm(delta, shift))) {
         return true;
     }
 

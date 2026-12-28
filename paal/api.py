@@ -463,6 +463,7 @@ def install(
             vault_eng.preload_on_install(
                 runtime=_RUNTIME,
                 self_module_prefixes=_self_accel_module_prefixes(norm_self_packages),
+                adaptive_self=vault_cfg.adaptive_self,
             )
     finally:
         _rt.set_thread_disabled(False)

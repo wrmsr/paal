@@ -184,9 +184,13 @@ def _seed_class_and_global_hints(
             elif type(aval) is property or issubclass(type(aval), property):
                 fg = property.fget.__get__(aval)  # type: ignore[union-attr]
                 fs = property.fset.__get__(aval)  # type: ignore[union-attr]
+                # Generated accessors (e.g. Con.sym) can live in a module that doesn't bind the owner class.
+                # Retain the verified path through the pinned class when the function has no canonical name.
                 if type(fg) is types.FunctionType:
+                    sym.add_fallback_hint(fg, TypeAttrRef(cls_ref, aname, unwrap='fget'))
                     sym.hint_function(fg)
                 if type(fs) is types.FunctionType:
+                    sym.add_fallback_hint(fs, TypeAttrRef(cls_ref, aname, unwrap='fset'))
                     sym.hint_function(fs)
             elif type(aval) is functools.cached_property or issubclass(type(aval), functools.cached_property):
                 od = object.__getattribute__(aval, '__dict__')

@@ -33,6 +33,7 @@ from ...mir.nodes import Load
 from ...mir.nodes import Macro
 from ...mir.nodes import Phi as MirPhi
 from ...mir.nodes import Ret
+from ...mir.nodes import ScalarConst
 from ...mir.nodes import Store
 from ...mir.nodes import Temp
 from ...mir.nodes import Ty
@@ -123,7 +124,7 @@ class _PatchSym(MirValue):
 def _tag_inst_versions(inst: Inst, ver_map: ta.Mapping[int, PatchSlot], op: Op) -> Inst:
     """Replace 32-bit version `MirConst` operands emitted by `op` with `RelocConst(val, slot, is_u32=True)`."""
 
-    if isinstance(inst, Cmp) and inst.op in ('ceqw', 'cnew') and isinstance(inst.rhs, MirConst):
+    if isinstance(inst, Cmp) and inst.op in ('ceqw', 'cnew') and type(inst.rhs) is MirConst:
         slot = ver_map.get(inst.rhs.value)
         if slot is not None:
             return dc.replace(inst, rhs=RelocConst(inst.rhs.value, slot, is_u32=True))
@@ -132,7 +133,7 @@ def _tag_inst_versions(inst: Inst, ver_map: ta.Mapping[int, PatchSlot], op: Op) 
         # `StoreField` passes `(Ty.W, MirConst(op.version))` as arg 2 to `paal_store_attr_*`.
         new_args: list[Arg] | None = None
         for idx, a in enumerate(inst.args):
-            if a.ty is Ty.W and isinstance(a.val, MirConst) and a.val.value in ver_map:
+            if a.ty is Ty.W and type(a.val) is MirConst and a.val.value in ver_map:
                 if new_args is None:
                     new_args = list(inst.args)
                 new_args[idx] = Arg(Ty.W, RelocConst(a.val.value, ver_map[a.val.value], is_u32=True))
@@ -276,6 +277,10 @@ class RelocationLowerHooks(LowerHooks):
 def _lookup_slot(val: MirValue, addr_map: ta.Mapping[int, PatchSlot]) -> tuple[PatchSlot, bool] | None:
     if isinstance(val, RelocConst):
         return (val.slot, val.is_u32)
+
+    # Test provenance before looking up bits. The same value can occur as both a literal and a pointer.
+    if isinstance(val, ScalarConst):
+        return None
 
     if isinstance(val, MirConst):
         slot = addr_map.get(val.value)
@@ -583,7 +588,7 @@ def _collect_packed_shape_temps(
     for blk in fn.blocks:
         addr_slot: dict[str, int] = {}
         for inst in blk.insts:
-            if isinstance(inst, Add) and isinstance(inst.lhs, _PatchSym) and isinstance(inst.rhs, MirConst):
+            if isinstance(inst, Add) and isinstance(inst.lhs, _PatchSym) and type(inst.rhs) is MirConst:
                 addr_slot[inst.dst.name] = inst.rhs.value // 8
             elif isinstance(inst, Load):
                 sidx = 0 if isinstance(inst.addr, _PatchSym) else (
@@ -621,7 +626,8 @@ def _audit_surviving_constants(
         if not isinstance(v, MirConst):
             return
         val = v.value
-        if _in_mapped_memory(val, maps):
+        # Only a proven scalar may overlap a mapping. Membership in the numeric allowlist alone is insufficient.
+        if not isinstance(v, ScalarConst) and _in_mapped_memory(val, maps):
             raise UncacheableError('leaked_process_address', f'{val:#x} in {where}')
         if allow_packed_shape:
             return
@@ -943,6 +949,8 @@ def _build_deopt_table_spec(
             if slot is None:
                 raise UncacheableError('deopt_table_unknown_ptr', f'{ce.value:#x}')
             const_slots.append(slot)
+        elif isinstance(ce.mir_const, ScalarConst):
+            const_slots.append(RawU64Slot(ce.value))
         elif _in_mapped_memory(ce.value, maps):
             slot = addr_map.get(ce.value)
             if slot is None:

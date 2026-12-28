@@ -12,6 +12,7 @@ import typing as ta
 
 from ... import _rt
 from ...mir.nodes import Const as MirConst
+from ...mir.nodes import ScalarConst
 from ...mir.nodes import Temp
 from ...mir.nodes import Value as MirValue
 from ...qbe.types import LOC_CONST
@@ -280,7 +281,7 @@ class SiteProgram:
         """Encode a MIR value as a `ValRef` (deduplicating Temps in `site.vals`, placing Consts in `consts[]`)."""
 
         if isinstance(mv, MirConst):
-            if mv.value == 0 and type(mv) is MirConst and not is_ptr:
+            if mv.value == 0 and type(mv) in (MirConst, ScalarConst) and not is_ptr:
                 return V_NULL
             return self._builder.const_mir(mv, is_ptr=is_ptr)
         check.state(isinstance(mv, Temp), f'expected Temp, got {mv!r}')
@@ -798,7 +799,8 @@ class DeoptTableBuilder:
     def _add_const(self, value: int, *, is_ptr: bool, mir_const: MirConst | None = None) -> int:
         uval = value & 0xFFFFFFFFFFFFFFFF
         slot = getattr(mir_const, 'slot', None) if mir_const is not None else None
-        key = (uval, is_ptr, slot)
+        # An unclassified constant must still be audited even when its bits match a proven scalar.
+        key = (uval, is_ptr, slot, isinstance(mir_const, ScalarConst))
         idx = self._const_idx.get(key)
         if idx is None:
             idx = len(self._consts)

@@ -68,6 +68,7 @@ from .nodes import Rem
 from .nodes import Ret
 from .nodes import RetAddr
 from .nodes import Sar
+from .nodes import ScalarConst
 from .nodes import Shl
 from .nodes import Shr
 from .nodes import Store
@@ -155,7 +156,7 @@ class _Records:
                 t = temps[name] = il.Temp(name)
             return t
 
-        if vt is Const:
+        if vt is Const or vt is ScalarConst:
             return self._int(v.value)
 
         raise TypeError(v)
@@ -459,7 +460,7 @@ def _qbe_val(
         if r is not None:
             return r
         return _qbe_tmpref_new(tmph, tmps, name)
-    if vt is Const:
+    if vt is Const or vt is ScalarConst:
         return _qbe_con(con_refs, con, v.value)
     raise TypeError(v)
 

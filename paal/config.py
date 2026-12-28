@@ -60,6 +60,8 @@ class VaultConfig:
     preload_self: bool = False
     preload_modules: tuple[str, ...] = ()
     preload_workers: int = 1
+    # Keep compiling compiler code after a successful self preload. An empty preload always trains live.
+    adaptive_self: bool = False
 
 
 @dc.dataclass(frozen=True, kw_only=True)

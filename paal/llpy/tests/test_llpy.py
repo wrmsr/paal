@@ -21,6 +21,7 @@ from ..layouts import OBJ
 from ..layouts import PyList
 from ..layouts import PyObj
 from ..layouts import PyTuple
+from ..layouts import PyType
 from ..lib.ints import i64_bit_count
 from ..lib.ints import i64_bit_length
 from ..stubs import ensure_loaded
@@ -51,6 +52,12 @@ _LIST_TYPE: int = id(list)
 @mir_inline
 def _type_of(obj: ptr) -> ptr:
     return PyObj(obj).ob_type
+
+
+@mir_fn
+def _shadow_type_flag(tp: ptr, mask: u64) -> u64:
+    TPFLAGS_LONG_SUBCLASS: u64 = mask  # noqa: N806
+    return PyType(tp).tp_flags & TPFLAGS_LONG_SUBCLASS
 
 
 @mir_inline
@@ -147,6 +154,34 @@ def test_ll_layout_and_biased_refcount_phi_rewrite() -> None:
     a, b = ['alpha'], ['beta']
     assert fn_call(1, a, b, 0) is a
     assert fn_call(0, a, b, 0) is b
+
+
+def test_type_flag_mask_provenance() -> None:
+    from ...mir.nodes import And  # noqa: PLC0415
+    from ...mir.nodes import Const  # noqa: PLC0415
+    from ...mir.nodes import Function  # noqa: PLC0415
+    from ...mir.nodes import ScalarConst  # noqa: PLC0415
+    from ..lib.mappings import dict_probe0_i64_contains_inline  # noqa: PLC0415
+    from ..lib.mappings import set_probe0_i64_inline  # noqa: PLC0415
+
+    flag = LL['tpflags_long_subclass']
+    syms = SymbolTable(_rt.get_helper_addrs())
+
+    def mask(fn: Function) -> Const:
+        [rhs] = [
+            inst.rhs for blk in fn.blocks for inst in blk.insts
+            if isinstance(inst, And) and isinstance(inst.rhs, Const) and inst.rhs.value == flag
+        ]
+        return rhs
+
+    for probe in (dict_probe0_i64_contains_inline, set_probe0_i64_inline):
+        fn = compile_ast(probe, syms)
+        assert isinstance(mask(fn), ScalarConst)
+        for arch in ('amd64', 'arm64'):
+            assert assemble(fn, arch=arch, via_text=False) == assemble(fn, arch=arch, via_text=True)
+
+    # Same global spelling, instruction and value, but the mask comes from a local.
+    assert type(mask(compile_ast(_shadow_type_flag, syms, spec={'mask': flag}))) is Const
 
 
 def test_all_registered_stubs_assemble_cross_arch_via_text() -> None:

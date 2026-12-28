@@ -518,3 +518,19 @@ def test_sparse_bitset_inplace_merge_and_capacity_boundaries() -> None:
         big.discard(v)
         want_big.discard(v)
     assert big.to_list() == sorted(want_big)
+
+
+def test_sparse_ior_sub_growth_bounds() -> None:
+    # The first key overlaps, then subtraction removes a word before the first insertion and another after it.
+    sub = SparseBitIntSet([3 * 32, 5 * 32])
+    for existing, incoming in [
+        ([2, 7], range(2, 9)),  # lower and upper bounds both round to 16 u32s
+        ([2, 7, 8, 9], range(2, 10)),  # upper bound rounds to 32, exact growth needs only 16
+    ]:
+        dst = SparseBitIntSet([k * 32 for k in existing])
+        add = SparseBitIntSet([k * 32 for k in incoming])
+        assert len(dst._buf) == 8  # noqa: SLF001
+        assert dst.ior_sub_changed(add, sub)
+        assert len(dst._buf) == 16  # noqa: SLF001
+        assert dst.to_list() == [k * 32 for k in incoming if k not in (3, 5)]
+        assert not dst.ior_sub_changed(add, sub)

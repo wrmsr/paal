@@ -82,6 +82,14 @@ _VIRT_TUPLE2 = 12
 _OBJ = object_layout()
 
 
+def packed_next_offset(cf: CalleeFrame) -> int:
+    """Encode the exact continuation word consumed by hir_finish_pushed."""
+
+    if cf.next_offset < 0:
+        return -1
+    return cf.next_offset | (_PUSH_NULL if cf.push_null else 0) | (_DISCARD_RESULT if cf.discard_result else 0)
+
+
 @dc.dataclass(slots=True)
 class ActiveCallee:
     """A lazily materialized spliced callee frame chain active across a single call-out instruction."""
@@ -464,15 +472,8 @@ class CalleeResumer:
             elif level == 0 and leaf_offset is not None:
                 raw = leaf_offset
 
-            elif cf.next_offset >= 0:
-                raw = (
-                    cf.next_offset |
-                    (_PUSH_NULL if cf.push_null else 0) |
-                    (_DISCARD_RESULT if cf.discard_result else 0)
-                )
-
             else:
-                raw = -1
+                raw = packed_next_offset(cf)
 
             b.store(MirConst(raw), b.add(home, 8 * level * stride), ty=Ty.L)
             if has_ctors:

@@ -122,6 +122,7 @@ from ..matching import CompiledMatcher
 from .framelessrules import FRAMELESS_MAX_ARGS
 from .framelessrules import FramelessAllowCtx
 from .framelessrules import default_frameless_allow_matcher
+from .framelessrules import is_despecialized_call
 
 
 ##
@@ -599,6 +600,7 @@ def frameless_waiting_states(graph: Graph, code: types.CodeType) -> tuple[int, .
             if (
                 isinstance(op, CallKnown) and
                 op.is_generator and
+                not is_despecialized_call(op, graph.despecialized) and
                 op.exact and
                 op.self_known and
                 not op.await_coro and
@@ -1230,6 +1232,8 @@ def unboxed_waiting_states(graph: Graph, code: types.CodeType) -> tuple[int, ...
     for blk in reachable:
         for op in blk.ops:
             if isinstance(op, CallKnown):
+                if is_despecialized_call(op, graph.despecialized):
+                    continue
                 call_args = [op.args[1], *op.args[2:]] if op.has_self else list(op.args[2:])
                 if (
                     not op.unboxed_sig and

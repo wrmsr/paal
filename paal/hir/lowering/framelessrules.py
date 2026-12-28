@@ -276,7 +276,18 @@ def _fa_load_field(ctx: FramelessAllowCtx, op: LoadField) -> bool:
     return not op.cold_attr
 
 
+def is_despecialized_call(op: CallKnown, despecialized: frozenset[int]) -> bool:
+    # Offsets in a splice belong to a different code object.
+    return op.instr.offset in despecialized and op.state is not None and op.state.callee is None
+
+
 def _fa_call_known(ctx: FramelessAllowCtx, op: CallKnown) -> bool:
+    # A constant function can still be CallKnown after a storm. Its current frameless entry can disappear
+    # (e.g. both ends of the call are being recompiled together). Only a framed caller can fall back to
+    # hir_call_known without exiting at the very same CALL.
+    if is_despecialized_call(op, ctx.despecialized):
+        return False
+
     total = op.instr.oparg + (1 if op.has_self else 0)
     if op.await_coro:
         if not (op.exact and op.self_known and 0 <= total <= FRAMELESS_MAX_ARGS):

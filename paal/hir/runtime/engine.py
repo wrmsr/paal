@@ -395,6 +395,9 @@ class HirEngine:
 
         # Direct entries and generator resume stubs (docs/80, lowering.entries): on by default for hir.
         self.direct_entries = True
+        # A vault preload can supply the compiler up front. Continue running it in self mode without
+        # recursively scheduling more compiler work while compiling user code.
+        self.self_enqueue = True
         self.memory_model: ta.Literal['strict', 'relaxed'] = 'strict'
         self.compiled = 0  # compiles made from a profile (observability: tests, benches)
         self.by_tier: dict[str, int] = {}  # tier's name -> compiles
@@ -628,7 +631,7 @@ class HirEngine:
         try:
             enable_self = runtime.self_accel and is_scratch_thread()
             if enable_self:
-                _rt.set_thread_self_accel(True, enqueue=not is_self)
+                _rt.set_thread_self_accel(True, enqueue=self.self_enqueue and not is_self)
                 _rt.set_thread_disabled(False)
             try:
                 helpers = self._make_helpers(get_native_target())
