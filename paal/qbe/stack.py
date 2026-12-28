@@ -402,25 +402,6 @@ class _WideState:
             if r1 != -1:
                 live_w[slot_wi[r1]] |= slot_bit[r1]
 
-    def propagate_conflicts(self, n: int) -> None:
-        # A write by n records which other slots are live. Once n has a color, only uncolored
-        # neighbors still need the reverse edge. Edges already propagated to n never return.
-        nw = self.nw
-        interf_w = self.interf_w
-        colored_w = self.colored_w
-        nb = n * nw
-        ni = self.slot_wi[n]
-        nbit = self.slot_bit[n]
-        for k in range(nw):
-            m = interf_w[nb + k] & ~colored_w[k]
-            if m != 0:
-                off = k * _WBITS
-                while m != 0:
-                    bit = m & -m
-                    other = off + bit.bit_length() - 1
-                    interf_w[other * nw + ni] |= nbit
-                    m &= m - 1
-
     def color_slot(self, n: int) -> int:
         nw = self.nw
         ew = self.ew
@@ -435,16 +416,30 @@ class _WideState:
         for ek in range(ew):
             busy_w[ek] = 0
         nb = n * nw
+        ni = self.slot_wi[n]
+        nbit = self.slot_bit[n]
         for k in range(nw):
-            m = interf_w[nb + k] & colored_w[k]
-            if m != 0:
-                off = k * _WBITS
-                while m != 0:
-                    bit = m & -m
-                    other = off + bit.bit_length() - 1
-                    p = placed_pos[other]
-                    busy_w[pos_wi[p]] |= pos_bit2[p] if widths_arr[other] == 2 else pos_bit1[p]
-                    m &= m - 1
+            # Read each interference word once. Colored neighbors occupy positions. Uncolored
+            # neighbors will need the reverse edge when their own positions are chosen.
+            edges = interf_w[nb + k]
+            if edges == 0:
+                continue
+            off = k * _WBITS
+            colored = colored_w[k]
+            m = edges & ~colored
+            while m != 0:
+                bit = m & -m
+                other = off + bit.bit_length() - 1
+                interf_w[other * nw + ni] |= nbit
+                m &= m - 1
+
+            m = edges & colored
+            while m != 0:
+                bit = m & -m
+                other = off + bit.bit_length() - 1
+                p = placed_pos[other]
+                busy_w[pos_wi[p]] |= pos_bit2[p] if widths_arr[other] == 2 else pos_bit1[p]
+                m &= m - 1
 
         width = widths_arr[n]
         pos = -1
@@ -464,7 +459,7 @@ class _WideState:
         if pos < 0:
             return -1
         placed_pos[n] = pos
-        colored_w[self.slot_wi[n]] |= self.slot_bit[n]
+        colored_w[ni] |= nbit
         return pos
 
     def rewrite_blk(self, b: Blk) -> None:
@@ -711,7 +706,6 @@ def _reuse_slots_wide(
         pos = ws.color_slot(n)
         if pos < 0:
             return False
-        ws.propagate_conflicts(n)
         end_pos = pos + widths_arr[n]
         if end_pos > size:
             size = end_pos

@@ -7,6 +7,8 @@ object itself. A module's constant read in a small method, a module's function c
 """
 import builtins
 
+import pytest
+
 from ... import get_compiled_metadata
 from ...engines import get_engine
 from ...testing import wait_jit_idle
@@ -127,6 +129,32 @@ def test_a_body_that_reads_a_global_is_spliced_and_sees_the_global_change() -> N
         assert wait_jit_idle()
         assert use_doubled(m) == 10
         assert (get_compiled_metadata(use_doubled) or {}).get('kind') in ('hir', 'hir_first')
+
+
+@pytest.mark.parametrize('table', [
+    tuple((i, 0, 'fmt') for i in range(65)),
+    frozendict({(i, 0): 'fmt' for i in range(65)}),
+])
+def test_spliced_large_table_follows_the_callees_globals(table) -> None:
+    # The caller has a distinct binding for TABLE. A splice must watch the callee's dict.
+    callee = _module('table_callee')
+    caller = _module('table_caller')
+    callee['TABLE'] = table
+    caller['TABLE'] = object()
+    exec('class Reader:\n    def read(self): return TABLE', callee)  # noqa: S102
+    exec('def read(r): return r.read()', caller)  # noqa: S102
+    read, r = caller['read'], callee['Reader']()
+    with hir_session():
+        assert drive(read, [(r,)])['kind'] == 'hir'
+        graph = graph_of(read)
+        assert 'ReadGlobal TABLE' in graph and 'CALL' not in graph, graph
+        assert read(r) is table
+        replacement = object()
+        callee['TABLE'] = replacement
+        assert all(read(r) is replacement for _ in range(30))
+        del callee['TABLE']
+        with pytest.raises(NameError):
+            read(r)
 
 
 def test_a_builtin_shadowed_by_a_global_after_the_compile_is_seen() -> None:

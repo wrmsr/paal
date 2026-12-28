@@ -454,8 +454,9 @@ class Builder:
 
     def _phi(self, rec: il.Phi) -> None:
         self._expect_body()
-        r = self._tmpref(rec.dst.name)
-        k, _ = self._cls(rec.dst.cls)
+        dst = rec.dst
+        r = self._tmpref(dst.name)
+        k, _ = self._cls(dst.cls)
         if k >= KSB:
             self.err('size class must be w, l, s, or d')
         if len(rec.incoming) > NPRED:
@@ -474,15 +475,16 @@ class Builder:
         if self._ps != PPHI and self._ps != PINS:
             self._expect_body()
         op = rec.op
-        if rec.dst is None:
+        # The inline field's getter materializes a fresh Def on every read.
+        dst = rec.dst
+        if dst is None:
             if not (_OSTOREB <= op <= _OSTORED or op in (_OVASTART, _OSTLRL, _OSTLRB)):
                 self.err('label, instruction or jump expected')
             r = R
             k = KW
         else:
-            d_name = rec.dst.name
-            d_cls = rec.dst.cls
-            r = self._tmpref(d_name)
+            d_cls = dst.cls
+            r = self._tmpref(dst.name)
             kk = _CLS_K.get(d_cls)
             if kk is None:
                 k, _ = self._cls(d_cls)
@@ -514,9 +516,10 @@ class Builder:
         r = R
         k = KW
         ty = 0
-        if rec.dst is not None:
-            r = self._tmpref(rec.dst.name)
-            k, ty = self._cls(rec.dst.cls)
+        dst = rec.dst
+        if dst is not None:
+            r = self._tmpref(dst.name)
+            k, ty = self._cls(dst.cls)
 
         self._curf.leaf = False
         fn = self._ref(rec.fn)
@@ -570,9 +573,10 @@ class Builder:
 
         r = R
         k = KL
-        if rec.dst is not None:
-            r = self._tmpref(rec.dst.name)
-            k, _ = self._cls(rec.dst.cls)
+        dst = rec.dst
+        if dst is not None:
+            r = self._tmpref(dst.name)
+            k, _ = self._cls(dst.cls)
             if k != KL:
                 self.err('coldmap destination must have class l')
         self._ins_tail(O.coldmap, k, r, INT(site_idx), R)
@@ -1053,13 +1057,11 @@ class Builder:
     def feed_all(self, records: ta.Iterable[il.Record]) -> None:
         ctx = self._ctx
         readers = self._readers
-        ins_cls = il.Ins
         for rec in records:
-            rt = type(rec)
-            if rt is ins_cls:
+            if type(rec) is il.Ins:
                 ctx.lnum = rec.loc
-                self._ins(ta.cast(il.Ins, rec))
-            elif (read := readers.get(rt)) is not None:
+                self._ins(rec)
+            elif (read := readers.get(type(rec))) is not None:
                 ctx.lnum = rec.loc
                 read(self, rec)
             else:

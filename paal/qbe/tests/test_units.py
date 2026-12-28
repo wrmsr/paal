@@ -7,6 +7,7 @@ import os.path
 import pytest
 
 from .. import bits
+from .. import load
 from .. import ops
 from .. import types
 from .. import util
@@ -36,6 +37,14 @@ from ..types import rtype
 
 
 ##
+
+
+def test_load_slice_masks():
+    # Partial overlaps can take any byte width, including non-powers of two.
+    for w in range(1, 10):
+        assert load._mask(w) == int.from_bytes(b'\xff' * min(w, 8))
+    with pytest.raises(ValueError, match='negative shift count'):
+        load._mask(0)
 
 
 def test_bits():

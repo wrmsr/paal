@@ -577,75 +577,75 @@ class _Gcm:
         stk_deps: list[list[int]] = []
         stk_pos: list[int] = []
 
-        def _push(idx_in: int) -> None:
-            ii = ins[idx_in]
-            if not GROUPED[ii.op]:
-                if done[idx_in]:
-                    return
-                deps: list[int] = []
-                if ii.op == O.coldmap:
-                    for vr in fn.cold_sites[rsval(ii.arg0)].vals:
-                        if ref_type(vr) == RTMP and ref_val(vr) != 0:
-                            t = tmp[ref_val(vr)]
+        # Expand a pending instruction here, then resume its parent after popping. Keeping the push in
+        # this loop avoids creating a closure (and cells even on the single-instruction fast path).
+        idx_in = n
+        while idx_in >= 0 or stk_lo:
+            if idx_in >= 0:
+                ii = ins[idx_in]
+                if not GROUPED[ii.op]:
+                    deps: list[int] = []
+                    if ii.op == O.coldmap:
+                        for vr in fn.cold_sites[rsval(ii.arg0)].vals:
+                            if ref_type(vr) == RTMP and ref_val(vr) != 0:
+                                t = tmp[ref_val(vr)]
+                                d = t.def_
+                                if t.bid == bid and d is not None and not done[d.iid]:
+                                    deps.append(d.iid)
+                    else:
+                        r, r1 = ii.arg0, ii.arg1
+                        if ref_type(r) == RTMP and ref_val(r) != 0:
+                            t = tmp[ref_val(r)]
                             d = t.def_
                             if t.bid == bid and d is not None and not done[d.iid]:
                                 deps.append(d.iid)
+                        if ref_type(r1) == RTMP and ref_val(r1) != 0:
+                            t = tmp[ref_val(r1)]
+                            d = t.def_
+                            if t.bid == bid and d is not None and not done[d.iid]:
+                                deps.append(d.iid)
+                    stk_grp.append(False)
+                    stk_lo.append(idx_in)
+                    stk_hi.append(idx_in + 1)
+                    stk_deps.append(deps)
+                    stk_pos.append(0)
                 else:
-                    r, r1 = ii.arg0, ii.arg1
-                    if ref_type(r) == RTMP and ref_val(r) != 0:
-                        t = tmp[ref_val(r)]
-                        d = t.def_
-                        if t.bid == bid and d is not None and not done[d.iid]:
-                            deps.append(d.iid)
-                    if ref_type(r1) == RTMP and ref_val(r1) != 0:
-                        t = tmp[ref_val(r1)]
-                        d = t.def_
-                        if t.bid == bid and d is not None and not done[d.iid]:
-                            deps.append(d.iid)
-                stk_grp.append(False)
-                stk_lo.append(idx_in)
-                stk_hi.append(idx_in + 1)
-                stk_deps.append(deps)
-                stk_pos.append(0)
-            else:
-                g0, g1 = igroup(b, idx_in)
-                deps = []
-                for gidx in range(g0, g1):
-                    if done[gidx]:
-                        continue
-                    gi = ins[gidx]
-                    r = gi.arg0
-                    if ref_type(r) == RTMP and ref_val(r) != 0:
-                        t = tmp[ref_val(r)]
-                        d = t.def_
-                        if t.bid == bid and d is not None and not done[d.iid]:
-                            deps.append(d.iid)
-                    r = gi.arg1
-                    if ref_type(r) == RTMP and ref_val(r) != 0:
-                        t = tmp[ref_val(r)]
-                        d = t.def_
-                        if t.bid == bid and d is not None and not done[d.iid]:
-                            deps.append(d.iid)
-                stk_grp.append(True)
-                stk_lo.append(g0)
-                stk_hi.append(g1)
-                stk_deps.append(deps)
-                stk_pos.append(0)
+                    g0, g1 = igroup(b, idx_in)
+                    deps = []
+                    for gidx in range(g0, g1):
+                        if done[gidx]:
+                            continue
+                        gi = ins[gidx]
+                        r = gi.arg0
+                        if ref_type(r) == RTMP and ref_val(r) != 0:
+                            t = tmp[ref_val(r)]
+                            d = t.def_
+                            if t.bid == bid and d is not None and not done[d.iid]:
+                                deps.append(d.iid)
+                        r = gi.arg1
+                        if ref_type(r) == RTMP and ref_val(r) != 0:
+                            t = tmp[ref_val(r)]
+                            d = t.def_
+                            if t.bid == bid and d is not None and not done[d.iid]:
+                                deps.append(d.iid)
+                    stk_grp.append(True)
+                    stk_lo.append(g0)
+                    stk_hi.append(g1)
+                    stk_deps.append(deps)
+                    stk_pos.append(0)
 
-        _push(n)
-        while stk_lo:
+                idx_in = -1
+
             deps = stk_deps[-1]
             pos = stk_pos[-1]
-            pushed = False
             while pos < len(deps):
                 dep_iid = deps[pos]
                 pos += 1
                 if not done[dep_iid]:
                     stk_pos[-1] = pos
-                    _push(dep_iid)
-                    pushed = True
+                    idx_in = dep_iid
                     break
-            if pushed:
+            if idx_in >= 0:
                 continue
 
             is_grp = stk_grp.pop()

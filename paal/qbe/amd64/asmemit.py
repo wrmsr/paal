@@ -625,8 +625,11 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
             if abort is not None and (blk_i & 127) == 0:
                 abort()
             blk_i += 1
-            if (lbl or b.npred > 1) and any(pb.id >= b.id for pb in b.pred):
-                asm.align(16)  # (the text's `.p2align 4` ahead of a loop header's label)
+            if lbl or b.npred > 1:
+                for pb in b.pred:
+                    if pb.id >= b.id:
+                        asm.align(16)  # (the text's `.p2align 4` ahead of a loop header's label)
+                        break
             buf.bind(self._label(b))
             run_data: bytearray | None = None
             for i in b.ins:

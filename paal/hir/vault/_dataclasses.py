@@ -3934,65 +3934,67 @@ def _process_dataclass__88bfadcc06c02e8aa302812124ad124a57f8b674():
 
 
 @_register(
-    installer_sha1='9a5effa6edb1c96ebc27fec3686bb27725c7f7d1',
+    installer_sha1='dc7f434b31d73b0d82136f5dc146a5af917fd9df',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
             " False, False), ((('target_share', True, True, None, True, True, None, False, None), 'instance', 'value', "
-            "False), (('max_functions', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
-            "(('max_code_bytes', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_"
-            "bytecode', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('entry_modes',"
-            " True, True, None, True, True, None, False, None), 'instance', 'value', False), (('memory_model', True, Tr"
-            "ue, None, True, True, None, False, None), 'instance', 'value', False), (('direct_entries', True, True, Non"
-            "e, True, True, None, False, None), 'instance', 'value', False), (('include_vault', True, True, None, True,"
-            " True, None, False, None), 'instance', 'value', False), (('max_vault_functions', True, True, None, True, T"
-            "rue, None, False, None), 'instance', 'value', False), (('cpu_caps', True, True, None, True, True, None, Fa"
-            "lse, None), 'instance', 'value', False), (('revision', True, True, None, True, True, None, False, None), '"
-            "instance', 'value', False), (('epoch', True, True, None, True, True, None, False, None), 'instance', 'valu"
-            "e', False), (('corpus_modules', True, True, None, True, True, None, False, None), 'instance', 'value', Fal"
-            "se), (('corpus_max_functions', True, True, None, True, True, None, False, None), 'instance', 'value', Fals"
-            "e), (('corpus_max_bytecode', True, True, None, True, True, None, False, None), 'instance', 'value', False)"
-            ", (('compiler_packages', True, True, None, True, True, None, False, None), 'instance', 'value', False), (("
-            "'compile_workers', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('worke"
-            "rs', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('compress', True, Tr"
-            "ue, None, True, True, None, False, None), 'instance', 'value', False), (('write_manifest', True, True, Non"
-            "e, True, True, None, False, None), 'instance', 'value', False), (('pack_id', True, True, None, True, True,"
-            " None, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), ("
-            "), False, False), (), (False,), (False,), (None,), (None,)))"
+            "False), (('target_call_share', True, True, None, True, True, None, False, None), 'instance', 'value', Fals"
+            "e), (('max_functions', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('m"
+            "ax_code_bytes', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('max_byte"
+            "code', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('entry_modes', Tru"
+            "e, True, None, True, True, None, False, None), 'instance', 'value', False), (('memory_model', True, True, "
+            "None, True, True, None, False, None), 'instance', 'value', False), (('direct_entries', True, True, None, T"
+            "rue, True, None, False, None), 'instance', 'value', False), (('include_vault', True, True, None, True, Tru"
+            "e, None, False, None), 'instance', 'value', False), (('max_vault_functions', True, True, None, True, True,"
+            " None, False, None), 'instance', 'value', False), (('cpu_caps', True, True, None, True, True, None, False,"
+            " None), 'instance', 'value', False), (('revision', True, True, None, True, True, None, False, None), 'inst"
+            "ance', 'value', False), (('epoch', True, True, None, True, True, None, False, None), 'instance', 'value', "
+            "False), (('corpus_modules', True, True, None, True, True, None, False, None), 'instance', 'value', False),"
+            " (('corpus_max_functions', True, True, None, True, True, None, False, None), 'instance', 'value', False), "
+            "(('corpus_max_bytecode', True, True, None, True, True, None, False, None), 'instance', 'value', False), (("
+            "'compiler_packages', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('com"
+            "pile_workers', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('workers',"
+            " True, True, None, True, True, None, False, None), 'instance', 'value', False), (('compress', True, True, "
+            "None, True, True, None, False, None), 'instance', 'value', False), (('write_manifest', True, True, None, T"
+            "rue, True, None, False, None), 'instance', 'value', False), (('pack_id', True, True, None, True, True, Non"
+            "e, False, None), 'instance', 'value', False)), False), ((False,), (), ('add',), (False, False), ((), (), F"
+            "alse, False), (), (False,), (False,), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.vault.bundle', 'BundleConfig'),
     ),
 )
-def _process_dataclass__9a5effa6edb1c96ebc27fec3686bb27725c7f7d1():
+def _process_dataclass__dc7f434b31d73b0d82136f5dc146a5af917fd9df():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__compile_workers__ = __dc_gen__spec__.fields[16].default
-        __dc_gen__init__default__compiler_packages__ = __dc_gen__spec__.fields[15].default
-        __dc_gen__init__default__compress__ = __dc_gen__spec__.fields[18].default
-        __dc_gen__init__default__corpus_max_bytecode__ = __dc_gen__spec__.fields[14].default
-        __dc_gen__init__default__corpus_max_functions__ = __dc_gen__spec__.fields[13].default
-        __dc_gen__init__default__corpus_modules__ = __dc_gen__spec__.fields[12].default
-        __dc_gen__init__default__cpu_caps__ = __dc_gen__spec__.fields[9].default
-        __dc_gen__init__default__direct_entries__ = __dc_gen__spec__.fields[6].default
-        __dc_gen__init__default__entry_modes__ = __dc_gen__spec__.fields[4].default
-        __dc_gen__init__default__epoch__ = __dc_gen__spec__.fields[11].default
-        __dc_gen__init__default__include_vault__ = __dc_gen__spec__.fields[7].default
-        __dc_gen__init__default__max_bytecode__ = __dc_gen__spec__.fields[3].default
-        __dc_gen__init__default__max_code_bytes__ = __dc_gen__spec__.fields[2].default
-        __dc_gen__init__default__max_functions__ = __dc_gen__spec__.fields[1].default
-        __dc_gen__init__default__max_vault_functions__ = __dc_gen__spec__.fields[8].default
-        __dc_gen__init__default__memory_model__ = __dc_gen__spec__.fields[5].default
-        __dc_gen__init__default__pack_id__ = __dc_gen__spec__.fields[20].default
-        __dc_gen__init__default__revision__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__init__default__compile_workers__ = __dc_gen__spec__.fields[17].default
+        __dc_gen__init__default__compiler_packages__ = __dc_gen__spec__.fields[16].default
+        __dc_gen__init__default__compress__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__corpus_max_bytecode__ = __dc_gen__spec__.fields[15].default
+        __dc_gen__init__default__corpus_max_functions__ = __dc_gen__spec__.fields[14].default
+        __dc_gen__init__default__corpus_modules__ = __dc_gen__spec__.fields[13].default
+        __dc_gen__init__default__cpu_caps__ = __dc_gen__spec__.fields[10].default
+        __dc_gen__init__default__direct_entries__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__entry_modes__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__epoch__ = __dc_gen__spec__.fields[12].default
+        __dc_gen__init__default__include_vault__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__max_bytecode__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__max_code_bytes__ = __dc_gen__spec__.fields[3].default
+        __dc_gen__init__default__max_functions__ = __dc_gen__spec__.fields[2].default
+        __dc_gen__init__default__max_vault_functions__ = __dc_gen__spec__.fields[9].default
+        __dc_gen__init__default__memory_model__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__pack_id__ = __dc_gen__spec__.fields[21].default
+        __dc_gen__init__default__revision__ = __dc_gen__spec__.fields[11].default
+        __dc_gen__init__default__target_call_share__ = __dc_gen__spec__.fields[1].default
         __dc_gen__init__default__target_share__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__workers__ = __dc_gen__spec__.fields[17].default
-        __dc_gen__init__default__write_manifest__ = __dc_gen__spec__.fields[19].default
+        __dc_gen__init__default__workers__ = __dc_gen__spec__.fields[18].default
+        __dc_gen__init__default__write_manifest__ = __dc_gen__spec__.fields[20].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -4007,6 +4009,7 @@ def _process_dataclass__9a5effa6edb1c96ebc27fec3686bb27725c7f7d1():
             if other.__class__ is self.__class__:
                 return (
                     self.target_share == other.target_share and
+                    self.target_call_share == other.target_call_share and
                     self.max_functions == other.max_functions and
                     self.max_code_bytes == other.max_code_bytes and
                     self.max_bytecode == other.max_bytecode and
@@ -4032,7 +4035,7 @@ def _process_dataclass__9a5effa6edb1c96ebc27fec3686bb27725c7f7d1():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('target_share', 'max_functions', 'max_code_bytes', 'max_bytecode', 'entry_modes', 'memory_model', 'direct_entries', 'include_vault', 'max_vault_functions', 'cpu_caps', 'revision', 'epoch', 'corpus_modules', 'corpus_max_functions', 'corpus_max_bytecode', 'compiler_packages', 'compile_workers', 'workers', 'compress', 'write_manifest', 'pack_id'))
+        __dc_gen__frozen_field_names__ = frozenset(('target_share', 'target_call_share', 'max_functions', 'max_code_bytes', 'max_bytecode', 'entry_modes', 'memory_model', 'direct_entries', 'include_vault', 'max_vault_functions', 'cpu_caps', 'revision', 'epoch', 'corpus_modules', 'corpus_max_functions', 'corpus_max_bytecode', 'compiler_packages', 'compile_workers', 'workers', 'compress', 'write_manifest', 'pack_id'))
 
         def __setattr__(
             self,
@@ -4058,6 +4061,7 @@ def _process_dataclass__9a5effa6edb1c96ebc27fec3686bb27725c7f7d1():
         def __hash__(self):
             return hash((
                 self.target_share,
+                self.target_call_share,
                 self.max_functions,
                 self.max_code_bytes,
                 self.max_bytecode,
@@ -4086,6 +4090,7 @@ def _process_dataclass__9a5effa6edb1c96ebc27fec3686bb27725c7f7d1():
             self,
             *,
             target_share=__dc_gen__init__default__target_share__,
+            target_call_share=__dc_gen__init__default__target_call_share__,
             max_functions=__dc_gen__init__default__max_functions__,
             max_code_bytes=__dc_gen__init__default__max_code_bytes__,
             max_bytecode=__dc_gen__init__default__max_bytecode__,
@@ -4108,6 +4113,7 @@ def _process_dataclass__9a5effa6edb1c96ebc27fec3686bb27725c7f7d1():
             pack_id=__dc_gen__init__default__pack_id__,
         ):
             __dc_gen__object_setattr__(self, 'target_share', target_share)
+            __dc_gen__object_setattr__(self, 'target_call_share', target_call_share)
             __dc_gen__object_setattr__(self, 'max_functions', max_functions)
             __dc_gen__object_setattr__(self, 'max_code_bytes', max_code_bytes)
             __dc_gen__object_setattr__(self, 'max_bytecode', max_bytecode)
@@ -4137,6 +4143,7 @@ def _process_dataclass__9a5effa6edb1c96ebc27fec3686bb27725c7f7d1():
             set_qualname=True,
             annotation_fields=(
                 'target_share',
+                'target_call_share',
                 'max_functions',
                 'max_code_bytes',
                 'max_bytecode',
@@ -4166,6 +4173,7 @@ def _process_dataclass__9a5effa6edb1c96ebc27fec3686bb27725c7f7d1():
             return (
                 f"{self.__class__.__qualname__}("
                 f"target_share={self.target_share!r}, "
+                f"target_call_share={self.target_call_share!r}, "
                 f"max_functions={self.max_functions!r}, "
                 f"max_code_bytes={self.max_code_bytes!r}, "
                 f"max_bytecode={self.max_bytecode!r}, "

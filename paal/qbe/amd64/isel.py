@@ -1691,12 +1691,15 @@ class _Amd64Isel:
         if global_keys:
             tmp = fn.tmp
             for b in reversed(fn.rpo[:fn.nblk]):
-                if not any(
-                        ref_type(i.to) == RTMP and
-                        ref_val(i.to) in global_keys and
-                        tmp[ref_val(i.to)].nuse == 0
-                        for i in b.ins
-                ):
+                # Keep this scan in the pass itself. A generator would resume in ceval for each instruction.
+                for i in b.ins:
+                    if (
+                            ref_type(i.to) == RTMP and
+                            ref_val(i.to) in global_keys and
+                            tmp[ref_val(i.to)].nuse == 0
+                    ):
+                        break
+                else:
                     continue
                 out_ins: list[Ins] = []
                 for i in reversed(b.ins):

@@ -497,3 +497,291 @@ had 281 passes and three skips. The first cross-process vault test spanned a sou
 reported a changed epoch. It passed in isolation and all 18 vault and version-guard cases passed together
 on the finished tree, including rejection after a layout change. Ruff, flake8 and mypy passed on all 47
 changed Python files. Only amd64 ran natively. The full suite and sanitizer builds remain untested here.
+
+
+---
+
+## 9. Which frames are still in ceval?
+
+Start from `f3923165`, which includes §8. A bytecode handler in the PC samples tells us which operation CPython
+is performing. To identify its caller, save the current interpreter frame's executable pointer alongside the PC
+in the signal handler. After the timer stops, join the saved addresses with live Python functions and nested code
+objects. Keep unresolved addresses separate. Only attribute the bytecode handler samples this way. A Python
+frame can remain current while a native callee is running.
+
+For a second, independent view wrap the installed eval-frame hook on the compiling thread. Count entries and
+resumptions by code object, then forward to the original evaluator. Check that the attached entries stayed
+fixed for the batch. Direct native calls can bypass this hook. Use these counts to find repeated transitions,
+and the samples to estimate their cost. Run both probes separately from the timings.
+
+### 9.1 Where the records go
+
+[bench_qbe](../paal/tools/bench/bench_qbe.py) reads IL records before the clock starts, then hands them to
+[Builder](../paal/qbe/build.py) **inside** the clock. Normal compilation takes MIR straight to a QBE function
+in [the backend](../paal/mir/backend.py). The production path can therefore skip a substantial fraction of the
+interpreted work in this particular benchmark.
+
+One example is `il.Ins.dst`. It looks like a field read. It is a generated property which reconstructs a
+`Def` from inline storage. The builder tested it for `None`, then read the name and the class separately.
+Keep the first result for the duration of the instruction. The same applies to calls, phis and cold maps.
+Use the exact type check in the feed loop to narrow the record without a runtime `typing.cast`.
+
+### 9.2 Moving work back into compiled passes
+
+- Keep two short-circuit scans in [instruction selection](../paal/qbe/amd64/isel.py) and
+  [assembly emission](../paal/qbe/amd64/asmemit.py) inside their compiled loops. Each generator expression
+  used to resume in the interpreter for successive instructions or predecessors.
+- The iterative DFS in [global code motion](../paal/qbe/gcm.py) used a nested function to push a frame.
+  Keep the pending instruction index in the loop instead. This also removes the closure cells from the fast
+  path for instructions whose operands have already been scheduled.
+- In [stack coloring](../paal/qbe/stack.py) an interference word identifies both the colored neighbors whose
+  positions are busy and the uncolored neighbors which still need a reverse edge. Process both while the
+  word is in hand. A failed coloring abandons the entire scratch state.
+- [Vault warmup](../paal/hir/vault/warmup.py) now resolves the lazy `replace_` import on the clean thread.
+  The dependency comes from `Relocation.shifted` inlined into `CodeBuffer.finish`. Resolving it before
+  validation keeps the existing check on the module dictionary.
+
+### 9.3 A portable callee inside an uncacheable caller
+
+On the stdlib batch, one of the largest identifiable interpreter costs was
+[`_Amd64Emitfn._emitins`](../paal/qbe/amd64/emit.py). Compiling its callee `_emit_table` in isolation
+works. Splicing that same callee into `_emitins` captured two globals as guarded constants. One is a
+160-entry format map keyed by tuples, the other a 74-element table containing enum values. Serializing
+the caller would have to describe both tables and validate their contents in the loading process.
+
+Use the existing `ReadGlobal` path for a large tuple or frozen dictionary in a spliced body. The read
+returns an owned value and names the **callee's** dictionaries, which can differ from the root's. Keep
+the usual guards on the rest of the splice. Rebind and delete the global in a test with separate caller
+and callee namespaces. No new serialization format or relaxed vault validation is involved.
+
+A miniature pack trained with just these two candidates is a useful regression test. Before the change
+only the callee is portable. With the watched read, both fit in 63,256 bytes of native text.
+
+### 9.4 How to spend the remaining slots
+
+Counting eval-hook arrivals without a native entry on master gives 2,363,251 for the five QBE inputs and
+2,678,624 for the 60 stdlib functions. Over 99% in each case are outside the discovery list. Fixing every
+remaining failed load could only address a small part of this. Examples include 87,180 calls to
+`is_load` on QBE and 32,599 calls to `Branch.successors` on stdlib.
+
+Keep the self-time prefix, then use the remaining compiler slots in descending order of primitive
+calls from the same profile. Stop once the combined list accounts for 95% of eligible calls. Both
+parts share the 400-function cap. At emission, retain vault priority followed by the self-time prefix,
+then the supplementary entries, under the original 10 MiB text budget. `--target-call-share 0` selects
+by time alone. The target describes the discovery profile. Inlining, generator resumes, omitted
+functions and differing inputs can all change which calls actually reach the evaluator.
+
+For the experiment, take the full profile of the standard 100-input corpus (99 successful compilations,
+2,422 eligible functions). Hold the 310 previous compiler choices and 32 vault choices fixed, rebinding
+changed digests. Adding 83 compiler candidates takes the list from 88.0% to 95.0% of 51,049,128 primitive
+calls. Applying both cutoffs from scratch would give 316 + 81. Emit a second pack from the same training
+run without the additional choices to separate the effect of loading them from the source changes.
+
+### 9.5 Two ways a longer list can go wrong
+
+First, try the trimmed control from §9.4. Even though the retained artifacts are the same, a caller was
+trained with a native callee that is now missing. For example, `_Amd64SysvAsmEmitfn._operand` exits
+16,218 times after trimming, all at the two calls to `_getarg`. The five QBE cases added
+33,001 exits altogether, against eight on master. This control tests removal **after** training. It
+cannot tell us how a compiler trained from scratch with fewer candidates would have done. Check the
+deopt counters whenever a text budget cuts off the tail of a discovery list.
+
+Second, compiling a new helper can make the whole process look better in the hook counters while the
+helper falls straight back into ceval. The expanded pack loaded 422 entries and left only 1,056,366
+QBE arrivals without native code. But [`_mask`](../paal/qbe/load.py) itself exited 20,615 times on QBE
+and 8,721 times on stdlib, in one batch each. The first replay found the shift at offset 36, the second
+the multiply at 50. Building the eight-byte mask via `1 << 63` and then doubling it makes intermediates
+that cannot fit the compact integer representation. Avoid the arithmetic in the loop. Load one of the
+eight byte masks, covering partial overlaps too. Retain the original calculation for out-of-range widths.
+
+### 9.6 How much of the five-case result is the record reader?
+
+On master the record builder accounted for 423,764 evaluator arrivals without an attached entry.
+The generated `Ins.dst` and `Def.__init__` added 351,010. Together those frames accounted for 324
+of 941 interpreter samples. On stdlib the corresponding counts were zero. A separate timer around
+the §8 builder, subtracting the callback into the pass driver, charged 11.4% and 11.9% of two
+accelerated batches to record handling. Reading each destination once reduced the two generated
+functions to 125,983 arrivals in the intermediate build.
+
+To see what more coverage would buy, start from the 422-entry intermediate pack **before** the mask
+fix. Add ten missing loop, bitset and constant helpers. Then add eight record builder methods and the
+two generated functions. Choose the additions using the measured hot spots but train them on two
+different inputs, `opt_ShlexTest_oldSplit` and `opt_TestCase_assertSequenceEqual`. All twenty loaded
+and none exited during the five cases. Rotate the three processes on one CPU for each input, using
+all six orders. Compare the sums of thread times within each repetition.
+
+| Change | Additional text | Median speedup | Wins |
+| --- | ---: | ---: | ---: |
+| Add the ten backend helpers | 135,728 B | 0.990× | 2 / 6 |
+| Add the ten record helpers on top | 111,792 B | 1.109× | 6 / 6 |
+| Add both groups to the intermediate pack | 247,520 B | 1.111× | 5 / 6 |
+
+The 442-entry experiment left 471,958 arrivals without an entry and just 182 of 3,974 PC samples
+(4.6%) in identifiable handlers. Yet it was only about 11% faster than the 422-entry pack.
+The remaining time includes compiled passes, entry stubs, arithmetic and reference-count helpers,
+the allocator and other CPython C operations. Removing calls to the interpreter can also change
+those costs. The handler fraction alone cannot predict the speedup. Neither supplemental list is
+part of default discovery.
+
+### 9.7 Back to the production selection
+
+Run discovery once more on the edited tree with the normal defaults. Of 2,421 eligible functions,
+302 covered 88% of self-time. The call count selected another 88. The combined list covered 90.8% of
+self-time and 95.0% of calls. It shared 384 of the 393 compiler choices and 30 of the 32 vault choices
+from the controlled comparison. The vault list itself moved to 54. Use the fixed discovery inputs for
+timing, since an independently profiled list would also change the code being installed.
+
+| Portable baseline amd64 | Master | Revised |
+| --- | ---: | ---: |
+| Compiler bodies emitted | 307 / 310 | 391 / 393 |
+| Vault bodies emitted | 31 / 32 | 31 / 32 |
+| Total loaded | 337 / 338 | 422 / 422 |
+| Native text, bytes | 9,638,800 | 9,930,792 |
+| Compressed pack, bytes | 6,109,816 | 6,412,943 |
+| Exits during installation | 5 | 4 |
+| Additional exits during five QBE compiles | 8 | 8 |
+
+All 83 supplementary bodies fit. The remaining build failures were `expand_frame_stores`,
+`FunctionBuilder.add` and `_alloc_runtime_parts`. The first two captured function objects the
+symbolizer could not name, the last a type. The lazy import resolved during warmup accounts for
+one additional installation. The four startup exits are in `PackStore.has_ll_stub`. QBE had four
+each in `_is_wide_con` and `share_wide_consts`. None remained in `_mask`.
+
+The exit counts are from a dedicated site probe. Some timing processes recorded an additional
+exit in `SparseBitIntSet.union_update_changed` or `_LoadOpt._def`. Count the actual workload
+and the load path separately. On the stdlib hook probe there were no additional exits during
+compilation with either pack.
+
+### 9.8 What is still interpreted?
+
+| Separate probes | QBE master | QBE revised | Stdlib master | Stdlib revised |
+| --- | ---: | ---: | ---: | ---: |
+| Arrivals without native code | 2,363,251 | 1,056,366 | 2,678,624 | 1,687,056 |
+| Interpreter samples / total | 941 / 6,136 | 1,166 / 10,882 | 1,010 / 5,135 | 1,631 / 10,177 |
+| Interpreter share | 15.3% | 10.7% | 19.7% | 16.0% |
+| Installed body share | 38.7% | 47.8% | 28.7% | 30.4% |
+
+Count arrivals for one batch and sample four. The PC runs used different guest CPUs. Treat the
+percentages as estimates. On QBE 485 of the remaining 1,166 interpreter samples are in the record
+builder and the two generated functions above. The 98 samples in stack layout include 51 in
+`_flow_step_1`. On stdlib the costs are much more spread out. `is_instrumented`,
+`expand_frame_stores` and `dis._get_instructions_bytes` accounted for 34, 22 and 19 samples each.
+The `dis` module saw 98,668 arrivals without native code. Adding every missing compiler function
+would still leave the standard library, generated code and nested functions to consider.
+
+Only 48 QBE and 65 stdlib interpreter samples were unresolved. Another 5 and 29 were in frames
+with attached entries. On these inputs there is little evidence that a few unstable preloaded
+bodies explain most of the remaining interpreter time.
+
+### 9.9 Measuring the gap again
+
+Use two fresh checkouts at `f3923165`, one with the changes above. Rebuild both packs, with six
+build workers on master and four for the revised pack. No timings below include building the pack.
+For each tree run the identical inputs under ordinary CPython with no hook and under its own preloaded
+compiler. Use four balanced orders for those four arms, then two more pairs of the preloaded arms in
+opposite orders. Pin QBE to one vCPU and stdlib to another. Each trial gets a fresh interpreter and
+empty read-only cache directory. Both compiler batches queued zero compilations.
+
+| Median paired ratios | Five QBE cases | 60 stdlib functions |
+| --- | ---: | ---: |
+| Master over its plain CPython, compile CPU | 3.216× | 3.156× |
+| Revised over its plain CPython, compile CPU | 3.404× | 3.320× |
+| Revised over its plain CPython, wall including install | 2.322× | 2.527× |
+| Revised over master, compile CPU | 1.036× (3 / 6) | 1.093× (5 / 6) |
+| Revised over master, wall including install | 0.998× (3 / 6) | 1.067× (5 / 6) |
+
+The VM changed speed during the runs. Individual fresh-process QBE ratios against master ranged from
+0.80× to 1.16×. To reduce the time between measurements of the same input, keep three processes alive
+and alternate them on **one** CPU per workload. Use master preloaded, revised preloaded and revised
+unhooked. Run all six orders for each item and sum the thread times for each batch before taking
+ratios. The revised compiler beat master in all six repetitions on both workloads. QBE got **1.147×**
+(range 1.108–1.239×) and stdlib **1.048×** (1.006–1.117×). Against the revised unhooked process those
+were **3.453×** and **2.300×**. The persistent stdlib worker had two load misses, discussed below.
+
+On the live CBOR test, start the clock before installation, check 192 calls with a user queue barrier
+every 32, and wait for the last user compilation. Median wall went from 9.868 to 9.355 seconds, a
+paired 1.065× with four wins. Installation alone took 1.846 and 2.031 seconds respectively. All eight
+processes got the user function to HIR, made 105 requests, and reached full idle. Three more batches
+of 192 checked calls after the drain produced no further compilation events.
+
+### 9.10 The small version tables
+
+The table in §9.7 describes the site probe. The persistent stdlib driver loaded 420 of 422. Repeat
+just its installation in ten clean processes and all ten miss [`_qbe_val`](../paal/mir/render.py) and
+[`SiteProgram.val`](../paal/hir/lowering/deoptvm.py). Both check `Const.value`. Looking at the live
+types after installation gives versions 134293, 137621 and 137252. A 64-slot table maps them to
+21, 21 and 36. The first two are 3,328 apart. Even 256 slots would still alias them.
+
+Extend §8.3 with a 512-slot minimum at [relocation time](../paal/hir/lifting/subtypes.py). The
+observed set fits there. The four 64-slot, four 128-slot and four 256-slot tables would cost
+17 KiB more in total on the matched pack. Live compilation keeps its original sizing. The 4,096-slot
+ceiling and every reader check stay in place. This reduces the likelihood of a miss, without making
+a collision impossible.
+
+### 9.11 Rebuild with the independent list
+
+Take the fresh discovery from §9.7, verify the compiler digests and use normal pack emission with
+six workers. This includes the new portable mask minimum. The final build contains 388 / 390 compiler
+bodies and 53 / 54 vault bodies, with the same three build failures as §9.7. It uses 9,913,648 bytes
+of native text and 6,432,710 bytes on disk. Of 46 subtype tables, 15 use 512 slots and 31 use 4,096.
+Both `Const.value` guards now use 512. The two bodies installed in all five repeats of the setup
+that had failed ten times.
+
+How can 441 artifacts install 446 times? Join every attached code object to the pack by digest.
+One generated `__hash__` matches six code objects across the vault, QBE, opcode info and HIR matching.
+Every other digest matches once. Both hook probes accounted for the whole pack with no skips.
+The additional vault choices introduced four startup exits in `CachingSymbolTable.__missing__`,
+bringing the total to eight. There were eight further exits in the QBE hook probe, zero in stdlib.
+Arrivals without a native entry were 1,062,059 and 1,672,394 respectively.
+
+The last four-pass PC sample put 710 / 6,610 (10.74%) in interpreter handlers on QBE, and
+1,274 / 7,698 (16.55%) on stdlib. Installed bodies accounted for 45.5% and 30.7%. Of the QBE
+handler samples, 293 were in the record builder and the two generated functions, 92 in
+`bitset.py`, 55 in `spill.py` and 53 in `stack.py`. The stdlib profile included 54 in
+`dis.py`, 41 in amd64 encoding and 31 in generic HIR lowering. Each of those groups deserves
+its own timing control before spending more of the pack on it.
+
+Take all six orders of three fresh interpreters, with new temporary read-only caches for the two
+preloaded arms. For each batch, divide elapsed time on master or unhooked CPython by elapsed time
+on the final patch, then take the median across the six blocks. The plain arm runs the final sources.
+
+| Median paired speedup of the final build | Five QBE cases | 60 stdlib functions |
+| --- | ---: | ---: |
+| Over master, compile CPU | 1.148× (5 / 6) | 1.059× (6 / 6) |
+| Over master, wall including install | 1.134× (6 / 6) | 1.029× (6 / 6) |
+| Over unhooked CPython, compile CPU | 3.574× | 3.399× |
+| Over unhooked CPython, wall including install | 2.459× | 2.550× |
+
+Median compile CPU in seconds went from 5.502 to 4.727 for QBE and 4.657 to 4.353 for stdlib.
+The QBE ratio against plain CPython ranged from 2.731× to 5.900×. The guest sped up partway
+through block five, with the plain run still at 17.1 seconds and the preloaded run already down to
+2.9. Plain took 9.5 seconds in the next block. Keep both blocks. The 1.148× improvement against
+master is close to the 1.147× from alternating individual inputs in §9.9. The 5.900× observation
+is a particularly poor estimate of steady-state performance.
+
+The final live CBOR comparison split two wins each. User-ready wall was 9.032 seconds on master
+and 9.009 with the new pack, a paired 1.002×. The earlier gain did not repeat. All runs still made
+105 requests, reached HIR and stayed at idle after the later checked calls. The measurable benefit
+here is compiler throughput. For a process doing relatively little compilation, installing more code
+can consume the savings.
+
+The historical **7.84×** is still well out of reach on this VM. Even in the diagnostic that took
+interpreter handlers below 5%, the speedup from the additional 20 bodies was 1.111×. For the next
+experiment, split the record reader out of the QBE measurement and time the same pass driver on
+both machines. With the record cost separated, profile native pass time alongside the local integer,
+reference-count and entry helpers. These measurements give no basis for attributing the entire
+difference to the CPU or to missed prepack entries.
+
+### 9.12 Checks
+
+- Every timed QBE batch reproduced the same five amd64 machine-code hashes. All 60 stdlib names
+  and their order matched. Only `argparse._ActionsContainer._get_positional_kwargs` varied in
+  emitted size (3,579 or 3,592 bytes). Size checks alone cannot establish semantic equivalence.
+- The portable bundle, vault and compiler test run on the intermediate tree had 441 passes and
+  one skip. After the byte-mask change, 197 QBE unit and golden tests passed, including generated
+  assembly and machine code for both targets. The focused tests had 40 passes and the separate
+  hookless body-global run had nine. These groups overlap.
+- An independent set-based coloring check agreed on 69,245 placement decisions across 750 random
+  graphs, including 248 failed placements. The four version-mask tests passed after the last change.
+  Ruff, flake8 and mypy passed on all 16 changed Python files. The full suite, sanitizers and
+  execution on arm64 were outside these runs.

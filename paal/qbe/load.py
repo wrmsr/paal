@@ -67,8 +67,14 @@ LLOAD = 1  # inserting a load is allowed
 LNOLOAD = 2  # only scalar operations allowed
 
 
+# A full-width slice needs a non-compact integer. Computing the mask in a compiled
+# loop would overflow the compact representation even before subtracting one.
+_BYTE_MASKS = tuple((1 << (8 * w)) - 1 for w in range(9))
+
+
 def _mask(w: int) -> int:
-    # MASK(w) must work when w==8 (BIT(63)*2-1 wraps in C)
+    if 0 < w <= 8:
+        return _BYTE_MASKS[w]
     return ((1 << (8 * w - 1)) * 2 - 1) & MASK64
 
 

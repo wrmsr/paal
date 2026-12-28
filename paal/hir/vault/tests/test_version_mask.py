@@ -9,7 +9,7 @@ from ...lifting.subtypes import versions_fit_mask
 from ..analyzerules import _an_guard_version_set
 
 
-@pytest.mark.parametrize(('count', 'gap'), [(22, 256), (206, 2048)])
+@pytest.mark.parametrize(('count', 'gap'), [(3, 3328), (22, 256), (206, 2048)])
 def test_relocatable_version_mask_reserves_room_for_reassigned_tags(count: int, gap: int) -> None:
     versions = tuple(range(1, count + 1))
     mask = pick_version_mask(versions)

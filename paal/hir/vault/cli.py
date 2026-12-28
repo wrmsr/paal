@@ -345,6 +345,7 @@ def _cmd_bundle(args: argparse.Namespace) -> int:
     entry_modes = tuple(m.strip() for m in args.entry_modes.split(',') if m.strip())
     cfg = BundleConfig(
         target_share=float(args.target_share),
+        target_call_share=float(args.target_call_share),
         max_functions=int(args.max_functions),
         max_code_bytes=int(float(args.max_code_mb) * 1024 * 1024),
         max_bytecode=int(args.max_bytecode),
@@ -490,6 +491,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_bnd.add_argument('--into-wheel', default=None, help='inject built bundle directly into an existing .whl file')
     p_bnd.add_argument('--discover-only', action='store_true', help='only profile and print the discovered hot set')
     p_bnd.add_argument('--target-share', type=float, default=0.88, help='target share of compiler self-time (0..1)')
+    p_bnd.add_argument(
+        '--target-call-share', type=float, default=BundleConfig().target_call_share,
+        help='supplement the self-time selection up to this fraction of compiler calls (0 disables)',
+    )
     p_bnd.add_argument('--max-functions', type=int, default=400, help='max compiler functions to bundle')
     p_bnd.add_argument('--max-code-mb', type=float, default=10.0, help='max uncompressed native text budget in MiB')
     p_bnd.add_argument('--max-bytecode', type=int, default=12288, help='max bytecode length per compiler function')

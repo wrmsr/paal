@@ -20,6 +20,7 @@ from ...ir.ops import LoadField
 from ...ir.ops import LoadLocal
 from ...ir.ops import Null
 from ...ir.ops import PopExcept
+from ...ir.ops import ReadGlobal
 from ...ir.ops import StoreField
 from ...ir.ops import StoreLocal
 from ...ir.ops import SwapLocal
@@ -459,17 +460,30 @@ class LocalsLifter:
             return False
 
         st = self._frames.state
-        self._graph.emit_at(GuardGlobal(
-            global_name=name,
-            obj=found,
-            globals=globals_,
-            builtins=builtins_,
-            state=self._frames.frame_state_at(instr),
-        ))
-        self._graph.pin(found)
+        state = self._frames.frame_state_at(instr)
+        # Read large tables through the callee's watched cell, as an out-of-line call would. Baking the
+        # entire table into each caller can make an otherwise portable splice impossible to validate.
+        if (type(found) is tuple or type(found) is frozendict) and len(found) > 64:
+            value = self._graph.emit_at(ReadGlobal(
+                global_name=name,
+                globals=globals_,
+                builtins=builtins_,
+                own=False,
+                state=state,
+            ))
+            st.stack.append(Entry(value, owned=True))
+        else:
+            self._graph.emit_at(GuardGlobal(
+                global_name=name,
+                obj=found,
+                globals=globals_,
+                builtins=builtins_,
+                state=state,
+            ))
+            self._graph.pin(found)
+            st.stack.append(Entry(self._graph.emit_at(Const(obj=found, type=fixed_type(found)))))
         if func is not None:
             self._graph.pin(func)
-        st.stack.append(Entry(self._graph.emit_at(Const(obj=found, type=fixed_type(found)))))
         if instr.oparg & 1:
             st.stack.append(Entry(self._graph.emit_at(Null())))
         return True

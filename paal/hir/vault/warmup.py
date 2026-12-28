@@ -27,6 +27,10 @@ def warm_vault(*, run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | No
             from ...llpy.lib import typechecks as _llpy_typechecks  # noqa: F401, PLC0415
             from ...mir.backend import _ensure_backend_loaded  # noqa: PLC0415
             from ...targets import get_native_target  # noqa: PLC0415
+
+            # CodeBuffer.finish can inline Relocation.shifted. Resolve its lazy global on the clean
+            # thread before the vault checks the watched module dict.
+            from ...utils.dataclasses import replace_ as _replace  # noqa: F401, PLC0415
             from . import compact as _compact  # noqa: F401, PLC0415
             from . import loader as _loader  # noqa: PLC0415
             from . import profiles as _profiles  # noqa: F401, PLC0415

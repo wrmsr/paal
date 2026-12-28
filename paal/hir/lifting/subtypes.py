@@ -163,7 +163,9 @@ def pick_version_mask(versions: tuple[int, ...], *, min_mask: int = 0) -> int | 
 def relocatable_version_mask(versions: tuple[int, ...], mask: int) -> int:
     # The caller already has a collision-free mask. Keep all its bits, and reserve more low bits for
     # the different version tags a fresh process will assign. The largest table is still 16 KiB.
-    need = min(16 * len(versions), _TABLE_SIZES[-1])
+    # Even small sets can mix tags assigned far apart during import. A gap of 3,328
+    # aliases under all of the first three masks. Reserve at least nine index bits.
+    need = min(max(512, 16 * len(versions)), _TABLE_SIZES[-1])
     if need <= mask + 1:
         return mask
     return (1 << (need - 1).bit_length()) - 1

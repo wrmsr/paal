@@ -105,3 +105,35 @@ def test_nonrelocatable_corpus_does_not_profile_misses() -> None:
         )
     assert not prof.getstats()
     assert bundle._rank_profile_stats(prof, {}, max_bytecode=12288, role='vault') == ([], 0.0)
+
+
+def test_warm_vault_resolves_inlined_relocation_dependency() -> None:
+    from ....utils import dataclasses as dc  # noqa: PLC0415
+
+    bundle.warm_vault()
+    # Reading the attribute would resolve the lazy import and hide a miss during preload.
+    assert type(vars(dc)['replace_']) is types.FunctionType
+
+
+def test_call_coverage_preserves_primary_order_and_limits() -> None:
+    def entry(name: str, seconds: float, calls: int) -> bundle.HotFuncEntry:
+        return bundle.HotFuncEntry('compiler', name, name, seconds, seconds, calls, 40)
+
+    heavy = entry('pass', 8., 2)
+    other = entry('other', 1., 3)
+    first = entry('first', .6, 10)
+    second = entry('second', .4, 10)
+    ranked = [heavy, other, first, second]
+
+    def select(share: float, limit: int = 4) -> list[bundle.HotFuncEntry]:
+        cfg = bundle.BundleConfig(target_share=.8, target_call_share=share, max_functions=limit)
+        return bundle._select_compiler_entries(ranked, 10., cfg)
+
+    assert select(0.) == [heavy]
+    assert select(.08) == [heavy]
+    assert select(.48) == [heavy, first]
+    assert select(.88) == [heavy, first, second]
+    assert select(1.) == [heavy, first, second, other]
+    assert select(1., 2) == [heavy, first]
+    assert select(1., 0) == []
+    assert bundle._select_compiler_entries([], 0., bundle.BundleConfig()) == []

@@ -5,8 +5,9 @@ Pipeline:
 1. **Programmatic Hot-Set Discovery (`discover_hot_set`)**:
    Profiles real `compile_code(..., tier=OPTIMIZING)` across a deterministic, zero-external-dependency training corpus
    (stdlib modules + `paal`'s own compiler passes) under `cProfile` (`allow_instrumented=True`), ranks compiler
-   functions by Python self-time, and greedily selects the Pareto hot set up to `target_share` (default 88%) and
-   `max_functions` (default 400), lifting `max_bytecode` to `12288` so hot 4-10 KB QBE/MIR pass drivers are included.
+   functions by Python self-time, and selects the Pareto hot set up to `target_share` (default 88%). Spend
+   remaining slots on frequent calls up to `target_call_share` (default 95%). Both use the same `max_functions`
+   (400) and `max_bytecode` (12288) limits, allowing hot 4-10 KB QBE/MIR pass drivers.
    Optionally profiles read-only preload hits on a temporary pack to discover hot vault bootstrap functions.
 
 2. **Profiled Portable Compilation (`build_bundle`)**:
@@ -17,7 +18,7 @@ Pipeline:
    to each staged artifact while retaining its original training profile.
 
 3. **Budgeted Single-`L1` Pack Emission & Optional Wheel Injection (`inject_bundle_into_wheel`)**:
-   Enforces `max_code_bytes` (default 10 MB uncompressed native `.text`) in descending self-time order, strips all
+   Enforces `max_code_bytes` (default 10 MB uncompressed native `.text`) in discovery order, strips all
    build-machine source paths and timestamps, emits one zstd-compressed `L1` `.pvpack` (`PACK_FLAG_BUNDLED`) +
    `bundle-manifest.json`, and can inject the bundle straight into a built `.whl` while updating `RECORD` atomically.
 """
@@ -148,6 +149,7 @@ class BundleConfig:
     """Configuration for programmatic hot-set discovery and portable wheel-bundle creation."""
 
     target_share: float = 0.88
+    target_call_share: float = 0.95
     max_functions: int = 400
     max_code_bytes: int = 10 * 1024 * 1024
     max_bytecode: int = 12288
@@ -439,6 +441,35 @@ def _profile_vault_loads(
     return prof
 
 
+def _select_compiler_entries(
+        ranked: ta.Sequence[HotFuncEntry],
+        total_self: float,
+        config: BundleConfig,
+) -> list[HotFuncEntry]:
+    # Keep the original self-time prefix first, including for the final text budget. A small
+    # helper can be cheap in ceval but still force a native caller through the evaluator often.
+    selected: list[HotFuncEntry] = []
+    captured = 0.
+    for entry in ranked:
+        if len(selected) >= config.max_functions:
+            break
+        selected.append(entry)
+        captured += entry.self_seconds
+        if total_self > 0. and captured / total_self >= config.target_share:
+            break
+
+    if config.target_call_share > 0. and len(selected) < min(len(ranked), config.max_functions):
+        goal = config.target_call_share * sum(e.calls for e in ranked)
+        calls = sum(e.calls for e in selected)
+        # Stable ties retain the deterministic self-time order. Never displace a primary entry.
+        for entry in sorted(ranked[len(selected):], key=lambda e: -e.calls):
+            if calls >= goal or len(selected) >= config.max_functions:
+                break
+            selected.append(entry)
+            calls += entry.calls
+    return selected
+
+
 def discover_hot_set(config: BundleConfig = BundleConfig()) -> DiscoveryResult:
     """
     Programmatically discover the Pareto hot set of compiler (and optionally vault) functions by profiling real
@@ -491,15 +522,8 @@ def discover_hot_set(config: BundleConfig = BundleConfig()) -> DiscoveryResult:
         role='compiler',
     )
 
-    selected_comp: list[HotFuncEntry] = []
-    captured_self = 0.0
-    for entry in ranked_comp:
-        if len(selected_comp) >= config.max_functions:
-            break
-        selected_comp.append(entry)
-        captured_self += entry.self_seconds
-        if total_comp_self > 0.0 and (captured_self / total_comp_self) >= config.target_share:
-            break
+    selected_comp = _select_compiler_entries(ranked_comp, total_comp_self, config)
+    captured_self = sum(e.self_seconds for e in selected_comp)
 
     selected_vault: list[HotFuncEntry] = []
     if config.include_vault and config.max_vault_functions > 0 and corpus:
@@ -1327,8 +1351,8 @@ def _emit_bundled_l1_pack(
         epoch: str,
 ) -> tuple[str, int, int, int, int, frozenset[str]]:
     """
-    Filter staged packs strictly to the discovered hot set + stubs, enforce `config.max_code_bytes` in descending
-    self-time order, strip build-machine source metadata, and emit one compacted `L1` bundled `.pvpack`.
+    Filter staged packs strictly to the discovered hot set + stubs, enforce `config.max_code_bytes` in discovery
+    order, strip build-machine source metadata, and emit one compacted `L1` bundled `.pvpack`.
     Returns `(pack_path, n_artifacts, n_entry_stubs, n_ll_stubs, total_text_bytes, bundled_digests)`.
     """
 
@@ -1336,7 +1360,7 @@ def _emit_bundled_l1_pack(
     arch = target.arch
 
     # Preserve deterministic priority: vault bootstrap entries first (small, speeds up preload), then compiler hot set
-    # in descending self-time order.
+    # in discovery order (self-time leaders before the supplementary call-count selection).
     priority_digests: list[bytes] = []
     seen_prio: set[bytes] = set()
     for ent in (*discovery.vault_entries, *discovery.compiler_entries):
