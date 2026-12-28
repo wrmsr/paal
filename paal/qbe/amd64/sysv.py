@@ -738,7 +738,8 @@ class _Amd64SysvAbi:
         emit(self._ctx, O.add, KL, r0, ap, get_con(4, fn))
         emit(self._ctx, O.storew, KW, R, get_con(gp, fn), ap)
 
-    def amd64_sysv_abi(self, fn: Fn) -> None:
+    def amd64_sysv_abi(self, fn: Fn) -> bool:
+        cfg_changed = False
         b_walk = fn.start
         while b_walk is not None:
             b_walk.visit = 0
@@ -808,6 +809,7 @@ class _Amd64SysvAbi:
 
                 elif kind == AVAARG:
                     self._selvaarg(fn, b, i)
+                    cfg_changed = True
 
                 else:
                     check(False, 'unreachable')
@@ -824,7 +826,8 @@ class _Amd64SysvAbi:
         if self._ctx.debug['A']:
             sys.stderr.write('\n> After ABI lowering:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)
+        return cfg_changed
 
 
-def amd64_sysv_abi(ctx: Context, fn: Fn) -> None:
-    _Amd64SysvAbi(ctx).amd64_sysv_abi(fn)
+def amd64_sysv_abi(ctx: Context, fn: Fn) -> bool:
+    return _Amd64SysvAbi(ctx).amd64_sysv_abi(fn)

@@ -581,13 +581,35 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         save_sz = 512 if tr.uses_fpr else 256
         self._asm.buffer.bind(lbl)
         emit('sub', _SP, _SP, save_sz)
+        mask = tr.live_regs
+        sparse = tr.sparse_regs
         for k in range(15):
-            emit('stp', _REGISTERS[f'x{2 * k}'], _REGISTERS[f'x{2 * k + 1}'], Arm64MemOffset(_SP, 8 * (1 + 2 * k)))
-        emit('str', _X30, Arm64MemOffset(_SP, 248))
+            r_lo = R0 + 2 * k
+            r_hi = r_lo + 1
+            want_lo = not sparse or bool(mask & (1 << r_lo))
+            want_hi = not sparse or bool(mask & (1 << r_hi))
+            if want_lo and want_hi:
+                emit('stp', _REGISTERS[f'x{2 * k}'], _REGISTERS[f'x{2 * k + 1}'], Arm64MemOffset(_SP, 8 * r_lo))
+            elif want_lo:
+                emit('str', _REGISTERS[f'x{2 * k}'], Arm64MemOffset(_SP, 8 * r_lo))
+            elif want_hi:
+                emit('str', _REGISTERS[f'x{2 * k + 1}'], Arm64MemOffset(_SP, 8 * r_hi))
+        if not tr.is_ret or not sparse or (mask & (1 << LR)):
+            emit('str', _X30, Arm64MemOffset(_SP, 248))
         if tr.uses_fpr:
             for k in range(15):
-                emit('stp', _REGISTERS[f'd{2 * k}'], _REGISTERS[f'd{2 * k + 1}'], Arm64MemOffset(_SP, 8 * (V0 + 2 * k)))
-            emit('str', _REGISTERS['d30'], Arm64MemOffset(_SP, 504))
+                r_lo = V0 + 2 * k
+                r_hi = r_lo + 1
+                want_lo = not sparse or bool(mask & (1 << r_lo))
+                want_hi = not sparse or bool(mask & (1 << r_hi))
+                if want_lo and want_hi:
+                    emit('stp', _REGISTERS[f'd{2 * k}'], _REGISTERS[f'd{2 * k + 1}'], Arm64MemOffset(_SP, 8 * r_lo))
+                elif want_lo:
+                    emit('str', _REGISTERS[f'd{2 * k}'], Arm64MemOffset(_SP, 8 * r_lo))
+                elif want_hi:
+                    emit('str', _REGISTERS[f'd{2 * k + 1}'], Arm64MemOffset(_SP, 8 * r_hi))
+            if not sparse or (mask & (1 << V30)):
+                emit('str', _REGISTERS['d30'], Arm64MemOffset(_SP, 504))
 
         emit('mov', Arm64Registers.X1, _X29)
         emit('add', Arm64Registers.X2, _SP, 0)

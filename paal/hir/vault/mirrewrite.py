@@ -816,6 +816,7 @@ def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]
                     tuple(get_val(v) for v in inst.vals),
                     is_ret=False,
                     dst=dst_cm,
+                    sparse_regs=inst.sparse_regs,
                 ))
             else:
                 raise TypeError(inst)
@@ -836,6 +837,7 @@ def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]
                 tuple(get_val(v) for v in term.vals),
                 is_ret=True,
                 dst=None,
+                sparse_regs=term.sparse_regs,
             ))
         else:
             raise TypeError(term)

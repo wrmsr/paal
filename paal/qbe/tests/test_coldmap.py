@@ -292,3 +292,62 @@ export function l $with_alloc(l %a, l %b) {
     locs = smaps[('with_alloc', 8)]
     assert len(locs) == 2
     assert locs[0].kind == LOC_SLOT_ADDR
+
+
+def test_il_roundtrip_sparse_coldexit_and_coldmap() -> None:
+    src = """\
+data $__pt = align 8 { l 0, l 0, l 0 }
+
+export function l $f(l %a, d %b) {
+@start
+\t%r =l coldmap sparse 10, loadl $__pt + 8, loadl $__pt + 16 (%a, %b)
+\tcoldexit sparse 11, 4660, 22136 (%r, %a)
+}
+"""
+    recs1 = parse.parse_records(io.StringIO(src), '<test>')
+    rendered = il.render(recs1)
+    assert 'coldmap sparse 10,' in rendered
+    assert 'coldexit sparse 11,' in rendered
+    recs2 = parse.parse_records(io.StringIO(rendered), '<test>')
+    assert recs1 == recs2
+
+
+@pytest.mark.parametrize('target_name', list(_TARGETS))
+def test_sparse_trampoline_emit_vs_asmemit_and_size_reduction(target_name: str) -> None:
+    # Two terminating sites sharing one trampoline (with distinct observed GP+FP subsets), plus a resuming site
+    # with indirect vault symbols, verifying `emitfn == asmemitfn` byte parity and strictly smaller sparse image.
+    def _make_src(sparse: bool) -> str:
+        sp = 'sparse ' if sparse else ''
+        return f"""\
+data $__pt = align 8 {{ l 0, l 0, l 0, l 0 }}
+
+export function l $sparse_fn(l %a, l %b, d %x) {{
+@start
+\t%s =l add %a, %b
+\t%y =d add %x, d_2.5
+\t%r =l coldmap {sp}1, loadl $__pt + 8, loadl $__pt + 16 (%a, %s)
+\t%t1 =w ceql %r, 1
+\tjnz %t1, @bail1.cold, @mid
+@mid
+\t%t2 =w ceql %r, 2
+\tjnz %t2, @bail2.cold, @ok
+@ok
+\t%out =l add %r, %s
+\tret %out
+@bail1.cold
+\tcoldexit {sp}2, loadl $__pt + 8, loadl $__pt + 16 (%a, %y)
+@bail2.cold
+\tcoldexit {sp}3, loadl $__pt + 8, loadl $__pt + 16 (%b, %s)
+}}
+"""
+
+    sm_full, asm_full, img_full = _compile_both(_make_src(False), target_name)
+    sm_sparse, asm_sparse, img_sparse = _compile_both(_make_src(True), target_name)
+    assert sm_full == sm_sparse
+    assert len(img_sparse.data) < len(img_full.data), (
+        f'{target_name}: sparse ({len(img_sparse.data)} B) was not smaller than full ({len(img_full.data)} B)'
+    )
+    # On arm64, the resuming trampoline must still preserve x30 even when sparse.
+    if target_name.startswith('arm64'):
+        assert 'ldr\tx30, [sp, #248]' in asm_sparse
+        assert 'str\tx30, [sp, #248]' in asm_sparse

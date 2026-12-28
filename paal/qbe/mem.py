@@ -39,6 +39,7 @@ from .types import UJMP
 from .types import UNDEF
 from .types import USE_BID_MASK
 from .types import USE_TY_SHIFT
+from .types import WFULL
 from .types import Blk
 from .types import Fn
 from .types import Ins
@@ -57,10 +58,15 @@ from .util import nopify
 ##
 
 
-def promote(ctx: Context, fn: Fn) -> bool:
-    """Require use, maintains use counts."""
+def promote_ex(ctx: Context, fn: Fn) -> tuple[bool, bool]:
+    """
+    Require use lists, maintains use counts. Return `(changed, uses_preserved)`: `uses_preserved` is True iff every
+    removed allocation was a dead constant-size entry alloc (`nuse == 0`, `ndef == 1`, `phi == 0`) whose destination
+    metadata was repaired locally (docs/137 §7.3).
+    """
 
     changed = False
+    uses_preserved = True
     # promote uniform stack slots to temporaries
     b = nn(fn.start)
     for i in b.ins:
@@ -104,10 +110,28 @@ def promote(ctx: Context, fn: Fn) -> bool:
 
         if not ok:
             continue
+        # Record operands before `nopify` to verify dead-only local repair eligibility (docs/137 §7.3).
+        dead_repairable = (
+            nuse == 0 and
+            ref_type(i.arg0) == RCON and
+            i.arg1 == R and
+            t.ndef == 1 and
+            t.phi == 0 and
+            t.def_ is i
+        )
         # get rid of the alloc and replace uses
         changed = True
         nopify(i)
         t.ndef -= 1
+        if dead_repairable:
+            check(t.ndef == 0 and t.nuse == 0 and t.phi == 0)
+            t.def_ = None
+            t.bid = -1
+            t.cls = 0
+            t.width = WFULL
+            continue
+
+        uses_preserved = False
         for uidx in range(uoff, uoff + nuse):
             l = ta.cast(Ins, nn(use_obj[uidx]))
             if is_store(l.op):
@@ -138,7 +162,13 @@ def promote(ctx: Context, fn: Fn) -> bool:
         sys.stderr.write('\n> After slot promotion:\n')
         dump.print_fn(ctx, fn, sys.stderr)
 
-    return changed
+    return changed, uses_preserved
+
+
+def promote(ctx: Context, fn: Fn) -> bool:
+    """Require use, maintains use counts."""
+
+    return promote_ex(ctx, fn)[0]
 
 
 ##

@@ -762,7 +762,8 @@ class _Arm64Abi:
         emit(self._ctx, O.storew, KW, R, get_con((p.nfp - 8) * 16, fn), r0)
         emit(self._ctx, O.add, KL, r0, ap, get_con(28, fn))
 
-    def arm64_abi(self, fn: Fn) -> None:
+    def arm64_abi(self, fn: Fn) -> bool:
+        cfg_changed = False
         b_walk = fn.start
         while b_walk is not None:
             b_walk.visit = 0
@@ -834,6 +835,7 @@ class _Arm64Abi:
                         self._apple_selvaarg(fn, b, i)
                     else:
                         self._arm64_selvaarg(fn, b, i)
+                        cfg_changed = True
 
                 else:
                     die('unreachable')
@@ -850,6 +852,7 @@ class _Arm64Abi:
         if self._ctx.debug['A']:
             sys.stderr.write('\n> After ABI lowering:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)
+        return cfg_changed
 
     def apple_extsb(self, fn: Fn) -> None:
         """abi0 for apple target; introduces necessary sign extensions in calls and returns."""
@@ -903,8 +906,8 @@ class _Arm64Abi:
             dump.print_fn(self._ctx, fn, sys.stderr)
 
 
-def arm64_abi(ctx: Context, fn: Fn) -> None:
-    _Arm64Abi(ctx).arm64_abi(fn)
+def arm64_abi(ctx: Context, fn: Fn) -> bool:
+    return _Arm64Abi(ctx).arm64_abi(fn)
 
 
 def apple_extsb(ctx: Context, fn: Fn) -> None:

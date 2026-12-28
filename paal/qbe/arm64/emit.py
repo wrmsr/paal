@@ -1017,13 +1017,35 @@ class _Arm64Emitfn:
         save_sz = 512 if tr.uses_fpr else 256
         e.f.write(f'{cm_lbl}:\n')
         e.f.write(f'\tsub\tsp, sp, #{save_sz}\n')
+        mask = tr.live_regs
+        sparse = tr.sparse_regs
         for k in range(15):
-            e.f.write(f'\tstp\tx{2 * k}, x{2 * k + 1}, [sp, #{8 * (1 + 2 * k)}]\n')
-        e.f.write('\tstr\tx30, [sp, #248]\n')
+            r_lo = R0 + 2 * k
+            r_hi = r_lo + 1
+            want_lo = not sparse or bool(mask & (1 << r_lo))
+            want_hi = not sparse or bool(mask & (1 << r_hi))
+            if want_lo and want_hi:
+                e.f.write(f'\tstp\tx{2 * k}, x{2 * k + 1}, [sp, #{8 * r_lo}]\n')
+            elif want_lo:
+                e.f.write(f'\tstr\tx{2 * k}, [sp, #{8 * r_lo}]\n')
+            elif want_hi:
+                e.f.write(f'\tstr\tx{2 * k + 1}, [sp, #{8 * r_hi}]\n')
+        if not tr.is_ret or not sparse or (mask & (1 << LR)):
+            e.f.write('\tstr\tx30, [sp, #248]\n')
         if tr.uses_fpr:
             for k in range(15):
-                e.f.write(f'\tstp\td{2 * k}, d{2 * k + 1}, [sp, #{8 * (V0 + 2 * k)}]\n')
-            e.f.write('\tstr\td30, [sp, #504]\n')
+                r_lo = V0 + 2 * k
+                r_hi = r_lo + 1
+                want_lo = not sparse or bool(mask & (1 << r_lo))
+                want_hi = not sparse or bool(mask & (1 << r_hi))
+                if want_lo and want_hi:
+                    e.f.write(f'\tstp\td{2 * k}, d{2 * k + 1}, [sp, #{8 * r_lo}]\n')
+                elif want_lo:
+                    e.f.write(f'\tstr\td{2 * k}, [sp, #{8 * r_lo}]\n')
+                elif want_hi:
+                    e.f.write(f'\tstr\td{2 * k + 1}, [sp, #{8 * r_hi}]\n')
+            if not sparse or (mask & (1 << V30)):
+                e.f.write('\tstr\td30, [sp, #504]\n')
 
         e.f.write('\tmov\tx1, x29\n')
         e.f.write('\tadd\tx2, sp, #0\n')

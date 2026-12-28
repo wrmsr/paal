@@ -468,7 +468,7 @@ def _emit_fl_coro_sync_deopt(
     prog.inc_py_rec_depth()
     prog.ret(V_FL_DEOPT)
     sid, svals = assets.deopt_table.finish_site(prog)
-    mir.b.cold_exit(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
+    mir.b.cold_exit(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals, sparse_regs=True)
 
 
 def _emit_fl_push_frames(
@@ -742,4 +742,4 @@ def emit_frameless_resume_exit(
     prog.ret(V_UB_INT_RESUME if fl.unboxed_ret_int else V_FL_RESUME)
 
     sid, svals = assets.deopt_table.finish_site(prog)
-    b.cold_exit(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
+    b.cold_exit(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals, sparse_regs=True)

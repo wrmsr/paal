@@ -295,7 +295,9 @@ class ColdTramp:
     handler_indirect: bool
     ctx: Ref
     ctx_indirect: bool
+    sparse_regs: bool = False
     uses_fpr: bool = False
+    live_regs: int = 0
 
 
 def _cold_con_key(fn: Fn, ref: Ref) -> tuple[int, int, int, int]:
@@ -332,6 +334,7 @@ def plan_coldmaps(
                 nvals = len(site.vals)
                 vcls = site.val_cls if len(site.val_cls) == nvals else [KL] * nvals
                 locs: list[StackMapLoc] = []
+                obs_mask = 0
                 for vi in range(nvals):
                     vr = site.vals[vi]
                     cls = vcls[vi]
@@ -342,6 +345,7 @@ def plan_coldmaps(
                             locs.append(StackMapLoc(LOC_UNDEF, 0, cls))
                         else:
                             check(is_reg(vr))
+                            obs_mask |= 1 << rv
                             locs.append(StackMapLoc(LOC_REG, rv, cls))
                     elif rt == RSLOT:
                         kind = (
@@ -360,6 +364,7 @@ def plan_coldmaps(
                             err(ctx, 'coldmap observed value cannot be a symbol address')
                     else:
                         die('unexpected coldmap value ref')
+                check(obs_mask == site.live_regs)
                 site.locs = locs
                 if sink is not None:
                     sink(fn.name, site.site_id, tuple(locs))
@@ -370,6 +375,7 @@ def plan_coldmaps(
                     site.handler_indirect,
                     _cold_con_key(fn, site.ctx),
                     site.ctx_indirect,
+                    site.sparse_regs,
                 )
                 tid = key_to_tid.get(tkey)
                 if tid is None:
@@ -382,9 +388,12 @@ def plan_coldmaps(
                         handler_indirect=site.handler_indirect,
                         ctx=site.ctx,
                         ctx_indirect=site.ctx_indirect,
+                        sparse_regs=site.sparse_regs,
                     ))
-                if site.live_regs & fpr_mask:
-                    tramps[tid].uses_fpr = True
+                tr = tramps[tid]
+                tr.live_regs |= obs_mask
+                if obs_mask & fpr_mask:
+                    tr.uses_fpr = True
                 tramp_of_site[sidx] = tid
         b = b.link
 

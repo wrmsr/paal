@@ -1298,9 +1298,9 @@ class _Amd64Isel:
         nopify(di)
         return True
 
-    def _seljmp(self, b: Blk, tn: ta.Mapping[int, Num], fn: Fn) -> None:
+    def _seljmp(self, b: Blk, tn: ta.Mapping[int, Num], fn: Fn) -> bool:
         if b.jmp.type in (J.ret0, J.jmp, J.hlt):
-            return
+            return False
         check(b.jmp.type == J.jnz)
         r = b.jmp.arg
         t = fn.tmp[ref_val(r)]
@@ -1310,13 +1310,13 @@ class _Amd64Isel:
             chuse(r, -1, fn)
             b.jmp.type = J.jmp
             b.s2 = None
-            return
+            return True
 
         if b.ins and b.ins[-1].op == O.casb and b.ins[-1].to == r and t.nuse == 1:
             # cmpxchg already leaves success in ZF. Keep the operation and the implicit RAX use.
             b.ins[-1].to = R
             b.jmp.type = J.jfieq
-            return
+            return False
 
         fi = self._flagi(b, 0, b.nins, fn)
         if fi != -1 and not ISCMP[b.ins[fi].op][0] and b.ins[fi].cls != KW:
@@ -1328,11 +1328,11 @@ class _Amd64Isel:
                     self._try_sel_byte_zero(b, r, CINE, b.nins, tn, fn)
             ):
                 b.jmp.type = J.jfieq + CINE
-                return
+                return False
 
             self._selcmp(r, CON_Z, KW, False, fn, b, b.nins, tn)
             b.jmp.type = J.jfieq + CINE
-            return
+            return False
 
         fins = b.ins[fi]
         ok, k, c = is_cmp(fins.op)
@@ -1345,7 +1345,7 @@ class _Amd64Isel:
                 ):
                     nopify(fins)
                     b.jmp.type = J.jfieq + c
-                    return
+                    return False
 
             swap = self._cmpswap(fins.arg0, c)
             if swap:
@@ -1375,6 +1375,7 @@ class _Amd64Isel:
             if t.nuse == 1:
                 emit(self._ctx, O.copy, KW, R, r, R)
             b.jmp.type = J.jfieq + CINE
+        return False
 
     def _anumber_global(self, gnum: dict[int, Num], fn: Fn) -> None:
         """
@@ -1606,7 +1607,7 @@ class _Amd64Isel:
 
         return Addr(co, base, index, s)
 
-    def amd64_isel(self, fn: Fn) -> None:
+    def amd64_isel(self, fn: Fn) -> bool:
         """Instruction selection; requires use counts (as given by parsing)."""
 
         # assign slots to fast allocs
@@ -1642,6 +1643,7 @@ class _Amd64Isel:
         saved: list[tuple[int, Num | None]] = []
         abort = ctx.check_abort
         blk_i = 0
+        cfg_changed = False
         b_walk = fn.start
         while b_walk is not None:
             if abort is not None and (blk_i & 127) == 0:
@@ -1663,7 +1665,8 @@ class _Amd64Isel:
 
             saved.clear()
             self._anumber(num, b_walk, fn, saved)
-            self._seljmp(b_walk, num, fn)
+            if self._seljmp(b_walk, num, fn):
+                cfg_changed = True
             ins = b_walk.ins
             idx = len(ins)
             while idx != 0:
@@ -1723,7 +1726,8 @@ class _Amd64Isel:
         if ctx.debug['I']:
             sys.stderr.write('\n> After instruction selection:\n')
             dump.print_fn(ctx, fn, sys.stderr)
+        return cfg_changed
 
 
-def amd64_isel(ctx: Context, fn: Fn) -> None:
-    _Amd64Isel(ctx).amd64_isel(fn)
+def amd64_isel(ctx: Context, fn: Fn) -> bool:
+    return _Amd64Isel(ctx).amd64_isel(fn)

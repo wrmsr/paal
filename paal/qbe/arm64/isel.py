@@ -1020,7 +1020,7 @@ class _Arm64Isel:
                         nopify(shl_def)
             b = b.link
 
-    def arm64_isel(self, fn: Fn) -> None:
+    def arm64_isel(self, fn: Fn) -> bool:
         # assign slots to fast allocs
         b = nn(fn.start)
         # specific to NAlign == 3 (or change n=4 and sz /= 4 below)
@@ -1090,7 +1090,8 @@ class _Arm64Isel:
         if self._ctx.debug['I']:
             sys.stderr.write('\n> After instruction selection:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)
+        return False
 
 
-def arm64_isel(ctx: Context, fn: Fn) -> None:
-    _Arm64Isel(ctx).arm64_isel(fn)
+def arm64_isel(ctx: Context, fn: Fn) -> bool:
+    return _Arm64Isel(ctx).arm64_isel(fn)

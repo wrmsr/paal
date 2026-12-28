@@ -608,8 +608,13 @@ class Lowerer:
         mir = self._mir
         if target.phis:
             at = next(i for i, p in enumerate(target.preds) if p is block)
-            for phi in target.phis:
-                mir.b.store(mir.val(phi.incoming[at]), mir.homes[phi], ty=_TY[check.not_none(phi.rep)])
+            if mir.is_direct_phi_block(target):
+                cur_lbl = check.not_none(mir.b.cur_block).label
+                for phi in target.phis:
+                    mir.record_direct_phi_edge(phi, cur_lbl, mir.val(phi.incoming[at]))
+            else:
+                for phi in target.phis:
+                    mir.b.store(mir.val(phi.incoming[at]), mir.homes[phi], ty=_TY[check.not_none(phi.rep)])
 
         mir.b.jmp(mir.label(target))
 
@@ -813,8 +818,12 @@ class Lowerer:
         self._frames.reset_held()
         check.state(not self._frames.call_out_made)
 
-        for phi in block.phis:
-            mir.set_val(phi, b.load(mir.homes[phi], ty=_TY[check.not_none(phi.rep)]))
+        if block.phis:
+            if mir.is_direct_phi_block(block):
+                mir.bind_direct_phi_block(block, check.not_none(b.cur_block))
+            else:
+                for phi in block.phis:
+                    mir.set_val(phi, b.load(mir.homes[phi], ty=_TY[check.not_none(phi.rep)]))
 
         ops = block.ops[2:] if (self._fl is not None and block is self._fl.coro_start) else block.ops
         bail_op = self._fl.bailed_at.get(block) if self._fl is not None else None
@@ -1093,8 +1102,14 @@ class Lowerer:
         if any(isinstance(blk.term, Send) for blk in order):
             mir.set_send_home(b.alloc8(8))
 
+        entry_blk = (
+            self._fl.coro_start if self._fl is not None and self._fl.coro_start is not None else
+            order[0] if self._fl is not None else
+            mir.graph.entry
+        )
+
         self._locks.init_for_order(order)
-        mir.alloc_viter_and_phi_homes(order)
+        mir.alloc_viter_and_phi_homes(order, entry_blk=entry_blk)
         mir.alloc_scratch_and_callee_homes(order)
         self._guards.init_leave_off_home(order)
 
@@ -1125,11 +1140,6 @@ class Lowerer:
 
         self._emit_entry_guards_and_arrays()
 
-        entry_blk = (
-            self._fl.coro_start if self._fl is not None and self._fl.coro_start is not None else
-            order[0] if self._fl is not None else
-            mir.graph.entry
-        )
         b.jmp(mir.label(entry_blk))
 
         check_abort = self._check_abort
@@ -1140,6 +1150,8 @@ class Lowerer:
 
         b.in_loop = False
         self._emit_cold_sections()
+        mir.finalize_direct_phis()
+        mir.materialize_lazy_allocs()
         return b.fn
 
     def lower(self) -> Function:

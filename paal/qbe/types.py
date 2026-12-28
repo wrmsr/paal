@@ -768,6 +768,7 @@ class ColdSite:
     handler_indirect: bool = False
     ctx_indirect: bool = False
     is_ret: bool = True
+    sparse_regs: bool = False
     vals: list[Ref] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     val_cls: list[int] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
     val_is_addr: list[bool] = dc.field(default_factory=list) | dc.field_options(repr_fn='short')
@@ -990,8 +991,8 @@ class Target:
     argregs: ta.Callable[[Ref, list[int] | None], int] | None = None
     memargs: ta.Callable[[int], int] | None = None
     abi0: ta.Callable[[Context, Fn], None] | None = None
-    abi1: ta.Callable[[Context, Fn], None] | None = None
-    isel: ta.Callable[[Context, Fn], None] | None = None
+    abi1: ta.Callable[[Context, Fn], bool | None] | None = None
+    isel: ta.Callable[[Context, Fn], bool | None] | None = None
     emitfn: ta.Callable[[Context, Fn, ta.Any], None] | None = None
     emitfin: ta.Callable[[Context, ta.Any], None] | None = None
     # not in C: emitfn's twin that assembles with asm instead of writing asm text (asmemit.py), where there is one

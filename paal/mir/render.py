@@ -305,7 +305,13 @@ class _Records:
             c_t = self._cold_target(inst.ctx, inst.ctx_sym, inst.ctx_off, inst.ctx_indirect)
             dst_cm: il.Def | None = il.Def(inst.dst.name, _CLS_L) if inst.dst is not None else None
             out.append(il.ColdMap(
-                inst.site_id, h_t, c_t, tuple(self._value(v) for v in inst.vals), is_ret=False, dst=dst_cm,
+                inst.site_id,
+                h_t,
+                c_t,
+                tuple(self._value(v) for v in inst.vals),
+                is_ret=False,
+                dst=dst_cm,
+                sparse_regs=inst.sparse_regs,
             ))
 
         elif isinstance(inst, Bin):
@@ -342,7 +348,13 @@ class _Records:
             h_t = self._cold_target(term.handler, term.handler_sym, term.handler_off, term.handler_indirect)
             c_t = self._cold_target(term.ctx, term.ctx_sym, term.ctx_off, term.ctx_indirect)
             self._out.append(il.ColdMap(
-                term.site_id, h_t, c_t, tuple(self._value(v) for v in term.vals), is_ret=True, dst=None,
+                term.site_id,
+                h_t,
+                c_t,
+                tuple(self._value(v) for v in term.vals),
+                is_ret=True,
+                dst=None,
+                sparse_regs=term.sparse_regs,
             ))
 
         else:
@@ -729,6 +741,7 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
                     handler_indirect=inst.handler_indirect,
                     ctx_indirect=inst.ctx_indirect,
                     is_ret=False,
+                    sparse_regs=inst.sparse_regs,
                     vals=vals_q,
                 ))
                 if inst.dst is not None:
@@ -786,6 +799,7 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
                 handler_indirect=term.handler_indirect,
                 ctx_indirect=term.ctx_indirect,
                 is_ret=True,
+                sparse_regs=term.sparse_regs,
                 vals=vals_q,
             ))
             insb.append(QbeIns(_OCOLDMAP, KL, R, INT(sidx), R))

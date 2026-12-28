@@ -94,6 +94,7 @@ TDOTS = NOP + 51
 TEOF = NOP + 52
 TCOLDMAP = NOP + 53
 TCOLDEXIT = NOP + 54
+TSPARSE = NOP + 55
 
 
 def _build_kwmap() -> ta.Mapping[str, int]:
@@ -114,6 +115,7 @@ def _build_kwmap() -> ta.Mapping[str, int]:
         'hlt': THLT,
         'coldmap': TCOLDMAP,
         'coldexit': TCOLDEXIT,
+        'sparse': TSPARSE,
         'export': TEXPORT,
         'thread': TTHREAD,
         'extern': TEXTERN,
@@ -558,6 +560,10 @@ class Parser:
         return self.err('invalid coldmap target specifier')
 
     def _cold_map(self, *, is_ret: bool, dst: il.Def | None, loc: int) -> il.ColdMap:
+        sparse_regs = False
+        if self._peek() == TSPARSE:
+            self._next()
+            sparse_regs = True
         self.expect(TINT)
         site_id = self._num
         self.expect(TCOMMA)
@@ -575,7 +581,9 @@ class Parser:
                     break
                 self.expect(TCOMMA)
         self.expect(TRPAREN)
-        return il.ColdMap(site_id, handler, ctx, tuple(vals), is_ret=is_ret, dst=dst, loc=loc)
+        return il.ColdMap(
+            site_id, handler, ctx, tuple(vals), is_ret=is_ret, dst=dst, sparse_regs=sparse_regs, loc=loc,
+        )
 
     def _line(self) -> bool:
         """One statement of a function body to the sink (parse.c's parseline); True at the closing brace."""

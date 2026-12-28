@@ -300,3 +300,171 @@ def test_native_exec_coldexit_alloc8_slot_addr() -> None:
 
     assert fn(7, 3, 0) == 10
     assert fn(7, 3, 5) == 7 * 100 + 3 * 10 + 5
+
+
+@pytest.mark.parametrize('arch', ['amd64', 'arm64'])
+def test_mir_sparse_coldmap_routes_byte_identical_and_smaller(arch: str) -> None:
+    def _build(sparse: bool) -> FunctionBuilder:
+        b = FunctionBuilder('sparse_sample', ret=Ty.L, params=[(Ty.L, 'a'), (Ty.L, 'b'), (Ty.D, 'x')])
+        b.block('start')
+        a, bv, x = b.param('a'), b.param('b'), b.param('x')
+        s = b.add(a, bv)
+        d = b.add(x, b.sltof(a), ty=Ty.D)
+        b.jnz(b.cmp('ceql', a, 1, ty=Ty.W), 'cold_exit_a', 'mid')
+        b.block('mid')
+        b.jnz(b.cmp('ceql', a, 2, ty=Ty.W), 'cold_exit_b', 'mid2')
+        b.block('mid2')
+        b.jnz(b.cmp('ceql', a, 3, ty=Ty.W), 'cold_resume', 'hot')
+        b.block('cold_resume', cold=True)
+        r = b.cold_call(201, 0x112233445566, 0x778899AABBCC, (a, s), sparse_regs=sparse)
+        assert r is not None
+        b.jmp('after')
+        b.block('after')
+        b.ret(b.add(r, s))
+        b.block('hot')
+        b.ret(s)
+        b.block('cold_exit_a', cold=True)
+        b.cold_exit(202, 0x112233445566, 0x778899AABBCC, (a, d), sparse_regs=sparse)
+        b.block('cold_exit_b', cold=True)
+        b.cold_exit(203, 0x112233445566, 0x778899AABBCC, (bv, s), sparse_regs=sparse)
+        return b
+
+    sm_full: dict[int, tuple[StackMapLoc, ...]] = {}
+    sm_sparse_d: dict[int, tuple[StackMapLoc, ...]] = {}
+    sm_sparse_t: dict[int, tuple[StackMapLoc, ...]] = {}
+    c_full = assemble(_build(False).fn, arch, via_text=False, stackmaps_out=sm_full)
+    c_sparse_d = assemble(_build(True).fn, arch, via_text=False, stackmaps_out=sm_sparse_d)
+    c_sparse_t = assemble(_build(True).fn, arch, via_text=True, stackmaps_out=sm_sparse_t)
+    assert c_sparse_d == c_sparse_t
+    assert sm_sparse_d == sm_sparse_t == sm_full
+    assert len(c_sparse_d) < len(c_full)
+
+
+def test_native_sparse_coldmap_poisoned_unsaved_slots() -> None:
+    """
+    Verify `sparse_regs=True` trampolines skip writing unobserved register slots while faithfully recovering
+    mixed GPR, FPR, spilled, `LOC_SLOT_ADDR`, and constant locations across shared terminating & resuming sites.
+    """
+
+    arch = _native_arch()
+    if arch is None:
+        pytest.skip('native execution requires amd64 or arm64')
+
+    poison = 0xDEADBEEFCAFEBABE
+    smaps: dict[int, tuple[StackMapLoc, ...]] = {}
+    observed_regs_per_group: dict[bool, set[int]] = {}
+    unsaved_poison_hits: list[int] = []
+
+    @ct.CFUNCTYPE(ct.c_uint64, ct.c_uint64, ct.c_uint64, ct.c_uint64, ct.c_uint32)
+    def handler(ctx: int, fp: int, reg_save: int, site_id: int) -> int:
+        assert ctx == 0x9988776655443322
+        locs = smaps[site_id]
+        is_ret = site_id in (302, 303)
+        union_regs = observed_regs_per_group[is_ret]
+        # Verify at least one unobserved GPR slot in the poisoned stack region was genuinely left untouched.
+        gpr_end = 16 if arch == 'amd64' else 30
+        unobs_poison = 0
+        for r in range(1, gpr_end):
+            if r not in union_regs:
+                val = ct.c_uint64.from_address(reg_save + 8 * r).value
+                if val == poison:
+                    unobs_poison += 1
+        unsaved_poison_hits.append(unobs_poison)
+
+        if site_id == 301:
+            a = _read_loc(locs[0], fp, reg_save)
+            s = _read_loc(locs[1], fp, reg_save)
+            buf_addr = _read_loc(locs[2], fp, reg_save)
+            w0 = ct.c_uint64.from_address(buf_addr).value
+            return a * 1000 + s * 10 + w0
+        if site_id == 302:
+            a = _read_loc(locs[0], fp, reg_save)
+            d = _read_loc_f64(locs[1], fp, reg_save)
+            k = _read_loc(locs[2], fp, reg_save)
+            return a * 10000 + int(d * 10) + k
+        assert site_id == 303
+        bv = _read_loc(locs[0], fp, reg_save)
+        s = _read_loc(locs[1], fp, reg_save)
+        buf_addr = _read_loc(locs[2], fp, reg_save)
+        w1 = ct.c_uint64.from_address(buf_addr + 8).value
+        return bv * 1000 + s * 10 + w1
+
+    h_addr = ct.cast(handler, ct.c_void_p).value
+    assert h_addr is not None
+    ctx_val = 0x9988776655443322
+
+    # Target function with 2 shared sparse terminating sites (mixed GP/FP + slot_addr + const) + 1 sparse resuming site.
+    b = FunctionBuilder('sparse_exec', ret=Ty.L, params=[(Ty.L, 'a'), (Ty.L, 'b'), (Ty.D, 'x')])
+    b.block('start')
+    a, bv, x = b.param('a'), b.param('b'), b.param('x')
+    buf = b.alloc8(16)
+    b.store(b.add(a, 5), buf)
+    b.store(b.add(bv, 7), b.add(buf, 8))
+    s = b.add(a, bv)
+    d = b.add(x, b.sltof(a), ty=Ty.D)
+    b.jnz(b.cmp('ceql', a, 1, ty=Ty.W), 'exit_fp', 'm1')
+    b.block('m1')
+    b.jnz(b.cmp('ceql', a, 2, ty=Ty.W), 'exit_gp', 'm2')
+    b.block('m2')
+    b.jnz(b.cmp('ceql', a, 3, ty=Ty.W), 'resume_site', 'hot')
+    b.block('resume_site', cold=True)
+    r = b.cold_call(301, h_addr, ctx_val, (a, s, buf), sparse_regs=True)
+    assert r is not None
+    b.jmp('after')
+    b.block('after')
+    b.ret(b.add(r, s))
+    b.block('hot')
+    b.ret(s)
+    b.block('exit_fp', cold=True)
+    b.cold_exit(302, h_addr, ctx_val, (a, d, 42), sparse_regs=True)
+    b.block('exit_gp', cold=True)
+    b.cold_exit(303, h_addr, ctx_val, (bv, s, buf), sparse_regs=True)
+
+    code = assemble(b.fn, arch, stackmaps_out=smaps)
+    observed_regs_per_group[False] = {l.val for l in smaps[301] if l.kind == LOC_REG}
+    observed_regs_per_group[True] = {
+        l.val for sid in (302, 303) for l in smaps[sid] if l.kind == LOC_REG
+    }
+
+    # Tiny helper that poisons 1024 bytes of stack below the caller's SP before returning, so the immediately following
+    # call into `sparse_exec` drops its trampoline `reg_save` buffer straight onto poisoned stack slots.
+    pb = FunctionBuilder('poison_stack', ret=Ty.L, params=[])
+    pb.block('start')
+    arr = pb.alloc8(1024)
+    for off in range(0, 1024, 8):
+        pb.store(poison, pb.add(arr, off))
+    pb.ret(pb.load(arr))
+    p_code = assemble(pb.fn, arch)
+
+    # Wrapper calling `poison_stack()` then immediately calling `sparse_exec(a, b, x)` in native code without
+    # re-entering Python/ctypes in between.
+    mem_tgt = _rt.CodeMemory(len(code))
+    mem_tgt.write(0, code)
+    mem_tgt.make_executable()
+    mem_p = _rt.CodeMemory(len(p_code))
+    mem_p.write(0, p_code)
+    mem_p.make_executable()
+
+    wb = FunctionBuilder('wrap', ret=Ty.L, params=[(Ty.L, 'a'), (Ty.L, 'b'), (Ty.D, 'x')])
+    wb.block('start')
+    wa, wbv, wx = wb.param('a'), wb.param('b'), wb.param('x')
+    wb.call(mem_p.addr, [], ty=Ty.L)
+    wres = wb.call(mem_tgt.addr, [(Ty.L, wa), (Ty.L, wbv), (Ty.D, wx)], ty=Ty.L)
+    wb.ret(wres)
+    w_code = assemble(wb.fn, arch)
+    mem_w = _rt.CodeMemory(len(w_code))
+    mem_w.write(0, w_code)
+    mem_w.make_executable()
+
+    fn = ct.CFUNCTYPE(ct.c_uint64, ct.c_uint64, ct.c_uint64, ct.c_double)(mem_w.addr)
+
+    # 1. Hot path
+    assert fn(5, 8, 1.5) == 13
+    # 2. Sparse terminating site with FP + const (site 302)
+    assert fn(1, 20, 3.5) == 1 * 10000 + 45 + 42
+    # 3. Sparse terminating site sharing trampoline with site 302 (site 303)
+    assert fn(2, 10, 0.5) == 10 * 1000 + 12 * 10 + 17
+    # 4. Sparse resuming site (site 301): returns (3*1000 + 13*10 + 8) + 13 = 3151
+    assert fn(3, 10, 0.5) == (3 * 1000 + 13 * 10 + 8) + 13
+    if asan_addrs() is None:
+        assert all(h > 0 for h in unsaved_poison_hits), f'expected poisoned unsaved slots: {unsaved_poison_hits}'

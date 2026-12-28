@@ -4769,42 +4769,44 @@ def _process_dataclass__ae752400808d934a9b85d91bb00cdf03f2d53b6d():
 
 
 @_register(
-    installer_sha1='c3e5a6eac59b056ce5893eb226efe754fca6ff2c',
+    installer_sha1='a16343f0f5c47a138b1ecf222edd9d93a298d7bf',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, None, False, False, False, False,"
             " False, False), ((('notes', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'"
             "), (('header', True, True, None, True, True, None, False, None), 'instance', 'value', 'or_none'), (('site_"
             "plans', True, True, None, True, True, None, False, None), 'instance', 'value', 'short'), (('direct_entries"
-            "', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('use_deps', True, True"
-            ", None, True, True, None, False, None), 'instance', 'value', False), (('arch', True, True, None, True, Tru"
-            "e, None, False, None), 'instance', 'value', 'or_none'), (('fast', True, True, None, True, True, None, Fals"
-            "e, None), 'instance', 'value', False), (('relocating', True, True, None, True, True, None, False, None), '"
-            "instance', 'value', False), (('check_abort', True, True, None, True, True, None, False, None), 'instance',"
-            " 'value', 'or_none')), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False"
-            ",), (False,), (None,), (None,)))"
+            "', True, True, None, True, True, None, False, None), 'instance', 'value', False), (('direct_phis', True, T"
+            "rue, None, True, True, None, False, None), 'instance', 'value', False), (('use_deps', True, True, None, Tr"
+            "ue, True, None, False, None), 'instance', 'value', False), (('arch', True, True, None, True, True, None, F"
+            "alse, None), 'instance', 'value', 'or_none'), (('fast', True, True, None, True, True, None, False, None), "
+            "'instance', 'value', False), (('relocating', True, True, None, True, True, None, False, None), 'instance',"
+            " 'value', False), (('check_abort', True, True, None, True, True, None, False, None), 'instance', 'value', "
+            "'or_none')), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False"
+            ",), (None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.hir.lowering.inputs', 'LowerOptions'),
     ),
 )
-def _process_dataclass__c3e5a6eac59b056ce5893eb226efe754fca6ff2c():
+def _process_dataclass__a16343f0f5c47a138b1ecf222edd9d93a298d7bf():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
         __dc_gen__ctx__,
         __dc_gen__globals__,
     ):
-        __dc_gen__init__default__arch__ = __dc_gen__spec__.fields[5].default
-        __dc_gen__init__default__check_abort__ = __dc_gen__spec__.fields[8].default
+        __dc_gen__init__default__arch__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__check_abort__ = __dc_gen__spec__.fields[9].default
         __dc_gen__init__default__direct_entries__ = __dc_gen__spec__.fields[3].default
-        __dc_gen__init__default__fast__ = __dc_gen__spec__.fields[6].default
+        __dc_gen__init__default__direct_phis__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__fast__ = __dc_gen__spec__.fields[7].default
         __dc_gen__init__default__header__ = __dc_gen__spec__.fields[1].default
         __dc_gen__init__default__notes__ = __dc_gen__spec__.fields[0].default
-        __dc_gen__init__default__relocating__ = __dc_gen__spec__.fields[7].default
+        __dc_gen__init__default__relocating__ = __dc_gen__spec__.fields[8].default
         __dc_gen__init__default__site_plans__ = __dc_gen__spec__.fields[2].default
-        __dc_gen__init__default__use_deps__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__use_deps__ = __dc_gen__spec__.fields[5].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -4823,6 +4825,7 @@ def _process_dataclass__c3e5a6eac59b056ce5893eb226efe754fca6ff2c():
                     self.header == other.header and
                     self.site_plans == other.site_plans and
                     self.direct_entries == other.direct_entries and
+                    self.direct_phis == other.direct_phis and
                     self.use_deps == other.use_deps and
                     self.arch == other.arch and
                     self.fast == other.fast and
@@ -4833,7 +4836,7 @@ def _process_dataclass__c3e5a6eac59b056ce5893eb226efe754fca6ff2c():
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('notes', 'header', 'site_plans', 'direct_entries', 'use_deps', 'arch', 'fast', 'relocating', 'check_abort'))
+        __dc_gen__frozen_field_names__ = frozenset(('notes', 'header', 'site_plans', 'direct_entries', 'direct_phis', 'use_deps', 'arch', 'fast', 'relocating', 'check_abort'))
 
         def __setattr__(
             self,
@@ -4862,6 +4865,7 @@ def _process_dataclass__c3e5a6eac59b056ce5893eb226efe754fca6ff2c():
                 self.header,
                 self.site_plans,
                 self.direct_entries,
+                self.direct_phis,
                 self.use_deps,
                 self.arch,
                 self.fast,
@@ -4878,6 +4882,7 @@ def _process_dataclass__c3e5a6eac59b056ce5893eb226efe754fca6ff2c():
             header=__dc_gen__init__default__header__,
             site_plans=__dc_gen__init__default__site_plans__,
             direct_entries=__dc_gen__init__default__direct_entries__,
+            direct_phis=__dc_gen__init__default__direct_phis__,
             use_deps=__dc_gen__init__default__use_deps__,
             arch=__dc_gen__init__default__arch__,
             fast=__dc_gen__init__default__fast__,
@@ -4888,6 +4893,7 @@ def _process_dataclass__c3e5a6eac59b056ce5893eb226efe754fca6ff2c():
             __dc_gen__object_setattr__(self, 'header', header)
             __dc_gen__object_setattr__(self, 'site_plans', site_plans)
             __dc_gen__object_setattr__(self, 'direct_entries', direct_entries)
+            __dc_gen__object_setattr__(self, 'direct_phis', direct_phis)
             __dc_gen__object_setattr__(self, 'use_deps', use_deps)
             __dc_gen__object_setattr__(self, 'arch', arch)
             __dc_gen__object_setattr__(self, 'fast', fast)
@@ -4905,6 +4911,7 @@ def _process_dataclass__c3e5a6eac59b056ce5893eb226efe754fca6ff2c():
                 'header',
                 'site_plans',
                 'direct_entries',
+                'direct_phis',
                 'use_deps',
                 'arch',
                 'fast',
@@ -4924,6 +4931,7 @@ def _process_dataclass__c3e5a6eac59b056ce5893eb226efe754fca6ff2c():
             if (s := __dc_gen__short_repr__(self.site_plans)) is not None:
                 parts.append(f"site_plans={s}")
             parts.append(f"direct_entries={self.direct_entries!r}")
+            parts.append(f"direct_phis={self.direct_phis!r}")
             parts.append(f"use_deps={self.use_deps!r}")
             if (v := self.arch) is not None:
                 parts.append(f"arch={v!r}")

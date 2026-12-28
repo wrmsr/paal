@@ -736,7 +736,7 @@ class _Amd64WinabiAbi:
 
         return reg_usage
 
-    def amd64_winabi_abi(self, func: Fn) -> None:
+    def amd64_winabi_abi(self, func: Fn) -> bool:
         """
         Lower generic instructions into the specific details of how arguments are passed and parameters are interpreted
         for win x64. Reference: https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention
@@ -759,7 +759,8 @@ class _Amd64WinabiAbi:
         if self._ctx.debug['A']:
             sys.stderr.write('\n> After ABI lowering:\n')
             dump.print_fn(self._ctx, func, sys.stderr)
+        return False
 
 
-def amd64_winabi_abi(ctx: Context, func: Fn) -> None:
-    _Amd64WinabiAbi(ctx).amd64_winabi_abi(func)
+def amd64_winabi_abi(ctx: Context, func: Fn) -> bool:
+    return _Amd64WinabiAbi(ctx).amd64_winabi_abi(func)

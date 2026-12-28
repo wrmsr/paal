@@ -1591,3 +1591,215 @@ def test_m6_gc_untracking_freelists_and_fast_dealloc() -> None:
     check(build_acyclic_tuples, [(1, 'a', 1.5, [0, 1, 2])], [(5, 'b', 2.5, [1, 0, 3])])
     check(build_tracked_tuples, [(1,)], [(42,)])
     check(churn_freelists_and_closures, [(6, shared_objs)], [(12, shared_objs)])
+
+
+def test_foreign_owner_release_fused_slow_path_and_frame_visibility() -> None:
+    """
+    Cross-thread ownership coverage for fused `SrCloseFast` + `ll_close_sr_if_nofin` (docs/137 §5.1):
+    - Quiet shared decrement (`rt_close_shared_quiet == 0`) for arbitrary foreign-owned objects (scalars, containers,
+      deferred refs, weakrefs, and objects with `__del__`) without running destructors or leaking.
+    - Non-quiet shared outcomes (`rt_close_shared_quiet == 1`: `shared == 0`, `_Py_REF_MAYBE_WEAKREF`, and last-ref
+      GC-merged `new_shared == _Py_REF_MERGED`) preserving frame visibility (`sys._getframe(1).f_locals`), weakref
+      callbacks, destructor re-entry, and exact refcounts under multi-threaded stress.
+    """
+
+    import threading  # noqa: PLC0415
+
+    from ...testing import wait_jit_idle  # noqa: PLC0415
+
+    seen_frames: list[dict[str, ta.Any]] = []
+    cb_frames: list[dict[str, ta.Any]] = []
+    reentry_results: list[int] = []
+
+    def drop_slot(box: list[ta.Any], tag: int) -> int:
+        # Hold local `tag_val` across the `Release` of `x` (triggered by overwriting `x = None`) so `__del__` /
+        # weakref callbacks can inspect `sys._getframe(1).f_locals`.
+        tag_val = tag * 100 + 7
+        x = box[0]
+        box[0] = None
+        x = None  # noqa: F841
+        return tag_val
+
+    def drop_two_and_reenter(box: list[ta.Any], tag: int) -> int:
+        marker = tag + 1000
+        x = box[0]
+        box[0] = None
+        del x
+        return marker
+
+    class _FinProbe:
+        def __init__(self, tag: int, *, reenter: bool = False) -> None:
+            self.tag = tag
+            self.reenter = reenter
+
+        def __del__(self) -> None:
+            f = sys._getframe(1)
+            seen_frames.append({'tag': self.tag, 'locals': dict(f.f_locals)})
+            if self.reenter:
+                # Destructor re-entry into the same compiled function on a different non-finalizer object.
+                reentry_results.append(drop_two_and_reenter([1234567890123456789012345], self.tag + 1))
+
+    class _WeakTarget:
+        def __init__(self, tag: int) -> None:
+            self.tag = tag
+
+    def on_wr_dead(_ref: ta.Any) -> None:
+        f = sys._getframe(1)
+        cb_frames.append(dict(f.f_locals))
+
+    def _deferred_fn(x: int) -> int:
+        return x + 1
+
+    def run_in_worker(fn: ta.Callable[[], ta.Any]) -> ta.Any:
+        box: list[ta.Any] = []
+        err: list[BaseException] = []
+
+        def _target() -> None:
+            try:
+                box.append(fn())
+            except BaseException as exc:  # noqa: BLE001
+                err.append(exc)
+
+        t = threading.Thread(target=_target)
+        t.start()
+        t.join()
+        assert not err, err[0]
+        return box[0]
+
+    with hir_session():
+        # Warm both functions to the optimizing tier.
+        for i in range(6):
+            drive(drop_slot, [([10 ** 30 + i], i), ([float(i) + 0.5], i + 1)])
+            drive(drop_two_and_reenter, [([f'warm-{i}'], i)])
+        assert wait_jit_idle()
+
+        # 1. Foreign-owner quiet decrement (`rt_close_shared_quiet == 0`): owner thread keeps objects alive while a
+        #    worker thread holds extra shared refs and drops one via compiled `drop_slot`.
+        owner_fin = _FinProbe(11)
+        owner_wr_target = _WeakTarget(12)
+        owner_wr_nocb = weakref.ref(owner_wr_target)
+        owner_wr_cb = weakref.ref(owner_wr_target, on_wr_dead)
+        foreign_objs: list[ta.Any] = [
+            10 ** 35 + 1,
+            3.1415926535 + 1.0,
+            'foreign-str-' + 'x' * 32,
+            [1, 2, 3],
+            {'k': 9},
+            _deferred_fn,
+            owner_wr_nocb,
+            owner_wr_cb,
+            owner_fin,
+        ]
+        # Pin extra refs so `ob_ref_shared` stays > 1 on the worker (quiet CAS == 0) AND also test dropping the
+        # worker's only shared ref (`shared == 0` / `_Py_REF_MAYBE_WEAKREF`, CAS == 1).
+
+        def worker_foreign_alive() -> list[int]:
+            out: list[int] = []
+            for idx, obj in enumerate(foreign_objs):
+                # Extra ref held in `keep` keeps shared count >= 2 -> quiet CAS == 0.
+                keep = [obj, obj]
+                out.append(drop_slot([obj], idx + 1))
+                del keep
+                # Single shared ref -> dropping queues/merges without deallocating owner's ref -> CAS == 1.
+                out.append(drop_slot([obj], idx + 20))
+            return out
+
+        rc_before = [sys.getrefcount(o) for o in foreign_objs]
+        res = run_in_worker(worker_foreign_alive)
+        assert len(res) == len(foreign_objs) * 2
+        assert not seen_frames, f'quiet foreign release prematurely ran __del__: {seen_frames}'
+        assert not cb_frames, f'quiet foreign release prematurely ran weakref cb: {cb_frames}'
+        gc.collect()
+        rc_after = [sys.getrefcount(o) for o in foreign_objs]
+        assert rc_after == rc_before, f'refcount drift on foreign-owner quiet release: {rc_before} -> {rc_after}'
+
+        # 2. Merged (`ob_tid == 0`) last-reference release of an object WITH `__del__` (and destructor re-entry)
+        #    in a different thread: `rt_close_shared_quiet` must return 1 (`new_shared == _Py_REF_MERGED`), leave the
+        #    ref untouched, and `ll_close_sr_if_nofin` must return 1 so the frame-visible slow path runs `__del__`.
+        fin_box: list[ta.Any] = [_FinProbe(42, reenter=True)]
+        gc.collect()  # merges `ob_tid` to 0
+        seen_frames.clear()
+        reentry_results.clear()
+        ret = run_in_worker(lambda: drop_two_and_reenter(fin_box, 42))
+        assert ret == 1042
+        assert len(seen_frames) == 1, f'expected exactly one __del__, got {seen_frames}'
+        assert seen_frames[0]['tag'] == 42
+        assert seen_frames[0]['locals'].get('marker') == 1042, seen_frames[0]
+        assert reentry_results == [1043], reentry_results
+
+        # 3. Merged (`ob_tid == 0`) last-reference release of a weakref target WITH callback in a worker thread:
+        #    `_Py_REF_MAYBE_WEAKREF` forces slow path with frame visibility.
+        wt_box: list[ta.Any] = [_WeakTarget(77)]
+        wt_cb_ref = weakref.ref(wt_box[0], on_wr_dead)
+        gc.collect()
+        cb_frames.clear()
+        ret2 = run_in_worker(lambda: drop_slot(wt_box, 77))
+        assert ret2 == 7707
+        assert wt_cb_ref() is None
+        assert len(cb_frames) == 1, f'expected weakref callback to fire once, got {cb_frames}'
+        assert cb_frames[0].get('tag_val') == 7707, cb_frames[0]
+
+        # 4. Merged (`ob_tid == 0`) last-reference release of no-finalizer objects (scalars, deferred, weakref no-cb)
+        #    in a worker thread: must deallocate cleanly with zero leaks.
+        nofin_boxes: list[list[ta.Any]] = [
+            [10 ** 40 + 99],
+            [2.718281828 + 3.0],
+            ['merged-unicode-' + 'y' * 40],
+            [b'merged-bytes-' + b'z' * 40],
+            [weakref.ref(owner_wr_target)],
+        ]
+        gc.collect()
+        ret3 = run_in_worker(lambda: [drop_slot(bx, i) for i, bx in enumerate(nofin_boxes)])
+        assert ret3 == [i * 100 + 7 for i in range(len(nofin_boxes))]
+
+        # 5. Multi-threaded cross-owner stress: 4 threads concurrently create and release foreign objects across
+        #    all CAS outcomes (with/without `__del__`, weakrefs, GC merges).
+        mt_errors: list[BaseException] = []
+        mt_deleted = [0]
+        mt_lock = threading.Lock()
+
+        class _StressFin:
+            def __del__(self) -> None:
+                with mt_lock:
+                    mt_deleted[0] += 1
+
+        # Create batches on main thread and merge half of them.
+        queues: list[list[list[ta.Any]]] = [[] for _ in range(4)]
+        expected_del = 0
+        for tid_idx in range(4):
+            for j in range(40):
+                if j % 4 == 0:
+                    queues[tid_idx].append([_StressFin()])
+                    expected_del += 1
+                elif j % 4 == 1:
+                    queues[tid_idx].append([10 ** 32 + tid_idx * 100 + j])
+                elif j % 4 == 2:
+                    queues[tid_idx].append([float(j) + 0.125 * tid_idx])
+                else:
+                    queues[tid_idx].append([[j, f's-{tid_idx}-{j}']])
+        gc.collect()
+        barrier = threading.Barrier(4)
+
+        def stress_worker(idx: int) -> None:
+            try:
+                barrier.wait()
+                for k, bx in enumerate(queues[idx]):
+                    assert drop_slot(bx, k) == k * 100 + 7
+                    if (k & 7) == 0:
+                        assert drop_slot([foreign_objs[k % len(foreign_objs)]], k) == k * 100 + 7
+            except BaseException as exc:  # noqa: BLE001
+                mt_errors.append(exc)
+
+        threads = [threading.Thread(target=stress_worker, args=(i,)) for i in range(4)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        assert not mt_errors, mt_errors
+        gc.collect()
+        assert mt_deleted[0] == expected_del, f'deleted {mt_deleted[0]} != {expected_del}'
+
+        # Clean up `owner_fin` safely while `seen_frames` isn't asserted on.
+        foreign_objs.clear()
+        del owner_fin, owner_wr_cb, owner_wr_nocb, owner_wr_target
+        gc.collect()

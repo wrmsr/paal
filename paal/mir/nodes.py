@@ -332,6 +332,7 @@ class ColdCall(Inst):
     ctx_sym: str | None = None
     ctx_off: int = 0
     ctx_indirect: bool = False
+    sparse_regs: bool = False
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -417,6 +418,7 @@ class ColdExit(Term):
     ctx_sym: str | None = None
     ctx_off: int = 0
     ctx_indirect: bool = False
+    sparse_regs: bool = False
 
 
 ##

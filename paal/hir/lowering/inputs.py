@@ -47,6 +47,7 @@ class LowerOptions:
     header: str | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     site_plans: SitePlans | None = dc.field(default=None) | dc.field_options(repr_fn='short')
     direct_entries: bool = False
+    direct_phis: bool = True
     use_deps: bool = True
     arch: str | None = dc.field(default=None) | dc.field_options(repr_fn='or_none')
     fast: bool = False

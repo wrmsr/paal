@@ -769,7 +769,7 @@ class DeoptEmitter:
         prog.ret(V_DEOPT_SENTINEL)
 
         sid, svals = assets.deopt_table.finish_site(prog)
-        b.cold_exit(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
+        b.cold_exit(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals, sparse_regs=True)
 
     #
     # 2. Framed Release slow paths (quiet, non-quiet, first-tier compact)
@@ -808,7 +808,7 @@ class DeoptEmitter:
         prog.ret(V_DEOPT_SENTINEL)
 
         sid, svals = assets.deopt_table.finish_site(prog)
-        b.cold_exit(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
+        b.cold_exit(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals, sparse_regs=True)
 
     def emit_framed_release_slow(
             self,
@@ -857,7 +857,7 @@ class DeoptEmitter:
                 self._emit_unflush_virtual_pending(prog, state)
                 prog.ret(V_NULL)
                 sid, svals = assets.deopt_table.finish_site(prog)
-                b.cold_call(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
+                b.cold_call(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals, sparse_regs=True)
                 b.jmp(cont)
                 return
 
@@ -874,11 +874,13 @@ class DeoptEmitter:
         if leave:
             prog.ret(V_DEOPT_SENTINEL)
             sid, svals = assets.deopt_table.finish_site(prog)
-            b.cold_exit(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals)
+            b.cold_exit(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals, sparse_regs=True)
         else:
             prog.ret(prog.const_u64(1))
             sid, svals = assets.deopt_table.finish_site(prog)
-            rc = check.not_none(b.cold_call(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals))
+            rc = check.not_none(b.cold_call(
+                sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals, sparse_regs=True,
+            ))
             b.jnz(b.cmp('cnel', rc, 0, ty=Ty.W), mir.ret_deopt_label(), cont)
 
     def emit_framed_release_compact_slow(self, op: Release, state: FrameState, cont: str) -> None:
@@ -905,7 +907,9 @@ class DeoptEmitter:
         prog.ret(prog.const_u64(1))
 
         sid, svals = assets.deopt_table.finish_site(prog)
-        rc = check.not_none(b.cold_call(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals))
+        rc = check.not_none(b.cold_call(
+            sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals, sparse_regs=True,
+        ))
         b.jnz(b.cmp('cnel', rc, 0, ty=Ty.W), mir.ret_deopt_label(), cont)
 
     #
@@ -1381,7 +1385,9 @@ class DeoptEmitter:
         )
 
         sid, svals = assets.deopt_table.finish_site(prog)
-        res_mir = check.not_none(b.cold_call(sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals))
+        res_mir = check.not_none(b.cold_call(
+            sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals, sparse_regs=True,
+        ))
         shared_lbl = resuming.shared_exit_label(state, outermost, caller_drops, vm_fo_handled=True)
         b.store(res_mir, check.not_none(mir.resumed_home), ty=Ty.L)
         b.jmp(shared_lbl)

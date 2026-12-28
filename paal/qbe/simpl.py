@@ -149,7 +149,7 @@ class _Simpl:
             emiti(self._ctx, i)
         return idx, new
 
-    def simpl(self, fn: Fn) -> None:
+    def simpl(self, fn: Fn) -> bool:
         b = fn.start
         while b is not None:
             new = False
@@ -163,7 +163,10 @@ class _Simpl:
             if new:
                 idup(b, self._ctx.get_ins())
             b = b.link
+        return False
 
 
-def simpl(ctx: Context, fn: Fn) -> None:
-    _Simpl(ctx).simpl(fn)
+def simpl(ctx: Context, fn: Fn) -> bool:
+    """Return whether CFG blocks or edges were modified (always False)."""
+
+    return _Simpl(ctx).simpl(fn)

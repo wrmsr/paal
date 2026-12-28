@@ -794,20 +794,13 @@ def _sr_close_fast(e: Expander, m: Macro) -> None:
             return e.const(0)
 
         def other() -> Value:
-            # immortal: nothing to do. Another thread's: its shared count, where the decrement runs nothing. This
-            # thread's, at its last local reference: the caller's.
-            def mortal() -> Value:
-                def shared() -> Value:
-                    d = e.tmp()
-                    e.call('rt_close_shared_quiet', [ref], d)
-                    return d
-
-                # (another thread's object is the rare one of these, and the only one with a call in it: out of
-                # line - a close's site is then half the bytes on the way everything else takes, docs/81)
-                owner = e.load(e.addr(ref, lay.ob_tid_offset), atomic='relaxed')
-                return e.select(e.cmp('cnel', owner, tid), shared, lambda: e.const(1), cold_then=True)
-
-            return e.select(e.cmp('cnew', local, _imm32(lay.immortal_refcnt_local)), mortal, lambda: e.const(0))
+            # immortal: nothing to do. Another thread's, or this thread's at its last local reference: the caller's
+            # (ll_close_sr_if_nofin handles the quiet shared-refcount decrement on the common slow path, docs/137 §5.1).
+            return e.select(
+                e.cmp('cnew', local, _imm32(lay.immortal_refcnt_local)),
+                lambda: e.const(1),
+                lambda: e.const(0),
+            )
 
         return check.not_none(e.owned_hot(ref, tid, local, closing=True, then=mine, orelse=other))
 
@@ -843,23 +836,19 @@ def _sr_close_fast_branch(e: Expander, m: Macro, undone: str, done: str) -> None
     # count_inline's order (docs/70): the immortal object leaves by one short branch, everything else that is not
     # the decrement is out of line, and the decrement falls into what follows the close. One compare more than a
     # range test for "not the last, not immortal" after the owner's; nothing to jump over (docs/81: 3.5% of a
-    # request of http_ping against that form).
-    mortal, mine, fast, shared = e.label(), e.label(), e.label(), e.label()
+    # request of http_ping against that form). Foreign-owner quiet close is fused into `ll_close_sr_if_nofin`
+    # (docs/137 §5.1) so each Release emits one returning cold call site instead of two.
+    mortal, mine, fast = e.label(), e.label(), e.label()
     e.jnz(e.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), done, mortal)
     e.open(mortal, cold=hot)
     owner = e.load(e.addr(ref, lay.ob_tid_offset), atomic='relaxed')
-    # another thread's: its shared count, where the decrement runs nothing - the one arm with a call in it
-    e.jnz(e.cmp('cnel', owner, tid), shared, mine)
+    e.jnz(e.cmp('cnel', owner, tid), undone, mine)
     e.open(mine, cold=hot)
     # this thread's, at its last local reference: the caller's
     e.jnz(e.cmp('cultw', local, 2), undone, fast)
     e.open(fast, cold=hot)
     e.store(e.bin(Sub, local, 1, Ty.W), local_addr, Ty.W, atomic='relaxed')
     e.jmp(done)
-    e.open(shared, cold=True)
-    d = e.tmp()
-    e.call('rt_close_shared_quiet', [ref], d)
-    e.jnz(d, undone, done)
 
 
 def _sr_predicate(addr: ta.Callable[[], int], op: str) -> ta.Callable[[Expander, Macro], None]:

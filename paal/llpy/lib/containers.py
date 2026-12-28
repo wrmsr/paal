@@ -2182,13 +2182,17 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
     if unlikely(local == u32(IMMORTAL_LOCAL)):
         return 0
 
-    if likely(o.ob_tid == tid and local > u32(1)):
-        o.ob_ref_local = local - u32(1)
+    otid: u64 = o.ob_tid
+    if likely(otid == tid):
+        if likely(local > u32(1)):
+            o.ob_ref_local = local - u32(1)
+            return 0
+    elif likely(rt.rt_close_shared_quiet(obj) == 0):
         return 0
 
     tp: ptr = o.ob_type
     if tp == INT_TYPE_ADDR or tp == FLOAT_TYPE_ADDR:  # noqa: SIM109
-        if likely(o.ob_tid == tid and local == u32(1)):
+        if likely(otid == tid and local == u32(1)):
             if likely(atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) == u64(0)):
                 if _try_push_freelist_zero_shared0(obj, tp, tstate):
                     return 0
@@ -2198,8 +2202,6 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
             cpy._Py_MergeZeroLocalRefcount(obj)  # noqa: SLF001
             return 0
 
-        if likely(rt.rt_close_shared_quiet(obj) == 0):
-            return 0
         cpy.Py_DecRef(obj)
         return 0
 
@@ -2213,21 +2215,17 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
             RANGE_TYPE_ADDR,
             RANGEITER_TYPE_ADDR,
     ):
-        if likely(o.ob_tid == tid and local == u32(1)):
+        if likely(otid == tid and local == u32(1)):
             if likely(atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) == u64(0)):
                 _dealloc_unique(obj)
                 return 0
             o.ob_ref_local = u32(0)
             cpy._Py_MergeZeroLocalRefcount(obj)  # noqa: SLF001
             return 0
-        if likely(rt.rt_close_shared_quiet(obj) == 0):
-            return 0
         cpy.Py_DecRef(obj)
         return 0
 
     if (o.ob_gc_bits & u8(GC_BITS_DEFERRED)) != u8(0):
-        if o.ob_tid != tid and likely(rt.rt_close_shared_quiet(obj) == 0):
-            return 0
         cpy.Py_DecRef(obj)
         return 0
 
@@ -2241,7 +2239,7 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
             cpy.Py_DecRef(obj)
             return 0
 
-    if likely(o.ob_tid == tid and local == u32(1) and atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) == u64(0)):
+    if likely(otid == tid and local == u32(1) and atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) == u64(0)):
         if tp == LIST_TYPE_ADDR and PyList(obj).ob_item == NULL:
             if _try_push_freelist_zero_shared0(obj, tp, tstate):
                 return 0

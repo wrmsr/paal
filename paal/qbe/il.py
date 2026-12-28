@@ -620,14 +620,16 @@ class ColdMap(Record):
     vals: tuple[Operand, ...] = ()
     is_ret: bool = True
     dst: Def | None = dc.field(default=None) | dc.field_options(inline=True)
+    sparse_regs: bool = False
 
     def render(self) -> str:
         vs = ', '.join(v.render() for v in self.vals)
+        sp = 'sparse ' if self.sparse_regs else ''
         if self.is_ret:
             if self.dst is not None:
                 raise RenderError('coldexit cannot have a destination')
-            return f'coldexit {self.site_id}, {self.handler.render()}, {self.ctx.render()} ({vs})'
-        s = f'coldmap {self.site_id}, {self.handler.render()}, {self.ctx.render()} ({vs})'
+            return f'coldexit {sp}{self.site_id}, {self.handler.render()}, {self.ctx.render()} ({vs})'
+        s = f'coldmap {sp}{self.site_id}, {self.handler.render()}, {self.ctx.render()} ({vs})'
         return f'{self.dst.render()} {s}' if self.dst is not None else s
 
 

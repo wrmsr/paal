@@ -558,6 +558,7 @@ class Builder:
             handler_indirect=rec.handler.indirect,
             ctx_indirect=rec.ctx.indirect,
             is_ret=rec.is_ret,
+            sparse_regs=rec.sparse_regs,
             vals=vals,
         )
         self._curf.cold_sites.append(site)

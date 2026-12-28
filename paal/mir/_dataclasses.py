@@ -898,7 +898,7 @@ def _process_dataclass__dbc6e3a5dedad41f6832e6472c68d4c8bc03f8b4():
 
 
 @_register(
-    installer_sha1='68cbb83e09e63cb52e0f55be5d0714c1ebdaf18b',
+    installer_sha1='4e6c83e407be6cac9aaf66f3cfbe71061fe82082',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
@@ -911,16 +911,17 @@ def _process_dataclass__dbc6e3a5dedad41f6832e6472c68d4c8bc03f8b4():
             "e, None), 'instance', 'value', False), (('handler_indirect', True, True, None, True, False, None, False, N"
             "one), 'instance', 'value', False), (('ctx_sym', True, True, None, True, False, None, False, None), 'instan"
             "ce', 'value', False), (('ctx_off', True, True, None, True, False, None, False, None), 'instance', 'value',"
-            " False), (('ctx_indirect', True, True, None, True, False, None, False, None), 'instance', 'value', False))"
-            ", False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,)"
-            ", (None,)))"
+            " False), (('ctx_indirect', True, True, None, True, False, None, False, None), 'instance', 'value', False),"
+            " (('sparse_regs', True, True, None, True, False, None, False, None), 'instance', 'value', False)), False),"
+            " ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), (None,), (None,)"
+            "))"
         ),
     ),
     cls_names=(
         ('paal.mir.nodes', 'ColdCall'),
     ),
 )
-def _process_dataclass__68cbb83e09e63cb52e0f55be5d0714c1ebdaf18b():
+def _process_dataclass__4e6c83e407be6cac9aaf66f3cfbe71061fe82082():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -933,6 +934,7 @@ def _process_dataclass__68cbb83e09e63cb52e0f55be5d0714c1ebdaf18b():
         __dc_gen__init__default__handler_indirect__ = __dc_gen__spec__.fields[7].default
         __dc_gen__init__default__handler_off__ = __dc_gen__spec__.fields[6].default
         __dc_gen__init__default__handler_sym__ = __dc_gen__spec__.fields[5].default
+        __dc_gen__init__default__sparse_regs__ = __dc_gen__spec__.fields[11].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -956,13 +958,14 @@ def _process_dataclass__68cbb83e09e63cb52e0f55be5d0714c1ebdaf18b():
                     self.handler_indirect == other.handler_indirect and
                     self.ctx_sym == other.ctx_sym and
                     self.ctx_off == other.ctx_off and
-                    self.ctx_indirect == other.ctx_indirect
+                    self.ctx_indirect == other.ctx_indirect and
+                    self.sparse_regs == other.sparse_regs
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('dst', 'site_id', 'handler', 'ctx', 'vals', 'handler_sym', 'handler_off', 'handler_indirect', 'ctx_sym', 'ctx_off', 'ctx_indirect'))
+        __dc_gen__frozen_field_names__ = frozenset(('dst', 'site_id', 'handler', 'ctx', 'vals', 'handler_sym', 'handler_off', 'handler_indirect', 'ctx_sym', 'ctx_off', 'ctx_indirect', 'sparse_regs'))
 
         def __setattr__(
             self,
@@ -998,6 +1001,7 @@ def _process_dataclass__68cbb83e09e63cb52e0f55be5d0714c1ebdaf18b():
                 self.ctx_sym,
                 self.ctx_off,
                 self.ctx_indirect,
+                self.sparse_regs,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -1015,6 +1019,7 @@ def _process_dataclass__68cbb83e09e63cb52e0f55be5d0714c1ebdaf18b():
             ctx_sym=__dc_gen__init__default__ctx_sym__,
             ctx_off=__dc_gen__init__default__ctx_off__,
             ctx_indirect=__dc_gen__init__default__ctx_indirect__,
+            sparse_regs=__dc_gen__init__default__sparse_regs__,
         ):
             __dc_gen__object_setattr__(self, 'dst', dst)
             __dc_gen__object_setattr__(self, 'site_id', site_id)
@@ -1027,6 +1032,7 @@ def _process_dataclass__68cbb83e09e63cb52e0f55be5d0714c1ebdaf18b():
             __dc_gen__object_setattr__(self, 'ctx_sym', ctx_sym)
             __dc_gen__object_setattr__(self, 'ctx_off', ctx_off)
             __dc_gen__object_setattr__(self, 'ctx_indirect', ctx_indirect)
+            __dc_gen__object_setattr__(self, 'sparse_regs', sparse_regs)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -1046,6 +1052,7 @@ def _process_dataclass__68cbb83e09e63cb52e0f55be5d0714c1ebdaf18b():
                 'ctx_sym',
                 'ctx_off',
                 'ctx_indirect',
+                'sparse_regs',
             ),
             return_type=None,
         )
@@ -1064,7 +1071,8 @@ def _process_dataclass__68cbb83e09e63cb52e0f55be5d0714c1ebdaf18b():
                 f"handler_indirect={self.handler_indirect!r}, "
                 f"ctx_sym={self.ctx_sym!r}, "
                 f"ctx_off={self.ctx_off!r}, "
-                f"ctx_indirect={self.ctx_indirect!r}"
+                f"ctx_indirect={self.ctx_indirect!r}, "
+                f"sparse_regs={self.sparse_regs!r}"
                 ")"
             )
 
@@ -1074,7 +1082,7 @@ def _process_dataclass__68cbb83e09e63cb52e0f55be5d0714c1ebdaf18b():
 
 
 @_register(
-    installer_sha1='19b530dfff4c87dfcba479c3af88825bb22e8fc9',
+    installer_sha1='68d7a72afff386094dd03459d1c5fe8e86b44c4b',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, None, False, False, False, False,"
@@ -1087,15 +1095,16 @@ def _process_dataclass__68cbb83e09e63cb52e0f55be5d0714c1ebdaf18b():
             " None, False, None), 'instance', 'value', False), (('ctx_sym', True, True, None, True, False, None, False,"
             " None), 'instance', 'value', False), (('ctx_off', True, True, None, True, False, None, False, None), 'inst"
             "ance', 'value', False), (('ctx_indirect', True, True, None, True, False, None, False, None), 'instance', '"
-            "value', False)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (F"
-            "alse,), (None,), (None,)))"
+            "value', False), (('sparse_regs', True, True, None, True, False, None, False, None), 'instance', 'value', F"
+            "alse)), False), ((False,), (), ('add',), (False, False), ((), (), False, False), (), (False,), (False,), ("
+            "None,), (None,)))"
         ),
     ),
     cls_names=(
         ('paal.mir.nodes', 'ColdExit'),
     ),
 )
-def _process_dataclass__19b530dfff4c87dfcba479c3af88825bb22e8fc9():
+def _process_dataclass__68d7a72afff386094dd03459d1c5fe8e86b44c4b():
     def _process_dataclass(
         __class__,
         __dc_gen__spec__,
@@ -1108,6 +1117,7 @@ def _process_dataclass__19b530dfff4c87dfcba479c3af88825bb22e8fc9():
         __dc_gen__init__default__handler_indirect__ = __dc_gen__spec__.fields[6].default
         __dc_gen__init__default__handler_off__ = __dc_gen__spec__.fields[5].default
         __dc_gen__init__default__handler_sym__ = __dc_gen__spec__.fields[4].default
+        __dc_gen__init__default__sparse_regs__ = __dc_gen__spec__.fields[10].default
         __dc_gen__FrozenInstanceError__ = __dc_gen__globals__['__dc_gen__FrozenInstanceError__']
         __dc_gen__object_setattr__ = __dc_gen__globals__['__dc_gen__object_setattr__']
         __dc_gen__recursive_repr__ = __dc_gen__globals__['__dc_gen__recursive_repr__']
@@ -1130,13 +1140,14 @@ def _process_dataclass__19b530dfff4c87dfcba479c3af88825bb22e8fc9():
                     self.handler_indirect == other.handler_indirect and
                     self.ctx_sym == other.ctx_sym and
                     self.ctx_off == other.ctx_off and
-                    self.ctx_indirect == other.ctx_indirect
+                    self.ctx_indirect == other.ctx_indirect and
+                    self.sparse_regs == other.sparse_regs
                 )
             return NotImplemented
 
         __dc_gen__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
 
-        __dc_gen__frozen_field_names__ = frozenset(('site_id', 'handler', 'ctx', 'vals', 'handler_sym', 'handler_off', 'handler_indirect', 'ctx_sym', 'ctx_off', 'ctx_indirect'))
+        __dc_gen__frozen_field_names__ = frozenset(('site_id', 'handler', 'ctx', 'vals', 'handler_sym', 'handler_off', 'handler_indirect', 'ctx_sym', 'ctx_off', 'ctx_indirect', 'sparse_regs'))
 
         def __setattr__(
             self,
@@ -1171,6 +1182,7 @@ def _process_dataclass__19b530dfff4c87dfcba479c3af88825bb22e8fc9():
                 self.ctx_sym,
                 self.ctx_off,
                 self.ctx_indirect,
+                self.sparse_regs,
             ))
 
         __dc_gen__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
@@ -1187,6 +1199,7 @@ def _process_dataclass__19b530dfff4c87dfcba479c3af88825bb22e8fc9():
             ctx_sym=__dc_gen__init__default__ctx_sym__,
             ctx_off=__dc_gen__init__default__ctx_off__,
             ctx_indirect=__dc_gen__init__default__ctx_indirect__,
+            sparse_regs=__dc_gen__init__default__sparse_regs__,
         ):
             __dc_gen__object_setattr__(self, 'site_id', site_id)
             __dc_gen__object_setattr__(self, 'handler', handler)
@@ -1198,6 +1211,7 @@ def _process_dataclass__19b530dfff4c87dfcba479c3af88825bb22e8fc9():
             __dc_gen__object_setattr__(self, 'ctx_sym', ctx_sym)
             __dc_gen__object_setattr__(self, 'ctx_off', ctx_off)
             __dc_gen__object_setattr__(self, 'ctx_indirect', ctx_indirect)
+            __dc_gen__object_setattr__(self, 'sparse_regs', sparse_regs)
 
         __dc_gen__set_cls_attr__(
             __class__,
@@ -1216,6 +1230,7 @@ def _process_dataclass__19b530dfff4c87dfcba479c3af88825bb22e8fc9():
                 'ctx_sym',
                 'ctx_off',
                 'ctx_indirect',
+                'sparse_regs',
             ),
             return_type=None,
         )
@@ -1233,7 +1248,8 @@ def _process_dataclass__19b530dfff4c87dfcba479c3af88825bb22e8fc9():
                 f"handler_indirect={self.handler_indirect!r}, "
                 f"ctx_sym={self.ctx_sym!r}, "
                 f"ctx_off={self.ctx_off!r}, "
-                f"ctx_indirect={self.ctx_indirect!r}"
+                f"ctx_indirect={self.ctx_indirect!r}, "
+                f"sparse_regs={self.sparse_regs!r}"
                 ")"
             )
 

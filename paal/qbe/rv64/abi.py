@@ -641,7 +641,7 @@ class _Rv64Abi:
         s = p.stk if p.stk > 2 + 8 * int(fn.vararg) else 2 + p.ngp
         emit(self._ctx, O.addr, KL, rsave, SLOT(-s), R)
 
-    def rv64_abi(self, fn: Fn) -> None:
+    def rv64_abi(self, fn: Fn) -> bool:
         for b in iter_blks(fn):
             b.visit = 0
 
@@ -703,7 +703,8 @@ class _Rv64Abi:
         if self._ctx.debug['A']:
             sys.stderr.write('\n> After ABI lowering:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)
+        return False
 
 
-def rv64_abi(ctx: Context, fn: Fn) -> None:
-    _Rv64Abi(ctx).rv64_abi(fn)
+def rv64_abi(ctx: Context, fn: Fn) -> bool:
+    return _Rv64Abi(ctx).rv64_abi(fn)

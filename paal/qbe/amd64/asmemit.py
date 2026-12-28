@@ -510,11 +510,15 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
         self._asm.buffer.bind(lbl)
         self._emit('subq', save_sz, rsp)
+        mask = tr.live_regs
+        sparse = tr.sparse_regs
         for r in range(1, 16):
-            self._emit('movq', _reg(r, _SLONG), Amd64Memory(rsp, None, 1, 8 * r))
+            if not sparse or (mask & (1 << r)):
+                self._emit('movq', _reg(r, _SLONG), Amd64Memory(rsp, None, 1, 8 * r))
         if tr.uses_fpr:
             for x in range(15):
-                self._emit('movsd', _FP_REGISTERS[x], Amd64Memory(rsp, None, 1, 8 * (XMM0 + x)))
+                if not sparse or (mask & (1 << (XMM0 + x))):
+                    self._emit('movsd', _FP_REGISTERS[x], Amd64Memory(rsp, None, 1, 8 * (XMM0 + x)))
 
         c_ctx = fn.con[ref_val(tr.ctx)]
         if tr.ctx_indirect:

@@ -777,11 +777,15 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
         save_sz = (272 if tr.uses_fpr else 144) if tr.is_ret else (280 if tr.uses_fpr else 152)
         f.write(f'{cm_lbl}:\n')
         f.write(f'\tsubq ${save_sz}, %rsp\n')
+        mask = tr.live_regs
+        sparse = tr.sparse_regs
         for r in range(1, 16):
-            f.write(f'\tmovq %{_RNAME[r][0]}, {8 * r}(%rsp)\n')
+            if not sparse or (mask & (1 << r)):
+                f.write(f'\tmovq %{_RNAME[r][0]}, {8 * r}(%rsp)\n')
         if tr.uses_fpr:
             for x in range(15):
-                f.write(f'\tmovsd %xmm{x}, {8 * (XMM0 + x)}(%rsp)\n')
+                if not sparse or (mask & (1 << (XMM0 + x))):
+                    f.write(f'\tmovsd %xmm{x}, {8 * (XMM0 + x)}(%rsp)\n')
 
         c_ctx = fn.con[ref_val(tr.ctx)]
         if tr.ctx_indirect:

@@ -271,7 +271,7 @@ class _Rv64Isel:
         if b.jmp.type == J.jnz:
             b.jmp.arg = self._fixarg(b.jmp.arg, KW, None, -1, fn)
 
-    def rv64_isel(self, fn: Fn) -> None:
+    def rv64_isel(self, fn: Fn) -> bool:
         # assign slots to fast allocs
         b = nn(fn.start)
         # specific to NAlign == 3 (or change n=4 and sz /= 4 below)
@@ -322,7 +322,8 @@ class _Rv64Isel:
         if self._ctx.debug['I']:
             sys.stderr.write('\n> After instruction selection:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)
+        return False
 
 
-def rv64_isel(ctx: Context, fn: Fn) -> None:
-    _Rv64Isel(ctx).rv64_isel(fn)
+def rv64_isel(ctx: Context, fn: Fn) -> bool:
+    return _Rv64Isel(ctx).rv64_isel(fn)

@@ -348,6 +348,7 @@ class FunctionBuilder:
             ctx_sym: str | None = None,
             ctx_off: int = 0,
             ctx_indirect: bool = False,
+            sparse_regs: bool = False,
     ) -> Temp | None:
         d = self.tmp() if has_result else None
         self._emit(ColdCall(
@@ -362,6 +363,7 @@ class FunctionBuilder:
             ctx_sym,
             ctx_off,
             ctx_indirect,
+            sparse_regs,
         ))
         return d
 
@@ -383,6 +385,7 @@ class FunctionBuilder:
             ctx_sym: str | None = None,
             ctx_off: int = 0,
             ctx_indirect: bool = False,
+            sparse_regs: bool = False,
     ) -> None:
         self._term(ColdExit(
             site_id,
@@ -395,6 +398,7 @@ class FunctionBuilder:
             ctx_sym,
             ctx_off,
             ctx_indirect,
+            sparse_regs,
         ))
 
     def jmp(self, target: str) -> None:

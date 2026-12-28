@@ -14,7 +14,12 @@ from ...bytecode.decoding import DecodedInstr
 from ...cpy.builder import FrameFunctionBuilder
 from ...cpy.layout import object_layout
 from ...mir import Ty
+from ...mir.nodes import Alloc
+from ...mir.nodes import Block as MirBlock
 from ...mir.nodes import Const as MirConst
+from ...mir.nodes import Copy as MirCopy
+from ...mir.nodes import Inst as MirInst
+from ...mir.nodes import Phi as MirPhi
 from ...mir.nodes import Temp
 from ...mir.nodes import Value as MirValue
 from ...targets import get_native_target
@@ -24,6 +29,7 @@ from ..ir.graphs import Block
 from ..ir.graphs import Dispatch
 from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
+from ..ir.graphs import Jump
 from ..ir.graphs import Leave
 from ..ir.ops import ArrayCacheLoad
 from ..ir.ops import BytesConcat
@@ -39,6 +45,7 @@ from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
+from ..ir.reps import Rep
 from ..ir.values import Phi
 from ..ir.values import Value
 from .inputs import LowerOptions
@@ -58,6 +65,13 @@ if ta.TYPE_CHECKING:
 
 _OBJ = object_layout()
 _LL = _rt.get_ll_layout()
+
+_PHI_TY: ta.Mapping[Rep, Ty] = frozendict({
+    Rep.REF: Ty.L,
+    Rep.INT: Ty.L,
+    Rep.FLOAT: Ty.D,
+    Rep.BOOL: Ty.W,
+})
 
 # The two bools, by address: a flag is made the one or the other by arithmetic.
 _PY_TRUE_ADDR = id(True)
@@ -331,6 +345,18 @@ class MirEmitter(Abstract):
     def oom(self) -> str:
         raise NotImplementedError
 
+    @abc.abstractmethod
+    def is_direct_phi_block(self, block: Block) -> bool:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def bind_direct_phi_block(self, block: Block, mir_blk: MirBlock) -> None:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def record_direct_phi_edge(self, phi: Phi, pred_label: str, val: MirValue) -> None:
+        raise NotImplementedError
+
 
 class MirState(MirEmitter):
     """Concrete Layer-1 MIR state owning the `FrameFunctionBuilder`, SSA value map, and per-function homes."""
@@ -357,6 +383,7 @@ class MirState(MirEmitter):
         self._fast = options.fast
         self._relocating = options.relocating
         self._direct_entries = options.direct_entries
+        self._direct_phis = options.direct_phis
         self._force_leave = variant.force_leave
         self._force_side = variant.force_side
         self._names: tuple[str, ...] = target.code.co_names
@@ -387,14 +414,23 @@ class MirState(MirEmitter):
 
         self._t: dict[Value, MirValue] = {}
         self._default_home: Temp | None = None
+        self._default_home_avail: bool = False
         self._default_home_w: Temp | None = None
+        self._default_home_w_avail: bool = False
         self._scratch: Temp | None = None
+        self._scratch_bytes: int = 0
         self._callee_home: Temp | None = None
+        self._callee_home_bytes: int = 0
+        self._lazy_alloc_pos: int = 0
         self._resumed_home: Temp | None = None
         self._iter_home: Temp | None = None
         self._iter_idx_home: Temp | None = None
 
         self._homes: dict[Phi, Temp] = {}
+        self._direct_phi_blocks_set: set[Block] = set()
+        self._direct_phi_dst: dict[Phi, tuple[Temp, Ty]] = {}
+        self._direct_phi_inc: dict[Phi, list[tuple[str, MirValue]]] = {}
+        self._direct_phi_mir_blks: list[tuple[Block, MirBlock]] = []
         self._viter = VirtualIterHomes()
         self._active_callee: ActiveCallee | None = None
         self._ret_deopt_lbl: str | None = None
@@ -539,18 +575,29 @@ class MirState(MirEmitter):
 
     @property
     def scratch(self) -> Temp:
-        return check.not_none(self._scratch)
+        if self._scratch is None:
+            check.state(self._scratch_bytes > 0)
+            self._scratch = self._b.tmp()
+        return self._scratch
 
     @property
     def meet(self) -> Temp:
-        return check.not_none(self._default_home)
+        if self._default_home is None:
+            check.state(self._default_home_avail)
+            self._default_home = self._b.tmp()
+        return self._default_home
 
     @property
     def meet_w(self) -> Temp:
-        return check.not_none(self._default_home_w)
+        if self._default_home_w is None:
+            check.state(self._default_home_w_avail)
+            self._default_home_w = self._b.tmp()
+        return self._default_home_w
 
     @property
     def callee_home(self) -> Temp | None:
+        if self._callee_home is None and self._callee_home_bytes > 0:
+            self._callee_home = self._b.tmp()
         return self._callee_home
 
     @property
@@ -711,12 +758,58 @@ class MirState(MirEmitter):
         b.block(tcs_done)
         self.tcs_val = b.load(self.tcs_home, ty=Ty.L)
 
-    def alloc_viter_and_phi_homes(self, order: list[Block]) -> None:
+    def is_direct_phi_block(self, block: Block) -> bool:
+        return block in self._direct_phi_blocks_set
+
+    def bind_direct_phi_block(self, block: Block, mir_blk: MirBlock) -> None:
+        self._direct_phi_mir_blks.append((block, mir_blk))
+
+    def record_direct_phi_edge(self, phi: Phi, pred_label: str, val: MirValue) -> None:
+        self._direct_phi_inc[phi].append((pred_label, val))
+
+    def alloc_viter_and_phi_homes(self, order: list[Block], *, entry_blk: Block | None = None) -> None:
         b = self._b
         vi = self._viter
+        order_set = set(order)
+        non_jump_targets: set[Block] = set(self._handler_entries.values())
+        if entry_blk is not None:
+            non_jump_targets.add(entry_blk)
+        root_term = self._graph.entry.term
+        if isinstance(root_term, Dispatch):
+            non_jump_targets.add(root_term.start)
+            for r in root_term.resumes:
+                non_jump_targets.add(r.block)
+            for h in root_term.handlers:
+                non_jump_targets.add(h.block)
+        for blk in order:
+            if not isinstance(blk.term, Jump):
+                non_jump_targets.update(blk.successors())
+
         for block in order:
-            for phi in block.phis:
-                self._homes[phi] = b.alloc8(8)
+            if block.phis:
+                direct_ok = (
+                    self._direct_phis and
+                    block not in non_jump_targets and
+                    bool(block.preds) and
+                    len(set(block.preds)) == len(block.preds) and
+                    any(p in order_set for p in block.preds) and
+                    all(
+                        (p not in order_set) or (isinstance(p.term, Jump) and p.term.target is block)
+                        for p in block.preds
+                    ) and
+                    all(phi.rep in _PHI_TY for phi in block.phis)
+                )
+                if direct_ok:
+                    self._direct_phi_blocks_set.add(block)
+                    for phi in block.phis:
+                        dst = b.tmp()
+                        ty = _PHI_TY[check.not_none(phi.rep)]
+                        self._direct_phi_dst[phi] = (dst, ty)
+                        self._direct_phi_inc[phi] = []
+                        self.set_val(phi, dst)
+                else:
+                    for phi in block.phis:
+                        self._homes[phi] = b.alloc8(8)
 
             for op in block.ops:
                 if isinstance(op, (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter)):
@@ -750,7 +843,10 @@ class MirState(MirEmitter):
 
     def alloc_scratch_and_callee_homes(self, order: list[Block]) -> None:
         b = self._b
-        if any(
+        # Reserve upper-bound sizes lazily and materialize only requested homes into block 0 in deterministic
+        # declaration order via `materialize_lazy_allocs()` (docs/137 §9.1).
+        self._lazy_alloc_pos = len(b.fn.blocks[0].insts)
+        self._default_home_avail = any(
             (
                 isinstance(op, LoadField) and
                 (
@@ -764,11 +860,9 @@ class MirState(MirEmitter):
             op.MEETS
             for block in order
             for op in block.ops
-        ):
-            self._default_home = b.alloc8(8)
+        )
 
-        if any(op.MEETS_W for block in order for op in block.ops):
-            self._default_home_w = b.alloc8(4)
+        self._default_home_w_avail = any(op.MEETS_W for block in order for op in block.ops)
 
         words = max((op.SCRATCH for block in order for op in block.ops), default=0)
         vti_words = max(
@@ -787,8 +881,7 @@ class MirState(MirEmitter):
             default=0,
         )
         words = max(words, vti_words)
-        if words:
-            self._scratch = b.alloc8(8 * words)
+        self._scratch_bytes = 8 * words
 
         callees = [
             state.callee
@@ -821,6 +914,42 @@ class MirState(MirEmitter):
                 ),
                 *(2 * len(chain) for chain in chains),
             )
-            self._callee_home = b.alloc8(8 * max_slots)
+            self._callee_home_bytes = 8 * max_slots
             self._resumed_home = b.alloc8(8)
             b.store(MirConst(0), self._resumed_home, ty=Ty.L)
+
+    def materialize_lazy_allocs(self) -> None:
+        """
+        Insert `Alloc`s for lazily requested entry homes into block 0 in original declaration order so QBE's start-block
+        alloc rule and TSan/ASan block-0 invariants hold without emitting unused slots.
+        """
+
+        pending: list[Alloc] = []
+        if self._default_home is not None:
+            pending.append(Alloc(self._default_home, 8))
+        if self._default_home_w is not None:
+            pending.append(Alloc(self._default_home_w, 4))
+        if self._scratch is not None:
+            pending.append(Alloc(self._scratch, self._scratch_bytes))
+        if self._callee_home is not None:
+            pending.append(Alloc(self._callee_home, self._callee_home_bytes))
+        if pending:
+            entry_insts = self._b.fn.blocks[0].insts
+            pos = self._lazy_alloc_pos
+            entry_insts[pos:pos] = pending
+
+    def finalize_direct_phis(self) -> None:
+        """Prepend finalized `MirPhi` instructions to each direct-phi join block once all backedges are lowered."""
+
+        for hir_blk, mir_blk in self._direct_phi_mir_blks:
+            phi_insts: list[MirInst] = []
+            for phi in hir_blk.phis:
+                dst, ty = self._direct_phi_dst[phi]
+                inc = self._direct_phi_inc[phi]
+                if inc:
+                    check.state(len({lbl for lbl, _ in inc}) == len(inc))
+                    phi_insts.append(MirPhi(dst, ty, tuple(inc)))
+                else:
+                    # All predecessors bailed early (e.g. frameless exit), leaving `mir_blk` unreachable in MIR.
+                    phi_insts.append(MirCopy(dst, ty, MirConst(0)))
+            mir_blk.insts[0:0] = phi_insts

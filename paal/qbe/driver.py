@@ -25,6 +25,7 @@ from . import simpl
 from . import spill
 from . import ssa
 from . import stack
+from .analyses import Analyses
 from .build import Builder
 from .check import check
 from .check import die
@@ -127,17 +128,30 @@ class Driver:
     ) -> None:
         ctx = self.ctx
         t_ = ctx.T
+        analyses = Analyses(
+            fn,
+            verify=bool(ctx.options.get('verify_analyses')),
+            stats=ctx.options.get('analysis_stats'),
+        )
         if check_abort is not None:
             check_abort()
         nn(t_.abi0)(ctx, fn)
-        cfg.fill_cfg(fn)
-        ssa.fill_use(fn)
+        analyses.ensure_cfg('after_abi0')
+        analyses.ensure_use_lists('after_abi0')
         if check_abort is not None:
             check_abort()
-        if mem.promote(ctx, fn):
-            ssa.fill_use(fn)
-        if ssa.ssa(ctx, fn):
-            ssa.fill_use(fn)
+        changed, uses_preserved = mem.promote_ex(ctx, fn)
+        if changed:
+            if uses_preserved:
+                analyses.record_repair('promote_dead_only')
+            else:
+                analyses.invalidate_uses()
+        analyses.ensure_use_lists('after_promote')
+        ssa_changed = ssa.ssa(ctx, fn)
+        analyses.mark_dom_valid()
+        if ssa_changed:
+            analyses.invalidate_uses()
+        analyses.ensure_use_lists('after_ssa')
         if not trusted:
             ssa.ssacheck(ctx, fn)
         if check_abort is not None:
@@ -148,7 +162,7 @@ class Driver:
             if check_abort is not None:
                 check_abort()
             if load.load_opt(ctx, fn):
-                ssa.fill_use(fn)
+                analyses.invalidate_uses()
                 need_alias = True
             else:
                 need_alias = False
@@ -158,38 +172,49 @@ class Driver:
             # Only allocations in the entry block can participate in slot coalescing. After promotion
             # the usual JIT input has none, so it needs no alias analysis beyond load forwarding.
             if ctx.debug['M'] or any(OALLOC <= i.op <= OALLOC1 for i in nn(fn.start).ins):
+                analyses.ensure_use_lists('before_coalesce')
                 if need_alias:
                     alias.fill_alias(fn)
                 if mem.coalesce(ctx, fn):
-                    ssa.fill_use(fn)
+                    analyses.invalidate_uses()
+            analyses.ensure_use_lists('before_gvn')
             # SSA construction computed dominators. Load forwarding and slot coalescing leave all edges intact.
             if not trusted:
+                analyses.ensure_dom('before_ssacheck_2')
                 ssa.ssacheck(ctx, fn)
             if check_abort is not None:
                 check_abort()
             gvn.gvn(ctx, fn)
             # GVN has already rebuilt the CFG after folding jumps.
             cfg.simpl_cfg(ctx, fn)
-            ssa.fill_use(fn)
-            cfg.fill_dom(fn)
+            analyses.mark_cfg_valid()
+            analyses.ensure_use_lists('after_simpl_cfg')
+            analyses.ensure_dom('after_simpl_cfg')
             if check_abort is not None:
                 check_abort()
             changed = gcm.gcm(ctx, fn)
+            if changed:
+                analyses.invalidate_uses()
             # Until instruction selection only the optional SSA checks consume use lists or dominators.
             if not trusted:
                 if changed:
-                    ssa.fill_use(fn)
+                    analyses.refresh_use_lists_on_current_cfg('after_gcm')
                 ssa.ssacheck(ctx, fn)
+            # GCM updates loop weights via `fill_loop`, which can change the next `fill_cfg` RPO order even if edges
+            # are unchanged.
+            analyses.invalidate_cfg_order()
 
             if t_.cansel:
                 changed = ifopt.ifconvert(ctx, fn)
                 old_rpo = fn.rpo
+                if changed:
+                    analyses.invalidate_cfg()
                 # Even an unchanged graph can get a different RPO: GCM has updated the loop weights the traversal uses.
-                cfg.fill_cfg(fn)
+                analyses.ensure_cfg('after_ifconvert')
                 if not trusted:
                     if changed or len(old_rpo) != fn.nblk or any(b.id != n for n, b in enumerate(old_rpo)):
-                        ssa.fill_use(fn)
-                        cfg.fill_dom(fn)
+                        analyses.ensure_use_lists('after_ifconvert')
+                        analyses.ensure_dom('after_ifconvert')
                     ssa.ssacheck(ctx, fn)
         else:
             # Keep `gvn` + `gcm` on `fast=True`: `amd64/isel` relies on `gvn`'s cmp canonicalization, and `gvn`
@@ -197,21 +222,28 @@ class Driver:
             # common dominator. Skip `alias`, `load_opt`, `coalesce`, and `ifconvert`.
             gvn.gvn(ctx, fn)
             cfg.simpl_cfg(ctx, fn)
-            ssa.fill_use(fn)
-            cfg.fill_dom(fn)
+            analyses.mark_cfg_valid()
+            analyses.ensure_use_lists('after_simpl_cfg')
+            analyses.ensure_dom('after_simpl_cfg')
             if check_abort is not None:
                 check_abort()
             changed = gcm.gcm(ctx, fn)
+            if changed:
+                analyses.invalidate_uses()
             if not trusted:
                 if changed:
-                    ssa.fill_use(fn)
+                    analyses.refresh_use_lists_on_current_cfg('after_gcm')
                 ssa.ssacheck(ctx, fn)
+            analyses.invalidate_cfg_order()
 
         cfg.free_dead(fn)
         parameters = {ref_val(i.to) for i in nn(fn.start).ins if i.op == O.par and i.cls == KL}
-        nn(t_.abi1)(ctx, fn)
-        simpl.simpl(ctx, fn)
-        cfg.fill_cfg(fn)
+        abi_cfg = nn(t_.abi1)(ctx, fn)
+        simpl_cfg_ch = simpl.simpl(ctx, fn)
+        analyses.invalidate_uses()
+        if abi_cfg is None or abi_cfg or simpl_cfg_ch is None or simpl_cfg_ch:
+            analyses.invalidate_cfg()
+        analyses.ensure_cfg('after_simpl')
         if not fast:
             if check_abort is not None:
                 check_abort()
@@ -222,23 +254,27 @@ class Driver:
             remat.sink_cold_uses(ctx, fn)
         # Branch simplification and amd64 selection need only counts and definitions. Build
         # individual use lists for other targets once the branch graph has settled.
-        has_phi = ssa.count_use(fn)
+        has_phi = analyses.ensure_counts('before_branches')
         if not fast and t_.cansel:
             branches = ifopt.split_compare_branches(fn)
             if has_phi:
                 branches += ifopt.thread_phi_branches(fn)
             if branches:
-                cfg.fill_cfg(fn)
-                has_phi = ssa.count_use(fn)
+                analyses.invalidate_cfg()
+                analyses.ensure_cfg('after_branches')
+                has_phi = analyses.ensure_counts('after_branches')
         if not t_.name.startswith('amd64'):
-            ssa.scatter_use(fn, has_phi)
+            analyses.ensure_use_lists('before_isel')
         if not fast:
             ifopt.place_compares(fn)
 
         if check_abort is not None:
             check_abort()
-        nn(t_.isel)(ctx, fn)
-        cfg.fill_cfg(fn)
+        isel_cfg = nn(t_.isel)(ctx, fn)
+        analyses.invalidate_uses()
+        if isel_cfg is None or isel_cfg:
+            analyses.invalidate_cfg()
+        analyses.ensure_cfg('after_isel')
         cfg.free_dead(fn)
         if not fast:
             ifopt.fold_guarded_updates(fn)
