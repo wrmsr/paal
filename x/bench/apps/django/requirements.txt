@@ -1,0 +1,6 @@
+asgiref==3.14.0
+django==6.1.4
+packaging==26.4
+pyperf==2.5.0
+pyperformance==1.14.0
+sqlparse==0.6.1
