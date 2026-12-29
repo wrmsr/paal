@@ -34,6 +34,7 @@ from .assets import RuntimeAssets
 from .callframeless import CallDispatchHelper
 from .callframeless import ensure_partial_setup as _ensure_partial_setup  # noqa: F401
 from .callouts import CallOutCoordinator
+from .deoptemit import DeoptEmitter
 from .depstracker import DepsTracker
 from .entries import CALL_BOUND
 from .entries import CALL_FOUND
@@ -74,6 +75,7 @@ class CallLowering:
             exc: ExceptionPads,
             callouts: CallOutCoordinator,
             dispatch: CallDispatchHelper,
+            deopt_emit: DeoptEmitter,
     ) -> None:
         super().__init__()
 
@@ -86,6 +88,7 @@ class CallLowering:
         self._exc = exc
         self._callouts = callouts
         self._dispatch = dispatch
+        self._deopt_emit = deopt_emit
 
     #
     # General & getter Python calls
@@ -783,6 +786,17 @@ class CallLowering:
         leave = self._guards.leave(state)
         if callouts.frameless is not None or (state.callee is None and state.pending):
             b.jnz(b.cmp('cnel', breaker, mir.entry_breaker, ty=Ty.W), leave, cont)
+            b.block(cont)
+            return None
+
+        if self._assets.use_deopt_vm:
+            pending, checked = mir.cont(cold=True), mir.cont(cold=True)
+            b.jnz(b.cmp('cnel', breaker, mir.entry_breaker, ty=Ty.W), pending, cont)
+            b.block(pending, cold=True)
+            went = self._deopt_emit.emit_framed_check_breaker_pending(op, state)
+            b.jnz_nonnull(went, checked, self._exc.raised(op.instr, state))
+            b.block(checked, cold=True)
+            b.jnz(b.cmp('ceql', went, 2, ty=Ty.W), leave, cont)
             b.block(cont)
             return None
 

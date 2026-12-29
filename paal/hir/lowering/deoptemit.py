@@ -16,6 +16,7 @@ from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ..ir.graphs import Leave
 from ..ir.ops import BoxBool
+from ..ir.ops import CheckBreaker
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
@@ -84,6 +85,7 @@ from .deoptvm import V_NONE_SR
 from .deoptvm import V_NULL
 from .deoptvm import V_SR_NULL
 from .deoptvm import V_TRUE_SR
+from .deoptvm import V_TSTATE
 from .deoptvm import VREF_NONE
 from .deoptvm import SiteProgram
 from .deoptvm import vref_local_borrow
@@ -910,6 +912,61 @@ class DeoptEmitter:
             sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals, sparse_regs=True,
         ))
         b.jnz(b.cmp('cnel', rc, 0, ty=Ty.W), mir.ret_deopt_label(), cont)
+
+    def emit_framed_check_breaker_pending(self, op: CheckBreaker, state: FrameState) -> MirValue:
+        """
+        Factor a framed post-call `CheckBreaker` mismatch into one resuming `hir_deopt_vm` call (docs/137 §5.4):
+        flushes/orders frame state, runs `ll_check_pending_breaker(tstate, entry_breaker)`, and closes temporary
+        `made` stackrefs + restores frame SP on non-raising outcomes (`1` continue / `2` leave), leaving them live
+        on `0` (raised) for exception unwinding.
+        """
+
+        mir = self._mir
+        assets = self._assets
+        held_map = self._frames.held
+        b = mir.b
+        prog = assets.deopt_table.new_site()
+        prog.set_ctx(prog.val(mir.tstate), prog.val(mir.caller_frame), prog.val(b.bytecode), mir.nlp)
+
+        virt_cache: dict[Value, int] = {}
+        self._emit_flush(prog, state, virt_cache)
+        made: list[int] = []
+        made_slots: list[int] = []
+        for depth, entry in enumerate(state.stack):
+            slot = mir.nlp + depth
+            if held_map.get(slot) == entry:
+                continue
+            v_form, mode, is_made = self._emit_frame_form(prog, entry, virt_cache, track_made=True)
+            prog.store_frame(slot, v_form, mode)
+            if is_made:
+                made.append(v_form)
+                made_slots.append(slot)
+
+        prog.set_sp_ip(depth=len(state.stack), ip_off=op.instr.offset)
+        t_went = prog.call_helper(
+            prog.const_addr(assets.address('ll_check_pending_breaker')),
+            [V_TSTATE, prog.val(mir.entry_breaker)],
+            want_result=True,
+        )
+        has_virt_pending = any(is_virtual_composite(v) for _, v in state.pending)
+        if made or has_virt_pending:
+            restore_sp = (max(held_map) - mir.nlp + 1) if held_map else 0
+            j_raised = prog.jump_if_zero_placeholder(t_went)
+            if made:
+                prog.xclose_many(made)
+                for slot in made_slots:
+                    prog.store_frame(slot, V_SR_NULL, STORE_MODE_RAW)
+            if has_virt_pending:
+                self._emit_unflush_virtual_pending(prog, state)
+            if restore_sp != len(state.stack):
+                prog.set_sp_ip(depth=restore_sp)
+            prog.patch_jump(j_raised)
+        prog.ret(t_went)
+
+        sid, svals = assets.deopt_table.finish_site(prog)
+        return check.not_none(b.cold_call(
+            sid, assets.address('hir_deopt_vm'), DEOPT_TABLE_PLACEHOLDER, svals, sparse_regs=True,
+        ))
 
     #
     # 3. Spliced callee resuming exit

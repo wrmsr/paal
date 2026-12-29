@@ -447,6 +447,7 @@ class Lowerer:
             self._exc,
             self._callouts,
             self._dispatch,
+            self._deopt_emit,
         )
 
         self._callc = CallCLowering(

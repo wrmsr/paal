@@ -453,12 +453,27 @@ def _multloop(hd: Blk, b: Blk) -> None:
         b.loop *= 10
 
 
-def fill_loop(fn: Fn) -> None:
+def fill_loop(fn: Fn) -> bool:
+    """Compute loop nesting weights (`b.loop`); returns True iff any 2-way branch changed `s1.loop > s2.loop`."""
+
+    rpo = fn.rpo
+    nblk = fn.nblk
+    old = [0] * nblk
     b = fn.start
     while b is not None:
+        if 0 <= b.id < nblk:
+            old[b.id] = b.loop
         b.loop = 1
         b = b.link
     loopiter(fn, _multloop)
+    for n in range(nblk):
+        rb = rpo[n]
+        s1 = rb.s1
+        s2 = rb.s2
+        if s1 is not None and s2 is not None and 0 <= s1.id < nblk and 0 <= s2.id < nblk:
+            if (old[s1.id] > old[s2.id]) != (s1.loop > s2.loop):
+                return True
+    return False
 
 
 def _uffind(b: Blk, uf: list[Blk | None]) -> Blk:
@@ -686,8 +701,8 @@ def _jmpnophi(j: _Jmp) -> bool:
     return True
 
 
-def simpl_cfg(ctx: Context, fn: Fn) -> None:
-    """Require cfg rpo, breaks use."""
+def simpl_cfg(ctx: Context, fn: Fn) -> bool:
+    """Require cfg rpo, breaks use. Returns True iff any CFG edge/block was modified and `fill_cfg` ran."""
 
     if ctx.debug['C']:
         sys.stderr.write('\n> Before CFG simplification:\n')
@@ -721,6 +736,7 @@ def simpl_cfg(ctx: Context, fn: Fn) -> None:
                 break
         b = b.link
 
+    cfg_changed = False
     while True:
         done = True
         b = fn.start
@@ -755,6 +771,7 @@ def simpl_cfg(ctx: Context, fn: Fn) -> None:
                 j.s1 = jj.s1
                 j.s2 = jj.s2
                 done = False
+                cfg_changed = True
 
             elif (
                     j.type == J.jnz and
@@ -771,25 +788,29 @@ def simpl_cfg(ctx: Context, fn: Fn) -> None:
                 j.s1 = jj.s1
                 j.s2 = jj.s2
                 done = False
+                cfg_changed = True
             b = b.link
 
         if done:
             break
 
-    b = fn.start
-    while b is not None:
-        if b.id != -1:
-            j = jmp[b.id]
-            b.jmp.type = j.type
-            b.jmp.arg = j.arg
-            b.s1 = j.s1
-            b.s2 = j.s2
-            check(j.s1 is None or j.s1.id != -1)
-            check(j.s2 is None or j.s2.id != -1)
-        b = b.link
+    if cfg_changed:
+        b = fn.start
+        while b is not None:
+            if b.id != -1:
+                j = jmp[b.id]
+                b.jmp.type = j.type
+                b.jmp.arg = j.arg
+                b.s1 = j.s1
+                b.s2 = j.s2
+                check(j.s1 is None or j.s1.id != -1)
+                check(j.s2 is None or j.s2.id != -1)
+            b = b.link
 
-    fill_cfg(fn)
+        fill_cfg(fn)
 
     if ctx.debug['C']:
         sys.stderr.write('\n> After CFG simplification:\n')
         dump.print_fn(ctx, fn, sys.stderr)
+
+    return cfg_changed

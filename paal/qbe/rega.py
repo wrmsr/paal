@@ -673,8 +673,8 @@ class _Rega:
                     continue
                 p.hint_r = r
 
-    def rega(self, fn: Fn, *, cold_spills: ta.Mapping[tuple[int, int], list[int]] | None = None) -> None:
-        """Register allocation; depends on rpo, phi, cost, (and obviously spill)."""
+    def rega(self, fn: Fn, *, cold_spills: ta.Mapping[tuple[int, int], list[int]] | None = None) -> bool:
+        """Register allocation; depends on rpo, phi, cost, (and obviously spill). Returns True iff blocks were added."""
 
         # 1. setup
         self._stmov = 0
@@ -883,6 +883,7 @@ class _Rega:
             sys.stderr.write('\n> After register allocation:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)
         self._fn = None
+        return bool(self._stblk)
 
     def _seed_visit_from_preds(
             self,
@@ -1762,5 +1763,5 @@ class _Rega:
                 # changed
 
 
-def rega(ctx: Context, fn: Fn, *, cold_spills: ta.Mapping[tuple[int, int], list[int]] | None = None) -> None:
-    _Rega.create(ctx).rega(fn, cold_spills=cold_spills)
+def rega(ctx: Context, fn: Fn, *, cold_spills: ta.Mapping[tuple[int, int], list[int]] | None = None) -> bool:
+    return _Rega.create(ctx).rega(fn, cold_spills=cold_spills)

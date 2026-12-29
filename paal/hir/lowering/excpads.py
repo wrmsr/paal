@@ -12,7 +12,7 @@ from ...cpy.conventions import ERROR_LABEL
 from ...cpy.conventions import ERROR_RAW_LABEL
 from ...cpy.layout import object_layout
 from ...mir import Ty
-from ...mir.nodes import Const as MirConst
+from ...mir.nodes import ScalarConst
 from ...utils import check
 from ...utils.abstract import Abstract
 from ..ir.ops import VirtualRecord
@@ -176,19 +176,45 @@ class StandardExceptionPads(ExceptionPads):
         b.heading('hir (handler)', here=False)
         b.block(pad.label, cold=True)
         self._locks.emit_unlock_all_array_locks()
+
+        base_slot = mir.nlp + h.level
+        above = max(0, pad.depth - h.level)
+        lasti_unit = (pad.offset // _OBJ.codeunit_size) if (h.lasti and not pad.restored) else 0
+        if base_slot < 0x10000 and above < 0x10000 and lasti_unit < (1 << 29):
+            packed = (
+                base_slot |
+                (above << 16) |
+                ((1 << 32) if pad.traceback else 0) |
+                ((1 << 33) if h.lasti else 0) |
+                ((1 << 34) if (h.lasti and pad.restored) else 0) |
+                (lasti_unit << 35)
+            )
+            bc_arg = b.bytecode if (h.lasti and pad.restored) else ScalarConst(0)
+            b.call(
+                assets.helper('ll_enter_exception_handler'),
+                [
+                    (Ty.L, mir.tstate),
+                    (Ty.L, mir.caller_frame),
+                    (Ty.L, bc_arg),
+                    (Ty.L, ScalarConst(packed)),
+                ],
+                ty=None,
+            )
+            b.jmp(f'bb{h.target}')
+            return
+
         if pad.traceback:
             self.traceback_here()
 
         exc = check.not_none(b.call(
             assets.helper('PyErr_GetRaisedException'),
-            [(Ty.L, mir.tstate)],
+            [],
             ty=Ty.L,
         ))
-        above = pad.depth - h.level
         if above > 0:
             b.call(
                 assets.helper('ll_close_slots'),
-                [(Ty.L, addr.slot(mir.nlp + h.level)), (Ty.L, MirConst(above))],
+                [(Ty.L, addr.slot(base_slot)), (Ty.L, ScalarConst(above))],
                 ty=None,
             )
 
@@ -204,7 +230,7 @@ class StandardExceptionPads(ExceptionPads):
             slot += 1
 
         elif h.lasti:
-            b.store(MirConst(_OBJ.tag_int(pad.offset // _OBJ.codeunit_size)), addr.slot(mir.nlp + slot), ty=Ty.L)
+            b.store(ScalarConst(_OBJ.tag_int(lasti_unit)), addr.slot(mir.nlp + slot), ty=Ty.L)
             slot += 1
 
         b.store(b.sr_steal(exc), addr.slot(mir.nlp + slot), ty=Ty.L)

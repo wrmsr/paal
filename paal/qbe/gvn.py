@@ -103,6 +103,7 @@ class _Gvn:
         self._first: list[int] | None = None
         self._last: list[int] = []
         self._branch_ranges: list[tuple[int, int, int, int] | None] = []
+        self._cfg_changed = False
         self._use_indices: dict[int, _UseIndex] = {}
         self._have_dom_info = False
 
@@ -512,6 +513,7 @@ class _Gvn:
             b.s2 = None
             b.jmp.type = J.jmp
             b.jmp.arg = R
+            self._cfg_changed = True
             return
 
         # a jnz for good: zeroval finds it by what it tests
@@ -547,8 +549,12 @@ class _Gvn:
                 if not optab[i.op].pinned and self._gvndup(i, False) is i:
                     util.add_ins(s.ins, i)
 
-    def gvn(self, fn: Fn) -> None:
-        """Requires rpo pred ssa use; recreates rpo preds; breaks pred use dom ssa (GCM fixes ssa)."""
+    def gvn_ex(self, fn: Fn) -> tuple[bool, bool]:
+        """
+        Requires rpo pred ssa use; recreates rpo preds when jumps fold; breaks use ssa (GCM fixes ssa).
+        Returns `(cfg_rebuilt, loop_weights_changed)`. When `cfg_rebuilt` is False and `loop_weights_changed` is True,
+        topology and predecessors are intact while RPO traversal order is stale until the next `fill_cfg`.
+        """
 
         self.con01[0] = get_con(0, fn)
         self.con01[1] = get_con(1, fn)
@@ -562,7 +568,7 @@ class _Gvn:
                 p = p.link
             b_walk = b_walk.link
 
-        fill_loop(fn)
+        loop_changed = fill_loop(fn)
         if copy.narrowpars(self._ctx, fn):
             fill_use(fn)
             if not self._ctx.options.get('trusted_ir'):
@@ -582,6 +588,7 @@ class _Gvn:
         self._branch_ranges = []
         self._have_dom_info = False
         self._use_indices = {}
+        self._cfg_changed = False
         abort = self._ctx.check_abort
         for n in range(fn.nblk):
             if abort is not None and (n & 127) == 0:
@@ -596,7 +603,9 @@ class _Gvn:
         self._first, self._last = None, []
         self._branch_ranges = []
         self._use_indices = {}
-        self._rebuildcfg(fn)
+        rebuilt_cfg = self._cfg_changed
+        if rebuilt_cfg:
+            self._rebuildcfg(fn)
         self._gvntbl = {}
         self._jnzs = {}
 
@@ -604,6 +613,19 @@ class _Gvn:
             sys.stderr.write('\n> After GVN:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)
 
+        return rebuilt_cfg, loop_changed
 
-def gvn(ctx: Context, fn: Fn) -> None:
-    _Gvn(ctx).gvn(fn)
+    def gvn_only(self, fn: Fn) -> bool:
+        rebuilt_cfg, loop_changed = self.gvn_ex(fn)
+        if not rebuilt_cfg and loop_changed:
+            fill_cfg(fn)
+            return True
+        return rebuilt_cfg
+
+
+def gvn_ex(ctx: Context, fn: Fn) -> tuple[bool, bool]:
+    return _Gvn(ctx).gvn_ex(fn)
+
+
+def gvn(ctx: Context, fn: Fn) -> bool:
+    return _Gvn(ctx).gvn_only(fn)

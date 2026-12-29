@@ -480,3 +480,166 @@ def test_deopt_vm_record_alloc_inline_values() -> None:
     assert rec.s == 99
     assert rec.a is pa and rec.b is pb and rec.c is pc
     assert list(rec.__dict__.keys()) == ['c', 'a', 'b']
+
+
+def test_check_breaker_vm_pending_outcomes_and_exception_pads() -> None:
+    """
+    Regression coverage for docs/137 §5.4:
+    1. Post-call `CheckBreaker` mismatch routes through resuming `hir_deopt_vm` + `ll_check_pending_breaker`,
+       handling continue (`1`), signal-raised exception (`0`), and frame-observed/version leave (`2`) cleanly.
+    2. Framed `StandardExceptionPads._emit_pad` routes through `ll_enter_exception_handler` across traceback,
+       `above > 0` stack teardown with `__del__` finalizers, `lasti`, and Vault low-map relocation.
+    """
+
+    import builtins  # noqa: PLC0415
+    import functools  # noqa: PLC0415
+    import os  # noqa: PLC0415
+    import signal  # noqa: PLC0415
+    import unittest.mock  # noqa: PLC0415
+
+    from ..profiling.reading import RecordedProfile  # noqa: PLC0415
+    from ..profiling.store import ProfileStore  # noqa: PLC0415
+    from ..runtime.compiling import Inputs  # noqa: PLC0415
+    from ..runtime.tiers import OPTIMIZING as _OPT_TIER  # noqa: PLC0415
+    from ..testing import drive  # noqa: PLC0415
+    from ..testing import hir_session  # noqa: PLC0415
+    from ..vault import mirrewrite  # noqa: PLC0415
+    from ..vault.loader import materialize_artifact  # noqa: PLC0415
+    from ..vault.reloc import compile_relocatable  # noqa: PLC0415
+
+    # Keep all locals as object refs (no pending unboxed ints) so `CheckBreaker` takes the framed
+    # `emit_framed_check_breaker_pending` -> `ll_check_pending_breaker` path rather than early `state.pending` leave.
+    def _tag_fn(x: object) -> object:
+        return x
+
+    def call_loop(fn, items: list[object], catch: bool) -> list[object]:
+        out: list[object] = []
+        try:
+            for item in items:
+                out.append(fn(item))
+        except InterruptedError:
+            if catch:
+                out.append('caught')
+                return out
+            raise
+        return out
+
+    # Exercise `ll_enter_exception_handler` with `above > 0`, `__del__` finalizer on torn-down stack slot,
+    # `traceback=True`, and `lasti=True` (via `finally` / nested `try`).
+    finalized: list[int] = []
+
+    class _Fin:
+        def __init__(self, tag: int) -> None:
+            self.tag = tag
+
+        def __del__(self) -> None:
+            finalized.append(self.tag)
+
+    def _combine(a: _Fin, b: int) -> int:
+        return a.tag + b
+
+    def exc_pad_exercise(fn, fail: bool) -> tuple[int, str]:
+        res = 0
+        try:
+            try:
+                # Hold `_Fin(77)` on the operand stack while `fn(fail)` raises so `above > 0` closes it in the pad!
+                res = _combine(_Fin(77), fn(fail))
+            except ValueError as e:
+                tb = e.__traceback__
+                assert tb is not None and tb.tb_lineno > 0
+                return res + 10, str(e)
+            finally:
+                res += 1
+        except RuntimeError as e:
+            return res + 100, str(e)
+        return res, 'ok'
+
+    def _maybe_fail(flag: bool) -> int:
+        if flag:
+            raise ValueError('boom')
+        return 5
+
+    # 1. Verify both `call_loop` and `exc_pad_exercise` relocate cleanly even under `[64 KiB .. 4 GiB)` mapped,
+    #    and verify `ll_check_pending_breaker` and `ll_enter_exception_handler` are actually emitted!
+    wide_low_map = ((0x0001_0000, 0x1_0000_0000),)
+    with unittest.mock.patch.object(mirrewrite, '_read_proc_maps', return_value=wide_low_map):
+        art_cb = compile_relocatable(
+            call_loop.__code__,
+            Inputs(
+                tier=_OPT_TIER,
+                profile=RecordedProfile(ProfileStore()),
+                dicts=(call_loop.__globals__, builtins.__dict__),
+                allow_instrumented=True,
+            ),
+            direct_entries=False,
+            entry_mode='eval_frame',
+        )
+        assert art_cb.deopt_table is not None
+        cb_helpers = {getattr(s, 'name', '') for s in art_cb.deopt_table.const_slots}
+        assert 'll_check_pending_breaker' in cb_helpers, cb_helpers
+
+        art_exc = compile_relocatable(
+            exc_pad_exercise.__code__,
+            Inputs(
+                tier=_OPT_TIER,
+                profile=RecordedProfile(ProfileStore()),
+                dicts=(exc_pad_exercise.__globals__, builtins.__dict__),
+                allow_instrumented=True,
+            ),
+            direct_entries=False,
+            entry_mode='eval_frame',
+        )
+        exc_helpers = {getattr(s, 'name', '') for s in art_exc.patch_slots}
+        assert 'll_enter_exception_handler' in exc_helpers, exc_helpers
+
+        for target_fn, art in ((call_loop, art_cb), (exc_pad_exercise, art_exc)):
+            loaded = materialize_artifact(
+                art,
+                target_fn.__code__,
+                own_globals=target_fn.__globals__,
+                own_builtins=builtins.__dict__,
+                direct_entries=False,
+                verify_epoch=False,
+            )
+            assert loaded.mem.size > 0
+
+    # 2. Deterministically exercise all 3 `CheckBreaker` outcomes (`1` continue, `0` raise, `2` leave)
+    #    and `ll_enter_exception_handler` under compiled execution.
+    with hir_session():
+        items = [f'x{k}' for k in range(12)]
+        drive(call_loop, [(_tag_fn, items, True), (_tag_fn, items[:4], False)])
+        drive(exc_pad_exercise, [(_maybe_fail, False), (_maybe_fail, True)])
+
+        # `ll_enter_exception_handler`: verify `above > 0` finalizer ran, traceback line set, and `finally` ran.
+        finalized.clear()
+        assert exc_pad_exercise(_maybe_fail, False) == (83, 'ok')
+        assert finalized == [77]
+        finalized.clear()
+        assert exc_pad_exercise(_maybe_fail, True) == (10, 'boom')
+        assert finalized == [77]
+
+        # Deterministic signal trigger: `partial(os.kill, pid)(SIGALRM)` is a C call that sets `eval_breaker`
+        # without calling `PyErr_CheckSignals`, so compiled `call_loop`'s own `CheckBreaker` -> `hir_deopt_vm` ->
+        # `ll_check_pending_breaker` is guaranteed to fire directly in `call_loop`'s frame!
+        kill_self = functools.partial(os.kill, os.getpid())
+        sig_items: list[object] = [0, 0, signal.SIGALRM, 0, 0]
+        for mode in ('continue', 'raise', 'observe'):
+            seen_codes: list[str] = []
+
+            def _handler(signum: int, frame: object, _mode: str = mode, _seen: list[str] = seen_codes) -> None:
+                _seen.append(getattr(getattr(frame, 'f_code', None), 'co_name', ''))
+                if _mode == 'raise':
+                    raise InterruptedError('sig')
+                if _mode == 'observe' and hasattr(frame, 'f_locals'):
+                    _ = frame.f_locals
+
+            prev = signal.signal(signal.SIGALRM, _handler)
+            try:
+                out = call_loop(kill_self, sig_items, True)
+                assert seen_codes == ['call_loop'], (mode, seen_codes, out)
+                if mode == 'raise':
+                    assert out == [None, None, 'caught'], (mode, out)
+                else:
+                    assert out == [None] * len(sig_items), (mode, out)
+            finally:
+                signal.signal(signal.SIGALRM, prev)

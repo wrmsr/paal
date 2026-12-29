@@ -184,15 +184,20 @@ class Driver:
                 ssa.ssacheck(ctx, fn)
             if check_abort is not None:
                 check_abort()
-            gvn.gvn(ctx, fn)
-            # GVN has already rebuilt the CFG after folding jumps.
-            cfg.simpl_cfg(ctx, fn)
-            analyses.mark_cfg_valid()
+            gvn_rebuilt, gvn_loop = gvn.gvn_ex(ctx, fn)
+            if gvn_rebuilt:
+                analyses.mark_cfg_valid()
+            elif gvn_loop:
+                analyses.invalidate_cfg_order()
+            if cfg.simpl_cfg(ctx, fn):
+                analyses.mark_cfg_valid()
+            analyses.invalidate_uses()
+            analyses.ensure_cfg('after_simpl_cfg')
             analyses.ensure_use_lists('after_simpl_cfg')
             analyses.ensure_dom('after_simpl_cfg')
             if check_abort is not None:
                 check_abort()
-            changed = gcm.gcm(ctx, fn)
+            changed, loop_changed = gcm.gcm_ex(ctx, fn)
             if changed:
                 analyses.invalidate_uses()
             # Until instruction selection only the optional SSA checks consume use lists or dominators.
@@ -200,16 +205,15 @@ class Driver:
                 if changed:
                     analyses.refresh_use_lists_on_current_cfg('after_gcm')
                 ssa.ssacheck(ctx, fn)
-            # GCM updates loop weights via `fill_loop`, which can change the next `fill_cfg` RPO order even if edges
-            # are unchanged.
-            analyses.invalidate_cfg_order()
+            if loop_changed:
+                analyses.invalidate_cfg_order()
 
             if t_.cansel:
                 changed = ifopt.ifconvert(ctx, fn)
                 old_rpo = fn.rpo
                 if changed:
                     analyses.invalidate_cfg()
-                # Even an unchanged graph can get a different RPO: GCM has updated the loop weights the traversal uses.
+                # Even an unchanged graph can get a different RPO if GCM changed loop weights.
                 analyses.ensure_cfg('after_ifconvert')
                 if not trusted:
                     if changed or len(old_rpo) != fn.nblk or any(b.id != n for n, b in enumerate(old_rpo)):
@@ -220,21 +224,28 @@ class Driver:
             # Keep `gvn` + `gcm` on `fast=True`: `amd64/isel` relies on `gvn`'s cmp canonicalization, and `gvn`
             # deduplicates pure ops across non-dominating sibling blocks relying on `gcm` to hoist them to a
             # common dominator. Skip `alias`, `load_opt`, `coalesce`, and `ifconvert`.
-            gvn.gvn(ctx, fn)
-            cfg.simpl_cfg(ctx, fn)
-            analyses.mark_cfg_valid()
+            gvn_rebuilt, gvn_loop = gvn.gvn_ex(ctx, fn)
+            if gvn_rebuilt:
+                analyses.mark_cfg_valid()
+            elif gvn_loop:
+                analyses.invalidate_cfg_order()
+            if cfg.simpl_cfg(ctx, fn):
+                analyses.mark_cfg_valid()
+            analyses.invalidate_uses()
+            analyses.ensure_cfg('after_simpl_cfg')
             analyses.ensure_use_lists('after_simpl_cfg')
             analyses.ensure_dom('after_simpl_cfg')
             if check_abort is not None:
                 check_abort()
-            changed = gcm.gcm(ctx, fn)
+            changed, loop_changed = gcm.gcm_ex(ctx, fn)
             if changed:
                 analyses.invalidate_uses()
             if not trusted:
                 if changed:
                     analyses.refresh_use_lists_on_current_cfg('after_gcm')
                 ssa.ssacheck(ctx, fn)
-            analyses.invalidate_cfg_order()
+            if loop_changed:
+                analyses.invalidate_cfg_order()
 
         cfg.free_dead(fn)
         parameters = {ref_val(i.to) for i in nn(fn.start).ins if i.op == O.par and i.cls == KL}
@@ -278,7 +289,8 @@ class Driver:
         cfg.free_dead(fn)
         if not fast:
             ifopt.fold_guarded_updates(fn)
-        cfg.fill_loop(fn)
+        if cfg.fill_loop(fn):
+            analyses.invalidate_cfg_order()
         if check_abort is not None:
             check_abort()
         live.fill_live(ctx, fn, loops_only=not ctx.debug['L'])
@@ -295,8 +307,9 @@ class Driver:
         cold_spills = None if fast else spill.sink_cold_spills(fn, first_spill_slot, check_abort=check_abort)
         if check_abort is not None:
             check_abort()
-        rega.rega(ctx, fn, cold_spills=cold_spills)
-        cfg.fill_cfg(fn)
+        if rega.rega(ctx, fn, cold_spills=cold_spills):
+            analyses.invalidate_cfg()
+        analyses.ensure_cfg('after_rega')
         cfg.simpl_jmp(fn)
         cfg.fill_cfg(fn)
         if fn.rpo[0] is not fn.start:
@@ -316,7 +329,9 @@ class Driver:
             else:
                 order[n].link = order[n + 1]
 
-        if not fast or fn.slot - first_spill_slot > 512:
+        # Under `fast=True`, still compact spill frames above 512 B (128 four-byte slots): larger uncompacted
+        # frames overflow an 8 MiB C stack on deep recursion / generator chains (`test_generator_chain_resume.py`).
+        if not fast or fn.slot - first_spill_slot > 128:
             prefer_high = t_.name.startswith('amd64') and (not fn.leaf or fn.dynalloc) and not fn.vararg
             stack.reuse_slots(fn, first_spill_slot, prefer_high=prefer_high, check_abort=check_abort)
 

@@ -174,8 +174,9 @@ export function l $dup_succ(w %c, l %x) {
         stats_dup: dict[str, int] = {}
         _compile_text(src_dup, amd64_targ.t_amd64_sysv, fast=fast, verify_analyses=True, stats=stats_dup)
 
-    # 4. Nested loop under `fast=True` and `rv64` (`cansel=False`): `gcm` invalidates loop-weight traversal order so
-    #    `after_simpl` rebuilds CFG once with current loop weights and `after_isel` reuses it.
+    # 4. Nested loop under `fast=True` and `rv64` (`cansel=False`): `gvn` runs `fill_loop` and invalidates CFG order
+    #    once (`after_simpl_cfg` rebuilds CFG with current loop weights), so `gcm`'s `fill_loop` sees unchanged
+    #    weights and both `after_simpl` and `after_isel` reuse CFG.
     src_loop = """\
 export function l $nested(l %n) {
 @start
@@ -215,8 +216,81 @@ export function l $nested(l %n) {
     ):
         stats_lp: dict[str, int] = {}
         _compile_text(src_loop, t_fn, fast=fast, verify_analyses=True, stats=stats_lp)
-        assert stats_lp.get('rebuilt:cfg:after_simpl', 0) == 1
+        assert stats_lp.get('reused:cfg:after_simpl', 0) == 1
         assert stats_lp.get('reused:cfg:after_isel', 0) == 1
+
+
+def test_gvn_simpl_cfg_gcm_and_rega_cfg_dom_preservation() -> None:
+    # 1. Acyclic function where neither `gvn` nor `simpl_cfg` mutates CFG and `rega` adds 0 edge blocks:
+    #    skips `fill_cfg` in `gvn`/`simpl_cfg`/`after_ifconvert`/`after_simpl`/`after_isel`/`after_rega`
+    #    AND reuses `DOM` across `gvn` + `simpl_cfg`!
+    src_acyclic = """\
+export function l $acyclic(l %a, l %b) {
+@start
+\t%c =w csltl %a, %b
+\tjnz %c, @lt, @ge
+@lt
+\t%r1 =l add %a, 10
+\tret %r1
+@ge
+\t%r2 =l sub %b, 3
+\tret %r2
+}
+"""
+    for t_fn in (amd64_targ.t_amd64_sysv, arm64_targ.t_arm64):
+        for fast in (False, True):
+            st: dict[str, int] = {}
+            _compile_text(src_acyclic, t_fn, fast=fast, verify_analyses=True, stats=st)
+            assert st.get('rebuilt:cfg:after_simpl_cfg', 0) == 0
+            assert st.get('reused:dom:after_simpl_cfg', 0) == 1
+            assert st.get('rebuilt:dom:after_simpl_cfg', 0) == 0
+            if not fast:
+                assert st.get('reused:cfg:after_ifconvert', 0) == 1
+            assert st.get('reused:cfg:after_simpl', 0) == 1
+            assert st.get('reused:cfg:after_isel', 0) == 1
+            assert st.get('reused:cfg:after_rega', 0) == 1
+
+    # 2. Constant jump folded by `gvn`: must rebuild CFG and DOM cleanly.
+    src_fold = """\
+export function l $fold_jmp(l %a) {
+@start
+\t%z =w ceql %a, %a
+\tjnz %z, @taken, @dead
+@taken
+\t%r1 =l add %a, 7
+\tret %r1
+@dead
+\t%r2 =l sub %a, 9
+\tret %r2
+}
+"""
+    for t_fn in (amd64_targ.t_amd64_sysv, arm64_targ.t_arm64, rv64_targ.t_rv64):
+        st_f: dict[str, int] = {}
+        _compile_text(src_fold, t_fn, verify_analyses=True, stats=st_f)
+        assert st_f.get('rebuilt:dom:after_simpl_cfg', 0) == 1
+
+    # 3. `simpl_cfg` collapses an empty branch that breaks a loop so `gcm.fill_loop` sees changed loop weights.
+    src_break_loop = """\
+export function l $break_loop(w %c, l %a) {
+@start
+\tjmp @hdr
+@hdr
+\t%x =l phi @start %a, @b1 %x1
+\t%x1 =l add %x, 1
+\tjnz %c, @e1, @e2
+@e1
+\tjmp @exit
+@e2
+\tjmp @exit
+@b1
+\tjmp @hdr
+@exit
+\tret %x1
+}
+"""
+    for t_fn in (amd64_targ.t_amd64_sysv, arm64_targ.t_arm64, rv64_targ.t_rv64):
+        for fast in (False, True):
+            _compile_text(src_break_loop, t_fn, fast=fast, verify_analyses=True)
 
 
 @pytest.mark.parametrize(('arch', 't_fn'), [

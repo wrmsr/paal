@@ -762,11 +762,11 @@ class _Gcm:
 
         return changed
 
-    def gcm(self, fn: Fn) -> bool:
-        """Requires use dom; maintains rpo pred dom; breaks use."""
+    def gcm_ex(self, fn: Fn) -> tuple[bool, bool]:
+        """Requires use dom; maintains rpo pred dom; breaks use. Returns `(ir_changed, loop_weights_changed)`."""
 
         fill_depth(fn)
-        fill_loop(fn)
+        loop_changed = fill_loop(fn)
 
         for t in fn.tmp:
             t.visit = 0
@@ -815,7 +815,14 @@ class _Gcm:
             sys.stderr.write('\n> After GCM:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)
 
-        return changed
+        return changed, loop_changed
+
+    def gcm(self, fn: Fn) -> bool:
+        return self.gcm_ex(fn)[0]
+
+
+def gcm_ex(ctx: Context, fn: Fn) -> tuple[bool, bool]:
+    return _Gcm(ctx).gcm_ex(fn)
 
 
 def gcm(ctx: Context, fn: Fn) -> bool:

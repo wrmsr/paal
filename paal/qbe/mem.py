@@ -337,9 +337,11 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
     if not sl and not ctx.debug['M']:
         return False
 
-    # one-pass liveness analysis
+    # one-pass liveness analysis (temporarily borrows `b.loop` to hold max loop RPO id; restore after)
+    saved_loops: list[tuple[Blk, int]] = []
     b_walk = fn.start
     while b_walk is not None:
+        saved_loops.append((b_walk, b_walk.loop))
         b_walk.loop = -1
         b_walk = b_walk.link
     loopiter(fn, _maxrpo)
@@ -404,6 +406,9 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
                     _radd(s.r, br[b.loop].b - 1)
 
         br[n].a = ip
+
+    for blk, prev_loop in saved_loops:
+        blk.loop = prev_loop
 
     # kill dead stores
     for s in sl:

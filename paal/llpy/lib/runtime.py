@@ -155,6 +155,9 @@ TUPLE_NEW_ADDR: int = id(tuple.__new__)
 OBJECT_SETATTR_ADDR: int = id(object.__setattr__)
 
 FRAME_LOCALSPLUS_OFF: int = OBJ.frame_localsplus_offset
+CODEUNIT_SIZE: int = ScalarInt(OBJ.codeunit_size)
+STACKREF_INT_SCALE: int = ScalarInt(OBJ.stackref_int_scale)
+STACKREF_INT_TAG: int = ScalarInt(OBJ.stackref_int_tag)
 CELL_REF_OFF: int = OBJ.cell_ref_offset
 CFUNCTION_ML_OFF: int = OBJ.cfunction_ml_offset
 METHOD_FUNC_OFF: int = OBJ.method_func_offset
@@ -1181,6 +1184,52 @@ def ll_traceback_here(tstate: ptr, frame: ptr) -> None:
         cpy.PyErr_NoMemory()
 
 
+# cpy: Python/bytecodes.c:exception_unwind
+@mir_fn
+def ll_enter_exception_handler(tstate: ptr, frame: ptr, bytecode: ptr, packed: u64) -> None:
+    """
+    Shared framed exception landing-pad teardown (docs/137 §5.4): optional traceback recording, taking the raised
+    exception, closing stack slots above handler level, optional tagged `lasti` push, exception steal, and SP update.
+
+    `packed` bit layout:
+      - bits 0..15:  `base_slot` (`nlp + handler.level`)
+      - bits 16..31: `above` (`max(0, depth - handler.level)`)
+      - bit 32:      `traceback`
+      - bit 33:      `lasti`
+      - bit 34:      `restored` (compute `lasti` from `frame->instr_ptr - bytecode`)
+      - bits 35..63: `lasti_unit` (`offset // codeunit_size` when `lasti` and not `restored`)
+    """
+
+    if (packed & (u64(1) << 32)) != u64(0):
+        stub_call(ll_traceback_here, tstate, frame)
+
+    exc: ptr = cpy.PyErr_GetRaisedException()
+    base_slot: i64 = i64(packed & u64(0xFFFF))
+    above: i64 = i64((packed >> 16) & u64(0xFFFF))
+    slots: ptr = frame + FRAME_LOCALSPLUS_OFF + base_slot * 8
+    if above > 0:
+        i: i64 = 0
+        while i < above:
+            ref: sr = load_sr(slots, i * 8)
+            store_sr(slots, i * 8, STACKREF_NULL)
+            if ref != STACKREF_NULL and (u64(ref) & u64(STACKREF_TAG_REFCNT)) == u64(0):
+                stub_call(ll_sr_close, ref)
+            i += 1
+
+    dst: ptr = slots
+    if (packed & (u64(1) << 33)) != u64(0):
+        if (packed & (u64(1) << 34)) != u64(0):
+            ip: ptr = PyFrame(frame).instr_ptr
+            idx: i64 = (i64(ip) - i64(bytecode)) // i64(CODEUNIT_SIZE)
+        else:
+            idx = i64(packed >> 35)
+        store_sr(dst, 0, sr(idx * i64(STACKREF_INT_SCALE) + i64(STACKREF_INT_TAG)))
+        dst = dst + 8
+
+    store_sr(dst, 0, sr_steal(exc))
+    PyFrame(frame).stackpointer = dst + 8
+
+
 # cpy: Python/ceval.h:do_raise, Python/bytecodes.c:RAISE_VARARGS
 @mir_fn
 def ll_raise(tstate: ptr, exc: ptr, cause: ptr) -> i32:
@@ -1963,6 +2012,7 @@ def register(reg: StubRegistry) -> None:
             ll_pop_except,
             ll_with_except_start,
             ll_traceback_here,
+            ll_enter_exception_handler,
             ll_raise,
     ):
         reg.register(cold_fn.__name__, cold_fn, fast=True)

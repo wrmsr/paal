@@ -2502,6 +2502,16 @@ def ll_check_pending(tstate: ptr) -> i64:
     return 2 if wants != 0 else 1
 
 
+# cpy: Python/ceval_macros.h:check_periodics, Include/internal/pycore_ceval.h:_PY_EVAL_EVENTS_MASK
+@mir_fn
+def ll_check_pending_breaker(tstate: ptr, entry_breaker: u64) -> i64:
+    """Version check + `ll_check_pending` for cold post-call `CheckBreaker` sites (docs/137 §5.4)."""
+
+    if (atomic_load_u64_relaxed(tstate, TSTATE_EVAL_BREAKER_OFF) & u64(EVAL_VERSION_MASK)) != entry_breaker:
+        return 2
+    return stub_call(ll_check_pending, tstate)
+
+
 ##
 # Registration
 
@@ -2534,5 +2544,6 @@ def register(reg: StubRegistry) -> None:
             ll_check_periodic,
             ll_check_periodic_no_python,
             ll_check_pending,
+            ll_check_pending_breaker,
     ):
         reg.register(fn.__name__, fn)
